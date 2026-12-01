@@ -67,6 +67,7 @@ impl WeaponBuild {
                 native_thermal: row.facts.thermal_scope,
                 overlay: row.overlay_material.as_deref(),
                 use_as_melee: row.facts.use_as_melee,
+                has_melee_animation: row.sz_xanims[asset_iw4::size::weap_anim::MELEE].is_some(),
                 find_weapon: &find_weapon,
             });
             row.facts.thermal_scope = policy.thermal_scope;

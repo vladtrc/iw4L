@@ -79,6 +79,7 @@ pub struct PlayerKitCollision {
     pub body_key: String,
     pub body: Option<Arc<xmodel_runtime::RetainedModelCapability>>,
     pub head_key: String,
+    pub head_tag: Option<String>,
     pub head: Option<Arc<xmodel_runtime::RetainedModelCapability>>,
     pub loop_animation: Option<Arc<xmodel_runtime::NativePerformance>>,
 }

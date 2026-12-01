@@ -1306,6 +1306,9 @@ fn publish_fpv_notetracks(
 }
 
 pub fn register_fpv_present_systems(app: &mut App) {
+    if std::env::var_os("IW4L_FILM_CAPTURE").is_some() {
+        app.add_systems(PostUpdate, super::film_capture::capture);
+    }
     app.scoped::<frame::ScreenEffectsView>(frame::MatchScope::Live)
         .init_app::<frame::ScreenEffectsDvars>()
         .add_systems(

@@ -37,7 +37,7 @@ pub use asset_graph::{
     WorldWeaponSpace, XAnimIndex, XAnimSpace,
 };
 pub use fastfile_iw4::GlyphCapture;
-pub use gltf_export::{GltfExportSummary, export_prepared_world_gltf};
+pub use gltf_export::{GltfExportSummary, export_film_materials, export_prepared_world_gltf};
 pub use iwd::{IwdSoundIndex, NamespaceSoundIwd, NamespaceTree, NamespaceTrees};
 mod lanes;
 mod zone_lane;

@@ -59,6 +59,7 @@ pub struct WeaponSemanticInputs<'a> {
     pub native_thermal: bool,
     pub overlay: Option<&'a str>,
     pub use_as_melee: bool,
+    pub has_melee_animation: bool,
     /// Resolves an authored bare name in this source family, preserving first-row precedence.
     pub find_weapon: &'a dyn Fn(&str) -> Option<u32>,
 }

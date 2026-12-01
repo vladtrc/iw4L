@@ -15,7 +15,11 @@ pub const POLICY: WeaponFamilyPolicy = WeaponFamilyPolicy {
 };
 
 fn compile_semantics(input: WeaponSemanticInputs<'_>) -> WeaponSemanticPolicy {
+    let knife = (!input.use_as_melee && !input.has_melee_animation)
+        .then(|| (input.find_weapon)("knife"))
+        .flatten();
     let mut policy = reference_weapon_semantics(input);
+    policy.melee_weapon = knife;
     // This family's existing breath cues are supplied by the reference bank.
     policy.cue_namespace = asset_core::FamilyId::IW4;
     policy
