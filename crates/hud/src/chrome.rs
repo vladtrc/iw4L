@@ -729,13 +729,14 @@ pub(crate) fn push_owner_text_right_of_rect(
     let Some(font) = args.assets.catalog.and_then(|c| c.font(font_name)) else {
         return Err(ChromeGapKind::AssetFont);
     };
-    let width = ui_text_width(font, text, args.item.text_scale).trunc();
+    let text = crate::weapon_name::with_supported_glyphs(font, text);
+    let width = ui_text_width(font, &text, args.item.text_scale).trunc();
     let x = args.rect.x + args.rect.w - width - right_inset;
     push_owner_text_run(
         args,
         font_name,
         font,
-        text,
+        &text,
         color,
         Vec2::new(x, args.rect.y),
         frame,

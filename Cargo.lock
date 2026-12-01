@@ -411,6 +411,7 @@ dependencies = [
  "asset_world",
  "bevy",
  "diag",
+ "encoding_rs",
  "fastfile_iw4",
  "fx_iw4",
  "gamemode_iw4",

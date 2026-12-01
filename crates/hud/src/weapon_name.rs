@@ -53,3 +53,47 @@ pub(crate) fn localized_weapon_name(
         }
     }
 }
+
+pub(crate) fn with_supported_glyphs<'a>(
+    font: &asset_game::FontDef,
+    text: &'a str,
+) -> std::borrow::Cow<'a, str> {
+    let cyrillic = |letter: char| matches!(letter, 'А'..='я' | 'Ё' | 'ё');
+    if !text
+        .chars()
+        .filter(|&letter| cyrillic(letter))
+        .any(|letter| {
+            font.glyph(letter as u32)
+                .is_none_or(|glyph| u32::from(glyph.letter) != letter as u32)
+        })
+    {
+        return text.into();
+    }
+
+    // A cross-family weapon can have Russian captions on an English HUD atlas.
+    const LATIN: [&str; 32] = [
+        "a", "b", "v", "g", "d", "e", "zh", "z", "i", "y", "k", "l", "m", "n", "o", "p", "r", "s",
+        "t", "u", "f", "kh", "ts", "ch", "sh", "shch", "", "y", "", "e", "yu", "ya",
+    ];
+    let mut readable = String::with_capacity(text.len());
+    for letter in text.chars() {
+        let latin = match letter {
+            'А'..='Я' => LATIN[(letter as u32 - 'А' as u32) as usize],
+            'а'..='я' => LATIN[(letter as u32 - 'а' as u32) as usize],
+            'Ё' | 'ё' => "yo",
+            _ => {
+                readable.push(letter);
+                continue;
+            }
+        };
+        if letter.is_uppercase()
+            && let Some((first, rest)) = latin.split_at_checked(1)
+        {
+            readable.push_str(&first.to_ascii_uppercase());
+            readable.push_str(rest);
+        } else {
+            readable.push_str(latin);
+        }
+    }
+    readable.into()
+}

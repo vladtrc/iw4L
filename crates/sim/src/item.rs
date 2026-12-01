@@ -767,8 +767,12 @@ fn grab_number(world: &mut FrameWorld, walker: ClientId, number: i32) {
     };
     let picker_pm_type = ps.pm_type;
     let already_has = player_weapons_find_slot(&ps.weapons, weapon as i32) >= 0;
+    let offhand_class = world
+        .equipment_facts_for(weapon)
+        .map_or(0, |facts| facts.offhand_class);
     let current = current_primary_weapon(world, &ps);
-    let swaps = !already_has && current != 0 && primary_count(world, &ps) >= 2;
+    let swaps =
+        !already_has && offhand_class == 0 && current != 0 && primary_count(world, &ps) >= 2;
     if !already_has && !swaps && !ps.weapons.contains(&0) {
         return;
     }
@@ -824,6 +828,11 @@ fn grab_number(world: &mut FrameWorld, walker: ClientId, number: i32) {
             // Acquisition and selection are distinct. The client selects a
             // pickup it can cancel; an empty-handed picker is switched here.
             crate::world::inventory_add_weapon(&mut next, weapon, akimbo);
+            match offhand_class {
+                1 | 4 | 5 => next.offhand_primary = offhand_class,
+                2 | 3 => next.offhand_secondary = offhand_class,
+                _ => {}
+            }
             weapon_iw4::set_weapon_model_for_held(
                 &next.weapons,
                 &mut next.weapon_data,
@@ -849,7 +858,7 @@ fn grab_number(world: &mut FrameWorld, walker: ClientId, number: i32) {
             if let Some(slot) = world.player_mut(walker) {
                 *slot = next;
             }
-            if empty_handed {
+            if empty_handed && offhand_class == 0 {
                 crate::script_player::switch_to_weapon(world, walker, weapon);
             }
         }
@@ -865,7 +874,7 @@ fn grab_number(world: &mut FrameWorld, walker: ClientId, number: i32) {
         meta.weapon_carry
             .sync_pickup_ammo(&next, weapon, clip, stock);
     }
-    if !already_has && next.weapon == 0 {
+    if !already_has && next.weapon == 0 && offhand_class == 0 {
         let meta = world.client_meta_mut(walker);
         meta.weapon_carry.set_quick_reload_ready(weapon, true);
         meta.weapon_carry.weapon_shot_count = 0;

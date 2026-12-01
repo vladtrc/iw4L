@@ -1358,21 +1358,29 @@ impl ClientCommandSampler<'_> {
         follow_held_weapon_select(&mut self.select, ps_weapon, life_sequence, times.game_msec);
         if let Some(ps) = ps
             && let Some(snapshot) = source.snapshot()
-            && let Some(pickup) = snapshot
-                .meta
-                .item_pickups
-                .iter()
-                .filter(|item| {
-                    item.seq > self.select.pickup_seq
-                        && item.picker == source.client_id().0 as i32
-                        && ps.weapons.contains(&(item.weapon as i32))
-                })
-                .max_by_key(|item| item.seq)
         {
-            self.select.pickup_seq = pickup.seq;
-            self.select.index = pickup.weapon;
-            self.select.mapped_index = pickup.weapon;
-            self.select.time = times.game_msec;
+            let mut selected = None;
+            let last_seen = self.select.pickup_seq;
+            for item in &snapshot.meta.item_pickups {
+                if item.seq <= last_seen || item.picker != source.client_id().0 as i32 {
+                    continue;
+                }
+                self.select.pickup_seq = self.select.pickup_seq.max(item.seq);
+                if ps.weapons.contains(&(item.weapon as i32))
+                    && !level
+                        .content
+                        .equipment_facts_for(item.weapon)
+                        .is_some_and(|facts| facts.is_offhand())
+                    && selected.is_none_or(|(seq, _)| item.seq > seq)
+                {
+                    selected = Some((item.seq, item.weapon));
+                }
+            }
+            if let Some((_, weapon)) = selected {
+                self.select.index = weapon;
+                self.select.mapped_index = weapon;
+                self.select.time = times.game_msec;
+            }
         }
         if let Some(ps) = ps
             && self.select.index == ps.weapon

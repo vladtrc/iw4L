@@ -220,7 +220,7 @@ pub fn load_localize_catalog(path: &Path) -> Result<LocalizeCatalog, String> {
     Ok(sink.catalog)
 }
 
-const LOCALIZE_CACHE_FORMAT: u32 = 3;
+const LOCALIZE_CACHE_FORMAT: u32 = 4;
 const LOCALIZE_CACHE_MAGIC: u32 = 0x4c_4f_43_31;
 
 fn localize_cache_key(path: &Path) -> Option<String> {
@@ -257,7 +257,7 @@ impl LocalizeCatalog {
         out
     }
 
-    fn cache_decode(blob: &[u8]) -> Option<Self> {
+    fn cache_decode(blob: &[u8], russian: bool) -> Option<Self> {
         let mut at = 0usize;
         let word = |at: &mut usize| -> Option<u32> {
             let end = at.checked_add(4)?;
@@ -289,7 +289,7 @@ impl LocalizeCatalog {
             let raw_end = at.checked_add(raw_len)?;
             let raw = blob.get(at..raw_end)?.to_vec();
             at = raw_end;
-            if decode_localized_text(&raw) != text {
+            if decode_zone_text(&raw, russian) != text {
                 return None;
             }
             raw_entries.insert(key.clone(), raw);
@@ -303,6 +303,20 @@ impl LocalizeCatalog {
     }
 }
 
+fn decode_zone_text(raw: &[u8], russian: bool) -> String {
+    if russian {
+        match str::from_utf8(raw) {
+            Ok(text) => text.to_owned(),
+            Err(_) => encoding_rs::WINDOWS_1251
+                .decode_without_bom_handling(raw)
+                .0
+                .into_owned(),
+        }
+    } else {
+        decode_localized_text(raw)
+    }
+}
+
 pub fn load_localize_catalog_in_lane(path: &Path) -> Result<LocalizeCatalog, String> {
     let family = asset_transport::zone_game_for_path(path).ok_or_else(|| {
         format!(
@@ -312,18 +326,29 @@ pub fn load_localize_catalog_in_lane(path: &Path) -> Result<LocalizeCatalog, Str
     })?;
     let policy = localization_family(family)
         .ok_or_else(|| format!("no localization loader for {}", family.as_str()))?;
+    let russian = path
+        .parent()
+        .and_then(Path::file_name)
+        .is_some_and(|name| name.eq_ignore_ascii_case("russian"));
     let key = localize_cache_key(path);
-    if let Some(hit) = cached_localize_catalog(key.as_deref()) {
+    if let Some(hit) = cached_localize_catalog(key.as_deref(), russian) {
         return Ok(hit);
     }
 
     let _flight = key
         .as_deref()
         .map(|key| asset_transport::cache_flight("localize", key));
-    if let Some(hit) = cached_localize_catalog(key.as_deref()) {
+    if let Some(hit) = cached_localize_catalog(key.as_deref(), russian) {
         return Ok(hit);
     }
-    let catalog = (policy.load)(path)?;
+    let mut catalog = (policy.load)(path)?;
+    if russian {
+        for (key, bytes) in &catalog.raw_entries {
+            catalog
+                .entries
+                .insert(key.clone(), decode_zone_text(bytes, true));
+        }
+    }
     if let Some(key) = &key
         && let Err(error) = asset_transport::cache_put("localize", key, &catalog.cache_encode())
     {
@@ -332,8 +357,8 @@ pub fn load_localize_catalog_in_lane(path: &Path) -> Result<LocalizeCatalog, Str
     Ok(catalog)
 }
 
-fn cached_localize_catalog(key: Option<&str>) -> Option<LocalizeCatalog> {
-    LocalizeCatalog::cache_decode(&asset_transport::cache_get("localize", key?)?)
+fn cached_localize_catalog(key: Option<&str>, russian: bool) -> Option<LocalizeCatalog> {
+    LocalizeCatalog::cache_decode(&asset_transport::cache_get("localize", key?)?, russian)
 }
 
 pub const MP_LOCALIZED_ZONES: &[&str] = &[
