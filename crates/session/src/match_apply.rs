@@ -1597,6 +1597,7 @@ fn player_kit_collision(
         body_key: soldier.kit().body.clone(),
         body: soldier.body().skel.retained_capability().map(Arc::new),
         head_key: soldier.kit().head.clone().unwrap_or(String::new()),
+        head_tag: head.map(|head| head.tag().to_owned()),
         head: head
             .and_then(|head| head.entry().skel.retained_capability())
             .map(Arc::new),

@@ -81,7 +81,7 @@ impl PlayerBodyRuntime {
                 &xmodel_runtime::ModelPoseSrc,
                 Option<xmodel_runtime::Attach>,
             )> = vec![(&body.pose, None)];
-            let tag = xmodel_runtime::tp_head_attach_tag(&body.pose.bone_names);
+            let tag = kit.head_tag.as_deref();
             if let (Some(head), Some(tag)) = (kit.head.as_ref(), tag) {
                 specs.push((
                     &head.pose,

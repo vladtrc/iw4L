@@ -6112,6 +6112,7 @@ dependencies = [
  "render_frame",
  "render_material",
  "render_scene",
+ "serde_json",
  "sim",
  "weapon_iw4",
  "xmodel_runtime",

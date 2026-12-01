@@ -6,6 +6,13 @@ pub mod lighting;
 pub mod occupancy;
 mod plugin;
 
+/// Associates a screenshot with the exact geometry and projection submitted for that film frame.
+#[derive(bevy::prelude::Component)]
+pub struct FilmOutputFrame {
+    pub number: u64,
+    pub fps: u32,
+}
+
 pub use anim::dobj_pose::{
     HostDObjPoseFrame, PosedPlayer, PosedPlayerFrame, PosedPlayerHead, ScriptModelBoltDemand,
     ScriptModelDObjFrame,

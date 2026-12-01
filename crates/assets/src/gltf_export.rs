@@ -333,10 +333,14 @@ impl GltfBuilder {
             attributes.insert("COLOR_0".into(), json!(self.vec4_accessor(values)));
         }
 
-        let index_values = match indices {
+        let mut index_values = match indices {
             Indices::U16(values) => values.iter().map(|&value| u32::from(value)).collect(),
             Indices::U32(values) => values.clone(),
         };
+        // Game surfaces use clockwise front faces. glTF uses counterclockwise.
+        for triangle in index_values.chunks_exact_mut(3) {
+            triangle.swap(1, 2);
+        }
         let index_accessor = self.index_accessor(&index_values);
         self.primitives += 1;
         self.triangles += (index_values.len() / 3) as u64;
@@ -611,9 +615,72 @@ fn single_color_binding(
         .filter(|binding| binding.semantic == TS_COLOR_MAP);
     let binding = bindings.next().ok_or("MaterialColorMapUnavailable")?;
     if bindings.next().is_some() {
+        // T6 layers additional color samplers alongside its primary colorMap.
+        let mut primary = material
+            .textures
+            .iter()
+            .filter(|texture| texture.semantic == TS_COLOR_MAP && texture.name_hash == 0xa0ab_1041);
+        if let (Some(base), None) = (primary.next(), primary.next()) {
+            return Ok(base);
+        }
         return Err("MaterialColorMapAmbiguous");
     }
     Ok(binding)
+}
+
+/// Persist primary light definitions and source color maps for the animated draw packets.
+/// Map preparation has already resolved family/material remaps at this point.
+pub fn export_film_materials(prepared: &crate::PreparedMatch, dir: &Path) -> std::io::Result<()> {
+    let names: std::collections::HashSet<String> =
+        serde_json::from_slice(&fs::read(dir.join("wanted.json"))?)?;
+    if let Some(draw) = &prepared.world.draw {
+        let lights: Vec<_> = draw
+            .primary_lights
+            .iter()
+            .map(|light| {
+                json!({
+                    "name": light.def_name,
+                    "type": light.light_type,
+                    "color": light.color,
+                    "direction": light.direction,
+                    "origin": light.origin,
+                    "radius": light.radius,
+                    "cos_outer": light.cos_outer,
+                    "cos_inner": light.cos_inner,
+                })
+            })
+            .collect();
+        fs::write(dir.join("lights.json"), serde_json::to_vec(&lights)?)?;
+    }
+    let catalog = &prepared.materials.population;
+    for material in &catalog.materials {
+        let tag = format!(
+            "{}-{}",
+            material.namespace.as_str(),
+            material.name.as_str().replace('/', "_")
+        );
+        if !names.contains(&tag) {
+            continue;
+        }
+        let Some(image) = single_color_binding(material)
+            .ok()
+            .and_then(|binding| binding.image)
+            .and_then(|index| catalog.images.get(index))
+            .and_then(|image| image.decoded.as_ref())
+        else {
+            continue;
+        };
+        let Ok((width, height, rgba)) = asset_material::decoded_image_top_level_rgba8(image) else {
+            continue;
+        };
+        use std::io::Write;
+        let mut file = BufWriter::new(fs::File::create(dir.join(tag))?);
+        file.write_all(&width.to_le_bytes())?;
+        file.write_all(&height.to_le_bytes())?;
+        file.write_all(&rgba)?;
+        file.flush()?;
+    }
+    Ok(())
 }
 
 fn sampler_json(state: u8) -> Result<Value, &'static str> {

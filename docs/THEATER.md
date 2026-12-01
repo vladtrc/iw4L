@@ -49,5 +49,29 @@ when first watched. Films hold the final frame for editing; Play restarts them. 
 `theater` opens the library; `theater play <name>` opens a film; `help theater`
 lists editor commands. Segment indices are zero-based.
 `replay` owns file decoding/recording; `theater` owns projects, timeline, browser,
-controls and cameras. Sharing, voting, party Theater, CODcast/PIP and video
-encoding are not implemented.
+controls and cameras. Sharing, voting, party Theater and CODcast/PIP are not implemented.
+
+## Blender export
+
+From a source checkout, pass the ID printed by the in-game `clip` command:
+
+```sh
+scripts/export-blender <clip-id>
+```
+
+The same command accepts a clip directory or an `.iw4ldemo` file. Keep a portal
+recording's sibling `.layout.json` beside it. The exporter supports ordinary
+maps and recorded two-map layouts with one portal pair.
+
+The output directory `iw4l-artifacts/blender/<clip-id>/` contains an animated,
+packed `scene.blend` and `movie.mp4`. Cycles renders the scene, and the exporter
+composites the recorded game HUD over it and muxes the original stereo mix.
+The command runs the compatible IW4L build on the desktop three times on the
+same clock to capture poses/audio and the two HUD backgrounds. Allow the game
+window to run until each pass finishes.
+
+Use the same installed game assets as playback (`IW4L_GAMES` or `--games`).
+The tool needs Cargo, Blender 5.3, Python 3.11+ with NumPy and Pillow, and
+FFmpeg/ffprobe with an H.264 encoder. The defaults are 1280×720, 30 fps and
+24 Cycles samples. Use `--output` to choose a new directory or `--help` for
+preview quality settings. Failed runs keep their working directory and logs.

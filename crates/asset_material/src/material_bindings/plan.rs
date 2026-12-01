@@ -43,10 +43,9 @@ impl FrameStep {
                 *layout,
             ),
             Self::Sky { fixed, targets } => {
-                if let Some(authored) = inputs.world.sky_intensity {
-                    let forward_z = inputs.world_from_view.transform_vector3(Vec3::NEG_Z).z;
-                    super::sky::produce(sources, fixed, targets, authored, forward_z);
-                }
+                let authored = inputs.world.sky_intensity.unwrap_or([0.0, 0.0, 1.0, 1.0]);
+                let forward_z = inputs.world_from_view.transform_vector3(Vec3::NEG_Z).z;
+                super::sky::produce(sources, fixed, targets, authored, forward_z);
             }
             Self::Water {
                 target,
