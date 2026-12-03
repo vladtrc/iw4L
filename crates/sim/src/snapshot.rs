@@ -225,7 +225,36 @@ pub struct Snapshot {
     pub meta: SnapshotMeta,
 }
 
+/// Recorded with the other per-client presentation settings on the snapshot wire.
+pub fn set_weapon_visuals(dvars: &mut Vec<(String, String)>, weapon: u32, donor: u32) {
+    let key = format!("iw4l_visual_weapon_{weapon}");
+    dvars.retain(|(name, _)| name != &key);
+    if donor != 0 && donor != weapon {
+        dvars.push((key, donor.to_string()));
+    }
+}
+
 impl Snapshot {
+    pub fn weapon_visuals(&self, viewer: ClientId) -> impl Iterator<Item = (u32, u32)> + '_ {
+        let subject = self
+            .meta
+            .for_client(viewer)
+            .filter(|m| m.killcam_hud.is_some())
+            .and_then(|_| self.players.iter().find(|(id, _)| *id == viewer))
+            .and_then(|(_, ps)| u32::try_from(ps.kill_cam_client_num).ok())
+            .map(ClientId)
+            .unwrap_or(viewer);
+        self.meta
+            .for_client(subject)
+            .into_iter()
+            .flat_map(|m| &m.client_dvars)
+            .filter_map(|(name, value)| {
+                let held = name.strip_prefix("iw4l_visual_weapon_")?.parse().ok()?;
+                let donor = value.parse().ok()?;
+                (held != 0 && donor != 0).then_some((held, donor))
+            })
+    }
+
     pub fn turret_weapon(&self, number: i32) -> Option<u32> {
         let mover = self.meta.script_movers.iter().find(|m| {
             m.state.number == number

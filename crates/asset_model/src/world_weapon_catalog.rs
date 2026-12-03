@@ -110,7 +110,7 @@ impl WorldWeaponBuild {
         static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         if self.catalog.identity == 0 {
             self.catalog.identity = NEXT_ID
-                .fetch_update(
+                .try_update(
                     std::sync::atomic::Ordering::Relaxed,
                     std::sync::atomic::Ordering::Relaxed,
                     |next| next.checked_add(1),

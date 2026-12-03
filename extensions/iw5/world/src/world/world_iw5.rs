@@ -604,8 +604,7 @@ fn decode_lightmaps(
     let mut pages = Vec::with_capacity(retain);
     let mut decoded = 0usize;
     let mut last_err = None;
-    for i in 0..retain {
-        let pair = geometry.lightmaps[i];
+    for pair in &geometry.lightmaps[..retain] {
         match decode_lightmap_pair(s, pair.primary, pair.secondary) {
             Ok(page) => {
                 pages.push(Some(page));

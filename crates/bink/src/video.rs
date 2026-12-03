@@ -79,9 +79,9 @@ impl Tree {
         if b.bit() {
             let mut len = b.read(3) as usize;
             let mut used = [false; 16];
-            for i in 0..=len {
+            for sym in &mut tree.syms[..=len] {
                 let s = b.read(4) as u8;
-                tree.syms[i] = s;
+                *sym = s;
                 used[usize::from(s)] = true;
             }
             for i in 0..16u8 {

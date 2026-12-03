@@ -448,9 +448,9 @@ fn operation_source_mask(
         _ => destination_mask,
     };
     let mut register_mask = 0u8;
-    for component in 0..4 {
+    for (component, &swizzle) in source.swizzle.iter().enumerate() {
         if logical_components & (1 << component) != 0 {
-            register_mask |= 1 << source.swizzle[component];
+            register_mask |= 1 << swizzle;
         }
     }
     register_mask

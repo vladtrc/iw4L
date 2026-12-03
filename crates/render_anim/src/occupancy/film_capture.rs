@@ -1,0 +1,320 @@
+use bevy::prelude::*;
+use net::{LocalPresentClient, PresentedSnapshot};
+use render_frame::skinning::PackedSkinJob;
+use render_scene::{FlyCamera, FpvLens, SmodelPassMaterial};
+use serde_json::{Value, json};
+use std::{
+    collections::HashSet,
+    fs,
+    path::{Path, PathBuf},
+};
+#[derive(Default)]
+pub struct State {
+    tick: Option<u32>,
+    seen: HashSet<String>,
+}
+fn texture(
+    dir: &Path,
+    images: &Assets<Image>,
+    m: &SmodelPassMaterial,
+    seen: &mut HashSet<String>,
+) -> Option<String> {
+    let handle = m.color.as_ref()?;
+    let tag =
+        format!("texture-{:?}", handle.id()).replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    if !seen.contains(&tag) {
+        let image = images.get(handle)?;
+        let (w, h, pix) = asset_material::decoded_image_top_level_rgba8(image).ok()?;
+        let mut f = w.to_le_bytes().to_vec();
+        f.extend(h.to_le_bytes());
+        f.extend(pix);
+        fs::write(dir.join(&tag), f).unwrap();
+        seen.insert(tag.clone());
+    }
+    Some(tag)
+}
+struct PacketWriter<'a> {
+    dir: &'a Path,
+    tess: &'a render_scene::TessMaterials,
+    images: &'a Assets<Image>,
+    seen: &'a mut HashSet<String>,
+}
+
+impl PacketWriter<'_> {
+    fn packet(
+        &mut self,
+        jobs: &[PackedSkinJob],
+        indices: &[u32],
+        ranges: &[(u32, u32)],
+        mats: &[SmodelPassMaterial],
+        draws: Vec<Value>,
+        prefix: &str,
+    ) -> Value {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        for job in jobs {
+            job.shape.id().hash(&mut hash);
+        }
+        let id = if jobs.is_empty() {
+            format!("{prefix}-")
+        } else {
+            format!("{prefix}-{:016x}", hash.finish())
+        };
+        if !self.seen.contains(&id) {
+            let bindings = mats
+                .iter()
+                .map(|m| {
+                    let mat = self
+                        .tess
+                        .catalog()
+                        .material_for_sorted_ordinal(m.material_sorted_index?)?;
+                    Some(format!(
+                        "{}-{}",
+                        mat.namespace.as_str(),
+                        mat.name.replace('/', "_")
+                    ))
+                })
+                .collect::<Vec<_>>();
+            let textures: Vec<_> = mats
+                .iter()
+                .map(|material| texture(self.dir, self.images, material, self.seen))
+                .collect();
+            let desc = json!({
+                "materials": bindings,
+                "indices": indices,
+                "ranges": ranges,
+                "textures": textures,
+            });
+            fs::write(
+                self.dir.join(format!("{id}.json")),
+                serde_json::to_vec(&desc).unwrap(),
+            )
+            .unwrap();
+            self.seen.insert(id.clone());
+        }
+        let shapes: Vec<_> = jobs
+            .iter()
+            .map(|job| {
+                let key = format!("shape-{}", job.shape.id());
+                if self.seen.insert(key.clone()) {
+                    fs::write(
+                        self.dir.join(&key),
+                        bytemuck::cast_slice(job.shape.vertices()),
+                    )
+                    .unwrap();
+                }
+                let ranges: Vec<_> = job
+                    .ranges
+                    .iter()
+                    .map(|r| (r.start, r.count, r.rigid))
+                    .collect();
+                json!({
+                    "shape": key,
+                    "dest": job.destination,
+                    "offset": job.offset,
+                    "bones": &*job.bones,
+                    "ranges": ranges,
+                })
+            })
+            .collect();
+        json!({"geometry":id,"jobs":shapes,"draws":draws})
+    }
+
+    fn rigid_packet(
+        &mut self,
+        kind: &str,
+        geometry: u64,
+        rows: &crate::MergedModelRows,
+        draws: &[render_scene::XModelSurfaceDraw],
+    ) -> Value {
+        let prefix = format!("{kind}-{geometry}");
+        let vertices = self.dir.join(format!("{prefix}.verts"));
+        if !vertices.exists() {
+            fs::write(vertices, bytemuck::cast_slice(rows.vertices())).unwrap();
+        }
+        let draws = draws
+            .iter()
+            .map(|draw| {
+                let object_id = u32::from(draw.object_id);
+                let owner = if kind == "missile" {
+                    draw.scene_entnum.unwrap_or(object_id)
+                } else {
+                    object_id
+                };
+                json!([
+                    draw.surface,
+                    draw.material,
+                    draw.world_from_local.to_cols_array_2d(),
+                    owner
+                ])
+            })
+            .collect();
+        self.packet(
+            &[],
+            rows.indices(),
+            rows.surface_ranges(),
+            rows.materials(),
+            draws,
+            &prefix,
+        )
+    }
+}
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(super) struct CaptureScene<'w> {
+    presented: Option<Res<'w, PresentedSnapshot>>,
+    local: Option<Res<'w, LocalPresentClient>>,
+    fpv: Option<Res<'w, crate::FpvDrawPlan>>,
+    bodies: Option<Res<'w, crate::RemoteBodyDrawPlan>>,
+    items: Option<Res<'w, crate::ItemDrawPlan>>,
+    scripted: Option<Res<'w, crate::ScriptModelDrawPlan>>,
+    missiles: Option<Res<'w, crate::MissileDrawPlan>>,
+    tess: Option<Res<'w, render_scene::TessMaterials>>,
+    images: Res<'w, Assets<Image>>,
+    view: Option<Res<'w, render_scene::PreparedSceneView>>,
+}
+
+pub(super) fn capture(
+    scene: CaptureScene,
+    cameras: Query<(&Transform, Option<&Projection>), With<FlyCamera>>,
+    lenses: Query<&Projection, With<FpvLens>>,
+    output: Query<&crate::FilmOutputFrame, Added<crate::FilmOutputFrame>>,
+    mut state: Local<State>,
+) {
+    let Some(dir) = std::env::var_os("IW4L_FILM_CAPTURE").map(PathBuf::from) else {
+        return;
+    };
+    let CaptureScene {
+        presented,
+        local,
+        fpv,
+        bodies,
+        items,
+        scripted,
+        missiles,
+        tess,
+        images,
+        view,
+    } = scene;
+    let (Some(p), Some(local), Some(fpv), Ok((cam, proj))) =
+        (presented, local, fpv, cameras.single())
+    else {
+        return;
+    };
+    let Some(tess) = tess else { return };
+    let Some(tick) = p.tick().map(|t| t.0) else {
+        return;
+    };
+    let Some(ps) = p.player(local.0) else { return };
+    let film = output.iter().next();
+    if dir.join(".pause").exists()
+        || (film.is_none() && state.tick == Some(tick) && !dir.join(".sample").is_file())
+    {
+        return;
+    }
+    if dir.join(".sample").is_file() {
+        let _ = fs::remove_file(dir.join(".sample"));
+    }
+    state.tick = Some(tick);
+    fs::create_dir_all(&dir).unwrap();
+    let fov = |p: Option<&Projection>| match p {
+        Some(Projection::Perspective(a)) => Some(a.fov),
+        _ => None,
+    };
+    let mut doc = json!({"tick":tick,"cmdtime":ps.command_time,"weapon":ps.weapon,"weapAnim":ps.weap_anim,"weaponstate":ps.weaponstate_primary,"origin":ps.origin,"angles":ps.viewangles,"camera":view.as_ref().filter(|v|v.ready).map(|v|v.view_from_world.inverse()).unwrap_or_else(||cam.to_matrix()).to_cols_array_2d(),"world":view.as_ref().map(|v|v.physical_world),"projection":view.as_ref().filter(|v|v.ready).map(|v|v.fov).or_else(||fov(proj)),"fpv_projection":fov(lenses.iter().next()),"fpv_visible":fpv.visible,"fpv_placement":fpv.world_from_local.to_cols_array_2d()});
+    let mut writer = PacketWriter {
+        dir: &dir,
+        tess: &tess,
+        images: &images,
+        seen: &mut state.seen,
+    };
+    if fpv.visible {
+        doc["fpv"] = writer.packet(
+            &fpv.skin_jobs,
+            fpv.indices(),
+            fpv.surface_ranges(),
+            fpv.materials(),
+            fpv.draws()
+                .iter()
+                .map(|d| json!([d.surface, d.material]))
+                .collect(),
+            &format!("fpv-{}", fpv.rig_generation),
+        );
+    }
+    if let Some(b) = bodies
+        && !b.draws().is_empty()
+    {
+        doc["bodies"] = writer.packet(
+            &b.skin_jobs,
+            b.indices(),
+            b.surface_ranges(),
+            b.materials(),
+            b.draws()
+                .iter()
+                .map(|d| {
+                    json!([
+                        d.surface,
+                        d.material,
+                        d.world_from_local.to_cols_array_2d(),
+                        d.scene_entnum
+                    ])
+                })
+                .collect(),
+            &format!("body-{}", b.revisions.topology),
+        );
+    }
+    if let Some(plan) = scripted
+        && !plan.draws().is_empty()
+    {
+        let draws = plan
+            .draws()
+            .iter()
+            .map(|d| {
+                json!([
+                    d.surface,
+                    d.material,
+                    d.world_from_local.to_cols_array_2d(),
+                    d.object_id
+                ])
+            })
+            .collect();
+        doc["scripted"] = writer.packet(
+            &plan.skin_jobs,
+            plan.indices(),
+            plan.surface_ranges(),
+            plan.materials(),
+            draws,
+            &format!("scripted-{}", plan.revisions.topology),
+        );
+    }
+    if let Some(it) = items
+        && !it.draws().is_empty()
+    {
+        doc["items"] = writer.rigid_packet("item", it.revisions.topology, &it.rows, it.draws());
+    }
+    if let Some(plan) = missiles
+        && !plan.draws().is_empty()
+    {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        // Different projectile models can share the same index layout.
+        let mut hash = DefaultHasher::new();
+        plan.revisions.topology.hash(&mut hash);
+        for owner in &plan.owners {
+            owner.model.hash(&mut hash);
+        }
+        for mat in plan.materials() {
+            mat.material_sorted_index.hash(&mut hash);
+            mat.color.hash(&mut hash);
+        }
+        doc["missiles"] = writer.rigid_packet("missile", hash.finish(), &plan.rows, plan.draws());
+    }
+    let name = match film {
+        Some(frame) => {
+            doc["film_frame"] = json!(frame.number);
+            doc["fps"] = json!(frame.fps);
+            format!("sample-{:07}.json", frame.number)
+        }
+        None => format!("frame-{tick:07}.json"),
+    };
+    fs::write(dir.join(name), serde_json::to_vec(&doc).unwrap()).unwrap();
+}

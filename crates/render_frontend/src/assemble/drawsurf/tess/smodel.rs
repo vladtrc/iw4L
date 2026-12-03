@@ -473,8 +473,8 @@ pub fn pack_smodel_meshes(
     let mut vert_ranges =
         vec![(0u32, 0u32); plan.range_share.as_ref().map_or(0, |rows| rows.len())];
     for mesh in &plan.meshes {
-        for lod in 0..4 {
-            for src in &mesh.smc_surfs_by_lod[lod] {
+        for surfaces in &mesh.smc_surfs_by_lod {
+            for src in surfaces {
                 if let Some(slot) = vert_ranges.get_mut(src.range_idx as usize) {
                     *slot = (src.packed_off, src.packed_n);
                 }

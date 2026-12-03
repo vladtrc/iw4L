@@ -470,6 +470,25 @@ impl IwTessRecorder<'_> {
         stages: Option<Res<SharedRenderStagesSlot>>,
     ) {
         let (target, _extracted_view) = view.into_inner();
+        if let Ok(plate) = std::env::var("IW4L_FILM_HUD_PLATE") {
+            let color = match plate.as_str() {
+                "black" => LinearRgba::BLACK,
+                "white" => LinearRgba::WHITE,
+                _ => panic!("unknown film plate color"),
+            };
+            let mut attachment = target.get_unsampled_color_attachment();
+            attachment.ops.load = bevy::render::render_resource::LoadOp::Clear(color.into());
+            let _clear = context.begin_tracked_render_pass(
+                bevy::render::render_resource::RenderPassDescriptor {
+                    label: Some("film_clear_before_native_2d"),
+                    multiview_mask: None,
+                    color_attachments: &[Some(attachment)],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                },
+            );
+        }
         let format = target.main_texture_format();
         let scene_size = target.main_texture().size();
         self.temporal

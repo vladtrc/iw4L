@@ -26,6 +26,7 @@ pub use asset_world::WorldDrawPolicy;
 mod atlas_worlds;
 mod characters;
 mod multiplayer;
+mod region;
 pub use atlas_worlds::AtlasLoad;
 pub use atlas_worlds::atlas_load;
 mod common_cache;

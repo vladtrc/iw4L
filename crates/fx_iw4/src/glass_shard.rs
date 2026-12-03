@@ -388,8 +388,7 @@ fn build_shard(work: &FxGlassCrackWork, ex: &Extract, ci: u8, shard: &mut FxGlas
     let mut source_n = 0usize;
     sources[source_n] = (comp.spur_start, comp.spur_len);
     source_n += 1;
-    for hi in 0..usize::from(ex.comp_n) {
-        let child = ex.comps[hi];
+    for child in &ex.comps[..usize::from(ex.comp_n)] {
         if child.parent != ci || source_n >= sources.len() {
             continue;
         }

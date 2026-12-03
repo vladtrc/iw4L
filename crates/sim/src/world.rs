@@ -1986,10 +1986,7 @@ impl SimState {
         let kit = self.collision_kit(id, corpse.origin);
         let body = kit.body.as_ref()?;
         let mut models = vec![(body.as_ref(), None)];
-        if let (Some(head), Some(tag)) = (
-            kit.head.as_ref(),
-            xmodel_runtime::tp_head_attach_tag(&body.pose.bone_names),
-        ) {
+        if let (Some(head), Some(tag)) = (kit.head.as_ref(), kit.head_tag.as_deref()) {
             models.push((
                 head.as_ref(),
                 Some(xmodel_runtime::Attach {
@@ -2062,10 +2059,7 @@ impl SimState {
         let mut models: Vec<(
             &xmodel_runtime::RetainedModelCapability,
             Option<xmodel_runtime::Attach>,
-        )> = match (
-            kit.head.as_ref(),
-            xmodel_runtime::tp_head_attach_tag(&cap.pose.bone_names),
-        ) {
+        )> = match (kit.head.as_ref(), kit.head_tag.as_deref()) {
             (Some(head), Some(tag)) => vec![
                 (cap.as_ref(), None),
                 (

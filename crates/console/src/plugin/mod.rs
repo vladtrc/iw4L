@@ -38,7 +38,6 @@ pub use dispatch_state::{ConsoleCommandQueue, ConsoleDispatch, Hold, WaitKind, W
 use dispatch_state::{WAIT_TIMEOUT_SECS, parse_wait_args};
 pub use state::{ConsoleFont, ConsoleSettings, ConsoleState};
 
-const EMBEDDED_FONT: &[u8] = include_bytes!("../../assets/FiraMono-Regular.ttf");
 const PROMPT: &str = "> ";
 const FONT_SIZE: f32 = 15.0;
 const COLOR_BODY: Color = Color::srgb(0.82, 0.92, 0.82);
@@ -222,7 +221,11 @@ impl Plugin for ConsolePlugin {
                         crate::class_dispatch::complete_pending_spawn.in_set(frame::InMatch),
                         crate::weapon_dispatch::refresh_weapon_arg_completions
                             .in_set(frame::InMatch),
-                        crate::weapon_dispatch::route_weapon_commands,
+                        (
+                            crate::weapon_dispatch::route_weapon_commands,
+                            crate::weapon_dispatch::anim::route,
+                        )
+                            .chain(),
                     )
                         .chain(),
                     (
@@ -684,9 +687,9 @@ fn publish_client_action_input(
                 hud_input.use_key = Some(label.clone());
             }
         }
-        for index in 0..4 {
-            if id == 15 + index as u32 * 2 && hud_input.action_slot_keys[index].is_none() {
-                hud_input.action_slot_keys[index] = Some(label.clone());
+        for (index, key) in hud_input.action_slot_keys.iter_mut().enumerate() {
+            if id == 15 + index as u32 * 2 && key.is_none() {
+                *key = Some(label.clone());
             }
         }
     }
@@ -765,7 +768,7 @@ fn sync_cursor_grab(
 
 fn setup_console(
     mut commands: Commands,
-    mut fonts: ResMut<Assets<Font>>,
+    font: Res<ConsoleFont>,
     settings: Res<ConsoleSettings>,
     mut registry: ResMut<ConsoleRegistry>,
     mut binds: ResMut<KeyBinds>,
@@ -908,8 +911,7 @@ fn setup_console(
     crate::class_menu::register(&mut registry);
     crate::barracks_menu::register(&mut registry);
     crate::campaign_menu::register(&mut registry);
-    let font = fonts.add(Font::from_bytes(EMBEDDED_FONT.to_vec()));
-    commands.insert_resource(ConsoleFont(font.clone()));
+    let font = font.0.clone();
 
     let mut prompt_entity = None;
     let mut log_entity = None;

@@ -126,18 +126,9 @@ impl SceneRecipe {
                 .filter(|rows| rows.len() == worlds.len())
                 .ok_or("regions needs one entry per world (null means full world)")?
                 .iter()
-                .enumerate()
-                .map(|(index, row)| {
+                .map(|row| {
                     if row.is_null() {
                         return Ok(None);
-                    }
-                    if index == 0 {
-                        return Err(
-                            "region selection is supported for additional worlds only".into()
-                        );
-                    }
-                    if !worlds[index].starts_with("iw4:") {
-                        return Err("region selection currently supports IW4 maps only".into());
                     }
                     asset_world::WorldRegion::new(
                         vector::<3>(row, "min")?,
@@ -310,7 +301,7 @@ impl SceneRecipe {
         }
         if let Some(mp) = &self.multiplayer
             && (!mp.source.starts_with("iw4:mp_")
-                || !self.worlds[0].starts_with("iw4:")
+                || !valid_character_source(&self.worlds[0])
                 || mp.spawns.is_empty()
                 || mp.spawns.len() > 256
                 || mp.spawns.iter().any(|p| {
@@ -322,7 +313,7 @@ impl SceneRecipe {
                 }))
         {
             return Err(
-                "scene multiplayer needs an IW4 world, IW4 MP source and 1..256 finite FFA spawns"
+                "scene multiplayer needs a qualified world, an IW4 MP source and 1..256 finite FFA spawns"
                     .into(),
             );
         }
@@ -381,8 +372,11 @@ impl SceneRecipe {
         for (world, region) in self.regions.iter().enumerate() {
             if let Some(region) = region {
                 asset_world::WorldRegion::new(region.min, region.max)?;
-                if world == 0 || !self.worlds[world].starts_with("iw4:") {
-                    return Err("region selection supports additional IW4 worlds only".into());
+                if world == 0 && self.multiplayer.is_none() {
+                    return Err("a root region requires authored multiplayer spawns".into());
+                }
+                if !valid_character_source(&self.worlds[world]) {
+                    return Err("region selection requires a family-qualified world".into());
                 }
             }
         }

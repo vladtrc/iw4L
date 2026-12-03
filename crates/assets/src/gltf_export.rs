@@ -52,6 +52,30 @@ pub fn export_prepared_world_gltf(
     world: PreparedWorld,
     materials: &crate::MatchMaterials,
 ) -> Result<GltfExportSummary, String> {
+    export_gltf(artifacts, map, &world, materials, None)
+}
+
+pub fn export_prepared_scene_gltf(
+    artifacts: &Path,
+    map: &str,
+    prepared: &crate::PreparedMatch,
+) -> Result<GltfExportSummary, String> {
+    export_gltf(
+        artifacts,
+        map,
+        &prepared.world,
+        &prepared.materials,
+        Some(prepared),
+    )
+}
+
+fn export_gltf(
+    artifacts: &Path,
+    map: &str,
+    world: &PreparedWorld,
+    materials: &crate::MatchMaterials,
+    scene_assets: Option<&crate::PreparedMatch>,
+) -> Result<GltfExportSummary, String> {
     let draw = world
         .draw
         .as_ref()
@@ -65,7 +89,10 @@ pub fn export_prepared_world_gltf(
         .join(safe_name(map))
         .join(format!("p1a-{export_id}"));
 
-    let mut out = GltfBuilder::default();
+    let mut out = GltfBuilder {
+        scene_preview: scene_assets.is_some(),
+        ..Default::default()
+    };
     let world_node = out.add_world(draw, materials)?;
     let mut model_meshes = Vec::with_capacity(world.static_model_meshes.len());
     for model in &world.static_model_meshes {
@@ -125,6 +152,7 @@ pub fn export_prepared_world_gltf(
         ));
     }
 
+    let stage = scene_assets.map(|prepared| out.scene_data(draw, prepared));
     let document = json!({
         "asset": {"version": "2.0", "generator": "iw4l P1a semantic exporter"},
         "scene": 0,
@@ -151,6 +179,12 @@ pub fn export_prepared_world_gltf(
         .map_err(|error| format!("serialize scene.gltf: {error}"))?;
     let scene = output.join("scene.gltf");
     fs::write(&scene, gltf).map_err(|error| format!("write {}: {error}", scene.display()))?;
+    if let Some(stage) = stage {
+        let stage =
+            serde_json::to_vec(&stage).map_err(|error| format!("serialize stage: {error}"))?;
+        fs::write(output.join("stage.json"), stage)
+            .map_err(|error| format!("write stage.json: {error}"))?;
+    }
 
     Ok(GltfExportSummary {
         scene,
@@ -166,6 +200,7 @@ pub fn export_prepared_world_gltf(
 
 #[derive(Default)]
 struct GltfBuilder {
+    scene_preview: bool,
     bin: Vec<u8>,
     buffer_views: Vec<Value>,
     accessors: Vec<Value>,
@@ -188,6 +223,143 @@ struct GltfBuilder {
 }
 
 impl GltfBuilder {
+    fn scene_data(
+        &mut self,
+        draw: &asset_world::WorldDraw,
+        prepared: &crate::PreparedMatch,
+    ) -> Value {
+        let materials = &prepared.materials.population;
+        let mut kits = Vec::new();
+        let mut models = BTreeMap::new();
+        let body_kits = prepared.bodies.kits();
+        for (side, kit) in [("allies", &body_kits.allies), ("axis", &body_kits.axis)] {
+            let Some(kit) = kit else { continue };
+            kits.push(json!({"side": side, "body": kit.body, "head": kit.head, "arms": kit.arms}));
+            for name in std::iter::once(&kit.body).chain(&kit.head).chain(&kit.arms) {
+                if let Some(entry) = prepared.bodies.get(name) {
+                    models.entry(name.clone()).or_insert_with(|| {
+                        self.stage_mesh(&entry.skel, &entry.material_keys, materials)
+                    });
+                }
+            }
+        }
+        let featured = [
+            "ksg",
+            "fal",
+            "galil",
+            "m79",
+            "china_lake",
+            "l96",
+            "xm25",
+            "ak47",
+            "rpg",
+        ];
+        let mut hands = BTreeMap::new();
+        for family in [
+            asset_core::FamilyId::IW4,
+            asset_core::FamilyId::new("t5"),
+            asset_core::FamilyId::new("iw5"),
+        ] {
+            if let Some(entry) = prepared.fpv_meshes.hands_in(family) {
+                hands.insert(family.as_str(), entry.skel.name.as_str());
+                models.entry(entry.skel.name.clone()).or_insert_with(|| {
+                    self.stage_mesh(&entry.skel, &entry.material_keys, materials)
+                });
+            }
+        }
+        for index in 0..prepared.fpv_meshes.len() {
+            let Some(entry) = prepared.fpv_meshes.get_at(index) else {
+                continue;
+            };
+            let skel = &entry.skel;
+            if featured.iter().any(|name| skel.name.contains(name)) {
+                models
+                    .entry(skel.name.clone())
+                    .or_insert_with(|| self.stage_mesh(skel, &entry.material_keys, materials));
+            }
+        }
+        let lights: Vec<_> = draw
+            .primary_lights
+            .iter()
+            .map(|light| {
+                json!({
+                    "sun": light.is_sun,
+                    "type":light.light_type,
+                    "color":light.color,
+                    "direction":light.direction,
+                    "origin":light.origin,
+                    "radius": light.radius,
+                    "cos_outer":light.cos_outer,
+                    "cos_inner":light.cos_inner,
+                    "definition": light.def_name,
+                    "shadows": light.can_cast_shadow
+                })
+            })
+            .collect();
+        let worlds: Vec<_> = draw
+            .atlas_layers
+            .iter()
+            .map(|layer| {
+                json!({
+                    "world":layer.world,
+                    "surface_base":layer.surface_base,
+                    "surface_count":layer.surface_count,
+                    "static_model_base":layer.smodel_base
+                })
+            })
+            .collect();
+        json!({"schema":1,"lights":lights,"atlas_worlds":worlds,"kits":kits,"hands":hands,"models":models})
+    }
+
+    fn stage_mesh(
+        &mut self,
+        skel: &asset_model::ModelSkel,
+        material_keys: &[Option<asset_core::MaterialKey>],
+        materials: &asset_material::MaterialDefinitions,
+    ) -> Value {
+        let surfaces: Vec<_> = skel
+            .surfaces_for_lod(0)
+            .map(|surface| {
+                let (start, count) = skel.surface_index_ranges[surface];
+                let material = material_keys
+                    .get(surface)
+                    .and_then(Option::as_ref)
+                    .and_then(|key| {
+                        materials
+                            .materials
+                            .iter()
+                            .position(|row| row.name == key.name)
+                    })
+                    .and_then(|canonical| self.material(canonical, materials).ok());
+                json!({"start":start,"count":count,"material":material})
+            })
+            .collect();
+        let bones: Vec<_> = skel.bones.iter().enumerate().map(|(i,bone)| {
+            json!({"name":skel.bone_names.get(i),"parent":skel.parent_of(i),"quat":bone.quat,"origin":bone.trans})
+        }).collect();
+        let skin: Vec<_> = skel
+            .vert_skin
+            .iter()
+            .map(|row| {
+                let extra = [1, 2, 3].map(|i| {
+                    if row.weight_is_nonzero(i) {
+                        f32::from(row.extra_weight(i)) / 65535.
+                    } else {
+                        0.
+                    }
+                });
+                let first = if row.primary_is_zero() {
+                    0.
+                } else {
+                    1. - extra.iter().sum::<f32>()
+                };
+                (row.bones, [first.max(0.), extra[0], extra[1], extra[2]])
+            })
+            .collect();
+        json!({"vertices":skel.positions.as_ref(),"indices":skel.indices.as_ref(),
+            "uv":skel.uvs().collect::<Vec<_>>(), "surfaces":surfaces,"bones":bones,"skin":skin})
+    }
+
     fn add_world(
         &mut self,
         draw: &asset_world::WorldDraw,
@@ -333,10 +505,14 @@ impl GltfBuilder {
             attributes.insert("COLOR_0".into(), json!(self.vec4_accessor(values)));
         }
 
-        let index_values = match indices {
+        let mut index_values = match indices {
             Indices::U16(values) => values.iter().map(|&value| u32::from(value)).collect(),
             Indices::U32(values) => values.clone(),
         };
+        // Game surfaces use clockwise front faces. glTF uses counterclockwise.
+        for triangle in index_values.as_chunks_mut::<3>().0 {
+            triangle.swap(1, 2);
+        }
         let index_accessor = self.index_accessor(&index_values);
         self.primitives += 1;
         self.triangles += (index_values.len() / 3) as u64;
@@ -379,7 +555,19 @@ impl GltfBuilder {
                 ),
                 true,
             ),
+            Some(MaterialDrawMode::Blend) => ("BLEND", None, false),
             Some(_) => return Err("MaterialBlendUnsupported"),
+            // IW world techniques encode their first blended colour layer as b0c0.
+            // Shadow/depth passes can disagree with the colour pass about coverage.
+            None if material.technique_set.as_str().starts_with("wc_")
+                && material
+                    .technique_set
+                    .as_str()
+                    .split('_')
+                    .any(|s| s.starts_with("b0c0")) =>
+            {
+                ("BLEND", None, false)
+            }
             None => match material.agreed_alpha_test_cutoff() {
                 Some(Some(cutoff)) => ("MASK", Some(cutoff), false),
                 _ => ("OPAQUE", None, false),
@@ -391,18 +579,42 @@ impl GltfBuilder {
             Some(MaterialCullFace::Front) => return Err("MaterialCullFrontUnsupported"),
             None => (true, false),
         };
-        let binding = single_color_binding(material)?;
-        let image = binding.image.ok_or("MaterialImageUnavailable")?;
-        let texture = self.texture(image, binding.sampler_state, catalog)?;
+        let binding = match single_color_binding(material) {
+            Ok(binding) => Some(binding),
+            Err(error) if self.scene_preview => {
+                self.project(error);
+                material
+                    .textures
+                    .iter()
+                    .find(|binding| binding.semantic == TS_COLOR_MAP && binding.image.is_some())
+            }
+            Err(error) => return Err(error),
+        };
+        let texture = binding
+            .and_then(|binding| binding.image.map(|image| (image, binding.sampler_state)))
+            .ok_or("MaterialImageUnavailable")
+            .and_then(|(image, sampler)| self.texture(image, sampler, catalog));
+        let texture = match texture {
+            Ok(texture) => Some(texture),
+            Err(error) if self.scene_preview => {
+                self.project(error);
+                None
+            }
+            Err(error) => return Err(error),
+        };
         let transform = format!("{:?}", material.color_map_transform()).to_lowercase();
         self.project("MaterialPbrPreview");
         if !coverage_exact {
-            self.project("MaterialCoverageOpaquePreview");
+            self.project(if alpha_mode == "BLEND" {
+                "MaterialCoverageBlendPreview"
+            } else {
+                "MaterialCoverageOpaquePreview"
+            });
         }
         if !cull_exact {
             self.project("MaterialDoubleSidedPreview");
         }
-        if binding.sampler_state & 0b111 >= 3 {
+        if binding.is_some_and(|binding| binding.sampler_state & 0b111 >= 3) {
             self.project("SamplerAnisotropyUnrepresented");
         }
 
@@ -410,7 +622,6 @@ impl GltfBuilder {
         let mut value = json!({
             "name": material.name.as_str(),
             "pbrMetallicRoughness": {
-                "baseColorTexture": {"index": texture},
                 "metallicFactor": 0.0,
                 "roughnessFactor": 1.0,
             },
@@ -423,13 +634,18 @@ impl GltfBuilder {
                 "draw_mode": format!("{:?}", material.agreed_draw_mode()),
                 "cull": format!("{:?}", material.cull_face()),
                 "color_transform": transform,
-                "sampler_state": binding.sampler_state,
+                "sampler_state": binding.map(|binding| binding.sampler_state),
                 "coverage_exact": coverage_exact,
                 "cull_exact": cull_exact,
                 "exact": false,
                 "projection": "P1a base-colour preview; IW shader response is not represented",
             }},
         });
+        if let Some(texture) = texture {
+            value["pbrMetallicRoughness"]["baseColorTexture"] = json!({"index": texture});
+        } else {
+            value["pbrMetallicRoughness"]["baseColorFactor"] = json!([0.38, 0.36, 0.33, 1.0]);
+        }
         if let Some(cutoff) = alpha_cutoff {
             value["alphaCutoff"] = json!(cutoff);
         }
@@ -611,9 +827,110 @@ fn single_color_binding(
         .filter(|binding| binding.semantic == TS_COLOR_MAP);
     let binding = bindings.next().ok_or("MaterialColorMapUnavailable")?;
     if bindings.next().is_some() {
+        // T6 layers additional color samplers alongside its primary colorMap.
+        let mut primary = material
+            .textures
+            .iter()
+            .filter(|texture| texture.semantic == TS_COLOR_MAP && texture.name_hash == 0xa0ab_1041);
+        if let (Some(base), None) = (primary.next(), primary.next()) {
+            return Ok(base);
+        }
         return Err("MaterialColorMapAmbiguous");
     }
     Ok(binding)
+}
+
+/// Persist primary light definitions and source color maps for the animated draw packets.
+/// Map preparation has already resolved family/material remaps at this point.
+pub fn export_film_materials(prepared: &crate::PreparedMatch, dir: &Path) -> std::io::Result<()> {
+    let names: std::collections::HashSet<String> =
+        serde_json::from_slice(&fs::read(dir.join("wanted.json"))?)?;
+    if let Some(draw) = &prepared.world.draw {
+        let lights: Vec<_> = draw
+            .primary_lights
+            .iter()
+            .map(|light| {
+                json!({
+                    "name": light.def_name,
+                    "type": light.light_type,
+                    "color": light.color,
+                    "direction": light.direction,
+                    "origin": light.origin,
+                    "radius": light.radius,
+                    "cos_outer": light.cos_outer,
+                    "cos_inner": light.cos_inner,
+                })
+            })
+            .collect();
+        fs::write(dir.join("lights.json"), serde_json::to_vec(&lights)?)?;
+    }
+    let catalog = &prepared.materials.population;
+    for material in &catalog.materials {
+        let tag = format!(
+            "{}-{}",
+            material.namespace.as_str(),
+            material.name.as_str().replace('/', "_")
+        );
+        if !names.contains(&tag) {
+            continue;
+        }
+        let binding = |semantic| {
+            material
+                .textures
+                .iter()
+                .find(|texture| texture.semantic == semantic)
+        };
+        let maps = [
+            (tag.clone(), single_color_binding(material).ok(), false),
+            (
+                format!("{tag}.normal"),
+                binding(asset_material::TS_NORMAL_MAP),
+                true,
+            ),
+            (
+                format!("{tag}.specular"),
+                binding(asset_material::TS_SPECULAR_MAP),
+                false,
+            ),
+        ];
+        for (file_name, texture, is_normal) in maps {
+            let Some(image) = texture
+                .and_then(|binding| binding.image)
+                .and_then(|index| catalog.images.get(index))
+                .and_then(|image| image.decoded.as_ref())
+            else {
+                continue;
+            };
+            let Ok((width, height, mut rgba)) =
+                asset_material::decoded_image_top_level_rgba8(image)
+            else {
+                continue;
+            };
+            if is_normal {
+                for pixel in rgba.as_chunks_mut::<4>().0 {
+                    let [x, y] = asset_material::decode_dxt5nm_xy([
+                        0.0,
+                        f32::from(pixel[1]) / 255.0,
+                        0.0,
+                        f32::from(pixel[3]) / 255.0,
+                    ]);
+                    // The Blender mesh importer flips the vertical UV coordinate.
+                    let inv_len = (x * x + y * y + 1.0).sqrt().recip();
+                    for (dst, axis) in pixel.iter_mut().zip([x, -y, 1.0]) {
+                        *dst = ((axis * inv_len * 0.5 + 0.5) * 255.0).round() as u8;
+                    }
+                    pixel[3] = 255;
+                }
+            }
+            use std::io::Write;
+            let mut file = BufWriter::new(fs::File::create(dir.join(file_name))?);
+            file.write_all(&width.to_le_bytes())?;
+            file.write_all(&height.to_le_bytes())?;
+            file.write_all(&rgba)?;
+            file.flush()?;
+        }
+    }
+    Ok(())
 }
 
 fn sampler_json(state: u8) -> Result<Value, &'static str> {

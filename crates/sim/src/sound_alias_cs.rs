@@ -21,8 +21,8 @@ impl SoundAliasCs {
             return 0;
         }
         let mut first_empty = None;
-        for i in 1..CS_SOUNDALIASES_SLOTS {
-            match self.slots[i].as_deref() {
+        for (i, slot) in self.slots.iter().enumerate().skip(1) {
+            match slot.as_deref() {
                 Some(existing) if existing == name => return i as u8,
                 None if first_empty.is_none() => first_empty = Some(i),
                 _ => {}

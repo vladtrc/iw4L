@@ -439,8 +439,7 @@ pub fn release_dir(root: &Path) -> Res<PathBuf> {
 const LEGAL_FILES: &[(&str, &str)] = &[
     ("LICENSE", "LICENSE"),
     ("NOTICE", "NOTICE"),
-    ("crates/ui/assets/OFL-Oxanium.txt", "OFL-Oxanium.txt"),
-    ("crates/console/assets/OFL-FiraMono.txt", "OFL-FiraMono.txt"),
+    ("crates/ui/assets/OFL-OpenMono.txt", "OFL-OpenMono.txt"),
 ];
 
 pub fn bundles(root: &Path, env: &Env, profile: &str) -> Res<()> {

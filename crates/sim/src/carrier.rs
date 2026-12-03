@@ -689,6 +689,105 @@ impl SimWorld {
         Ok(())
     }
 
+    /// Carry momentum across a staged input recording handoff.
+    pub fn prepare_input_actor_velocity(
+        &mut self,
+        id: ClientId,
+        velocity: [f32; 3],
+    ) -> Result<(), String> {
+        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
+            return Err("actor velocity must be prepared on an active cheat authority".into());
+        }
+        if velocity.iter().any(|value| !value.is_finite()) {
+            return Err("actor velocity must be finite".into());
+        }
+        let mut frame = self.frame();
+        if frame
+            .client_meta(id)
+            .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
+        {
+            return Err("actor velocity must be prepared alive".into());
+        }
+        let player = frame.player_mut(id).ok_or("actor has no player state")?;
+        player.velocity = velocity;
+        Ok(())
+    }
+
+    /// Set gravity for one actor in a staged input recording.
+    pub fn prepare_input_actor_gravity(
+        &mut self,
+        id: ClientId,
+        gravity: i32,
+    ) -> Result<(), String> {
+        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
+            return Err("actor gravity must be prepared on an active cheat authority".into());
+        }
+        if !(1..=800).contains(&gravity) {
+            return Err("actor gravity must be 1..800".into());
+        }
+        let mut frame = self.frame();
+        if frame
+            .client_meta(id)
+            .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
+        {
+            return Err("actor gravity must be prepared alive".into());
+        }
+        let player = frame.player_mut(id).ok_or("actor has no player state")?;
+        player.gravity = gravity;
+        Ok(())
+    }
+
+    /// Accelerate weapon transitions for a staged actor without changing movement time.
+    pub fn prepare_input_actor_weapon_rate(
+        &mut self,
+        id: ClientId,
+        rate: u8,
+    ) -> Result<(), String> {
+        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
+            return Err("actor weapon rate must be prepared on an active cheat authority".into());
+        }
+        if !(1..=8).contains(&rate) {
+            return Err("actor weapon rate must be 1..8".into());
+        }
+        let mut frame = self.frame();
+        if frame
+            .client_meta(id)
+            .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
+        {
+            return Err("actor weapon rate must be prepared alive".into());
+        }
+        frame.client_meta_mut(id).staged_weapon_rate = rate;
+        Ok(())
+    }
+
+    /// Omit movement collision for a staged actor during an airborne segment.
+    pub fn prepare_input_actor_air_clip(
+        &mut self,
+        id: ClientId,
+        disabled: bool,
+    ) -> Result<(), String> {
+        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
+            return Err("air collision override requires an active cheat authority".into());
+        }
+        let mut frame = self.frame();
+        if frame
+            .client_meta(id)
+            .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
+        {
+            return Err("air collision override requires a live actor".into());
+        }
+        frame.client_meta_mut(id).staged_air_clip_disabled = disabled;
+        Ok(())
+    }
+
+    /// Add a staged weapon using the usual inventory and ammo service.
+    pub fn prepare_input_actor_weapon(&mut self, id: ClientId, weapon: u32) -> Result<(), String> {
+        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
+            return Err("actor weapon must be prepared on an active cheat authority".into());
+        }
+        crate::script_player::give_weapon(&mut self.frame(), id, weapon, false)
+    }
+
     /// Prepare an unarmed actor using the normal inventory removal service.
     pub fn prepare_input_actor_unarmed(&mut self, id: ClientId) -> Result<(), String> {
         if self.input_program().is_some() {

@@ -95,6 +95,17 @@ impl Default for MenuAnim {
 
 impl MenuLerpFromScript {
     #[must_use]
+    pub fn duration_ms(&self) -> i32 {
+        [self.scale, self.alpha, self.x, self.y]
+            .iter()
+            .filter(|t| t.active())
+            .map(|t| libm::roundf(t.time * 1000.0) as i32)
+            .max()
+            .unwrap_or(0)
+            .max(0)
+    }
+
+    #[must_use]
     pub fn anim(&self, now_ms: i32) -> MenuAnim {
         MenuAnim {
             scale: self.scale.current_or(now_ms, MenuAnim::IDENTITY.scale),
@@ -176,15 +187,15 @@ fn parse_lerp_args(
     if !eq_kw(tokens, i, "from") {
         return None;
     }
-    let from = parse_f32(take(tokens, i)?)?;
+    let from = take_number(tokens, i)?;
     if !eq_kw(tokens, i, "to") {
         return None;
     }
-    let to = parse_f32(take(tokens, i)?)?;
+    let to = take_number(tokens, i)?;
     if !eq_kw(tokens, i, "over") {
         return None;
     }
-    let over = parse_f32(take(tokens, i)?)?;
+    let over = take_number(tokens, i)?;
     Some((
         kind,
         MenuTransition {
@@ -215,8 +226,12 @@ fn eq_kw(tokens: &[String], i: &mut usize, kw: &str) -> bool {
     }
 }
 
-fn parse_f32(s: &str) -> Option<f32> {
-    s.parse().ok()
+fn take_number(tokens: &[String], i: &mut usize) -> Option<f32> {
+    let token = take(tokens, i)?;
+    if token == "-" {
+        return take(tokens, i)?.parse::<f32>().ok().map(|value| -value);
+    }
+    token.parse().ok()
 }
 
 fn tokenize_menu_script(script: &str) -> Vec<String> {

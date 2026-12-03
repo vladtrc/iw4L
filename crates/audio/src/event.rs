@@ -84,6 +84,24 @@ impl AudioEvent {
     }
 }
 
+pub(crate) fn viewmodel_life(
+    snapshot: &sim::Snapshot,
+    viewer: sim::ClientId,
+) -> Option<sim::LifeSequence> {
+    let local = snapshot.meta.for_client(viewer)?;
+    let subject = if local.killcam_hud.is_some() {
+        let (_, player) = snapshot
+            .players
+            .iter()
+            .find(|(client, _)| *client == viewer)?;
+        let focus = sim::ClientId(u32::try_from(player.kill_cam_client_num).ok()?);
+        snapshot.meta.for_client(focus)?
+    } else {
+        local
+    };
+    (subject.lifecycle == sim::ClientLifecycle::Alive).then_some(local.life_sequence)
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct EventContext {
     pub local_life: Option<(u32, u32)>,

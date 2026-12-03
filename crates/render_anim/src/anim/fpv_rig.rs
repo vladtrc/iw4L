@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bevy::math::{Mat4, Vec3};
+use bevy::math::{Mat4, Quat, Vec3};
 use render_scene::SmodelPassMaterial;
 
 use crate::anim::fpv_pose::{
@@ -12,9 +12,9 @@ use crate::anim::fpv_pose::{
 };
 use crate::anim::xmodel_pose::{FpvSurfOwner, SkinLayout, build_skin_layout};
 use crate::draw::FpvSurfaceDraw;
-use anim_iw4::PartBits;
 use anim_iw4::surface_hidden;
-use asset_game::{FpvAssembly, FpvClipTracks, FpvPartRole};
+use anim_iw4::{Local, PartBits};
+use asset_game::{FpvAssembly, FpvClipTracks, FpvPartRole, WeaponAnimSlot};
 use asset_model::FpvMeshCatalog;
 use xmodel_runtime::AnimInstance;
 
@@ -229,8 +229,10 @@ impl PreparedFpvModel {
 
 struct ComposedPart {
     model: Arc<PreparedFpvModel>,
+    role: FpvPartRole,
     owner: FpvSurfOwner,
     bone_base: usize,
+    model_swap: Option<Vec<(usize, Mat4)>>,
 }
 
 pub struct PreparedFpvComposition {
@@ -268,8 +270,10 @@ impl PreparedFpvComposition {
             }
             parts.push(ComposedPart {
                 model,
+                role: part.role,
                 owner: surf_owner(part.role),
                 bone_base: part.bone_base,
+                model_swap: None,
             });
         }
         Ok(Self {
@@ -285,6 +289,93 @@ impl PreparedFpvComposition {
 
     pub fn refusal(&self) -> Option<&FpvMandatoryRefusal> {
         self.refusal.as_ref()
+    }
+
+    pub(super) fn with_weapon_model(&self, donor: &Self) -> Result<Self, String> {
+        use FpvPartRole::{Attachment, Gun};
+
+        let visual = |part: &ComposedPart| matches!(part.role, Gun | Attachment);
+        let native = self.assembly.dobj();
+        let replacement = donor.assembly.dobj();
+        let native_gun = self
+            .parts
+            .iter()
+            .find(|part| part.role == Gun)
+            .ok_or("native rig has no gun")?;
+        let donor_gun = donor
+            .parts
+            .iter()
+            .find(|part| part.role == Gun)
+            .ok_or("donor rig has no gun")?;
+        let native_rest = native.compose(&native.bind_locals(), Mat4::IDENTITY);
+        let donor_rest = replacement.compose(&replacement.bind_locals(), Mat4::IDENTITY);
+        let align = native_rest[native_gun.bone_base] * donor_rest[donor_gun.bone_base].inverse();
+
+        let mut donor_parts = Vec::new();
+        let mut source_bones = HashMap::new();
+        let mut native_scopes = self.parts.iter().filter(|part| part.role == Attachment);
+        for part in donor.parts.iter().filter(|part| visual(part)) {
+            if let Some(refusal) = part.model.refusal() {
+                return Err(refusal.to_string());
+            }
+            let slot = &replacement.models[replacement.bones[part.bone_base].model];
+            let native_part = if part.role == Gun {
+                Some(native_gun)
+            } else {
+                native_scopes.next()
+            };
+            let native_range = native_part.map(|part| {
+                let slot = &native.models[native.bones[part.bone_base].model];
+                slot.base..slot.base + slot.bone_count
+            });
+            let mut transforms = Vec::with_capacity(slot.bone_count);
+            for index in slot.base..slot.base + slot.bone_count {
+                let bone = &replacement.bones[index];
+                let source = native_range
+                    .clone()
+                    .and_then(|mut range| range.find(|&i| native.bones[i].name == bone.name))
+                    .or_else(|| {
+                        bone.parent
+                            .and_then(|parent| source_bones.get(&parent).copied())
+                    })
+                    .unwrap_or(native_gun.bone_base);
+                source_bones.insert(index, source);
+                let correction = native.bones[source].bind_world
+                    * native_rest[source].inverse()
+                    * align
+                    * donor_rest[index]
+                    * bone.bind_world.inverse();
+                transforms.push((source, correction));
+            }
+            donor_parts.push(ComposedPart {
+                model: Arc::clone(&part.model),
+                role: part.role,
+                owner: part.owner,
+                bone_base: part.bone_base,
+                model_swap: Some(transforms),
+            });
+        }
+        let mut parts = Vec::with_capacity(self.parts.len());
+        for part in &self.parts {
+            if part.bone_base == native_gun.bone_base {
+                parts.append(&mut donor_parts);
+            }
+            if !visual(part) {
+                parts.push(ComposedPart {
+                    model: Arc::clone(&part.model),
+                    role: part.role,
+                    owner: part.owner,
+                    bone_base: part.bone_base,
+                    model_swap: None,
+                });
+            }
+        }
+        let refusal = parts.iter().find_map(|part| part.model.refusal()).cloned();
+        Ok(Self {
+            assembly: Arc::clone(&self.assembly),
+            parts,
+            refusal,
+        })
     }
 }
 
@@ -368,7 +459,219 @@ pub struct PreparedFpvRig {
     pub geometry: PreparedFpvGeometry,
 }
 
+const PLAYBACK_HALF_LIFE_SECS: f32 = 0.04;
+const PLAYBACK_RETURN_SECS: f32 = 0.16;
+// Allow a small forward gesture before pulling a foreign clip back toward the camera.
+const FOREIGN_GUN_FORWARD_TRAVEL: f32 = 2.0;
+
+/// A donor clip bound by bone name to the current viewmodel.
+pub(crate) struct BorrowedAnimation {
+    clip: Arc<asset_anim::AnimClip>,
+    slot: usize,
+    elapsed: f32,
+    generation: u64,
+    tracks: Vec<Option<usize>>,
+    displayed: Option<Vec<Local>>,
+    foreign_gun_root: Option<usize>,
+    depth_offset: Vec3,
+}
+
+impl BorrowedAnimation {
+    pub(crate) fn start(
+        playback: &mut Option<Self>,
+        rig: &PreparedFpvRig,
+        slot: usize,
+        clip: Arc<asset_anim::AnimClip>,
+    ) -> Result<(), &'static str> {
+        if !clip.duration().is_finite() || clip.duration() <= 0.0 {
+            return Err("clip has no playable duration");
+        }
+        let tracks = rig
+            .playback_tracks(slot, &clip)
+            .ok_or("clip shares no bones with the held viewmodel")?;
+        let (displayed, depth_offset) = playback
+            .take()
+            .filter(|old| old.generation == rig.generation())
+            .map_or((None, Vec3::ZERO), |old| (old.displayed, old.depth_offset));
+        let foreign_gun_root = rig.foreign_gun_root(&clip);
+        *playback = Some(Self {
+            clip,
+            slot,
+            elapsed: 0.0,
+            generation: rig.generation(),
+            tracks,
+            displayed,
+            foreign_gun_root,
+            depth_offset,
+        });
+        Ok(())
+    }
+
+    pub(crate) fn advance(
+        playback: &mut Option<Self>,
+        rig: &PreparedFpvRig,
+        dt: f32,
+        right: &[PosedClip<'_>],
+        left: &[PosedClip<'_>],
+    ) -> Option<Result<FpvHandPose, String>> {
+        let current = playback.as_mut()?;
+        if current.elapsed >= current.clip.duration() + PLAYBACK_RETURN_SECS {
+            *playback = None;
+            return None;
+        }
+        if current.generation != rig.generation() {
+            let Some(tracks) = rig.playback_tracks(current.slot, &current.clip) else {
+                *playback = None;
+                return None;
+            };
+            current.tracks = tracks;
+            current.generation = rig.generation();
+            current.displayed = None;
+            current.foreign_gun_root = rig.foreign_gun_root(&current.clip);
+            current.depth_offset = Vec3::ZERO;
+        }
+        let pose = current.pose(rig, dt, right, left);
+        if pose.is_err() {
+            *playback = None;
+        }
+        Some(pose)
+    }
+
+    fn pose(
+        &mut self,
+        rig: &PreparedFpvRig,
+        dt: f32,
+        right: &[PosedClip<'_>],
+        left: &[PosedClip<'_>],
+    ) -> Result<FpvHandPose, String> {
+        let duration = self.clip.duration();
+        let end = duration + PLAYBACK_RETURN_SECS;
+        let next = (self.elapsed + dt).min(end);
+        let native = || {
+            if right.is_empty() {
+                Ok(rig.composition.assembly.dobj().bind_locals())
+            } else {
+                rig.clip_locals(0, right, left, None)
+            }
+        };
+        let displayed = match &mut self.displayed {
+            Some(pose) => pose,
+            slot @ None => slot.insert(native()?),
+        };
+        let (target, weight) = if next <= duration {
+            let sample = PosedClip {
+                node: self.slot,
+                clip: &self.clip,
+                time: next,
+                weight: 1.0,
+            };
+            let target = rig.clip_locals(0, right, left, Some((&sample, &self.tracks)))?;
+            (target, 1.0 - (-dt / PLAYBACK_HALF_LIFE_SECS).exp2())
+        } else {
+            // Reach the current controller pose exactly on the last transition frame.
+            let start = self.elapsed.max(duration);
+            (native()?, (next - start) / (end - start))
+        };
+        for (bone, target) in displayed.iter_mut().zip(target) {
+            if weight >= 1.0 {
+                *bone = target;
+            } else {
+                bone.translation = Vec3::from_array(bone.translation)
+                    .lerp(Vec3::from_array(target.translation), weight)
+                    .to_array();
+                bone.rotation = Quat::from_array(bone.rotation)
+                    .slerp(Quat::from_array(target.rotation), weight)
+                    .to_array();
+            }
+        }
+        self.elapsed = next;
+        let mut pose = rig.pose_from_locals(0, Vec3::ZERO, displayed);
+        if next <= duration
+            && let Some(gun) = self.foreign_gun_root
+            && !right.is_empty()
+            && let Ok(reference) = native()
+        {
+            self.depth_offset = rig.foreign_depth_offset(gun, &reference, &pose);
+        } else {
+            // Carry the visible placement through a restart and the return to live animation.
+            self.depth_offset *= 1.0 - weight;
+        }
+        if self.depth_offset != Vec3::ZERO {
+            pose.offset += self.depth_offset;
+            for bone in &mut pose.bolt.bones {
+                bone.w_axis += self.depth_offset.extend(0.0);
+            }
+        }
+        Ok(pose)
+    }
+}
+
+fn unpack_tracks(tracks: &[u16]) -> Vec<Option<usize>> {
+    tracks
+        .iter()
+        .map(|&bone| (bone != FpvClipTracks::NONE).then_some(usize::from(bone)))
+        .collect()
+}
+
+fn is_ads_overlay(slot: usize) -> bool {
+    slot == WeaponAnimSlot::AdsUp.index() || slot == WeaponAnimSlot::AdsDown.index()
+}
+
 impl PreparedFpvRig {
+    fn foreign_gun_root(&self, clip: &asset_anim::AnimClip) -> Option<usize> {
+        if self
+            .clips
+            .iter()
+            .flatten()
+            .flatten()
+            .any(|own| std::ptr::eq(own.as_ref(), clip))
+        {
+            return None;
+        }
+        self.composition
+            .assembly
+            .parts()
+            .iter()
+            .find(|part| part.role == FpvPartRole::Gun)
+            .map(|part| part.bone_base)
+    }
+
+    fn foreign_depth_offset(&self, gun: usize, native: &[Local], played: &FpvHandPose) -> Vec3 {
+        let assembly = &self.composition.assembly;
+        let world = assembly.dobj().compose(native, Mat4::IDENTITY);
+        let camera = assembly.camera_bone().unwrap_or(assembly.view_bone());
+        let native_from_world = tag_view_to_bevy_camera() * world[camera].inverse();
+        let native_z = native_from_world
+            .transform_point3(world[gun].w_axis.truncate())
+            .z;
+        let played_z = played
+            .lens
+            .inverse()
+            .transform_point3(played.bolt.bones[gun].w_axis.truncate())
+            .z;
+
+        // Bevy looks down -Z. Apply the excess along the lens axis to the whole assembly.
+        let excess = native_z - played_z - FOREIGN_GUN_FORWARD_TRAVEL;
+        if excess.is_finite() && excess > 0.0 {
+            played.lens.z_axis.truncate() * excess
+        } else {
+            Vec3::ZERO
+        }
+    }
+
+    fn playback_tracks(
+        &self,
+        slot: usize,
+        clip: &asset_anim::AnimClip,
+    ) -> Option<Vec<Option<usize>>> {
+        let tracks = if self.owns_clip(0, slot, clip) {
+            unpack_tracks(self.tracks[0].get(slot)?.as_deref()?)
+        } else {
+            self.composition.assembly.dobj().tracks_for(clip)
+        };
+        tracks.iter().any(Option::is_some).then_some(tracks)
+    }
+
     /// A plan holding this generation is a plan whose indices, ranges,
     /// materials and draws are this rig's.
     pub fn generation(&self) -> u64 {
@@ -561,7 +864,8 @@ impl PreparedFpvRig {
         anims: &[PosedClip<'_>],
         offset: Vec3,
     ) -> Result<FpvHandPose, String> {
-        self.pose_clips(hand, anims, &[], offset)
+        let locals = self.clip_locals(hand, anims, &[], None)?;
+        Ok(self.pose_from_locals(hand, offset, &locals))
     }
 
     pub fn combines_hands(&self) -> bool {
@@ -583,44 +887,54 @@ impl PreparedFpvRig {
         right: &[PosedClip<'_>],
         left: &[PosedClip<'_>],
     ) -> Result<FpvHandPose, String> {
-        self.pose_clips(0, right, left, Vec3::ZERO)
+        let locals = self.clip_locals(0, right, left, None)?;
+        Ok(self.pose_from_locals(0, Vec3::ZERO, &locals))
     }
 
-    fn pose_clips(
+    fn clip_locals(
         &self,
         hand: usize,
         anims: &[PosedClip<'_>],
         left: &[PosedClip<'_>],
-        offset: Vec3,
-    ) -> Result<FpvHandPose, String> {
-        if hand >= 2 || anims.is_empty() {
+        borrowed: Option<(&PosedClip<'_>, &[Option<usize>])>,
+    ) -> Result<Vec<Local>, String> {
+        if hand >= 2 || (anims.is_empty() && borrowed.is_none()) {
             return Err("no active clips for requested hand".into());
         }
-        for (source, anim) in anims
-            .iter()
-            .map(|anim| (hand, anim))
-            .chain(left.iter().map(|anim| (1, anim)))
-        {
-            if !self.owns_clip(source, anim) {
-                return Err(format!(
-                    "hand {source} slot {} clip `{}` differs from prepared rig",
-                    anim.node, anim.clip.name
-                ));
-            }
-        }
-        let bound: Vec<(&PosedClip<'_>, Vec<Option<usize>>, usize)> = anims
-            .iter()
-            .map(|anim| (anim, hand))
-            .chain(left.iter().map(|anim| (anim, 1)))
-            .filter_map(|(anim, source)| {
-                let tracks = self.tracks[source].get(anim.node)?.as_ref()?;
-                let bones = tracks
-                    .iter()
-                    .map(|&bone| (bone != FpvClipTracks::NONE).then_some(usize::from(bone)))
-                    .collect();
-                Some((anim, bones, source))
+        // An action (including reload) needs the held weapon's ADS pose even at the hip.
+        // Conversely, playing an ADS clip needs the controller's underlying action.
+        let primary = anims.iter().filter(|native| {
+            borrowed.is_none_or(|(played, _)| {
+                !matches!(
+                    WeaponAnimSlot::from_index(played.node),
+                    Some(WeaponAnimSlot::Melee | WeaponAnimSlot::MeleeCharge)
+                ) && is_ads_overlay(native.node) != is_ads_overlay(played.node)
             })
-            .collect();
+        });
+        let mut bound =
+            Vec::with_capacity(anims.len() + left.len() + usize::from(borrowed.is_some()));
+        for (source, anim, borrowed) in primary
+            .map(|anim| (hand, anim, None))
+            .chain(borrowed.map(|(anim, tracks)| (hand, anim, Some(tracks))))
+            .chain(left.iter().map(|anim| (1, anim, None)))
+        {
+            let bones = if let Some(tracks) = borrowed {
+                std::borrow::Cow::Borrowed(tracks)
+            } else {
+                if !self.owns_clip(source, anim.node, anim.clip) {
+                    return Err(format!(
+                        "hand {source} slot {} clip `{}` differs from prepared rig",
+                        anim.node, anim.clip.name
+                    ));
+                }
+                let Some(tracks) = self.tracks[source].get(anim.node).and_then(Option::as_ref)
+                else {
+                    continue;
+                };
+                std::borrow::Cow::Owned(unpack_tracks(tracks))
+            };
+            bound.push((anim, bones, source));
+        }
         if !bound
             .iter()
             .any(|(_, bones, _)| bones.iter().any(Option::is_some))
@@ -628,8 +942,7 @@ impl PreparedFpvRig {
             return Err("active clips have no bound skeleton tracks".into());
         }
         let full_body = |anim: &PosedClip<'_>| {
-            anim.node != asset_game::WeaponAnimSlot::AdsUp.index()
-                && anim.node != asset_game::WeaponAnimSlot::AdsDown.index()
+            !is_ads_overlay(anim.node)
                 && anim
                     .clip
                     .tracks
@@ -662,10 +975,16 @@ impl PreparedFpvRig {
                 }),
             })
             .collect();
-        let assembly = &self.composition.assembly;
-        let world = assembly
+        Ok(self
+            .composition
+            .assembly
             .dobj()
-            .pose(&instances, &self.parts, Mat4::IDENTITY);
+            .calc_anim(&instances, &self.parts))
+    }
+
+    fn pose_from_locals(&self, hand: usize, offset: Vec3, locals: &[Local]) -> FpvHandPose {
+        let assembly = &self.composition.assembly;
+        let world = assembly.dobj().compose(locals, Mat4::IDENTITY);
         let mut skin = assembly.dobj().skin_matrices(&world);
         for &bone in assembly.collapsed_bones() {
             if let (Some(skin), Some(world)) = (skin.get_mut(bone), world.get(bone)) {
@@ -698,7 +1017,7 @@ impl PreparedFpvRig {
                 }
             })
             .collect();
-        Ok(FpvHandPose {
+        FpvHandPose {
             generation: self.generation,
             skin,
             eye_from_world,
@@ -708,7 +1027,7 @@ impl PreparedFpvRig {
                 bones,
                 tags: self.tags,
             },
-        })
+        }
     }
 
     pub fn gpu_skin_jobs(
@@ -732,8 +1051,24 @@ impl PreparedFpvRig {
             if bone_count == 0 {
                 return None;
             }
-            let bone_end = part.bone_base.checked_add(bone_count)?;
-            let matrices = pose.skin.get(part.bone_base..bone_end)?;
+            let bones = if let Some(transforms) = &part.model_swap {
+                transforms
+                    .iter()
+                    .map(|(index, correction)| {
+                        Some(
+                            (pose.eye_from_world * *pose.skin.get(*index)? * *correction)
+                                .to_cols_array_2d(),
+                        )
+                    })
+                    .collect::<Option<Vec<_>>>()?
+            } else {
+                let bone_end = part.bone_base.checked_add(bone_count)?;
+                pose.skin
+                    .get(part.bone_base..bone_end)?
+                    .iter()
+                    .map(|matrix| (pose.eye_from_world * *matrix).to_cols_array_2d())
+                    .collect()
+            };
             let shape = self.skin_shapes[index].get_or_init(|| {
                 crate::anim::xmodel_pose::packed_skin_shape(skel, 0, &model.layout, |_| false)
             });
@@ -762,10 +1097,7 @@ impl PreparedFpvRig {
                         .collect()
                 },
                 shape: Arc::clone(shape),
-                bones: matrices
-                    .iter()
-                    .map(|matrix| (pose.eye_from_world * *matrix).to_cols_array_2d())
-                    .collect(),
+                bones: bones.into(),
                 destination: u32::try_from(slot.dest_base).ok()?,
                 offset: pose.offset.to_array(),
             });
@@ -773,11 +1105,11 @@ impl PreparedFpvRig {
         Some(jobs)
     }
 
-    fn owns_clip(&self, hand: usize, anim: &PosedClip<'_>) -> bool {
+    fn owns_clip(&self, hand: usize, slot: usize, sample: &asset_anim::AnimClip) -> bool {
         self.clips
             .get(hand)
-            .and_then(|clips| clips.get(anim.node))
+            .and_then(|clips| clips.get(slot))
             .and_then(Option::as_ref)
-            .is_some_and(|clip| std::ptr::eq(clip.as_ref(), anim.clip))
+            .is_some_and(|clip| std::ptr::eq(clip.as_ref(), sample))
     }
 }

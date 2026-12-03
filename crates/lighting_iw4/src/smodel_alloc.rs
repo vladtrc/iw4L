@@ -220,8 +220,7 @@ impl<'a> SModelLightingGlob<'a> {
         self.counters.any_new_lighting = false;
         let word_count = smodel_lighting_bits_words(self.smodel_count);
         let mut visited = 0u32;
-        for word_i in 0..word_count {
-            let mut bits = self.lighting_bits[word_i];
+        for (word_i, mut bits) in self.lighting_bits[..word_count].iter().copied().enumerate() {
             while let Some(local) = smodel_lighting_msb_local_bit(bits) {
                 if local > 0x1f {
                     break;

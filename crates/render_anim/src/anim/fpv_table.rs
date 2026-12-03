@@ -104,6 +104,14 @@ impl FpvWeaponTable {
         self.owner.meshes.identity()
     }
 
+    pub fn scope_donor(&self, held: u32) -> u32 {
+        self.owner
+            .weapon_visuals
+            .iter()
+            .find_map(|&(source, donor)| (source == held).then_some(donor))
+            .unwrap_or_else(|| assets::viewmodel_scope_donor(held))
+    }
+
     pub fn facts_of(&self, weapon: u32) -> Option<WeaponFpvFacts> {
         self.facts.get(weapon as usize).copied().flatten()
     }
@@ -185,6 +193,7 @@ impl FpvWeaponTable {
 
 #[derive(Clone)]
 pub(super) struct FpvPreparationOwner {
+    pub(super) weapon_visuals: Vec<(u32, u32)>,
     pub(super) materials: Arc<RuntimeMaterialCatalog>,
     pub(super) images: Arc<Vec<Option<Handle<Image>>>>,
     pub(super) weapons: Arc<WeaponRegistry>,
@@ -195,6 +204,10 @@ pub(super) struct FpvPreparationOwner {
 
 impl FpvPreparationOwner {
     pub(super) fn same(&self, other: &Self) -> bool {
+        self.weapon_visuals == other.weapon_visuals && self.same_content(other)
+    }
+
+    pub(super) fn same_content(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.materials, &other.materials)
             && Arc::ptr_eq(&self.images, &other.images)
             && Arc::ptr_eq(&self.weapons, &other.weapons)

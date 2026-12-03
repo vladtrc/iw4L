@@ -126,8 +126,8 @@ pub async fn load_prepared_match_with_atlas(
     for (_, _, path) in &atlas_zones {
         image_trees.adopt_zone(path);
     }
-    if let Some((_, _, path)) = &multiplayer {
-        image_trees.adopt_zone(path);
+    if let Some(scene) = &multiplayer {
+        image_trees.adopt_zone(&scene.path);
     }
     image_trees.retain(|ns| families.enabled(ns.as_str()));
     diag::info!(
@@ -270,7 +270,7 @@ pub async fn load_prepared_match_with_atlas(
         }
     };
 
-    if let Some((recipe, world, path)) = &multiplayer {
+    if let Some(scene) = &multiplayer {
         if profile != asset_core::RuntimeProfile::Multiplayer {
             return MatchLoadOutcome::Refused(
                 "scene multiplayer source is not a multiplayer map".into(),
@@ -278,12 +278,11 @@ pub async fn load_prepared_match_with_atlas(
         }
         if let Err(error) = super::multiplayer::replace_world(
             &mut loaded,
-            recipe,
-            world,
-            path,
+            scene,
             &zone_name,
             &progress,
             &common_film_visions,
+            atlas_regions.first().copied().flatten(),
         ) {
             return MatchLoadOutcome::Refused(error);
         }
@@ -324,7 +323,9 @@ pub async fn load_prepared_match_with_atlas(
         Ok(performances) => performances,
         Err(error) => return MatchLoadOutcome::Refused(error),
     };
-    world.source_namespace = map_namespace;
+    if multiplayer.is_none() {
+        world.source_namespace = map_namespace;
+    }
     let mut player_anim_sources = map_payloads.take_animations(map_family);
     player_anim_sources.compile();
     report.push(player_anim_sources.compile_report_line());

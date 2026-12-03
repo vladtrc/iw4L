@@ -1035,20 +1035,7 @@ impl Solver {
         }) else {
             return false;
         };
-        let collision = PlayerCollision {
-            entity_bodies: None,
-            shared: None,
-            brushes: &world.brushes,
-            bsp: &world.bsp,
-            mesh: &world.mesh,
-            glass_damage: &[],
-            bodies: &[],
-            self_entnum: 0,
-            cmodels: &world.cmodels.models,
-            linked_brushes: &[],
-            model_brushes: &[],
-            offset: world_offset(n),
-        };
+        let collision = PlayerCollision::world(world.clip(), n, Default::default(), &[], 0);
         let trace = |start: [f32; 3], end: [f32; 3]| {
             collision.trace(GroundTraceInput {
                 start,

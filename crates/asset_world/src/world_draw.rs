@@ -1232,12 +1232,11 @@ fn decode_lightmaps(
     let mut pages = Vec::with_capacity(retain);
     let mut decoded = 0usize;
     let mut last_err = None;
-    for i in 0..retain {
+    for (i, pair) in geometry.lightmaps[..retain].iter().enumerate() {
         if needed.is_some_and(|needed| !needed.contains(&i)) {
             pages.push(None);
             continue;
         }
-        let pair = geometry.lightmaps[i];
         match decode_lightmap_pair(s, pair.primary, pair.secondary) {
             Ok(page) => {
                 pages.push(Some(page));

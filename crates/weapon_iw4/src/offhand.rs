@@ -270,7 +270,7 @@ pub fn weapon_offhand_start(hand: &mut WeaponHandState, cmd: &mut WeaponCmd) {
     }
     let row = offhand_row(&cmd.offhand, cmd.offhand.off_hand_index as u32);
     let fire_time = row.map(|r| r.fire_time_ms).unwrap_or(0).max(0);
-    let fire_delay = row.map(|r| r.fire_delay_ms).unwrap_or(0).max(0);
+    let fire_delay = row.map(|r| r.fire_delay_ms).unwrap_or(0).max(1);
     hand.weaponstate = WeaponState::OffhandStart as i32;
     hand.weapon_time = fire_time;
 

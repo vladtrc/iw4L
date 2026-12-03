@@ -492,10 +492,9 @@ pub(crate) fn packed_skin_shape(
             vertex.bones = skin.bones.map(u32::from);
             vertex.weights[0] = f32::from(skin.primary_is_zero());
             if !rigid[source] {
-                for extra in 1..4 {
+                for (extra, weight) in vertex.weights.iter_mut().enumerate().skip(1) {
                     if skin.has_extra_weight(extra) {
-                        vertex.weights[extra] =
-                            dpvs_iw4::skin_blend_weight(skin.extra_weight(extra));
+                        *weight = dpvs_iw4::skin_blend_weight(skin.extra_weight(extra));
                     }
                 }
             }

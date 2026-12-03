@@ -27,6 +27,8 @@ pub struct PendingSplash {
 #[derive(Resource, Default)]
 pub(crate) struct SplashSlots {
     pub slots: [SplashSlot; SPLASH_SLOT_COUNT],
+    open: hud_iw4::MenuLerpFromScript,
+    close: hud_iw4::MenuLerpFromScript,
 }
 #[derive(Component)]
 pub(crate) struct SplashRaster;
@@ -253,6 +255,7 @@ fn activate_pending(
     pending: &mut PendingSplash,
     slots: &mut SplashSlots,
     table: Option<&CapturedStringTable>,
+    catalog: Option<&MenuCatalog>,
     now_ms: i32,
 ) -> Option<String> {
     let key = pending.key.take()?;
@@ -265,13 +268,26 @@ fn activate_pending(
     };
     let duration_ms = splash_duration_ms(table.cell(row, SPLASH_COL_DURATION));
     let (index, slot) = activate_splash(0, row, duration_ms, pending.optional_number, now_ms);
+    let menu_name = table.cell(row, SPLASH_COL_MENU);
+    let menu = catalog.and_then(|catalog| catalog.get(menu_name));
+    let end_ms = now_ms.saturating_add(duration_ms);
+    slots.open = menu.map_or_else(hud_iw4::MenuLerpFromScript::default, |menu| {
+        item_run_script_lerp(&menu.on_open, now_ms)
+    });
+    slots.close = menu.map_or_else(hud_iw4::MenuLerpFromScript::default, |menu| {
+        item_run_script_lerp(&menu.on_close_request, end_ms)
+    });
     slots.slots[index] = slot;
     None
 }
 
 fn expire_slots(slots: &mut SplashSlots, now_ms: i32) {
     for slot in &mut slots.slots {
-        if slot.expired(now_ms) {
+        let close_end = slot
+            .start_ms
+            .saturating_add(slot.duration_ms)
+            .saturating_add(slots.close.duration_ms());
+        if slot.live() && now_ms > close_end {
             *slot = SplashSlot::default();
         }
     }
@@ -332,7 +348,13 @@ impl SplashDisplay<'_, '_> {
                 "mp/splashTable.csv was not in the UI-zone StringTable walk"
             );
         }
-        if let Some(miss) = activate_pending(&mut self.pending, &mut self.slots, table, now_ms) {
+        if let Some(miss) = activate_pending(
+            &mut self.pending,
+            &mut self.slots,
+            table,
+            catalog.as_deref(),
+            now_ms,
+        ) {
             diag::warn_once!(Ui, "splashTable has no row `{key}`", key = miss);
             self.hide();
             return;
@@ -425,7 +447,11 @@ impl SplashDisplay<'_, '_> {
             localize: strings.as_ref().map(|s| &s.0),
             input: input.as_deref(),
         };
-        let lerp = item_run_script_lerp(&menu.on_open, live.start_ms);
+        let lerp = if live.expired(now_ms) {
+            &self.slots.close
+        } else {
+            &self.slots.open
+        };
         for command in &lerp.leftover {
             diag::warn_once!(
                 Ui,

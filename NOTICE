@@ -11,22 +11,13 @@ IW4L is licensed under the Apache License, Version 2.0; see LICENSE.
 Third-party material bundled with this repository
 --------------------------------------------------------------------------------
 
-Both fonts below are compiled into the IW4L binary with `include_bytes!`, so
-they are redistributed with every build. The binary also embeds this NOTICE,
-LICENSE, both licence texts and THIRD-PARTY-LICENSES.txt; `iw4l licenses`
-prints them.
+IW4L embeds OpenMono Regular v1.001 for its interface and console.
+Run `iw4l licenses` to print the bundled notices and licenses.
 
-Oxanium (crates/ui/assets/Oxanium-Regular.ttf)
-  Copyright 2019 The Oxanium Project Authors
-  https://github.com/sevmeyer/oxanium
-  SIL Open Font License 1.1 — full text in crates/ui/assets/OFL-Oxanium.txt
-
-Fira Mono (crates/console/assets/FiraMono-Regular.ttf)
-  Digitized data copyright (c) 2012-2015, The Mozilla Foundation and Telefonica S.A.
-  https://github.com/mozilla/Fira
-  Unmodified ttf/FiraMono-Regular.ttf from revision
-  fd8c8c0a3d353cd99e8ca1662942d165e6961407.
-  SIL Open Font License 1.1 — full text in crates/console/assets/OFL-FiraMono.txt
+OpenMono (crates/ui/assets/OpenMono-Regular.ttf)
+  Copyright 2015–2026 Renzhi Li, 2025 Ahmed Hatem, 2026 Anomaly
+  https://github.com/anomalyco/openmono/tree/v1.001
+  SIL Open Font License 1.1 — full text in crates/ui/assets/OFL-OpenMono.txt
 
 --------------------------------------------------------------------------------
 Third-party source code

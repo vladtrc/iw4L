@@ -29,7 +29,4 @@ pub fn initialize_runtime() {
     });
 }
 
-pub const FONT_LICENSES: [(&str, &str); 2] = [
-    ("OFL-Oxanium.txt", ui::FONT_LICENSE),
-    ("OFL-FiraMono.txt", console::FONT_LICENSE),
-];
+pub const FONT_LICENSE: (&str, &str) = ("OFL-OpenMono.txt", ui::FONT_LICENSE);

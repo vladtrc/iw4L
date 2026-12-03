@@ -216,6 +216,7 @@ pub fn predict_player(
             old_buttons: state.old_buttons,
             old_angles: state.old_angles.unwrap_or(cmd.angles),
             msec: delta.min(200),
+            time_scale: 1,
             can_fire,
         };
         let mut animator = PlayerWeaponAnimation {

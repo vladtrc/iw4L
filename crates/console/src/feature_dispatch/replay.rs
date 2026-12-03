@@ -121,6 +121,9 @@ pub(crate) fn route_replay_commands(
                     Ok(film) => film,
                     Err(error) => {
                         echo(format!("render: {error}"), console, line);
+                        if std::env::var_os("IW4L_FILM_BATCH").is_some() {
+                            commands.write_message(AppExit::error());
+                        }
                         continue;
                     }
                 };
@@ -152,7 +155,12 @@ pub(crate) fn route_replay_commands(
                         );
                         commands.insert_resource(film);
                     }
-                    Err(error) => echo(format!("render: {error}"), console, line),
+                    Err(error) => {
+                        echo(format!("render: {error}"), console, line);
+                        if std::env::var_os("IW4L_FILM_BATCH").is_some() {
+                            commands.write_message(AppExit::error());
+                        }
+                    }
                 }
             }
 

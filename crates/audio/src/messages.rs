@@ -77,6 +77,7 @@ pub struct BoundWeaponSound {
     pub index: usize,
     pub origin_inches: Option<[f32; 3]>,
     pub snd_ent: Option<u32>,
+    pub volume_scale: f32,
 }
 
 #[derive(Clone, Debug)]

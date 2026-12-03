@@ -115,6 +115,8 @@ a longer route to retain all inputs.
   deployable gadgets when there is room in their equipment ammo slot.
 * `give` searches one completion list: `give ammo`, `give killstreak/uav`, or `give weapon/iw5:msr [attachment...]`. Search by any part of the name, then accept the suggested item.
 * `give killstreak/care_package` and `give killstreak/pave_low` acquire rewards without activating them. Available familiar names appear alongside script names in autocomplete.
+* `give visuals t5:l96a1` uses that weapon’s first-person model and scope on the held weapon. Its firing, animations and sounds still come from the held weapon. The appearance follows the player into recordings and killcams. Use `give visuals none` to clear it.
+* `anim play <weapon> <animation>` plays one first-person clip on the weapon in your hands. With a KSG equipped, type `anim play psg1 reload` and press Tab to find a PSG1 reload clip. Running `anim play psg1` lists its available clip names. Foreign clips can move the gun up to two game units farther from the camera than its current native pose. Starting another clip blends from the current hand and weapon pose. When playback finishes, they ease back to the live pose over 160 ms. Playback is local and leaves ammo and reload timing alone.
 * `give camo <name>` changes the held weapon’s camouflage without changing its attachments or ammo. Autocomplete offers its catalog camos; `give camo none` clears it.
 * `give ammo` refills carried reserves and equipment; reload magazines normally. Supply commands require a live player and a host allowing debug actions.
 * `bot` hints follow the subcommand: counts, on/off, current bot IDs, weapons, and `tp … above`.

@@ -69,9 +69,7 @@ impl AudioPresentation<'_> {
                             .and_then(|adopted| adopted.next())
                             .or_else(|| self.presented.as_ref()?.snapshot())?
                     };
-                    let meta = snapshot.meta.for_client(local.0)?;
-                    (meta.lifecycle == sim::ClientLifecycle::Alive)
-                        .then_some((local.0.0, meta.life_sequence.0))
+                    crate::event::viewmodel_life(snapshot, local.0).map(|life| (local.0.0, life.0))
                 }),
                 tick,
                 owner_tick: self

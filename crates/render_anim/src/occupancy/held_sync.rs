@@ -135,6 +135,25 @@ pub fn sync_fpv_to_held_weapon(
             crate::occupancy::fpv_present::fpv_viewmodel_weapon(ps, t)
         });
 
+    if let Some(table) = prepared.table() {
+        let donor = table.scope_donor(held);
+        if settled.visual_donor != Some(donor)
+            || session_vm
+                .0
+                .as_ref()
+                .is_some_and(|session| !std::sync::Arc::ptr_eq(&session.table, table))
+        {
+            clear_fpv(
+                &mut commands,
+                &mut pending_fpv,
+                &mut session_vm,
+                &mut settled,
+                &existing_fpv,
+            );
+            settled.visual_donor = Some(donor);
+        }
+    }
+
     if held == 0 {
         if session_vm.0.is_some() || pending_fpv.0.is_some() || settled.weapon != Some(0) {
             clear_fpv(

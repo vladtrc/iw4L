@@ -391,7 +391,7 @@ fn play_bound_weapon_sounds(
                 emitter: sound_entity(event.snd_ent, local.0),
                 class: SoundClass::Weapon,
                 pitch_scale: 1.0,
-                volume_scale: 1.0,
+                volume_scale: event.volume_scale,
                 fallbacks: Vec::new(),
             },
         );
@@ -517,6 +517,14 @@ fn collect_cue_decisions(
         let Some(decision) = entry.handle.completion() else {
             return true;
         };
+        diag::debug!(
+            Audio,
+            "cue playback: `{}` tick={:?} {:?} {:?}",
+            decision.alias,
+            decision.event.map(|event| event.tick),
+            decision.outcome,
+            decision.detail
+        );
         if decision.outcome.allows_binding_fallback() {
             gaps.record(&decision.alias);
         }

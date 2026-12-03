@@ -34,6 +34,11 @@ pub enum ClientAction {
         model: u8,
     },
 
+    SetWeaponVisuals {
+        weapon: u32,
+        donor: u32,
+    },
+
     ChangeWeaponCamo {
         weapon: u32,
         model: u8,

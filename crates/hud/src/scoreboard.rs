@@ -385,8 +385,13 @@ impl ScoreboardRenderer<'_> {
             cmds: Vec::new(),
         };
 
-        for (column, key) in COLUMNS {
-            column.draw(&mut draw, 77.0, scale, &localized(loc, key), WHITE);
+        let headings = COLUMNS.map(|(column, key)| (column, localized(loc, key)));
+        let header_scale = headings.iter().fold(0.35_f32, |shared, (column, label)| {
+            let width = ui_text_width(font, label, 0.35).max(1.0);
+            shared.min(0.35 * (column.width - 6.0) / width)
+        });
+        for (column, label) in headings {
+            column.draw(&mut draw, 77.0, header_scale, &label, WHITE);
         }
         let mut y = 82.0;
         for team in teams {

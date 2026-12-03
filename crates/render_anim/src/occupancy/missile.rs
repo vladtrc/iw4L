@@ -220,9 +220,9 @@ impl MissileSceneProducer<'_, '_> {
             if piloted.is_some() && authoritative.map(|p| p.id) == piloted {
                 continue;
             }
-            let Some((ns, name)) =
-                weapons_reg.and_then(|reg| reg.projectile_model_reference_of(motion.weapon))
-            else {
+            let Some((ns, name)) = weapons_reg.and_then(|reg| {
+                reg.projectile_model_reference_of(assets::projectile_visual_donor(motion.weapon))
+            }) else {
                 continue;
             };
             let Some(entry) = catalog.get(ns, name) else {

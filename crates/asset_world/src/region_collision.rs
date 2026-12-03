@@ -1,5 +1,5 @@
 use crate::{ClipCollision, CollisionCoverage, WorldRegion};
-use clipmap_iw4::{ClipAabbNode, ClipLeaf, ClipMeshTables, ClipNode, VERTS_PER_SEGMENT};
+use clipmap_iw4::{ClipAabbNode, ClipMeshTables, VERTS_PER_SEGMENT};
 
 /// Retains a region from an already validated collision capture.
 pub fn crop_collision(clip: &mut ClipCollision, region: WorldRegion) -> Result<(), String> {
@@ -50,13 +50,24 @@ pub fn crop_collision(clip: &mut ClipCollision, region: WorldRegion) -> Result<(
         brushes.push(brush);
     }
     let old_ids = std::mem::take(&mut clip.leafbrushes);
-    let world_ids: Vec<u16> = (0..remap.len())
-        .filter(|&i| in_world[i])
-        .filter_map(|i| remap[i])
-        .collect();
     clip.brushes = brushes;
-    clip.leafbrushes = world_ids;
-    let root_brushes = u16::try_from(clip.leafbrushes.len()).map_err(|_| "region leaf overflow")?;
+    // Keep the source BSP gates. Some maps attach broad brushes to only a
+    // subset of leaves. Flattening them can make an open area solid.
+    for leaf in &mut clip.leaves {
+        let first = leaf.first_brush as usize;
+        let end = first + usize::from(leaf.num_brushes);
+        leaf.first_brush = clip.leafbrushes.len() as u32;
+        clip.leafbrushes.extend(
+            old_ids[first..end]
+                .iter()
+                .filter_map(|&id| remap[id as usize]),
+        );
+        leaf.num_brushes = u16::try_from(clip.leafbrushes.len() - leaf.first_brush as usize)
+            .map_err(|_| "region leaf overflow")?;
+        // The cropped triangle partitions supply their own AABB roots.
+        leaf.first_coll_aabb_index = 0;
+        leaf.coll_aabb_count = 0;
+    }
     for model in &mut clip.cmodels {
         let old_first = model.first_brush as usize;
         let old_count = model.num_brushes as usize;
@@ -182,18 +193,7 @@ pub fn crop_collision(clip: &mut ClipCollision, region: WorldRegion) -> Result<(
         mesh.partitions.push(kept);
     }
     clip.tri_material_index = tri_materials;
-    let aabb_count = u16::try_from(mesh.aabb_trees.len()).map_err(|_| "region mesh overflow")?;
     clip.mesh = std::sync::Arc::new(mesh);
-    clip.nodes = vec![ClipNode {
-        plane: [1., 0., 0., 0.],
-        children: [-1, -1],
-    }];
-    clip.leaves = vec![ClipLeaf {
-        first_brush: 0,
-        num_brushes: root_brushes,
-        first_coll_aabb_index: 0,
-        coll_aabb_count: aabb_count,
-    }];
     clip.static_models.retain(|m| {
         let lo = std::array::from_fn(|i| m.model.bounds_mid[i] - m.model.bounds_half[i]);
         let hi = std::array::from_fn(|i| m.model.bounds_mid[i] + m.model.bounds_half[i]);

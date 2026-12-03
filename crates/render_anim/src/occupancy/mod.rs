@@ -1,5 +1,6 @@
 pub mod dyn_ent;
 pub mod dyn_ent_phys;
+mod film_capture;
 pub mod fpv_present;
 pub mod held_sync;
 pub mod item;

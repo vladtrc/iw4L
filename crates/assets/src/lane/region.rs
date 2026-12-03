@@ -102,6 +102,10 @@ pub(super) fn compile_models(
         }
     }
     for model in std::mem::take(&mut sink.deferred_models) {
+        // Validate the source clip before cropping. Its static model bounds
+        // can differ from render bounds, so retain every collision capture.
+        sink.xmodel_coll
+            .insert_geometry(stream, model.slot, model.insert_slot, model.geometry);
         let name = model
             .geometry
             .name
@@ -120,8 +124,6 @@ pub(super) fn compile_models(
             &sink.phys_presets,
             model.geometry,
         );
-        sink.xmodel_coll
-            .insert_geometry(stream, model.slot, model.insert_slot, model.geometry);
         if let Some(handles) = model.geometry.material_handles {
             for i in 0..model.geometry.material_handle_count {
                 if let Some(id) = sink

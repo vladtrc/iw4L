@@ -84,6 +84,8 @@ pub struct ClientMatchState {
     /// atlas doors (`projectile_flight`, a cheat).
     pub projectile_flight: bool,
     pub input_receipt: InputReceipt,
+    pub(crate) staged_weapon_rate: u8,
+    pub(crate) staged_air_clip_disabled: bool,
     pub loadout: Option<LoadoutSpec>,
     pub equipped_class: Option<crate::ClassId>,
     pub class_refusal: Option<(crate::ClassId, crate::ClassRejectReason)>,

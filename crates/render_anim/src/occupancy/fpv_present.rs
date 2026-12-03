@@ -18,7 +18,7 @@ use crate::anim::fpv_host::{FpvPoseGenerator, FpvPoseKind};
 use crate::anim::fpv_prepared::{
     FpvOwnerInputs, FpvWeaponSlot, FpvWeaponTable, FpvWeaponView, PreparedFpv,
 };
-use crate::anim::fpv_rig::PreparedFpvRig;
+use crate::anim::fpv_rig::{BorrowedAnimation, PreparedFpvRig};
 use crate::anim::scene_submission::{AnimDObjSceneSubmission, AnimSceneSubmit};
 use crate::anim::viewmodel_controller::ViewmodelController;
 use crate::occupancy::remote_body::RemotePlayer;
@@ -71,6 +71,21 @@ pub use crate::anim::fpv_host::{
 #[derive(Resource, Default)]
 pub struct SessionViewmodel(pub Option<SessionFpvMeshesHandles>);
 
+impl SessionViewmodel {
+    pub fn play_animation(
+        &mut self,
+        slot: usize,
+        clip: Arc<asset_anim::AnimClip>,
+    ) -> Result<(), &'static str> {
+        let session = self.0.as_mut().ok_or("no held viewmodel")?;
+        let rig = session
+            .active_rig
+            .as_ref()
+            .ok_or("held viewmodel is not ready")?;
+        BorrowedAnimation::start(&mut session.borrowed_animation, rig, slot, clip)
+    }
+}
+
 pub struct SessionFpvMeshesHandles {
     pub weapon_id: u32,
     pub parent_weapon: u32,
@@ -80,6 +95,7 @@ pub struct SessionFpvMeshesHandles {
     pub view: Arc<FpvWeaponView>,
     pub(crate) table: Arc<FpvWeaponTable>,
     pub fpv: EquippedFpv,
+    borrowed_animation: Option<BorrowedAnimation>,
     pub(crate) active_rig: Option<Arc<PreparedFpvRig>>,
     pub(crate) material_catalog: Arc<RuntimeMaterialCatalog>,
 }
@@ -368,6 +384,7 @@ pub fn spawn_pending_fpv(
         ),
         view,
         active_rig: None,
+        borrowed_animation: None,
         material_catalog: Arc::clone(table.material_catalog()),
     });
 
@@ -381,9 +398,10 @@ fn viewweapon_drawgun_admit(
 ) -> Option<(bool, Option<&'static str>)> {
     let reg = weapons?;
     let viewmodel = fpv_viewmodel_weapon(ps, reg);
-    let facts = reg.facts_of(viewmodel)?;
+    let optical = reg.scope_donor(viewmodel);
+    let facts = reg.facts_of(optical)?;
 
-    let hud_iris = reg.overlay_is_hud_iris(viewmodel);
+    let hud_iris = reg.overlay_is_hud_iris(optical);
     let weap = WeaponAdsOverlayFacts {
         ads_zoom_in_frac: facts.ads_zoom_in_frac,
         ads_zoom_out_frac: facts.ads_zoom_out_frac,
@@ -593,6 +611,11 @@ pub fn tick_fpv_viewmodel(
         view.in_killcam(),
         settings.third_person,
     );
+    if session.borrowed_animation.is_some()
+        && (view.in_killcam() || presented.alive_player(local.0).is_none())
+    {
+        session.borrowed_animation = None;
+    }
     if hidden && view.in_killcam() {
         product.kind = FpvPoseKind::Hide;
         return;
@@ -615,6 +638,7 @@ pub fn tick_fpv_viewmodel(
                 || ps.weapon_primary != session.parent_weapon
                 || script_viewmodel != session.script_viewmodel.as_deref())
         {
+            session.borrowed_animation = None;
             if let Some(table) = table {
                 match table.gun_index(weapon) {
                     Some(gun_index) if gun_index == session.fpv.gun_index => {
@@ -800,6 +824,7 @@ pub fn tick_fpv_viewmodel(
     let SessionFpvMeshesHandles {
         fpv: equipped,
         active_rig,
+        borrowed_animation,
         view: equipped_view,
         ..
     } = session;
@@ -827,7 +852,7 @@ pub fn tick_fpv_viewmodel(
         dual,
         dual_offset,
     }
-    .generate();
+    .generate_with_animation(borrowed_animation);
     if weapon_id != 0
         && (!notetracks.records.is_empty() || notetracks.discarded != 0)
         && let Some(snapshot) = presented.snapshot()
@@ -1162,7 +1187,7 @@ impl FpvPlacement<'_, '_> {
         if facts.can_hold_breath {
             idle.ads_idle_amount *= ps.hold_breath_scale;
         }
-        let contrib = weapon_placement_assemble(
+        let mut contrib = weapon_placement_assemble(
             &mut state,
             &weapon_iw4::WeaponPlacementFrame {
                 ps: ps_in,
@@ -1200,6 +1225,15 @@ impl FpvPlacement<'_, '_> {
             origin[0] += add[0];
             origin[1] += add[1];
             origin[2] += add[2];
+        }
+        static ROLL_WEAPON: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+        let roll_weapon = ROLL_WEAPON.get_or_init(|| {
+            std::env::var("IW4L_FPV_ROLL_WEAPON")
+                .ok()
+                .and_then(|id| id.parse().ok())
+        });
+        if *roll_weapon == Some(viewmodel) {
+            contrib.angles[2] += ps.viewangles[2];
         }
         let from_axis = viewweapon_iron_ads_saves_composed_axis(
             facts.aim_down_sight,
@@ -1306,6 +1340,9 @@ fn publish_fpv_notetracks(
 }
 
 pub fn register_fpv_present_systems(app: &mut App) {
+    if std::env::var_os("IW4L_FILM_CAPTURE").is_some() {
+        app.add_systems(PostUpdate, super::film_capture::capture);
+    }
     app.scoped::<frame::ScreenEffectsView>(frame::MatchScope::Live)
         .init_app::<frame::ScreenEffectsDvars>()
         .add_systems(

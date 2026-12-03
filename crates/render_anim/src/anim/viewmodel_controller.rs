@@ -247,14 +247,17 @@ impl ViewmodelController {
             WeaponAnimSlot::Fire
             | WeaponAnimSlot::AdsFire
             | WeaponAnimSlot::LastShot
-            | WeaponAnimSlot::AdsLastShot
-            | WeaponAnimSlot::HoldFire => {
+            | WeaponAnimSlot::AdsLastShot => {
                 let timer = self.weapon.fire_time_ms;
                 (
                     WeaponState::Firing,
                     if timer > 0 { Some(timer) } else { None },
                 )
             }
+            WeaponAnimSlot::HoldFire => (
+                WeaponState::Firing,
+                positive_ms(self.weapon.hold_fire_time_ms),
+            ),
             WeaponAnimSlot::Detonate => (
                 WeaponState::Firing,
                 positive_ms(self.weapon.detonate_time_ms),
@@ -531,7 +534,8 @@ impl ViewmodelController {
         self.tree
             .set_clip(slot.index(), Arc::clone(&clip))
             .expect("action index is within tree");
-        let rate = if slot_uses_native_rate(slot.index()) {
+        let offhand_fire = self.weapon.offhand && slot == WeaponAnimSlot::Fire;
+        let rate = if slot_uses_native_rate(slot.index()) && !offhand_fire {
             1.0
         } else {
             timer_ms

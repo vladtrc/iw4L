@@ -1953,21 +1953,21 @@ pub fn pack_fx_elem_raw(view: &FxElemDefView, atlas: [u8; 8]) -> Vec<u8> {
     put_i32(&mut raw, 0x2c, view.spawn_delay_msec_amplitude);
     put_i32(&mut raw, 0x30, view.life_span_msec_base);
     put_i32(&mut raw, 0x34, view.life_span_msec_amplitude);
-    for i in 0..3 {
-        put_f32(&mut raw, 0x38 + i * 8, view.spawn_origin[i][0]);
-        put_f32(&mut raw, 0x3c + i * 8, view.spawn_origin[i][1]);
+    for (i, &[base, amplitude]) in view.spawn_origin.iter().enumerate() {
+        put_f32(&mut raw, 0x38 + i * 8, base);
+        put_f32(&mut raw, 0x3c + i * 8, amplitude);
     }
     put_f32(&mut raw, 0x50, view.spawn_offset_radius_base);
     put_f32(&mut raw, 0x54, view.spawn_offset_radius_amplitude);
     put_f32(&mut raw, 0x58, view.spawn_offset_height_base);
     put_f32(&mut raw, 0x5c, view.spawn_offset_height_amplitude);
-    for i in 0..3 {
-        put_f32(&mut raw, 0x60 + i * 8, view.spawn_angles[i][0]);
-        put_f32(&mut raw, 0x64 + i * 8, view.spawn_angles[i][1]);
+    for (i, &[base, amplitude]) in view.spawn_angles.iter().enumerate() {
+        put_f32(&mut raw, 0x60 + i * 8, base);
+        put_f32(&mut raw, 0x64 + i * 8, amplitude);
     }
-    for i in 0..3 {
-        put_f32(&mut raw, 0x78 + i * 8, view.angular_velocity[i][0]);
-        put_f32(&mut raw, 0x7c + i * 8, view.angular_velocity[i][1]);
+    for (i, &[base, amplitude]) in view.angular_velocity.iter().enumerate() {
+        put_f32(&mut raw, 0x78 + i * 8, base);
+        put_f32(&mut raw, 0x7c + i * 8, amplitude);
     }
     put_f32(&mut raw, 0x90, view.initial_rotation[0]);
     put_f32(&mut raw, 0x94, view.initial_rotation[1]);

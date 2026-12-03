@@ -23,7 +23,7 @@ Source-specific archive layouts belong in asset adapters; scene transforms and
 collision policy depend on capabilities and `SceneSpace`, never a map key.
 
 World 0 normally supplies scripts and match flow. An optional `multiplayer`
-object separates IW4 world geometry from multiplayer content. Its `source`
+object separates family-qualified world geometry from IW4 multiplayer content. Its `source`
 names an installed IW4 MP zone; `gametype` currently accepts `dm` (FFA), and
 `spawns` supplies 1..256 objects with finite `origin` and `angles` vectors in
 the root world's coordinates. The recipe selects FFA regardless of the host's

@@ -101,7 +101,7 @@ impl BodyMeshBuild {
     pub fn publish(mut self) -> BodyMeshCatalog {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         self.catalog.identity = NEXT
-            .fetch_update(
+            .try_update(
                 std::sync::atomic::Ordering::Relaxed,
                 std::sync::atomic::Ordering::Relaxed,
                 |next| next.checked_add(1),

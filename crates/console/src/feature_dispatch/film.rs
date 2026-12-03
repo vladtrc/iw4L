@@ -272,7 +272,12 @@ pub(crate) fn drive_film_render(
                     // it must not depend on that paused playback pumping again.
                     exit.write(AppExit::Success);
                 }
-                Err(error) => echo(format!("render: {error}"), console, line),
+                Err(error) => {
+                    echo(format!("render: {error}"), console, line);
+                    if std::env::var_os("IW4L_FILM_BATCH").is_some() {
+                        exit.write(AppExit::error());
+                    }
+                }
             }
             commands.remove_resource::<FilmRender>();
             // The playback was armed to quit at its end; that end is now.
@@ -294,17 +299,31 @@ fn capture_frame(
     film.in_flight.fetch_add(1, Ordering::AcqRel);
     let in_flight = film.in_flight.clone();
     let to_encoder = film.to_encoder.clone();
-    commands.spawn(Screenshot::primary_window()).observe(
-        move |mut captured: On<ScreenshotCaptured>| {
-            let image = std::mem::take(&mut captured.event_mut().image);
-            if let Some(to_encoder) = to_encoder.as_ref() {
-                // A send fails only when the encoder already gave up; its
-                // error is reported when it is joined.
-                let _ = to_encoder.send(FilmPart::Frame(frame, Box::new(image)));
-            }
-            in_flight.fetch_sub(1, Ordering::AcqRel);
-        },
-    );
+    let mut request = commands.spawn(Screenshot::primary_window());
+    if std::env::var_os("IW4L_FILM_CAPTURE").is_some() {
+        request.insert(render_anim::FilmOutputFrame {
+            number: frame,
+            fps: film.fps,
+        });
+    }
+    request.observe(move |mut captured: On<ScreenshotCaptured>| {
+        let image = std::mem::take(&mut captured.event_mut().image);
+        if let Some(dir) = std::env::var_os("IW4L_FILM_PLATE_DIR") {
+            image
+                .clone()
+                .try_into_dynamic()
+                .expect("native UI plate")
+                .into_rgb8()
+                .save(PathBuf::from(dir).join(format!("plate-{frame:07}.png")))
+                .expect("write native UI plate");
+        }
+        if let Some(to_encoder) = to_encoder.as_ref() {
+            // A send fails only when the encoder already gave up; its
+            // error is reported when it is joined.
+            let _ = to_encoder.send(FilmPart::Frame(frame, Box::new(image)));
+        }
+        in_flight.fetch_sub(1, Ordering::AcqRel);
+    });
     if let Some(audio) = audio {
         let owed = film.audio_through(frame)
             - frame

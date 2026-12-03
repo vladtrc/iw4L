@@ -86,7 +86,7 @@ names. Scene recordings retain their frozen `.layout.json` sidecar.
 
 DPVS openings provide planes and bounds for authoring; they are visibility partitions, so their dimensions alone do not prove a walkable doorway. Validate the resulting scene and check an actual crossing.
 
-Additional IW4 worlds can select a native-space fragment with `regions`, an array aligned with `worlds`. Use `null` for full worlds; a fragment is `{"min":[x,y,z],"max":[x,y,z]}` with finite, strictly increasing bounds. Root-world fragments and unsupported family selectors are refused. Example:
+Family-qualified worlds can select a native-space fragment with `regions`, an array aligned with `worlds`. Use `null` for full worlds. A fragment is `{"min":[x,y,z],"max":[x,y,z]}` with finite, strictly increasing bounds. A root-world fragment requires the `multiplayer` block with authored spawns.
 
 ```json
 "worlds": ["iw4:mp_nightshift", "t5:mp_firingrange", "iw4:mp_quarry"],
@@ -94,6 +94,8 @@ Additional IW4 worlds can select a native-space fragment with `regions`, an arra
 ```
 
 The IW4 loader walks the original sequential fastfile, defers XModel preparation until selected placements are known, builds only intersecting triangles and their referenced vertices, and requests selected material/lightmap images. Unselected texture edges are removed before the later merged-image pass. Collision brushes are intersected with the region; triangle partitions and placed models are compacted conservatively. Collision vertices are retained in shared segments, so unused vertices within a selected segment can remain. Native flags (including ladders and triangle walkability) are preserved. Intersecting surfaces/models can extend beyond the bounds; selection does not manufacture missing faces or seal cut walls. Keep a margin around the desired building. Source fastfile decompression and metadata traversal still cover the source file; scene preparation and GPU geometry use the retained selection.
+
+Other families with validated world collision and draw data apply region selection after the native map walk. Their retained triangles and placements preserve native surface and model IDs.
 
 `iw4l-content probe-floor <zone> <points.json>` drops a player box 8192 units down from each native `[x, y, z]` point against player-solid collision and exports the landing to `content/layouts/<zone>-floors.json`.
 

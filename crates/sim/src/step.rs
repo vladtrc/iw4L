@@ -387,7 +387,7 @@ fn run_players_system(ecs: &mut World) {
             } else {
                 crate::world_objects::WorldObjectState::default()
             };
-            let backend = PlayerCollision::for_scene(
+            let mut backend = PlayerCollision::for_scene(
                 &content,
                 &objects,
                 ps.origin,
@@ -395,6 +395,10 @@ fn run_players_system(ecs: &mut World) {
                 &bodies,
                 id.0 as u16,
             );
+            backend.disabled = ps.ground_entity_num == playerstate_iw4::ENTITYNUM_NONE
+                && world
+                    .client_meta(*id)
+                    .is_some_and(|meta| meta.staged_air_clip_disabled);
             let script = world.player_anim_script();
             let mantle = world.xanims();
             let crate::bg::player_step::PlayerMoveOutput {
@@ -1032,6 +1036,20 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
                 );
             }
 
+            true
+        }
+        ClientAction::SetWeaponVisuals { weapon, donor } => {
+            if !world.bootstrap_ref().allow_debug_actions
+                || !world
+                    .client_meta(id)
+                    .is_some_and(|m| m.lifecycle == ClientLifecycle::Alive)
+                || weapon == 0
+                || !world.player(id).is_some_and(|ps| ps.weapon == weapon)
+                || (donor != 0 && world.content().weapon_script_name(donor).is_empty())
+            {
+                return false;
+            }
+            crate::set_weapon_visuals(&mut world.client_meta_mut(id).client_dvars, weapon, donor);
             true
         }
         ClientAction::ChangeWeaponCamo { weapon, model, .. } => {

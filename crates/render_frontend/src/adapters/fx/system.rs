@@ -292,10 +292,8 @@ impl TagLaserLights<'_, '_> {
             };
             post_lights.add(light);
         };
-        for hand in 0..2 {
-            if let Some(target) = self.fpv_bolts.laser[hand] {
-                push(post_lights, target, dvars.range_player);
-            }
+        for target in self.fpv_bolts.laser.into_iter().flatten() {
+            push(post_lights, target, dvars.range_player);
         }
         for bolts in self.remotes.iter() {
             if let Some(target) = bolts.laser {
@@ -2591,7 +2589,8 @@ fn tick_missile_present_state(
             )
         };
         if want_trail {
-            state.trail_played = play(weapons.proj_trail_of(row.weapon));
+            state.trail_played =
+                play(weapons.proj_trail_of(assets::projectile_visual_donor(row.weapon)));
         }
         if want_beacon {
             state.beacon_played = play(weapons.proj_beacon_of(row.weapon));

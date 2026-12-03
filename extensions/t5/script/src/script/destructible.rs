@@ -80,8 +80,14 @@ impl State {
         self.health[index] = health;
         if old != next {
             if let Some(start) = old {
-                for j in start..next.unwrap_or(5) {
-                    if piece.stages[j].show_bone.is_some() {
+                for (j, stage) in piece
+                    .stages
+                    .iter()
+                    .enumerate()
+                    .take(next.unwrap_or(5))
+                    .skip(start)
+                {
+                    if stage.show_bone.is_some() {
                         breaks.push(Break {
                             piece: index,
                             stage: j,

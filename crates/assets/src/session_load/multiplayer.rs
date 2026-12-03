@@ -1,30 +1,36 @@
 use super::*;
 use std::fmt::Write;
 
+pub(super) struct MultiplayerWorld {
+    pub recipe: crate::SceneMultiplayer,
+    pub world: String,
+    pub path: PathBuf,
+}
+
 /// Keep the MP donor's player products, but publish only the scene's world.
 /// Seeding with the donor pool preserves its player model material indices.
 pub(super) fn replace_world(
     gameplay: &mut LoadedWorld,
-    recipe: &crate::SceneMultiplayer,
-    world: &str,
-    path: &Path,
+    MultiplayerWorld {
+        recipe,
+        world,
+        path,
+    }: &MultiplayerWorld,
     gameplay_zone: &str,
     progress: &LoadProgress,
     visions: &crate::FilmVisionCatalog,
+    region: Option<asset_world::WorldRegion>,
 ) -> Result<(), String> {
     let image = open_zone_shared(path).map_err(|e| e.to_string())?;
-    if image.game != asset_core::FamilyId::IW4 {
-        return Err("scene multiplayer world must belong to IW4".into());
-    }
-    let selected = lane(image.game).ok_or("IW4 world lane missing")?;
-    let geometry = selected.load_world(
+    let geometry = super::region::load_scene_world(
         path,
         &image,
         progress,
-        Default::default(),
         gameplay.materials.clone(),
         visions,
-    );
+        region,
+        true,
+    )?;
     if progress.is_canceled() {
         return Err("scene multiplayer world load canceled".into());
     }
@@ -32,6 +38,7 @@ pub(super) fn replace_world(
         return Err(format!("scene multiplayer world {world} has no collision"));
     }
     gameplay.world = geometry.world;
+    gameplay.world.source_namespace = Some(image.game);
     gameplay.materials = geometry.materials;
     gameplay.collision = geometry.collision;
     gameplay.facts.minimap_corners = geometry.facts.minimap_corners;
@@ -56,6 +63,7 @@ pub(super) fn replace_world(
             spawn.origin[0],spawn.origin[1],spawn.origin[2],
             spawn.angles[0],spawn.angles[1],spawn.angles[2]).unwrap();
     }
+    entities.push_str(asset_world::CARE_PACKAGE_ENTITIES);
     gameplay.scripts.set_entities(entities);
     gameplay.scripts.set_path_nodes(Vec::new(), Vec::new());
     gameplay.scripts.insert_source(&format!("maps/mp/{gameplay_zone}"),

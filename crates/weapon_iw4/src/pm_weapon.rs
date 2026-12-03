@@ -12,6 +12,7 @@ pub struct FireInputs {
     pub old_buttons: u32,
     pub old_angles: [i32; 3],
     pub msec: i32,
+    pub time_scale: u8,
     pub can_fire: bool,
 }
 
@@ -119,7 +120,7 @@ pub fn pm_weapon(
     animation: &mut impl WeaponAnimation,
 ) -> Option<WeaponStep> {
     let cmd = &inputs.cmd;
-    let msec = inputs.msec.clamp(1, 200);
+    let msec = inputs.msec.clamp(1, 200) * i32::from(inputs.time_scale.max(1));
     let frametime = msec as f32 / 1000.0;
 
     {

@@ -235,8 +235,8 @@ impl Fft {
 
     fn inverse(&self, x: &mut [(f32, f32)]) {
         let n = x.len();
-        for i in 0..n {
-            let r = self.rev[i] as usize;
+        for (i, &reversed) in self.rev[..n].iter().enumerate() {
+            let r = reversed as usize;
             if i < r {
                 x.swap(i, r);
             }

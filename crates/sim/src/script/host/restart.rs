@@ -231,7 +231,7 @@ impl RestartPlan {
     pub(crate) fn next_presentation_request(&self) -> Result<u64, String> {
         use std::sync::atomic::Ordering;
         self.presentation_requests
-            .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
                 value.checked_add(1)
             })
             .map(|value| value + 1)

@@ -273,7 +273,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml 0.9.12+spec-1.1.0",
- "updater",
 ]
 
 [[package]]
@@ -411,6 +410,7 @@ dependencies = [
  "asset_world",
  "bevy",
  "diag",
+ "encoding_rs",
  "fastfile_iw4",
  "fx_iw4",
  "gamemode_iw4",
@@ -469,7 +469,6 @@ dependencies = [
  "diag",
  "fastfile_iw4",
  "flate2",
- "lzokay-native",
  "miniz_oxide",
  "zip",
 ]
@@ -2795,7 +2794,6 @@ dependencies = [
  "diag",
  "dotenvy",
  "lnk",
- "updater",
  "windows",
  "windows-sys 0.61.2",
 ]
@@ -6112,6 +6110,7 @@ dependencies = [
  "render_frame",
  "render_material",
  "render_scene",
+ "serde_json",
  "sim",
  "weapon_iw4",
  "xmodel_runtime",
@@ -6776,7 +6775,6 @@ dependencies = [
  "assets",
  "audio",
  "bevy",
- "bink",
  "clipmap_iw4",
  "diag",
  "frame",

@@ -492,10 +492,8 @@ impl StatementCache {
             return;
         }
         let k = Self::key_of(p);
-        for i in 0..self.n {
-            if self.keys[i] == k {
-                return;
-            }
+        if self.keys[..self.n].contains(&k) {
+            return;
         }
         if self.n >= STMT_CACHE_N {
             return;

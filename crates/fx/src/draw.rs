@@ -316,8 +316,7 @@ fn draw_effect_sprites(
         return;
     }
 
-    for class in 0..3 {
-        let mut handle = effect.first_elem_handle[class];
+    for mut handle in effect.first_elem_handle {
         while handle != FX_ELEM_HANDLE_NONE {
             let next = elem_slot_for_handle(handle)
                 .and_then(|s| host.elems.get(s).map(|e| e.next_elem_handle))

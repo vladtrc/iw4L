@@ -1066,20 +1066,9 @@ pub fn normalize_map_entities(text: &str, rules: &EntityRules) -> String {
     }
     (rules.augment)(&blocks, &mut spawned);
     blocks.extend(spawned);
-    if !blocks
+    let has_care_package = blocks
         .iter()
-        .any(|block| entity_value(block, "targetname") == Some("care_package"))
-    {
-        blocks.push(vec![
-            ("classname".into(), "script_model".into()),
-            ("targetname".into(), "care_package".into()),
-            ("target".into(), "care_package_collision".into()),
-        ]);
-        blocks.push(vec![
-            ("classname".into(), "script_brushmodel".into()),
-            ("targetname".into(), "care_package_collision".into()),
-        ]);
-    }
+        .any(|block| entity_value(block, "targetname") == Some("care_package"));
 
     let mut out = String::with_capacity(text.len() + text.len() / 16);
     for block in blocks {
@@ -1089,8 +1078,19 @@ pub fn normalize_map_entities(text: &str, rules: &EntityRules) -> String {
         }
         out.push_str("}\n");
     }
+    if !has_care_package {
+        out.push_str(CARE_PACKAGE_ENTITIES);
+    }
     out
 }
+
+pub const CARE_PACKAGE_ENTITIES: &str = concat!(
+    "{\n\"classname\" \"script_model\"\n",
+    "\"targetname\" \"care_package\"\n",
+    "\"target\" \"care_package_collision\"\n}\n",
+    "{\n\"classname\" \"script_brushmodel\"\n",
+    "\"targetname\" \"care_package_collision\"\n}\n",
+);
 
 pub fn parse_reference_spawn_points(text: &str) -> Vec<SpawnPoint> {
     parse_spawn_points(text, REFERENCE_MP_SPAWN_CLASSNAMES)

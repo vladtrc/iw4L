@@ -160,6 +160,7 @@ wire_enum!(ClientAction, "unknown ClientAction tag" {
     28 => SoundDone { request_id },
     29 => ToggleNoclip,
     30 => CinematicDone { request_id },
+    31 => SetWeaponVisuals { weapon, donor },
 });
 
 pub fn encode_actions(out: &mut WireWriter, actions: &[(ClientId, ClientAction)]) {

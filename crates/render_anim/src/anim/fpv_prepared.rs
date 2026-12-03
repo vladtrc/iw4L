@@ -64,6 +64,7 @@ struct FpvPreparationJob {
     tracks: HashMap<(usize, usize), Option<Arc<[u16]>>>,
     rigs: HashMap<RigKey, Arc<PreparedFpvRig>>,
     facts: Vec<Option<WeaponFpvFacts>>,
+    model_swaps: HashMap<u32, u32>,
     hud_iris: Vec<bool>,
     melee: Vec<u32>,
     guns: Vec<Option<FpvMeshIndex>>,
@@ -204,9 +205,12 @@ impl FpvPreparationJob {
         }
         let admission =
             FpvMaterialAdmission::new(Arc::clone(&owner.meshes), Arc::clone(&owner.materials));
+        let mut model_swaps = fpv_model_swaps();
+        model_swaps.extend(owner.weapon_visuals.iter().copied());
         Self {
             owner,
             stage: FpvPreparationStage::Admit,
+            model_swaps,
             progress,
             work_total,
             work_done: 0,
@@ -356,6 +360,15 @@ impl FpvPreparationJob {
         .map(Arc::new);
         self.compositions.insert(key, composed.clone());
         composed
+    }
+
+    fn swap_composition(
+        &mut self,
+        target: &Arc<PreparedFpvComposition>,
+        donor: &Arc<asset_game::FpvAssembly>,
+    ) -> Result<Arc<PreparedFpvComposition>, String> {
+        let donor = self.composition(donor)?;
+        target.with_weapon_model(&donor).map(Arc::new)
     }
 
     fn clip_tracks(
@@ -741,6 +754,41 @@ impl FpvPreparationJob {
                 Ok(jammed) => jammed.filter(|composition| composition.refusal().is_none()),
                 Err(_) => None,
             };
+            let (bare, ads) = if let Some(&donor_id) = self.model_swaps.get(&id)
+                && let Some(donor) =
+                    registry.fpv_assemblies_for_viewmodel(donor_id, 0, axis, viewmodel.as_deref())
+            {
+                let swapped = self.swap_composition(&bare, &donor.bare).and_then(|bare| {
+                    let ads = ads
+                        .as_ref()
+                        .map(|target| {
+                            self.swap_composition(target, donor.ads.as_ref().unwrap_or(&donor.bare))
+                        })
+                        .transpose()?;
+                    Ok((bare, ads))
+                });
+                match swapped {
+                    Ok(swapped) => {
+                        diag::info!(
+                            Fpv,
+                            "viewmodel geometry {} uses {}, native animations and sounds retained",
+                            registry.name_of(id),
+                            registry.name_of(donor_id)
+                        );
+                        swapped
+                    }
+                    Err(error) => {
+                        diag::info!(
+                            Fpv,
+                            "viewmodel swap refused for {}: {error}",
+                            registry.name_of(id)
+                        );
+                        (bare, ads)
+                    }
+                }
+            } else {
+                (bare, ads)
+            };
             let mut rigs = FpvRigSet::default();
             if let Some(jammed) = &jammed {
                 rigs.jammed[0] =
@@ -859,6 +907,19 @@ impl FpvPreparationJob {
     }
 }
 
+fn fpv_model_swaps() -> HashMap<u32, u32> {
+    let Ok(swaps) = std::env::var("IW4L_FPV_MODEL_SWAPS") else {
+        return HashMap::new();
+    };
+    swaps
+        .split(',')
+        .filter_map(|pair| {
+            let (source, donor) = pair.split_once('=')?;
+            Some((source.trim().parse().ok()?, donor.trim().parse().ok()?))
+        })
+        .collect()
+}
+
 fn refused_table(
     owner: &FpvPreparationOwner,
     fpv: &FpvMeshCatalog,
@@ -906,6 +967,7 @@ fn refused_table(
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct PrepareFpvInputs<'w> {
+    viewer: net::LocalPresentation<'w>,
     weapons: Option<Res<'w, PreparedWeapons>>,
     fpv_meshes: Option<Res<'w, PreparedFpvMeshes>>,
     xanims: Option<Res<'w, PreparedXAnims>>,
@@ -916,6 +978,7 @@ pub struct PrepareFpvInputs<'w> {
 
 pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<PreparedFpv>) {
     let PrepareFpvInputs {
+        viewer,
         weapons,
         fpv_meshes,
         xanims,
@@ -937,6 +1000,11 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         RuntimeSortedMaterialTable::Ready { .. }
     );
     let owner = FpvPreparationOwner {
+        weapon_visuals: viewer
+            .snapshot()
+            .into_iter()
+            .flat_map(|snap| snap.weapon_visuals(viewer.client_id()))
+            .collect(),
         materials: Arc::clone(tess.catalog()),
         images: Arc::clone(&tess.material_images),
         weapons: Arc::clone(weapons.registry()),
@@ -957,7 +1025,14 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         .as_ref()
         .is_none_or(|job| !job.owner.same(&owner));
     if restart {
+        // A camera cut may select another actor’s cosmetics. Keep the current
+        // draw table usable until the replacement for the same assets is ready.
+        let previous = prepared
+            .table
+            .take()
+            .filter(|(old, _)| old.same_content(&owner));
         prepared.clear();
+        prepared.table = previous;
         let shared_refusal = if !sorted_ready {
             Some((
                 Cow::Borrowed("FPV catalog missing"),

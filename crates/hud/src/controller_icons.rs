@@ -29,8 +29,7 @@ pub(crate) fn rasterize(icon: ControllerIcon) -> Vec<u8> {
         let alpha = u32::from(pixel[3]);
         if let Some(alpha) = std::num::NonZeroU32::new(alpha) {
             for channel in &mut pixel[..3] {
-                *channel =
-                    ((u32::from(*channel) * 255 + alpha.get() / 2) / alpha.get()).min(255) as u8;
+                *channel = ((u32::from(*channel) * 255 + alpha.get() / 2) / alpha).min(255) as u8;
             }
         }
     }

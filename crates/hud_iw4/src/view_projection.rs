@@ -203,22 +203,14 @@ fn matrix_inverse44(m: &[f32; 16]) -> Option<[f32; 16]> {
             a.swap(col, pivot);
         }
         let inv_p = 1.0 / a[col][col];
-        #[expect(
-            clippy::needless_range_loop,
-            reason = "Matrix elimination uses coupled row and column indices."
-        )]
-        for c in 0..8 {
-            a[col][c] *= inv_p;
+        for value in &mut a[col] {
+            *value *= inv_p;
         }
         for r in 0..4 {
             if r == col {
                 continue;
             }
             let f = a[r][col];
-            #[expect(
-                clippy::needless_range_loop,
-                reason = "Matrix elimination uses coupled row and column indices."
-            )]
             for c in 0..8 {
                 a[r][c] -= f * a[col][c];
             }

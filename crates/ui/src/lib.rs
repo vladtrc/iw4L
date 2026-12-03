@@ -1,4 +1,4 @@
-pub const FONT_LICENSE: &str = include_str!("../assets/OFL-Oxanium.txt");
+pub const FONT_LICENSE: &str = include_str!("../assets/OFL-OpenMono.txt");
 pub mod barracks;
 pub mod classes;
 mod community_servers;

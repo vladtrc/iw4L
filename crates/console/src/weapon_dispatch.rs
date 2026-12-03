@@ -1,3 +1,5 @@
+pub(crate) mod anim;
+
 use std::sync::{Arc, RwLock};
 
 use asset_game::{LoadoutRules, WeaponSelection};
@@ -15,6 +17,7 @@ pub struct WeaponArgCompletions {
     pub camos: Vec<String>,
     pub killstreaks: Vec<String>,
     pub bots: Vec<String>,
+    animation_catalog: Option<(PreparedWeapons, assets::PreparedXAnims)>,
 }
 
 #[derive(Resource, Clone, Default)]
@@ -50,6 +53,7 @@ pub(crate) fn register_weapon_commands(
     registry: &mut ConsoleRegistry,
     completions: &CompletionSlot,
 ) {
+    anim::register(registry, completions);
     if registry.resolve("give").is_none() {
         registry.register(
             crate::CommandSpec::new("give")
@@ -79,6 +83,7 @@ pub(crate) struct WeaponCompletionState(Option<(u32, Vec<String>)>);
 
 pub(crate) fn refresh_weapon_arg_completions(
     weapons: Res<PreparedWeapons>,
+    animations: Option<Res<assets::PreparedXAnims>>,
     killstreaks: Option<Res<assets::prepared::PreparedKillstreaks>>,
     presented: Res<PresentedSnapshot>,
     local: Res<LocalPresentClient>,
@@ -104,6 +109,7 @@ pub(crate) fn refresh_weapon_arg_completions(
         .as_ref()
         .is_some_and(|(old_held, old_bots)| *old_held == held && *old_bots == bots)
         && !weapons.is_changed()
+        && animations.as_ref().is_none_or(|value| !value.is_changed())
         && killstreaks.as_ref().is_none_or(|value| !value.is_changed())
     {
         return;
@@ -124,6 +130,7 @@ pub(crate) fn refresh_weapon_arg_completions(
     };
     completions.publish(Some(WeaponArgCompletions {
         give: weapon_completions(&weapons),
+        animation_catalog: animations.map(|clips| ((*weapons).clone(), (*clips).clone())),
         attach: if held == 0 {
             Vec::new()
         } else {
@@ -188,6 +195,41 @@ pub(crate) fn route_weapon_commands(
                             &mut inbox,
                             &mut echo,
                         );
+                        continue;
+                    }
+                    GiveTarget::Visuals(name) => {
+                        let Some(weapons) = weapons.as_ref() else {
+                            echo("give visuals: weapon catalog not loaded".into());
+                            continue;
+                        };
+                        let Some(held) = presented
+                            .alive_player(local.0)
+                            .map(|ps| ps.weapon)
+                            .filter(|id| *id != 0)
+                        else {
+                            echo("give visuals: no weapon in hands".into());
+                            continue;
+                        };
+                        let donor = match name {
+                            "none" => 0,
+                            _ => match resolve_give_id(weapons.registry(), name, &[]) {
+                                Ok(id) => id,
+                                Err(error) => {
+                                    echo(format!("give visuals: {error}"));
+                                    continue;
+                                }
+                            },
+                        };
+                        match inbox.push(
+                            local.0,
+                            ClientAction::SetWeaponVisuals {
+                                weapon: held,
+                                donor,
+                            },
+                        ) {
+                            Ok(_) => echo(format!("give visuals: queued {held} -> {donor}")),
+                            Err(error) => echo(format!("give visuals: {error}")),
+                        }
                         continue;
                     }
                     GiveTarget::Weapon(name) => name,
@@ -279,7 +321,7 @@ pub(crate) fn route_weapon_commands(
     }
 }
 
-const GIVE_USAGE: &str = "give camo <name|slot|none> | give ammo | give killstreak/<name> | give weapon/<game:weapon> [attachment...] [camo=<name|slot>] — resupply ammo, acquire a reward, or equip a weapon";
+const GIVE_USAGE: &str = "give visuals <weapon|none> | give camo <name|slot|none> | give ammo | give killstreak/<name> | give weapon/<game:weapon> [attachment...] [camo=<name|slot>] — resupply ammo, acquire a reward, or equip a weapon";
 
 pub(crate) fn split_camo(args: &[String]) -> (Option<&str>, Vec<String>) {
     let mut camo = None;
@@ -323,6 +365,7 @@ pub(crate) fn camo_slot(
 enum GiveTarget<'a> {
     Ammo,
     Camo(&'a str),
+    Visuals(&'a str),
     Killstreak(&'a str),
     Weapon(&'a str),
 }
@@ -331,6 +374,14 @@ fn parse_give_target(args: &[String]) -> Result<GiveTarget<'_>, &'static str> {
     let Some(item) = args.first() else {
         return Err(GIVE_USAGE);
     };
+    if item == "visuals" {
+        return match args {
+            [_, name] => Ok(GiveTarget::Visuals(
+                name.strip_prefix("weapon/").unwrap_or(name),
+            )),
+            _ => Err(GIVE_USAGE),
+        };
+    }
     if item == "camo" && args.len() == 2 {
         return Ok(GiveTarget::Camo(&args[1]));
     }
@@ -469,7 +520,7 @@ struct GiveCompleter(CompletionSlot);
 
 impl ArgCompleter for GiveCompleter {
     fn complete(&self, prefix: &str) -> Vec<String> {
-        let mut items = vec!["ammo".to_owned(), "camo".to_owned()];
+        let mut items = vec!["ammo".to_owned(), "camo".to_owned(), "visuals".to_owned()];
         self.0.read(|value| {
             if let Some(value) = value {
                 items.extend(value.give.iter().map(|name| format!("weapon/{name}")));
@@ -487,6 +538,11 @@ impl ArgCompleter for GiveCompleter {
     fn complete_with_context(&self, prefix: &str, args: &[&str]) -> Vec<String> {
         match args {
             [] => self.complete(prefix),
+            ["visuals"] => self.0.read(|value| {
+                let names = value.into_iter().flat_map(|v| v.give.iter().cloned());
+                StaticCompleter::new(std::iter::once("none".to_owned()).chain(names))
+                    .complete(prefix)
+            }),
             ["camo"] => LiveListCompleter(self.0.clone(), |value| &value.camos).complete(prefix),
             _ => Vec::new(),
         }

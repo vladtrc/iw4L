@@ -96,6 +96,8 @@ pub struct WeaponAnimations {
     pub name: String,
 
     pub fire_time_ms: i32,
+    pub hold_fire_time_ms: i32,
+    pub offhand: bool,
 
     pub detonate_time_ms: i32,
 
@@ -156,6 +158,8 @@ impl WeaponAnimations {
         Self {
             name: name.into(),
             fire_time_ms: 0,
+            hold_fire_time_ms: 0,
+            offhand: false,
             detonate_time_ms: 0,
             melee_time_ms: 0,
             melee_charge_time_ms: 0,
@@ -253,6 +257,8 @@ impl WeaponAnimations {
         Self {
             name,
             fire_time_ms: 0,
+            hold_fire_time_ms: 0,
+            offhand: false,
             detonate_time_ms: 0,
             melee_time_ms: 0,
             melee_charge_time_ms: 0,
@@ -280,6 +286,10 @@ impl WeaponAnimations {
     }
 
     fn with_registry_facts(mut self, registry: &WeaponRegistry, index: u32) -> Self {
+        if let Some(facts) = registry.equipment_facts_of(index) {
+            self.hold_fire_time_ms = facts.hold_fire_time_ms;
+            self.offhand = facts.is_offhand();
+        }
         if let Some(facts) = registry.facts_of(index) {
             self.alternate_raise_time_ms = facts.alternate_raise_time_ms;
             self.alternate_drop_time_ms = facts.alternate_drop_time_ms;

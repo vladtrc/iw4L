@@ -185,6 +185,13 @@ fn family_size(name: &str, candidates: &[&str]) -> usize {
 }
 
 fn choose_head(body: &str, heads: &[&str], side: Option<Side>) -> Option<String> {
+    // Black Ops standard_mp selects the faction's head_standard_mp asset.
+    if let Some(faction) = body.strip_suffix("_mp_body_standard") {
+        let standard = format!("{faction}_mp_head_4");
+        if heads.contains(&standard.as_str()) {
+            return Some(standard);
+        }
+    }
     let body_tokens: Vec<&str> = distinctive_tokens(body).collect();
     heads
         .iter()

@@ -1,4 +1,4 @@
-pub const FONT_LICENSE: &str = include_str!("../assets/OFL-FiraMono.txt");
+pub use ui::FONT_LICENSE;
 mod barracks_menu;
 pub mod binds;
 mod campaign_menu;

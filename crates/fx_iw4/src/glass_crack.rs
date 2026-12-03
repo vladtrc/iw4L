@@ -413,8 +413,8 @@ impl FxGlassCrackWork {
                 return false;
             }
         }
-        for i in 0..n {
-            self.edges[i].next = ((i + 1) % n) as u16;
+        for (i, edge) in self.edges[..n].iter_mut().enumerate() {
+            edge.next = ((i + 1) % n) as u16;
         }
         self.loop_count = 1;
         self.loops[0].first_edge = 0;

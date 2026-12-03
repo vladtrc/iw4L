@@ -171,9 +171,52 @@ struct GlassBlastHit {
 }
 
 pub(crate) fn apply_explosion_blast(world: &mut FrameWorld, tick: Tick, blast: &ExplosionBlast) {
-    let attempts = radius_player_attempts(world, blast);
+    let mut attempts = Vec::new();
+    let content = world.content();
+    let source = crate::world_graph::world_at(blast.origin);
+    if let Some(atlas) = content.atlas()
+        && let asset_core::world_frame::SceneSpace::Shared(frames) = &atlas.space
+        && let Some(from) = frames.get(source)
+    {
+        let scene_origin = from.point_to_scene(crate::world_graph::sub(
+            blast.origin,
+            crate::world_graph::world_offset(source),
+        ));
+        for (index, frame) in frames.iter().enumerate() {
+            let local = if index == source {
+                *blast
+            } else {
+                ExplosionBlast {
+                    origin: crate::world_graph::add(
+                        frame.point_to_local(scene_origin),
+                        crate::world_graph::world_offset(index),
+                    ),
+                    cone: blast.cone.map(|(axis, cosine)| {
+                        (frame.vector_to_local(from.vector_to_scene(axis)), cosine)
+                    }),
+                    ..*blast
+                }
+            };
+            attempts.extend(
+                radius_player_attempts(world, &local)
+                    .into_iter()
+                    .filter(|(target, _)| {
+                        world.player(*target).is_some_and(|player| {
+                            crate::world_graph::world_at(player.origin) == index
+                        })
+                    })
+                    .map(|(target, amount)| (target, amount, local.origin)),
+            );
+        }
+    } else {
+        attempts.extend(
+            radius_player_attempts(world, blast)
+                .into_iter()
+                .map(|(target, amount)| (target, amount, blast.origin)),
+        );
+    }
     let glass = radius_glass_hits(world, blast);
-    for (target, amount) in attempts {
+    for (target, amount, origin) in attempts {
         apply_owned_player_damage(
             world,
             tick,
@@ -184,7 +227,7 @@ pub(crate) fn apply_explosion_blast(world: &mut FrameWorld, tick: Tick, blast: &
                 attacker: blast.attacker,
                 weapon: blast.weapon,
                 amount,
-                origin: blast.origin,
+                origin,
                 hitloc: 0,
                 killcam_entity_start_time: blast.killcam_entity_start_time,
             },

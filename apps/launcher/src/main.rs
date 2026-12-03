@@ -5,11 +5,10 @@ use asset_transport::{ensure_artifacts_dir, games_root};
 #[global_allocator]
 static PROCESS_ALLOCATOR: diag::ProcessCountingAllocator = diag::ProcessCountingAllocator;
 
-const LICENSES: [(&str, &str); 5] = [
+const LICENSES: [(&str, &str); 4] = [
     ("LICENSE", include_str!("../../../LICENSE")),
     ("NOTICE", include_str!("../../../NOTICE")),
-    bootstrap::FONT_LICENSES[0],
-    bootstrap::FONT_LICENSES[1],
+    bootstrap::FONT_LICENSE,
     (
         "THIRD-PARTY-LICENSES.txt",
         include_str!("../../../THIRD-PARTY-LICENSES.txt"),

@@ -16,10 +16,7 @@ pub fn cull_elem_for_spawn_allows(
             return false;
         }
     }
-    if elem_spawn_frustum_cull(flags) && sphere_outside_frustum {
-        return false;
-    }
-    true
+    !(elem_spawn_frustum_cull(flags) && sphere_outside_frustum)
 }
 
 #[inline]

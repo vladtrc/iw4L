@@ -484,22 +484,25 @@ pub(crate) fn play_viewmodel_notetrack_messages(
     mut output: MessageWriter<crate::BoundWeaponSound>,
     mut rumbles: MessageWriter<crate::rumble::PlayRumble>,
 ) {
+    static KILLCAM_GAIN: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
     let bound_bank = bank
         .as_deref()
         .zip(weapons.as_deref())
         .filter(|(bank, weapons)| table.owns(&bank.0, weapons.registry()))
         .map(|(bank, _)| Arc::clone(&bank.0));
     for batch in notes.read() {
-        if batch.client != presentation.local.0
-            || !presentation
-                .presented
-                .snapshot()
-                .and_then(|snapshot| snapshot.meta.for_client(presentation.local.0))
-                .is_some_and(|meta| {
-                    meta.life_sequence == batch.life
-                        && meta.lifecycle == sim::ClientLifecycle::Alive
-                })
-        {
+        let viewer = presentation.local.0;
+        if batch.client != viewer {
+            continue;
+        }
+        let Some(snapshot) = presentation.snapshot() else {
+            continue;
+        };
+        let Some(meta) = snapshot.meta.for_client(viewer) else {
+            continue;
+        };
+        let killcam = meta.killcam_hud.is_some();
+        if crate::event::viewmodel_life(snapshot, viewer) != Some(batch.life) {
             continue;
         }
         if batch.discarded != 0 {
@@ -509,15 +512,26 @@ pub(crate) fn play_viewmodel_notetrack_messages(
                 batch.discarded
             );
         }
+        let volume_scale = if killcam {
+            *KILLCAM_GAIN.get_or_init(|| {
+                std::env::var("IW4L_KILLCAM_VIEWMODEL_GAIN")
+                    .ok()
+                    .and_then(|gain| gain.parse::<f32>().ok())
+                    .filter(|gain| gain.is_finite() && (1.0..=4.0).contains(gain))
+                    .unwrap_or(1.0)
+            })
+        } else {
+            1.0
+        };
         for record in &batch.records {
             apply_viewmodel_notetrack(
                 batch.weapon,
-                &record.name,
-                record.event,
+                record,
                 bound_bank.as_deref(),
                 &mut table,
                 &mut output,
                 &mut rumbles,
+                volume_scale,
             );
         }
     }
@@ -525,13 +539,14 @@ pub(crate) fn play_viewmodel_notetrack_messages(
 
 fn apply_viewmodel_notetrack(
     weapon: u32,
-    note: &str,
-    event: crate::AudioEvent,
+    record: &crate::ViewmodelNotetrack,
     bank: Option<&asset_audio::SoundCatalog>,
     table: &mut NotetrackSoundTable,
     output: &mut MessageWriter<crate::BoundWeaponSound>,
     rumbles: &mut MessageWriter<crate::rumble::PlayRumble>,
+    volume_scale: f32,
 ) {
+    let note = record.name.as_str();
     if note.eq_ignore_ascii_case("end") {
         return;
     }
@@ -582,12 +597,14 @@ fn apply_viewmodel_notetrack(
     }
     match action.sound {
         Some(NotetrackSound::Bound(index)) => {
+            diag::debug!(Audio, "viewmodel sound: weapon={weapon} note=`{note}`");
             output.write(crate::BoundWeaponSound {
-                event: Some(event),
+                event: Some(record.event),
                 bank_revision: bank.revision(),
                 index,
                 origin_inches: None,
                 snd_ent: Some(crate::SND_ENT_LOCAL),
+                volume_scale,
             });
         }
         Some(NotetrackSound::Unbound(alias)) => {

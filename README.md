@@ -89,5 +89,5 @@ Movement implementation history and source boundaries are recorded in
 [its provenance note](docs/provenance/movement-iw4.md).
 
 IW4L's source is licensed under [Apache 2.0](LICENSE). Preserve required attribution and
-bundled font license texts when redistributing; see [NOTICE](NOTICE). Original game
+bundled font license when redistributing; see [NOTICE](NOTICE). Original game
 assets and trademarks belong to their owners. IW4L is unaffiliated with them.

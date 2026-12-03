@@ -370,41 +370,51 @@ fn run_check_scripts(games: asset_transport::GamesRoot, zones: Vec<String>) {
 }
 
 fn run_export_gltf(games: asset_transport::GamesRoot, artifacts: PathBuf, zone_arg: String) {
-    let found = find_zone_file(&games, &zone_arg)
+    let merged = assets::MergedMap::find(&artifacts, &zone_arg)
+        .transpose()
         .unwrap_or_else(|error| fatal(&format!("export-gltf: {error}")));
-    let game = asset_transport::zone_game_for_path(&found.path)
-        .unwrap_or_else(|| fatal("export-gltf: source game could not be identified"));
-    if game != asset_core::FamilyId::IW4 {
-        fatal(&format!(
-            "export-gltf P1a supports native IW4 only; {} is {}",
-            found.zone_name,
-            game.as_str()
-        ));
-    }
+    let zone = merged
+        .as_ref()
+        .map_or(zone_arg.as_str(), |scene| scene.zone());
+    let found = find_zone_file(&games, zone)
+        .unwrap_or_else(|error| fatal(&format!("export-gltf: {error}")));
     let common_mp = find_runtime_common_mp(&games, &found.path).map(|zone| zone.path);
+    let atlas = assets::session_load::atlas_load(Some(&games), merged.as_ref());
 
-    let prepared = match bevy::tasks::futures_lite::future::block_on(assets::load_prepared_match(
-        Ok(found.path),
-        common_mp,
-        asset_transport::LoadProgress::default(),
-        frame::AssetFamilies::from_inventory(
-            &content_inventory(&NamespaceTrees::discover(&games)),
-            &frame::UiMenuDvars::default(),
-        )
-        .unwrap_or_else(|error| fatal(&error)),
-    )) {
+    let prepared = match bevy::tasks::futures_lite::future::block_on(
+        assets::session_load::load_prepared_match_with_atlas(
+            Ok(found.path),
+            common_mp,
+            asset_transport::LoadProgress::default(),
+            frame::AssetFamilies::from_inventory(
+                &content_inventory(&NamespaceTrees::discover(&games)),
+                &frame::UiMenuDvars::default(),
+            )
+            .unwrap_or_else(|error| fatal(&error)),
+            atlas,
+            None,
+        ),
+    ) {
         assets::MatchLoadOutcome::Ready(prepared) => *prepared,
         assets::MatchLoadOutcome::Canceled => fatal("export-gltf: map walk canceled"),
         assets::MatchLoadOutcome::Refused(reason) => {
             fatal(&format!("export-gltf: map walk refused: {reason}"))
         }
     };
-    let summary = assets::export_prepared_world_gltf(
-        &artifacts,
-        &found.zone_name,
-        prepared.world,
-        &prepared.materials,
-    )
+    if let Some(directory) = std::env::var_os("IW4L_FILM_MATERIALS") {
+        assets::export_film_materials(&prepared, std::path::Path::new(&directory))
+            .unwrap_or_else(|error| fatal(&format!("export-gltf materials: {error}")));
+    }
+    let summary = if let Some(scene) = merged {
+        assets::export_prepared_scene_gltf(&artifacts, &scene.name, &prepared)
+    } else {
+        assets::export_prepared_world_gltf(
+            &artifacts,
+            &found.zone_name,
+            prepared.world,
+            &prepared.materials,
+        )
+    }
     .unwrap_or_else(|error| fatal(&format!("export-gltf: {error}")));
     diag::announce_stdout(&summary.scene.display().to_string());
     diag::announce_stdout(&summary.report_line());

@@ -983,9 +983,8 @@ fn load_weapon_def(
     sound_names.notetrack_rumble_values = notetrack_rumble_values;
     if s.begin_body(p.at(s.layout(268, 504)))? {
         let arr = s.alloc_load(4, s.layout(sz::SND_ALIAS_CUSTOM, 8) * sz::SURF_TYPE_NUM)?;
-        for i in 0..sz::SURF_TYPE_NUM {
-            sound_names.bounce[i] =
-                follow_snd_alias_custom(s, arr.at(i * s.layout(sz::SND_ALIAS_CUSTOM, 8)))?;
+        for (i, alias) in sound_names.bounce.iter_mut().enumerate() {
+            *alias = follow_snd_alias_custom(s, arr.at(i * s.layout(sz::SND_ALIAS_CUSTOM, 8)))?;
         }
     }
 

@@ -37,7 +37,10 @@ pub use asset_graph::{
     WorldWeaponSpace, XAnimIndex, XAnimSpace,
 };
 pub use fastfile_iw4::GlyphCapture;
-pub use gltf_export::{GltfExportSummary, export_prepared_world_gltf};
+pub use gltf_export::{
+    GltfExportSummary, export_film_materials, export_prepared_scene_gltf,
+    export_prepared_world_gltf,
+};
 pub use iwd::{IwdSoundIndex, NamespaceSoundIwd, NamespaceTree, NamespaceTrees};
 mod lanes;
 mod zone_lane;
@@ -95,3 +98,35 @@ pub use prepared_dependencies::{
 };
 
 pub use merged_map::validate_scene_version;
+
+/// Resolve a staged scope model without changing the weapon used by the simulation.
+pub fn viewmodel_scope_donor(id: u32) -> u32 {
+    static SWAPS: std::sync::OnceLock<Vec<(u32, u32)>> = std::sync::OnceLock::new();
+    SWAPS
+        .get_or_init(|| {
+            std::env::var("IW4L_FPV_SCOPE_SWAPS")
+                .as_deref()
+                .unwrap_or("")
+                .split(',')
+                .filter_map(|pair| {
+                    let (held, scope) = pair.split_once('=')?;
+                    Some((held.trim().parse().ok()?, scope.trim().parse().ok()?))
+                })
+                .collect()
+        })
+        .iter()
+        .find_map(|&(held, scope)| (held == id).then_some(scope))
+        .unwrap_or(id)
+}
+
+/// Optional staged projectile presentation. Simulation and sound retain the weapon ID.
+pub fn projectile_visual_donor(id: u32) -> u32 {
+    static SWAP: std::sync::OnceLock<Option<(u32, u32)>> = std::sync::OnceLock::new();
+    SWAP.get_or_init(|| {
+        let value = std::env::var("IW4L_PROJECTILE_VISUAL_DONOR").ok()?;
+        let (weapon, donor) = value.split_once('=')?;
+        Some((weapon.trim().parse().ok()?, donor.trim().parse().ok()?))
+    })
+    .filter(|&(weapon, _)| weapon == id)
+    .map_or(id, |(_, donor)| donor)
+}

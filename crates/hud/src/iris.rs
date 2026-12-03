@@ -311,10 +311,17 @@ pub(crate) fn update_iris(
         return;
     };
 
-    let viewmodel_index = presentation
+    let held = presentation
         .snapshot()
         .and_then(|s| s.turret_weapon(ps.viewlocked_ent_num))
         .unwrap_or_else(|| get_viewmodel_weapon_index(ps));
+    let viewmodel_index = presentation
+        .snapshot()
+        .and_then(|s| {
+            s.weapon_visuals(presentation.client_id())
+                .find(|&(source, _)| source == held)
+        })
+        .map_or_else(|| assets::viewmodel_scope_donor(held), |(_, donor)| donor);
     let Some(weapons) = weapons.as_ref() else {
         iris.hide();
         return;

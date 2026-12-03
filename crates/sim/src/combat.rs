@@ -185,6 +185,7 @@ pub(crate) fn advance_weapon_command(
         old_buttons,
         old_angles,
         msec,
+        time_scale: meta.staged_weapon_rate,
         can_fire,
         linked_origin: None,
     };

@@ -143,6 +143,7 @@ impl SharedMovementCollision<'_> {
 
 #[derive(Clone, Copy)]
 pub struct PlayerCollision<'a> {
+    pub(crate) disabled: bool,
     pub entity_bodies: Option<crate::EntityBodyCollision<'a>>,
     pub shared: Option<SharedMovementCollision<'a>>,
     pub brushes: &'a [SimBrush],
@@ -168,7 +169,7 @@ pub struct RootDynamics<'a> {
 }
 
 impl<'a> PlayerCollision<'a> {
-    pub(crate) fn world(
+    pub fn world(
         clip: crate::world_graph::AtlasClip<'a>,
         world: usize,
         dynamics: RootDynamics<'a>,
@@ -176,6 +177,7 @@ impl<'a> PlayerCollision<'a> {
         self_entnum: u16,
     ) -> Self {
         Self {
+            disabled: false,
             shared: None,
             entity_bodies: dynamics.entity_bodies,
             brushes: clip.brushes,
@@ -367,6 +369,9 @@ impl CollisionBackend for PlayerCollision<'_> {
         contacts: &mut movement_iw4::recovery::ContactBuffer,
     ) -> movement_iw4::recovery::Coverage {
         use movement_iw4::recovery::Coverage;
+        if self.disabled {
+            return Coverage::Complete;
+        }
         if let Some(bodies) = self.entity_bodies {
             let status = bodies.penetrations(input, self.self_entnum, contacts);
             if status != Coverage::Complete {
@@ -405,6 +410,13 @@ impl CollisionBackend for PlayerCollision<'_> {
     }
 
     fn trace(&self, input: GroundTraceInput) -> Trace {
+        if self.disabled {
+            return Trace {
+                fraction: 1.0,
+                endpos: input.end,
+                ..Default::default()
+            };
+        }
         if let Some(shared) = self.shared {
             let hit = shared.trace(input);
             let hit = self.trace_players(hit, input);

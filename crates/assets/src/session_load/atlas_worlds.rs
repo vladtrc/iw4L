@@ -10,7 +10,7 @@ use crate::merged_map::MergedMap;
 /// and the doors between the worlds.
 #[derive(Default)]
 pub struct AtlasLoad {
-    pub(crate) multiplayer: Option<(crate::SceneMultiplayer, String, PathBuf)>,
+    pub(super) multiplayer: Option<super::multiplayer::MultiplayerWorld>,
     pub(crate) space: crate::SceneSpace,
     pub(crate) characters: Vec<crate::SceneCharacter>,
     pub(crate) regions: Vec<Option<asset_world::WorldRegion>>,
@@ -49,17 +49,12 @@ pub fn atlas_load(
     let multiplayer = match merged.scene().multiplayer.as_ref() {
         Some(mp) => {
             let world = &merged.scene().worlds[0];
-            let result = asset_transport::zone_version(asset_core::FamilyId::IW4)
-                .ok_or_else(|| "IW4 family missing".to_owned())
-                .and_then(|version| {
-                    asset_transport::find_zone_file_version(
-                        games,
-                        world.strip_prefix("iw4:").unwrap_or(world),
-                        version,
-                    )
-                });
-            match result {
-                Ok(found) => Some((mp.clone(), world.clone(), found.path)),
+            match asset_transport::find_zone_file(games, world) {
+                Ok(found) => Some(super::multiplayer::MultiplayerWorld {
+                    recipe: mp.clone(),
+                    world: world.clone(),
+                    path: found.path,
+                }),
                 Err(error) => {
                     return AtlasLoad {
                         refusal: Some(error),
@@ -135,30 +130,16 @@ pub(super) fn walk_atlas_worlds(
         }
         let image = open_zone_shared(&path)
             .map_err(|error| format!("atlas world {world}: {}: {error}", path.display()))?;
-        let selected = lane(image.game).ok_or_else(|| {
-            format!(
-                "atlas world {world}: zone lane not installed: {}",
-                image.game.as_str()
-            )
-        })?;
-        let loaded = match regions.get(world.index()).copied().flatten() {
-            Some(region) => selected.load_world_region(
-                &path,
-                &image,
-                progress,
-                material_seed.clone(),
-                film_visions,
-                region,
-            ),
-            None => selected.load_world(
-                &path,
-                &image,
-                progress,
-                Default::default(),
-                material_seed.clone(),
-                film_visions,
-            ),
-        };
+        let loaded = super::region::load_scene_world(
+            &path,
+            &image,
+            progress,
+            material_seed.clone(),
+            film_visions,
+            regions.get(world.index()).copied().flatten(),
+            false,
+        )
+        .map_err(|error| format!("atlas world {world}: {zone}: {error}"))?;
         if loaded.collision.is_none() {
             let reasons = loaded
                 .gaps

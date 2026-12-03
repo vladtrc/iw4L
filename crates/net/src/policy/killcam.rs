@@ -5,7 +5,8 @@ use sim::ClientId;
 use crate::policy::seat::{ActiveKillcams, KillcamSession};
 use crate::transport::archive::{ARCHIVE_TICK_MS, FrameArchive};
 
-pub(crate) fn play_script_seats(
+/// Apply the active GSC camera seats to a live or headless authority archive.
+pub fn play_script_seats(
     seats: &mut ActiveKillcams,
     archive: &FrameArchive,
     now_ms: i32,

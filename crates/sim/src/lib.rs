@@ -159,6 +159,8 @@ pub use spawn::{
 };
 pub use step::phase_materialize_entity_dobjs;
 
+pub use snapshot::set_weapon_visuals;
+
 pub const WEAPON_MODEL_PREFIX: &str = "#weapon:";
 
 pub fn weapon_model_attachment(model: &str) -> Option<u32> {

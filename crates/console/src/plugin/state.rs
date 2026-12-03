@@ -21,8 +21,7 @@ impl Default for ConsoleSettings {
     }
 }
 
-#[derive(Resource)]
-pub struct ConsoleFont(pub Handle<Font>);
+pub use ui::GameUiFont as ConsoleFont;
 
 #[derive(Resource, Default)]
 pub struct ConsoleState {

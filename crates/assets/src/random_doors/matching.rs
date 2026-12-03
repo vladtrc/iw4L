@@ -194,16 +194,8 @@ impl Search<'_> {
             reached[0] = true;
             loop {
                 let before = reached.clone();
-                #[expect(
-                    clippy::needless_range_loop,
-                    reason = "Graph coordinates identify vertices across adjacency and reachability tables."
-                )]
                 for w in 0..count {
                     if before[w] {
-                        #[expect(
-                            clippy::needless_range_loop,
-                            reason = "Graph coordinates identify vertices across adjacency and reachability tables."
-                        )]
                         for v in 0..count {
                             reached[v] |= self.edges[w][v] > 0;
                         }
