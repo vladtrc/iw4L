@@ -1,46 +1,88 @@
 //! Camera compatibility boundary. The camera driver invokes our view schedule;
 //! none of its stock scene, tonemapping or upscaling passes run here.
+use crate::native_camera_extract::{extract_native_cameras, sort_native_cameras};
+use crate::native_outputs::{FrameOutputs, clear_native_outputs, prepare_native_outputs};
+use crate::native_surface::{
+    NativePresentedFrames, NativeSurfaceState, extract_surface_source, prepare_native_surface,
+};
+use crate::native_view_alloc::{NativeViewAllocations, prepare_native_view_targets};
+use crate::native_window_frame::{NativeWindowFrame, extract_native_window};
 use bevy::{
-    camera::{CameraOutputMode, CompositingSpace, NormalizedRenderTarget},
     ecs::schedule::{ScheduleBuildSettings, ScheduleLabel},
     prelude::*,
-    render::{
-        Extract, ExtractSchedule, RenderApp,
-        camera::{CameraRenderGraph, ExtractedCamera, SortedCameras},
-        diagnostic::RecordDiagnostics,
-        renderer::{
-            CurrentView, PendingCommandBuffers, RenderContext, RenderDevice, RenderGraph,
-            RenderGraphSystems, RenderQueue, ViewQuery,
-        },
-        sync_world::{MainEntity, RenderEntity},
-        view::{ExtractedWindow, ResolvedCompositingSpace, ViewTarget},
-    },
+};
+use frame::render_runtime::{
+    Extract, ExtractSchedule, NativeRender, NativeRenderApp, NativeRenderStage, NativeRenderStartup,
 };
 use frame::{NativeOverlayView, NativeSceneView, NativeViewStage};
 use gpu_core::{
-    present::{PresentBlitter, PresentKey, SourceColour},
+    present::{PresentBlitter, PresentKey},
+    timing::RecordDiagnostics,
     wgpu,
 };
+use render_scene::NativeRenderContext as RenderContext;
+use render_scene::camera_state::{
+    Camera, CameraOutputMode, ClearColor, ClearColorConfig, NormalizedRenderTarget, gpu_clear_color,
+};
+use render_scene::{
+    FrameViewTarget as ViewTarget, NativeCommands, NativeTimingRecorder, NativeTimingResults,
+};
+use render_scene::{
+    NativeCamera, NativeCurrentView, NativeMsaa, NativeSortedCameras, NativeView, NativeViewQuery,
+    ViewKind,
+};
+use render_scene::{NativeDevice, NativeQueue};
 
 pub fn register_native_views(app: &mut App) {
-    app.register_required_components_with::<Camera3d, CameraRenderGraph>(|| {
-        CameraRenderGraph::new(NativeSceneView)
-    })
-    .register_required_components_with::<Camera2d, CameraRenderGraph>(|| {
-        CameraRenderGraph::new(NativeOverlayView)
-    });
-    let Some(render) = app.get_sub_app_mut(RenderApp) else {
+    crate::native_capture::register(app);
+    let timings = NativeTimingResults::default();
+    app.insert_resource(timings.clone());
+    app.register_required_components::<Camera, NativeMsaa>()
+        .register_required_components::<Camera, frame::render_runtime::SyncNativeRender>();
+    let Some(render) = app.get_sub_app_mut(NativeRenderApp) else {
         return;
     };
     render
-        .add_systems(ExtractSchedule, extract_camera_kinds)
+        .init_resource::<NativeSortedCameras>()
+        .init_resource::<NativeViewAllocations>()
+        .init_resource::<NativeSurfaceState>()
+        .init_resource::<NativeWindowFrame>()
+        .init_resource::<NativePresentedFrames>()
+        .init_resource::<FrameOutputs>()
+        .init_resource::<NativeCommands>()
+        .init_resource::<ClearColor>()
+        .init_resource::<render_scene::NativeTextureViews>()
+        .add_systems(ExtractSchedule, extract_output_contracts)
         .add_systems(
-            RenderGraph,
-            drive_native_views.in_set(RenderGraphSystems::Render),
+            NativeRender,
+            crate::native_surface::render_native_frame.in_set(NativeRenderStage::Render),
+        )
+        .insert_resource(timings)
+        .add_systems(NativeRenderStartup, init_native_timing)
+        .add_systems(
+            NativeRender,
+            (
+                clear_native_outputs,
+                prepare_native_surface,
+                prepare_native_outputs,
+            )
+                .chain()
+                .in_set(NativeRenderStage::PrepareViews),
         )
         .add_systems(
-            RenderGraph,
-            submit_native_views.in_set(RenderGraphSystems::Submit),
+            ExtractSchedule,
+            (extract_surface_source, extract_native_window),
+        )
+        .add_systems(
+            NativeRender,
+            prepare_native_view_targets
+                .in_set(NativeRenderStage::PrepareViews)
+                .after(prepare_native_outputs),
+        )
+        .add_systems(ExtractSchedule, extract_native_cameras)
+        .add_systems(
+            NativeRender,
+            sort_native_cameras.in_set(NativeRenderStage::CreateViews),
         )
         .init_schedule(NativeSceneView)
         .init_schedule(NativeOverlayView);
@@ -75,108 +117,150 @@ pub fn register_native_views(app: &mut App) {
     }
 }
 
-// The remaining camera adapter extracts view transforms and target sizes.
-// Only the camera kind is needed by the native scene preparation.
-fn extract_camera_kinds(
-    cameras: Extract<Query<(&RenderEntity, Option<&Camera3d>, Has<Camera2d>), With<Camera>>>,
-    mut commands: Commands,
-) {
-    for (entity, scene, overlay) in &cameras {
-        let mut entity = commands.entity(entity.id());
-        if let Some(scene) = scene {
-            entity.insert(scene.clone());
-        } else {
-            entity.remove::<Camera3d>();
-        }
-        if overlay {
-            entity.insert(Camera2d);
-        } else {
-            entity.remove::<Camera2d>();
-        }
-    }
+/// Explicit render-frame order. Cached system calls are temporary parameter
+/// adapters; there is no graph scheduler deciding when these phases run.
+pub(crate) fn render_native_graph(world: &mut World) {
+    world
+        .run_system_cached(begin_native_timing)
+        .expect("begin native timing");
+    let started = std::time::Instant::now();
+    drive_native_views(world);
+    crate::native_capture::record(world);
+    let render_ms = started.elapsed().as_secs_f32() * 1000.0;
+    let pending = world.resource::<NativeCommands>().0.len() as u32;
+    let submit = std::time::Instant::now();
+    world
+        .run_system_cached(submit_native_views)
+        .expect("submit native commands");
+    crate::native_capture::resolve(world);
+    crate::diag::render_frame_diag::native_graph_submitted(
+        world,
+        render_ms,
+        submit.elapsed().as_secs_f32() * 1000.0,
+        pending,
+    );
 }
 
-fn drive_native_views(world: &mut World) {
+pub(crate) fn drive_native_views(world: &mut World) {
     let ordered: Vec<_> = world
-        .resource::<SortedCameras>()
+        .resource::<NativeSortedCameras>()
         .0
         .iter()
         .map(|camera| camera.entity)
         .collect();
     let mut covered = std::collections::HashSet::new();
     for entity in ordered {
-        let Some(camera) = world.get::<ExtractedCamera>(entity) else {
+        let Some(camera) = world.get::<NativeCamera>(entity) else {
             continue;
         };
         if world.get::<ViewTarget>(entity).is_none() {
             continue;
         }
-        let schedule = camera.schedule;
+        let kind = camera.kind;
         let window = match camera.target {
-            Some(NormalizedRenderTarget::Window(window)) => Some(window.entity()),
+            Some(NormalizedRenderTarget::Window(window)) => Some(window),
             _ => None,
         };
-        world.insert_resource(CurrentView(entity));
-        world.run_schedule(schedule);
+        world.insert_resource(NativeCurrentView(entity));
+        match kind {
+            ViewKind::Scene => world.run_schedule(NativeSceneView),
+            ViewKind::Overlay => world.run_schedule(NativeOverlayView),
+        }
         if let Some(window) = window
             && world
-                .get::<ViewTarget>(entity)
-                .is_some_and(ViewTarget::needs_present)
+                .get::<NativeCamera>(entity)
+                .and_then(|camera| camera.target.as_ref())
+                .and_then(|target| world.resource::<FrameOutputs>().get(target))
+                .is_some_and(|output| output.needs_present())
         {
             covered.insert(window);
         }
     }
-    world.remove_resource::<CurrentView>();
-    // An otherwise uncovered drawable still needs a valid first frame.
-    let clear = world.resource::<ClearColor>().0.to_linear();
-    let device = world.resource::<RenderDevice>().wgpu_device().clone();
-    let mut encoder = None;
-    for (entity, mut window) in world
-        .query::<(MainEntity, &mut ExtractedWindow)>()
-        .iter_mut(world)
-    {
-        if covered.contains(&entity.entity()) || !window.needs_initial_present {
-            continue;
-        }
-        let Some(view) = window.swap_chain_texture_view.as_ref() else {
-            continue;
-        };
-        let encoder = encoder.get_or_insert_with(|| {
-            device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("native uncovered output"),
-            })
-        });
-        let pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("native uncovered clear"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view,
-                resolve_target: None,
-                depth_slice: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(clear.into()),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            ..Default::default()
-        });
-        drop(pass);
-        window.needs_initial_present = true;
+    world.remove_resource::<NativeCurrentView>();
+    let Some((entity, view)) = world
+        .resource::<NativeSurfaceState>()
+        .frame
+        .as_ref()
+        .map(|(entity, frame)| (*entity, frame.view.clone()))
+    else {
+        return;
+    };
+    if covered.contains(&entity) {
+        world.resource_mut::<NativeSurfaceState>().ready_to_present = true;
+        return;
     }
-    if let Some(encoder) = encoder {
-        world
-            .resource_mut::<PendingCommandBuffers>()
-            .push_encoder(encoder, "native uncovered output");
+    let initial = world
+        .resource::<NativeWindowFrame>()
+        .0
+        .as_ref()
+        .is_some_and(|window| window.entity == entity && window.initial_present);
+    if !initial {
+        return;
     }
+    let clear = gpu_clear_color(
+        world.resource::<ClearColor>().0,
+        gpu_core::present::SourceColour::Linear,
+    );
+    let device = world.resource::<NativeDevice>().wgpu_device();
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+        label: Some("native uncovered output"),
+    });
+    drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+        label: Some("native uncovered clear"),
+        color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+            view: &view,
+            resolve_target: None,
+            depth_slice: None,
+            ops: wgpu::Operations {
+                load: wgpu::LoadOp::Clear(clear),
+                store: wgpu::StoreOp::Store,
+            },
+        })],
+        ..Default::default()
+    }));
+    world
+        .resource_mut::<NativeCommands>()
+        .0
+        .push_encoder(encoder);
+    world.resource_mut::<NativeSurfaceState>().ready_to_present = true;
 }
 
-fn submit_native_views(mut pending: ResMut<PendingCommandBuffers>, queue: Res<RenderQueue>) {
-    if !pending.is_empty() {
-        queue.submit(pending.finish());
-    }
+fn init_native_timing(mut commands: Commands, device: Res<NativeDevice>, queue: Res<NativeQueue>) {
+    commands.insert_resource(NativeTimingRecorder(gpu_core::timing::TimingRecorder::new(
+        device.wgpu_device(),
+        &queue,
+    )));
 }
 
-fn clear_native_view(view: ViewQuery<&ViewTarget>, mut context: RenderContext) {
-    let target = view.into_inner();
+fn begin_native_timing(recorder: Res<NativeTimingRecorder>, mut frame: Local<u64>) {
+    *frame += 1;
+    recorder.0.begin_frame(*frame);
+}
+
+pub(crate) fn submit_native_views(
+    mut native: ResMut<NativeCommands>,
+    recorder: Res<NativeTimingRecorder>,
+    completed: Res<NativeTimingResults>,
+    device: Res<NativeDevice>,
+    queue: Res<NativeQueue>,
+) {
+    let mut encoder =
+        device
+            .wgpu_device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("native timing resolve"),
+            });
+    let readback = recorder.0.finish(&mut encoder);
+    native.0.push_encoder(encoder);
+    native.0.submit(&queue);
+    let completed = completed.clone();
+    readback.resolve(move |batch| completed.publish(batch));
+}
+
+fn clear_native_view(view: NativeViewQuery<&ViewTarget>, mut context: RenderContext) {
+    let Some(target) = view.into_inner() else {
+        return;
+    };
     let attachment = target.get_color_attachment();
     let diagnostics = context.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
@@ -192,17 +276,16 @@ fn clear_native_view(view: ViewQuery<&ViewTarget>, mut context: RenderContext) {
 }
 
 fn present_native_view(
-    view: ViewQuery<(
-        &ViewTarget,
-        &ExtractedCamera,
-        Option<&ResolvedCompositingSpace>,
-    )>,
-    device: Res<RenderDevice>,
+    view: NativeViewQuery<(&ViewTarget, &NativeCamera, &NativeView)>,
+    device: Res<NativeDevice>,
     clear: Res<ClearColor>,
+    outputs: Res<FrameOutputs>,
     mut context: RenderContext,
     mut blitter: Local<Option<PresentBlitter>>,
 ) {
-    let (target, camera, space) = view.into_inner();
+    let Some((target, camera, view)) = view.into_inner() else {
+        return;
+    };
     let CameraOutputMode::Write {
         blend_state,
         clear_color,
@@ -210,25 +293,30 @@ fn present_native_view(
     else {
         return;
     };
-    let Some(format) = target.out_texture_view_format() else {
+    let Some(output) = camera
+        .target
+        .as_ref()
+        .and_then(|target| outputs.get(target))
+    else {
         return;
     };
+    let format = output.view_format;
     let clear_color = match clear_color {
-        ClearColorConfig::Default => Some(clear.0.to_linear()),
-        ClearColorConfig::Custom(color) => Some(color.to_linear()),
+        ClearColorConfig::Default => Some(gpu_clear_color(
+            clear.0,
+            gpu_core::present::SourceColour::Linear,
+        )),
+        ClearColorConfig::Custom(color) => Some(gpu_clear_color(
+            color,
+            gpu_core::present::SourceColour::Linear,
+        )),
         ClearColorConfig::None => None,
     };
-    let Some(attachment) = target.out_texture_color_attachment(clear_color) else {
-        return;
-    };
+    let attachment = output.get_attachment(clear_color);
     let blend = blend_state.or_else(|| {
         (camera.sorted_camera_index_for_target > 0).then_some(wgpu::BlendState::ALPHA_BLENDING)
     });
-    let source = match ResolvedCompositingSpace::space(space) {
-        Some(CompositingSpace::Srgb) => SourceColour::Srgb,
-        Some(CompositingSpace::Oklab) => SourceColour::Oklab,
-        _ => SourceColour::Linear,
-    };
+    let source = view.source;
     let device = device.wgpu_device();
     if blitter
         .as_ref()
@@ -236,14 +324,7 @@ fn present_native_view(
     {
         *blitter = Some(PresentBlitter::new(device));
     }
-    let scissor = camera.viewport.as_ref().map(|viewport| {
-        [
-            viewport.physical_position.x,
-            viewport.physical_position.y,
-            viewport.physical_size.x,
-            viewport.physical_size.y,
-        ]
-    });
+    let scissor = camera.viewport;
     let diagnostics = context.diagnostic_recorder();
     let diagnostics = diagnostics.as_deref();
     let encoder = context.command_encoder();
@@ -260,4 +341,14 @@ fn present_native_view(
         scissor,
     );
     span.end(encoder);
+}
+
+fn extract_output_contracts(
+    clear: Extract<Res<ClearColor>>,
+    manual: Extract<Res<render_scene::NativeTextureViews>>,
+    mut render_clear: ResMut<ClearColor>,
+    mut render_manual: ResMut<render_scene::NativeTextureViews>,
+) {
+    *render_clear = ClearColor::clone(&clear);
+    *render_manual = render_scene::NativeTextureViews::clone(&manual);
 }

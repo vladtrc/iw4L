@@ -1,16 +1,16 @@
+use render_scene::NativeDevice;
 use std::sync::{Arc, Mutex};
 
 use async_task::Task;
 use bevy::prelude::Resource;
-use bevy::render::render_resource::{
-    ColorTargetState, DepthStencilState, MultisampleState, PipelineCompilationOptions,
-    PipelineLayoutDescriptor, PrimitiveState, RawFragmentState, RawRenderPipelineDescriptor,
-    RawVertexBufferLayout, RawVertexState, ShaderModule, ShaderModuleDescriptor, ShaderSource,
-};
-use bevy::render::renderer::RenderDevice;
 use futures_lite::future;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use std::collections::HashMap;
+use wgpu::{
+    ColorTargetState, DepthStencilState, FragmentState, MultisampleState,
+    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, RenderPipelineDescriptor,
+    ShaderModule, ShaderModuleDescriptor, ShaderSource, VertexState,
+};
 
 use super::sm3_wgsl::{PASS_VERTEX_ENTRY, ValidatedPassWgsl};
 use render_material::PortId;
@@ -86,7 +86,7 @@ pub(super) struct ExactPipelineRegistry {
 
     portal_masks: Mutex<
         HashMap<
-            (bevy::render::render_resource::TextureFormat, u32),
+            (wgpu::TextureFormat, u32),
             Arc<super::colour_submit::portal_scene::PortalMaskPipelines>,
         >,
     >,
@@ -97,7 +97,7 @@ pub(super) struct ExactPipelineRegistry {
 impl ExactPipelineRegistry {
     pub(super) fn bind_group_layout(
         &self,
-        device: &RenderDevice,
+        device: &NativeDevice,
         descriptor: &gpu_core::pipeline::BindingLayout,
     ) -> wgpu::BindGroupLayout {
         self.layouts
@@ -190,7 +190,7 @@ impl ExactPipelineRegistry {
         slot
     }
 
-    pub(super) fn flush(&mut self, device: &RenderDevice) {
+    pub(super) fn flush(&mut self, device: &NativeDevice) {
         if self.queued.is_empty() {
             return;
         }
@@ -285,7 +285,7 @@ fn build_pipeline(
         bind_group_layouts: &layouts,
         immediate_size: 0,
     });
-    let buffers: Vec<Option<RawVertexBufferLayout>> = plan
+    let buffers: Vec<Option<wgpu::VertexBufferLayout>> = plan
         .vertex_buffers
         .iter()
         .map(|buffer| Some(buffer.as_wgpu()))
@@ -294,16 +294,16 @@ fn build_pipeline(
         constants: &[],
         zero_initialize_workgroup_memory: false,
     };
-    device.create_render_pipeline(&RawRenderPipelineDescriptor {
+    device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(&plan.label),
         layout: Some(&layout),
-        vertex: RawVertexState {
+        vertex: VertexState {
             module: shader,
             entry_point: Some(PASS_VERTEX_ENTRY),
             buffers: &buffers,
             compilation_options: compilation_options.clone(),
         },
-        fragment: Some(RawFragmentState {
+        fragment: Some(FragmentState {
             module: shader,
             entry_point: Some(&plan.fragment_entry),
             targets: &plan.targets,

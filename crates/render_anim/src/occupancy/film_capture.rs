@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use net::{LocalPresentClient, PresentedSnapshot};
 use render_frame::skinning::PackedSkinJob;
+use render_scene::camera_state::Projection;
 use render_scene::{FlyCamera, FpvLens, SmodelPassMaterial};
 use serde_json::{Value, json};
 use std::{

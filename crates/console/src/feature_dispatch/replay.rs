@@ -56,7 +56,7 @@ pub(crate) fn route_replay_commands(
         Option<Res<render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>>,
         Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
         Option<Res<render::diag::render_frame_diag::RenderFrameDiag>>,
-        Option<Res<bevy::render::renderer::RenderDevice>>,
+        Option<Res<render_scene::NativeDevice>>,
         Option<Res<render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>>,
     ),
 ) {

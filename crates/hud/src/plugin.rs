@@ -1,4 +1,5 @@
 use frame::ScopeApp;
+use render_scene::camera_state::{Camera, Camera3d};
 use std::time::Instant;
 
 use bevy::prelude::*;
@@ -350,7 +351,7 @@ fn sync_frontend_camera(
                     order: -1,
                     ..default()
                 },
-                bevy::render::view::Msaa::Off,
+                render_scene::NativeMsaa::Off,
                 frame::UiCamera,
             ));
         }

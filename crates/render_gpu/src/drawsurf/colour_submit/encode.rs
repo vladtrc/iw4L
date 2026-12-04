@@ -1,12 +1,12 @@
 use super::{ExactTessBind, GpuSubmitRefusal, PreparedExactDraw, bsp_kind_index, indirect};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::scene_depth::SceneDepthTexture;
-use bevy::render::render_resource::{
-    CommandEncoder, IndexFormat, LoadOp, RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
-};
 use gpu_core::texture::ColourSurface;
 use std::time::Instant;
 use wgpu::{BindGroup, Buffer};
+use wgpu::{
+    CommandEncoder, IndexFormat, LoadOp, RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct RecordCensus {
@@ -193,7 +193,7 @@ fn record_colour_run<'a>(
         Some(RenderPassColorAttachment {
             view: input.effect_depth,
             resolve_target: None,
-            ops: bevy::render::render_resource::Operations {
+            ops: wgpu::Operations {
                 load: LoadOp::Load,
                 store: StoreOp::Store,
             },

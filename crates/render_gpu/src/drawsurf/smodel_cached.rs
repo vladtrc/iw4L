@@ -1,6 +1,6 @@
 use asset_iw4::vertex_decl as vd;
-use bevy::render::render_resource::{VertexAttribute, VertexFormat, VertexStepMode};
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use wgpu::{VertexAttribute, VertexFormat, VertexStepMode};
 
 use render_material::PassProgramAbi;
 

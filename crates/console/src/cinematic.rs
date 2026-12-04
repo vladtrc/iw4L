@@ -1,19 +1,17 @@
+use render_scene::{NativeDevice, NativeQueue};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 
 use bevy::prelude::*;
-use bevy::render::{
-    render_resource as rr,
-    renderer::{RenderDevice, RenderQueue},
-};
+use gpu_core::wgpu as rr;
 use ui::native_ui::{NativeTexture, NativeUi, TextureHandle, TextureUpload, canvas::Canvas};
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct VideoGpu<'w> {
-    device: Option<Res<'w, RenderDevice>>,
-    queue: Option<Res<'w, RenderQueue>>,
+    device: Option<Res<'w, NativeDevice>>,
+    queue: Option<Res<'w, NativeQueue>>,
 }
 
 use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};

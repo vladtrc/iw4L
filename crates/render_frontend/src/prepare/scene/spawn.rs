@@ -3,7 +3,7 @@ use render_scene::TextureHandle;
 use render_scene::{SkinFailure, WorldPresentAck};
 
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
+use gpu_core::wgpu::TextureFormat;
 
 use crate::prepare::scene::world::WorldScene;
 use frame::LaunchReport;
@@ -159,8 +159,8 @@ pub(crate) fn spawn_world(
     mut commands: Commands,
     load: Option<Res<assets::LoadRuntime>>,
     mut scene: ResMut<WorldScene>,
-    device: Res<bevy::render::renderer::RenderDevice>,
-    queue: Res<bevy::render::renderer::RenderQueue>,
+    device: Res<render_scene::NativeDevice>,
+    queue: Res<render_scene::NativeQueue>,
     mut common_images: ResMut<super::world_images::ResidentGpuImages>,
     mut job: ResMut<WorldSpawnJob>,
     mut tess: ResMut<render_scene::TessMaterials>,
@@ -764,8 +764,8 @@ pub(crate) fn spawn_world_finish(
     mut commands: Commands,
     load: Option<Res<assets::LoadRuntime>>,
     mut scene: ResMut<WorldScene>,
-    device: Res<bevy::render::renderer::RenderDevice>,
-    queue: Res<bevy::render::renderer::RenderQueue>,
+    device: Res<render_scene::NativeDevice>,
+    queue: Res<render_scene::NativeQueue>,
     mut job: ResMut<WorldSpawnJob>,
     mut tess: ResMut<render_scene::TessMaterials>,
     fx_models: Option<Res<render_fx::PreparedFxModels>>,
@@ -1048,27 +1048,27 @@ pub(crate) fn register_world_gpu_ready(app: &mut App) {
     // Not match-scoped: the common set outlives every match, and so must the
     // textures made from it, or each load copies and uploads them again.
     app.init_resource::<super::world_images::ResidentGpuImages>();
-    let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) else {
         return;
     };
     render_app.init_resource::<ExtractedWorldPresent>();
     render_app.add_systems(
-        bevy::render::ExtractSchedule,
+        frame::render_runtime::ExtractSchedule,
         (
             super::world_gpu::extract_images_ready,
             extract_world_present,
         ),
     );
     render_app.add_systems(
-        bevy::render::Render,
+        frame::render_runtime::NativeRender,
         acknowledge_world_present
-            .after(bevy::render::RenderSystems::Render)
-            .before(bevy::render::RenderSystems::Cleanup),
+            .after(frame::render_runtime::NativeRenderStage::Render)
+            .before(frame::render_runtime::NativeRenderStage::Cleanup),
     );
 }
 
 fn extract_world_present(
-    main_world: Res<bevy::render::MainWorld>,
+    main_world: Res<frame::render_runtime::MainWorld>,
     mut extracted: ResMut<ExtractedWorldPresent>,
 ) {
     extracted.0 = main_world

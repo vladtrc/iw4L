@@ -53,9 +53,9 @@ impl Plugin for RenderPlugin {
                 .chain()
                 .in_set(ClientSet::Diag),
         );
-        if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+        if let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
             render_app.add_systems(
-                bevy::render::ExtractSchedule,
+                frame::render_runtime::ExtractSchedule,
                 (
                     extract_gpu_load_progress,
                     crate::extract::extract_exact_colour,
@@ -67,7 +67,7 @@ impl Plugin for RenderPlugin {
             );
             if render_gpu::geometry_diagnostic_enabled() {
                 render_app.add_systems(
-                    bevy::render::ExtractSchedule,
+                    frame::render_runtime::ExtractSchedule,
                     crate::extract::extract_geometry,
                 );
             }
@@ -76,7 +76,7 @@ impl Plugin for RenderPlugin {
 }
 
 fn extract_gpu_load_progress(
-    mut main_world: ResMut<bevy::render::MainWorld>,
+    mut main_world: ResMut<frame::render_runtime::MainWorld>,
     working_set: Res<render_gpu::ColourWorkingSet>,
     warmup: Res<render_gpu::WorldPipelineWarmup>,
     skin_failure: Res<render_scene::SkinFailure>,

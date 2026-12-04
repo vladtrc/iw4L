@@ -274,8 +274,8 @@ pub(crate) fn register_resources(app: &mut App) {
 }
 
 pub(crate) fn extract_images_ready(
-    mut main_world: ResMut<bevy::render::MainWorld>,
-    device: Res<bevy::render::renderer::RenderDevice>,
+    mut main_world: ResMut<frame::render_runtime::MainWorld>,
+    device: Res<render_scene::NativeDevice>,
 ) {
     let wants_residency = main_world
         .get_resource::<GpuSubmitDemand>()

@@ -1,3 +1,4 @@
+use render_scene::NativeDevice;
 use std::num::NonZeroU32;
 
 use super::gpu_contract::{
@@ -6,15 +7,14 @@ use super::gpu_contract::{
 };
 use super::gpu_resources::{DecodedSampler, UploadedTextureBind, UploadedTextureIdentity};
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    BindGroupEntry, BindingResource, Extent3d, SamplerDescriptor, TextureDescriptor,
-    TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension,
-    WgpuSampler, WgpuTextureView,
-};
-use bevy::render::renderer::RenderDevice;
 use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
 use render_material::{MaterialGenerationId, SamplerTextureDimension};
 use std::collections::HashMap;
+use wgpu::{
+    BindGroupEntry, BindingResource, Extent3d, Sampler as WgpuSampler, SamplerDescriptor,
+    TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
+    TextureView as WgpuTextureView, TextureViewDescriptor, TextureViewDimension,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct SamplerKey {
@@ -126,7 +126,7 @@ impl ExactTextureTable {
 
     pub fn slot_word(
         &mut self,
-        device: &RenderDevice,
+        device: &NativeDevice,
         lane: &UploadedTextureBind,
     ) -> Result<u32, TextureTableRefusal> {
         self.ensure_placeholders(device);
@@ -190,7 +190,7 @@ impl ExactTextureTable {
 
     pub fn binds(
         &mut self,
-        device: &RenderDevice,
+        device: &NativeDevice,
         registry: &super::exact_pipeline::ExactPipelineRegistry,
         layout: &gpu_core::pipeline::BindingLayout,
     ) -> &TextureTableBinds {
@@ -217,7 +217,7 @@ impl ExactTextureTable {
 
     pub fn views_bind_group(
         &mut self,
-        device: &RenderDevice,
+        device: &NativeDevice,
         bgl: &wgpu::BindGroupLayout,
         label: &'static str,
         views: &[&wgpu::TextureView],
@@ -253,7 +253,7 @@ impl ExactTextureTable {
 
     fn create_bind_group(
         &self,
-        device: &RenderDevice,
+        device: &NativeDevice,
         bgl: &wgpu::BindGroupLayout,
         label: &'static str,
         mask_sun_shadow_with: Option<&wgpu::TextureView>,
@@ -293,7 +293,7 @@ impl ExactTextureTable {
             })
     }
 
-    fn ensure_placeholders(&mut self, device: &RenderDevice) {
+    fn ensure_placeholders(&mut self, device: &NativeDevice) {
         let placeholders = self.placeholders.get_or_insert_with(|| {
             let make = |label, layers, dimension, view_dimension| {
                 let texture = device.wgpu_device().create_texture(&TextureDescriptor {

@@ -1,13 +1,13 @@
 //! Thin scheduling adapter for the engine-independent canvas renderer.
+use render_scene::FrameViewTarget as ViewTarget;
+use render_scene::NativeRenderContext as RenderContext;
+use render_scene::NativeViewQuery;
+use render_scene::camera_state::{Camera, RenderTarget};
+use render_scene::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use bevy::render::{
-    Extract, ExtractSchedule, RenderApp,
-    renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
-    sync_world::RenderEntity,
-    view::ViewTarget,
-};
+use frame::render_runtime::{Extract, ExtractSchedule, NativeRenderApp, NativeRenderEntity};
 use frame::{NativeOverlayView, NativeSceneView, NativeViewStage};
 use gpu_core::canvas::{Canvas, CanvasRenderer};
 
@@ -49,24 +49,16 @@ struct ExtractedUi {
 fn extract_ui(
     source: Extract<Res<NativeUi>>,
     layers: Extract<Res<crate::UiLayers>>,
-    cameras: Extract<
-        Query<(
-            Entity,
-            &Camera,
-            &RenderEntity,
-            Has<frame::UiCamera>,
-            &bevy::camera::RenderTarget,
-        )>,
-    >,
+    cameras: Extract<Query<(Entity, &Camera, &NativeRenderEntity, Has<frame::UiCamera>)>>,
     mut extracted: ResMut<ExtractedUi>,
 ) {
     extracted.target = cameras
         .iter()
-        .filter(|(_, camera, _, _, target)| {
-            camera.is_active && matches!(target, bevy::camera::RenderTarget::Window(_))
+        .filter(|(_, camera, _, _)| {
+            camera.is_active && matches!(camera.target, RenderTarget::Window(_))
         })
-        .max_by_key(|(entity, camera, _, marked, _)| (*marked, camera.order, entity.to_bits()))
-        .map(|(_, _, render, _, _)| render.id());
+        .max_by_key(|(entity, camera, _, marked)| (*marked, camera.order, entity.to_bits()))
+        .map(|(_, _, render, _)| render.id());
     use crate::UiLayer;
     let visible = |layer, canvas: &Option<Arc<Canvas>>| {
         if layers.is_visible(layer) {
@@ -92,17 +84,19 @@ fn extract_ui(
 struct CanvasRenderState(Option<CanvasRenderer>);
 
 fn render_ui(
-    view: ViewQuery<&ViewTarget>,
+    view: NativeViewQuery<&ViewTarget>,
     extracted: Res<ExtractedUi>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    device: Res<NativeDevice>,
+    queue: Res<NativeQueue>,
     mut context: RenderContext,
     mut state: Local<CanvasRenderState>,
 ) {
     if extracted.target != Some(view.entity()) || extracted.layers.iter().all(Option::is_none) {
         return;
     }
-    let target = view.into_inner();
+    let Some(target) = view.into_inner() else {
+        return;
+    };
     let format = target.main_texture_format();
     let device = device.wgpu_device();
     if state
@@ -131,7 +125,7 @@ fn render_ui(
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<NativeUi>()
         .init_resource::<NativeUiFont>();
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         return;
     };
     render_app

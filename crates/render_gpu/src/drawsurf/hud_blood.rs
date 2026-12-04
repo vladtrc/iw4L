@@ -1,6 +1,6 @@
-use bevy::render::renderer::RenderDevice;
 use gpu_core::texture::NativeTexture;
 use render_material::{MaterialGenerationId, MaterialRefusal, rebind_stable_material};
+use render_scene::NativeDevice;
 use wgpu::*;
 
 use super::gpu_prepare::{ConstantPackRefusal, split_bind_layout};
@@ -42,7 +42,7 @@ impl BloodPortGpu {
     pub(super) fn create(
         blood: &ExtractedBlood,
         format: TextureFormat,
-        device: &RenderDevice,
+        device: &NativeDevice,
     ) -> Result<Self, BloodGpuRefusal> {
         let device = device.wgpu_device();
         let port = &blood.film.port;
@@ -187,7 +187,7 @@ impl BloodPortGpu {
     pub(super) fn textures(
         &mut self,
         table: &mut super::texture_table::ExactTextureTable,
-        device: &RenderDevice,
+        device: &NativeDevice,
         color: &NativeTexture,
         mask: &NativeTexture,
     ) -> BindGroup {

@@ -18,8 +18,8 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use bevy::time::TimeUpdateStrategy;
+use render::{NativeCaptureRequest, RgbaFrame};
 use replay::ReplayPlayback;
 
 use crate::{ConsoleLine, ConsoleSettings, ConsoleState};
@@ -59,7 +59,8 @@ enum Phase {
 }
 
 enum FilmPart {
-    Frame(u64, Box<Image>),
+    Frame(u64, RgbaFrame),
+    Error(String),
     Audio(Vec<[f32; 2]>),
 }
 
@@ -299,31 +300,33 @@ fn capture_frame(
     film.in_flight.fetch_add(1, Ordering::AcqRel);
     let in_flight = film.in_flight.clone();
     let to_encoder = film.to_encoder.clone();
-    let mut request = commands.spawn(Screenshot::primary_window());
+    let mut request = commands.spawn(NativeCaptureRequest::new(move |result| {
+        let part = match result {
+            Ok(image) => {
+                if let Some(dir) = std::env::var_os("IW4L_FILM_PLATE_DIR") {
+                    let rgba =
+                        image::RgbaImage::from_raw(image.width, image.height, image.pixels.clone())
+                            .expect("native UI plate");
+                    image::DynamicImage::ImageRgba8(rgba)
+                        .into_rgb8()
+                        .save(PathBuf::from(dir).join(format!("plate-{frame:07}.png")))
+                        .expect("write native UI plate");
+                }
+                FilmPart::Frame(frame, image)
+            }
+            Err(error) => FilmPart::Error(error),
+        };
+        if let Some(to_encoder) = to_encoder.as_ref() {
+            let _ = to_encoder.send(part);
+        }
+        in_flight.fetch_sub(1, Ordering::AcqRel);
+    }));
     if std::env::var_os("IW4L_FILM_CAPTURE").is_some() {
         request.insert(render_anim::FilmOutputFrame {
             number: frame,
             fps: film.fps,
         });
     }
-    request.observe(move |mut captured: On<ScreenshotCaptured>| {
-        let image = std::mem::take(&mut captured.event_mut().image);
-        if let Some(dir) = std::env::var_os("IW4L_FILM_PLATE_DIR") {
-            image
-                .clone()
-                .try_into_dynamic()
-                .expect("native UI plate")
-                .into_rgb8()
-                .save(PathBuf::from(dir).join(format!("plate-{frame:07}.png")))
-                .expect("write native UI plate");
-        }
-        if let Some(to_encoder) = to_encoder.as_ref() {
-            // A send fails only when the encoder already gave up; its
-            // error is reported when it is joined.
-            let _ = to_encoder.send(FilmPart::Frame(frame, Box::new(image)));
-        }
-        in_flight.fetch_sub(1, Ordering::AcqRel);
-    });
     if let Some(audio) = audio {
         let owed = film.audio_through(frame)
             - frame
@@ -376,15 +379,14 @@ impl EncodeJob {
         for part in parts.iter() {
             match part {
                 FilmPart::Audio(samples) => wav.write(&samples)?,
+                FilmPart::Error(error) => return Err(error),
                 FilmPart::Frame(index, image) => {
                     early.insert(index, image);
                     while let Some(image) = early.remove(&next) {
-                        let rgb = image
-                            .try_into_dynamic()
-                            .map_err(|error| {
-                                format!("frame {next} is not a readable format: {error}")
-                            })?
-                            .to_rgb8();
+                        let rgba =
+                            image::RgbaImage::from_raw(image.width, image.height, image.pixels)
+                                .ok_or_else(|| format!("frame {next} has invalid RGBA data"))?;
+                        let rgb = image::DynamicImage::ImageRgba8(rgba).into_rgb8();
                         let pipe = match video.as_mut() {
                             Some(pipe) => pipe,
                             None => video.insert(VideoPipe::spawn(

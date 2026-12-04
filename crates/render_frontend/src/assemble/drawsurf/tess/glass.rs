@@ -1,4 +1,5 @@
 use render_scene::TextureHandle;
+use render_scene::camera_state::{Camera, Projection};
 use std::collections::HashSet;
 use std::sync::Arc;
 

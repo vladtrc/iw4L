@@ -11,6 +11,7 @@ use net::{
     AppliedEntityEventWalk, ClientActionInput, FrameClock, LocalPresentClient, PresentedSnapshot,
 };
 use playerstate_iw4::{ENTITYNUM_NONE, PlayerState, eflags, pm_flags};
+use render_scene::camera_state::Projection;
 use weapon_iw4::{
     VIEW_DAMAGE_UNDIRECTED, VIEW_ORG_BOB_Z_MIN_OFS, ViewAngleBobInputs, ViewOrgBobInputs,
     crash_land_fall_height, crash_land_view_dip, damage_feedback_kick, get_viewmodel_weapon_index,

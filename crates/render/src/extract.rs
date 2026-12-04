@@ -2,7 +2,7 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use bevy::prelude::*;
-use bevy::render::Extract;
+use frame::render_runtime::Extract;
 use render_frontend::assemble::drawsurf::tess::fx::FxCodeMeshPlan;
 use render_frontend::assemble::drawsurf::tess::glass::GfxGlassMeshPlan;
 use render_frontend::assemble::drawsurf::tess::mark::GfxMarkMeshPlan;
@@ -919,7 +919,7 @@ pub fn extract_geometry(
 }
 
 pub fn extract_model_lighting_tiles(
-    mut main_world: ResMut<bevy::render::MainWorld>,
+    mut main_world: ResMut<frame::render_runtime::MainWorld>,
     mut uploads: ResMut<render_gpu::ModelLightingTileUploads>,
 ) {
     let pending = main_world

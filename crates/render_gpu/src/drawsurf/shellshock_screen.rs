@@ -1,6 +1,6 @@
 use bevy::prelude::{App, Commands, Res, Resource};
-use bevy::render::renderer::RenderDevice;
-use bevy::render::{RenderApp, RenderStartup};
+use frame::render_runtime::{NativeRenderApp, NativeRenderStartup};
+use render_scene::NativeDevice;
 use std::{collections::HashMap, num::NonZeroU64};
 use wgpu::*;
 
@@ -234,14 +234,14 @@ impl TemporalScreenPipeline {
     }
 }
 
-fn init(mut commands: Commands, device: Res<RenderDevice>) {
+fn init(mut commands: Commands, device: Res<NativeDevice>) {
     commands.insert_resource(TemporalScreenPipeline::new(device.wgpu_device()));
 }
 
 pub(super) fn register(app: &mut App) {
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+    if let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) {
         render_app
             .init_resource::<TemporalScreenGpu>()
-            .add_systems(RenderStartup, init);
+            .add_systems(NativeRenderStartup, init);
     }
 }

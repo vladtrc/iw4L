@@ -1,10 +1,8 @@
-use bevy::camera::NormalizedRenderTarget;
-use bevy::camera::{Camera3d, Camera3dDepthLoadOp};
 use bevy::prelude::{Commands, Component, Entity, Local, Query, Res};
-use bevy::render::camera::ExtractedCamera;
-use bevy::render::renderer::RenderDevice;
-use bevy::render::view::Msaa;
 use gpu_core::texture::{DepthPassLoads, DepthTarget};
+use render_scene::NativeDevice;
+use render_scene::camera_state::NormalizedRenderTarget;
+use render_scene::{NativeCamera, NativeMsaa, NativeSceneCamera};
 use std::collections::{HashMap, HashSet};
 use wgpu::*;
 
@@ -36,9 +34,9 @@ pub(crate) struct SceneDepthAllocations {
 
 pub(crate) fn prepare_scene_depth(
     mut commands: Commands,
-    device: Res<RenderDevice>,
+    device: Res<NativeDevice>,
     mut allocations: Local<SceneDepthAllocations>,
-    views: Query<(Entity, &ExtractedCamera, &Camera3d, &Msaa)>,
+    views: Query<(Entity, &NativeCamera, &NativeSceneCamera, &NativeMsaa)>,
 ) {
     let device = device.wgpu_device();
     if allocations.device.as_ref() != Some(device) {
@@ -81,13 +79,7 @@ pub(crate) fn prepare_scene_depth(
             texture: target.texture.clone(),
             attachment: target.attachment.clone(),
             sampled: target.sampled_depth.clone(),
-            loads: DepthPassLoads::new(
-                match settings.depth_load_op {
-                    Camera3dDepthLoadOp::Clear(value) => Some(value),
-                    Camera3dDepthLoadOp::Load => None,
-                },
-                Some(0),
-            ),
+            loads: DepthPassLoads::new(settings.depth_clear, Some(0)),
         });
     }
     allocations.targets.retain(|key, _| live.contains(key));

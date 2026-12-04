@@ -1,11 +1,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use bevy::diagnostic::{DiagnosticPath, DiagnosticsStore};
 use bevy::prelude::*;
-use bevy::render::diagnostic::RenderDiagnosticsPlugin;
-use bevy::render::renderer::{PendingCommandBuffers, RenderGraph, RenderGraphSystems};
-use bevy::render::{Render, RenderApp, RenderSystems};
+use frame::render_runtime::{NativeRender, NativeRenderApp, NativeRenderStage};
+use render_scene::NativeTimingResults;
 
 const RENDER_FRAME_LOG_EVERY: u32 = 64;
 
@@ -857,57 +855,27 @@ fn render_stage_end(mut timer: ResMut<RenderStageTimer>, slot: Res<SharedRenderS
         guard.render_ms = ms;
     }
 }
-stage_timer!(
-    GraphRenderStageTimer,
-    graph_render_start,
-    graph_render_end,
-    graph_render_ms
-);
-#[derive(Resource, Default)]
-struct GraphSubmitStageTimer(Option<Instant>);
-
-/// What bevy's submit is about to be handed, taken where the graph's render
-/// systems have all flushed and nothing has been submitted yet.
-///
-/// The interval this opens covers `submit_pending_command_buffers` — which
-/// finishes every pending encoder and then calls `Queue::submit` — and
-/// `handle_uncovered_swap_chains`. Both are bevy's, both are exclusive
-/// systems, and neither can be timed from outside; the count is what says
-/// whether a long interval had many encoders to finish or one submit that
-/// blocked.
-fn graph_submit_start(
-    mut timer: ResMut<GraphSubmitStageTimer>,
-    pending: Res<PendingCommandBuffers>,
-    slot: Res<SharedRenderStagesSlot>,
-) {
-    timer.0 = Some(Instant::now());
-    if let Ok(mut guard) = slot.0.lock() {
-        guard.graph_submit_pending_n = Some(pending.len() as u32);
-    }
-}
-
-fn graph_submit_end(timer: Res<GraphSubmitStageTimer>, slot: Res<SharedRenderStagesSlot>) {
-    let Some(started) = timer.0 else {
-        return;
-    };
-    let ms = started.elapsed().as_secs_f32() * 1000.0;
-    if let Ok(mut guard) = slot.0.lock() {
-        guard.graph_submit_ms = Some(ms);
-    }
-}
-
 #[derive(Resource, Default)]
 struct GraphPresentMark(Option<Instant>);
 
-fn graph_present_mark(mut mark: ResMut<GraphPresentMark>, slot: Res<SharedRenderStagesSlot>) {
+pub(crate) fn native_graph_submitted(
+    world: &mut World,
+    render_ms: f32,
+    submit_ms: f32,
+    pending: u32,
+) {
     let now = Instant::now();
-    mark.0 = Some(now);
-    // The last set of the graph, which is the latest point in the schedule
-    // that still belongs to *this* image: bevy presents after the whole
-    // `RenderGraph` schedule returns, from `render_system`, where no system of
-    // ours runs. So this is close to the present and deliberately not it.
+    if let Some(mut mark) = world.get_resource_mut::<GraphPresentMark>() {
+        mark.0 = Some(now);
+    }
+    let Some(slot) = world.get_resource::<SharedRenderStagesSlot>() else {
+        return;
+    };
     let open = perf::frames::open_index();
     if let Ok(mut guard) = slot.0.lock() {
+        guard.graph_render_ms = Some(render_ms);
+        guard.graph_submit_ms = Some(submit_ms);
+        guard.graph_submit_pending_n = Some(pending);
         let origin = guard.working.origin_frame;
         guard.working.presented_frames_behind =
             Some(u32::try_from(open.saturating_sub(origin)).unwrap_or(u32::MAX));
@@ -928,21 +896,15 @@ fn stamp_graph_present(mark: Res<GraphPresentMark>, slot: Res<SharedRenderStages
     }
 }
 
-fn main_opaque_gpu_path() -> DiagnosticPath {
-    DiagnosticPath::from_components(["render", "main_opaque_pass_3d", "elapsed_gpu"])
-}
-
 pub fn register_render_frame_diag(app: &mut App) {
-    app.add_plugins(RenderDiagnosticsPlugin);
-
     let slot = SharedRenderStagesSlot::default();
     app.insert_resource(slot.clone())
         .init_resource::<RenderFrameDiag>();
 
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         diag::warn!(
             World,
-            "render frame diag: RenderApp missing — extract/queue/prepare columns stay NULL"
+            "render frame diag: NativeRenderApp missing — extract/queue/prepare columns stay NULL"
         );
         return;
     };
@@ -959,8 +921,6 @@ pub fn register_render_frame_diag(app: &mut App) {
     render_app.init_resource::<QueueStageTimer>();
     render_app.init_resource::<PhaseSortStageTimer>();
     render_app.init_resource::<PrepareStageTimer>();
-    render_app.init_resource::<GraphRenderStageTimer>();
-    render_app.init_resource::<GraphSubmitStageTimer>();
     render_app.init_resource::<GraphPresentMark>();
 
     let mut default_extract = render_app.take_extract();
@@ -981,96 +941,77 @@ pub fn register_render_frame_diag(app: &mut App) {
     });
 
     render_app.add_systems(
-        Render,
+        NativeRender,
         (
-            thread_stage_start.before(RenderSystems::ExtractCommands),
-            thread_stage_end.after(RenderSystems::PostCleanup),
+            thread_stage_start.before(NativeRenderStage::ExtractCommands),
+            thread_stage_end.after(NativeRenderStage::PostCleanup),
             publish_render_frame.after(thread_stage_end),
-            extract_commands_stage_start.before(RenderSystems::ExtractCommands),
+            extract_commands_stage_start.before(NativeRenderStage::ExtractCommands),
             extract_commands_stage_end
-                .after(RenderSystems::ExtractCommands)
-                .before(RenderSystems::PrepareAssets),
+                .after(NativeRenderStage::ExtractCommands)
+                .before(NativeRenderStage::PrepareAssets),
             prepare_assets_stage_start
-                .after(RenderSystems::ExtractCommands)
-                .before(RenderSystems::PrepareAssets),
+                .after(NativeRenderStage::ExtractCommands)
+                .before(NativeRenderStage::PrepareAssets),
             prepare_assets_stage_end
-                .after(RenderSystems::PrepareAssets)
-                .before(RenderSystems::PrepareMeshes),
+                .after(NativeRenderStage::PrepareAssets)
+                .before(NativeRenderStage::PrepareMeshes),
             prepare_meshes_stage_start
-                .after(RenderSystems::PrepareAssets)
-                .before(RenderSystems::PrepareMeshes),
+                .after(NativeRenderStage::PrepareAssets)
+                .before(NativeRenderStage::PrepareMeshes),
             prepare_meshes_stage_end
-                .after(RenderSystems::PrepareMeshes)
-                .before(RenderSystems::CreateViews),
+                .after(NativeRenderStage::PrepareMeshes)
+                .before(NativeRenderStage::CreateViews),
             create_views_stage_start
-                .after(RenderSystems::PrepareMeshes)
-                .before(RenderSystems::CreateViews),
+                .after(NativeRenderStage::PrepareMeshes)
+                .before(NativeRenderStage::CreateViews),
             create_views_stage_end
-                .after(RenderSystems::CreateViews)
-                .before(RenderSystems::Specialize),
+                .after(NativeRenderStage::CreateViews)
+                .before(NativeRenderStage::Specialize),
             specialize_stage_start
-                .after(RenderSystems::CreateViews)
-                .before(RenderSystems::Specialize),
+                .after(NativeRenderStage::CreateViews)
+                .before(NativeRenderStage::Specialize),
         ),
     );
     render_app.add_systems(
-        Render,
+        NativeRender,
         (
             specialize_stage_end
-                .after(RenderSystems::Specialize)
-                .before(RenderSystems::PrepareViews),
+                .after(NativeRenderStage::Specialize)
+                .before(NativeRenderStage::PrepareViews),
             prepare_views_stage_start
-                .after(RenderSystems::Specialize)
-                .before(RenderSystems::PrepareViews),
+                .after(NativeRenderStage::Specialize)
+                .before(NativeRenderStage::PrepareViews),
             prepare_views_stage_end
-                .after(RenderSystems::PrepareViews)
-                .before(RenderSystems::Queue),
+                .after(NativeRenderStage::PrepareViews)
+                .before(NativeRenderStage::Queue),
             queue_stage_start
-                .after(RenderSystems::PrepareViews)
-                .before(RenderSystems::Queue),
+                .after(NativeRenderStage::PrepareViews)
+                .before(NativeRenderStage::Queue),
             queue_stage_end
-                .after(RenderSystems::Queue)
-                .before(RenderSystems::PhaseSort),
+                .after(NativeRenderStage::Queue)
+                .before(NativeRenderStage::PhaseSort),
             phase_sort_stage_start
-                .after(RenderSystems::Queue)
-                .before(RenderSystems::PhaseSort),
+                .after(NativeRenderStage::Queue)
+                .before(NativeRenderStage::PhaseSort),
             phase_sort_stage_end
-                .after(RenderSystems::PhaseSort)
-                .before(RenderSystems::Prepare),
+                .after(NativeRenderStage::PhaseSort)
+                .before(NativeRenderStage::Prepare),
             prepare_stage_start
-                .after(RenderSystems::PhaseSort)
-                .before(RenderSystems::Prepare),
+                .after(NativeRenderStage::PhaseSort)
+                .before(NativeRenderStage::Prepare),
             prepare_stage_end
-                .after(RenderSystems::Prepare)
-                .before(RenderSystems::Render),
+                .after(NativeRenderStage::Prepare)
+                .before(NativeRenderStage::Render),
             render_stage_start
-                .after(RenderSystems::Prepare)
-                .before(RenderSystems::Render),
+                .after(NativeRenderStage::Prepare)
+                .before(NativeRenderStage::Render),
             render_stage_end
-                .after(RenderSystems::Render)
-                .before(RenderSystems::Cleanup),
+                .after(NativeRenderStage::Render)
+                .before(NativeRenderStage::Cleanup),
             stamp_graph_present
                 .after(render_stage_end)
-                .before(RenderSystems::Cleanup),
-        ),
-    );
-
-    render_app.add_systems(
-        RenderGraph,
-        (
-            graph_render_start
-                .after(RenderGraphSystems::Begin)
-                .before(RenderGraphSystems::Render),
-            graph_render_end
-                .after(RenderGraphSystems::Render)
-                .before(RenderGraphSystems::Submit),
-            graph_submit_start
-                .after(graph_render_end)
-                .before(RenderGraphSystems::Submit),
-            graph_submit_end
-                .after(RenderGraphSystems::Submit)
-                .before(RenderGraphSystems::Finish),
-            graph_present_mark.in_set(RenderGraphSystems::Finish),
+                .before(NativeRenderStage::Cleanup),
         ),
     );
 }
@@ -1120,140 +1061,75 @@ struct GraphDiagSample {
 /// marker: the latest measurement timestamp in that batch. It marks a
 /// delivery, not a source frame — equal durations are never compared, and a
 /// span with no measurement in the batch stays missing rather than reused.
-fn sample_graph_from_store(store: &DiagnosticsStore) -> (GraphDiagSample, Option<Instant>) {
-    let mut gpu_sum = 0.0f64;
+fn sample_native_graph(batch: &gpu_core::timing::TimingBatch) -> GraphDiagSample {
+    let mut gpu_sum = 0.0;
     let mut gpu_any = false;
-    let mut gpu_opaque = store
-        .get_measurement(&main_opaque_gpu_path())
-        .map(|m| m.value as f32);
     let mut gpu_iw4 = Iw4GpuSample::default();
-    let mut cpu_sum = 0.0f64;
+    let mut cpu_sum = 0.0;
     let mut cpu_any = false;
-    let mut cpu_opaque = None;
-    let mut cpu_present = 0.0f64;
+    let mut cpu_present = 0.0;
     let mut present_any = false;
-    let mut top_ms = 0.0f64;
-    let mut top_name: Option<String> = None;
-
-    let newest_gpu_time = store
-        .iter()
-        .filter(|diagnostic| diagnostic.path().components().last() == Some("elapsed_gpu"))
-        .filter_map(|diagnostic| diagnostic.measurement().map(|m| m.time))
-        .max();
-
-    let newest_cpu_time = store
-        .iter()
-        .filter(|d| d.path().components().last() == Some("elapsed_cpu"))
-        .filter_map(|d| d.measurement().map(|m| m.time))
-        .max();
+    let mut top_ms = 0.0;
+    let mut top_name = None;
     let mut portal_rows = std::collections::BTreeMap::<(usize, String), PortalViewTiming>::new();
-    for diagnostic in store.iter() {
-        let path = diagnostic.path();
-        let components: Vec<_> = path.components().collect();
-        let Some(kind) = components.last().copied() else {
-            continue;
-        };
-        let Some(m) = diagnostic.measurement() else {
-            continue;
-        };
-        if components.iter().any(|label| label.starts_with("portal_v")) {
-            // Only the span's own label identifies its duration. Descendant
-            // FloatZ/emissive measurements must not overwrite the parent row.
-            let label = components[components.len() - 2];
-            if label.starts_with("portal_v")
-                && let Some((view, phase)) = label.trim_start_matches("portal_v").split_once('_')
-                && let Ok(view) = view.parse::<usize>()
-            {
-                let row = portal_rows
-                    .entry((view, phase.to_string()))
-                    .or_insert_with(|| PortalViewTiming {
-                        view,
-                        phase: phase.to_string(),
-                        ..Default::default()
-                    });
-                match kind {
-                    "elapsed_gpu" if Some(m.time) == newest_gpu_time => {
-                        row.gpu_ms = Some(m.value as f32)
-                    }
-                    "elapsed_cpu" if Some(m.time) == newest_cpu_time => {
-                        row.cpu_ms = Some(m.value as f32)
-                    }
-                    _ => {}
-                }
+    for span in &batch.spans {
+        let label = span.label.as_str();
+        if let Some((view, phase)) = label
+            .strip_prefix("portal_v")
+            .and_then(|s| s.split_once('_'))
+            && let Ok(view) = view.parse::<usize>()
+        {
+            let row = portal_rows
+                .entry((view, phase.to_string()))
+                .or_insert_with(|| PortalViewTiming {
+                    view,
+                    phase: phase.to_string(),
+                    ..Default::default()
+                });
+            row.cpu_ms = Some(row.cpu_ms.unwrap_or(0.0) + span.cpu_ms as f32);
+            if let Some(ms) = span.gpu_ms {
+                row.gpu_ms = Some(row.gpu_ms.unwrap_or(0.0) + ms as f32);
             }
-            if kind == "elapsed_gpu" && Some(m.time) == newest_gpu_time {
-                gpu_iw4.add(label, m.value);
-            }
-            // Per-view spans nest inside the colour total. Do not sum them
-            // again into GPU/frame or CPU graph totals.
-            continue;
         }
-        match kind {
-            "elapsed_gpu" => {
-                if Some(m.time) != newest_gpu_time {
-                    continue;
-                }
+        if let Some(ms) = span.gpu_ms {
+            gpu_iw4.add(label, ms);
+            if !span.nested {
                 gpu_any = true;
-                gpu_sum += m.value;
-                if components.as_slice() == ["render", "main_opaque_pass_3d", "elapsed_gpu"] {
-                    gpu_opaque = Some(m.value as f32);
-                }
-                if let Some(span) = components.len().checked_sub(2).map(|i| components[i]) {
-                    gpu_iw4.add(span, m.value);
-                }
+                gpu_sum += ms;
             }
-            "elapsed_cpu" => {
-                cpu_any = true;
-                cpu_sum += m.value;
-                let node = components
-                    .iter()
-                    .skip(1)
-                    .take(components.len().saturating_sub(2))
-                    .copied()
-                    .collect::<Vec<_>>()
-                    .join("/");
-                if node == "main_opaque_pass_3d" {
-                    cpu_opaque = Some(m.value as f32);
-                }
-                if node.contains("present") {
-                    present_any = true;
-                    cpu_present += m.value;
-                }
-                if m.value >= top_ms {
-                    top_ms = m.value;
-                    top_name = Some(format!("{node}={:.2}", m.value));
-                }
+        }
+        if !span.nested {
+            cpu_any = true;
+            cpu_sum += span.cpu_ms;
+            if label.contains("present") {
+                present_any = true;
+                cpu_present += span.cpu_ms;
             }
-            _ => {}
+            if span.cpu_ms >= top_ms {
+                top_ms = span.cpu_ms;
+                top_name = Some(format!("{label}={:.2}", span.cpu_ms));
+            }
         }
     }
-
-    (
-        GraphDiagSample {
-            portal_timings: portal_rows
-                .into_values()
-                .filter(|row| row.cpu_ms.is_some() || row.gpu_ms.is_some())
-                .collect(),
-            gpu_frame: gpu_any.then_some(gpu_sum as f32),
-            gpu_opaque,
-            gpu_iw4,
-            cpu_graph: cpu_any.then_some(cpu_sum as f32),
-            cpu_opaque,
-            cpu_present: present_any.then_some(cpu_present as f32),
-            cpu_top: top_name,
-        },
-        newest_gpu_time,
-    )
+    GraphDiagSample {
+        portal_timings: portal_rows.into_values().collect(),
+        gpu_frame: gpu_any.then_some(gpu_sum as f32),
+        // The old stock opaque pass is no longer part of the renderer.
+        gpu_opaque: None,
+        gpu_iw4,
+        cpu_graph: cpu_any.then_some(cpu_sum as f32),
+        cpu_opaque: None,
+        cpu_present: present_any.then_some(cpu_present as f32),
+        cpu_top: top_name,
+    }
 }
 
 pub fn sample_render_frame_diag(
     slot: Res<SharedRenderStagesSlot>,
     mut diag: ResMut<RenderFrameDiag>,
-    store: Option<Res<DiagnosticsStore>>,
-    meshes: Res<Assets<Mesh>>,
-    visible_meshes: Query<(&Mesh3d, &ViewVisibility)>,
+    timings: Option<Res<NativeTimingResults>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut last_gpu_batch: Local<Option<Instant>>,
+    mut last_gpu_batch: Local<Option<u64>>,
 ) {
     if let Ok(mut guard) = slot.0.lock() {
         let fresh = guard
@@ -1504,16 +1380,11 @@ pub fn sample_render_frame_diag(
         }
     }
 
-    if let Some(store) = store.as_ref() {
-        let (sample, batch) = sample_graph_from_store(store);
-        // The store holds the newest delivered batch, not this frame's work,
-        // so without a delivery marker the same batch would publish again on
-        // every main frame until the device resolves another. The batch
-        // timestamp is the marker: a delivery identity, not a source-frame
-        // id. Missing spans stay missing — they emit nothing either way.
-        let fresh_batch = batch != *last_gpu_batch;
+    if let Some(batch) = timings.as_ref().and_then(|timings| timings.latest()) {
+        let sample = sample_native_graph(&batch);
+        let fresh_batch = Some(batch.frame) != *last_gpu_batch;
         if fresh_batch {
-            *last_gpu_batch = batch;
+            *last_gpu_batch = Some(batch.frame);
             if let Some(ms) = sample.gpu_frame {
                 perf::counter!("gpu_frame", "iw4l.render", f64::from(ms));
             }
@@ -1544,6 +1415,7 @@ pub fn sample_render_frame_diag(
                 }
             }
         }
+        diag.gpu_frame_ms = sample.gpu_frame;
         diag.portal_timings = sample.portal_timings;
         diag.gpu_opaque_ms = sample.gpu_opaque;
         diag.cpu_graph_ms = sample.cpu_graph;
@@ -1552,20 +1424,9 @@ pub fn sample_render_frame_diag(
         diag.cpu_graph_top = sample.cpu_top;
     }
 
-    let mut entities = 0u32;
-    let mut index_count = 0u64;
-    for (mesh3d, view_vis) in &visible_meshes {
-        if !view_vis.get() {
-            continue;
-        }
-        entities = entities.saturating_add(1);
-        if let Some(mesh) = meshes.get(&mesh3d.0) {
-            let n = mesh.indices().map(|i| i.len() as u64).unwrap_or(0);
-            index_count = index_count.saturating_add(n);
-        }
-    }
-    diag.drawn_entities = Some(entities);
-    diag.drawn_index_count = Some(index_count);
+    // Legacy mesh-adapter counters cannot describe native batches.
+    diag.drawn_entities = None;
+    diag.drawn_index_count = None;
     diag.present_mode = windows
         .iter()
         .next()
@@ -1619,8 +1480,8 @@ pub fn sample_render_frame_diag(
                 .unwrap_or_else(|| "NULL".into()),
             fmt_opt_ms(diag.gpu_frame_ms),
             fmt_opt_ms(diag.gpu_opaque_ms),
-            entities,
-            index_count
+            "NULL",
+            "NULL"
         );
     }
 }

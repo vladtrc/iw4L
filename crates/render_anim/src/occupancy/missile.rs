@@ -1,4 +1,5 @@
 use frame::ScopeApp;
+use render_scene::camera_state::SceneVisibility;
 
 use bevy::prelude::*;
 
@@ -159,7 +160,7 @@ struct MissileSceneProducer<'w, 's> {
             Entity,
             &'static WorldScriptModelInstance,
             &'static Transform,
-            &'static Visibility,
+            &'static SceneVisibility,
         ),
     >,
 }
@@ -282,7 +283,7 @@ impl MissileSceneProducer<'_, '_> {
             });
         }
         for (entity, owner, transform, visibility) in &self.script_models {
-            if *visibility == Visibility::Hidden {
+            if *visibility == SceneVisibility::Hidden {
                 continue;
             }
             let Some(entnum) = owner.gentity_number.map(u32::from) else {

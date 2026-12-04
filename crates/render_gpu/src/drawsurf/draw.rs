@@ -1,14 +1,14 @@
 use bevy::prelude::*;
-use bevy::render::{Render, RenderApp, RenderSystems};
+use frame::render_runtime::{NativeRender, NativeRenderApp, NativeRenderStage};
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) struct ExactColourDrawSet;
 
 pub(crate) fn register_drawsurf_render(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         diag::warn!(
             World,
-            "drawsurf: RenderApp missing — exact Colour execution cannot be extracted"
+            "drawsurf: NativeRenderApp missing — exact Colour execution cannot be extracted"
         );
         return;
     };
@@ -18,13 +18,13 @@ pub(crate) fn register_drawsurf_render(app: &mut App) {
         .init_resource::<super::gpu_resources::ExtractedRuntimeImageHandles>()
         .init_resource::<super::gpu_resources::RuntimeUploadedImageRegistry>()
         .add_systems(
-            Render,
+            NativeRender,
             super::gpu_resources::prepare_uploaded_image_registry
-                .in_set(RenderSystems::PrepareResources),
+                .in_set(NativeRenderStage::PrepareResources),
         );
     render_app.add_systems(
-        Render,
-        super::scene_depth::prepare_scene_depth.in_set(RenderSystems::PrepareResources),
+        NativeRender,
+        super::scene_depth::prepare_scene_depth.in_set(NativeRenderStage::PrepareResources),
     );
     super::colour_submit::register(app);
     super::sun_effects::register(app);

@@ -1,14 +1,17 @@
+use render_scene::NativeRenderContext as RenderContext;
+use render_scene::NativeViewQuery;
+use render_scene::{NativeDevice, NativeQueue};
+use render_scene::{NativeSceneCamera, NativeView};
 use std::num::NonZeroU64;
 
 use bevy::prelude::*;
-use bevy::render::Extract;
-use bevy::render::RenderStartup;
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::view::{ExtractedView, ViewTarget};
-use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
+use frame::render_runtime::Extract;
+use frame::render_runtime::NativeRenderStartup;
+use frame::render_runtime::{ExtractSchedule, NativeRender, NativeRenderApp, NativeRenderStage};
 use frame::{NativeSceneView, NativeViewStage};
 use hud::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
 use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
+use render_scene::FrameViewTarget as ViewTarget;
 use std::collections::HashMap;
 use wgpu::*;
 
@@ -56,7 +59,7 @@ struct PreparedTessGeom {
     batch_i: usize,
 }
 
-fn create_tess_vb(device: &RenderDevice) -> Buffer {
+fn create_tess_vb(device: &NativeDevice) -> Buffer {
     device.wgpu_device().create_buffer(&BufferDescriptor {
         label: Some("iw_tess_dynamic_vb"),
         size: u64::from(DYNAMIC_TESSELLATION_VB_CAPACITY),
@@ -65,7 +68,7 @@ fn create_tess_vb(device: &RenderDevice) -> Buffer {
     })
 }
 
-fn create_tess_ib(device: &RenderDevice) -> Buffer {
+fn create_tess_ib(device: &NativeDevice) -> Buffer {
     device.wgpu_device().create_buffer(&BufferDescriptor {
         label: Some("iw_tess_dynamic_ib"),
         size: u64::from(DYNAMIC_INDEX_BUFFER_CAPACITY) * 2,
@@ -272,7 +275,7 @@ impl IwTessPipeline {
     }
 }
 
-fn init_pipeline(mut commands: Commands, device: Res<RenderDevice>) {
+fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
     commands.insert_resource(IwTessPipeline::new(device.wgpu_device()));
     commands.insert_resource(IwTessMeta {
         vb: create_tess_vb(&device),
@@ -328,7 +331,7 @@ fn extend_tess_upload(dirty: &mut Option<core::ops::Range<usize>>, start: usize,
 }
 
 fn flush_tess_upload(
-    queue: &RenderQueue,
+    queue: &NativeQueue,
     buffer: &Buffer,
     backing: &[u8],
     dirty: &mut Option<core::ops::Range<usize>>,
@@ -342,8 +345,8 @@ fn prepare_iw_tess(
     extracted: Res<ExtractedIwTess>,
     mut meta: ResMut<IwTessMeta>,
     pipeline: Res<IwTessPipeline>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    device: Res<NativeDevice>,
+    queue: Res<NativeQueue>,
 ) {
     meta.draws.clear();
     meta.retired_vb.clear();
@@ -477,8 +480,8 @@ fn prepare_iw_tess(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct IwTessResources<'w> {
-    device: Res<'w, RenderDevice>,
-    queue: Res<'w, RenderQueue>,
+    device: Res<'w, NativeDevice>,
+    queue: Res<'w, NativeQueue>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
@@ -505,32 +508,34 @@ impl IwTessResources<'_> {
 impl IwTessRecorder<'_> {
     fn record(
         mut self,
-        view: ViewQuery<(&ViewTarget, &ExtractedView)>,
+        view: NativeViewQuery<(&ViewTarget, &NativeView)>,
         extracted: Res<ExtractedIwTess>,
         meta: Res<IwTessMeta>,
         resources: IwTessResources,
         mut context: RenderContext,
         stages: Option<Res<SharedRenderStagesSlot>>,
     ) {
-        let (target, _extracted_view) = view.into_inner();
+        let Some((target, _extracted_view)) = view.into_inner() else {
+            return;
+        };
         if let Ok(plate) = std::env::var("IW4L_FILM_HUD_PLATE") {
             let color = match plate.as_str() {
-                "black" => LinearRgba::BLACK,
-                "white" => LinearRgba::WHITE,
+                "black" => wgpu::Color::BLACK,
+                "white" => wgpu::Color::WHITE,
                 _ => panic!("unknown film plate color"),
             };
             let mut attachment = target.get_unsampled_color_attachment();
-            attachment.ops.load = bevy::render::render_resource::LoadOp::Clear(color.into());
-            let _clear = context.command_encoder().begin_render_pass(
-                &bevy::render::render_resource::RenderPassDescriptor {
+            attachment.ops.load = wgpu::LoadOp::Clear(color);
+            let _clear = context
+                .command_encoder()
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("film_clear_before_native_2d"),
                     multiview_mask: None,
                     color_attachments: &[Some(attachment)],
                     depth_stencil_attachment: None,
                     timestamp_writes: None,
                     occlusion_query_set: None,
-                },
-            );
+                });
         }
         let format = target.main_texture_format();
         let scene_size = target.main_texture().size();
@@ -657,16 +662,16 @@ impl IwTessRecorder<'_> {
             return;
         }
         let attachments = [Some(target.get_unsampled_color_attachment())];
-        let mut pass = context.command_encoder().begin_render_pass(
-            &bevy::render::render_resource::RenderPassDescriptor {
+        let mut pass = context
+            .command_encoder()
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("iw_tess_stretchpic_pass"),
                 color_attachments: &attachments,
                 depth_stencil_attachment: None,
                 timestamp_writes: None,
                 occlusion_query_set: None,
                 multiview_mask: None,
-            },
-        );
+            });
         let mut streams = GfxCmdBufStreams::default();
         let mut bind_n = 0u32;
         let mut skip_n = 0u32;
@@ -704,7 +709,7 @@ impl IwTessRecorder<'_> {
 }
 
 fn draw_iw_tess(
-    view: ViewQuery<(&ViewTarget, &ExtractedView)>,
+    view: NativeViewQuery<(&ViewTarget, &NativeView)>,
     extracted: Res<ExtractedIwTess>,
     meta: Res<IwTessMeta>,
     resources: IwTessResources,
@@ -732,8 +737,8 @@ impl HudBloodGpu {
 }
 
 fn prepare_saved_screen(
-    views: Query<&ViewTarget, With<Camera3d>>,
-    device: Res<RenderDevice>,
+    views: Query<&ViewTarget, With<NativeSceneCamera>>,
+    device: Res<NativeDevice>,
     mut pipeline: ResMut<IwTessPipeline>,
     mut saved: ResMut<SavedScreenGpu>,
 ) {
@@ -785,9 +790,9 @@ fn prepare_saved_screen(
 fn prepare_hud_blood(
     postfx: Res<super::postfx::ExtractedPostFx>,
     extracted: Res<ExtractedIwTess>,
-    views: Query<&ViewTarget, With<Camera3d>>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    views: Query<&ViewTarget, With<NativeSceneCamera>>,
+    device: Res<NativeDevice>,
+    queue: Res<NativeQueue>,
     mut gpu: ResMut<HudBloodGpu>,
 ) {
     gpu.uploaded = false;
@@ -795,7 +800,11 @@ fn prepare_hud_blood(
         gpu.port = None;
         return;
     };
-    let Some(format) = views.iter().next().map(ViewTarget::main_texture_format) else {
+    let Some(format) = views
+        .iter()
+        .next()
+        .map(|target| target.main_texture_format())
+    else {
         return;
     };
     if gpu
@@ -837,21 +846,21 @@ fn prepare_hud_blood(
 
 pub(super) fn register(app: &mut App) {
     super::shellshock_screen::register(app);
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         return;
     };
     render_app
         .init_resource::<ExtractedIwTess>()
         .init_resource::<HudBloodGpu>()
         .init_resource::<SavedScreenGpu>()
-        .add_systems(RenderStartup, init_pipeline)
+        .add_systems(NativeRenderStartup, init_pipeline)
         .add_systems(ExtractSchedule, extract_iw_tess)
         .add_systems(
-            Render,
+            NativeRender,
             (
-                prepare_iw_tess.in_set(RenderSystems::PrepareResources),
-                prepare_hud_blood.in_set(RenderSystems::PrepareResources),
-                prepare_saved_screen.in_set(RenderSystems::PrepareResources),
+                prepare_iw_tess.in_set(NativeRenderStage::PrepareResources),
+                prepare_hud_blood.in_set(NativeRenderStage::PrepareResources),
+                prepare_saved_screen.in_set(NativeRenderStage::PrepareResources),
             ),
         )
         .add_systems(NativeSceneView, draw_iw_tess.in_set(NativeViewStage::Hud));

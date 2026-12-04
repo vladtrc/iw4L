@@ -4,12 +4,12 @@ use super::residency;
 use super::{CameraWorldPretess, ExactTessBind, NEUTRAL_VERTEX_LIGHTING};
 use crate::drawsurf::smodel_cache_gpu::SmodelCacheGpu;
 use bevy::prelude::Resource;
-use bevy::render::render_resource::{BufferDescriptor, BufferInitDescriptor, BufferUsages};
-use bevy::render::renderer::{RenderDevice, RenderQueue};
 use render_frame::{CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE};
 use render_material::MaterialGenerationId;
+use render_scene::{NativeDevice, NativeQueue};
 use wgpu::Buffer;
-use wgpu::util::DeviceExt;
+use wgpu::util::{BufferInitDescriptor, DeviceExt};
+use wgpu::{BufferDescriptor, BufferUsages};
 
 #[derive(Resource, Default)]
 pub(super) struct ExactColourGeometry {
@@ -92,8 +92,8 @@ pub(super) fn upload_exact_geometry(
     source: &PublishedRenderFrame,
     geometry: &mut ExactColourGeometry,
     smodel_cache_gpu: &mut SmodelCacheGpu,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
 ) -> GeometryUploadResult {
     smodel_cache_gpu.ensure(device);
     for (lock, bytes) in &source.smc_vb_patches {
@@ -353,7 +353,7 @@ pub(super) fn upload_exact_geometry(
 
 // Every packed stream that a T6 vertex-lit pipeline can draw from without
 // its own baked colours reads this buffer at the same vertex index.
-fn ensure_neutral_vertex_lighting(geometry: &mut ExactColourGeometry, device: &RenderDevice) {
+fn ensure_neutral_vertex_lighting(geometry: &mut ExactColourGeometry, device: &NativeDevice) {
     const VERTEX_BYTES: u64 = asset_iw4::size::GFX_PACKED_VERTEX as u64;
     let vertex_buffers = [
         geometry.smodel_vertex.as_ref(),
@@ -391,8 +391,8 @@ fn ensure_neutral_vertex_lighting(geometry: &mut ExactColourGeometry, device: &R
 fn upload_particle_cloud(
     geometry: &mut ExactColourGeometry,
     source: &PublishedRenderFrame,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
 ) {
     let frame = source;
     let vertex_count = frame.particle_cloud_vertices.len();
@@ -463,7 +463,7 @@ fn upload_particle_cloud(
 #[must_use]
 fn write_stream_tail(
     stream: &residency::GpuStream,
-    queue: &RenderQueue,
+    queue: &NativeQueue,
     bytes: &[u8],
     from: usize,
 ) -> bool {
@@ -489,8 +489,8 @@ fn upload_retained_mesh(
     mesh: &mut residency::GpuMesh,
     ranges: &mut Vec<(u32, u32)>,
     src: RetainedMeshSource<'_>,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
 ) {
     if src.vertex_count == 0 || src.index_count == 0 {
         mesh.vertex.set_len(0);
@@ -544,8 +544,8 @@ fn upload_retained_mesh(
 fn upload_xmodel_streams(
     geometry: &mut ExactColourGeometry,
     source: &PublishedRenderFrame,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
 ) {
     let verts = source.xmodel_vertices.len();
     let indices = source.xmodel_indices.len();

@@ -1,4 +1,8 @@
 use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
+use render_scene::NativeRenderContext as RenderContext;
+use render_scene::NativeViewQuery;
+use render_scene::{NativeDevice, NativeQueue};
+use render_scene::{NativeMsaa, NativeSceneCamera, NativeView};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::Arc;
@@ -6,19 +10,18 @@ use std::time::Instant;
 
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
-use bevy::render::diagnostic::RecordDiagnostics;
-use bevy::render::render_resource::{
+use frame::render_runtime::{NativeRender, NativeRenderStage};
+use frame::{NativeSceneView, NativeViewStage};
+use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use gpu_core::timing::RecordDiagnostics;
+use render_scene::FrameViewTarget as ViewTarget;
+use wgpu::{BindGroup, Buffer};
+use wgpu::{
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CompareFunction, DepthBiasState,
     DepthStencilState, Face, FrontFace, MultisampleState, PolygonMode, PrimitiveState,
     SamplerBindingType, ShaderStages, TextureFormat, TextureSampleType, VertexAttribute,
     VertexFormat, VertexStepMode,
 };
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::view::{ExtractedView, Msaa, ViewTarget};
-use bevy::render::{Render, RenderSystems};
-use frame::{NativeSceneView, NativeViewStage};
-use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
-use wgpu::{BindGroup, Buffer};
 
 use super::ExtractedRenderFrameProducts;
 use super::backend::{
@@ -117,7 +120,7 @@ pub use pipeline::cached_lighting_port_variant;
 #[derive(bevy::ecs::system::SystemParam)]
 struct SkinningDispatch<'w> {
     skin: ResMut<'w, skinning::SkinGpu>,
-    pending: ResMut<'w, bevy::render::renderer::PendingCommandBuffers>,
+    pending: ResMut<'w, render_scene::NativeCommands>,
     support: Res<'w, crate::SkinSupport>,
     failure: ResMut<'w, render_scene::SkinFailure>,
 }
@@ -127,14 +130,14 @@ impl SkinningDispatch<'_> {
         &mut self,
         jobs: &[render_frame::skinning::PackedSkinJob],
         output: &residency::GpuStream,
-        device: &RenderDevice,
+        device: &NativeDevice,
     ) {
         let skinned = self.skin.dispatch(
             jobs,
             output.buffer(),
             output.len(),
             device,
-            &mut self.pending,
+            &mut self.pending.0,
             self.support.resident_budget,
         );
         let limits = device.limits();
@@ -182,8 +185,8 @@ fn upload_exact_geometry(
     mut smodel_cache_gpu: ResMut<SmodelCacheGpu>,
     mut census: ResMut<ExactColourSubmitCensus>,
     mut skinning: SkinningDispatch,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    device: Res<NativeDevice>,
+    queue: Res<NativeQueue>,
 ) {
     let result = geometry::upload_exact_geometry(
         &frame,
@@ -302,7 +305,7 @@ fn exact_fragment_entry(
 fn exact_pipeline_plan(
     ports: &ExactColourPipeline,
     registry: &ExactPipelineRegistry,
-    device: &RenderDevice,
+    device: &NativeDevice,
     key: ExactColourPipelineKey,
 ) -> (ExactModuleSource, ExactPipelinePlan) {
     let port = ports
@@ -438,7 +441,7 @@ fn exact_pipeline_plan(
 fn request_exact_pipeline(
     registry: &mut ExactPipelineRegistry,
     ports: &ExactColourPipeline,
-    device: &RenderDevice,
+    device: &NativeDevice,
     key: ExactColourPipelineKey,
 ) -> ExactPipelineSlot {
     if let Some(slot) = registry.slot(&key) {
@@ -931,7 +934,7 @@ fn publish_this_frame_sun_shadow_view(
     products: &ExtractedRenderFrameProducts,
     uploaded: &mut RuntimeUploadedImageRegistry,
     shadowmap: &mut ShadowmapSunGpu,
-    device: &RenderDevice,
+    device: &NativeDevice,
 ) -> bool {
     let sun = products.0.product(FrameProductKind::SunShadow);
     if sun.ordered_draws.is_empty() {
@@ -976,7 +979,7 @@ fn publish_this_frame_spot_shadow_views(
     products: &ExtractedRenderFrameProducts,
     uploaded: &mut RuntimeUploadedImageRegistry,
     shadowmap: &mut ShadowmapSpotGpu,
-    device: &RenderDevice,
+    device: &NativeDevice,
 ) -> bool {
     let spot = products.0.product(FrameProductKind::SpotShadow);
     if spot.spot_slots.is_empty() {
@@ -1226,8 +1229,8 @@ fn as_u32(n: usize) -> u32 {
 }
 
 fn world_pretess_dest_ib(
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
     reuse: Option<Buffer>,
     indices: &[u32],
 ) -> Option<Buffer> {
@@ -1908,7 +1911,7 @@ impl ExactPrepare<'_> {
 }
 
 fn texture_slot_words(
-    device: &RenderDevice,
+    device: &NativeDevice,
     table: &mut ExactTextureTable,
     textures: &[UploadedTextureBind],
 ) -> Result<Arc<[u32]>, GpuSubmitRefusal> {
@@ -1960,7 +1963,7 @@ struct ExactPrepare<'a> {
     pretess: Option<&'a CameraWorldPretess>,
     pipeline_res: &'a ExactColourPipeline,
     registry: &'a ExactPipelineRegistry,
-    device: &'a RenderDevice,
+    device: &'a NativeDevice,
     uploaded: &'a RuntimeUploadedImageRegistry,
 
     spot_shadow_select: Option<u8>,
@@ -3218,7 +3221,7 @@ fn prepare_constant_bases<'a>(
 
 pub(super) fn register(app: &mut App) {
     super::floatz::register(app);
-    let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) else {
         return;
     };
     render_app
@@ -3248,22 +3251,22 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<indirect::ExactIndirectDraws>()
         .init_resource::<ResidentShadowStaticDraws>()
         .add_systems(
-            Render,
+            NativeRender,
             (
-                pipeline::init_or_update_pipeline.in_set(RenderSystems::PrepareAssets),
-                upload_exact_geometry.in_set(RenderSystems::PrepareResources),
+                pipeline::init_or_update_pipeline.in_set(NativeRenderStage::PrepareAssets),
+                upload_exact_geometry.in_set(NativeRenderStage::PrepareResources),
                 skinning::retire_submitted_buffers
-                    .after(RenderSystems::Render)
-                    .before(RenderSystems::Cleanup),
-                pipeline::kick_extracted_colour_pipelines.in_set(RenderSystems::Prepare),
+                    .after(NativeRenderStage::Render)
+                    .before(NativeRenderStage::Cleanup),
+                pipeline::kick_extracted_colour_pipelines.in_set(NativeRenderStage::Prepare),
                 prepare_camera::install_shared_colour_pass
-                    .in_set(RenderSystems::Prepare)
+                    .in_set(NativeRenderStage::Prepare)
                     .after(upload_exact_geometry)
                     .after(super::scene_depth::prepare_scene_depth)
                     .after(pipeline::kick_extracted_colour_pipelines)
                     .after(super::gpu_resources::prepare_uploaded_image_registry),
                 prepare_camera::prepare_colour_lanes
-                    .in_set(RenderSystems::Prepare)
+                    .in_set(NativeRenderStage::Prepare)
                     .after(prepare_camera::install_shared_colour_pass),
             ),
         )

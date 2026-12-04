@@ -1,8 +1,4 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    AddressMode, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureViewDimension,
-};
-use bevy::render::renderer::RenderDevice;
 use d3d9_state::{
     AddressMode as D3dAddressMode, DecodedSamplerState, SamplerDecodeError, TextureFilter,
 };
@@ -11,7 +7,9 @@ use render_material::{
     ExecutablePassView, MaterialGenerationId, RuntimeImageId, SamplerSource,
     SamplerTextureDimension,
 };
+use render_scene::NativeDevice;
 use wgpu::TextureView;
+use wgpu::{AddressMode, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureViewDimension};
 
 use super::AdmittedExactPort;
 
@@ -19,8 +17,7 @@ pub use render_scene::image_handles::{
     RuntimeImageHandles, RuntimeImageHandlesData, RuntimeLightmapHandles,
 };
 
-pub const LENS_VIEW_SIGNATURE: (bevy::render::render_resource::TextureFormat, u32) =
-    (bevy::render::render_resource::TextureFormat::Rgba8Unorm, 1);
+pub const LENS_VIEW_SIGNATURE: (wgpu::TextureFormat, u32) = (wgpu::TextureFormat::Rgba8Unorm, 1);
 
 #[derive(Resource, Debug, Default, Clone, Copy)]
 pub struct ColourWorkingSet {
@@ -189,7 +186,7 @@ pub enum UploadedViewRefusal {
 }
 
 pub(crate) fn prepare_uploaded_image_registry(
-    device: Res<RenderDevice>,
+    device: Res<NativeDevice>,
     handles: Option<Res<ExtractedRuntimeImageHandles>>,
     mut registry: ResMut<RuntimeUploadedImageRegistry>,
 ) {

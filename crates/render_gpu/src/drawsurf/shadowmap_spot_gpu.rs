@@ -1,11 +1,11 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::{
+use lighting_iw4::{GFX_SPOT_SHADOW_RT_LARGE, GFX_SPOT_SHADOW_RT_SMALL, spot_shadow_gpu_extent};
+use render_scene::{NativeDevice, NativeQueue};
+use wgpu::{Buffer, Texture, TextureView};
+use wgpu::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
     TextureViewDescriptor,
 };
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-use lighting_iw4::{GFX_SPOT_SHADOW_RT_LARGE, GFX_SPOT_SHADOW_RT_SMALL, spot_shadow_gpu_extent};
-use wgpu::{Buffer, Texture, TextureView};
 
 use super::shadowmap_sun_gpu::upload_shadow_index_epochs;
 
@@ -62,8 +62,8 @@ impl ShadowmapSpotGpu {
     pub(super) fn upload_smodel_index_epochs(
         &mut self,
         slot_index: u32,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         epochs: &[Vec<u32>],
     ) -> Vec<Buffer> {
         let slot = usize::try_from(slot_index)
@@ -83,8 +83,8 @@ impl ShadowmapSpotGpu {
     pub(super) fn upload_xmodel_index_epochs(
         &mut self,
         slot_index: u32,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         epochs: &[Vec<u32>],
     ) -> Vec<Buffer> {
         let slot = usize::try_from(slot_index)
@@ -116,7 +116,7 @@ fn spot_label(render_target_id: u8) -> Option<(&'static str, &'static str)> {
 
 fn ensure_one(
     slot: &mut Option<SpotGpuTarget>,
-    device: &RenderDevice,
+    device: &NativeDevice,
     render_target_id: u8,
 ) -> bool {
     let Some((width, height)) = spot_shadow_gpu_extent(render_target_id) else {
@@ -179,7 +179,7 @@ fn ensure_one(
     true
 }
 
-pub(super) fn ensure_shadowmap_spot_targets(gpu: &mut ShadowmapSpotGpu, device: &RenderDevice) {
+pub(super) fn ensure_shadowmap_spot_targets(gpu: &mut ShadowmapSpotGpu, device: &NativeDevice) {
     if gpu.clear_pipeline.is_none() {
         gpu.clear_pipeline = Some(create_slot_clear_pipeline(device));
     }
@@ -195,7 +195,7 @@ const SLOT_CLEAR_SHADER: &str = r#"
 @fragment fn fs() -> @location(0) f32 { return 1.; }
 "#;
 
-fn create_slot_clear_pipeline(device: &RenderDevice) -> wgpu::RenderPipeline {
+fn create_slot_clear_pipeline(device: &NativeDevice) -> wgpu::RenderPipeline {
     use wgpu::*;
     let shader = device
         .wgpu_device()

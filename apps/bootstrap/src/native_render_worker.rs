@@ -5,9 +5,9 @@ use bevy::{
     app::{AppLabel, SubApp},
     ecs::schedule::MainThreadExecutor,
     prelude::*,
-    render::RenderApp,
     tasks::ComputeTaskPool,
 };
+use frame::render_runtime::NativeRenderApp;
 use gpu_core::worker::FrameWorker;
 
 #[derive(AppLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -44,7 +44,7 @@ pub(crate) struct NativeRenderWorkerPlugin;
 
 impl Plugin for NativeRenderWorkerPlugin {
     fn build(&self, app: &mut App) {
-        if app.get_sub_app(RenderApp).is_none() {
+        if app.get_sub_app(NativeRenderApp).is_none() {
             return;
         }
         app.insert_resource(MainThreadExecutor::new());
@@ -73,7 +73,7 @@ impl Plugin for NativeRenderWorkerPlugin {
         if app.get_sub_app(NativeRenderExtract).is_none() {
             return;
         }
-        let mut render = app.remove_sub_app(RenderApp).expect("render adapter");
+        let mut render = app.remove_sub_app(NativeRenderApp).expect("render adapter");
         let executor = app.world().resource::<MainThreadExecutor>().clone();
         render.world_mut().insert_resource(executor.clone());
         let transport = FrameWorker::spawn("native GPU worker", render, SubApp::update)
@@ -89,7 +89,7 @@ impl Plugin for NativeRenderWorkerPlugin {
 pub(crate) fn shutdown(app: &mut App) {
     app.remove_sub_app(NativeRenderExtract);
     drop(app.world_mut().remove_resource::<RenderWorker>());
-    drop(app.remove_sub_app(RenderApp));
+    drop(app.remove_sub_app(NativeRenderApp));
     if let Some(gpu) = app.world().get_resource::<crate::plugins::NativeGpuOwner>() {
         let _ = gpu.0.device.poll(gpu_core::wgpu::PollType::Wait {
             submission_index: None,

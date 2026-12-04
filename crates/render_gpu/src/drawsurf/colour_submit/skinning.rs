@@ -1,11 +1,13 @@
+use render_scene::{NativeDevice, NativeQueue};
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
 
 use bevy::prelude::Resource;
-use bevy::render::render_resource::*;
-use bevy::render::renderer::{PendingCommandBuffers, RenderDevice, RenderQueue};
+use gpu_core::commands::CommandBatch;
 use render_frame::skinning::{PackedSkinJob, PackedSkinShape, SkinBatchLimits, plan_skin_batches};
+use wgpu::util::{BufferInitDescriptor, DeviceExt};
+use wgpu::*;
 
 const VERTEX_BYTES: u64 = 32;
 const PARAMS_BYTES: u64 = 48;
@@ -30,7 +32,7 @@ pub(super) struct Skinned {
 #[derive(Resource, Default)]
 pub(super) struct SkinGpu {
     pipeline: Option<Pipeline>,
-    device: Option<RenderDevice>,
+    device: Option<NativeDevice>,
     device_generation: u64,
     shapes: HashMap<u64, ResidentShape>,
     frame: u64,
@@ -67,8 +69,8 @@ impl SkinGpu {
         jobs: &[PackedSkinJob],
         output: Option<&wgpu::Buffer>,
         vertex_count: usize,
-        device: &RenderDevice,
-        pending: &mut PendingCommandBuffers,
+        device: &NativeDevice,
+        pending: &mut CommandBatch,
         budget: u64,
     ) -> Result<Skinned, &'static str> {
         let _prepare = perf::span!("SkinPrepare", "iw4l.render");
@@ -184,7 +186,7 @@ impl SkinGpu {
                         .expect("shape owner")
                         .shape,
                 ),
-                buffer: device.create_buffer_with_data(&BufferInitDescriptor {
+                buffer: device.create_buffer_init(&BufferInitDescriptor {
                     label: Some("packed_skin_shape"),
                     contents: bytemuck::cast_slice(shape.vertices()),
                     usage: BufferUsages::STORAGE,
@@ -227,12 +229,12 @@ impl SkinGpu {
                     param_rows.extend_from_slice(bytemuck::cast_slice(&params));
                 }
             }
-            let bones = device.create_buffer_with_data(&BufferInitDescriptor {
+            let bones = device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("packed_skin_bones"),
                 contents: bytemuck::cast_slice(&bone_rows),
                 usage: BufferUsages::STORAGE,
             });
-            let params = device.create_buffer_with_data(&BufferInitDescriptor {
+            let params = device.create_buffer_init(&BufferInitDescriptor {
                 label: Some("packed_skin_params"),
                 contents: &param_rows,
                 usage: BufferUsages::UNIFORM,
@@ -246,26 +248,38 @@ impl SkinGpu {
             for index in batch.jobs {
                 let job = &jobs[index];
                 let shape = &self.shapes[&job.shape.id()];
-                let binding = device.create_bind_group(
-                    "packed_skin",
-                    &pipeline.layout,
-                    &BindGroupEntries::sequential((
-                        shape.buffer.as_entire_binding(),
-                        bones.as_entire_binding(),
-                        BindingResource::Buffer(BufferBinding {
-                            buffer: &params,
-                            offset: 0,
-                            size: NonZeroU64::new(PARAMS_BYTES),
-                        }),
-                        BindingResource::Buffer(BufferBinding {
-                            buffer: output,
-                            offset: batch.output_offset,
-                            size: NonZeroU64::new(batch.output_bytes),
-                        }),
-                    )),
-                );
+                let binding = device.create_bind_group(&BindGroupDescriptor {
+                    label: Some("packed_skin"),
+                    layout: &pipeline.layout,
+                    entries: &[
+                        BindGroupEntry {
+                            binding: 0,
+                            resource: shape.buffer.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 1,
+                            resource: bones.as_entire_binding(),
+                        },
+                        BindGroupEntry {
+                            binding: 2,
+                            resource: BindingResource::Buffer(BufferBinding {
+                                buffer: &params,
+                                offset: 0,
+                                size: NonZeroU64::new(PARAMS_BYTES),
+                            }),
+                        },
+                        BindGroupEntry {
+                            binding: 3,
+                            resource: BindingResource::Buffer(BufferBinding {
+                                buffer: output,
+                                offset: batch.output_offset,
+                                size: NonZeroU64::new(batch.output_bytes),
+                            }),
+                        },
+                    ],
+                });
                 for range in job.ranges.iter().filter(|range| range.count != 0) {
-                    pass.set_bind_group(0, &*binding, &[(slot * stride) as u32]);
+                    pass.set_bind_group(0, &binding, &[(slot * stride) as u32]);
                     pass.dispatch_workgroups(range.count.div_ceil(64), 1, 1);
                     slot += 1;
                     skinned.vertices += range.count as usize;
@@ -276,14 +290,14 @@ impl SkinGpu {
             self.frame_buffers.extend([bones.clone(), params.clone()]);
         }
         // Command buffers own the referenced pages through GPU execution.
-        pending.push([encoder.finish()]);
+        pending.push_buffer(encoder.finish());
         Ok(skinned)
     }
 }
 
 pub(super) fn retire_submitted_buffers(
     mut skin: bevy::prelude::ResMut<SkinGpu>,
-    queue: bevy::prelude::Res<RenderQueue>,
+    queue: bevy::prelude::Res<NativeQueue>,
 ) {
     let retired = std::mem::take(&mut skin.retired);
     if retired.is_empty() {
@@ -298,7 +312,7 @@ pub(super) fn retire_submitted_buffers(
     });
 }
 
-fn make_pipeline(device: &RenderDevice) -> Pipeline {
+fn make_pipeline(device: &NativeDevice) -> Pipeline {
     let storage = |binding, read_only| BindGroupLayoutEntry {
         binding,
         visibility: ShaderStages::COMPUTE,
@@ -309,9 +323,9 @@ fn make_pipeline(device: &RenderDevice) -> Pipeline {
         },
         count: None,
     };
-    let layout = device.create_bind_group_layout(
-        "packed_skin",
-        &[
+    let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+        label: Some("packed_skin"),
+        entries: &[
             storage(0, true),
             storage(1, true),
             BindGroupLayoutEntry {
@@ -326,17 +340,17 @@ fn make_pipeline(device: &RenderDevice) -> Pipeline {
             },
             storage(3, false),
         ],
-    );
-    let module = device.create_and_validate_shader_module(ShaderModuleDescriptor {
+    });
+    let module = device.create_shader_module(ShaderModuleDescriptor {
         label: Some("packed_skin"),
         source: ShaderSource::Wgsl(include_str!("skinning.wgsl").into()),
     });
     let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some("packed_skin"),
-        bind_group_layouts: &[Some(&*layout)],
+        bind_group_layouts: &[Some(&layout)],
         immediate_size: 0,
     });
-    let pipeline = device.create_compute_pipeline(&RawComputePipelineDescriptor {
+    let pipeline = device.create_compute_pipeline(&ComputePipelineDescriptor {
         label: Some("packed_skin"),
         layout: Some(&pipeline_layout),
         module: &module,

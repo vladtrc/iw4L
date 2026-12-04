@@ -1,3 +1,5 @@
+use render_scene::camera_state::SceneVisibility;
+use render_scene::camera_state::{Camera, Projection};
 mod gaze;
 mod gpu_skin;
 use frame::ScopeApp;
@@ -388,7 +390,7 @@ fn sync_spawned_scene_models(
         commands.spawn((
             SpawnedSceneModel { source },
             transform,
-            Visibility::Hidden,
+            SceneVisibility::Hidden,
             WorldScriptModelInstance {
                 world: if level
                     .as_ref()
@@ -413,7 +415,7 @@ fn sync_spawned_scene_models(
 
 fn apply_presented_script_model_dobjs(
     presented: Option<Res<net::PresentedSnapshot>>,
-    mut owners: Query<(&mut WorldScriptModelInstance, &mut Visibility)>,
+    mut owners: Query<(&mut WorldScriptModelInstance, &mut SceneVisibility)>,
 ) {
     let _perf_scope = perf::span!("present_script_model_state", "iw4l.render");
     let Some(snapshot) = presented.as_ref().and_then(|value| value.snapshot()) else {
@@ -439,19 +441,19 @@ fn apply_presented_script_model_dobjs(
             .and_then(|owner| owner.script_model())
             .is_some_and(|id| hidden.contains(&id))
         {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
             continue;
         }
         let Some(authority_owner) = owner.authority_owner else {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
             continue;
         };
         let Some(state) = by_owner.get(&authority_owner).copied() else {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
             continue;
         };
         let Some(base) = state.composition.models.first() else {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
             continue;
         };
         if owner.current_model.0 != base.model {
@@ -461,7 +463,7 @@ fn apply_presented_script_model_dobjs(
             owner.dobj_state = state.clone();
         }
 
-        *visibility = Visibility::Inherited;
+        *visibility = SceneVisibility::Visible;
     }
 }
 
@@ -479,7 +481,7 @@ fn apply_script_mover_centity_pose(
     mut owners: Query<(
         &mut WorldScriptModelInstance,
         &mut Transform,
-        &mut Visibility,
+        &mut SceneVisibility,
     )>,
     mut persist: ResMut<ScriptModelDobjs>,
     cg_clock: Option<Res<net::FrameClock>>,
@@ -526,7 +528,7 @@ fn apply_script_mover_centity_pose(
             persist
                 .mover_pose
                 .insert(mapent, ScriptMoverCentitySample::skip("world_unavailable"));
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
             continue;
         };
         *transform = pose;
@@ -563,7 +565,7 @@ fn occupy_script_model_scene_ents(
         Res<ScriptModelDobjs>,
     ),
     cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
-    owners: Query<(&WorldScriptModelInstance, &Transform, &Visibility)>,
+    owners: Query<(&WorldScriptModelInstance, &Transform, &SceneVisibility)>,
     mut scene_submissions: MessageWriter<AnimDObjSceneSubmission>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
     presentation: net::LocalPresentation,
@@ -582,7 +584,7 @@ fn occupy_script_model_scene_ents(
         if is_weapon_camera_vehicle(owner, &presentation.presented, presentation.local.0) {
             continue;
         }
-        if *visibility == Visibility::Hidden {
+        if *visibility == SceneVisibility::Hidden {
             continue;
         }
         let Some(skels) = presented_skel_arcs(&assets.0, &owner.dobj_state) else {
@@ -672,7 +674,12 @@ fn pose_script_models(
     facts: Res<WorldPresentFacts>,
     xanims: Option<Res<assets::PreparedModelContent>>,
     cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
-    owners: Query<(Entity, &WorldScriptModelInstance, &Transform, &Visibility)>,
+    owners: Query<(
+        Entity,
+        &WorldScriptModelInstance,
+        &Transform,
+        &SceneVisibility,
+    )>,
     mut persist: ResMut<ScriptModelDobjs>,
     prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
     mut product: ResMut<ScriptModelPoseProduct>,
@@ -737,7 +744,7 @@ fn pose_script_models(
         if let Some(id) = focused_owner_id {
             focus.refuse(id, &owner.current_model.0, "unclassified_branch");
         }
-        if *visibility == Visibility::Hidden {
+        if *visibility == SceneVisibility::Hidden {
             if let Some(id) = focused_owner_id {
                 focus.refuse(id, &owner.current_model.0, "hidden");
             }
@@ -1538,7 +1545,7 @@ fn publish_script_model_bolt_poses(
 fn publish_script_model_dobjs(
     assets: Option<Res<assets::PreparedSceneModels>>,
     facts: Res<WorldPresentFacts>,
-    owners: Query<(&WorldScriptModelInstance, &Visibility)>,
+    owners: Query<(&WorldScriptModelInstance, &SceneVisibility)>,
     mut persist: ResMut<ScriptModelDobjs>,
     prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
     mut frame: ResMut<crate::anim::dobj_pose::ScriptModelDObjFrame>,
@@ -1548,7 +1555,7 @@ fn publish_script_model_dobjs(
         return;
     };
     for (owner, visibility) in &owners {
-        if *visibility == Visibility::Hidden {
+        if *visibility == SceneVisibility::Hidden {
             continue;
         }
         let (Some(id), Some(entity)) = (

@@ -1,3 +1,4 @@
+use render_scene::camera_state::SceneVisibility;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -22,7 +23,7 @@ pub(crate) struct SceneLifetimeDump<'w, 's> {
         (
             &'static render_frontend::prepare::scene::world::WorldDynEntInstance,
             &'static Transform,
-            &'static Visibility,
+            &'static SceneVisibility,
         ),
     >,
     dyn_plan: Option<Res<'w, render_anim::DynEntDrawPlan>>,
@@ -32,7 +33,7 @@ pub(crate) struct SceneLifetimeDump<'w, 's> {
         (
             &'static render_frontend::prepare::scene::world::WorldScriptModelInstance,
             &'static Transform,
-            &'static Visibility,
+            &'static SceneVisibility,
         ),
     >,
     script_plan: Option<Res<'w, render_anim::ScriptModelDrawPlan>>,
@@ -224,7 +225,7 @@ pub(crate) fn route_state_dump_commands(
         Option<Res<render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>>,
         Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
         Option<Res<render::diag::render_frame_diag::RenderFrameDiag>>,
-        Option<Res<bevy::render::renderer::RenderDevice>>,
+        Option<Res<render_scene::NativeDevice>>,
         Option<Res<render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>>,
     ),
     (audio_ready, decisions, gaps, clips, runtime): (
@@ -494,7 +495,7 @@ pub(super) fn portal_dump_section(
     frame: Option<&render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>,
     scene: Option<&render_frontend::prepare::scene::world::WorldScene>,
     timings: Option<&render::diag::render_frame_diag::RenderFrameDiag>,
-    device: Option<&bevy::render::renderer::RenderDevice>,
+    device: Option<&render_scene::NativeDevice>,
     products: Option<&render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>,
 ) -> String {
     let mut out = merged.map(|merged| format!(

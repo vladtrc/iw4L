@@ -1,4 +1,5 @@
 use frame::ScopeApp;
+use render_scene::camera_state::SceneVisibility;
 use std::borrow::Cow;
 use std::sync::Arc;
 
@@ -333,7 +334,7 @@ pub fn spawn_pending_fpv(
             FpvPlacementRoot,
             DespawnOnExit(frame::MatchScope::Live),
             Transform::IDENTITY,
-            Visibility::Visible,
+            SceneVisibility::Visible,
         ));
     });
 

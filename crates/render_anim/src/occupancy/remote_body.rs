@@ -31,6 +31,8 @@ use net::{
 use render_scene::HostGfxScene;
 use render_scene::WorldModelLightingAtlas;
 use render_scene::WorldScriptModelInstance;
+use render_scene::camera_state::Camera3d;
+use render_scene::camera_state::SceneVisibility;
 use render_scene::{FlyCamera, FpvLens};
 use render_scene::{LodRampArgs, smodel_camera_lod};
 use render_scene::{
@@ -1968,7 +1970,7 @@ fn attach_remote_root(
 ) {
     commands
         .entity(entity)
-        .insert((remote, transform, Visibility::default()));
+        .insert((remote, transform, SceneVisibility::default()));
 }
 
 fn retire_remote_body(

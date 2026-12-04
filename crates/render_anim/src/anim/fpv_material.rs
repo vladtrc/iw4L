@@ -122,8 +122,8 @@ pub(super) fn admit_material(
         .pass_states
         .first()
         .and_then(|state| match state.cull() {
-            1 => Some(bevy::render::render_resource::Face::Back),
-            2 => Some(bevy::render::render_resource::Face::Front),
+            1 => Some(gpu_core::wgpu::Face::Back),
+            2 => Some(gpu_core::wgpu::Face::Front),
             _ => None,
         });
     let material = SmodelPassMaterial {

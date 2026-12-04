@@ -1,14 +1,5 @@
 use audio::AudioPlugin;
-use bevy::{
-    log::LogPlugin,
-    prelude::*,
-    render::{
-        RenderPlugin as BevyRenderPlugin,
-        pipelined_rendering::PipelinedRenderingPlugin,
-        renderer::{RenderAdapter, RenderAdapterInfo, RenderDevice, RenderInstance, RenderQueue},
-        settings::RenderCreation,
-    },
-};
+use bevy::{log::LogPlugin, prelude::*};
 use bots::BotsPlugin;
 use console::ConsolePlugin;
 use frame::RuntimeRole;
@@ -43,40 +34,21 @@ pub fn add_runtime_plugins_with_role(app: &mut App, role: RuntimeRole) {
         .add_plugins(RenderPlugin)
         .add_plugins(SessionPlugin);
 
-    if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
+    if let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
         // Measured: multithreaded render schedules compete with camera prepare's own
         // frame preparation lanes for the same workers and lose ~5% fps.
-        render_app.edit_schedule(bevy::render::renderer::RenderGraph, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-        });
         render_app.edit_schedule(frame::NativeSceneView, |schedule| {
             schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
         render_app.edit_schedule(frame::NativeOverlayView, |schedule| {
             schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
-        render_app.edit_schedule(bevy::render::Render, |schedule| {
+        render_app.edit_schedule(frame::render_runtime::NativeRender, |schedule| {
             schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
-        render_app.edit_schedule(bevy::render::ExtractSchedule, |schedule| {
+        render_app.edit_schedule(frame::render_runtime::ExtractSchedule, |schedule| {
             schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
         });
-        if cfg!(target_os = "macos") && pipelined_rendering() {
-            // The Metal surface must be created on the main thread; pipelined, only
-            // extraction runs there. Window extraction inserts `ExtractedWindow`
-            // through commands, so they are applied first or the first frame finds
-            // no window here and the render thread creates the surface instead.
-            render_app.add_systems(
-                bevy::render::ExtractSchedule,
-                (
-                    bevy::ecs::schedule::ApplyDeferred,
-                    bevy::render::view::create_surfaces
-                        .run_if(bevy::render::view::need_surface_configuration),
-                )
-                    .chain()
-                    .after(bevy::render::camera::extract_cameras),
-            );
-        }
     }
 }
 
@@ -113,26 +85,11 @@ pub fn default_plugins_with_quiet_log(mut window: WindowPlugin) -> bevy::app::Pl
         gpu.info.name,
         gpu.info.backend
     );
-    let renderer = RenderCreation::manual(
-        RenderDevice::from(gpu.device.clone()),
-        RenderQueue::new(gpu.queue.clone()),
-        RenderAdapterInfo::new(gpu.info.clone()),
-        RenderAdapter::new(gpu.adapter.clone()),
-        RenderInstance::new(gpu.instance.clone()),
-    );
     let plugins = DefaultPlugins
         .set(window)
-        .disable::<PipelinedRenderingPlugin>()
         .set(LogPlugin {
             filter: "warn,iw4l=info".into(),
             level: bevy::log::Level::WARN,
-            ..default()
-        })
-        .set(BevyRenderPlugin {
-            render_creation: renderer,
-            // Legacy stock preparation still queues pipelines. Do not leave
-            // driver compilation tasks running beyond native shutdown.
-            synchronous_pipeline_compilation: true,
             ..default()
         })
         .add(NativeGpuOwner(gpu));
@@ -150,7 +107,13 @@ pub(crate) struct NativeGpuOwner(pub std::sync::Arc<gpu_core::device::GpuRuntime
 
 impl Plugin for NativeGpuOwner {
     fn build(&self, app: &mut App) {
+        frame::render_runtime::register_native_render_world(app);
+        render_scene::register_native_projection(app);
         app.insert_resource(self.clone());
+        render_scene::publish_native_gpu(app.world_mut(), &self.0);
+        if let Some(render) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
+            render_scene::publish_native_gpu(render.world_mut(), &self.0);
+        }
     }
 }
 

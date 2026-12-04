@@ -1,11 +1,14 @@
 use crate::drawsurf::scene_depth::SceneDepthTexture;
 use bevy::prelude::{App, Commands, IntoScheduleConfigs, Res, ResMut, Resource};
-use bevy::render::RenderApp;
-use bevy::render::RenderStartup;
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::view::{ExtractedView, ViewTarget};
+use frame::render_runtime::NativeRenderApp;
+use frame::render_runtime::NativeRenderStartup;
 use frame::{NativeSceneView, NativeViewStage};
 use render_frame::SunEffectsFrame;
+use render_scene::FrameViewTarget as ViewTarget;
+use render_scene::NativeRenderContext as RenderContext;
+use render_scene::NativeView;
+use render_scene::NativeViewQuery;
+use render_scene::{NativeDevice, NativeQueue};
 use std::num::NonZeroU64;
 use wgpu::*;
 
@@ -173,7 +176,7 @@ fn white_target(device: &Device, queue: &Queue) -> WhiteTarget {
     }
 }
 
-fn init_sun_effects(mut commands: Commands, device: Res<RenderDevice>, queue: Res<RenderQueue>) {
+fn init_sun_effects(mut commands: Commands, device: Res<NativeDevice>, queue: Res<NativeQueue>) {
     commands.insert_resource(SunEffectsGpu::new(device.wgpu_device(), &queue));
 }
 
@@ -337,10 +340,10 @@ fn bind_sun(
 }
 
 fn draw_sun_effects(
-    view: ViewQuery<(&ViewTarget, &ExtractedView, &SceneDepthTexture)>,
+    view: NativeViewQuery<(&ViewTarget, &NativeView, &SceneDepthTexture)>,
     frame: Res<super::PublishedRenderFrame>,
     gpu: Option<ResMut<SunEffectsGpu>>,
-    queue: Res<RenderQueue>,
+    queue: Res<NativeQueue>,
     uploaded: Res<RuntimeUploadedImageRegistry>,
     mut context: RenderContext,
 ) {
@@ -354,7 +357,9 @@ fn draw_sun_effects(
         return;
     };
     let [history_pipe, sprite_pipe, flare_pipe, blind_pipe] = &gpu.pipelines;
-    let (target, extracted, depth) = view.into_inner();
+    let Some((target, extracted, depth)) = view.into_inner() else {
+        return;
+    };
     if extracted.viewport.z == 0 || extracted.viewport.w == 0 {
         return;
     }
@@ -486,11 +491,11 @@ fn draw_sun_effects(
 }
 
 pub(super) fn register(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         return;
     };
     render_app
-        .add_systems(RenderStartup, init_sun_effects)
+        .add_systems(NativeRenderStartup, init_sun_effects)
         .add_systems(
             NativeSceneView,
             draw_sun_effects.in_set(NativeViewStage::Sun),

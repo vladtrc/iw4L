@@ -3,13 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use assets::LoadingScreen;
-use bevy::asset::RenderAssetUsages;
 use bevy::ecs::system::SystemParam;
-use bevy::image::Image;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
 use frame::AppScreen;
+use render_gpu::{NativeCaptureRequest, RgbaFrame};
 
 use render_frontend::prepare::scene::cull::DpvsFrameStats;
 
@@ -276,31 +273,13 @@ impl CaptureQueue {
 ///
 /// The alpha channel carries brightness when HDR is on, so it is dropped
 /// rather than saved as opacity.
-fn write_capture(path: &Path, image: Image) -> Result<(), String> {
-    let dynamic = image
-        .try_into_dynamic()
-        .map_err(|error| format!("readback is not a saveable format: {error}"))?;
-    dynamic
-        .to_rgb8()
+fn write_capture(path: &Path, frame: RgbaFrame) -> Result<(), String> {
+    let image = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)
+        .ok_or("invalid RGBA readback")?;
+    image::DynamicImage::ImageRgba8(image)
+        .into_rgb8()
         .save(path)
         .map_err(|error| error.to_string())
-}
-
-/// What the observer leaves behind in the event once the pixels have been
-/// moved out of it. One texel, no allocation: the readback is tens of
-/// megabytes and copying it to get it off the frame would be most of what
-/// this change is removing.
-fn emptied_readback() -> Image {
-    Image::new_uninit(
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::empty(),
-    )
 }
 
 #[derive(SystemParam)]
@@ -422,28 +401,18 @@ fn take_ready_capture(commands: &mut Commands, queue: &mut CaptureQueue, facts: 
             queue.writing += 1;
             arm_write_drain_at_exit();
             let writes = queue.writes.clone();
-            commands.spawn(Screenshot::primary_window()).observe(
-                move |mut captured: On<ScreenshotCaptured>| {
-                    // The readback landed here. What this frame pays is the
-                    // move of the pixels out of the event; the PNG encode and
-                    // the file write are an I/O worker's, and the completion
-                    // comes back through `writes`.
-                    perf::instant!("screenshot", "iw4l.frame");
-                    let image =
-                        std::mem::replace(&mut captured.event_mut().image, emptied_readback());
-                    let path = path.clone();
-                    let writes = writes.clone();
-                    WRITES_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    frame::workers::spawn_io(move || {
-                        let error = write_capture(&path, image).err();
-                        writes
-                            .lock()
-                            .unwrap_or_else(|poison| poison.into_inner())
-                            .push(CaptureWrite { path, error });
-                        WRITES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                    });
-                },
-            );
+            commands.spawn(NativeCaptureRequest::new(move |result| {
+                perf::instant!("screenshot", "iw4l.frame");
+                WRITES_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                frame::workers::spawn_io(move || {
+                    let error = result.and_then(|image| write_capture(&path, image)).err();
+                    writes
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .push(CaptureWrite { path, error });
+                    WRITES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                });
+            }));
         }
     }
 }

@@ -75,8 +75,8 @@ pub(super) fn init_or_update_pipeline(
 )]
 pub(super) fn kick_extracted_colour_pipelines(
     frame: Option<Res<PublishedRenderFrame>>,
-    views: Query<(&ViewTarget, Option<&Msaa>), With<Camera3d>>,
-    device: Res<RenderDevice>,
+    views: Query<(&ViewTarget, Option<&NativeMsaa>), With<NativeSceneCamera>>,
+    device: Res<NativeDevice>,
     mut registry: ResMut<ExactPipelineRegistry>,
     pipeline: Res<ExactColourPipeline>,
     mut kicked: ResMut<ExactPipelineKickCache>,
@@ -108,8 +108,8 @@ pub(super) fn kick_extracted_colour_pipelines(
 )]
 pub(super) fn kick_admitted_pipelines(
     extracted: Option<ExtractedColourRefs<'_>>,
-    views: &Query<(&ViewTarget, Option<&Msaa>), With<Camera3d>>,
-    device: &RenderDevice,
+    views: &Query<(&ViewTarget, Option<&NativeMsaa>), With<NativeSceneCamera>>,
+    device: &NativeDevice,
     registry: &mut ExactPipelineRegistry,
     pipeline: &ExactColourPipeline,
     kicked: &mut ExactPipelineKickCache,
@@ -128,7 +128,12 @@ pub(super) fn kick_admitted_pipelines(
     } else {
         views
             .iter()
-            .map(|(target, msaa)| (target.main_texture_format(), msaa.map_or(1, Msaa::samples)))
+            .map(|(target, msaa)| {
+                (
+                    target.main_texture_format(),
+                    msaa.map_or(1, NativeMsaa::samples),
+                )
+            })
             .fold(Vec::new(), |mut signatures, signature| {
                 // Pipelines depend on the attachment signature, not the number
                 // of cameras using it (for example, an outgoing transition view).
@@ -221,7 +226,7 @@ impl ExactPipelineKickCache {
         view_sig: &[(TextureFormat, u32)],
         registry: &mut ExactPipelineRegistry,
         pipeline: &ExactColourPipeline,
-        device: &RenderDevice,
+        device: &NativeDevice,
     ) {
         let scheduled = &mut self.scheduled;
         let current = &mut self.current;

@@ -8,10 +8,10 @@ use super::{
     ExactShadowBindingCache, ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct,
     FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, Instant,
     MaterialExecView, MaterialGenerationId, MaterialRunExecutor, ModelIndexRingCopyRefuse,
-    ModelIndexStream, PackDraw, PackedArenaUpdate, PackedCodeConstantLane, PackedCodeConstants,
-    PassConstantBuffers, PrepareCost, PrepareTextureTables, PreparedExactDraw,
-    PublishedRenderFrame, RecordCensus, RenderContext, RenderDevice, RenderQueue, RetainedDrawItem,
-    RetainedDrawKind, RunPackCache, RuntimeCodeSources, RuntimeShaderStage,
+    ModelIndexStream, NativeDevice, NativeQueue, PackDraw, PackedArenaUpdate,
+    PackedCodeConstantLane, PackedCodeConstants, PassConstantBuffers, PrepareCost,
+    PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame, RecordCensus, RenderContext,
+    RetainedDrawItem, RetainedDrawKind, RunPackCache, RuntimeCodeSources, RuntimeShaderStage,
     RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT,
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, SamplerTable, ShadowTextureTable,
     ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush, SunShadowPartition, TableEpoch, TechType,
@@ -23,7 +23,7 @@ use super::{
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use bevy::prelude::{Mat4, Resource, Vec3};
-use bevy::render::diagnostic::RecordDiagnostics;
+use gpu_core::timing::RecordDiagnostics;
 use wgpu::TextureView;
 
 pub(super) fn open_shadow_table_epoch(
@@ -1098,8 +1098,8 @@ pub(super) struct ShadowLane<'a> {
     pub geometry: &'a ExactColourGeometry,
     pub pipeline: &'a ExactColourPipeline,
     pub registry: &'a ExactPipelineRegistry,
-    pub device: &'a RenderDevice,
-    pub queue: &'a RenderQueue,
+    pub device: &'a NativeDevice,
+    pub queue: &'a NativeQueue,
     pub uploaded: &'a RuntimeUploadedImageRegistry,
     pub binding_cache: &'a mut ExactShadowBindingCache,
     pub shadow_table: &'a mut ShadowTextureTable,
@@ -2148,7 +2148,7 @@ pub(super) struct ShadowRecorder<'a, 'w, 's> {
     pub(super) pipeline: &'a ExactColourPipeline,
     pub(super) registry: &'a ExactPipelineRegistry,
     pub(super) geometry: &'a ExactColourGeometry,
-    pub(super) device: &'a RenderDevice,
+    pub(super) device: &'a NativeDevice,
     pub(super) table: &'a mut ExactTextureTable,
     pub(super) context: &'a mut RenderContext<'w, 's>,
 }
@@ -2371,7 +2371,7 @@ impl ShadowSubmitScratch {
     pub(super) fn record(
         &mut self,
         mut recorder: ShadowRecorder<'_, '_, '_>,
-        queue: &RenderQueue,
+        queue: &NativeQueue,
         sun_arena: &ShadowmapSunArena,
         spot_arena: &ShadowmapSpotArena,
         static_draws: &ResidentShadowStaticDraws,
@@ -2413,7 +2413,7 @@ pub(super) struct ShadowSubmitResult {
 fn prepare_shadow_slice(
     draw: &mut PreparedExactDraw,
     clip_from_world: Mat4,
-    device: &RenderDevice,
+    device: &NativeDevice,
     groups: &mut HashMap<[u32; 28], Arc<wgpu::BindGroup>>,
 ) {
     if let Some(plane) = draw.slice_world {

@@ -6,6 +6,9 @@ license.workspace = true
 description = "Our console: input, parsing, execution, cvar storage, coverage report."
 
 [dependencies]
+gpu_core.workspace = true
+render_scene.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde_json.workspace = true
 getrandom = "0.3"
 master_protocol.workspace = true

@@ -1,12 +1,10 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::{
-    Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
-};
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-use bevy::render::{Render, RenderApp, RenderSystems};
+use frame::render_runtime::{NativeRender, NativeRenderApp, NativeRenderStage};
 use lighting_iw4::{
     MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_TILE_BYTES, MODEL_LIGHTING_TILE_DIM,
 };
+use render_scene::{NativeDevice, NativeQueue};
+use wgpu::{Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect};
 
 #[derive(Resource, Default)]
 pub struct ModelLightingTileUploads {
@@ -20,22 +18,22 @@ pub struct ModelLightingTileUpload {
 }
 
 pub(super) fn register(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         return;
     };
     render_app
         .init_resource::<ModelLightingTileUploads>()
         .add_systems(
-            Render,
-            upload_model_lighting_tiles.in_set(RenderSystems::PrepareResources),
+            NativeRender,
+            upload_model_lighting_tiles.in_set(NativeRenderStage::PrepareResources),
         );
 }
 
 /// Native atlas handles retain the allocation until all submitted frame writes retire.
 fn upload_model_lighting_tiles(
     mut uploads: ResMut<ModelLightingTileUploads>,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    device: Res<NativeDevice>,
+    queue: Res<NativeQueue>,
 ) {
     const ROW_BYTES: u32 = (MODEL_LIGHTING_TILE_DIM * 4) as u32;
     const DIM: u32 = MODEL_LIGHTING_TILE_DIM as u32;

@@ -14,7 +14,7 @@ pub struct SmodelPassMaterial {
 
     pub draw_mode: Option<asset_material::MaterialDrawMode>,
 
-    pub cull_mode: Option<bevy::render::render_resource::Face>,
+    pub cull_mode: Option<gpu_core::wgpu::Face>,
     pub env_map_parms: [f32; 4],
 
     pub lighting_lookup_scale: [f32; 4],
@@ -182,10 +182,10 @@ pub fn smodel_camera_lod(
     )
 }
 
-pub fn runtime_cull_face(cull_mode: Option<u8>) -> Option<bevy::render::render_resource::Face> {
+pub fn runtime_cull_face(cull_mode: Option<u8>) -> Option<gpu_core::wgpu::Face> {
     match cull_mode {
-        Some(0) => Some(bevy::render::render_resource::Face::Back),
-        Some(1) => Some(bevy::render::render_resource::Face::Front),
+        Some(0) => Some(gpu_core::wgpu::Face::Back),
+        Some(1) => Some(gpu_core::wgpu::Face::Front),
         _ => None,
     }
 }
@@ -196,7 +196,7 @@ pub struct AuthoredMaps {
     pub specular: Option<TextureHandle>,
 
     pub draw_mode: Option<asset_material::MaterialDrawMode>,
-    pub cull_mode: Option<bevy::render::render_resource::Face>,
+    pub cull_mode: Option<gpu_core::wgpu::Face>,
     pub env_map_parms: [f32; 4],
 }
 

@@ -1,5 +1,5 @@
-use bevy::render::renderer::{RenderDevice, RenderQueue};
 use render_scene::TextureHandle;
+use render_scene::{NativeDevice, NativeQueue};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -175,7 +175,7 @@ impl ResidentGpuImages {
     fn get_live(
         &mut self,
         variant: asset_material::ImageVariantId,
-        device: &RenderDevice,
+        device: &NativeDevice,
     ) -> Option<TextureHandle> {
         let handle = self.by_variant.get(&variant)?;
         if handle.belongs_to(device.wgpu_device()) {
@@ -410,8 +410,8 @@ impl WorldImageUpload {
 
     pub fn until(
         &mut self,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         common: &mut ResidentGpuImages,
         deadline: Option<std::time::Instant>,
         max_this_frame: u32,
@@ -647,8 +647,8 @@ fn reachable_exact_image_slots(
 }
 
 fn upload_native_image(
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
     texture: TextureData,
 ) -> TextureHandle {
     gpu_core::texture::NativeTexture::upload(

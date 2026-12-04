@@ -1,3 +1,4 @@
+use render_scene::camera_state::{Camera, ClearColorConfig, Projection, Viewport};
 pub use render_scene::{
     LockPvsView, PortalRenderControls, PreparedSceneView, RLockPvs, RSubwindowDvar,
     RZnearDepthhackDvar, RZnearDvar, SceneViewProjection, SceneViewTarget, SmEnableDvar,
@@ -5,7 +6,6 @@ pub use render_scene::{
     prepare_scene_view,
 };
 
-use bevy::camera::Viewport;
 use bevy::prelude::*;
 
 use crate::prepare::scene::camera::{FlyCamera, FpvLens};
@@ -28,7 +28,7 @@ pub(crate) struct SceneViewFog<'w> {
 }
 
 impl SceneViewFog<'_> {
-    fn clear_color(&self) -> bevy::camera::ClearColorConfig {
+    fn clear_color(&self) -> ClearColorConfig {
         match self
             .map_fog
             .as_ref()
@@ -38,11 +38,9 @@ impl SceneViewFog<'_> {
                 let rgb = f
                     .color_rgb
                     .map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5).floor() / 255.0);
-                bevy::camera::ClearColorConfig::Custom(Color::linear_rgba(
-                    rgb[0], rgb[1], rgb[2], 1.0,
-                ))
+                ClearColorConfig::Custom(Color::linear_rgba(rgb[0], rgb[1], rgb[2], 1.0))
             }
-            _ => bevy::camera::ClearColorConfig::Default,
+            _ => ClearColorConfig::Default,
         }
     }
 

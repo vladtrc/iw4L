@@ -1,6 +1,6 @@
 use bevy::prelude::{App, Commands, Res, Resource};
-use bevy::render::RenderStartup;
-use bevy::render::renderer::RenderDevice;
+use frame::render_runtime::NativeRenderStartup;
+use render_scene::NativeDevice;
 use wgpu::*;
 
 pub(super) const EFFECT_DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
@@ -75,7 +75,7 @@ impl FloatZPipeline {
     }
 }
 
-fn init_pipeline(mut commands: Commands, device: Res<RenderDevice>) {
+fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
     commands.insert_resource(ExactFloatZResolve {
         prepared: None,
         pipelines: [
@@ -204,8 +204,8 @@ pub(super) fn resolve_depth(encoder: &mut CommandEncoder, resolve: &ExactFloatZR
 }
 
 pub(super) fn register(app: &mut App) {
-    if let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) {
-        render_app.add_systems(RenderStartup, init_pipeline);
+    if let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
+        render_app.add_systems(NativeRenderStartup, init_pipeline);
     }
 }
 

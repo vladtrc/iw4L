@@ -41,3 +41,18 @@ pub use drawsurf::exit_clip_mode;
 
 mod native_view;
 pub use native_view::register_native_views;
+
+mod native_view_alloc;
+
+mod native_capture;
+pub use native_capture::{NativeCaptureRequest, RgbaFrame};
+
+mod native_surface;
+pub use native_surface::{NativePresentedFrames, NativeSurfaceSource};
+mod native_outputs;
+
+pub use render_scene::NativeTimingResults;
+
+mod native_camera_extract;
+
+mod native_window_frame;

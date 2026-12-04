@@ -1,3 +1,5 @@
+use render_scene::camera_state::{Camera, Camera2d, ClearColorConfig};
+use render_scene::{NativeDevice, NativeQueue};
 use std::time::Duration;
 
 use async_task::Task;
@@ -8,9 +10,8 @@ use crate::native_ui::{
     NativeUi, NativeUiFont, TextureHandle,
     canvas::{Canvas, text_width},
 };
-use bevy::render::render_resource as rr;
-use bevy::render::renderer::{RenderDevice, RenderQueue};
 use gpu_core::texture::{NativeTexture, TextureUpload};
+use gpu_core::wgpu as rr;
 use std::sync::Arc;
 
 pub use asset_transport::LoadProgress;
@@ -307,8 +308,8 @@ pub(crate) fn poll_loading_preview(
     mut loading: Option<ResMut<LoadingScreen>>,
     source: Option<Res<LoadingPreviewSource>>,
     publication: Option<Res<assets::ActiveUiImages>>,
-    device: Option<Res<RenderDevice>>,
-    queue: Option<Res<RenderQueue>>,
+    device: Option<Res<NativeDevice>>,
+    queue: Option<Res<NativeQueue>>,
     mut state: ResMut<LoadingCanvasState>,
     loading_root: Query<Entity, With<LoadingRoot>>,
 ) {

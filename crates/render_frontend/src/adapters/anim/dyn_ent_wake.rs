@@ -1,4 +1,5 @@
 use frame::ScopeApp;
+use render_scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -402,7 +403,7 @@ struct DynEntTarget<'a> {
     entity: Entity,
     inst: &'a mut WorldDynEntInstance,
     transform: &'a Transform,
-    visibility: &'a mut Visibility,
+    visibility: &'a mut SceneVisibility,
 }
 
 impl DynEntTarget<'_> {
@@ -421,7 +422,7 @@ impl DynEntTarget<'_> {
 
         inst.dead = true;
         inst.health = 0;
-        *visibility = Visibility::Hidden;
+        *visibility = SceneVisibility::Hidden;
         phys.destroy_body(entity);
         let Some(name) = inst.destroy_fx.as_deref() else {
             return;
@@ -506,7 +507,7 @@ pub(crate) struct DynEntDamageTargets<'w, 's> {
             Entity,
             &'static mut WorldDynEntInstance,
             &'static Transform,
-            &'static mut Visibility,
+            &'static mut SceneVisibility,
         ),
         With<DynEntModelEntity>,
     >,
@@ -631,7 +632,7 @@ fn closest_segment_hit(
             Entity,
             &mut WorldDynEntInstance,
             &Transform,
-            &mut Visibility,
+            &mut SceneVisibility,
         ),
         With<DynEntModelEntity>,
     >,
@@ -687,7 +688,7 @@ impl DynEntSegmentHit {
                 Entity,
                 &mut WorldDynEntInstance,
                 &Transform,
-                &mut Visibility,
+                &mut SceneVisibility,
             ),
             With<DynEntModelEntity>,
         >,
@@ -947,7 +948,7 @@ fn on_physics_sphere(
 
 #[derive(Resource, Default)]
 struct DynEntPresentationCheckpoint {
-    initial: HashMap<Entity, (WorldDynEntInstance, Transform, Visibility)>,
+    initial: HashMap<Entity, (WorldDynEntInstance, Transform, SceneVisibility)>,
 }
 
 fn reconstruct_dyn_ent_presentation(
@@ -958,7 +959,7 @@ fn reconstruct_dyn_ent_presentation(
             Entity,
             &mut WorldDynEntInstance,
             &mut Transform,
-            &mut Visibility,
+            &mut SceneVisibility,
         ),
         With<DynEntModelEntity>,
     >,

@@ -1,3 +1,4 @@
+use render_scene::camera_state::{Camera3d, Projection};
 use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};

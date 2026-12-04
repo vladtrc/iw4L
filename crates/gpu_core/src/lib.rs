@@ -2,11 +2,15 @@
 use std::num::NonZeroU64;
 pub mod blit;
 pub mod canvas;
+pub mod commands;
 pub mod device;
 pub use wgpu;
 pub mod pipeline;
 pub mod present;
+pub mod readback;
+pub mod surface;
 pub mod texture;
+pub mod timing;
 pub mod view_target;
 pub mod worker;
 

@@ -1,6 +1,8 @@
 //! Application-owned winit event loop. Until the remaining ECS consumers are
 //! migrated, the window adapter publishes their existing input contracts, and
 //! the raw handle is handed to the renderer during startup.
+use render_scene::camera_state::{Camera2d, ClearColor};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::native_input as converters;
@@ -14,9 +16,8 @@ use bevy::{
     prelude::*,
     window::{
         CursorEntered, CursorGrabMode, CursorLeft, CursorMoved, CursorOptions, PrimaryWindow,
-        RawHandleWrapper, RawHandleWrapperHolder, WindowBackendScaleFactorChanged,
-        WindowCloseRequested, WindowCreated, WindowFocused, WindowMode, WindowResized,
-        WindowScaleFactorChanged, WindowWrapper,
+        WindowBackendScaleFactorChanged, WindowCloseRequested, WindowCreated, WindowFocused,
+        WindowMode, WindowResized, WindowScaleFactorChanged,
     },
 };
 use winit::{
@@ -91,7 +92,7 @@ fn run_window(app: App, entity: Entity, event_loop: EventLoop<()>) {
 struct NativeWindowRunner {
     app: App,
     entity: Entity,
-    window: Option<WindowWrapper<WinitWindow>>,
+    window: Option<Arc<WinitWindow>>,
     settings: Option<WindowSettings>,
     cursor: Option<(CursorGrabMode, bool)>,
     continuous: bool,
@@ -143,16 +144,27 @@ impl NativeWindowRunner {
             .with_fullscreen(
                 (description.mode != WindowMode::Windowed).then_some(Fullscreen::Borderless(None)),
             );
-        let window = WindowWrapper::new(
+        let window = Arc::new(
             event_loop
                 .create_window(attrs)
                 .expect("create native window"),
         );
-        let raw = RawHandleWrapper::new(&window).expect("native window handle");
-        if let Some(holder) = self.app.world().get::<RawHandleWrapperHolder>(self.entity) {
-            *holder.0.lock().expect("window handle holder") = Some(raw.clone());
+        if let Some(gpu) = self
+            .app
+            .world()
+            .get_resource::<crate::plugins::NativeGpuOwner>()
+        {
+            let instance = gpu.0.instance.clone();
+            let native_window = window.clone();
+            self.app.insert_resource(
+                render_gpu::NativeSurfaceSource::new(self.entity, move || {
+                    instance
+                        .create_surface(native_window.clone())
+                        .map_err(|error| error.to_string())
+                })
+                .expect("create native surface"),
+            );
         }
-        self.app.world_mut().entity_mut(self.entity).insert(raw);
         let size = window.inner_size();
         let scale = window.scale_factor();
         if let Some(mut description) = self.app.world_mut().get_mut::<Window>(self.entity) {
@@ -457,16 +469,78 @@ pub fn smoke_native_window() {
         },
     ));
     render_gpu::register_native_views(&mut app);
+    let timings = app
+        .world()
+        .resource::<render_gpu::NativeTimingResults>()
+        .clone();
+    app.insert_resource(ClearColor(Color::srgb(1.0, 0.0, 0.0)));
     let frames = Arc::new(AtomicUsize::new(0));
     let count = frames.clone();
-    app.add_systems(Startup, |mut commands: Commands| {
+    let presented = Arc::new(AtomicUsize::new(0));
+    let render_count = presented.clone();
+    app.get_sub_app_mut(frame::render_runtime::NativeRenderApp)
+        .expect("render adapter")
+        .add_systems(
+            frame::render_runtime::NativeRender,
+            (move |frames: Res<render_gpu::NativePresentedFrames>| {
+                render_count.store(frames.0 as usize, Ordering::SeqCst);
+            })
+            .after(frame::render_runtime::NativeRenderStage::Render)
+            .before(frame::render_runtime::NativeRenderStage::Cleanup),
+        );
+    let captures = Arc::new(AtomicUsize::new(0));
+    let captured = captures.clone();
+    app.add_systems(Startup, move |mut commands: Commands| {
         commands.spawn(Camera2d);
+        let captured = captured.clone();
+        commands.spawn(render_gpu::NativeCaptureRequest::new(move |result| {
+            let frame = result.expect("native capture readback");
+            assert!(frame.width > 0 && frame.height > 0);
+            assert_eq!(
+                frame.pixels.len(),
+                frame.width as usize * frame.height as usize * 4
+            );
+            assert!(
+                frame
+                    .pixels
+                    .chunks_exact(4)
+                    .all(|pixel| pixel == [255, 0, 0, 255]),
+                "rendered red frame"
+            );
+            captured.fetch_add(1, Ordering::SeqCst);
+        }));
     });
+    let captured = captures.clone();
     app.add_systems(Update, move |mut exit: MessageWriter<AppExit>| {
-        if count.fetch_add(1, Ordering::SeqCst) >= 3 {
+        let frame = count.fetch_add(1, Ordering::SeqCst);
+        if frame >= 3 && captured.load(Ordering::SeqCst) == 1 {
             exit.write(AppExit::Success);
+        } else if frame > 120 {
+            exit.write(AppExit::error());
         }
     });
     run(app);
     assert!(frames.load(Ordering::SeqCst) >= 4);
+    assert_eq!(
+        captures.load(Ordering::SeqCst),
+        1,
+        "native screenshot delivered"
+    );
+    assert!(
+        presented.load(Ordering::SeqCst) >= 4,
+        "four output frames were submitted and presented"
+    );
+    let batch = timings.latest().expect("native timing batch delivered");
+    assert!(
+        batch
+            .spans
+            .iter()
+            .any(|span| span.label == "native_view_clear")
+    );
+    assert!(
+        batch
+            .spans
+            .iter()
+            .any(|span| span.label == "native_view_present")
+    );
 }

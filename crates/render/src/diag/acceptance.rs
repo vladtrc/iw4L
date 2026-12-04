@@ -3,10 +3,10 @@ use std::io::Write;
 use std::path::PathBuf;
 
 use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, save_to_disk};
 use bevy::time::Real;
 use bevy::window::PresentMode;
 use net::ClientSet;
+use render_gpu::NativeCaptureRequest;
 use serde::{Deserialize, Serialize};
 
 use render_frontend::prepare::scene::camera::SimCamera;
@@ -312,9 +312,19 @@ fn acceptance_capture_and_exit(
         }
         let png = run.artifact_dir.join("acceptance.png");
         diag::info!(World, "acceptance: screenshot {}", png.display());
-        commands
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(png));
+        commands.spawn(NativeCaptureRequest::new(move |result| {
+            let result = result.and_then(|frame| {
+                let image = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)
+                    .ok_or("invalid RGBA readback")?;
+                image::DynamicImage::ImageRgba8(image)
+                    .into_rgb8()
+                    .save(&png)
+                    .map_err(|error| error.to_string())
+            });
+            if let Err(error) = result {
+                diag::error!(World, "acceptance: screenshot failed: {error}");
+            }
+        }));
         state.capture_armed = true;
         state.capture_wait = 0;
         return;

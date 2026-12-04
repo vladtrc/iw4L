@@ -1,5 +1,6 @@
 use frame::ScopeApp;
 use render_scene::TextureHandle;
+use render_scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -584,7 +585,7 @@ struct EntityMarkGeneration<'w, 's> {
         (
             &'static crate::prepare::scene::world::WorldScriptModelInstance,
             &'static Transform,
-            &'static Visibility,
+            &'static SceneVisibility,
         ),
     >,
     xanims: Option<Res<'w, assets::PreparedModelContent>>,

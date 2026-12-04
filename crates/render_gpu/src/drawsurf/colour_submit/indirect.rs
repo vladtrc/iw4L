@@ -1,6 +1,6 @@
-use bevy::render::render_resource::{BufferUsages, DownlevelFlags};
-use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderQueue};
-use bevy::render::settings::WgpuFeatures;
+use gpu_core::wgpu::Features;
+use render_scene::{NativeAdapter, NativeDevice, NativeQueue};
+use wgpu::{BufferUsages, DownlevelFlags};
 
 use gpu_core::BufferStream;
 
@@ -32,22 +32,22 @@ pub(super) struct ExactIndirectDraws {
 }
 
 impl ExactIndirectDraws {
-    pub(super) fn capable(device: &RenderDevice, adapter: &RenderAdapter) -> bool {
+    pub(super) fn capable(device: &NativeDevice, adapter: &NativeAdapter) -> bool {
         adapter
             .get_downlevel_capabilities()
             .flags
             .contains(DownlevelFlags::INDIRECT_EXECUTION)
             && device
                 .features()
-                .contains(WgpuFeatures::INDIRECT_FIRST_INSTANCE)
+                .contains(Features::INDIRECT_FIRST_INSTANCE)
     }
 
     pub(super) fn publish(
         &mut self,
         draws: &mut [super::PreparedExactDraw],
-        device: &RenderDevice,
-        adapter: &RenderAdapter,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        adapter: &NativeAdapter,
+        queue: &NativeQueue,
     ) {
         self.folded = 0;
         self.batches = 0;

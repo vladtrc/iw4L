@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use bevy::render::{Extract, ExtractSchedule, RenderApp};
+use frame::render_runtime::{Extract, ExtractSchedule, NativeRenderApp};
 
 use super::colour_submit::{
     ColourSubmitScratch, ExactColourBindingCache, ExactPipelineKickCache, ExactShadowBindingCache,
@@ -11,7 +11,7 @@ use super::shellshock_screen::TemporalScreenGpu;
 use super::{InstalledRenderWorld, PublishedRenderFrame};
 
 pub(crate) fn register(app: &mut App) {
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+    if let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) {
         render_app
             .init_resource::<InstalledRenderWorld>()
             .init_resource::<PublishedRenderFrame>()

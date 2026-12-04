@@ -2,7 +2,7 @@ use render_scene::TextureHandle;
 use std::sync::Arc;
 
 use bevy::prelude::*;
-use bevy::render::render_resource::Face;
+use gpu_core::wgpu::Face;
 
 use crate::assemble::drawsurf::{
     SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs,

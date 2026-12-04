@@ -3,8 +3,8 @@
 use super::PreparedExactDraw;
 use super::encode::{ColourPassInputs, ColourRecordResult, record_colour_pass};
 
-use bevy::render::diagnostic::{DiagnosticsRecorder, RecordDiagnostics};
 use gpu_core::texture::ColourSurface;
+use gpu_core::timing::{RecordDiagnostics, TimingRecorder as DiagnosticsRecorder};
 use render_frame::portal_stencil::{PORTAL_LEVEL_MASK, PortalStencilTransition};
 use std::sync::Arc;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};

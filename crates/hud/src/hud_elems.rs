@@ -1,3 +1,4 @@
+use render_scene::camera_state::{Camera, Camera3d};
 use std::collections::HashMap;
 
 use assets::PreparedLocalizedStrings;

@@ -71,3 +71,32 @@ pub struct PortalRenderControls(pub render_frame::portal_plan::PortalRenderSetti
 pub mod image_handles;
 
 pub use gpu_core::texture::TextureHandle;
+
+mod native_view_target;
+pub use native_view_target::FrameViewTarget;
+
+mod native_commands;
+pub use native_commands::{
+    NativeCommands, NativeRenderContext, NativeTimingRecorder, NativeTimingResults,
+};
+
+mod native_gpu;
+pub use native_gpu::{
+    NativeAdapter, NativeAdapterInfo, NativeDevice, NativeQueue, publish_native_gpu,
+};
+
+mod native_view_query;
+pub use native_view_query::{NativeCurrentView, NativeViewQuery};
+
+mod native_camera;
+pub use native_camera::{
+    NativeCamera, NativeMsaa, NativeSceneCamera, NativeSortedCamera, NativeSortedCameras,
+    NativeView, ViewKind,
+};
+
+mod native_texture_views;
+pub use native_texture_views::{NativeTextureView, NativeTextureViews};
+mod native_projection;
+pub use native_projection::register_native_projection;
+
+pub mod camera_state;

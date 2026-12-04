@@ -6,6 +6,7 @@ license.workspace = true
 description = "Draws what hud_iw4 computes / Snapshot presents."
 
 [dependencies]
+render_scene.workspace = true
 gpu_core.workspace = true
 resvg = { version = "0.48.1", default-features = false }
 structured_data_iw4.workspace = true

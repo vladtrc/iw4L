@@ -1,8 +1,6 @@
 use crate::native_controls::{Control, directional, hit};
-use bevy::render::{
-    render_resource as rr,
-    renderer::{RenderDevice, RenderQueue},
-};
+use gpu_core::wgpu as rr;
+use render_scene::{NativeDevice, NativeQueue};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -239,8 +237,8 @@ fn browser_actions(
 
 fn preview_texture(
     entry: &FilmEntry,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
 ) -> Option<TextureHandle> {
     let path = entry.preview.as_ref()?;
     let bytes = preview_bytes(path)?;
@@ -308,8 +306,8 @@ fn control(
 fn draw_browser(
     mut browser: ResMut<Browser>,
     font: Res<NativeUiFont>,
-    device: Option<Res<RenderDevice>>,
-    queue: Option<Res<RenderQueue>>,
+    device: Option<Res<NativeDevice>>,
+    queue: Option<Res<NativeQueue>>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     screen: Res<AppScreen>,
     mut menus: MessageWriter<frame::UiMenuRequest>,

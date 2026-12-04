@@ -1,6 +1,7 @@
 use bevy::prelude::*;
 use net::FrameClock;
 use render_frame::{SunEffectsFrame, angular_lerp};
+use render_scene::camera_state::Camera3d;
 
 use super::command_context::MapSunEffects;
 use crate::prepare::scene::camera::FpvLens;

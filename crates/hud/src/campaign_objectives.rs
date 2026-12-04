@@ -4,6 +4,7 @@ use crate::draw2d::{
 use crate::gpu_list::{HudTessPass, TessJob};
 use bevy::prelude::*;
 use frame::ScopeApp;
+use render_scene::camera_state::{Camera, Camera3d};
 use std::collections::HashMap;
 
 struct Notice {

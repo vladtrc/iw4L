@@ -6,6 +6,8 @@ use dpvs_iw4::{
     unlink_dyn_ent_from_primary_lights,
 };
 use frame::ScopeApp;
+use render_scene::camera_state::SceneVisibility;
+use render_scene::camera_state::{Camera, Projection};
 
 use crate::anim::body_frustum::AdmittedCellVis;
 use crate::anim::xmodel_pose::PosedModelSurface;
@@ -201,7 +203,7 @@ pub fn fpv_frustum_planes(
     };
     let (fov, near, far, mut aspect) = match projection {
         Projection::Perspective(p) => (p.fov, p.near, p.far, p.aspect_ratio),
-        Projection::Orthographic(_) | Projection::Custom(_) => return Vec::new(),
+        Projection::Orthographic(_) => return Vec::new(),
     };
     if aspect < 1e-3
         && let Some(vw) = camera.logical_viewport_size()
@@ -501,7 +503,7 @@ fn cull_dyn_ent_cell_models(
     membership: Res<DynEntCellBits>,
     cells: Res<WorldDpvsCells>,
     mut instances: Query<
-        (&WorldDynEntInstance, &Transform, &mut Visibility),
+        (&WorldDynEntInstance, &Transform, &mut SceneVisibility),
         With<DynEntModelEntity>,
     >,
 ) {
@@ -510,7 +512,7 @@ fn cull_dyn_ent_cell_models(
     let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     for (inst, transform, mut visibility) in &mut instances {
         if inst.dead {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
             continue;
         }
         let (world, placed) = (inst.world.index(), *transform);
@@ -530,9 +532,9 @@ fn cull_dyn_ent_cell_models(
                 && !sphere_behind_frustum(origin, radius, &planes)
         });
         if culled {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
         } else {
-            *visibility = Visibility::Inherited;
+            *visibility = SceneVisibility::Visible;
         }
     }
 }
@@ -540,7 +542,7 @@ fn cull_dyn_ent_cell_models(
 fn pose_dyn_ents(
     cell_vis: Res<PublishedCellVis>,
     catalog: Option<Res<assets::PreparedSceneModels>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform, &Visibility)>,
+    instances: Query<(Entity, &WorldDynEntInstance, &Transform, &SceneVisibility)>,
     cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
     prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
@@ -566,7 +568,7 @@ fn pose_dyn_ents(
 
         let (world, placed) = (inst.world.index(), *transform);
         let eye = portal_lod_eye(&cell_vis, world, placed.translation.to_array(), camera_eye);
-        let camera_hidden = *visibility == Visibility::Hidden;
+        let camera_hidden = *visibility == SceneVisibility::Hidden;
         // Foreign offscreen objects neither draw in a view nor cast into the
         // root sun map (R2). Keep hidden camera-world objects for sun casters.
         if camera_hidden && world != cell_vis.world {

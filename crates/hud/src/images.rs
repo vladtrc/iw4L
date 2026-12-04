@@ -1,5 +1,5 @@
-use bevy::render::renderer::{RenderDevice, RenderQueue};
 use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
+use render_scene::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,8 +9,8 @@ use asset_game::{BloodOverlayAssets, HUD_CHROME_MENUS, MenuCatalog};
 use asset_material::{TS_2D, TS_COLOR_MAP};
 use assets::{NamespaceTrees, SessionCompass};
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use gamemode_iw4::DAMAGE_FEEDBACK_SHADER;
+use gpu_core::wgpu::{Extent3d, TextureDimension, TextureFormat};
 use hud_iw4::{COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_RADAR_LINE_IMAGE};
 
 pub const HUD_CHROME_NAMESPACE: FamilyId = FamilyId::IW4;
@@ -138,8 +138,8 @@ pub struct HudImages {
 /// Device and queue access for the native HUD texture publication.
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct HudGpuAccess<'w> {
-    device: Res<'w, RenderDevice>,
-    queue: Res<'w, RenderQueue>,
+    device: Res<'w, NativeDevice>,
+    queue: Res<'w, NativeQueue>,
 }
 
 impl HudGpuAccess<'_> {

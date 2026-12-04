@@ -10,6 +10,7 @@ use hud_iw4::{
 use movement_iw4::mantle::is_weapon_inactive;
 use net::{FrameClock, ViewweaponAim};
 use playerstate_iw4::{KillCamMode, ThirdPersonViewInputs, is_third_person_view};
+use render_scene::camera_state::{Camera3d, Projection};
 use weapon_iw4::{
     SpreadOverrideState, WeaponSpreadFacts, get_spread_for_weapon, get_viewmodel_weapon_index,
     perk_weap_spread_multiplier, should_apply_view_org_bob,

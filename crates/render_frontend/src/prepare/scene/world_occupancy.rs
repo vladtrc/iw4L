@@ -1,7 +1,8 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::TextureUsages;
-use bevy::render::view::Msaa;
+use render_scene::NativeMsaa;
 use render_scene::TextureHandle;
+use render_scene::camera_state::SceneVisibility;
+use render_scene::camera_state::{Camera3d, PerspectiveProjection, Projection};
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 use crate::prepare::scene::camera::{FlyCamera, FpvLens, transform_from_iw_view};
@@ -17,8 +18,8 @@ pub(crate) fn camera_far_inches(radius: f32) -> f32 {
 pub fn place(
     commands: &mut Commands,
     scene: &mut WorldScene,
-    device: &bevy::render::renderer::RenderDevice,
-    queue: &bevy::render::renderer::RenderQueue,
+    device: &render_scene::NativeDevice,
+    queue: &render_scene::NativeQueue,
     exact_material_handles: Vec<Option<TextureHandle>>,
     reflection_probe_handles: Vec<Option<TextureHandle>>,
     lightmap_handles: Vec<Option<RuntimeLightmapHandles>>,
@@ -110,7 +111,7 @@ pub fn place(
             let parent = commands
                 .spawn((
                     instance.transform,
-                    Visibility::Hidden,
+                    SceneVisibility::Hidden,
                     crate::prepare::scene::cull::StaticModelEntity,
                 ))
                 .id();
@@ -207,7 +208,7 @@ pub fn place(
         }
         let transform = instance.transform;
         let gameobject = instance.metadata.gameobject.clone();
-        let visibility = Visibility::Inherited;
+        let visibility = SceneVisibility::Visible;
         let mut entity = commands.spawn((
             transform,
             visibility,
@@ -240,7 +241,7 @@ pub fn place(
         let transform = instance.transform;
         commands.spawn((
             transform,
-            Visibility::Inherited,
+            SceneVisibility::Visible,
             crate::prepare::scene::cull::DynEntModelEntity,
             instance,
         ));
@@ -328,19 +329,14 @@ pub fn place(
                 },
             },
             audio::AmbientListener,
-            Visibility::Inherited,
+            SceneVisibility::Visible,
         ))
         .id();
     let lens = commands.spawn((
         FpvLens,
-        Camera3d {
-            depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT
-                | TextureUsages::TEXTURE_BINDING)
-                .into(),
-            ..default()
-        },
+        Camera3d::default(),
         frame::DisplayEncodedCamera,
-        Msaa::Off,
+        NativeMsaa::Off,
         Transform::IDENTITY,
         Projection::Perspective(PerspectiveProjection {
             fov: horizontal_to_vertical_fov_deg(CG_FOV_DEFAULT).to_radians(),

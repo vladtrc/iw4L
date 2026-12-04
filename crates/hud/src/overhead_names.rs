@@ -5,6 +5,7 @@ use bevy::prelude::*;
 use frame::ScopeApp;
 use hud_iw4::*;
 use net::{CEntity, CEntityRuntime, FrameClock};
+use render_scene::camera_state::{Camera, Camera3d};
 
 use std::collections::HashMap;
 

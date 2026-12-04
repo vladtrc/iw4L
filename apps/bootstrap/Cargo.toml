@@ -24,6 +24,7 @@ bevy-debug = ["bevy/debug", "bevy/track_location"]
 bevy-trace = ["bevy/trace", "bevy/trace_chrome"]
 
 [dependencies]
+render_scene.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true
 bevy.workspace = true

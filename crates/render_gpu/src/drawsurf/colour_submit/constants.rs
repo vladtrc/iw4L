@@ -1,3 +1,4 @@
+use render_scene::{NativeDevice, NativeQueue};
 type ConstantPackCache = HashMap<(usize, usize), (u32, Arc<PassConstantBuffers>, Arc<[u32]>, u32)>;
 
 const PLACED_ARENA_MARK: u32 = 1 << 31;
@@ -7,16 +8,15 @@ use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
 use crate::drawsurf::gpu_resources::padded_upload_len;
 use bevy::platform::collections::HashMap;
-use bevy::render::render_resource::{
-    BindGroupEntry, BindingResource, Buffer, BufferBinding, BufferDescriptor, BufferUsages,
-};
-use bevy::render::renderer::{RenderDevice, RenderQueue};
 use render_material::{
     ExecutablePassView, PackedCodeConstantLane, PackedCodeConstants, PortId, RuntimeShaderStage,
 };
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use wgpu::BindGroup;
+use wgpu::{
+    BindGroupEntry, BindingResource, Buffer, BufferBinding, BufferDescriptor, BufferUsages,
+};
 
 #[derive(Default)]
 pub(super) struct GpuConstantArena {
@@ -40,7 +40,7 @@ pub(super) fn resolve_arena_base(base: u32, identity_rows: u32) -> u32 {
 }
 
 fn write_arena_span(
-    queue: &RenderQueue,
+    queue: &NativeQueue,
     buffer: &Buffer,
     identity: &[u8],
     placed: &[u8],
@@ -440,8 +440,8 @@ impl ArenaPack {
         arena: &mut GpuConstantArena,
         layout: Option<&gpu_core::pipeline::BindingLayout>,
         registry: &ExactPipelineRegistry,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         label: &'static str,
     ) -> (u32, usize, usize) {
         let full_upload = self.full_upload;
@@ -648,8 +648,8 @@ impl GpuConstantArena {
         update: PackedArenaUpdate<'_>,
         layout: Option<&gpu_core::pipeline::BindingLayout>,
         registry: &ExactPipelineRegistry,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         label: &'static str,
     ) -> usize {
         let PackedArenaUpdate {

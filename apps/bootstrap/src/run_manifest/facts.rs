@@ -1,7 +1,8 @@
+use render_scene::camera_state::Camera;
+use render_scene::{NativeAdapterInfo, NativeDevice};
 use std::sync::OnceLock;
 
 use bevy::prelude::*;
-use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
 use bevy::tasks::ComputeTaskPool;
 use bevy::window::PrimaryWindow;
 
@@ -38,8 +39,8 @@ pub(crate) fn snapshot() -> RuntimeFacts {
 }
 
 pub(crate) fn collect(
-    adapter: Option<Res<RenderAdapterInfo>>,
-    device: Option<Res<RenderDevice>>,
+    adapter: Option<Res<NativeAdapterInfo>>,
+    device: Option<Res<NativeDevice>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<&Camera>,
 ) {
@@ -59,7 +60,7 @@ pub(crate) fn collect(
             timestamp_queries: device.map(|device| {
                 device
                     .features()
-                    .contains(bevy::render::render_resource::WgpuFeatures::TIMESTAMP_QUERY)
+                    .contains(gpu_core::wgpu::Features::TIMESTAMP_QUERY)
             }),
         }),
         window: windows.single().ok().map(|window| WindowFacts {
@@ -92,7 +93,7 @@ pub(crate) fn collect(
 
 pub(crate) fn announce(
     mut done: Local<bool>,
-    adapter: Option<Res<RenderAdapterInfo>>,
+    adapter: Option<Res<NativeAdapterInfo>>,
     windows: Query<&Window, With<PrimaryWindow>>,
     cameras: Query<&Camera>,
 ) {

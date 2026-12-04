@@ -156,9 +156,10 @@ async-lock = "3"
 audio = { path = "crates/audio" }
 bink = { path = "crates/bink" }
 bcdec_rs = "0.2"
-bevy = { default-features = false, features = ["bevy_state", "debug", "bevy_window", "bevy_render", "bevy_log", "bevy_asset", "bevy_gilrs", "multi_threaded", "png", "system_clipboard"], version = "0.20" }
+bevy = { default-features = false, features = ["bevy_state", "debug", "bevy_window", "bevy_color", "bevy_log", "bevy_gilrs", "multi_threaded", "system_clipboard"], version = "0.20" }
 bevy_ecs = "0.20"
 bevy_app = "0.20"
+bevy_extract = "0.20"
 bevy_state = "0.20"
 rayon = "1.10"
 async-task = "4.7"

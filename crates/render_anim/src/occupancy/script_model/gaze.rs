@@ -1,4 +1,5 @@
 use super::*;
+use render_scene::camera_state::SceneVisibility;
 
 pub(super) struct ClientGaze {
     actor: sim::EntityRef,
@@ -60,7 +61,12 @@ impl Inputs<'_, '_> {
 
 pub(super) fn update(
     inputs: Inputs,
-    owners: Query<(Entity, &WorldScriptModelInstance, &Transform, &Visibility)>,
+    owners: Query<(
+        Entity,
+        &WorldScriptModelInstance,
+        &Transform,
+        &SceneVisibility,
+    )>,
     mut persist: ResMut<ScriptModelDobjs>,
 ) {
     let Some(snapshot) = inputs.presented.snapshot() else {
@@ -200,7 +206,12 @@ pub(super) fn update(
 
 fn actor_eye(
     inputs: &Inputs<'_, '_>,
-    owners: &Query<(Entity, &WorldScriptModelInstance, &Transform, &Visibility)>,
+    owners: &Query<(
+        Entity,
+        &WorldScriptModelInstance,
+        &Transform,
+        &SceneVisibility,
+    )>,
     persist: &mut ScriptModelDobjs,
     gaze: &sim::ActorGaze,
 ) -> Option<Vec3> {

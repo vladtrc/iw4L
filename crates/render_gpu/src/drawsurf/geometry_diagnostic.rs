@@ -1,4 +1,8 @@
 use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
+use render_scene::NativeDevice;
+use render_scene::NativeRenderContext as RenderContext;
+use render_scene::NativeViewQuery;
+use render_scene::{NativeMsaa, NativeView};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
@@ -7,12 +11,11 @@ use bevy::prelude::{
     App, Commands, Component, Entity, IntoScheduleConfigs, Local, Mat4, Query, Res, ResMut,
     Resource,
 };
-use bevy::render::RenderStartup;
-use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
-use bevy::render::view::{ExtractedView, Msaa, ViewTarget};
-use bevy::render::{Render, RenderSystems};
+use frame::render_runtime::NativeRenderStartup;
+use frame::render_runtime::{NativeRender, NativeRenderStage};
 use frame::{NativeSceneView, NativeViewStage};
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use render_scene::FrameViewTarget as ViewTarget;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
 
@@ -310,7 +313,7 @@ fn smodel_instance_layout() -> VertexBufferLayout {
     }
 }
 
-fn init_pipeline(mut commands: Commands, device: Res<RenderDevice>) {
+fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
     commands.insert_resource(DiagnosticPipeline::new(device.wgpu_device()));
 }
 
@@ -342,7 +345,7 @@ impl DiagnosticPipeline {
 fn upload_geometry(
     source: Res<ExtractedDiagnosticGeometry>,
     mut geometry: ResMut<DiagnosticGeometry>,
-    device: Res<RenderDevice>,
+    device: Res<NativeDevice>,
 ) {
     if !geometry_diagnostic_enabled() {
         return;
@@ -449,8 +452,8 @@ fn upload_geometry(
 fn prepare_views(
     mut commands: Commands,
     pipeline: Option<ResMut<DiagnosticPipeline>>,
-    device: Res<RenderDevice>,
-    views: Query<(Entity, &ExtractedView, &Msaa)>,
+    device: Res<NativeDevice>,
+    views: Query<(Entity, &NativeView, &NativeMsaa)>,
 ) {
     if !geometry_diagnostic_enabled() {
         return;
@@ -473,9 +476,7 @@ fn prepare_views(
         let world_pipeline = make(DiagnosticTess::World);
         let smodel_pipeline = make(DiagnosticTess::Smodel);
         let xmodel_pipeline = smodel_pipeline.clone();
-        let clip = view
-            .clip_from_world
-            .unwrap_or_else(|| view.clip_from_view * view.world_from_view.to_matrix().inverse());
+        let clip = view.clip_from_world;
         let uniform = device.create_buffer_init(&BufferInitDescriptor {
             label: Some("geometry diagnostic view matrix"),
             contents: bytemuck::cast_slice(&clip.to_cols_array()),
@@ -543,10 +544,10 @@ impl DiagnosticFrameInputs<'_> {
 }
 
 fn draw_geometry_diagnostic(
-    view: ViewQuery<(
+    view: NativeViewQuery<(
         &ViewTarget,
         &SceneDepthTexture,
-        &ExtractedView,
+        &NativeView,
         &DiagnosticViewBindGroup,
     )>,
     colour_frame: Res<super::PublishedRenderFrame>,
@@ -597,7 +598,9 @@ fn draw_geometry_diagnostic(
     if draws.is_empty() {
         return;
     }
-    let (target, depth, extracted_view, view_bind) = view.into_inner();
+    let Some((target, depth, extracted_view, view_bind)) = view.into_inner() else {
+        return;
+    };
     let world_pipeline = Some(&view_bind.world_pipeline);
     let smodel_pipeline = Some(&view_bind.smodel_pipeline);
     let xmodel_pipeline = Some(&view_bind.xmodel_pipeline);
@@ -627,16 +630,16 @@ fn draw_geometry_diagnostic(
     });
     let attachments = [Some(target.get_color_attachment())];
     stamp.pass = 1;
-    let mut pass = context.command_encoder().begin_render_pass(
-        &bevy::render::render_resource::RenderPassDescriptor {
+    let mut pass = context
+        .command_encoder()
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("iw4_geometry_diagnostic_pass"),
             color_attachments: &attachments,
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
             timestamp_writes: None,
             occlusion_query_set: None,
             multiview_mask: None,
-        },
-    );
+        });
     pass.set_bind_group(0, &view_bind.bind_group, &[]);
     let mut bound_tess = None;
     let mut bound_depth = None;
@@ -810,18 +813,18 @@ pub(super) fn register(app: &mut App) {
     if !geometry_diagnostic_enabled() {
         return;
     }
-    let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) else {
         return;
     };
     render_app
         .init_resource::<ExtractedDiagnosticGeometry>()
         .init_resource::<DiagnosticGeometry>()
-        .add_systems(RenderStartup, init_pipeline)
+        .add_systems(NativeRenderStartup, init_pipeline)
         .add_systems(
-            Render,
+            NativeRender,
             (
-                upload_geometry.in_set(RenderSystems::PrepareResources),
-                prepare_views.in_set(RenderSystems::PrepareBindGroups),
+                upload_geometry.in_set(NativeRenderStage::PrepareResources),
+                prepare_views.in_set(NativeRenderStage::PrepareBindGroups),
             ),
         )
         .add_systems(

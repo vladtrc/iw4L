@@ -1131,42 +1131,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bevy_gizmos"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfc92f635ec5eaef5733afee45e6a0452e8c65de42d818dc7269dc5265087689"
-dependencies = [
- "bevy_app",
- "bevy_asset",
- "bevy_camera",
- "bevy_color",
- "bevy_curve",
- "bevy_ecs",
- "bevy_gizmos_macros",
- "bevy_input",
- "bevy_log",
- "bevy_math",
- "bevy_mesh",
- "bevy_reflect",
- "bevy_shape",
- "bevy_time",
- "bevy_transform",
- "bevy_utils",
- "bevy_window",
-]
-
-[[package]]
-name = "bevy_gizmos_macros"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "501e72c4ac31caef17ef9e627dee212d2107b95402a891ec6f0fc4107dd0cdf4"
-dependencies = [
- "bevy_macro_utils",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "bevy_image"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1238,7 +1202,6 @@ dependencies = [
  "bevy_anti_alias",
  "bevy_app",
  "bevy_asset",
- "bevy_camera",
  "bevy_clipboard",
  "bevy_color",
  "bevy_core_pipeline",
@@ -1248,20 +1211,17 @@ dependencies = [
  "bevy_ecs",
  "bevy_extract",
  "bevy_gilrs",
- "bevy_gizmos",
  "bevy_image",
  "bevy_input",
  "bevy_input_focus",
  "bevy_log",
  "bevy_math",
- "bevy_mesh",
  "bevy_pbr",
  "bevy_platform",
  "bevy_post_process",
  "bevy_ptr",
  "bevy_reflect",
  "bevy_render",
- "bevy_shader",
  "bevy_shape",
  "bevy_state",
  "bevy_tasks",
@@ -1981,6 +1941,7 @@ dependencies = [
  "render",
  "render_frontend",
  "render_gpu",
+ "render_scene",
  "replay",
  "serde_json",
  "session",
@@ -2214,7 +2175,9 @@ dependencies = [
  "entity_iw4",
  "frame",
  "getrandom 0.3.4",
+ "gpu_core",
  "hud",
+ "image",
  "input_iw4",
  "master_protocol",
  "net",
@@ -2224,6 +2187,7 @@ dependencies = [
  "render_frame",
  "render_frontend",
  "render_fx",
+ "render_scene",
  "replay",
  "rfd",
  "serde_json",
@@ -3388,6 +3352,7 @@ dependencies = [
  "asset_core",
  "bevy_app",
  "bevy_ecs",
+ "bevy_extract",
  "bevy_state",
  "rayon",
  "runtime_contracts",
@@ -3865,6 +3830,7 @@ dependencies = [
  "perf",
  "playerstate_iw4",
  "render_material",
+ "render_scene",
  "resvg",
  "sim",
  "structured_data_iw4",
@@ -5859,6 +5825,7 @@ dependencies = [
  "fx",
  "gpu_core",
  "hud",
+ "image",
  "naga",
  "net",
  "perf",
@@ -5895,6 +5862,7 @@ dependencies = [
  "frame",
  "fx",
  "fx_iw4",
+ "gpu_core",
  "hud_iw4",
  "lighting_iw4",
  "math_iw4",
@@ -7038,6 +7006,7 @@ dependencies = [
  "console",
  "frame",
  "futures-lite",
+ "gpu_core",
  "image",
  "net",
  "render",
@@ -7490,6 +7459,7 @@ dependencies = [
  "futures-lite",
  "gpu_core",
  "net",
+ "render_scene",
  "session",
  "sim",
 ]

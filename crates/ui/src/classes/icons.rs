@@ -1,14 +1,12 @@
+use render_scene::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
 use crate::native_ui::{NativeTexture, TextureHandle, TextureUpload};
 use async_task::Task;
 use bevy::prelude::*;
-use bevy::render::{
-    render_resource as rr,
-    renderer::{RenderDevice, RenderQueue},
-};
 use futures_lite::future;
+use gpu_core::wgpu as rr;
 
 use crate::classes::setup::picker_icon_stems;
 use asset_game::CacItemPresentation;
@@ -37,8 +35,8 @@ pub fn warm_class_select_icons(
     root: Res<UiAssetRoot>,
     publication: Option<Res<assets::ActiveUiImages>>,
     mut cache: ResMut<ClassSelectIconCache>,
-    device: Option<Res<RenderDevice>>,
-    queue: Option<Res<RenderQueue>>,
+    device: Option<Res<NativeDevice>>,
+    queue: Option<Res<NativeQueue>>,
     mut pending: Local<Option<(u64, Task<DecodedClassIcons>)>>,
 ) {
     let (Some(publication), Some(device), Some(queue)) = (publication, device, queue) else {
@@ -150,8 +148,8 @@ fn decode_class_select_icons(
 }
 
 fn rgba_ui_image(
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
     width: u32,
     height: u32,
     pixels: Vec<u8>,

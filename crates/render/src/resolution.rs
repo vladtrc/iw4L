@@ -1,23 +1,25 @@
 //! Native scaled render target and fullscreen presentation. The camera bridge
 //! only publishes a view of the texture to the current camera implementation.
 
-use bevy::camera::{CameraOutputMode, CameraUpdateSystems, ManualTextureViewHandle, RenderTarget};
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::render::{
-    Extract, ExtractSchedule, RenderApp, render_resource as rr,
-    renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery},
-    sync_world::RenderEntity,
-    texture::{ManualTextureView, ManualTextureViews},
-    view::ViewTarget,
-};
-use bevy::window::{PrimaryWindow, WindowRef};
+use bevy::window::PrimaryWindow;
+use frame::render_runtime::{Extract, ExtractSchedule, NativeRenderApp, NativeRenderEntity};
 use frame::{NativeOverlayView, NativeViewStage};
+use gpu_core::wgpu as rr;
 use gpu_core::{
     blit::Blitter,
     texture::{NativeTexture, TextureHandle, TextureUpload},
 };
-use render_scene::FpvLens;
+use render_scene::FrameViewTarget as ViewTarget;
+use render_scene::NativeRenderContext as RenderContext;
+use render_scene::NativeViewQuery;
+use render_scene::camera_state::{
+    Camera, Camera2d, CameraOutputMode, ClearColorConfig, ManualTextureViewHandle, Projection,
+    RenderTarget, WindowRef,
+};
+use render_scene::{FpvLens, NativeTextureView, NativeTextureViews};
+use render_scene::{NativeDevice, NativeQueue};
 
 const TARGET: ManualTextureViewHandle = ManualTextureViewHandle(0x4957_344C);
 
@@ -27,7 +29,6 @@ struct PresentCamera;
 struct ScaledFrame {
     size: UVec2,
     texture: TextureHandle,
-    logical_scale: f32,
 }
 
 #[derive(Resource, Default)]
@@ -41,12 +42,8 @@ struct ExtractedScaledTarget {
 
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<ScaledTarget>()
-        .add_systems(Update, sync_render_resolution)
-        .add_systems(
-            PostUpdate,
-            apply_scaled_logical_size.after(CameraUpdateSystems),
-        );
-    if let Some(render_app) = app.get_sub_app_mut(RenderApp) {
+        .add_systems(Update, sync_render_resolution);
+    if let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) {
         render_app
             .init_resource::<ExtractedScaledTarget>()
             .add_systems(ExtractSchedule, extract_scaled_target)
@@ -67,7 +64,7 @@ fn scaled_size(settings: &frame::GameSettings, window: UVec2) -> Option<UVec2> {
     Some(UVec2::new(u32::try_from(columns).ok()?.max(1), rows))
 }
 
-fn target_texture(device: &RenderDevice, queue: &RenderQueue, size: UVec2) -> TextureHandle {
+fn target_texture(device: &NativeDevice, queue: &NativeQueue, size: UVec2) -> TextureHandle {
     NativeTexture::upload(
         device.wgpu_device(),
         queue,
@@ -116,9 +113,9 @@ fn opaque_output() -> CameraOutputMode {
 struct ScaledPresentation<'w, 's> {
     commands: Commands<'w, 's>,
     presents: Query<'w, 's, Entity, With<PresentCamera>>,
-    manual: Option<ResMut<'w, ManualTextureViews>>,
-    device: Option<Res<'w, RenderDevice>>,
-    queue: Option<Res<'w, RenderQueue>>,
+    manual: Option<ResMut<'w, NativeTextureViews>>,
+    device: Option<Res<'w, NativeDevice>>,
+    queue: Option<Res<'w, NativeQueue>>,
     scaled: ResMut<'w, ScaledTarget>,
 }
 
@@ -147,19 +144,22 @@ impl ScaledPresentation<'_, '_> {
             && current.size == size
             && current.texture.belongs_to(device.wgpu_device())
         {
-            current.logical_scale = scale;
+            if let Some(view) = manual.get_mut(&TARGET) {
+                view.scale_factor = scale;
+            }
             return Some(false);
         }
         let texture = target_texture(device, queue, size);
         manual.insert(
             TARGET,
-            ManualTextureView::with_default_format(texture.view.clone().into(), size),
+            NativeTextureView {
+                view: texture.view.clone(),
+                size,
+                scale_factor: scale,
+                format: rr::TextureFormat::Rgba8UnormSrgb,
+            },
         );
-        self.scaled.0 = Some(ScaledFrame {
-            size,
-            texture,
-            logical_scale: scale,
-        });
+        self.scaled.0 = Some(ScaledFrame { size, texture });
         if self.presents.is_empty() {
             self.commands.spawn((
                 PresentCamera,
@@ -179,7 +179,7 @@ impl ScaledPresentation<'_, '_> {
 fn sync_render_resolution(
     settings: Option<Res<frame::GameSettings>>,
     windows: Query<&Window, With<PrimaryWindow>>,
-    mut lenses: Query<(&mut Camera, &mut RenderTarget, &mut Projection), With<FpvLens>>,
+    mut lenses: Query<(&mut Camera, &mut Projection), With<FpvLens>>,
     mut presentation: ScaledPresentation,
 ) {
     let want = match (settings, windows.single()) {
@@ -195,46 +195,29 @@ fn sync_render_resolution(
         .and_then(|(size, height)| presentation.ensure(size, height));
     let Some(changed) = changed else {
         presentation.clear();
-        for (mut camera, mut target, mut projection) in &mut lenses {
-            if !matches!(*target, RenderTarget::Window(WindowRef::Primary)) {
-                *target = RenderTarget::Window(WindowRef::Primary);
+        for (mut camera, mut projection) in &mut lenses {
+            if !matches!(camera.target, RenderTarget::Window(WindowRef::Primary)) {
+                camera.target = RenderTarget::Window(WindowRef::Primary);
                 camera.output_mode = CameraOutputMode::default();
                 projection.set_changed();
             }
         }
         return;
     };
-    for (mut camera, mut target, mut projection) in &mut lenses {
-        if changed || !matches!(*target, RenderTarget::TextureView(handle) if handle == TARGET) {
-            *target = RenderTarget::TextureView(TARGET);
+    for (mut camera, mut projection) in &mut lenses {
+        if changed
+            || !matches!(camera.target, RenderTarget::TextureView(handle) if handle == TARGET)
+        {
+            camera.target = RenderTarget::TextureView(TARGET);
             camera.output_mode = opaque_output();
             projection.set_changed();
         }
     }
 }
 
-// The current manual-view adapter assumes scale 1.0. Keep the lens's logical
-// coordinates at window size for CPU HUD projection until that adapter is removed.
-fn apply_scaled_logical_size(
-    scaled: Res<ScaledTarget>,
-    mut lenses: Query<(&mut Camera, &RenderTarget), With<FpvLens>>,
-) {
-    let Some(scaled) = &scaled.0 else {
-        return;
-    };
-    for (mut camera, target) in &mut lenses {
-        if matches!(*target, RenderTarget::TextureView(handle) if handle == TARGET)
-            && let Some(info) = camera.computed.target_info.as_mut()
-            && info.scale_factor != scaled.logical_scale
-        {
-            info.scale_factor = scaled.logical_scale;
-        }
-    }
-}
-
 fn extract_scaled_target(
     scaled: Extract<Res<ScaledTarget>>,
-    cameras: Extract<Query<&RenderEntity, With<PresentCamera>>>,
+    cameras: Extract<Query<&NativeRenderEntity, With<PresentCamera>>>,
     mut out: ResMut<ExtractedScaledTarget>,
 ) {
     out.texture = scaled.0.as_ref().map(|frame| frame.texture.clone());
@@ -242,9 +225,9 @@ fn extract_scaled_target(
 }
 
 fn present_scaled_target(
-    view: ViewQuery<&ViewTarget>,
+    view: NativeViewQuery<&ViewTarget>,
     scaled: Res<ExtractedScaledTarget>,
-    device: Res<RenderDevice>,
+    device: Res<NativeDevice>,
     mut render: RenderContext,
     mut blitter: Local<Option<Blitter>>,
 ) {
@@ -254,7 +237,9 @@ fn present_scaled_target(
     let Some(texture) = &scaled.texture else {
         return;
     };
-    let target = view.into_inner();
+    let Some(target) = view.into_inner() else {
+        return;
+    };
     let device = device.wgpu_device();
     if blitter
         .as_ref()

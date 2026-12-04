@@ -1,10 +1,10 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::{
+use render_scene::{NativeDevice, NativeQueue};
+use wgpu::{Buffer, Texture, TextureView};
+use wgpu::{
     BufferDescriptor, BufferUsages, Extent3d, TextureDescriptor, TextureDimension, TextureFormat,
     TextureUsages, TextureViewDescriptor,
 };
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-use wgpu::{Buffer, Texture, TextureView};
 
 use super::backend::partition::D3dScissorRect;
 use render_frame::SUN_SHADOW_FORCED_PROFILE;
@@ -35,7 +35,7 @@ impl ShadowmapSunGpu {
 
 pub(super) fn ensure_shadowmap_sun_target(
     gpu: &mut ShadowmapSunGpu,
-    device: &RenderDevice,
+    device: &NativeDevice,
 ) -> (Option<TextureView>, bool) {
     let profile = SUN_SHADOW_FORCED_PROFILE;
     let width = profile.gpu_width();
@@ -100,8 +100,8 @@ pub(super) fn ensure_shadowmap_sun_target(
 pub(super) fn upload_shadow_index_epochs(
     buffers: &mut Vec<Buffer>,
     capacities: &mut Vec<u64>,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
     epochs: &[Vec<u32>],
     label: &'static str,
 ) -> Vec<Buffer> {

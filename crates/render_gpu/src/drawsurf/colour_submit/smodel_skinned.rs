@@ -1,10 +1,10 @@
+use render_scene::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 use wgpu::Buffer;
 
 use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
-use bevy::render::render_resource::{BufferDescriptor, BufferUsages};
-use bevy::render::renderer::{RenderDevice, RenderQueue};
+use wgpu::{BufferDescriptor, BufferUsages};
 
 use super::{ExtractedColourRefs, GpuSubmitRefusal};
 use crate::drawsurf::gpu_resources::padded_upload_len;
@@ -133,7 +133,7 @@ impl SmodelSkinnedTess {
         Ok(span)
     }
 
-    pub(super) fn upload(&mut self, device: &RenderDevice, queue: &RenderQueue) {
+    pub(super) fn upload(&mut self, device: &NativeDevice, queue: &NativeQueue) {
         if self.verts.is_empty() || self.indices.is_empty() {
             return;
         }

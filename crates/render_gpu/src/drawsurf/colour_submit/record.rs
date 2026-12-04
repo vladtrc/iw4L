@@ -15,9 +15,9 @@ pub(super) struct ColourFrameSource<'w> {
 pub(super) struct ColourPassBindings<'w> {
     pipeline: Res<'w, ExactColourPipeline>,
     registry: Res<'w, ExactPipelineRegistry>,
-    device: Res<'w, RenderDevice>,
-    queue: Res<'w, RenderQueue>,
-    adapter: Res<'w, bevy::render::renderer::RenderAdapter>,
+    device: Res<'w, NativeDevice>,
+    queue: Res<'w, NativeQueue>,
+    adapter: Res<'w, render_scene::NativeAdapter>,
     binding_cache: Res<'w, ExactColourBindingCache>,
     constant_arena: Res<'w, ExactConstantArena>,
 }
@@ -104,11 +104,11 @@ impl ColourShadowRecorder<'_> {
 impl ColourPassRecorder<'_> {
     fn record(
         mut self,
-        view: ViewQuery<(
+        view: NativeViewQuery<(
             &ViewTarget,
             &SceneDepthTexture,
-            &ExtractedView,
-            Option<&Msaa>,
+            &NativeView,
+            Option<&NativeMsaa>,
         )>,
         source: ColourFrameSource,
         bindings: ColourPassBindings,
@@ -291,7 +291,9 @@ impl ColourPassRecorder<'_> {
             );
             return;
         }
-        let (target, depth, extracted_view, _msaa) = view.into_inner();
+        let Some((target, depth, extracted_view, _msaa)) = view.into_inner() else {
+            return;
+        };
         if !self.cam.active {
             accounting.focus_submit.emit(
                 products,
@@ -414,8 +416,7 @@ impl ColourPassRecorder<'_> {
                 target.main_texture_view(),
                 target
                     .sampled_main_texture()
-                    .zip(target.sampled_main_texture_view())
-                    .map(|(texture, view)| (&**texture, &**view)),
+                    .zip(target.sampled_main_texture_view()),
                 target.get_color_attachment().ops,
             );
             let target = &native_target;
@@ -503,7 +504,7 @@ impl ColourPassRecorder<'_> {
             let gpu_span = diagnostics.time_span(encoder, GPU_SPAN_COLOUR);
             self.floatz.clear_effect_depth(encoder);
             let mut resolve_failures = 0u32;
-            let mut resolve = |encoder: &mut bevy::render::render_resource::CommandEncoder| {
+            let mut resolve = |encoder: &mut wgpu::CommandEncoder| {
                 if needs_floatz {
                     let span = diagnostics
                         .time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_FLOATZ);
@@ -774,11 +775,11 @@ impl ColourPassRecorder<'_> {
 }
 
 pub(super) fn draw_exact_colour(
-    view: ViewQuery<(
+    view: NativeViewQuery<(
         &ViewTarget,
         &SceneDepthTexture,
-        &ExtractedView,
-        Option<&Msaa>,
+        &NativeView,
+        Option<&NativeMsaa>,
     )>,
     source: ColourFrameSource,
     bindings: ColourPassBindings,

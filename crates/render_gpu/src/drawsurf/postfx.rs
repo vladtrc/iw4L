@@ -11,16 +11,19 @@ use super::sm3_wgsl::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 use super::texture_table::SamplerKey;
 use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
 use bevy::prelude::*;
-use bevy::render::diagnostic::RecordDiagnostics;
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::view::{ExtractedView, ViewTarget};
-use bevy::render::{Render, RenderApp, RenderSystems};
+use frame::render_runtime::{NativeRender, NativeRenderApp, NativeRenderStage};
 use frame::{NativeSceneView, NativeViewStage};
+use gpu_core::timing::RecordDiagnostics;
 use render_frame::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
 use render_material::{
     ExecutablePassView, MaterialGenerationId, MaterialRefusal, PortId, RuntimeCodeSources,
     SamplerSource, SamplerTextureDimension, StableMaterialShell, rebind_stable_material,
 };
+use render_scene::FrameViewTarget as ViewTarget;
+use render_scene::NativeRenderContext as RenderContext;
+use render_scene::NativeView;
+use render_scene::NativeViewQuery;
+use render_scene::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
@@ -247,7 +250,7 @@ struct PostFxTargets {
     images: Vec<gpu_core::texture::ColourTarget>,
 }
 impl PostFxTargets {
-    fn new(device: &RenderDevice, size: UVec2) -> Self {
+    fn new(device: &NativeDevice, size: UVec2) -> Self {
         let quarter = UVec2::new((size.x / 4).max(1), (size.y / 4).max(1));
         let images = (0..8)
             .map(|index| {
@@ -266,7 +269,7 @@ impl PostFxTargets {
             images,
         }
     }
-    fn ensure_water(&mut self, device: &RenderDevice) {
+    fn ensure_water(&mut self, device: &NativeDevice) {
         if self.images.len() == 8 {
             self.images.push(gpu_core::texture::ColourTarget::new(
                 device.wgpu_device(),
@@ -323,8 +326,8 @@ enum PostFxGpuRefusal {
 fn prepare_postfx_gpu(
     extracted: Res<ExtractedPostFx>,
     mut gpu: ResMut<ExactPostFxGpu>,
-    device: Res<RenderDevice>,
-    views: Query<&ExtractedView>,
+    device: Res<NativeDevice>,
+    views: Query<&NativeView>,
     mut missing: Local<Option<(MaterialGenerationId, &'static str)>>,
 ) {
     let (Some(sampler), Some(depth_sampler), Some(film)) = (
@@ -838,15 +841,17 @@ fn postfx_texture_slots(
 impl PostFxRecorder<'_, '_> {
     fn record(
         mut self,
-        view: ViewQuery<(&ViewTarget, &ExtractedView)>,
+        view: NativeViewQuery<(&ViewTarget, &NativeView)>,
         source: PostFxFrame,
         pipelines: PostFxPipelineLookup,
-        device: Res<RenderDevice>,
-        queue: Res<RenderQueue>,
+        device: Res<NativeDevice>,
+        queue: Res<NativeQueue>,
         mut context: RenderContext,
     ) {
         let products = &source.colour_frame.frame_products;
-        let (target, view) = view.into_inner();
+        let Some((target, view)) = view.into_inner() else {
+            return;
+        };
         let Some(targets) = pipelines.gpu.targets.as_ref() else {
             return;
         };
@@ -1152,11 +1157,11 @@ impl PostFxRecorder<'_, '_> {
 }
 
 fn draw_postfx(
-    view: ViewQuery<(&ViewTarget, &ExtractedView)>,
+    view: NativeViewQuery<(&ViewTarget, &NativeView)>,
     source: PostFxFrame,
     pipelines: PostFxPipelineLookup,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    device: Res<NativeDevice>,
+    queue: Res<NativeQueue>,
     context: RenderContext,
     recorder: PostFxRecorder,
 ) {
@@ -1164,16 +1169,19 @@ fn draw_postfx(
 }
 
 pub(super) fn register(app: &mut App) {
-    if app.get_sub_app(RenderApp).is_none() {
+    if app.get_sub_app(NativeRenderApp).is_none() {
         return;
     }
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
+    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         return;
     };
     render_app
         .init_resource::<ExtractedPostFx>()
         .init_resource::<ExactPostFxGpu>()
-        .add_systems(Render, prepare_postfx_gpu.in_set(RenderSystems::Prepare))
+        .add_systems(
+            NativeRender,
+            prepare_postfx_gpu.in_set(NativeRenderStage::Prepare),
+        )
         .add_systems(
             NativeSceneView,
             draw_postfx.in_set(NativeViewStage::Effects),

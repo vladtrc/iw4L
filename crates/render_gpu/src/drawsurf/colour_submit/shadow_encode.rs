@@ -4,12 +4,12 @@ use crate::drawsurf::backend::{D3dScissorRect, SHADOWMAP_CLEAR_Z};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::shadowmap_sun_gpu::scissor_xywh;
 use bevy::prelude::LinearRgba;
-use bevy::render::render_resource::{
+use render_frame::SunShadowViewport;
+use wgpu::{BindGroup, Buffer, TextureView};
+use wgpu::{
     CommandEncoder, IndexFormat, LoadOp, Operations, RenderPassColorAttachment,
     RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp,
 };
-use render_frame::SunShadowViewport;
-use wgpu::{BindGroup, Buffer, TextureView};
 
 #[derive(Clone, Copy)]
 pub(super) struct ShadowGeometry<'a> {

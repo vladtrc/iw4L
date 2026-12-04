@@ -1,3 +1,4 @@
+use render_scene::camera_state::ClearColor;
 use std::path::PathBuf;
 
 use asset_audio::load_mp_sound_bank;
