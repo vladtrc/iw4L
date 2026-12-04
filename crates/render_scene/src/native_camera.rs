@@ -1,5 +1,6 @@
 use crate::camera_state::{CameraOutputMode, ClearColorConfig, NormalizedRenderTarget};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use gpu_core::{present::SourceColour, wgpu};
 
 #[derive(Clone, Copy, Debug, Default, Component, PartialEq, Eq, Hash)]

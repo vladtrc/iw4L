@@ -8,10 +8,11 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bevy::platform::collections::{HashMap, HashSet};
-use bevy::prelude::*;
-use frame::render_runtime::{NativeRender, NativeRenderStage};
-use frame::{NativeSceneView, NativeViewStage};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_platform::collections::{HashMap, HashSet};
+use frame::NativeViewPasses;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use gpu_core::timing::RecordDiagnostics;
 use render_scene::FrameViewTarget as ViewTarget;
@@ -117,7 +118,7 @@ mod smodel_skinned;
 
 pub use pipeline::cached_lighting_port_variant;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct SkinningDispatch<'w> {
     skin: ResMut<'w, skinning::SkinGpu>,
     pending: ResMut<'w, render_scene::NativeCommands>,
@@ -3220,7 +3221,6 @@ fn prepare_constant_bases<'a>(
 }
 
 pub(super) fn register(app: &mut App) {
-    super::floatz::register(app);
     let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) else {
         return;
     };
@@ -3249,38 +3249,48 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<CameraWorldPretess>()
         .init_resource::<prepare_camera::InstalledColourPass>()
         .init_resource::<indirect::ExactIndirectDraws>()
-        .init_resource::<ResidentShadowStaticDraws>()
-        .add_systems(
-            NativeRender,
-            (
-                pipeline::init_or_update_pipeline.in_set(NativeRenderStage::PrepareAssets),
-                upload_exact_geometry.in_set(NativeRenderStage::PrepareResources),
-                skinning::retire_submitted_buffers
-                    .after(NativeRenderStage::Render)
-                    .before(NativeRenderStage::Cleanup),
-                pipeline::kick_extracted_colour_pipelines.in_set(NativeRenderStage::Prepare),
-                prepare_camera::install_shared_colour_pass
-                    .in_set(NativeRenderStage::Prepare)
-                    .after(upload_exact_geometry)
-                    .after(super::scene_depth::prepare_scene_depth)
-                    .after(pipeline::kick_extracted_colour_pipelines)
-                    .after(super::gpu_resources::prepare_uploaded_image_registry),
-                prepare_camera::prepare_colour_lanes
-                    .in_set(NativeRenderStage::Prepare)
-                    .after(prepare_camera::install_shared_colour_pass),
-            ),
-        )
-        .add_systems(
-            NativeSceneView,
-            (
-                record::draw_exact_colour
-                    .in_set(NativeViewStage::Scene)
-                    .in_set(super::draw::ExactColourDrawSet),
-                diagnostics::copy_submit_prepare_ms
-                    .in_set(NativeViewStage::Scene)
-                    .after(super::draw::ExactColourDrawSet),
-            ),
-        );
+        .init_resource::<ResidentShadowStaticDraws>();
+    render_app
+        .world_mut()
+        .resource_mut::<NativeViewPasses>()
+        .scene = Some(|world| {
+        world
+            .run_system_cached(record::draw_exact_colour)
+            .expect("native scene draw");
+        world
+            .run_system_cached(diagnostics::copy_submit_prepare_ms)
+            .expect("scene diagnostics");
+    });
+}
+
+pub(super) fn prepare_assets(world: &mut World) {
+    world
+        .run_system_cached(pipeline::init_or_update_pipeline)
+        .expect("native pipeline assets");
+}
+
+pub(super) fn upload_geometry(world: &mut World) {
+    world
+        .run_system_cached(upload_exact_geometry)
+        .expect("native geometry upload");
+}
+
+pub(super) fn prepare_scene(world: &mut World) {
+    world
+        .run_system_cached(pipeline::kick_extracted_colour_pipelines)
+        .expect("native pipeline warmup");
+    world
+        .run_system_cached(prepare_camera::install_shared_colour_pass)
+        .expect("native shared colour pass");
+    world
+        .run_system_cached(prepare_camera::prepare_colour_lanes)
+        .expect("native colour lanes");
+}
+
+pub(super) fn retire_frame(world: &mut World) {
+    world
+        .run_system_cached(skinning::retire_submitted_buffers)
+        .expect("native frame retirement");
 }
 
 /// The atlas world tag of a draw (`render_frame::PortalView::surface_tag`):

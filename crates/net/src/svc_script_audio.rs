@@ -1,5 +1,5 @@
 use crate::{ReliableEventHub, ReliableRow, WireError, WireReader, WireWriter};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use sim::{ClientId, ScriptAudioCommand};
 
 #[derive(Message, Clone, Debug, PartialEq)]

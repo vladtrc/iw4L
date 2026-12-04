@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use hud_iw4::{
     CG_OWNERDRAW_MANTLE, HINT_MANTLE_MATERIAL, KEY_UNBOUND, PLATFORM_MANTLE,
     default_mp_key_binding, draw_mantle_hint_layout, draw_mantle_hint_visible, hint_replace_bind,

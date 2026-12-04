@@ -1,9 +1,8 @@
-use crate::native_outputs::{FrameOutputs, prepare_native_outputs};
+use crate::native_outputs::FrameOutputs;
 use crate::native_window_frame::NativeWindowFrame;
-use bevy::prelude::*;
-use frame::render_runtime::{
-    Extract, ExtractSchedule, NativeRender, NativeRenderApp, NativeRenderStage,
-};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::render_runtime::NativeRenderApp;
 use gpu_core::{
     present::{PresentBlitter, PresentKey, SourceColour},
     readback::RgbaReadback,
@@ -61,15 +60,7 @@ pub fn register(app: &mut App) {
     app.get_sub_app_mut(NativeRenderApp)
         .expect("render adapter")
         .insert_resource(completed)
-        .init_resource::<CaptureState>()
-        .add_systems(ExtractSchedule, extract_captures)
-        .add_systems(
-            NativeRender,
-            prepare_capture
-                .in_set(NativeRenderStage::PrepareViews)
-                .after(prepare_native_outputs)
-                .before(crate::native_view_alloc::prepare_native_view_targets),
-        );
+        .init_resource::<CaptureState>();
 }
 
 fn deliver_captures(mut commands: Commands, completed: Res<Completed>) {
@@ -80,11 +71,10 @@ fn deliver_captures(mut commands: Commands, completed: Res<Completed>) {
     }
 }
 
-fn extract_captures(
-    requests: Extract<Query<(Entity, &NativeCaptureRequest)>>,
-    mut state: ResMut<CaptureState>,
-) {
-    for (entity, request) in &requests {
+pub(crate) fn extract_captures(main: &mut World, render: &mut World) {
+    let mut state = render.resource_mut::<CaptureState>();
+    let mut requests = main.query::<(Entity, &NativeCaptureRequest)>();
+    for (entity, request) in requests.iter(main) {
         if let Some(callback) = request.0.lock().expect("capture request").take() {
             state.waiting.push(Request { entity, callback });
         }
@@ -103,7 +93,7 @@ fn prepare_capture(
     let Some(window) = window.0.as_ref() else {
         return;
     };
-    let entity = window.entity;
+    let entity = window.id;
     let Some(key) = outputs
         .keys()
         .find(|key| matches!(key, NormalizedRenderTarget::Window(window) if *window == entity))
@@ -226,4 +216,10 @@ pub(crate) fn resolve(world: &mut World) {
     world
         .run_system_cached(resolve_capture)
         .expect("resolve native capture");
+}
+
+pub(crate) fn prepare_frame(world: &mut World) {
+    world
+        .run_system_cached(prepare_capture)
+        .expect("native capture routing");
 }

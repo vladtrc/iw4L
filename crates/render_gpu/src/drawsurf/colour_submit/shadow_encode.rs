@@ -3,7 +3,6 @@ use super::{ExactTessBind, PreparedExactDraw};
 use crate::drawsurf::backend::{D3dScissorRect, SHADOWMAP_CLEAR_Z};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::shadowmap_sun_gpu::scissor_xywh;
-use bevy::prelude::LinearRgba;
 use render_frame::SunShadowViewport;
 use wgpu::{BindGroup, Buffer, TextureView};
 use wgpu::{
@@ -88,7 +87,7 @@ pub(super) fn record_shadowmap_draws<'a>(
         resolve_target: None,
         ops: Operations {
             load: if cleared {
-                LoadOp::Clear(LinearRgba::WHITE.into())
+                LoadOp::Clear(wgpu::Color::WHITE)
             } else {
                 LoadOp::Load
             },
@@ -244,7 +243,7 @@ pub(super) fn clear_empty_shadowmap_sun_partition_zero(
         view: color_view,
         resolve_target: None,
         ops: Operations {
-            load: LoadOp::Clear(LinearRgba::WHITE.into()),
+            load: LoadOp::Clear(wgpu::Color::WHITE),
             store: StoreOp::Store,
         },
         depth_slice: None,

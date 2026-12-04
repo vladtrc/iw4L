@@ -1,5 +1,6 @@
 use crate::ConsoleCommand;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::assemble::drawsurf::fog::{FogDvars, MapFrameFog};
 use render_frontend::prepare::scene::view_parms::PreparedSceneView;
 

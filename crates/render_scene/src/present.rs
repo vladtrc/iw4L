@@ -1,7 +1,7 @@
 use crate::TextureHandle;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use render_material::{PreparedMaterialTable, RuntimeMaterialCatalog};
 
 #[derive(Resource, Clone, Debug)]

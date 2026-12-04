@@ -1,4 +1,4 @@
-use bevy::prelude::Entity;
+use bevy_ecs::prelude::Entity;
 use entity_iw4::{EntityEventAction, EntityEventKind, entity_event_action};
 
 pub(crate) fn recipient(event: EntityEventKind, live: Option<Entity>) -> Option<Entity> {

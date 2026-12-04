@@ -1,7 +1,9 @@
 use std::collections::HashMap;
 
 use asset_game::FlameStreamView;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use fx_iw4::{FX_TRAIL_TANGENT_PACKED, FxSpriteAtlasUv, trail_pack_normal, trail_pack_texcoord};
 use render_fx::FxWorldColorImages;
 

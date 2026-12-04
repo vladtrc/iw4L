@@ -1,5 +1,6 @@
 use asset_world::{ExpFog, SunFog};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
 #[derive(Resource)]
 pub struct FogDvars {

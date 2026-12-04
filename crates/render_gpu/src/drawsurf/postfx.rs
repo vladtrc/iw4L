@@ -10,9 +10,11 @@ use super::postfx_dof::{
 use super::sm3_wgsl::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 use super::texture_table::SamplerKey;
 use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
-use bevy::prelude::*;
-use frame::render_runtime::{NativeRender, NativeRenderApp, NativeRenderStage};
-use frame::{NativeSceneView, NativeViewStage};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use frame::NativeViewPasses;
+use frame::render_runtime::NativeRenderApp;
 use gpu_core::timing::RecordDiagnostics;
 use render_frame::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
 use render_material::{
@@ -724,7 +726,7 @@ struct PostFxTextureCache {
     groups: HashMap<(PortId, Vec<wgpu::TextureView>, Vec<SamplerKey>), BindGroup>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct PostFxFrame<'w> {
     extracted: Res<'w, ExtractedPostFx>,
     floatz: Res<'w, super::floatz::ExactFloatZResolve>,
@@ -732,12 +734,12 @@ struct PostFxFrame<'w> {
     uploaded: Res<'w, RuntimeUploadedImageRegistry>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct PostFxPipelineLookup<'w> {
     gpu: Res<'w, ExactPostFxGpu>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct PostFxRecorder<'w, 's> {
     texture_table: ResMut<'w, super::texture_table::ExactTextureTable>,
     refusal: Local<'s, Option<PostFxSubmitRefusal>>,
@@ -1112,7 +1114,7 @@ impl PostFxRecorder<'_, '_> {
                     load: if step.composite {
                         LoadOp::Load
                     } else {
-                        LoadOp::Clear(LinearRgba::BLACK.into())
+                        LoadOp::Clear(wgpu::Color::BLACK)
                     },
                     store: StoreOp::Store,
                 },
@@ -1177,13 +1179,19 @@ pub(super) fn register(app: &mut App) {
     };
     render_app
         .init_resource::<ExtractedPostFx>()
-        .init_resource::<ExactPostFxGpu>()
-        .add_systems(
-            NativeRender,
-            prepare_postfx_gpu.in_set(NativeRenderStage::Prepare),
-        )
-        .add_systems(
-            NativeSceneView,
-            draw_postfx.in_set(NativeViewStage::Effects),
-        );
+        .init_resource::<ExactPostFxGpu>();
+    render_app
+        .world_mut()
+        .resource_mut::<NativeViewPasses>()
+        .effects = Some(|world| {
+        world
+            .run_system_cached(draw_postfx)
+            .expect("native effects pass");
+    });
+}
+
+pub(super) fn prepare_frame(world: &mut bevy_ecs::prelude::World) {
+    world
+        .run_system_cached(prepare_postfx_gpu)
+        .expect("native prepare postfx gpu");
 }

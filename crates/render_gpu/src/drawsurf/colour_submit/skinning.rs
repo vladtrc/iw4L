@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use gpu_core::commands::CommandBatch;
 use render_frame::skinning::{PackedSkinJob, PackedSkinShape, SkinBatchLimits, plan_skin_batches};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -296,8 +296,8 @@ impl SkinGpu {
 }
 
 pub(super) fn retire_submitted_buffers(
-    mut skin: bevy::prelude::ResMut<SkinGpu>,
-    queue: bevy::prelude::Res<NativeQueue>,
+    mut skin: bevy_ecs::prelude::ResMut<SkinGpu>,
+    queue: bevy_ecs::prelude::Res<NativeQueue>,
 ) {
     let retired = std::mem::take(&mut skin.retired);
     if retired.is_empty() {

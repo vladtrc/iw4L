@@ -1,13 +1,17 @@
-use bevy::{
-    input::ButtonState,
-    input::InputSystems,
-    input::keyboard::{Key, KeyCode, KeyboardInput, NativeKeyCode},
-    input::mouse::{MouseButton, MouseMotion, MouseWheel},
-    prelude::*,
-    window::{CursorEntered, CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
-};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_time::prelude::*;
 use frame::AppScreen;
 use frame::ScopeApp;
+use frame::controller::{GamepadButton, GamepadEvent, Gamepads, PadId};
+use frame::input::{
+    ButtonState, InputFrame, Key, KeyCode, KeyboardInput, MouseButton, MouseButtonInput,
+    MouseMotion, MouseWheel, NamedKey, NativeInputStage,
+};
+use frame::window::{CursorEntered, CursorGrabMode, WindowFocused};
+use frame::window::{Window, WindowRuntime};
+use gpu_core::colour::Rgba;
 use input_iw4::{SCRIPT_KEYNUM, command_names, input_cmd, key_event, key_up_command_id};
 use net::{ClientActionInput, ClientSet, PresentedSnapshot, frame_time_msec, key_frame_msec};
 use render_frontend::prepare::scene::world::WorldScene;
@@ -20,7 +24,9 @@ use crate::{
     suggest::{SuggestTone, suggestion_spans},
 };
 
+mod clipboard;
 mod dispatch_state;
+use clipboard::NativeClipboard;
 mod state;
 
 pub use dispatch_state::{ConsoleCommandQueue, ConsoleDispatch, Hold, WaitKind, WaitMovePose};
@@ -29,16 +35,16 @@ pub use state::{ConsoleSettings, ConsoleState};
 
 const PROMPT: &str = "> ";
 const FONT_SIZE: f32 = 15.0;
-const COLOR_BODY: Color = Color::srgb(0.82, 0.92, 0.82);
+const COLOR_BODY: Rgba = Rgba::srgb(0.82, 0.92, 0.82);
 
-const COLOR_MATCHED: Color = Color::srgb(0.40, 0.48, 0.42);
+const COLOR_MATCHED: Rgba = Rgba::srgb(0.40, 0.48, 0.42);
 
-const COLOR_REST_SELECTED: Color = Color::srgb(0.95, 0.78, 0.35);
+const COLOR_REST_SELECTED: Rgba = Rgba::srgb(0.95, 0.78, 0.35);
 
-const COLOR_REST_MUTED: Color = Color::srgb(0.48, 0.58, 0.50);
-const COLOR_PANEL: Color = Color::srgba(0.02, 0.03, 0.04, 0.96);
+const COLOR_REST_MUTED: Rgba = Rgba::srgb(0.48, 0.58, 0.50);
+const COLOR_PANEL: Rgba = Rgba::srgba(0.02, 0.03, 0.04, 0.96);
 
-const COLOR_SUGGEST_BG: Color = Color::srgb(0.02, 0.03, 0.04);
+const COLOR_SUGGEST_BG: Rgba = Rgba::srgb(0.02, 0.03, 0.04);
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ConsoleDispatchSet;
@@ -62,6 +68,7 @@ impl Plugin for ConsolePlugin {
         crate::chat::install(app);
         app.init_resource::<ConsoleSettings>()
             .init_resource::<ConsoleState>()
+            .init_resource::<NativeClipboard>()
             .init_resource::<frame::HudInputView>()
             .init_resource::<ConsoleInputState>()
             .init_resource::<KeyBinds>()
@@ -71,15 +78,17 @@ impl Plugin for ConsolePlugin {
             .init_resource::<crate::ConsoleQueue>()
             .init_resource::<crate::ConsoleLine>()
             .init_resource::<crate::cinematic::ScriptPlayback>()
-            .add_systems(
-                OnExit(frame::MatchScope::Live),
-                crate::cinematic::clear_script_cinematic,
-            )
+            .on_scope_exit(frame::MatchScope::Live, |world| {
+                world
+                    .run_system_cached(crate::cinematic::clear_script_cinematic)
+                    .expect("lifecycle clear_script_cinematic");
+            })
             .init_resource::<crate::weapon_dispatch::CompletionSlot>()
-            .add_systems(
-                OnExit(frame::MatchScope::Live),
-                crate::weapon_dispatch::clear_weapon_arg_completions,
-            )
+            .on_scope_exit(frame::MatchScope::Live, |world| {
+                world
+                    .run_system_cached(crate::weapon_dispatch::clear_weapon_arg_completions)
+                    .expect("lifecycle clear_weapon_arg_completions");
+            })
             .init_resource::<crate::user_settings::PendingMenuBinding>()
             .init_resource::<crate::user_settings::UserSettingsPersistence>()
             .init_resource::<crate::game_folders::FolderPicks>()
@@ -102,11 +111,11 @@ impl Plugin for ConsolePlugin {
                 )
                     .chain(),
             )
-            .add_systems(PreUpdate, feed_console_keyboard.before(InputSystems))
+            .add_systems(PreUpdate, feed_console_keyboard.before(NativeInputStage))
             .add_systems(
                 PreUpdate,
                 trace_input_events
-                    .after(InputSystems)
+                    .after(NativeInputStage)
                     .before(handle_console_input)
                     .run_if(perf::enabled),
             )
@@ -125,7 +134,7 @@ impl Plugin for ConsolePlugin {
                     crate::gamepad::drive_menus_with_pad,
                 )
                     .chain()
-                    .after(InputSystems)
+                    .after(NativeInputStage)
                     .before(publish_client_action_input),
             )
             .add_systems(
@@ -147,7 +156,7 @@ impl Plugin for ConsolePlugin {
                     sync_cursor_grab,
                 )
                     .chain()
-                    .after(InputSystems),
+                    .after(NativeInputStage),
             )
             .add_systems(
                 Update,
@@ -313,10 +322,10 @@ fn dispatch_menu_commands(
 
 fn trace_input_events(
     mut keys: MessageReader<KeyboardInput>,
-    mut buttons: MessageReader<bevy::input::mouse::MouseButtonInput>,
+    mut buttons: MessageReader<MouseButtonInput>,
     mut motion: MessageReader<MouseMotion>,
     mut wheel: MessageReader<MouseWheel>,
-    mut pad: MessageReader<bevy::input::gamepad::GamepadEvent>,
+    pad: Res<Gamepads>,
 ) {
     let keyboard = keys.read().count() as i64;
     let mouse_buttons = buttons.read().count() as i64;
@@ -329,8 +338,9 @@ fn trace_input_events(
         .filter(|event| event.x != 0.0 || event.y != 0.0)
         .count() as i64;
     let gamepad = pad
-        .read()
-        .filter(|event| !matches!(event, bevy::input::gamepad::GamepadEvent::Connection(_)))
+        .events()
+        .iter()
+        .filter(|event| !matches!(event, GamepadEvent::Connection { .. }))
         .count() as i64;
     perf::instant!("benchmark_input", "iw4l.frame", |ctx| {
         ctx.arg("keyboard", keyboard);
@@ -344,19 +354,19 @@ fn trace_input_events(
 fn isolate_gameplay_input(
     console: Res<ConsoleState>,
     chat: Option<Res<crate::chat::ChatState>>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
+    mut input: ResMut<InputFrame>,
     mut mouse: MessageReader<MouseMotion>,
 ) {
     if !console.open && !chat.as_ref().is_some_and(|chat| chat.captures_input()) {
         return;
     }
-    keys.reset_all();
+    input.keys.reset_all();
     for _ in mouse.read() {}
 }
 
 #[derive(Default)]
 struct PhysicalInputState {
-    active_pad: Option<Entity>,
+    active_pad: Option<PadId>,
     blocked: std::collections::HashSet<BindButton>,
     movement_ready: bool,
     look_ready: bool,
@@ -374,20 +384,19 @@ fn publish_ui_input_capture(
         console.open || chat.as_ref().is_some_and(|chat| chat.captures_input());
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct KeyboardMouseInput<'w, 's> {
     // The clock `sample_client_input` reads: a press and the samples that
     // time its hold must agree.
     time: Res<'w, Time<Real>>,
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    mouse_buttons: Res<'w, ButtonInput<MouseButton>>,
+    frame: Res<'w, InputFrame>,
     motion: MessageReader<'w, 's, MouseMotion>,
     wheel: MessageReader<'w, 's, MouseWheel>,
     wheel_carry: Local<'s, f32>,
     scripted: ResMut<'w, ConsoleInputState>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct UiControlCapture<'w> {
     console: Res<'w, ConsoleState>,
     chat: Option<Res<'w, crate::chat::ChatState>>,
@@ -420,9 +429,9 @@ fn publish_client_action_input(
         physical.mouse_activity_start = input.time.elapsed_secs();
     }
     let pad = gamepad.get();
-    let inputs = BindInputs::new(&input.keys, &input.mouse_buttons).with_pad(pad);
-    let owner_changed = physical.active_pad != gamepad.entity();
-    physical.active_pad = gamepad.entity();
+    let inputs = BindInputs::new(&input.frame.keys, &input.frame.mouse).with_pad(pad);
+    let owner_changed = physical.active_pad != gamepad.id();
+    physical.active_pad = gamepad.id();
     if owner_changed {
         physical.blocked.retain(|button| !button.is_pad());
         physical.movement_ready = true;
@@ -462,8 +471,8 @@ fn publish_client_action_input(
         || capture
             .script_menus
             .is_some_and(|menus| menus.captures_input())
-        || input.keys.just_pressed(KeyCode::Escape)
-        || pad.is_some_and(|pad| pad.just_pressed(bevy::input::gamepad::GamepadButton::Start));
+        || input.frame.keys.just_pressed(KeyCode::Escape)
+        || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::Start));
     let captured = !devices.focused || modal_captured || capture.overlay.0;
     physical.blocked.retain(|button| inputs.pressed(*button));
 
@@ -624,8 +633,8 @@ fn publish_client_action_input(
         out.scripted_ids = scripted_now;
     }
     if devices.focused
-        && (input.keys.get_just_pressed().next().is_some()
-            || input.mouse_buttons.get_just_pressed().next().is_some())
+        && (input.frame.keys.get_just_pressed().next().is_some()
+            || input.frame.mouse.get_just_pressed().next().is_some())
     {
         devices.pad_prompts = false;
         physical.mouse_activity = 0.0;
@@ -665,11 +674,11 @@ fn publish_client_action_input(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct WindowCursorGrab<'w, 's> {
     focused: MessageReader<'w, 's, WindowFocused>,
     entered: MessageReader<'w, 's, CursorEntered>,
-    windows: Query<'w, 's, &'static mut CursorOptions, With<PrimaryWindow>>,
+    windows: Option<ResMut<'w, WindowRuntime>>,
 }
 
 impl WindowCursorGrab<'_, '_> {
@@ -692,7 +701,11 @@ impl WindowCursorGrab<'_, '_> {
         }
         returned |= self.entered.read().count() > 0;
 
-        let Ok(mut cursor) = self.windows.single_mut() else {
+        let Some(cursor) = self
+            .windows
+            .as_deref_mut()
+            .map(|runtime| &mut runtime.cursor)
+        else {
             return;
         };
         let want = if grab {
@@ -1059,7 +1072,7 @@ fn handle_input_commands(
 fn feed_console_keyboard(
     mut state: ResMut<ConsoleState>,
     mut writer: MessageWriter<KeyboardInput>,
-    window: Query<Entity, With<PrimaryWindow>>,
+    window: Option<Res<WindowRuntime>>,
 ) {
     state.feed_n = 0;
     let Some(text) = state.pending_feed.take() else {
@@ -1068,28 +1081,26 @@ fn feed_console_keyboard(
     if !state.open {
         return;
     }
-    let Ok(window) = window.single() else {
+    if window.is_none() {
         return;
-    };
+    }
     state.feed_n = text.chars().count();
     for ch in text.chars() {
         let logical = Key::Character(ch.to_string().into());
-        let commit = Some(ch.to_string().into());
+        let commit = Some(ch.to_string());
         writer.write(KeyboardInput {
-            key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
+            key_code: None,
             logical_key: logical.clone(),
             state: ButtonState::Pressed,
             text: commit,
             repeat: false,
-            window,
         });
         writer.write(KeyboardInput {
-            key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
+            key_code: None,
             logical_key: logical,
             state: ButtonState::Released,
             text: None,
             repeat: false,
-            window,
         });
     }
 }
@@ -1097,7 +1108,7 @@ fn feed_console_keyboard(
 fn apply_console_os_paste(
     mut state: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
-    mut clipboard: ResMut<Clipboard>,
+    mut clipboard: ResMut<NativeClipboard>,
 ) {
     state.clipboard_read = None;
     if !state.pending_os_paste {
@@ -1111,14 +1122,13 @@ fn apply_console_os_paste(
     paste(&mut state, &settings, &mut clipboard);
 }
 
-fn paste(state: &mut ConsoleState, settings: &ConsoleSettings, clipboard: &mut Clipboard) {
-    let mut read = clipboard.fetch_text();
-    match read.poll_result() {
-        Some(Ok(text)) if text.is_empty() => {
+fn paste(state: &mut ConsoleState, settings: &ConsoleSettings, clipboard: &mut NativeClipboard) {
+    match clipboard.get_text() {
+        Ok(text) if text.is_empty() => {
             state.clipboard_read = Some("empty");
             state.echo("clipboard empty", settings.log_capacity);
         }
-        Some(Ok(text)) => {
+        Ok(text) => {
             let n = text.chars().count();
             state.clipboard_read = Some("ok");
             state
@@ -1127,30 +1137,27 @@ fn paste(state: &mut ConsoleState, settings: &ConsoleSettings, clipboard: &mut C
             state.leave_history_browse();
             state.echo(format!("pasted {n} chars"), settings.log_capacity);
         }
-        Some(Err(error)) => {
+        Err(error) => {
             state.clipboard_read = Some("err");
             state.echo(
                 format!("clipboard read failed: {error}"),
                 settings.log_capacity,
             );
         }
-        None => {
-            state.clipboard_read = Some("pending");
-            state.echo("clipboard read pending", settings.log_capacity);
-        }
     }
 }
 
 fn handle_console_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    logical_keys: Res<ButtonInput<Key>>,
+    input: Res<InputFrame>,
     mut events: MessageReader<KeyboardInput>,
     mut state: ResMut<ConsoleState>,
-    mut clipboard: ResMut<Clipboard>,
+    mut clipboard: ResMut<NativeClipboard>,
     registry: Res<ConsoleRegistry>,
     settings: Res<ConsoleSettings>,
     mut queue: ResMut<ConsoleCommandQueue>,
 ) {
+    let keys = &input.keys;
+    let logical_keys = &input.logical;
     if keys.just_pressed(KeyCode::Backquote) {
         state.open = !state.open;
         state.editor.anchor = None;
@@ -1165,42 +1172,42 @@ fn handle_console_input(
     }
     let control = keys.pressed(KeyCode::ControlLeft)
         || keys.pressed(KeyCode::ControlRight)
-        || logical_keys.pressed(Key::Control);
+        || logical_keys.pressed(Key::Named(NamedKey::Control));
     let shift = keys.pressed(KeyCode::ShiftLeft)
         || keys.pressed(KeyCode::ShiftRight)
-        || logical_keys.pressed(Key::Shift);
+        || logical_keys.pressed(Key::Named(NamedKey::Shift));
     let mut want_submit = false;
     for event in events.read().filter(|event| event.state.is_pressed()) {
         if control {
             match event.key_code {
-                KeyCode::KeyW => {
+                Some(KeyCode::KeyW) => {
                     state.editor.kill_word();
                     state.leave_history_browse();
                     continue;
                 }
-                KeyCode::KeyU => {
+                Some(KeyCode::KeyU) => {
                     state.editor.take();
                     state.leave_history_browse();
                     continue;
                 }
-                KeyCode::KeyA => {
+                Some(KeyCode::KeyA) => {
                     state.editor.move_to(0, shift);
                     continue;
                 }
-                KeyCode::KeyE => {
+                Some(KeyCode::KeyE) => {
                     let end = state.editor.line.chars().count();
                     state.editor.move_to(end, shift);
                     continue;
                 }
-                KeyCode::KeyV => {
+                Some(KeyCode::KeyV) => {
                     state.pending_os_paste = true;
                     continue;
                 }
-                KeyCode::KeyC | KeyCode::KeyX => {
+                Some(KeyCode::KeyC | KeyCode::KeyX) => {
                     let copied = state.editor.selected_text().map(str::to_owned);
                     if let Some(text) = copied {
                         let result = clipboard.set_text(&text);
-                        if result.is_ok() && event.key_code == KeyCode::KeyX {
+                        if result.is_ok() && event.key_code == Some(KeyCode::KeyX) {
                             state.editor.delete_selection();
                         }
                     }
@@ -1210,28 +1217,28 @@ fn handle_console_input(
             }
         }
         match &event.logical_key {
-            Key::Escape => {
+            Key::Named(NamedKey::Escape) => {
                 state.open = false;
                 state.editor.anchor = None;
                 clear_scrollback_selection(&mut state);
                 return;
             }
-            Key::ArrowLeft => state.editor.move_horizontal(false, shift),
-            Key::ArrowRight => state.editor.move_horizontal(true, shift),
-            Key::Home => state.editor.move_to(0, shift),
-            Key::End => {
+            Key::Named(NamedKey::ArrowLeft) => state.editor.move_horizontal(false, shift),
+            Key::Named(NamedKey::ArrowRight) => state.editor.move_horizontal(true, shift),
+            Key::Named(NamedKey::Home) => state.editor.move_to(0, shift),
+            Key::Named(NamedKey::End) => {
                 let end = state.editor.line.chars().count();
                 state.editor.move_to(end, shift);
             }
-            Key::Backspace => {
+            Key::Named(NamedKey::Backspace) => {
                 state.editor.erase(true);
                 state.leave_history_browse();
             }
-            Key::Delete => {
+            Key::Named(NamedKey::Delete) => {
                 state.editor.erase(false);
                 state.leave_history_browse();
             }
-            Key::ArrowUp => {
+            Key::Named(NamedKey::ArrowUp) => {
                 if !((state.history_cursor.is_some() || state.editor.line.is_empty())
                     && state.history_recall(true))
                 {
@@ -1241,7 +1248,7 @@ fn handle_console_input(
                     }
                 }
             }
-            Key::ArrowDown => {
+            Key::Named(NamedKey::ArrowDown) => {
                 if state.history_cursor.is_some() {
                     state.history_recall(false);
                 } else {
@@ -1251,13 +1258,13 @@ fn handle_console_input(
                     }
                 }
             }
-            Key::Tab => {
+            Key::Named(NamedKey::Tab) => {
                 let suggestions = console_suggestions(&state, &registry);
                 if state.editor.accept(&suggestions) {
                     state.leave_history_browse();
                 }
             }
-            Key::Enter => want_submit = true,
+            Key::Named(NamedKey::Enter) => want_submit = true,
             _ if !control => {
                 if let Some(text) = &event.text {
                     let text: String = text.chars().filter(|c| !c.is_control()).collect();
@@ -1317,8 +1324,8 @@ fn clear_scrollback_selection(state: &mut ConsoleState) {
     state.scroll_gesture = false;
 }
 
-fn world_is_torn(has_world: Option<&State<frame::MatchScope>>, scene: Option<&WorldScene>) -> bool {
-    !has_world.is_some_and(|h| *h.get() == frame::MatchScope::Live)
+fn world_is_torn(has_world: Option<&frame::LifecycleState>, scene: Option<&WorldScene>) -> bool {
+    !has_world.is_some_and(|h| h.scope == frame::MatchScope::Live)
         && !scene.is_some_and(|s| s.spawned)
 }
 
@@ -1393,7 +1400,7 @@ fn dispatch_console_command(
         Option<Res<ui::ClassSelectStatus>>,
         Option<Res<sim::LocalPlayerData>>,
     ),
-    has_world: Option<Res<State<frame::MatchScope>>>,
+    has_world: Option<Res<frame::LifecycleState>>,
     ambient_booted: Option<Res<audio::MapAmbientBooted>>,
     presented: Option<Res<PresentedSnapshot>>,
     (authority, clock, adopted, client_clock): (
@@ -1409,7 +1416,7 @@ fn dispatch_console_command(
     let world_up = if headless.is_some() {
         has_world
             .as_ref()
-            .is_some_and(|h| *h.get() == frame::MatchScope::Live)
+            .is_some_and(|h| h.scope == frame::MatchScope::Live)
     } else {
         scene.as_ref().is_some_and(|s| s.spawned)
     };
@@ -1869,11 +1876,12 @@ fn handle_console_pointer(
     mut state: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     font: Res<ui::native_ui::NativeUiFont>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    mouse: Res<ButtonInput<MouseButton>>,
+    windows: Option<Res<WindowRuntime>>,
+    input: Res<InputFrame>,
     time: Res<Time<Real>>,
-    mut clipboard: ResMut<Clipboard>,
+    mut clipboard: ResMut<NativeClipboard>,
 ) {
+    let mouse = &input.mouse;
     state.clipboard_write = None;
     state.copy_source = None;
     if !state.open {
@@ -1882,7 +1890,7 @@ fn handle_console_pointer(
         clear_scrollback_selection(&mut state);
         return;
     }
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         return;
     };
     let layout = ConsoleLayout::new(&state, &settings, window, &font);
@@ -1991,9 +1999,8 @@ fn handle_console_pointer(
     }
 }
 
-fn rgba(color: Color) -> [f32; 4] {
-    let c = color.to_srgba();
-    [c.red, c.green, c.blue, c.alpha]
+fn rgba(color: Rgba) -> [f32; 4] {
+    color.srgb_array()
 }
 
 fn update_console_ui(
@@ -2001,11 +2008,11 @@ fn update_console_ui(
     settings: Res<ConsoleSettings>,
     registry: Res<ConsoleRegistry>,
     font: Res<ui::native_ui::NativeUiFont>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut ui: ResMut<ui::native_ui::NativeUi>,
 ) {
     use ui::native_ui::canvas::Canvas;
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         ui.console = None;
         return;
     };

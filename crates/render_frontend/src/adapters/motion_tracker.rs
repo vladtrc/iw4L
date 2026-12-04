@@ -1,8 +1,11 @@
 use frame::ScopeApp;
 use std::collections::HashMap;
 
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use net::FrameClock;
 use render_anim::{FpvBoltTargets, PreparedFpv};
 use render_fx::{FxCodeMeshPlan, FxWorldColorImages};

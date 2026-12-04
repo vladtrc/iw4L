@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use hud_iw4::{
     ExprError, ExprHost, Operand, SPLASH_COL_DESCRIPTION, SPLASH_COL_DURATION, SPLASH_COL_MATERIAL,
     SPLASH_COL_MENU, SPLASH_COL_TEXT, SPLASH_SLOT_COUNT, SPLASH_TABLE_NAME, SplashSlot,
@@ -274,7 +275,7 @@ fn expire_slots(slots: &mut SplashSlots, now_ms: i32) {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SplashDisplay<'w, 's> {
     clock: Res<'w, net::FrameClock>,
     received: MessageReader<'w, 's, net::SvcHudSplash>,

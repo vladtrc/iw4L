@@ -3,8 +3,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use assets::LoadingScreen;
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use frame::AppScreen;
 use render_gpu::{NativeCaptureRequest, RgbaFrame};
 
@@ -286,7 +287,7 @@ fn write_capture(path: &Path, frame: RgbaFrame) -> Result<(), String> {
 pub(crate) struct CaptureReadiness<'w> {
     screen: Option<Res<'w, AppScreen>>,
     loading: Option<Res<'w, LoadingScreen>>,
-    has_world: Option<Res<'w, State<frame::MatchScope>>>,
+    has_world: Option<Res<'w, frame::LifecycleState>>,
     stats: Option<Res<'w, DpvsFrameStats>>,
     working: Option<Res<'w, render_gpu::ColourWorkingSet>>,
 }
@@ -309,7 +310,7 @@ impl CaptureReadiness<'_> {
             screen: screen.map(|s| *s).unwrap_or(frame::AppScreen::MainMenu),
             loading_overlay: loading.is_some(),
             has_world: has_world
-                .map(|w| *w.get() == frame::MatchScope::Live)
+                .map(|w| w.scope == frame::MatchScope::Live)
                 .unwrap_or(false),
             submitted_batches,
             g0_world,

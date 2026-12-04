@@ -1,4 +1,4 @@
-use bevy::platform::collections::HashMap;
+use bevy_platform::collections::HashMap;
 
 use super::setup::TechType;
 

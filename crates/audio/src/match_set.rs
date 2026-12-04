@@ -5,7 +5,8 @@ use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
 use asset_game::WeaponRegistry;
 use assets::{LoadRuntime, MatchType10SoundHints, PreparedWeapons};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{ClientSet, LaunchIdentity};
 
 use crate::aliases::movement_prepare_names;
@@ -87,7 +88,7 @@ pub(crate) fn register(app: &mut App) {
         );
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct MatchClipInputs<'w> {
     weapons: Option<Res<'w, PreparedWeapons>>,
     type10: Option<Res<'w, MatchType10SoundHints>>,
@@ -259,7 +260,7 @@ impl MatchSoundCatalogs<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct MatchClipPreparation<'w> {
     walk: Option<Res<'w, SoundBankCompose>>,
     clips: Option<ResMut<'w, ClipStore>>,

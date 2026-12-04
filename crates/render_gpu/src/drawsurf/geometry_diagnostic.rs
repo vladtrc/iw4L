@@ -7,13 +7,10 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use bevy::prelude::{
-    App, Commands, Component, Entity, IntoScheduleConfigs, Local, Mat4, Query, Res, ResMut,
-    Resource,
-};
-use frame::render_runtime::NativeRenderStartup;
-use frame::render_runtime::{NativeRender, NativeRenderStage};
-use frame::{NativeSceneView, NativeViewStage};
+use bevy_app::prelude::App;
+use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, ResMut, Resource};
+use bevy_math::prelude::Mat4;
+use frame::NativeViewPasses;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use render_scene::FrameViewTarget as ViewTarget;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -499,7 +496,7 @@ fn prepare_views(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct DiagnosticFrameInputs<'w> {
     submitted: Option<Res<'w, super::colour_submit::ExactColourSubmitCensus>>,
     extracted: Option<Res<'w, ExtractedDiagnosticGeometry>>,
@@ -818,21 +815,15 @@ pub(super) fn register(app: &mut App) {
     };
     render_app
         .init_resource::<ExtractedDiagnosticGeometry>()
-        .init_resource::<DiagnosticGeometry>()
-        .add_systems(NativeRenderStartup, init_pipeline)
-        .add_systems(
-            NativeRender,
-            (
-                upload_geometry.in_set(NativeRenderStage::PrepareResources),
-                prepare_views.in_set(NativeRenderStage::PrepareBindGroups),
-            ),
-        )
-        .add_systems(
-            NativeSceneView,
-            draw_geometry_diagnostic
-                .in_set(NativeViewStage::Scene)
-                .after(super::draw::ExactColourDrawSet),
-        );
+        .init_resource::<DiagnosticGeometry>();
+    render_app
+        .world_mut()
+        .resource_mut::<NativeViewPasses>()
+        .geometry_diagnostic = Some(|world| {
+        world
+            .run_system_cached(draw_geometry_diagnostic)
+            .expect("native geometry_diagnostic pass");
+    });
 }
 
 #[cfg(test)]
@@ -867,4 +858,19 @@ mod tests {
         let error = futures_lite::future::block_on(scope.pop());
         assert!(error.is_none(), "{error:?}");
     }
+}
+
+pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
+    world
+        .run_system_cached(init_pipeline)
+        .expect("native init pipeline");
+}
+
+pub(super) fn prepare_frame(world: &mut bevy_ecs::prelude::World) {
+    world
+        .run_system_cached(upload_geometry)
+        .expect("native upload geometry");
+    world
+        .run_system_cached(prepare_views)
+        .expect("native prepare views");
 }

@@ -1,7 +1,8 @@
 use render_scene::TextureHandle;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use gpu_core::wgpu::Face;
 
 use crate::assemble::drawsurf::{

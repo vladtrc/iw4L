@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
 use super::view_parms::PreparedSceneView;
 use super::world::{MapDirPrimaryLight, WorldScene, cell_caster_bits};

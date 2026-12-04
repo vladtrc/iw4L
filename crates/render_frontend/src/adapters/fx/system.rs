@@ -6,8 +6,11 @@ use std::sync::Arc;
 
 use asset_game::{FxDefinitions, OwnedFxVisual, lookup_fx_color_image};
 use assets::PreparedWeapons;
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use dpvs_iw4::pack_mark_mesh_draw_surf;
 use entity_iw4::{is_left_hand_fire_event, is_weapon_fire_last_shot_event};
 use frame::ViewSubject;
@@ -168,13 +171,23 @@ pub(crate) fn register_combat_fx_systems(app: &mut App) {
         .add_observer(explosion)
         .add_observer(retire_entity_bolts)
         .scoped::<ScriptFxRows>(frame::Timeline::Live)
-        .add_systems(
-            OnEnter(frame::Timeline::Live),
-            reset_timeline_fx.after(frame::ScopeSet::Install),
+        .on_scope_enter(
+            frame::Timeline::Live,
+            frame::ScopeEnterPhase::Derive,
+            |world| {
+                world
+                    .run_system_cached(reset_timeline_fx)
+                    .expect("lifecycle reset_timeline_fx");
+            },
         )
-        .add_systems(
-            OnEnter(frame::Timeline::Killcam),
-            reset_timeline_fx.after(frame::ScopeSet::Install),
+        .on_scope_enter(
+            frame::Timeline::Killcam,
+            frame::ScopeEnterPhase::Derive,
+            |world| {
+                world
+                    .run_system_cached(reset_timeline_fx)
+                    .expect("lifecycle reset_timeline_fx");
+            },
         )
         .scoped::<PendingTagFx>(frame::Timeline::Live)
         .add_observer(play_fx)
@@ -695,7 +708,7 @@ impl FxFrameGenerator<'_> {
 }
 
 fn generate_fx_transaction(
-    _main_thread: bevy::ecs::system::NonSendMarker,
+    _main_thread: bevy_ecs::system::NonSendMarker,
     cam_q: Query<&Transform, With<FlyCamera>>,
     fx_world: FxSceneAccess,
     mut lasers: TagLaserLights,

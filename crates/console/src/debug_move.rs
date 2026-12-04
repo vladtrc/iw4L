@@ -1,5 +1,8 @@
 use crate::plugin::WaitKind;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_time::prelude::*;
+use frame::window::WindowRuntime;
 use net::PresentedSnapshot;
 use sim::{ClientAction, ClientLifecycle, MatchPhase, SpawnPick};
 use ui::native_ui::{
@@ -490,7 +493,7 @@ pub(crate) fn update_showpos_overlay(
     mut line: ResMut<ConsoleLine>,
     mut ui: ResMut<NativeUi>,
     font: Res<NativeUiFont>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
 ) {
     let net::LocalPresentation { presented, local } = player;
     if !debug_pos.0 {
@@ -499,7 +502,7 @@ pub(crate) fn update_showpos_overlay(
     }
     let text = format_showpos_live(&presented, local.0, clock.tick, &time, &actions);
     line.0 = text.clone();
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         ui.diagnostics = None;
         return;
     };

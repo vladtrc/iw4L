@@ -1,10 +1,11 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 
 pub mod drawsurf;
 pub mod pack;
 
-#[derive(bevy::ecs::schedule::ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(bevy_ecs::schedule::ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct StaticSunAndFx;
 
 pub(crate) fn prepare_static_sun_and_fx(world: &mut World) {
@@ -12,7 +13,7 @@ pub(crate) fn prepare_static_sun_and_fx(world: &mut World) {
     world.run_schedule(StaticSunAndFx);
 }
 
-#[derive(bevy::ecs::schedule::ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(bevy_ecs::schedule::ScheduleLabel, Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct DrawLaneRebuild;
 
 fn rebuild_draw_lanes(world: &mut World) {
@@ -26,7 +27,7 @@ impl Plugin for RenderAssemblePlugin {
         app.scoped::<drawsurf::StaticSunCasters>(frame::MatchScope::Live)
             .add_systems(StaticSunAndFx, drawsurf::bake_static_sun_shadow_casters)
             .edit_schedule(StaticSunAndFx, |schedule| {
-                schedule.set_executor(bevy::ecs::schedule::MultiThreadedExecutor::new());
+                schedule.set_executor(bevy_ecs::schedule::MultiThreadedExecutor::new());
             })
             .add_systems(
                 Update,
@@ -93,7 +94,7 @@ impl Plugin for RenderAssemblePlugin {
             ),
         )
         .edit_schedule(DrawLaneRebuild, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::MultiThreadedExecutor::new());
+            schedule.set_executor(bevy_ecs::schedule::MultiThreadedExecutor::new());
         })
         .add_systems(
             Update,
@@ -166,7 +167,7 @@ impl Plugin for RenderAssemblePlugin {
             PostUpdate,
             crate::assemble::drawsurf::log_probe_index_census
                 .in_set(frame::InMatch)
-                .after(bevy::transform::TransformSystems::Propagate),
+                .after(bevy_transform::TransformSystems::Propagate),
         );
     }
 }

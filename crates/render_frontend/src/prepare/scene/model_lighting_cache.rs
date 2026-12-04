@@ -1,8 +1,9 @@
-use bevy::platform::collections::{HashMap, HashSet};
+use bevy_platform::collections::{HashMap, HashSet};
 
 use anim_iw4::{DOBJ_COMPUTE_BOUNDS_MODEL_LIMIT, DOBJ_RADIUS_PARENT_ROOT, compute_bounds_radius};
 use asset_model::FpvMeshCatalog;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_transform::prelude::*;
 use lighting_iw4::{
     MODEL_LIGHTING_PIXEL_FREE_BITS_BUFFERS, ModelLightingCacheAlloc, ModelLightingCacheGlob,
     ModelLightingCadence, ModelLightingTileIndex, dyn_pixel_free_bits_index,

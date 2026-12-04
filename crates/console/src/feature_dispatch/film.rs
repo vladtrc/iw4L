@@ -17,8 +17,9 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bevy::prelude::*;
-use bevy::time::TimeUpdateStrategy;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_time::TimeUpdateStrategy;
 use render::{NativeCaptureRequest, RgbaFrame};
 use replay::ReplayPlayback;
 

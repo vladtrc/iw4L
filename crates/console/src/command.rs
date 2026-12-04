@@ -1,4 +1,4 @@
-use bevy::prelude::{Message, Resource};
+use bevy_ecs::prelude::{Message, Resource};
 
 #[derive(Debug, Clone, PartialEq, Eq, Message)]
 pub struct ConsoleCommand {

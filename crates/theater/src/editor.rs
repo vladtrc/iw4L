@@ -1,4 +1,6 @@
 use crate::native_controls::{Control, directional, hit};
+use frame::ScopeApp;
+use frame::window::WindowRuntime;
 use std::path::PathBuf;
 use std::sync::Arc;
 use ui::native_ui::{
@@ -7,8 +9,14 @@ use ui::native_ui::{
 };
 
 use async_task::Task;
-use bevy::input::mouse::AccumulatedMouseMotion;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_log::prelude::*;
+use bevy_math::prelude::*;
+use bevy_time::prelude::*;
+use bevy_transform::prelude::*;
+use bevy_utils::default;
+use frame::input::{InputFrame, KeyCode, MouseButton};
 use frame::{AppScreen, ClientSet, RuntimeRole};
 use futures_lite::future;
 use net::{LocalPresentClient, PresentedSnapshot};
@@ -161,7 +169,15 @@ impl Plugin for TheaterPlugin {
                     .in_set(ClientSet::Ui)
                     .after(crate::navigation::TheaterNavigation),
             )
-            .add_systems(OnEnter(frame::MatchScope::Absent), release_editor)
+            .on_scope_enter(
+                frame::MatchScope::Absent,
+                frame::ScopeEnterPhase::Derive,
+                |world| {
+                    world
+                        .run_system_cached(release_editor)
+                        .expect("lifecycle release_editor");
+                },
+            )
             .add_systems(First, (sync_hud, clear_camera_without_replay).chain())
             .add_systems(PostUpdate, capture_previews);
         crate::browser::register(app);
@@ -338,8 +354,7 @@ fn route_commands(
 
 fn hotkeys(
     mut state: ResMut<TheaterState>,
-    keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
+    input: Res<InputFrame>,
     console: Res<console::ConsoleState>,
     screen: Res<AppScreen>,
     time: Res<Time>,
@@ -364,30 +379,30 @@ fn hotkeys(
         (KeyCode::PageDown, EditorAction::Player(true)),
         (KeyCode::KeyK, EditorAction::CameraKey),
     ] {
-        if keys.just_pressed(key) {
+        if input.keys.just_pressed(key) {
             state.actions.push(action);
         }
     }
     if !state.show_controls && state.project.camera_mode != CameraMode::Free {
-        if buttons.just_pressed(MouseButton::Left) {
+        if input.mouse.just_pressed(MouseButton::Left) {
             state.actions.push(EditorAction::Player(false));
         }
-        if buttons.just_pressed(MouseButton::Right) {
+        if input.mouse.just_pressed(MouseButton::Right) {
             state.actions.push(EditorAction::Player(true));
         }
     }
-    if keys.just_pressed(KeyCode::KeyR) {
+    if input.keys.just_pressed(KeyCode::KeyR) {
         state.screenshot_hold = 0.0;
         state.screenshot_taken = false;
     }
-    if keys.pressed(KeyCode::KeyR) {
+    if input.keys.pressed(KeyCode::KeyR) {
         state.screenshot_hold += time.delta_secs();
         if state.screenshot_hold >= 0.5 && !state.screenshot_taken {
             state.actions.push(EditorAction::Screenshot);
             state.screenshot_taken = true;
         }
     }
-    if keys.just_released(KeyCode::KeyR) && !state.screenshot_taken {
+    if input.keys.just_released(KeyCode::KeyR) && !state.screenshot_taken {
         state.actions.push(EditorAction::Record);
     }
 }
@@ -935,11 +950,9 @@ fn select_player(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct EditorCameraInput<'w, 's> {
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    buttons: Res<'w, ButtonInput<MouseButton>>,
-    motion: Res<'w, AccumulatedMouseMotion>,
+    frame: Res<'w, InputFrame>,
     time: Res<'w, Time>,
     console: Res<'w, console::ConsoleState>,
     world_camera: Query<'w, 's, &'static Transform, With<FlyCamera>>,
@@ -987,9 +1000,9 @@ fn update_camera(
         CameraMode::Free => {
             let mut transform = state.free.unwrap_or(current);
             if !input.console.open {
-                if input.buttons.pressed(MouseButton::Right) {
-                    transform.rotate_z(-input.motion.delta.x * 0.003);
-                    transform.rotate_local_x(-input.motion.delta.y * 0.003);
+                if input.frame.mouse.pressed(MouseButton::Right) {
+                    transform.rotate_z(-input.frame.motion.x * 0.003);
+                    transform.rotate_local_x(-input.frame.motion.y * 0.003);
                 }
                 let mut movement = Vec3::ZERO;
                 for (key, direction) in [
@@ -1000,11 +1013,11 @@ fn update_camera(
                     (KeyCode::KeyQ, -Vec3::Z),
                     (KeyCode::KeyE, Vec3::Z),
                 ] {
-                    if input.keys.pressed(key) {
+                    if input.frame.keys.pressed(key) {
                         movement += direction;
                     }
                 }
-                let speed = if input.keys.pressed(KeyCode::ShiftLeft) {
+                let speed = if input.frame.keys.pressed(KeyCode::ShiftLeft) {
                     1200.0
                 } else {
                     200.0
@@ -1108,7 +1121,7 @@ fn seek_cover(
     time: Res<Time>,
     blur: Option<ResMut<frame::ScreenBlurRequest>>,
     font: Res<NativeUiFont>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut ui: ResMut<NativeUi>,
 ) {
     let seeking = state.seek_task.is_some() || state.seek_loading || pending.in_place;
@@ -1124,7 +1137,7 @@ fn seek_cover(
         ui.theater_seek = None;
         return;
     }
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         ui.theater_seek = None;
         return;
     };
@@ -1344,7 +1357,7 @@ fn draw_editor(
     playback: Option<Res<ReplayPlayback>>,
     screen: Res<AppScreen>,
     font: Res<NativeUiFont>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut view: ResMut<EditorView>,
     mut ui: ResMut<NativeUi>,
 ) {
@@ -1355,7 +1368,7 @@ fn draw_editor(
         ui.theater = None;
         return;
     }
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         view.controls.clear();
         ui.theater = None;
         return;
@@ -1613,7 +1626,7 @@ fn arm_capture(state: &mut TheaterState, paths: Vec<PathBuf>) -> Result<(), Stri
     Ok(())
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct PreviewMedia<'w, 's> {
     recorder: Res<'w, replay::ReplaySession>,
     previous: Local<'s, Option<PathBuf>>,

@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use fx_iw4::{
     FX_TRAIL_TANGENT_PACKED, FxBeamVert, beam_color_rgba, beam_generate_verts, beam_index_count,
     beam_vert_count, create_clip_matrix, trail_pack_normal, trail_pack_texcoord,
@@ -37,12 +39,12 @@ pub(crate) fn present_tracer_beams(
         }
     });
     let created_inv = created.map(|c| {
-        bevy::math::Mat4::from_cols_array(&c)
+        bevy_math::Mat4::from_cols_array(&c)
             .inverse()
             .to_cols_array()
     });
     let inv_clip = clip_from_world.map(|c| {
-        let m = bevy::math::Mat4::from_cols_array(&c);
+        let m = bevy_math::Mat4::from_cols_array(&c);
         m.inverse().to_cols_array()
     });
     let mut vert_buf = Vec::new();

@@ -3,7 +3,8 @@ use crate::assemble::drawsurf::tess::xmodel::{
     XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan, XModelProducers,
 };
 use crate::prepare::scene::view_parms::PreparedSceneView;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use dpvs_iw4::{
     GfxDrawSurf, SF_XMODEL_RIGID_SKINNED, pack_xmodel_rigid_skinned_draw_surf,
     with_reflection_probe_index,

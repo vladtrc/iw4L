@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{AppScreen, LifeStarted, UiDraw, ViewSubject};
 use hud_iw4::{
     HUD_BLOOD_OVERLAY_LERP_RATE_DEFAULT, blood_overlay_lerp, get_health_fraction,
@@ -51,7 +51,7 @@ fn gpu_stretch_bits_unchanged(
         && latch.last_h == Some(win_h)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct BloodOverlay<'w, 's> {
     latch: ResMut<'w, BloodOverlayLatch>,
     hud_images: ResMut<'w, HudImages>,

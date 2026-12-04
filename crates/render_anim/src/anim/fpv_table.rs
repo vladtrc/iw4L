@@ -4,7 +4,7 @@ use asset_core::FamilyId;
 use asset_game::{FpvSideAssemblies, WeaponAnimations, WeaponFpvFacts, WeaponRegistry};
 use asset_model::{FpvHands, FpvMeshCatalog};
 use assets::FpvMeshIndex;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use render_material::RuntimeMaterialCatalog;
 use render_scene::SmodelPassMaterial;
 use render_scene::TextureHandle;
@@ -251,7 +251,7 @@ impl<'a> BoundFpvTable<'a> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct FpvOwnerInputs<'w> {
     pub(crate) weapons: Option<Res<'w, assets::PreparedWeapons>>,
     models: Option<Res<'w, assets::PreparedModelContent>>,

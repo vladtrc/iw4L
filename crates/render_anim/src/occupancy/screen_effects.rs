@@ -1,10 +1,11 @@
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_utils::default;
 use frame::{ScreenEffectsDvars, ScreenEffectsView, ViewSubject};
 use net::{FrameClock, LocalPresentation};
 use playerstate_iw4::{KillCamMode, get_viewmodel_weapon_index};
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ScreenEffectsComposer<'w> {
     clock: Res<'w, FrameClock>,
     base: Res<'w, ScreenEffectsDvars>,

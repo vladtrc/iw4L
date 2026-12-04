@@ -6,7 +6,9 @@ use assets::session_load::{
 };
 use assets::{LoadRuntime, MapLoadProcess, MatchLoadAccepted, MergedMap, PreparedMatchSound};
 use async_task::Task;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::ScopeApp;
 use frame::{ClientSet, LaunchIdentity, MapLoadApproved, MapLoadFailed};
 use futures_lite::future;
 
@@ -46,7 +48,7 @@ fn approve_map_load(
 }
 
 fn loading(world: &World) -> bool {
-    *world.resource::<State<frame::MatchScope>>().get() == frame::MatchScope::Loading
+    world.resource::<frame::LifecycleState>().scope == frame::MatchScope::Loading
 }
 
 #[derive(Resource)]
@@ -318,10 +320,11 @@ pub(crate) fn register(app: &mut App) {
     if !app.is_plugin_added::<frame::ScopePlugin>() {
         app.add_plugins(frame::ScopePlugin);
     }
-    app.add_systems(
-        OnExit(frame::MatchScope::Loading),
-        cancel_loading.in_set(frame::ScopeSet::Release),
-    );
+    app.on_scope_exit(frame::MatchScope::Loading, |world| {
+        world
+            .run_system_cached(cancel_loading)
+            .expect("lifecycle cancel_loading");
+    });
     app.add_systems(
         PreUpdate,
         approve_map_load
@@ -332,7 +335,7 @@ pub(crate) fn register(app: &mut App) {
     app.init_resource::<LoadRuntime>().add_systems(
         PreUpdate,
         (
-            start_match_load.run_if(in_state(frame::MatchScope::Loading)),
+            start_match_load.run_if(frame::scope::in_scope(frame::MatchScope::Loading)),
             poll_match_load.after(start_match_load),
         )
             .in_set(MatchLoadDispatch)

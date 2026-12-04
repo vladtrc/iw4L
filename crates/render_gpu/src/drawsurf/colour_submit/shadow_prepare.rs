@@ -22,7 +22,8 @@ use super::{
     smodel_skinned, texture_table_layout,
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
-use bevy::prelude::{Mat4, Resource, Vec3};
+use bevy_ecs::prelude::Resource;
+use bevy_math::prelude::{Mat4, Vec3};
 use gpu_core::timing::RecordDiagnostics;
 use wgpu::TextureView;
 

@@ -1,6 +1,7 @@
 use async_task::Task;
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use frame::ScopeApp;
 use futures_lite::future;
 use net::{
@@ -73,12 +74,12 @@ impl Plugin for BotsPlugin {
 fn fill_bots_from_rules(
     mut roster: ResMut<BotRoster>,
     mut queue: ResMut<BotAddQueue>,
-    installed: Option<Res<State<frame::MatchScope>>>,
+    installed: Option<Res<frame::LifecycleState>>,
     rules: Option<Res<frame::HostMatchRules>>,
     world: Option<Res<AuthorityWorld>>,
 ) {
     if roster.rules_filled
-        || !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live)
+        || !installed.is_some_and(|installed| installed.scope == frame::MatchScope::Live)
     {
         return;
     }
@@ -168,14 +169,14 @@ fn evict_bots_claiming_local_client(mut roster: ResMut<BotRoster>, local: Res<Lo
 fn boot_bots(
     mut roster: ResMut<BotRoster>,
     mut actions: ResMut<ClientActionInbox>,
-    installed: Option<Res<State<frame::MatchScope>>>,
+    installed: Option<Res<frame::LifecycleState>>,
     world: Option<ResMut<AuthorityWorld>>,
     local: Res<LocalPresentClient>,
 ) {
     let Some(mut world) = world else {
         return;
     };
-    if !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live) {
+    if !installed.is_some_and(|installed| installed.scope == frame::MatchScope::Live) {
         return;
     }
     let seed = roster.seed;
@@ -440,7 +441,7 @@ fn think_bots(mut p: ThinkBots) {
 
 fn prepare_navigation(
     world: Option<Res<AuthorityWorld>>,
-    installed: Option<Res<State<frame::MatchScope>>>,
+    installed: Option<Res<frame::LifecycleState>>,
     role: Res<RuntimeRole>,
     mut nav: ResMut<BotNav>,
     mut ready: ResMut<BotNavigationReady>,
@@ -451,7 +452,7 @@ fn prepare_navigation(
         ready.0.state = frame::ReadinessState::Ready;
         return;
     }
-    if !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live) {
+    if !installed.is_some_and(|installed| installed.scope == frame::MatchScope::Live) {
         return;
     }
     let Some(world) = world else {

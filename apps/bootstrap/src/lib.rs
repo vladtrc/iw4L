@@ -1,7 +1,7 @@
 pub mod args;
 mod frame_owner;
 mod launch;
-mod native_input;
+mod native_controllers;
 mod native_render_worker;
 mod native_window;
 mod plugins;

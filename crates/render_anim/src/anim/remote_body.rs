@@ -4,7 +4,10 @@ pub use xmodel_runtime::{ClientAnimSample, overlay_legs_clip};
 use xmodel_runtime::{apply_player_anim_goals, apply_player_anim_rates};
 
 use anim_iw4::{DOBJ_RADIUS_PARENT_ROOT, PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 
 use crate::anim::xmodel_pose::PosedSmodelSurface;
 
@@ -362,7 +365,7 @@ pub fn take_unique_geom(pose_hashes: &mut RemoteSkinCache) -> CpuBodyGeom {
 
 pub fn geom_layout(geom: &CpuBodyGeom) -> u64 {
     use std::hash::BuildHasher;
-    let mut hasher = bevy::platform::hash::FixedHasher.build_hasher();
+    let mut hasher = bevy_platform::hash::FixedHasher.build_hasher();
     hasher.write_usize(geom.decoded_n);
     hasher.write(bytemuck::cast_slice(&geom.indices));
     for surface in &geom.surfaces {

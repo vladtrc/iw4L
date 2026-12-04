@@ -1,5 +1,6 @@
-use bevy::prelude::{App, Commands, Res, Resource};
-use frame::render_runtime::{NativeRenderApp, NativeRenderStartup};
+use bevy_app::prelude::App;
+use bevy_ecs::prelude::{Commands, Res, Resource};
+use frame::render_runtime::NativeRenderApp;
 use render_scene::NativeDevice;
 use std::{collections::HashMap, num::NonZeroU64};
 use wgpu::*;
@@ -240,8 +241,10 @@ fn init(mut commands: Commands, device: Res<NativeDevice>) {
 
 pub(super) fn register(app: &mut App) {
     if let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) {
-        render_app
-            .init_resource::<TemporalScreenGpu>()
-            .add_systems(NativeRenderStartup, init);
+        render_app.init_resource::<TemporalScreenGpu>();
     }
+}
+
+pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
+    world.run_system_cached(init).expect("native init");
 }

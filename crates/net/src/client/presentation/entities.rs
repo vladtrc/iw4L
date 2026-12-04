@@ -1,5 +1,6 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use frame::ScopeApp;
 use playerstate_iw4::{ENTITYNUM_NONE, PLAYER_CORPSE_ENTITY_BASE};
 use sim::{ClientId, PlayerCorpsePool, PlayerCorpseSlot};
@@ -455,10 +456,10 @@ pub fn register_client_entities(app: &mut App) {
 fn register_entity_ownership(app: &mut App) {
     app.add_observer(
         |event: On<Add<CEntity>>,
-         timeline: Res<State<frame::Timeline>>,
+         timeline: Res<frame::LifecycleState>,
          identities: Query<(Entity, &CEntity)>,
          mut commands: Commands| {
-            commands.entity(event.entity).insert(DespawnOnExit(*timeline.get()));
+            commands.entity(event.entity).insert(frame::ScopedEntity(timeline.timeline.expect("live timeline")));
             if perf::recording()
                 && let Ok((_, identity)) = identities.get(event.entity) {
                     let survivors = identities.iter().filter(|(entity, old)| {

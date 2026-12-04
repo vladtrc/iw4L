@@ -3,7 +3,10 @@ use input_iw4::{AdjustAnglesInput, CL_ANGLESPEEDKEY_DEFAULT, CL_PITCHSPEED_DEFAU
 use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_time::prelude::*;
 use entity_iw4::EntityEventKind;
 use frame::RuntimeRole;
 use playerstate_iw4::UserCmd;
@@ -505,7 +508,7 @@ pub fn advance_cls_realtime(mut cls: ResMut<ClientRealtime>, time: Res<Time<Real
     cls.advance_listen(time.delta_secs());
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ClientFrameTiming<'w> {
     clock: ResMut<'w, FrameClock>,
     prediction: ResMut<'w, ClientPredictionState>,
@@ -590,7 +593,6 @@ fn select_timeline(
     received: Res<ReceivedTicks>,
     adopted: Res<LastAdoptedSnapshot>,
     local: Res<LocalPresentClient>,
-    current: Res<State<frame::Timeline>>,
     mut native: ResMut<frame::LifecycleState>,
 ) {
     let Some(tick) = received.0.iter().rev().find(|tick| {
@@ -614,16 +616,19 @@ fn select_timeline(
         snapshot.view_tick(local.0).0 < old.view_tick(local.0).0
             || snapshot.meta.world_objects.map_round_epoch != old.meta.world_objects.map_round_epoch
     });
-    if *current.get() != selected || rewind {
+    if native.timeline != Some(selected) || rewind {
         perf::instant!("timeline_transition", "iw4l.sim", |ctx| {
-            ctx.arg("from", *current.get() as i64);
+            ctx.arg(
+                "from",
+                native.timeline.unwrap_or(frame::Timeline::Live) as i64,
+            );
             ctx.arg("to", selected as i64);
         });
         native.request_timeline(selected);
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ClientAccountSync<'w> {
     account: Option<ResMut<'w, crate::LocalAccount>>,
     receipt: Option<Res<'w, crate::AccountSaveReceipt>>,
@@ -645,7 +650,7 @@ impl ClientAccountSync<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ClientLinkIdentity<'w, 's> {
     local: ResMut<'w, LocalPresentClient>,
     prediction: ResMut<'w, ClientPredictionState>,
@@ -726,7 +731,7 @@ pub fn receive_ticks(
 #[derive(Resource, Default)]
 pub struct RemoteProxyState(pub RemoteProxy);
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct SnapshotEvents<'w> {
     entity_events: ResMut<'w, PendingPresentedEntityEvents>,
     pellet_fx: ResMut<'w, PendingPelletFx>,
@@ -767,7 +772,7 @@ impl SnapshotEvents<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ClientSnapshotAdoption<'w> {
     received: ResMut<'w, ReceivedTicks>,
     last_adopted: ResMut<'w, LastAdoptedSnapshot>,
@@ -888,10 +893,10 @@ pub fn reconcile_prediction(
     adoption.reconcile(prediction, local, reliable, events, role, cg_clock);
 }
 
-#[derive(bevy::prelude::Message, Clone, Copy, Debug)]
+#[derive(bevy_ecs::prelude::Message, Clone, Copy, Debug)]
 pub struct ReliableControlEvent(pub sim::SimEvent);
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct SvcFrameWriters<'w> {
     sound: MessageWriter<'w, crate::SvcLocalSound>,
     audio: MessageWriter<'w, crate::SvcScriptAudio>,
@@ -902,7 +907,7 @@ pub struct SvcFrameWriters<'w> {
     notify: MessageWriter<'w, crate::SvcGameNotify>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ReliableInbound<'w> {
     actions: ResMut<'w, ClientActionInbox>,
     ack: ResMut<'w, ClientReliableAck>,
@@ -1046,7 +1051,7 @@ fn use_reload_as_reload(
     actions.use_reload_down = down;
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct LocalCommandSource<'w> {
     presentation: crate::client::presentation::presented::LocalPresentation<'w>,
     prediction: Res<'w, ClientPredictionState>,
@@ -1094,7 +1099,7 @@ struct InputFrameTimes {
     game_msec: i32,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ClientInputClocks<'w> {
     real: Res<'w, Time<Real>>,
     client: Res<'w, ClientRealtime>,
@@ -1112,7 +1117,7 @@ impl ClientInputClocks<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ClientCommandSampler<'w> {
     actions: ResMut<'w, ClientActionInput>,
     look: ResMut<'w, LookState>,
@@ -1855,7 +1860,7 @@ fn queued_command_duration(times: impl IntoIterator<Item = i32>) -> i32 {
     duration
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct PredictionSceneSource<'w, 's> {
     level: Res<'w, ClientLevel>,
     collision: Res<'w, ClientCollision>,
@@ -1881,7 +1886,7 @@ impl PredictionSceneSource<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct LocalCommandPrediction<'w> {
     prediction: ResMut<'w, ClientPredictionState>,
     template: Res<'w, ClientCmdTemplate>,
@@ -1956,7 +1961,7 @@ pub fn flush_bootstrap_applied(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ClientCommandSender<'w> {
     link: Option<ResMut<'w, crate::transport::udp_session::UdpClientLink>>,
     inbox: ResMut<'w, ClientCommandInbox>,
@@ -2121,7 +2126,7 @@ impl GameplaySendPacer {
 #[derive(Resource, Debug, Default, Clone, Copy)]
 pub struct ClientReliableAck(pub u16);
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct PresentationTimeline<'w> {
     clock: Res<'w, ClientClock>,
     cg_clock: Res<'w, FrameClock>,
@@ -2172,7 +2177,7 @@ impl PresentationTimeline<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct PresentationPublisher<'w, 's> {
     entities: Query<'w, 's, &'static mut crate::CEntityRuntime>,
     presented: ResMut<'w, PresentedSnapshot>,
@@ -2187,9 +2192,9 @@ impl PresentationPublisher<'_, '_> {
         local: &LocalPresentClient,
         prediction: &ClientPredictionState,
         collision: &ClientCollision,
-        has_world: Option<Res<State<frame::MatchScope>>>,
+        has_world: Option<Res<frame::LifecycleState>>,
     ) {
-        if has_world.is_some_and(|world| *world.get() != frame::MatchScope::Live) {
+        if has_world.is_some_and(|world| world.scope != frame::MatchScope::Live) {
             self.presented.clear();
             *self.census = PresentLocalCensus {
                 choice: Some("no_next"),
@@ -2420,7 +2425,7 @@ pub fn publish_presented(
     local: Res<LocalPresentClient>,
     prediction: Res<ClientPredictionState>,
     collision: Res<ClientCollision>,
-    has_world: Option<Res<State<frame::MatchScope>>>,
+    has_world: Option<Res<frame::LifecycleState>>,
     phase: Option<ResMut<crate::UpdatePhaseCensus>>,
 ) {
     let publish_started = std::time::Instant::now();
@@ -2472,15 +2477,29 @@ fn release_client(
 }
 
 pub fn register_client_runtime(app: &mut App) {
-    app.add_systems(
-        OnEnter(frame::Timeline::Live),
-        reconstruct_impacts.after(frame::ScopeSet::Install),
+    app.on_scope_enter(
+        frame::Timeline::Live,
+        frame::ScopeEnterPhase::Derive,
+        |world| {
+            world
+                .run_system_cached(reconstruct_impacts)
+                .expect("lifecycle reconstruct_impacts");
+        },
     )
-    .add_systems(
-        OnEnter(frame::Timeline::Killcam),
-        reconstruct_impacts.after(frame::ScopeSet::Install),
+    .on_scope_enter(
+        frame::Timeline::Killcam,
+        frame::ScopeEnterPhase::Derive,
+        |world| {
+            world
+                .run_system_cached(reconstruct_impacts)
+                .expect("lifecycle reconstruct_impacts");
+        },
     );
-    app.add_systems(OnExit(frame::Timeline::Killcam), release_timeline);
+    app.on_scope_exit(frame::Timeline::Killcam, |world| {
+        world
+            .run_system_cached(release_timeline)
+            .expect("lifecycle release_timeline");
+    });
     app.add_systems(
         PreUpdate,
         (
@@ -2504,16 +2523,16 @@ pub fn register_client_runtime(app: &mut App) {
                 .after(crate::signon::drive_map_loaded),
         ),
     );
-    app.add_systems(
-        OnExit(frame::MatchScope::Live),
-        release_client
-            .in_set(frame::ScopeSet::Release)
-            .after(crate::signon::release_match_protocol),
-    );
-    app.add_systems(
-        OnExit(frame::Timeline::Live),
-        release_timeline.in_set(frame::ScopeSet::Release),
-    );
+    app.on_scope_exit(frame::MatchScope::Live, |world| {
+        world
+            .run_system_cached(release_client)
+            .expect("lifecycle release_client");
+    });
+    app.on_scope_exit(frame::Timeline::Live, |world| {
+        world
+            .run_system_cached(release_timeline)
+            .expect("lifecycle release_timeline");
+    });
     app.add_systems(
         Update,
         enforce_client_work_limits

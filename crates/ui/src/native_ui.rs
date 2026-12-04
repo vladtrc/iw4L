@@ -6,9 +6,10 @@ use render_scene::camera_state::{Camera, RenderTarget};
 use render_scene::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 
-use bevy::prelude::*;
-use frame::render_runtime::{Extract, ExtractSchedule, NativeRenderApp, NativeRenderEntity};
-use frame::{NativeOverlayView, NativeSceneView, NativeViewStage};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::NativeViewPasses;
+use frame::render_runtime::{NativeFrameDriver, NativeRenderApp, NativeRenderEntity};
 use gpu_core::canvas::{Canvas, CanvasRenderer};
 
 pub use gpu_core::canvas;
@@ -46,16 +47,15 @@ struct ExtractedUi {
     layers: [Option<Arc<Canvas>>; 9],
 }
 
-fn extract_ui(
-    source: Extract<Res<NativeUi>>,
-    layers: Extract<Res<crate::UiLayers>>,
-    cameras: Extract<Query<(Entity, &Camera, &NativeRenderEntity, Has<frame::UiCamera>)>>,
-    mut extracted: ResMut<ExtractedUi>,
-) {
+fn extract_ui(main: &mut World, render: &mut World) {
+    let mut extracted = render.resource_mut::<ExtractedUi>();
+    let mut cameras = main.query::<(Entity, &Camera, &NativeRenderEntity, Has<frame::UiCamera>)>();
+    let source = main.resource::<NativeUi>();
+    let layers = main.resource::<crate::UiLayers>();
     extracted.target = cameras
-        .iter()
+        .iter(main)
         .filter(|(_, camera, _, _)| {
-            camera.is_active && matches!(camera.target, RenderTarget::Window(_))
+            camera.is_active && matches!(camera.target, RenderTarget::Window)
         })
         .max_by_key(|(entity, camera, _, marked)| (*marked, camera.order, entity.to_bits()))
         .map(|(_, _, render, _)| render.id());
@@ -128,12 +128,12 @@ pub(crate) fn register(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         return;
     };
+    render_app.init_resource::<ExtractedUi>();
     render_app
-        .init_resource::<ExtractedUi>()
-        .add_systems(ExtractSchedule, extract_ui)
-        .add_systems(
-            NativeOverlayView,
-            render_ui.in_set(NativeViewStage::Overlay),
-        )
-        .add_systems(NativeSceneView, render_ui.in_set(NativeViewStage::Overlay));
+        .world_mut()
+        .resource_mut::<NativeFrameDriver>()
+        .transfer_ui = Some(extract_ui);
+    render_app.world_mut().resource_mut::<NativeViewPasses>().ui = Some(|world| {
+        world.run_system_cached(render_ui).expect("native UI pass");
+    });
 }

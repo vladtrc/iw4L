@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use lighting_iw4::{
     SMC_BANK_VB_BYTES, SMC_INDEX_U16_N, SMC_VB_BYTES, SmcPatchLock, smc_stream_source_byte_offset,
 };

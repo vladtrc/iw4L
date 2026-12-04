@@ -1,14 +1,19 @@
+use frame::window::WindowRuntime;
 use render_scene::{NativeDevice, NativeQueue};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use frame::controller::{GamepadButton, Gamepads};
+use frame::input::{InputFrame, KeyCode};
 use gpu_core::wgpu as rr;
 use ui::native_ui::{NativeTexture, NativeUi, TextureHandle, TextureUpload, canvas::Canvas};
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct VideoGpu<'w> {
     device: Option<Res<'w, NativeDevice>>,
     queue: Option<Res<'w, NativeQueue>>,
@@ -388,8 +393,8 @@ pub(crate) fn tick(
     gpu: VideoGpu,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
-    keys: Res<ButtonInput<KeyCode>>,
-    pads: Query<&Gamepad>,
+    input: Res<InputFrame>,
+    pads: Res<Gamepads>,
     readiness: Option<Res<session::SessionReadinessPolicy>>,
 ) {
     let skippable = match c.kind {
@@ -400,7 +405,9 @@ pub(crate) fn tick(
     let skip = !c.console_was_open
         && !console.open
         && skippable
-        && (keys.any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::Space])
+        && (input
+            .keys
+            .any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::Space])
             || pads
                 .iter()
                 .any(|p| p.any_just_pressed([GamepadButton::South, GamepadButton::Start])));
@@ -584,7 +591,7 @@ pub(crate) fn start_load_cinematic(
     audio: Option<Res<audio::AudioRuntime>>,
     mut approved: MessageReader<frame::MapLoadApproved>,
     signon: Option<Res<net::SignonState>>,
-    scope: Option<Res<State<frame::MatchScope>>>,
+    scope: Option<Res<frame::LifecycleState>>,
     playing: Option<Res<Cinematic>>,
     mut playback: ResMut<ScriptPlayback>,
 ) {
@@ -593,7 +600,7 @@ pub(crate) fn start_load_cinematic(
         && (request.is_some()
             || (matches!(c.kind, Kind::Load)
                 && (signon.is_some_and(|s| s.phase.is_failed())
-                    || scope.is_some_and(|s| *s.get() == frame::MatchScope::Absent))))
+                    || scope.is_some_and(|s| s.scope == frame::MatchScope::Absent))))
     {
         remove(c, &mut commands, &mut playback);
     }
@@ -617,14 +624,14 @@ pub(crate) fn start_load_cinematic(
 // layer on that frame (even when no decoder resource exists).
 pub(crate) fn publish_video(
     playing: Option<Res<Cinematic>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut ui: ResMut<NativeUi>,
 ) {
     let Some(playing) = playing.filter(|p| p.fullscreen) else {
         ui.video = None;
         return;
     };
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         ui.video = None;
         return;
     };

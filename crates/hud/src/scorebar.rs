@@ -1,7 +1,8 @@
 use std::collections::HashMap;
 
 use asset_game::{MapTeamSettings, MenuDef};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use hud_iw4::{ExprHost, Operand, ScorebarStatus, scorebar_gametype_loc_key};
 
 use crate::chrome::{ChromeAssets, ChromeFrame, execute_chrome_menu};
@@ -254,7 +255,7 @@ fn eval_scorebar_status(
     Ok(found)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScorebarRenderer<'w> {
     catalog: Option<Res<'w, assets::FrontendContent>>,
     session: Option<Res<'w, assets::SessionPresentation>>,

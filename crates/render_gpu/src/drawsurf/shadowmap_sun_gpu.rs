@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use render_scene::{NativeDevice, NativeQueue};
 use wgpu::{Buffer, Texture, TextureView};
 use wgpu::{

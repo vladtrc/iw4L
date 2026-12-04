@@ -2,7 +2,8 @@ use frame::ScopeApp;
 use render_scene::TextureHandle;
 use render_scene::{SkinFailure, WorldPresentAck};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use gpu_core::wgpu::TextureFormat;
 
 use crate::prepare::scene::world::WorldScene;
@@ -1052,25 +1053,26 @@ pub(crate) fn register_world_gpu_ready(app: &mut App) {
         return;
     };
     render_app.init_resource::<ExtractedWorldPresent>();
-    render_app.add_systems(
-        frame::render_runtime::ExtractSchedule,
-        (
-            super::world_gpu::extract_images_ready,
-            extract_world_present,
-        ),
-    );
-    render_app.add_systems(
-        frame::render_runtime::NativeRender,
-        acknowledge_world_present
-            .after(frame::render_runtime::NativeRenderStage::Render)
-            .before(frame::render_runtime::NativeRenderStage::Cleanup),
-    );
+    render_app
+        .world_mut()
+        .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+        .transfer_world = Some(transfer_world);
+    render_app
+        .world_mut()
+        .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+        .after_present = Some(|world| {
+        world
+            .run_system_cached(acknowledge_world_present)
+            .expect("world present acknowledgement");
+    });
 }
 
-fn extract_world_present(
-    main_world: Res<frame::render_runtime::MainWorld>,
-    mut extracted: ResMut<ExtractedWorldPresent>,
-) {
+fn transfer_world(main_world: &mut World, render: &mut World) {
+    super::world_gpu::extract_images_ready(
+        main_world,
+        render.resource::<render_scene::NativeDevice>(),
+    );
+    let mut extracted = render.resource_mut::<ExtractedWorldPresent>();
     extracted.0 = main_world
         .get_resource::<WorldScene>()
         .is_some_and(|scene| scene.spawned && scene.readiness.is_ready());

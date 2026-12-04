@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bevy::math::{Mat4, Quat, Vec3};
+use bevy_math::{Mat4, Quat, Vec3};
 use render_scene::SmodelPassMaterial;
 
 use crate::anim::fpv_pose::{
@@ -989,9 +989,9 @@ impl PreparedFpvRig {
         for &bone in assembly.collapsed_bones() {
             if let (Some(skin), Some(world)) = (skin.get_mut(bone), world.get(bone)) {
                 *skin = Mat4::from_cols(
-                    bevy::math::Vec4::ZERO,
-                    bevy::math::Vec4::ZERO,
-                    bevy::math::Vec4::ZERO,
+                    bevy_math::Vec4::ZERO,
+                    bevy_math::Vec4::ZERO,
+                    bevy_math::Vec4::ZERO,
                     world.w_axis,
                 );
             }

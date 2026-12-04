@@ -6,12 +6,18 @@ license.workspace = true
 description = "Draws what hud_iw4 computes / Snapshot presents."
 
 [dependencies]
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+bevy_math.workspace = true
+bevy_platform.workspace = true
+bevy_time.workspace = true
+bevy_transform.workspace = true
+bevy_utils.workspace = true
 render_scene.workspace = true
 gpu_core.workspace = true
 resvg = { version = "0.48.1", default-features = false }
 structured_data_iw4.workspace = true
 diag.workspace = true
-bevy.workspace = true
 asset_core.workspace = true
 asset_game.workspace = true
 asset_material.workspace = true

@@ -10,9 +10,7 @@ rayon.workspace = true
 asset_core.workspace = true
 bevy_ecs.workspace = true
 bevy_app.workspace = true
-bevy_extract.workspace = true
-bevy_state.workspace = true
-runtime_contracts = { workspace = true, features = ["bevy-compat"] }
+runtime_contracts = { workspace = true, features = ["bevy-compat", "native-input"] }
 
 [lints]
 workspace = true

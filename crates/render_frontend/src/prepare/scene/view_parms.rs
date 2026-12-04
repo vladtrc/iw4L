@@ -1,3 +1,4 @@
+use gpu_core::colour::Rgba;
 use render_scene::camera_state::{Camera, ClearColorConfig, Projection, Viewport};
 pub use render_scene::{
     LockPvsView, PortalRenderControls, PreparedSceneView, RLockPvs, RSubwindowDvar,
@@ -6,11 +7,13 @@ pub use render_scene::{
     prepare_scene_view,
 };
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 
 use crate::prepare::scene::camera::{FlyCamera, FpvLens};
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SceneViewStamp<'w> {
     view: ResMut<'w, PreparedSceneView>,
     lock_pvs: ResMut<'w, RLockPvs>,
@@ -20,7 +23,7 @@ pub(crate) struct SceneViewStamp<'w> {
     ),
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SceneViewFog<'w> {
     dvars: Res<'w, crate::assemble::drawsurf::fog::FogDvars>,
     map_fog: Option<Res<'w, crate::assemble::drawsurf::MapFrameFog>>,
@@ -38,7 +41,7 @@ impl SceneViewFog<'_> {
                 let rgb = f
                     .color_rgb
                     .map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5).floor() / 255.0);
-                ClearColorConfig::Custom(Color::linear_rgba(rgb[0], rgb[1], rgb[2], 1.0))
+                ClearColorConfig::Custom(Rgba::linear_rgba(rgb[0], rgb[1], rgb[2], 1.0))
             }
             _ => ClearColorConfig::Default,
         }

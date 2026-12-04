@@ -1,4 +1,4 @@
-use bevy::math::{Mat3, Mat4, Quat, Vec3, Vec4};
+use bevy_math::{Mat3, Mat4, Quat, Vec3, Vec4};
 
 pub use crate::anim::xmodel_pose::{FpvSurfOwner, PosedModelSurface};
 use xmodel_runtime::AnimClip;

@@ -1,4 +1,4 @@
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use hud_iw4::{HUDELEM_SOUND_SLOTS, HudElem, TextPulseFx, TextPulseSound};
 
 use crate::draw2d::TextRunFx;

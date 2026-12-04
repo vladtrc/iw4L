@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_WORLD_VERTEX;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use marks_iw4::GFX_MARK_MESH_VERTEX_STRIDE;
 
 use super::fx::FxPassMaterial;

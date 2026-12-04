@@ -1,9 +1,10 @@
 use super::ConsoleEcho;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use serde_json::{Value, json};
 use sim::input_program::InputProgram;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct InputProgramInstaller<'w> {
     prediction: ResMut<'w, net::ClientPredictionState>,
     pending: ResMut<'w, net::PendingClientSends>,

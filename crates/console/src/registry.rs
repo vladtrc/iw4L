@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 
 pub trait ArgCompleter: Send + Sync {
     fn complete(&self, prefix: &str) -> Vec<String>;

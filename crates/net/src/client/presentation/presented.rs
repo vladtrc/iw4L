@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::{Res, Resource};
+use bevy_ecs::prelude::{Res, Resource};
+use bevy_ecs::system::SystemParam;
 use playerstate_iw4::PlayerState;
 use sim::{ClientId, ClientLifecycle, EntityEventRecord, EventRecord, SimEvent, Snapshot};
 

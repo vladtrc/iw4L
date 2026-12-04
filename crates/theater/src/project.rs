@@ -4,7 +4,10 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
+use bevy_utils::default;
 use replay::{Playback, Recording, SeekIndex};
 use serde::{Deserialize, Serialize};
 use sim::{ClientId, SimEvent};

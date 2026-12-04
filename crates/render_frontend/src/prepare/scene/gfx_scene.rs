@@ -9,7 +9,7 @@ pub use render_scene::{
 };
 pub(crate) use render_scene::{clear_host_gfx_scene, snapshot_spot_shadow_occupancy};
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use render_scene::AddDObjPose;
 
 pub(crate) fn apply_anim_dobj_scene_submissions(

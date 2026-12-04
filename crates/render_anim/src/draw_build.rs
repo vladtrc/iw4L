@@ -1,5 +1,5 @@
 use crate::geometry::{append_mesh, install_retained_packed};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use render_material::{RuntimeMaterialCatalog, SortedMaterialOrdinal};
 use render_scene::{SmodelPassMaterial, WorldModelLightingAtlas};
 

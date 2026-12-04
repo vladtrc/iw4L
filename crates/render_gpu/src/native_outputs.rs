@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use gpu_core::surface::OutputAttachment;
 use render_scene::camera_state::{CameraOutputMode, NormalizedRenderTarget};
 use render_scene::{NativeCamera, NativeTextureViews};

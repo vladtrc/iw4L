@@ -1,5 +1,6 @@
 use asset_core::FamilyId;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{UiMenuDvars, UiMenuRequest};
 use ui::classes::display::{category_label, class_name, label, localized, preview_image};
 use ui::{ClassEditRow, ClassLoadoutCatalog, ClassPickerFolder, SessionClassStore};
@@ -234,7 +235,7 @@ fn open_class_setup(
     menus.write(UiMenuRequest::Open("class_setup".into()));
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ClassEditor<'w, 's> {
     state: Local<'s, ClassMenuState>,
     store: ResMut<'w, SessionClassStore>,

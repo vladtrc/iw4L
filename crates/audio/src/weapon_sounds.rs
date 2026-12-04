@@ -2,14 +2,14 @@ use std::sync::Arc;
 
 use asset_game::WeaponSoundSlot;
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use entity_iw4::EntityEventKind;
 
 use crate::backend::AudioScope;
 use crate::sources::{SourceCue, SourceCueRequest};
 use crate::{AudioRuntime, SoundBank, WeaponSound};
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct WeaponSoundOutput<'w> {
     weapons: Option<Res<'w, PreparedWeapons>>,
     bank: Option<Res<'w, SoundBank>>,

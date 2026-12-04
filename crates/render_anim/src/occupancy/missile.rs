@@ -1,7 +1,10 @@
 use frame::ScopeApp;
 use render_scene::camera_state::SceneVisibility;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 
 use crate::anim::scene_submission::{AnimDObjSceneSkels, AnimDObjSceneSubmission, AnimSceneSubmit};
 use crate::anim::xmodel_pose::PosedModelSurface;
@@ -137,7 +140,7 @@ pub fn missile_lighting_atlas<'a>(
     atlas.or(scene_atlas)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct MissileSceneProducer<'w, 's> {
     level: Option<Res<'w, net::ClientLevel>>,
     occupancy: ResMut<'w, MissileOccupancy>,
@@ -455,7 +458,7 @@ fn pose_missiles(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct MissileDrawPublisher<'w, 's> {
     plan: ResMut<'w, MissileDrawPlan>,
     lighting_requests: ResMut<'w, ModelLightingRequests>,

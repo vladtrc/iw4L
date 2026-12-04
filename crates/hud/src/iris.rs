@@ -1,5 +1,5 @@
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use hud_iw4::{WeaponAdsOverlayFacts, draw_ads_overlay_layout, draw_weap_reticle};
 use net::ViewweaponAim;
 use weapon_iw4::get_viewmodel_weapon_index;
@@ -44,7 +44,7 @@ pub(crate) fn overlay_frame_texel(width: u32, height: u32, rgba: &[u8]) -> Optio
     opaque
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct IrisOverlay<'w> {
     hud_images: ResMut<'w, HudImages>,
     gpu: HudGpuAccess<'w>,

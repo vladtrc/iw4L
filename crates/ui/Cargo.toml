@@ -6,6 +6,9 @@ license.workspace = true
 description = "Client UI state, settings and loading overlays."
 
 [dependencies]
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+bevy_utils.workspace = true
 gpu_core.workspace = true
 render_scene.workspace = true
 ab_glyph = "0.2.32"
@@ -13,7 +16,6 @@ async-task.workspace = true
 futures-lite.workspace = true
 community.workspace = true
 diag.workspace = true
-bevy.workspace = true
 asset_core.workspace = true
 asset_game.workspace = true
 asset_material.workspace = true

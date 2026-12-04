@@ -1,7 +1,7 @@
 use super::encode::{ColourPassInputs, RecordMesh};
 use super::*;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ColourFrameSource<'w> {
     frame: Res<'w, PublishedRenderFrame>,
     support: Res<'w, crate::SkinSupport>,
@@ -11,7 +11,7 @@ pub(super) struct ColourFrameSource<'w> {
     pretess: Res<'w, CameraWorldPretess>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ColourPassBindings<'w> {
     pipeline: Res<'w, ExactColourPipeline>,
     registry: Res<'w, ExactPipelineRegistry>,
@@ -22,7 +22,7 @@ pub(super) struct ColourPassBindings<'w> {
     constant_arena: Res<'w, ExactConstantArena>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ColourShadowRecorder<'w> {
     shadow_binding: Res<'w, ExactShadowBindingCache>,
     shadow_arena: Res<'w, ShadowmapSunArena>,
@@ -32,14 +32,14 @@ pub(super) struct ColourShadowRecorder<'w> {
     shadow_table: ResMut<'w, ShadowTextureTable>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ColourSubmitAccounting<'w> {
     census: ResMut<'w, ExactColourSubmitCensus>,
     focus_submit: ResMut<'w, FocusedOwnerSubmitState>,
     working_set: ResMut<'w, crate::ColourWorkingSet>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ColourPassRecorder<'w> {
     cam: ResMut<'w, CameraPrepareState>,
     scratch: ResMut<'w, ColourSubmitScratch>,

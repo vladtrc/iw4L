@@ -6,8 +6,8 @@ use std::path::PathBuf;
 pub mod retire;
 pub mod scope;
 pub use scope::{
-    LifecycleChanges, LifecycleState, MatchScope, RoundPhase, ScopeDecision, ScopeRequests,
-    TeardownReason, Timeline,
+    LifecycleChanges, LifecycleState, LifecycleTransition, MatchScope, RoundPhase, ScopeDecision,
+    ScopeRequests, TeardownReason, Timeline,
 };
 
 #[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
@@ -219,3 +219,11 @@ pub mod screen_effects;
 pub mod session;
 pub mod settings;
 pub mod ui;
+
+pub mod window;
+
+#[cfg(feature = "native-input")]
+pub mod input;
+
+#[cfg(feature = "native-input")]
+pub mod controller;

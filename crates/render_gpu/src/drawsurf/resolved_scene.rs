@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use wgpu::{
     CommandEncoder, Texture, TextureDescriptor, TextureDimension, TextureUsages, TextureView,
     TextureViewDescriptor,

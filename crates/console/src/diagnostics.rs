@@ -1,5 +1,7 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::AppScreen;
+use frame::ScopeApp;
 use net::{ClientSet, NetDiagnostics};
 use replay::{ReplayDiagnostics, ReplayPlayback};
 use session::{PendingConsoleLines, StartupCommands};
@@ -90,10 +92,12 @@ fn finish_replay_playback(
 }
 
 pub(crate) fn register_diagnostics_mirror(app: &mut App) {
-    app.init_resource::<DebugPosOverlay>().add_systems(
-        OnExit(frame::MatchScope::Live),
-        crate::debug_move::clear_showpos_overlay,
-    );
+    app.init_resource::<DebugPosOverlay>()
+        .on_scope_exit(frame::MatchScope::Live, |world| {
+            world
+                .run_system_cached(crate::debug_move::clear_showpos_overlay)
+                .expect("lifecycle clear_showpos_overlay");
+        });
     app.add_systems(
         Update,
         (

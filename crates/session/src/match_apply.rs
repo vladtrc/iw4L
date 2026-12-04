@@ -5,8 +5,10 @@ use assets::{
     LoadingScreen, MatchType10SoundHints, PreparedDestructibleDeath, PreparedFpvMeshes,
     PreparedWeapons, PreparedXAnims,
 };
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use bevy_math::prelude::*;
 use frame::{
     CacWeaponOffer, ClassSelectHandoff, HostClassLoadouts, InstalledMatch, LaunchIdentity,
     LaunchReport, WorldProducts,
@@ -271,8 +273,8 @@ impl PreparedMatchSource<'_, '_> {
                 return;
             }
         };
-        let prepared_install = (|| -> Result<bevy::ecs::world::CommandQueue, InstallRefusal> {
-            let mut install = bevy::ecs::world::CommandQueue::default();
+        let prepared_install = (|| -> Result<bevy_ecs::world::CommandQueue, InstallRefusal> {
+            let mut install = bevy_ecs::world::CommandQueue::default();
             install.push(audio::stage_prepared_match_audio);
             let MatchInstallPlan {
                 campaign_hud,
@@ -2387,7 +2389,7 @@ pub fn register_match_apply_systems(app: &mut App) {
         );
 }
 
-fn stage_resource<T: Resource>(queue: &mut bevy::ecs::world::CommandQueue, resource: T) {
+fn stage_resource<T: Resource>(queue: &mut bevy_ecs::world::CommandQueue, resource: T) {
     queue.push(move |world: &mut World| {
         frame::scope::stage(world, resource);
     });

@@ -1,4 +1,4 @@
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use input_iw4::{
     ANGLE2SHORT, AdjustAnglesInput, CL_YAWSPEED_DEFAULT, ClientInput, CreateCmdInput, KbuttonSet,
     adjust_angles, axis_to_move, create_cmd, mouse_move_angles, sample_move,

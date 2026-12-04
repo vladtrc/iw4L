@@ -1,6 +1,7 @@
 use std::io::Write;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use net::{MasterBridge, MasterBridgeState};
 
 const LEAVE_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);

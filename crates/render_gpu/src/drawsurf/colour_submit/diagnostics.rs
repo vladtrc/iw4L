@@ -1,4 +1,4 @@
-use bevy::prelude::{Res, Resource};
+use bevy_ecs::prelude::{Res, Resource};
 
 #[derive(Resource, Default)]
 pub(in crate::drawsurf) struct ExactColourSubmitCensus {

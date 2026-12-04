@@ -1,10 +1,9 @@
 use crate::NativeDevice;
-use bevy::{
-    ecs::{
-        system::{Deferred, SystemBuffer, SystemMeta, SystemName, SystemParam},
-        world::DeferredWorld,
-    },
-    prelude::*,
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::{
+    system::{Deferred, SystemBuffer, SystemMeta, SystemName, SystemParam},
+    world::DeferredWorld,
 };
 use gpu_core::{
     commands::CommandBatch,

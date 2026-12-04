@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 use frame::{
     LifeEndCause, LifeEnded, LifeFrontPublished, LifeStartReason, LifeStarted, PresentedPublished,

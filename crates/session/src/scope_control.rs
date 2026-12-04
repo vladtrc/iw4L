@@ -1,7 +1,8 @@
-use bevy::ecs::world::CommandQueue;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::world::CommandQueue;
 use frame::ScopeApp;
-use frame::{MatchScope, RoundPhase, ScopeSet};
+use frame::{MatchScope, RoundPhase};
 
 pub type ScopeControl = runtime_contracts::ScopeRequests<CommandQueue>;
 
@@ -76,7 +77,7 @@ fn resolve_scope(world: &mut World) {
             .request_scope(target);
     }
     if let Some(round) = decision.round
-        && world.contains_resource::<State<RoundPhase>>()
+        && world.resource::<frame::LifecycleState>().round.is_some()
     {
         world
             .resource_mut::<frame::LifecycleState>()
@@ -122,17 +123,24 @@ pub(crate) fn register(app: &mut App) {
                 .after(net::publish_presented),
         )
         .add_systems(Last, resolve_scope.in_set(frame::scope::ScopeCommit))
-        .add_systems(
-            OnEnter(MatchScope::Live),
-            publish_ui_images.in_set(ScopeSet::Derive),
-        )
-        .add_systems(
-            OnExit(MatchScope::Live),
-            release_ui_images.in_set(ScopeSet::Release),
-        )
-        .add_systems(
-            OnEnter(MatchScope::Live),
-            announce_install.in_set(ScopeSet::Announce),
+        .on_scope_enter(MatchScope::Live, frame::ScopeEnterPhase::Derive, |world| {
+            world
+                .run_system_cached(publish_ui_images)
+                .expect("lifecycle publish_ui_images");
+        })
+        .on_scope_exit(MatchScope::Live, |world| {
+            world
+                .run_system_cached(release_ui_images)
+                .expect("lifecycle release_ui_images");
+        })
+        .on_scope_enter(
+            MatchScope::Live,
+            frame::ScopeEnterPhase::Announce,
+            |world| {
+                world
+                    .run_system_cached(announce_install)
+                    .expect("lifecycle announce_install");
+            },
         );
 }
 

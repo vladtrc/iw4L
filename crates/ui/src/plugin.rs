@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{ClientSet, register_ui_contracts};
 
 use crate::classes::equip_txn::register_equip_systems;

@@ -1,7 +1,6 @@
 use super::BindButton;
 
-use bevy::input::keyboard::KeyCode;
-use bevy::input::mouse::MouseButton;
+use frame::input::{KeyCode, MouseButton};
 
 macro_rules! key_catalog {
     (

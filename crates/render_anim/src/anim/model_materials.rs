@@ -2,7 +2,8 @@ use render_scene::TextureHandle;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_material::RuntimeMaterialCatalog;
 use render_scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
@@ -158,7 +159,7 @@ fn present_keys<'a>(
         .filter_map(|(key, _)| key.as_ref())
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ModelMaterialAdmission<'w> {
     tess: Res<'w, TessMaterials>,
     atlas: Option<Res<'w, WorldModelLightingAtlas>>,

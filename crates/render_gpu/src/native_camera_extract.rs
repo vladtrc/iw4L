@@ -1,5 +1,8 @@
-use bevy::{prelude::*, window::PrimaryWindow};
-use frame::render_runtime::{Extract, NativeRenderEntity};
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
+use frame::render_runtime::NativeRenderEntity;
+use frame::window::WindowRuntime;
 use gpu_core::{present::SourceColour, wgpu::TextureFormat};
 use render_scene::camera_state::{Camera, Camera2d, Camera3d};
 use render_scene::{
@@ -8,25 +11,27 @@ use render_scene::{
 };
 use std::collections::{HashMap, HashSet};
 
-pub fn extract_native_cameras(
-    mut commands: Commands,
-    cameras: Extract<
-        Query<(
-            &NativeRenderEntity,
-            &Camera,
-            &GlobalTransform,
-            Option<&Camera3d>,
-            Has<Camera2d>,
-            Option<&NativeMsaa>,
-            Has<frame::DisplayEncodedCamera>,
-        )>,
-    >,
-    primary: Extract<Query<Entity, With<PrimaryWindow>>>,
-    mut previous: Local<HashSet<Entity>>,
-) {
-    let primary = primary.iter().next();
-    let mut next = HashSet::with_capacity(previous.len());
-    for (entity, camera, transform, scene, overlay, msaa, encoded) in &cameras {
+#[derive(Resource, Default)]
+struct PreviousViews(HashSet<Entity>);
+
+pub fn extract_native_cameras(main: &mut World, render: &mut World) {
+    let previous = render
+        .remove_resource::<PreviousViews>()
+        .unwrap_or_default();
+    let mut cameras = main.query::<(
+        &NativeRenderEntity,
+        &Camera,
+        &GlobalTransform,
+        Option<&Camera3d>,
+        Has<Camera2d>,
+        Option<&NativeMsaa>,
+        Has<frame::DisplayEncodedCamera>,
+    )>();
+    let primary = main
+        .get_resource::<WindowRuntime>()
+        .map(|runtime| runtime.id);
+    let mut next = HashSet::with_capacity(previous.0.len());
+    for (entity, camera, transform, scene, overlay, msaa, encoded) in cameras.iter(main) {
         if !camera.is_active || scene.is_none() && !overlay {
             continue;
         }
@@ -59,7 +64,7 @@ pub fn extract_native_cameras(
         } else {
             TextureFormat::Rgba8UnormSrgb
         };
-        let mut destination = commands.entity(entity);
+        let mut destination = render.entity_mut(entity);
         destination.insert((
             NativeCamera {
                 kind,
@@ -92,19 +97,21 @@ pub fn extract_native_cameras(
                 depth_clear: scene.depth_clear,
             });
         } else {
-            destination.try_remove::<NativeSceneCamera>();
+            destination.remove::<NativeSceneCamera>();
         }
     }
-    for entity in previous.difference(&next) {
-        commands.entity(*entity).try_remove::<(
-            NativeCamera,
-            NativeView,
-            NativeSceneCamera,
-            NativeMsaa,
-            FrameViewTarget,
-        )>();
+    for entity in previous.0.difference(&next) {
+        if let Ok(mut view) = render.get_entity_mut(*entity) {
+            view.remove::<(
+                NativeCamera,
+                NativeView,
+                NativeSceneCamera,
+                NativeMsaa,
+                FrameViewTarget,
+            )>();
+        }
     }
-    *previous = next;
+    render.insert_resource(PreviousViews(next));
 }
 
 pub fn sort_native_cameras(

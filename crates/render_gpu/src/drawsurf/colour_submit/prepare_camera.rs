@@ -609,7 +609,7 @@ struct CameraFrameTargets {
     needs_resolved_scene: bool,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct SharedColourSetup<'w> {
     pipeline: Res<'w, ExactColourPipeline>,
     constant_arena: ResMut<'w, ExactConstantArena>,
@@ -642,7 +642,7 @@ impl SharedColourSetup<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct CameraTargetSetup<'w, 's> {
     views: Query<
         'w,
@@ -684,7 +684,7 @@ impl CameraTargetSetup<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ColourBindingEpochs<'w> {
     binding_cache: ResMut<'w, ExactColourBindingCache>,
     texture_table: ResMut<'w, SceneTextureTables>,

@@ -1,8 +1,12 @@
 use std::sync::Arc;
 
-use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_time::prelude::*;
 use frame::ScopeApp;
+use frame::controller::{
+    GamepadRumbleIntensity, GamepadRumbleRequest, Gamepads, PadId, RumbleQueue,
+};
 use net::{LocalPresentClient, PresentedSnapshot};
 
 #[derive(Clone, Debug)]
@@ -170,8 +174,8 @@ struct ActiveRumble {
 struct RumblePlayback {
     owner: Option<(sim::ClientId, sim::LifeSequence, u64)>,
     active: Vec<ActiveRumble>,
-    output: Option<(Entity, GamepadRumbleIntensity)>,
-    selected: Option<Entity>,
+    output: Option<(PadId, GamepadRumbleIntensity)>,
+    selected: Option<PadId>,
     next_refresh_ms: i32,
 }
 
@@ -289,8 +293,16 @@ fn spatial_gain(
 pub(crate) fn register(app: &mut App) {
     app.scoped::<RumblePlayback>(frame::Timeline::Live)
         .scoped_message::<PlayRumble>(frame::Timeline::Live)
-        .add_systems(OnExit(frame::Timeline::Live), stop_timeline_rumble)
-        .add_systems(OnExit(frame::Timeline::Killcam), stop_timeline_rumble)
+        .on_scope_exit(frame::Timeline::Live, |world| {
+            world
+                .run_system_cached(stop_timeline_rumble)
+                .expect("lifecycle stop_timeline_rumble");
+        })
+        .on_scope_exit(frame::Timeline::Killcam, |world| {
+            world
+                .run_system_cached(stop_timeline_rumble)
+                .expect("lifecycle stop_timeline_rumble");
+        })
         .scoped_message::<ScriptRumbleRequest>(frame::Timeline::Live)
         .add_observer(script_rumble)
         .add_systems(
@@ -302,17 +314,17 @@ pub(crate) fn register(app: &mut App) {
         );
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct RumblePlayer<'w, 's> {
     requests: MessageReader<'w, 's, PlayRumble>,
     scripted: MessageReader<'w, 's, ScriptRumbleRequest>,
     tests: MessageReader<'w, 's, frame::TestControllerRumble>,
     state: ResMut<'w, RumblePlayback>,
-    output: MessageWriter<'w, GamepadRumbleRequest>,
+    output: ResMut<'w, RumbleQueue>,
     devices: Res<'w, frame::InputDevices>,
     settings: Res<'w, frame::GameSettings>,
     active: Option<Res<'w, frame::ActivePad>>,
-    gamepads: Query<'w, 's, Entity, With<Gamepad>>,
+    gamepads: Res<'w, Gamepads>,
 }
 
 impl RumblePlayer<'_, '_> {
@@ -332,7 +344,7 @@ impl RumblePlayer<'_, '_> {
         if self.state.selected != selected {
             self.state.active.clear();
             if let Some((gamepad, _)) = self.state.output.take() {
-                self.output.write(GamepadRumbleRequest::Stop { gamepad });
+                self.output.push(GamepadRumbleRequest::Stop { gamepad });
             }
             self.state.selected = selected;
             self.state.next_refresh_ms = 0;
@@ -343,7 +355,7 @@ impl RumblePlayer<'_, '_> {
             self.tests.clear();
             self.state.active.clear();
             if let Some((gamepad, _)) = self.state.output.take() {
-                self.output.write(GamepadRumbleRequest::Stop { gamepad });
+                self.output.push(GamepadRumbleRequest::Stop { gamepad });
             }
             return;
         }
@@ -358,7 +370,7 @@ impl RumblePlayer<'_, '_> {
         if owner != self.state.owner {
             self.state.active.clear();
             if let Some((gamepad, _)) = self.state.output.take() {
-                self.output.write(GamepadRumbleRequest::Stop { gamepad });
+                self.output.push(GamepadRumbleRequest::Stop { gamepad });
             }
             self.state.owner = owner;
         }
@@ -450,12 +462,12 @@ impl RumblePlayer<'_, '_> {
             let zero = intensity.strong_motor == 0.0 && intensity.weak_motor == 0.0;
             if zero {
                 if self.state.output.take().is_some() {
-                    self.output.write(GamepadRumbleRequest::Stop { gamepad });
+                    self.output.push(GamepadRumbleRequest::Stop { gamepad });
                 }
                 self.state.next_refresh_ms = 0;
             } else if self.state.output.is_none() || now >= self.state.next_refresh_ms {
-                self.output.write(GamepadRumbleRequest::Stop { gamepad });
-                self.output.write(GamepadRumbleRequest::Add {
+                self.output.push(GamepadRumbleRequest::Stop { gamepad });
+                self.output.push(GamepadRumbleRequest::Add {
                     gamepad,
                     duration: std::time::Duration::from_millis(160),
                     intensity,
@@ -478,11 +490,8 @@ fn update(
     player.update(entities, bank, presented, local, time);
 }
 
-fn stop_timeline_rumble(
-    gamepads: Query<Entity, With<Gamepad>>,
-    mut output: MessageWriter<GamepadRumbleRequest>,
-) {
-    for gamepad in &gamepads {
-        output.write(GamepadRumbleRequest::Stop { gamepad });
+fn stop_timeline_rumble(gamepads: Res<Gamepads>, mut output: ResMut<RumbleQueue>) {
+    for gamepad in gamepads.ids() {
+        output.push(GamepadRumbleRequest::Stop { gamepad });
     }
 }

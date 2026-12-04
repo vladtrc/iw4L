@@ -2,7 +2,11 @@ use crate::NativeTextureViews;
 use crate::camera_state::{
     Camera, CameraUpdateSystems, ClearColor, NormalizedRenderTarget, Projection, RenderTargetInfo,
 };
-use bevy::{prelude::*, window::PrimaryWindow};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+
+use frame::window::WindowRuntime;
 
 pub fn register_native_projection(app: &mut App) {
     app.init_resource::<NativeTextureViews>()
@@ -20,27 +24,24 @@ pub fn register_native_projection(app: &mut App) {
 /// Recompute the main-world projection only when the target or lens changes.
 /// Rendering consumes the published matrix and never reaches into this state.
 fn update_native_projection(
-    primary: Query<Entity, With<PrimaryWindow>>,
-    windows: Query<&Window>,
+    windows: Option<Res<WindowRuntime>>,
     manual: Res<NativeTextureViews>,
     mut cameras: Query<(&mut Camera, &mut Projection)>,
 ) {
-    let primary = primary.iter().next();
+    let primary = windows.as_ref().map(|runtime| runtime.id);
     for (mut camera, mut projection) in &mut cameras {
         let Some(target) = camera.target.normalize(primary) else {
             camera.computed.target_info = None;
             continue;
         };
         let info = match target {
-            NormalizedRenderTarget::Window(window) => {
-                windows
-                    .get(window.entity())
-                    .ok()
-                    .map(|window| RenderTargetInfo {
-                        physical_size: window.physical_size(),
-                        scale_factor: window.resolution.scale_factor(),
-                    })
-            }
+            NormalizedRenderTarget::Window(id) => windows
+                .as_ref()
+                .filter(|runtime| runtime.id == id)
+                .map(|runtime| RenderTargetInfo {
+                    physical_size: runtime.window.physical_size(),
+                    scale_factor: runtime.window.resolution.scale_factor(),
+                }),
             NormalizedRenderTarget::TextureView(handle) => {
                 manual.get(&handle).map(|view| RenderTargetInfo {
                     physical_size: view.size,

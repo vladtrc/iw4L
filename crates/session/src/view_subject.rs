@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{LifeFrontPublished, PresentedPublished, ViewSubject};
 use net::{ClientSet, LocalPresentClient, PresentedSnapshot};
 

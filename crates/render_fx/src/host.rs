@@ -2,7 +2,7 @@ use render_scene::TextureHandle;
 use std::collections::HashMap;
 
 use asset_game::FxDefinitions;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use fx::FxSystemHost;
 use fx_iw4::FxPostLight;
 

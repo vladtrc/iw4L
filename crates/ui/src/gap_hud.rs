@@ -1,5 +1,7 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ClientSet;
+use frame::window::WindowRuntime;
 
 use assets::LoadingScreen;
 
@@ -26,11 +28,11 @@ fn update_gap_ui(
     hud: Res<GapHud>,
     loading: Option<Res<LoadingScreen>>,
     screen: Res<AppScreen>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut ui: ResMut<NativeUi>,
 ) {
     let show = loading.is_none() && *screen == AppScreen::Loading;
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         ui.gap = None;
         return;
     };

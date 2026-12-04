@@ -1,13 +1,9 @@
 use std::{fs, path::PathBuf};
 
-use bevy::{
-    input::{
-        ButtonInput,
-        keyboard::KeyCode,
-        mouse::{MouseButton, MouseWheel},
-    },
-    prelude::*,
-};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_log::prelude::*;
+use frame::input::{InputFrame, KeyCode, MouseWheel};
 
 use crate::{BindButton, KeyBinds, binds::wheel_button, display_button};
 
@@ -55,12 +51,11 @@ pub(crate) fn load_user_settings(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MenuBindingInputs<'w, 's> {
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    mouse: Res<'w, ButtonInput<MouseButton>>,
+    input: Res<'w, InputFrame>,
     wheel: MessageReader<'w, 's, MouseWheel>,
-    gamepad: crate::gamepad::ActiveGamepad<'w, 's>,
+    gamepad: crate::gamepad::ActiveGamepad<'w>,
 }
 
 impl MenuBindingInputs<'_, '_> {
@@ -73,7 +68,7 @@ impl MenuBindingInputs<'_, '_> {
     fn next_button(&self, wheel_direction: Option<BindButton>) -> Option<BindButton> {
         let pad = self.gamepad.get();
         let pad_start =
-            pad.is_some_and(|pad| pad.just_pressed(bevy::input::gamepad::GamepadButton::Start));
+            pad.is_some_and(|pad| pad.just_pressed(frame::controller::GamepadButton::Start));
         let pad_button = pad.and_then(|pad| {
             pad.get_just_pressed()
                 .copied()
@@ -83,19 +78,21 @@ impl MenuBindingInputs<'_, '_> {
         if let Some(button) = pad_button.filter(|_| !pad_start) {
             return Some(BindButton::Pad(button));
         }
-        if self.keys.just_pressed(KeyCode::Escape) {
+        if self.input.keys.just_pressed(KeyCode::Escape) {
             return Some(BindButton::Key(KeyCode::Escape));
         }
         if pad_start {
             return Some(BindButton::Pad(crate::PadButton::Start));
         }
-        self.keys
+        self.input
+            .keys
             .get_just_pressed()
             .copied()
             .map(BindButton::Key)
             .next()
             .or_else(|| {
-                self.mouse
+                self.input
+                    .mouse
                     .get_just_pressed()
                     .copied()
                     .map(BindButton::Mouse)

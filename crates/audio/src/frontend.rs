@@ -4,8 +4,9 @@ use asset_audio::{SoundCatalog, load_mp_sound_bank};
 use asset_transport::GamesRoot;
 use assets::{NamespaceSoundIwd, NamespaceTrees};
 use async_task::Task;
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use frame::{
     ClientSet, LaunchIdentity, UiPlayMusic, UiPlaySound, UiStopMusic, register_ui_contracts,
 };
@@ -73,7 +74,7 @@ fn start_frontend_audio_prepare(
         Option<Res<assets::LoadRuntime>>,
         Option<Res<crate::ambient::SoundBankCompose>>,
     ),
-    scope: Res<State<frame::MatchScope>>,
+    scope: Res<frame::LifecycleState>,
     mut commands: Commands,
 ) {
     if frontend.is_some() || running.is_some() || silent.is_some() {
@@ -81,7 +82,7 @@ fn start_frontend_audio_prepare(
     }
     let (load, walk) = loading;
     if load.is_some_and(|state| state.pending())
-        || *scope.get() == frame::MatchScope::Loading
+        || scope.scope == frame::MatchScope::Loading
         || walk.is_some()
     {
         return;
@@ -222,9 +223,9 @@ fn play_ui_music_messages(
     mut desired: ResMut<MenuSources>,
     sound_bank: UiSoundBank,
     runtime: Res<crate::AudioRuntime>,
-    scope: Res<State<frame::MatchScope>>,
+    scope: Res<frame::LifecycleState>,
 ) {
-    if *scope.get() != frame::MatchScope::Absent {
+    if scope.scope != frame::MatchScope::Absent {
         play_events.clear();
         stop_events.clear();
         desired.alias = None;

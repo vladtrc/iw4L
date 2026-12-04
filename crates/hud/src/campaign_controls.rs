@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_utils::default;
 use frame::ScopeApp;
 use playerstate_iw4::{eflags, pm_flags as movement_flags};
 
@@ -196,7 +198,7 @@ fn paint(
     (list, layout_gaps)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct Display<'w> {
     catalog: Option<Res<'w, assets::SessionPresentation>>,
     surface: Res<'w, Hud2dSurface>,

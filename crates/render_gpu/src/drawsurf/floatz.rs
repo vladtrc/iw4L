@@ -1,5 +1,4 @@
-use bevy::prelude::{App, Commands, Res, Resource};
-use frame::render_runtime::NativeRenderStartup;
+use bevy_ecs::prelude::{Commands, Res, Resource};
 use render_scene::NativeDevice;
 use wgpu::*;
 
@@ -203,12 +202,6 @@ pub(super) fn resolve_depth(encoder: &mut CommandEncoder, resolve: &ExactFloatZR
     true
 }
 
-pub(super) fn register(app: &mut App) {
-    if let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
-        render_app.add_systems(NativeRenderStartup, init_pipeline);
-    }
-}
-
 impl ExactFloatZResolve {
     pub fn view(&self) -> Option<&TextureView> {
         self.target.as_ref().map(|t| &t.view)
@@ -262,4 +255,10 @@ mod tests {
             .expect("valid shader module");
         }
     }
+}
+
+pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
+    world
+        .run_system_cached(init_pipeline)
+        .expect("native init pipeline");
 }

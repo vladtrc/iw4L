@@ -1,6 +1,6 @@
 use crate::native_window_frame::NativeWindowFrame;
-use bevy::prelude::*;
-use frame::render_runtime::Extract;
+use bevy_ecs::prelude::*;
+use frame::window::NativeWindowId;
 use gpu_core::{
     surface::{AcquireFailure, SurfaceFrame, SurfaceSession},
     wgpu,
@@ -22,19 +22,19 @@ struct SurfaceProvision {
 
 #[derive(Clone, Resource)]
 pub struct NativeSurfaceSource {
-    pub entity: Entity,
+    pub id: NativeWindowId,
     provision: Arc<SurfaceProvision>,
 }
 
 impl NativeSurfaceSource {
     /// Must be called on the native window's owning thread.
     pub fn new(
-        entity: Entity,
+        id: NativeWindowId,
         create: impl Fn() -> Result<wgpu::Surface<'static>, String> + Send + Sync + 'static,
     ) -> Result<Self, String> {
         let initial = create()?;
         Ok(Self {
-            entity,
+            id,
             provision: Arc::new(SurfaceProvision {
                 create: Box::new(create),
                 pending: Mutex::new(Some(initial)),
@@ -44,12 +44,9 @@ impl NativeSurfaceSource {
     }
 }
 
-pub fn extract_surface_source(
-    source: Extract<Option<Res<NativeSurfaceSource>>>,
-    mut commands: Commands,
-    #[cfg(any(target_os = "macos", target_os = "ios"))] _marker: bevy::ecs::system::NonSendMarker,
-) {
-    if let Some(source) = source.as_ref() {
+pub fn extract_surface_source(main: &World, render: &mut World) {
+    let source = main.get_resource::<NativeSurfaceSource>();
+    if let Some(source) = source {
         if source.provision.recreate.swap(false, Ordering::AcqRel) {
             match (source.provision.create)() {
                 Ok(surface) => {
@@ -65,15 +62,15 @@ pub fn extract_surface_source(
                 }
             }
         }
-        commands.insert_resource(NativeSurfaceSource::clone(source));
+        render.insert_resource(NativeSurfaceSource::clone(source));
     } else {
-        commands.remove_resource::<NativeSurfaceSource>();
+        render.remove_resource::<NativeSurfaceSource>();
     }
 }
 
 #[derive(Default, Resource)]
 pub struct NativeSurfaceState {
-    pub(crate) frame: Option<(Entity, SurfaceFrame)>,
+    pub(crate) frame: Option<(NativeWindowId, SurfaceFrame)>,
     pub(crate) ready_to_present: bool,
     owner: Option<(Arc<SurfaceProvision>, SurfaceSession)>,
 }
@@ -92,15 +89,11 @@ pub fn prepare_native_surface(
         state.owner = None;
         return;
     };
-    let Some(window) = window
-        .0
-        .as_ref()
-        .filter(|window| window.entity == source.entity)
-    else {
+    let Some(window) = window.0.as_ref().filter(|window| window.id == source.id) else {
         state.owner = None;
         return;
     };
-    let entity = window.entity;
+    let entity = window.id;
     let targeted = cameras.0.iter().any(|camera| {
         matches!(&camera.target, Some(NormalizedRenderTarget::Window(window)) if *window == entity)
             && matches!(camera.output_mode, CameraOutputMode::Write { .. })
@@ -179,7 +172,7 @@ pub fn render_native_frame(world: &mut World) {
         frame.present(world.resource::<NativeQueue>());
         world.resource_mut::<NativePresentedFrames>().0 += 1;
         if let Some(window) = world.resource_mut::<NativeWindowFrame>().0.as_mut()
-            && window.entity == entity
+            && window.id == entity
         {
             window.initial_present = false;
         }

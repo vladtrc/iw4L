@@ -1,7 +1,7 @@
 pub mod scope;
 pub use scope::{
-    InMatch, InRound, LifecycleState, MatchScope, RoundPhase, ScopeApp, ScopePlugin, ScopeRegistry,
-    ScopeSet, Staging, Timeline,
+    InMatch, InRound, LifecycleState, LifecycleTransition, MatchScope, RoundPhase, ScopeApp,
+    ScopeEnterPhase, ScopePlugin, ScopeRegistry, ScopedEntity, Staging, Timeline,
 };
 mod screen_effects;
 pub use screen_effects::{
@@ -43,6 +43,12 @@ pub use ui::{
     UiStopMusic, register_ui_contracts,
 };
 pub mod workers;
-pub use schedule::{NativeOverlayView, NativeSceneView, NativeViewStage};
+pub use schedule::NativeViewPasses;
 
 pub mod render_runtime;
+
+pub mod window;
+
+pub mod input;
+
+pub use runtime_contracts::controller;

@@ -186,22 +186,13 @@ pub fn configure_worker_cmd_sets(app: &mut App) {
     app.configure_sets(Update, ModelLightingSeated.in_set(ClientSet::Present));
 }
 
-/// Temporary schedule adapter for our own render stages. None of these labels
-/// execute Bevy's stock mesh, tonemapping, or upscale passes.
-#[derive(ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NativeSceneView;
-
-#[derive(ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct NativeOverlayView;
-
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum NativeViewStage {
-    Clear,
-    Scene,
-    Background,
-    Sun,
-    Effects,
-    Hud,
-    Overlay,
-    Present,
+#[derive(Resource, Default, Clone, Copy)]
+pub struct NativeViewPasses {
+    pub scene: Option<fn(&mut World)>,
+    pub geometry_diagnostic: Option<fn(&mut World)>,
+    pub sun: Option<fn(&mut World)>,
+    pub effects: Option<fn(&mut World)>,
+    pub hud: Option<fn(&mut World)>,
+    pub ui: Option<fn(&mut World)>,
+    pub scaled_background: Option<fn(&mut World)>,
 }

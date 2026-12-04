@@ -1,12 +1,9 @@
-use bevy::{
-    prelude::*,
-    window::{CompositeAlphaMode, PresentMode, PrimaryWindow},
-};
-use frame::render_runtime::Extract;
+use bevy_ecs::prelude::*;
+use frame::window::{CompositeAlphaMode, NativeWindowId, PresentMode, WindowRuntime};
 use gpu_core::{surface::SurfaceSettings, wgpu};
 
 pub struct WindowFrame {
-    pub entity: Entity,
+    pub id: NativeWindowId,
     pub settings: SurfaceSettings,
     pub initial_present: bool,
 }
@@ -16,21 +13,21 @@ pub struct NativeWindowFrame(pub Option<WindowFrame>);
 
 /// The native surface consumes a plain window snapshot, not a render-world
 /// window entity or a framework-owned swap chain.
-pub fn extract_native_window(
-    windows: Extract<Query<(Entity, &Window), With<PrimaryWindow>>>,
-    mut frame: ResMut<NativeWindowFrame>,
-) {
-    let Some((entity, window)) = windows.iter().next() else {
+pub fn extract_native_window(main: &World, render: &mut World) {
+    let mut frame = render.resource_mut::<NativeWindowFrame>();
+    let Some(runtime) = main.get_resource::<WindowRuntime>() else {
         frame.0 = None;
         return;
     };
+    let window = &runtime.window;
+    let id = runtime.id;
     let initial_present = frame
         .0
         .as_ref()
-        .filter(|previous| previous.entity == entity)
+        .filter(|previous| previous.id == id)
         .is_none_or(|previous| previous.initial_present);
     frame.0 = Some(WindowFrame {
-        entity,
+        id,
         initial_present,
         settings: SurfaceSettings {
             width: window.physical_width(),

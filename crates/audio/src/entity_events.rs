@@ -2,7 +2,8 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use entity_iw4::{EntityEventKind, LOCAL_SOUND_ENTITY};
 use net::{CEntity, LocalPresentClient};
 

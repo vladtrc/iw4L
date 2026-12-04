@@ -6,7 +6,8 @@ use ::replay::{
     CLIP_DEMO_FILE, CLIP_DUMP_FILE, CLIP_MANIFEST_FILE, ClipRing, MatchRecordIdentity, Recording,
     ReplaySession,
 };
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{LaunchIdentity, RuntimeRole};
 use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
 

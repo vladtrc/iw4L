@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 
 use asset_core::FamilyId;
 

@@ -2,9 +2,11 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use bevy::prelude::*;
-use bevy::time::Real;
-use bevy::window::PresentMode;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_time::Real;
+use bevy_time::prelude::*;
+use frame::window::PresentMode;
 use net::ClientSet;
 use render_gpu::NativeCaptureRequest;
 use serde::{Deserialize, Serialize};
@@ -188,14 +190,14 @@ pub fn register_acceptance_systems(app: &mut App) {
 fn acceptance_prepare(
     run: Res<AcceptanceRun>,
     mut state: ResMut<AcceptanceState>,
-    has_world: Res<State<frame::MatchScope>>,
+    has_world: Res<frame::LifecycleState>,
     scene: Res<WorldScene>,
     mut sim_cam: Option<ResMut<SimCamera>>,
 ) {
     if state.phase != Phase::WaitWorld {
         return;
     }
-    if !(*has_world.get() == frame::MatchScope::Live) {
+    if !(has_world.scope == frame::MatchScope::Live) {
         return;
     }
     if scene.intermission_view.is_none() {

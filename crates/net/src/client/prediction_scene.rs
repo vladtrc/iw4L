@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use playerstate_iw4::PlayerState;
 use sim::{ClientSnapshotMeta, MatchPhase, Tick};
 

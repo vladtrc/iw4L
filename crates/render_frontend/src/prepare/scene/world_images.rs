@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use asset_material::TextureData;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 

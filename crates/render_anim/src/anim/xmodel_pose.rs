@@ -1,6 +1,6 @@
 use asset_core::TriangleMesh;
 
-use bevy::math::{Mat4, Vec3};
+use bevy_math::{Mat4, Vec3};
 
 use anim_iw4::{set_hide_part_bit, surface_hidden};
 

@@ -1,10 +1,11 @@
+use frame::window::WindowRuntime;
 use render_scene::camera_state::Camera;
 use render_scene::{NativeAdapterInfo, NativeDevice};
 use std::sync::OnceLock;
 
-use bevy::prelude::*;
-use bevy::tasks::ComputeTaskPool;
-use bevy::window::PrimaryWindow;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_tasks::ComputeTaskPool;
 
 use crate::run_manifest::manifest::{AdapterFacts, RuntimeFacts, WindowFacts};
 
@@ -41,7 +42,7 @@ pub(crate) fn snapshot() -> RuntimeFacts {
 pub(crate) fn collect(
     adapter: Option<Res<NativeAdapterInfo>>,
     device: Option<Res<NativeDevice>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     cameras: Query<&Camera>,
 ) {
     if FACTS.get().is_some() {
@@ -63,11 +64,14 @@ pub(crate) fn collect(
                     .contains(gpu_core::wgpu::Features::TIMESTAMP_QUERY)
             }),
         }),
-        window: windows.single().ok().map(|window| WindowFacts {
-            width: window.resolution.physical_width(),
-            height: window.resolution.physical_height(),
-            scale: f64::from(window.resolution.scale_factor()),
-        }),
+        window: windows
+            .as_deref()
+            .map(|runtime| &runtime.window)
+            .map(|window| WindowFacts {
+                width: window.resolution.physical_width(),
+                height: window.resolution.physical_height(),
+                scale: f64::from(window.resolution.scale_factor()),
+            }),
         render_target: cameras
             .iter()
             .filter_map(|camera| camera.physical_target_size())
@@ -79,8 +83,8 @@ pub(crate) fn collect(
             .map(|size| (size.x, size.y))
             .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height)),
         present_mode: windows
-            .single()
-            .ok()
+            .as_deref()
+            .map(|runtime| &runtime.window)
             .map(|window| format!("{:?}", window.present_mode)),
         pools: pools(),
         pipelined_rendering: PIPELINED.get().copied(),
@@ -94,7 +98,7 @@ pub(crate) fn collect(
 pub(crate) fn announce(
     mut done: Local<bool>,
     adapter: Option<Res<NativeAdapterInfo>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     cameras: Query<&Camera>,
 ) {
     if *done {
@@ -108,7 +112,7 @@ pub(crate) fn announce(
         return;
     };
     *done = true;
-    let window = windows.single().ok();
+    let window = windows.as_deref().map(|runtime| &runtime.window);
     diag::announce_stdout(&format!(
         "runtime: backend={} adapter={:?} window={} target={}x{} present={}",
         adapter
@@ -130,7 +134,7 @@ pub(crate) fn announce(
 }
 
 fn pools() -> Vec<(String, usize)> {
-    use bevy::tasks::{AsyncComputeTaskPool, IoTaskPool};
+    use bevy_tasks::{AsyncComputeTaskPool, IoTaskPool};
     let mut out = Vec::new();
     if let Some(pool) = ComputeTaskPool::try_get() {
         out.push(("bevy_compute".to_owned(), pool.thread_num()));

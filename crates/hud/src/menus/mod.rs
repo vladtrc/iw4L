@@ -1,3 +1,5 @@
+use frame::input::{InputFrame, KeyCode, KeyboardInput, MouseButton};
+use frame::window::WindowRuntime;
 mod host;
 mod runtime;
 mod script;
@@ -7,16 +9,16 @@ use runtime::Runner;
 use state::OpenMenu;
 pub use state::ScriptMenus;
 
-#[derive(bevy::prelude::Resource, Default)]
+#[derive(bevy_ecs::prelude::Resource, Default)]
 pub struct FrontendMenus {
     menus: ScriptMenus,
     restore_lobby: bool,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct MenuState<'w> {
-    scoped: Option<bevy::prelude::Res<'w, ScriptMenus>>,
-    frontend: Option<bevy::prelude::Res<'w, FrontendMenus>>,
+    scoped: Option<bevy_ecs::prelude::Res<'w, ScriptMenus>>,
+    frontend: Option<bevy_ecs::prelude::Res<'w, FrontendMenus>>,
 }
 impl MenuState<'_> {
     pub fn as_ref(&self) -> Option<&ScriptMenus> {
@@ -44,7 +46,9 @@ impl MenuState<'_> {
 use std::collections::HashMap;
 
 use asset_game::MenuDef;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_utils::default;
 use frame::{AppScreen, RuntimeRole, UiExecCommand, UiMenuKey, UiMenuRequest, UiPlaySound};
 use net::{ClientActionInbox, ClientActionInput};
 
@@ -188,13 +192,12 @@ fn class_unavailable<'a>(
     dvars.get(&key).filter(|reason| !reason.is_empty())
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MenuInputs<'w, 's> {
-    keys: Res<'w, ButtonInput<KeyCode>>,
+    input: Res<'w, InputFrame>,
     overlay: Res<'w, frame::UiOverlayInput>,
-    keyboard: MessageReader<'w, 's, bevy::input::keyboard::KeyboardInput>,
-    mouse: Res<'w, ButtonInput<MouseButton>>,
-    windows: Query<'w, 's, &'static Window, With<bevy::window::PrimaryWindow>>,
+    keyboard: MessageReader<'w, 's, KeyboardInput>,
+    windows: Option<Res<'w, WindowRuntime>>,
     hud_input: Option<ResMut<'w, frame::HudInputView>>,
     screen: Res<'w, AppScreen>,
     actions: Option<Res<'w, ClientActionInput>>,
@@ -222,7 +225,7 @@ struct Pressed {
     text: Vec<String>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MenuOutputs<'w> {
     binds: MessageWriter<'w, frame::UiBindRequest>,
     sounds: MessageWriter<'w, UiPlaySound>,
@@ -232,11 +235,11 @@ pub(crate) struct MenuOutputs<'w> {
     inbox: Option<ResMut<'w, ClientActionInbox>>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScriptMenuRuntime<'w, 's> {
     catalog: Option<Res<'w, assets::FrontendContent>>,
     session: Option<Res<'w, assets::SessionPresentation>>,
-    transitions: MessageReader<'w, 's, StateTransitionEvent<frame::MatchScope>>,
+    transitions: MessageReader<'w, 's, frame::LifecycleTransition<frame::MatchScope>>,
     menu_states: (Option<ResMut<'w, ScriptMenus>>, ResMut<'w, FrontendMenus>),
     local_states: (
         Option<ResMut<'w, UiLocalVars>>,
@@ -248,7 +251,7 @@ pub(crate) struct ScriptMenuRuntime<'w, 's> {
     out: MenuOutputs<'w>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScriptMenuCanvas<'w> {
     hud_images: ResMut<'w, HudImages>,
     gpu: HudGpuAccess<'w>,
@@ -478,7 +481,7 @@ impl ScriptMenuRuntime<'_, '_> {
         }
         let pointer = !console_open && !input.overlay.0;
         if pointer {
-            let keys = &input.keys;
+            let keys = &input.input.keys;
             pressed.escape |= keys.just_pressed(KeyCode::Escape);
             pressed.enter |=
                 keys.just_pressed(KeyCode::Enter) || keys.just_pressed(KeyCode::NumpadEnter);
@@ -948,18 +951,18 @@ fn handle_input(
 
     let cursor = input
         .windows
-        .single()
-        .ok()
+        .as_deref()
+        .map(|runtime| &runtime.window)
         .and_then(|w| w.cursor_position());
     let Some(cursor) = cursor else {
         return;
     };
     let moved = runner.menus.cursor.is_some_and(|old| old != cursor);
     runner.menus.cursor = Some(cursor);
-    if !input.mouse.pressed(MouseButton::Left) {
+    if !input.input.mouse.pressed(MouseButton::Left) {
         runner.menus.slider_drag = None;
     }
-    if !moved && !input.mouse.just_pressed(MouseButton::Left) {
+    if !moved && !input.input.mouse.just_pressed(MouseButton::Left) {
         return;
     }
     let Some(def) = runner.catalog.get(&top) else {
@@ -976,7 +979,7 @@ fn handle_input(
     let rects = item_screen_rects(def, &host, surface, runner.exprs);
     let visible = runner.visible_items(&top);
     if let Some((menu, index)) = runner.menus.slider_drag.clone() {
-        if menu == top && input.mouse.pressed(MouseButton::Left) {
+        if menu == top && input.input.mouse.pressed(MouseButton::Left) {
             if let Some((_, [x0, _, x1, _])) = rects.iter().find(|(i, _)| *i == index) {
                 runner.slide(&top, index, (cursor.x - x0) / (x1 - x0));
             }
@@ -989,7 +992,7 @@ fn handle_input(
         (inside && is_focusable(&def.items[index]) && visible.contains(&index)).then_some(index)
     });
     runner.set_hover(&top, hit);
-    if input.mouse.just_pressed(MouseButton::Left)
+    if input.input.mouse.just_pressed(MouseButton::Left)
         && let Some(index) = hit
     {
         if let Some((_, [x0, _, x1, _])) = rects.iter().find(|(i, _)| *i == index)

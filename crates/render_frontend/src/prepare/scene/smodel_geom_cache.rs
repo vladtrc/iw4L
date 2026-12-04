@@ -2,8 +2,8 @@ use crate::assemble::drawsurf::tess::smodel::{SmodelGpuPlan, smodel_camera_lod};
 use crate::prepare::scene::cull::StaticModelCullView;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use crate::prepare::scene::world::WorldScene;
-use bevy::platform::collections::{HashMap, HashSet};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_platform::collections::{HashMap, HashSet};
 use lighting_iw4::{
     CacheStaticModelSurface, SMC_BANK_N, SMC_CACHE_INDEX_LODS, SMC_CLASS_N, SMC_INDEX_U16_N,
     SMC_LEAF_N, SMC_LINK_N, SMC_TREE_N, SmcAllocatorStorage, SmcCachedVertLighting,

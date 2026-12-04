@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use std::sync::Arc;
 
 /// Shared match content, installed directly from the prepared session.

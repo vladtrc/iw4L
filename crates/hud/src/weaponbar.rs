@@ -3,7 +3,9 @@ use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};
 use assets::{BoundWeapons, PreparedWeapons, SessionCompass};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use hud_iw4::{
     ExprError, ExprHost, LowAmmoWarningQuery, Operand, PERKS_INFO_HD_MENU, SCREEN_BLEND_BLURRED,
     SPECIALTY_NULL, WEAPON_NAME_FADE_DURATION_MS, WEAPON_NAME_FADE_TAIL_MS, WEAPONBAR_HD_MENU,
@@ -564,7 +566,7 @@ pub(crate) struct HudPlayerVis {
     pub game_ended: bool,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudPlayerVisInput<'w> {
     input: Option<Res<'w, frame::HudInputView>>,
     weapons: Option<Res<'w, PreparedWeapons>>,
@@ -660,7 +662,7 @@ fn ammo_hud_hidden(ps: &PlayerState) -> bool {
     (ps.e_flags & EFLAGS_HIDE_AMMO_HUD) != 0 || (ps.weap_flags & WEAPFLAGS_HIDE_AMMO_HUD) != 0
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct WeaponbarInput<'w, 's> {
     settings: Res<'w, frame::GameSettings>,
     select: Res<'w, WeaponSelect>,
@@ -668,7 +670,7 @@ pub(crate) struct WeaponbarInput<'w, 's> {
     cameras: Query<'w, 's, &'static Projection, With<Camera3d>>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct WeaponHudDisplay<'w> {
     catalog: Option<Res<'w, assets::FrontendContent>>,
     strings: Option<Res<'w, assets::SessionPresentation>>,

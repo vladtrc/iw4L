@@ -1,10 +1,7 @@
 use crate::native_outputs::FrameOutputs;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use gpu_core::present::SourceColour;
-use gpu_core::{
-    view_target::{ViewTargetKey, ViewTargetStorage},
-    wgpu,
-};
+use gpu_core::view_target::{ViewTargetKey, ViewTargetStorage};
 use render_scene::NativeDevice;
 use render_scene::camera_state::{
     ClearColor, ClearColorConfig, NormalizedRenderTarget, gpu_clear_color,

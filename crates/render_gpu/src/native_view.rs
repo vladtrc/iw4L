@@ -7,14 +7,10 @@ use crate::native_surface::{
 };
 use crate::native_view_alloc::{NativeViewAllocations, prepare_native_view_targets};
 use crate::native_window_frame::{NativeWindowFrame, extract_native_window};
-use bevy::{
-    ecs::schedule::{ScheduleBuildSettings, ScheduleLabel},
-    prelude::*,
-};
-use frame::render_runtime::{
-    Extract, ExtractSchedule, NativeRender, NativeRenderApp, NativeRenderStage, NativeRenderStartup,
-};
-use frame::{NativeOverlayView, NativeSceneView, NativeViewStage};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::NativeViewPasses;
+use frame::render_runtime::{NativeFrameDriver, NativeRenderApp};
 use gpu_core::{
     present::{PresentBlitter, PresentKey},
     timing::RecordDiagnostics,
@@ -43,6 +39,7 @@ pub fn register_native_views(app: &mut App) {
         return;
     };
     render
+        .init_resource::<NativeViewPasses>()
         .init_resource::<NativeSortedCameras>()
         .init_resource::<NativeViewAllocations>()
         .init_resource::<NativeSurfaceState>()
@@ -52,69 +49,73 @@ pub fn register_native_views(app: &mut App) {
         .init_resource::<NativeCommands>()
         .init_resource::<ClearColor>()
         .init_resource::<render_scene::NativeTextureViews>()
-        .add_systems(ExtractSchedule, extract_output_contracts)
-        .add_systems(
-            NativeRender,
-            crate::native_surface::render_native_frame.in_set(NativeRenderStage::Render),
-        )
-        .insert_resource(timings)
-        .add_systems(NativeRenderStartup, init_native_timing)
-        .add_systems(
-            NativeRender,
-            (
-                clear_native_outputs,
-                prepare_native_surface,
-                prepare_native_outputs,
-            )
-                .chain()
-                .in_set(NativeRenderStage::PrepareViews),
-        )
-        .add_systems(
-            ExtractSchedule,
-            (extract_surface_source, extract_native_window),
-        )
-        .add_systems(
-            NativeRender,
-            prepare_native_view_targets
-                .in_set(NativeRenderStage::PrepareViews)
-                .after(prepare_native_outputs),
-        )
-        .add_systems(ExtractSchedule, extract_native_cameras)
-        .add_systems(
-            NativeRender,
-            sort_native_cameras.in_set(NativeRenderStage::CreateViews),
-        )
-        .init_schedule(NativeSceneView)
-        .init_schedule(NativeOverlayView);
-    for label in [NativeSceneView.intern(), NativeOverlayView.intern()] {
-        let schedule = render
-            .get_schedule_mut(label)
-            .expect("native view schedule");
-        schedule.set_build_settings(ScheduleBuildSettings {
-            auto_insert_apply_deferred: false,
-            ..Default::default()
-        });
-        schedule.configure_sets(
-            (
-                NativeViewStage::Clear,
-                NativeViewStage::Scene,
-                NativeViewStage::Background,
-                NativeViewStage::Sun,
-                NativeViewStage::Effects,
-                NativeViewStage::Hud,
-                NativeViewStage::Overlay,
-                NativeViewStage::Present,
-            )
-                .chain(),
-        );
-        render.add_systems(
-            label,
-            (
-                clear_native_view.in_set(NativeViewStage::Clear),
-                present_native_view.in_set(NativeViewStage::Present),
-            ),
-        );
+        .insert_resource(timings);
+    let mut driver = render.world_mut().resource_mut::<NativeFrameDriver>();
+    driver.initialize = Some(initialize_frame);
+    driver.execute = Some(execute_frame);
+    driver.transfer_core = Some(transfer_core);
+}
+
+fn transfer_core(main: &mut World, render: &mut World) {
+    crate::drawsurf::transfer_drawsurf(main, render);
+    extract_output_contracts(main, render);
+    extract_surface_source(main, render);
+    extract_native_window(main, render);
+    extract_native_cameras(main, render);
+    crate::native_capture::extract_captures(main, render);
+}
+
+fn initialize_frame(world: &mut World) {
+    world
+        .run_system_cached(init_native_timing)
+        .expect("native timing initialization");
+    crate::drawsurf::initialize_drawsurf(world);
+}
+
+fn execute_frame(world: &mut World) {
+    use crate::diag::render_frame_diag::{
+        FrameCpuTimings, begin_native_frame, finish_native_frame, stamp_graph_present,
+    };
+    let started = begin_native_frame(world);
+    let mut metrics = FrameCpuTimings::default();
+    let stage = std::time::Instant::now();
+    crate::drawsurf::prepare_drawsurf_assets(world);
+    metrics.prepare_assets = stage.elapsed().as_secs_f32() * 1000.0;
+    let stage = std::time::Instant::now();
+    world
+        .run_system_cached(sort_native_cameras)
+        .expect("native camera order");
+    metrics.create_views = stage.elapsed().as_secs_f32() * 1000.0;
+    let stage = std::time::Instant::now();
+    world
+        .run_system_cached(clear_native_outputs)
+        .expect("clear outputs");
+    world
+        .run_system_cached(prepare_native_surface)
+        .expect("native surface frame");
+    world
+        .run_system_cached(prepare_native_outputs)
+        .expect("native output routing");
+    crate::native_capture::prepare_frame(world);
+    world
+        .run_system_cached(prepare_native_view_targets)
+        .expect("native view targets");
+    metrics.prepare_views = stage.elapsed().as_secs_f32() * 1000.0;
+    let stage = std::time::Instant::now();
+    crate::drawsurf::prepare_drawsurf_frame(world);
+    metrics.prepare = stage.elapsed().as_secs_f32() * 1000.0;
+    let stage = std::time::Instant::now();
+    {
+        let _span = perf::span!("render_render", "iw4l.render");
+        crate::native_surface::render_native_frame(world);
     }
+    metrics.render = stage.elapsed().as_secs_f32() * 1000.0;
+    stamp_graph_present(world);
+    crate::drawsurf::retire_drawsurf_frame(world);
+    if let Some(after_present) = world.resource::<NativeFrameDriver>().after_present {
+        after_present(world);
+    }
+    finish_native_frame(world, started, metrics);
 }
 
 /// Explicit render-frame order. Cached system calls are temporary parameter
@@ -148,6 +149,7 @@ pub(crate) fn drive_native_views(world: &mut World) {
         .iter()
         .map(|camera| camera.entity)
         .collect();
+    let passes = *world.resource::<NativeViewPasses>();
     let mut covered = std::collections::HashSet::new();
     for entity in ordered {
         let Some(camera) = world.get::<NativeCamera>(entity) else {
@@ -162,10 +164,39 @@ pub(crate) fn drive_native_views(world: &mut World) {
             _ => None,
         };
         world.insert_resource(NativeCurrentView(entity));
+        world
+            .run_system_cached(clear_native_view)
+            .expect("clear native view");
         match kind {
-            ViewKind::Scene => world.run_schedule(NativeSceneView),
-            ViewKind::Overlay => world.run_schedule(NativeOverlayView),
+            ViewKind::Scene => {
+                if let Some(draw) = passes.scene {
+                    draw(world);
+                }
+                if let Some(draw) = passes.geometry_diagnostic {
+                    draw(world);
+                }
+                if let Some(draw) = passes.sun {
+                    draw(world);
+                }
+                if let Some(draw) = passes.effects {
+                    draw(world);
+                }
+                if let Some(draw) = passes.hud {
+                    draw(world);
+                }
+            }
+            ViewKind::Overlay => {
+                if let Some(draw) = passes.scaled_background {
+                    draw(world);
+                }
+            }
         }
+        if let Some(draw) = passes.ui {
+            draw(world);
+        }
+        world
+            .run_system_cached(present_native_view)
+            .expect("present native view");
         if let Some(window) = window
             && world
                 .get::<NativeCamera>(entity)
@@ -193,7 +224,7 @@ pub(crate) fn drive_native_views(world: &mut World) {
         .resource::<NativeWindowFrame>()
         .0
         .as_ref()
-        .is_some_and(|window| window.entity == entity && window.initial_present);
+        .is_some_and(|window| window.id == entity && window.initial_present);
     if !initial {
         return;
     }
@@ -343,12 +374,8 @@ fn present_native_view(
     span.end(encoder);
 }
 
-fn extract_output_contracts(
-    clear: Extract<Res<ClearColor>>,
-    manual: Extract<Res<render_scene::NativeTextureViews>>,
-    mut render_clear: ResMut<ClearColor>,
-    mut render_manual: ResMut<render_scene::NativeTextureViews>,
-) {
-    *render_clear = ClearColor::clone(&clear);
-    *render_manual = render_scene::NativeTextureViews::clone(&manual);
+fn extract_output_contracts(main: &World, render: &mut World) {
+    *render.resource_mut::<ClearColor>() = *main.resource::<ClearColor>();
+    *render.resource_mut::<render_scene::NativeTextureViews>() =
+        main.resource::<render_scene::NativeTextureViews>().clone();
 }

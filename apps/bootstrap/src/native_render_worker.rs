@@ -1,12 +1,11 @@
 //! Explicitly owned render worker. The temporary SubApp adapter is transferred
 //! through a one-frame bounded channel; the thread is joined before the native
 //! display is destroyed.
-use bevy::{
-    app::{AppLabel, SubApp},
-    ecs::schedule::MainThreadExecutor,
-    prelude::*,
-    tasks::ComputeTaskPool,
-};
+use bevy_app::prelude::*;
+use bevy_app::{AppLabel, SubApp};
+use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::MainThreadExecutor;
+use bevy_tasks::ComputeTaskPool;
 use frame::render_runtime::NativeRenderApp;
 use gpu_core::worker::FrameWorker;
 
@@ -76,8 +75,15 @@ impl Plugin for NativeRenderWorkerPlugin {
         let mut render = app.remove_sub_app(NativeRenderApp).expect("render adapter");
         let executor = app.world().resource::<MainThreadExecutor>().clone();
         render.world_mut().insert_resource(executor.clone());
-        let transport = FrameWorker::spawn("native GPU worker", render, SubApp::update)
-            .expect("spawn native GPU worker");
+        render
+            .world_mut()
+            .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+            .worker_thread = true;
+        let transport = FrameWorker::spawn("native GPU worker", render, |render: &mut SubApp| {
+            frame::render_runtime::execute_native_frame(render.world_mut());
+            render.world_mut().clear_trackers();
+        })
+        .expect("spawn native GPU worker");
         app.insert_resource(RenderWorker {
             transport,
             executor,

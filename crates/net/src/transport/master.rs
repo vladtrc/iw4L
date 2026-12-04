@@ -6,7 +6,9 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_utils::default;
 use frame::ScopeApp;
 use master_protocol::{
     ALPN, AdmissionFailure, AdvertId, ContentFamilies, ControlFrame, ControlHello, ControlRequest,
@@ -951,7 +953,7 @@ impl MasterMatchStart {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct MasterMatchHandshake<'w> {
     authority: Option<Res<'w, AuthorityWorld>>,
     level: Option<Res<'w, crate::ClientLevel>>,
@@ -978,7 +980,7 @@ impl MasterMatchHandshake<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct MasterRelayChannels<'w, 's> {
     udp_hub: Option<Res<'w, UdpAuthorityHub>>,
     udp_link: Option<Res<'w, UdpClientLink>>,
@@ -1109,7 +1111,7 @@ fn arm_master_browser(
     });
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct MasterMenuTransition<'w, 's> {
     pending: ResMut<'w, PendingMasterMenuAction>,
     intent: ResMut<'w, MasterLaunchIntent>,
@@ -1680,7 +1682,7 @@ fn open_hosted_epoch_when_world_is_live(
     bridge: Option<Res<MasterBridge>>,
     intent: Res<MasterLaunchIntent>,
     admission: Res<crate::ClientAdmission>,
-    has_world: Option<Res<State<frame::MatchScope>>>,
+    has_world: Option<Res<frame::LifecycleState>>,
     hold: Option<Res<crate::AuthorityLoadHold>>,
     mut sent: ResMut<HostedWorldStart>,
 ) {
@@ -1691,7 +1693,7 @@ fn open_hosted_epoch_when_world_is_live(
         return;
     };
     if !config.auto_start_map
-        || !has_world.is_some_and(|world| *world.get() == frame::MatchScope::Live)
+        || !has_world.is_some_and(|world| world.scope == frame::MatchScope::Live)
         || hold.is_some_and(|hold| hold.0)
     {
         return;

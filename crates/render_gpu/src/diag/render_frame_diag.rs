@@ -1,8 +1,10 @@
+use frame::window::WindowRuntime;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use bevy::prelude::*;
-use frame::render_runtime::{NativeRender, NativeRenderApp, NativeRenderStage};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::render_runtime::{NativeFrameDriver, NativeRenderApp};
 use render_scene::NativeTimingResults;
 
 const RENDER_FRAME_LOG_EVERY: u32 = 64;
@@ -730,131 +732,50 @@ pub struct RenderFrameDiag {
     pub drawn_index_count: Option<u64>,
 }
 
-macro_rules! stage_timer {
-    ($timer:ident, $start:ident, $end:ident, $field:ident) => {
-        #[derive(Resource, Default)]
-        struct $timer(Option<Instant>);
-
-        fn $start(mut timer: ResMut<$timer>) {
-            timer.0 = Some(Instant::now());
-        }
-
-        fn $end(timer: Res<$timer>, slot: Res<SharedRenderStagesSlot>) {
-            let Some(started) = timer.0 else {
-                return;
-            };
-            let ms = started.elapsed().as_secs_f32() * 1000.0;
-            if let Ok(mut guard) = slot.0.lock() {
-                guard.$field = Some(ms);
-            }
-        }
-    };
+#[derive(Default)]
+pub(crate) struct FrameCpuTimings {
+    pub prepare_assets: f32,
+    pub create_views: f32,
+    pub prepare_views: f32,
+    pub prepare: f32,
+    pub render: f32,
 }
 
-#[derive(Resource, Default)]
-struct ThreadStageTimer(Option<Instant>);
-
-fn thread_stage_start(mut timer: ResMut<ThreadStageTimer>, slot: Res<SharedRenderStagesSlot>) {
-    timer.0 = Some(Instant::now());
+pub(crate) fn begin_native_frame(world: &World) -> Instant {
     perf::span!("render_thread", "iw4l.render", begin);
-    if let Ok(guard) = slot.0.lock() {
-        perf::instant!("render_frame_begin", "iw4l.render", |ctx| {
-            ctx.arg("sequence", guard.sequence);
-            ctx.arg("origin_frame", guard.origin_frame);
-        });
+    if let Some(slot) = world.get_resource::<SharedRenderStagesSlot>() {
+        if let Ok(guard) = slot.0.lock() {
+            perf::instant!("render_frame_begin", "iw4l.render", |ctx| {
+                ctx.arg("sequence", guard.sequence);
+                ctx.arg("origin_frame", guard.origin_frame);
+            });
+        }
     }
+    Instant::now()
 }
 
-fn thread_stage_end(mut timer: ResMut<ThreadStageTimer>, slot: Res<SharedRenderStagesSlot>) {
+pub(crate) fn finish_native_frame(world: &World, started: Instant, timings: FrameCpuTimings) {
     perf::span!("render_thread", "iw4l.render", end);
-    let ms = timer
-        .0
-        .take()
-        .map(|started| started.elapsed().as_secs_f32() * 1000.0);
+    let Some(slot) = world.get_resource::<SharedRenderStagesSlot>() else {
+        return;
+    };
     if let Ok(mut guard) = slot.0.lock() {
-        guard.thread_ms = ms;
+        guard.thread_ms = Some(started.elapsed().as_secs_f32() * 1000.0);
         guard.thread_closed = true;
-    }
-}
-
-fn publish_render_frame(slot: Res<SharedRenderStagesSlot>) {
-    if let Ok(mut guard) = slot.0.lock()
-        && guard.thread_closed
-    {
+        guard.extract_commands_ms = Some(0.0);
+        guard.prepare_assets_ms = Some(timings.prepare_assets);
+        guard.create_views_ms = Some(timings.create_views);
+        guard.prepare_views_ms = Some(timings.prepare_views);
+        guard.prepare_ms = Some(timings.prepare);
+        guard.render_ms = Some(timings.render);
+        guard.prepare_meshes_ms = Some(0.0);
+        guard.specialize_ms = Some(0.0);
+        guard.queue_ms = Some(0.0);
+        guard.phase_sort_ms = Some(0.0);
         guard.publish_render_frame();
     }
 }
-stage_timer!(
-    ExtractCommandsStageTimer,
-    extract_commands_stage_start,
-    extract_commands_stage_end,
-    extract_commands_ms
-);
-stage_timer!(
-    PrepareAssetsStageTimer,
-    prepare_assets_stage_start,
-    prepare_assets_stage_end,
-    prepare_assets_ms
-);
-stage_timer!(
-    PrepareMeshesStageTimer,
-    prepare_meshes_stage_start,
-    prepare_meshes_stage_end,
-    prepare_meshes_ms
-);
-stage_timer!(
-    CreateViewsStageTimer,
-    create_views_stage_start,
-    create_views_stage_end,
-    create_views_ms
-);
-stage_timer!(
-    SpecializeStageTimer,
-    specialize_stage_start,
-    specialize_stage_end,
-    specialize_ms
-);
-stage_timer!(
-    PrepareViewsStageTimer,
-    prepare_views_stage_start,
-    prepare_views_stage_end,
-    prepare_views_ms
-);
-stage_timer!(
-    QueueStageTimer,
-    queue_stage_start,
-    queue_stage_end,
-    queue_ms
-);
-stage_timer!(
-    PhaseSortStageTimer,
-    phase_sort_stage_start,
-    phase_sort_stage_end,
-    phase_sort_ms
-);
-stage_timer!(
-    PrepareStageTimer,
-    prepare_stage_start,
-    prepare_stage_end,
-    prepare_ms
-);
-#[derive(Resource, Default)]
-struct RenderStageTimer(Option<Instant>);
 
-fn render_stage_start(mut timer: ResMut<RenderStageTimer>) {
-    timer.0 = Some(Instant::now());
-    perf::span!("render_render", "iw4l.render", begin);
-}
-fn render_stage_end(mut timer: ResMut<RenderStageTimer>, slot: Res<SharedRenderStagesSlot>) {
-    perf::span!("render_render", "iw4l.render", end);
-    let ms = timer
-        .0
-        .take()
-        .map(|started| started.elapsed().as_secs_f32() * 1000.0);
-    if let Ok(mut guard) = slot.0.lock() {
-        guard.render_ms = ms;
-    }
-}
 #[derive(Resource, Default)]
 struct GraphPresentMark(Option<Instant>);
 
@@ -886,13 +807,18 @@ pub(crate) fn native_graph_submitted(
     }
 }
 
-fn stamp_graph_present(mark: Res<GraphPresentMark>, slot: Res<SharedRenderStagesSlot>) {
-    let Some(started) = mark.0 else {
+pub(crate) fn stamp_graph_present(world: &World) {
+    let Some(started) = world
+        .get_resource::<GraphPresentMark>()
+        .and_then(|mark| mark.0)
+    else {
         return;
     };
-    let ms = started.elapsed().as_secs_f32() * 1000.0;
+    let Some(slot) = world.get_resource::<SharedRenderStagesSlot>() else {
+        return;
+    };
     if let Ok(mut guard) = slot.0.lock() {
-        guard.graph_present_ms = Some(ms);
+        guard.graph_present_ms = Some(started.elapsed().as_secs_f32() * 1000.0);
     }
 }
 
@@ -910,110 +836,25 @@ pub fn register_render_frame_diag(app: &mut App) {
     };
 
     render_app.insert_resource(slot.clone());
-    render_app.init_resource::<ThreadStageTimer>();
-    render_app.init_resource::<RenderStageTimer>();
-    render_app.init_resource::<ExtractCommandsStageTimer>();
-    render_app.init_resource::<PrepareAssetsStageTimer>();
-    render_app.init_resource::<PrepareMeshesStageTimer>();
-    render_app.init_resource::<CreateViewsStageTimer>();
-    render_app.init_resource::<SpecializeStageTimer>();
-    render_app.init_resource::<PrepareViewsStageTimer>();
-    render_app.init_resource::<QueueStageTimer>();
-    render_app.init_resource::<PhaseSortStageTimer>();
-    render_app.init_resource::<PrepareStageTimer>();
     render_app.init_resource::<GraphPresentMark>();
 
-    let mut default_extract = render_app.take_extract();
-    let extract_slot = slot.clone();
-    render_app.set_extract(move |main_world, render_world| {
-        let _body = perf::span!("extract_body", "iw4l.render");
-        if let Ok(mut guard) = extract_slot.0.lock() {
-            guard.begin_render_frame();
-        }
-        let started = Instant::now();
-        if let Some(f) = default_extract.as_mut() {
-            f(main_world, render_world);
-        }
-        let ms = started.elapsed().as_secs_f32() * 1000.0;
-        if let Ok(mut guard) = extract_slot.0.lock() {
-            guard.extract_ms = Some(ms);
-        }
-    });
+    let mut driver = render_app.world_mut().resource_mut::<NativeFrameDriver>();
+    driver.begin_transfer = Some(begin_transfer);
+    driver.finish_transfer = Some(finish_transfer);
+}
 
-    render_app.add_systems(
-        NativeRender,
-        (
-            thread_stage_start.before(NativeRenderStage::ExtractCommands),
-            thread_stage_end.after(NativeRenderStage::PostCleanup),
-            publish_render_frame.after(thread_stage_end),
-            extract_commands_stage_start.before(NativeRenderStage::ExtractCommands),
-            extract_commands_stage_end
-                .after(NativeRenderStage::ExtractCommands)
-                .before(NativeRenderStage::PrepareAssets),
-            prepare_assets_stage_start
-                .after(NativeRenderStage::ExtractCommands)
-                .before(NativeRenderStage::PrepareAssets),
-            prepare_assets_stage_end
-                .after(NativeRenderStage::PrepareAssets)
-                .before(NativeRenderStage::PrepareMeshes),
-            prepare_meshes_stage_start
-                .after(NativeRenderStage::PrepareAssets)
-                .before(NativeRenderStage::PrepareMeshes),
-            prepare_meshes_stage_end
-                .after(NativeRenderStage::PrepareMeshes)
-                .before(NativeRenderStage::CreateViews),
-            create_views_stage_start
-                .after(NativeRenderStage::PrepareMeshes)
-                .before(NativeRenderStage::CreateViews),
-            create_views_stage_end
-                .after(NativeRenderStage::CreateViews)
-                .before(NativeRenderStage::Specialize),
-            specialize_stage_start
-                .after(NativeRenderStage::CreateViews)
-                .before(NativeRenderStage::Specialize),
-        ),
-    );
-    render_app.add_systems(
-        NativeRender,
-        (
-            specialize_stage_end
-                .after(NativeRenderStage::Specialize)
-                .before(NativeRenderStage::PrepareViews),
-            prepare_views_stage_start
-                .after(NativeRenderStage::Specialize)
-                .before(NativeRenderStage::PrepareViews),
-            prepare_views_stage_end
-                .after(NativeRenderStage::PrepareViews)
-                .before(NativeRenderStage::Queue),
-            queue_stage_start
-                .after(NativeRenderStage::PrepareViews)
-                .before(NativeRenderStage::Queue),
-            queue_stage_end
-                .after(NativeRenderStage::Queue)
-                .before(NativeRenderStage::PhaseSort),
-            phase_sort_stage_start
-                .after(NativeRenderStage::Queue)
-                .before(NativeRenderStage::PhaseSort),
-            phase_sort_stage_end
-                .after(NativeRenderStage::PhaseSort)
-                .before(NativeRenderStage::Prepare),
-            prepare_stage_start
-                .after(NativeRenderStage::PhaseSort)
-                .before(NativeRenderStage::Prepare),
-            prepare_stage_end
-                .after(NativeRenderStage::Prepare)
-                .before(NativeRenderStage::Render),
-            render_stage_start
-                .after(NativeRenderStage::Prepare)
-                .before(NativeRenderStage::Render),
-            render_stage_end
-                .after(NativeRenderStage::Render)
-                .before(NativeRenderStage::Cleanup),
-            stamp_graph_present
-                .after(render_stage_end)
-                .before(NativeRenderStage::Cleanup),
-        ),
-    );
+fn begin_transfer(render: &World) {
+    perf::span!("extract_body", "iw4l.render", begin);
+    if let Ok(mut guard) = render.resource::<SharedRenderStagesSlot>().0.lock() {
+        guard.begin_render_frame();
+    }
+}
+
+fn finish_transfer(render: &World, elapsed_ms: f32) {
+    perf::span!("extract_body", "iw4l.render", end);
+    if let Ok(mut guard) = render.resource::<SharedRenderStagesSlot>().0.lock() {
+        guard.extract_ms = Some(elapsed_ms);
+    }
 }
 
 pub(crate) const GPU_SPAN_COLOUR: &str = "iw4_colour";
@@ -1128,7 +969,7 @@ pub fn sample_render_frame_diag(
     slot: Res<SharedRenderStagesSlot>,
     mut diag: ResMut<RenderFrameDiag>,
     timings: Option<Res<NativeTimingResults>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut last_gpu_batch: Local<Option<u64>>,
 ) {
     if let Ok(mut guard) = slot.0.lock() {
@@ -1428,8 +1269,8 @@ pub fn sample_render_frame_diag(
     diag.drawn_entities = None;
     diag.drawn_index_count = None;
     diag.present_mode = windows
-        .iter()
-        .next()
+        .as_deref()
+        .map(|runtime| &runtime.window)
         .map(|w| format!("{:?}", w.present_mode));
 
     static FRAMES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);

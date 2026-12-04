@@ -1,8 +1,12 @@
 use audio::AudioPlugin;
-use bevy::{log::LogPlugin, prelude::*};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_log::LogPlugin;
+use bevy_utils::default;
 use bots::BotsPlugin;
 use console::ConsolePlugin;
 use frame::RuntimeRole;
+use frame::window::WindowPlugin;
 use hud::HudPlugin;
 use net::NetPlugin;
 use render::RenderPlugin;
@@ -33,23 +37,6 @@ pub fn add_runtime_plugins_with_role(app: &mut App, role: RuntimeRole) {
         .add_plugins(theater::TheaterPlugin)
         .add_plugins(RenderPlugin)
         .add_plugins(SessionPlugin);
-
-    if let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
-        // Measured: multithreaded render schedules compete with camera prepare's own
-        // frame preparation lanes for the same workers and lose ~5% fps.
-        render_app.edit_schedule(frame::NativeSceneView, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-        });
-        render_app.edit_schedule(frame::NativeOverlayView, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-        });
-        render_app.edit_schedule(frame::render_runtime::NativeRender, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-        });
-        render_app.edit_schedule(frame::render_runtime::ExtractSchedule, |schedule| {
-            schedule.set_executor(bevy::ecs::schedule::SingleThreadedExecutor::new());
-        });
-    }
 }
 
 pub fn assemble_listen_app() -> App {
@@ -62,7 +49,7 @@ pub fn assemble_listen_app() -> App {
     app
 }
 
-pub fn default_plugins_with_quiet_log(mut window: WindowPlugin) -> bevy::app::PluginGroupBuilder {
+pub fn default_plugins_with_quiet_log(mut window: WindowPlugin) -> bevy_app::PluginGroupBuilder {
     if let Some(primary) = window.primary_window.as_mut() {
         primary.desired_maximum_frame_latency = core::num::NonZeroU32::new(frame_latency());
     }
@@ -85,17 +72,30 @@ pub fn default_plugins_with_quiet_log(mut window: WindowPlugin) -> bevy::app::Pl
         gpu.info.name,
         gpu.info.backend
     );
-    let plugins = DefaultPlugins
-        .set(window)
-        .set(LogPlugin {
-            filter: "warn,iw4l=info".into(),
-            level: bevy::log::Level::WARN,
-            ..default()
-        })
-        .add(NativeGpuOwner(gpu));
+    let plugins = RuntimePlugins.build().add(window).add(NativeGpuOwner(gpu));
     if pipelined_rendering() {
         plugins.add(crate::native_render_worker::NativeRenderWorkerPlugin)
     } else {
+        plugins
+    }
+}
+
+struct RuntimePlugins;
+
+impl PluginGroup for RuntimePlugins {
+    fn build(self) -> bevy_app::PluginGroupBuilder {
+        let plugins = bevy_app::PluginGroupBuilder::start::<Self>()
+            .add(bevy_app::PanicHandlerPlugin)
+            .add(LogPlugin {
+                filter: "warn,iw4l=info".into(),
+                level: bevy_log::Level::WARN,
+                ..default()
+            })
+            .add(TaskPoolPlugin::default())
+            .add(bevy_time::TimePlugin)
+            .add(bevy_transform::TransformPlugin);
+        #[cfg(any(all(unix, not(target_os = "horizon")), windows))]
+        let plugins = plugins.add(bevy_app::TerminalCtrlCHandlerPlugin);
         plugins
     }
 }

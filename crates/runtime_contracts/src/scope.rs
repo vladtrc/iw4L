@@ -2,10 +2,6 @@
 //! caller's runtime and can be transferred or retired without a scheduler.
 use crate::MatchKey;
 
-#[cfg(feature = "bevy-compat")]
-use bevy_state::prelude::*;
-
-#[cfg_attr(feature = "bevy-compat", derive(States))]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum MatchScope {
     #[default]
@@ -14,8 +10,6 @@ pub enum MatchScope {
     Live,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(SubStates))]
-#[cfg_attr(feature="bevy-compat",source(MatchScope = MatchScope::Live))]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum RoundPhase {
     #[default]
@@ -23,13 +17,19 @@ pub enum RoundPhase {
     Playing,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(SubStates))]
-#[cfg_attr(feature="bevy-compat",source(MatchScope = MatchScope::Live))]
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
 pub enum Timeline {
     #[default]
     Live,
     Killcam,
+}
+
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LifecycleTransition<S: Copy + Send + Sync + 'static> {
+    pub exited: Option<S>,
+    pub entered: Option<S>,
+    pub allow_same_state_transitions: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

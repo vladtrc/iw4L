@@ -21,7 +21,9 @@ use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, SmodelPlacement, smodel_ca
 use super::tess::xmodel::{XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan};
 use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use common::world_surface_rank;
 use dpvs_iw4::{GfxDrawSurf, pack_xmodel_rigid_skinned_draw_surf};
 use std::collections::HashSet;
@@ -843,7 +845,7 @@ pub(super) fn portal_caster_bound(
     let carry = destination.as_dmat4() * source.as_dmat4().inverse();
     bound.map(|b| render_scene::XModelCasterBound {
         origin: carry
-            .transform_point3(bevy::math::DVec3::from_array(b.origin.map(f64::from)))
+            .transform_point3(bevy_math::DVec3::from_array(b.origin.map(f64::from)))
             .as_vec3()
             .to_array(),
         radius: b.radius,

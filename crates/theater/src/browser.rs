@@ -1,4 +1,5 @@
 use crate::native_controls::{Control, directional, hit};
+use frame::window::WindowRuntime;
 use gpu_core::wgpu as rr;
 use render_scene::{NativeDevice, NativeQueue};
 use std::path::{Path, PathBuf};
@@ -10,7 +11,9 @@ use ui::native_ui::{
 };
 
 use async_task::Task;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use frame::{AppScreen, LaunchIdentity};
 use futures_lite::future;
 use replay::Playback;
@@ -308,7 +311,7 @@ fn draw_browser(
     font: Res<NativeUiFont>,
     device: Option<Res<NativeDevice>>,
     queue: Option<Res<NativeQueue>>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     screen: Res<AppScreen>,
     mut menus: MessageWriter<frame::UiMenuRequest>,
     mut ui: ResMut<NativeUi>,
@@ -319,7 +322,7 @@ fn draw_browser(
         browser.presented = None;
         return;
     }
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         ui.theater_browser = None;
         browser.controls.clear();
         return;

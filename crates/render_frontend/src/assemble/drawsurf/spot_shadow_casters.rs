@@ -1,5 +1,7 @@
-use bevy::platform::collections::{HashMap, HashSet};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_platform::collections::{HashMap, HashSet};
 use lighting_iw4::{
     GFX_LIGHT_TYPE_SPOT, SPOT_SHADOW_ENT_MARK_LEN, SPOT_SHADOW_SCORE_LUMA,
     SPOT_SHADOW_SM_LIGHT_CAP, SpotShadowChooseDvars, SpotShadowHistory, SpotShadowableLight,

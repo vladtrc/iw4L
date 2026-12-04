@@ -4,7 +4,9 @@ use std::sync::Arc;
 use crate::runtime::AudioRuntime;
 use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use frame::{ClientSet, FxSoundPublished};
 use net::{LastAdoptedSnapshot, SvcLocalSound};
 
@@ -23,7 +25,7 @@ pub struct AmbientListener;
 #[derive(Resource, Clone)]
 pub struct SoundBank(pub Arc<SoundCatalog>);
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct TrackedCuePlayback<'w> {
     runtime: Res<'w, AudioRuntime>,
     feedback: ResMut<'w, CueFeedback>,
@@ -150,9 +152,9 @@ impl Plugin for PlayerSoundPlugin {
                 PreUpdate,
                 (
                     crate::ambient::start_sound_bank_compose
-                        .run_if(in_state(frame::MatchScope::Loading)),
+                        .run_if(frame::scope::in_scope(frame::MatchScope::Loading)),
                     crate::ambient::install_sound_bank
-                        .run_if(in_state(frame::MatchScope::Loading))
+                        .run_if(frame::scope::in_scope(frame::MatchScope::Loading))
                         .after(crate::ambient::start_sound_bank_compose),
                     crate::entity_events::bind_notetrack_sounds
                         .in_set(frame::InMatch)

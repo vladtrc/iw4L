@@ -1,5 +1,6 @@
-use bevy::prelude::*;
-use frame::render_runtime::{NativeRender, NativeRenderApp, NativeRenderStage};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::render_runtime::NativeRenderApp;
 use lighting_iw4::{
     MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_TILE_BYTES, MODEL_LIGHTING_TILE_DIM,
 };
@@ -21,12 +22,7 @@ pub(super) fn register(app: &mut App) {
     let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
         return;
     };
-    render_app
-        .init_resource::<ModelLightingTileUploads>()
-        .add_systems(
-            NativeRender,
-            upload_model_lighting_tiles.in_set(NativeRenderStage::PrepareResources),
-        );
+    render_app.init_resource::<ModelLightingTileUploads>();
 }
 
 /// Native atlas handles retain the allocation until all submitted frame writes retire.
@@ -65,4 +61,10 @@ fn upload_model_lighting_tiles(
             },
         );
     }
+}
+
+pub(super) fn prepare_frame(world: &mut bevy_ecs::prelude::World) {
+    world
+        .run_system_cached(upload_model_lighting_tiles)
+        .expect("native upload model lighting tiles");
 }

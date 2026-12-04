@@ -1,11 +1,16 @@
 use frame::ScopeApp;
+use frame::window::WindowRuntime;
 use render_scene::camera_state::SceneVisibility;
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use anim_iw4::{DOBJ_RADIUS_PARENT_ROOT, compute_bounds_radius};
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use bevy_math::prelude::*;
+use bevy_time::prelude::*;
+use bevy_transform::prelude::*;
 use frame::{LifeFrontPublished, PresentedPublished, ViewSubject, WorkerCmdSet};
 use math_iw4::vec3_length;
 use net::{ClientSet, FrameClock, LocalPresentClient, PresentedSnapshot, ViewweaponAim};
@@ -332,7 +337,7 @@ pub fn spawn_pending_fpv(
         parent.spawn((
             FpvViewmodel,
             FpvPlacementRoot,
-            DespawnOnExit(frame::MatchScope::Live),
+            frame::ScopedEntity(frame::MatchScope::Live),
             Transform::IDENTITY,
             SceneVisibility::Visible,
         ));
@@ -1091,7 +1096,7 @@ impl FpvPlacement<'_, '_> {
     fn apply(
         &mut self,
         presentation: net::LocalPresentation,
-        windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+        windows: Option<Res<WindowRuntime>>,
         view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
     ) {
         let (view, settings) = view_settings;
@@ -1249,7 +1254,7 @@ impl FpvPlacement<'_, '_> {
             overlay_reticle,
         );
         let xhair = if self.kick.horiz_fov_deg > 0.0 {
-            if let Ok(window) = windows.single() {
+            if let Some(window) = windows.as_deref().map(|runtime| &runtime.window) {
                 let height = window.height().max(1.0);
                 let aspect = window.width() / height;
                 let (tan_x, tan_y) = tan_half_fov(self.kick.horiz_fov_deg, aspect);
@@ -1316,7 +1321,7 @@ impl FpvPlacement<'_, '_> {
 
 pub fn apply_fpv_placement(
     presentation: net::LocalPresentation,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
     mut placement: FpvPlacement,
 ) {

@@ -3,7 +3,9 @@ use std::collections::HashMap;
 
 use asset_game::MenuCatalog;
 use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 
 use crate::chrome::text_width;
 use crate::draw2d::{Draw2dCmd, Draw2dOp, Draw2dProvenance};

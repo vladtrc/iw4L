@@ -1,6 +1,8 @@
 use asset_game::{WeaponFpvFacts, WeaponKickFacts};
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use frame::{LifeStarted, ViewSubject};
 use hud_iw4::{
     CG_FOV_MIN_DEFAULT, CG_FOV_SCALE_DEFAULT, FovInputs, WeaponAdsOverlayFacts, calc_fov_from_ads,

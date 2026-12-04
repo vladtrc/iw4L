@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use net::LastAdoptedSnapshot;
 use net::transport::udp_session::UdpClientLink;
 

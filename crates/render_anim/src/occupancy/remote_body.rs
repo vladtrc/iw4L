@@ -19,8 +19,12 @@ use crate::{
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use asset_model::ModelSkel;
 use assets::{PreparedBodies, PreparedWeapons, PreparedWorldWeapons};
-use bevy::ecs::query::QueryData;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::query::QueryData;
+use bevy_math::prelude::*;
+use bevy_time::prelude::*;
+use bevy_transform::prelude::*;
 use entity_iw4::{ET_PLAYER, ET_PLAYER_CORPSE};
 use frame::ScopeApp;
 use frame::{ModelLightingSeated, ViewSubject, WorkerCmdSet};
@@ -526,7 +530,7 @@ fn occupy_remote_scene_ents(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct RemoteBodyResources<'w> {
     models: Option<Res<'w, assets::PreparedModelContent>>,
     level: Option<Res<'w, net::ClientLevel>>,
@@ -1603,7 +1607,7 @@ fn enqueue_remote_body_lighting(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct RemoteBodyPublisher<'w, 's> {
     plan: ResMut<'w, RemoteBodyDrawPlan>,
     last_catalog: Local<'s, Option<Arc<render_material::RuntimeMaterialCatalog>>>,

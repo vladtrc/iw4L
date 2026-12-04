@@ -1,7 +1,6 @@
-use bevy::{
-    prelude::*,
-    window::{MonitorSelection, PresentMode, PrimaryWindow},
-};
+use bevy_ecs::prelude::*;
+use frame::window::PresentMode;
+use frame::window::WindowRuntime;
 use std::collections::BTreeMap;
 
 #[derive(Resource, Clone, Debug, Default)]
@@ -26,7 +25,7 @@ pub struct PresentModeOverride(pub PresentMode);
 pub(crate) fn apply_window_settings(
     settings: Res<frame::GameSettings>,
     present_override: Option<Res<PresentModeOverride>>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
+    mut windows: Option<ResMut<WindowRuntime>>,
     mut applied: Local<Option<(frame::DisplayResolution, bool, PresentMode)>>,
 ) {
     let present_mode = present_override.map_or_else(
@@ -43,7 +42,7 @@ pub(crate) fn apply_window_settings(
     if applied.as_ref() == Some(&display) {
         return;
     }
-    let Ok(mut window) = windows.single_mut() else {
+    let Some(window) = windows.as_deref_mut().map(|runtime| &mut runtime.window) else {
         return;
     };
     // Fullscreen covers the display; there the resolution sets the render size.
@@ -53,9 +52,9 @@ pub(crate) fn apply_window_settings(
             .set_physical_resolution(settings.resolution.width, settings.resolution.height);
     }
     window.mode = if settings.fullscreen {
-        bevy::window::WindowMode::BorderlessFullscreen(MonitorSelection::Current)
+        frame::window::WindowMode::BorderlessFullscreen
     } else {
-        bevy::window::WindowMode::Windowed
+        frame::window::WindowMode::Windowed
     };
     window.present_mode = present_mode;
     *applied = Some(display);

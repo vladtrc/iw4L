@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_time::prelude::*;
 use frame::ScopeApp;
 use frame::{RuntimeRole, SessionSwapApplied};
 use net::{
@@ -122,7 +124,15 @@ impl Plugin for ReplayPlugin {
             .init_resource::<ReplayDiagnostics>()
             .init_resource::<PendingReplayArm>()
             .scoped::<ClipRing>(frame::MatchScope::Live)
-            .add_systems(OnEnter(frame::MatchScope::Absent), cancel_pending_playback);
+            .on_scope_enter(
+                frame::MatchScope::Absent,
+                frame::ScopeEnterPhase::Derive,
+                |world| {
+                    world
+                        .run_system_cached(cancel_pending_playback)
+                        .expect("lifecycle cancel_pending_playback");
+                },
+            );
         let role = app.world().get_resource::<RuntimeRole>().copied();
         if role.is_some_and(|role| role.runs_authority() || role == RuntimeRole::Replay) {
             app.add_systems(
@@ -156,7 +166,7 @@ impl Plugin for ReplayPlugin {
 }
 
 fn cancel_pending_playback(
-    mut transitions: MessageReader<StateTransitionEvent<frame::MatchScope>>,
+    mut transitions: MessageReader<frame::LifecycleTransition<frame::MatchScope>>,
     mut pending: ResMut<PendingReplayArm>,
 ) {
     for transition in transitions.read() {

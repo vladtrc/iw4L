@@ -1,8 +1,8 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bevy::prelude::*;
-use frame::render_runtime::Extract;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::assemble::drawsurf::tess::fx::FxCodeMeshPlan;
 use render_frontend::assemble::drawsurf::tess::glass::GfxGlassMeshPlan;
 use render_frontend::assemble::drawsurf::tess::mark::GfxMarkMeshPlan;
@@ -109,30 +109,31 @@ fn smodel_colour_extract_counts(plan: Option<&SmodelGpuPlan>) -> (usize, usize) 
     }
 }
 
-pub fn extract_exact_colour(
-    mut world: ResMut<InstalledRenderWorld>,
-    sealed: Extract<Option<Res<PublishedRenderFrame>>>,
-    mut existing: ResMut<PublishedRenderFrame>,
-    mut focus_submit: ResMut<render_gpu::FocusedOwnerSubmitState>,
-    slot: Option<Res<SharedRenderStagesSlot>>,
-) {
+pub fn extract_exact_colour(main: &World, render: &mut World) {
+    let slot = render.get_resource::<SharedRenderStagesSlot>().cloned();
+    let sealed = main.get_resource::<PublishedRenderFrame>();
     let started = Instant::now();
-    focus_submit.emit(
-        &existing.frame_products,
-        None,
-        None,
-        render_gpu::FocusedOwnerSubmitReport {
-            terminal: "render_not_scheduled",
-            prepared_surfaces: 0,
-            prepared_passes: 0,
-            drawn_passes: 0,
+    render.resource_scope(
+        |render, mut focus_submit: Mut<render_gpu::FocusedOwnerSubmitState>| {
+            focus_submit.emit(
+                &render.resource::<PublishedRenderFrame>().frame_products,
+                None,
+                None,
+                render_gpu::FocusedOwnerSubmitReport {
+                    terminal: "render_not_scheduled",
+                    prepared_surfaces: 0,
+                    prepared_passes: 0,
+                    drawn_passes: 0,
+                },
+            );
         },
     );
-    if let Some(sealed) = sealed.as_ref() {
-        *world = sealed.world().clone();
-        *existing = (**sealed).clone();
+    if let Some(sealed) = sealed {
+        *render.resource_mut::<InstalledRenderWorld>() = sealed.world().clone();
+        *render.resource_mut::<PublishedRenderFrame>() = sealed.clone();
     } else {
-        clear_colour(&mut world, &mut existing);
+        *render.resource_mut::<InstalledRenderWorld>() = Default::default();
+        *render.resource_mut::<PublishedRenderFrame>() = Default::default();
     }
     if let Some(slot) = slot {
         slot.stamp_extract_products(started.elapsed().as_secs_f32() * 1000.0, 1, 0);
@@ -694,43 +695,37 @@ fn frame_submission_matches(
     })
 }
 
-pub fn extract_image_handles(
-    mut commands: Commands,
-    handles: Extract<Option<Res<render_frontend::assemble::drawsurf::RuntimeImageHandles>>>,
-    existing: Option<ResMut<ExtractedRuntimeImageHandles>>,
-    slot: Option<Res<SharedRenderStagesSlot>>,
-) {
-    let Some(handles) = handles.as_ref() else {
-        commands.insert_resource(ExtractedRuntimeImageHandles::default());
+pub fn extract_image_handles(main: &World, render: &mut World) {
+    let slot = render.get_resource::<SharedRenderStagesSlot>().cloned();
+    let handles = main.get_resource::<render_frontend::assemble::drawsurf::RuntimeImageHandles>();
+    let Some(handles) = handles else {
+        render.insert_resource(ExtractedRuntimeImageHandles::default());
         return;
     };
     let started = Instant::now();
     let extract_images_arc = 1;
-    let next = (**handles).clone();
-    if let Some(mut existing) = existing {
+    let next = handles.clone();
+    if let Some(mut existing) = render.get_resource_mut::<ExtractedRuntimeImageHandles>() {
         existing.handles = next;
     } else {
-        commands.insert_resource(ExtractedRuntimeImageHandles { handles: next });
+        render.insert_resource(ExtractedRuntimeImageHandles { handles: next });
     }
     if let Some(slot) = slot {
         slot.stamp_extract_images(started.elapsed().as_secs_f32() * 1000.0, extract_images_arc);
     }
 }
 
-pub fn extract_postfx(
-    runtime: Extract<Option<Res<render_frontend::assemble::drawsurf::MaterialGeneration>>>,
-    samplers: Extract<Option<Res<SamplerTable>>>,
-    view_frames: (
-        Extract<Res<render_frontend::assemble::drawsurf::dof::DofFrame>>,
-        Extract<Res<render_frontend::assemble::drawsurf::water_sheeting::WaterSheetingView>>,
-    ),
-    film: Extract<Res<render_frontend::assemble::drawsurf::FilmVisionView>>,
-    glow_dvars: Extract<Res<render_frontend::assemble::drawsurf::dof::GlowDvars>>,
-    draw_method: Extract<Res<render_frontend::assemble::drawsurf::ColourDrawMethod>>,
-    mut extracted: ResMut<render_gpu::ExtractedPostFx>,
-) {
+pub fn extract_postfx(main: &World, render: &mut World) {
+    let mut extracted = render.resource_mut::<render_gpu::ExtractedPostFx>();
+    let runtime = main.get_resource::<render_frontend::assemble::drawsurf::MaterialGeneration>();
+    let samplers = main.get_resource::<SamplerTable>();
+    let film = main.resource::<render_frontend::assemble::drawsurf::FilmVisionView>();
+    let glow_dvars = main.resource::<render_frontend::assemble::drawsurf::dof::GlowDvars>();
+    let draw_method = main.resource::<render_frontend::assemble::drawsurf::ColourDrawMethod>();
     use render_frontend::assemble::drawsurf::postfx_plan::RuntimePostFxResources;
-    let (frame, water) = view_frames;
+    let frame = main.resource::<render_frontend::assemble::drawsurf::dof::DofFrame>();
+    let water =
+        main.resource::<render_frontend::assemble::drawsurf::water_sheeting::WaterSheetingView>();
     let films = runtime.as_ref().and_then(|r| match &r.postfx {
         RuntimePostFxResources::Ready(films) => Some(films),
         _ => None,
@@ -802,7 +797,7 @@ pub fn extract_postfx(
             r_glow: glow_dvars.enable || film.script_forced,
             r_fullbright: !film.script_forced
                 && matches!(
-                    **draw_method,
+                    *draw_method,
                     render_frontend::assemble::drawsurf::ColourDrawMethod::Fullbright
                 ),
             ..render_gpu::GlowFrame::from_vision(extracted.vision)
@@ -812,21 +807,15 @@ pub fn extract_postfx(
     extracted.depth_sampler = samplers.as_ref().and_then(|s| s.decode(0x61).ok());
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub fn extract_geometry(
-    mut commands: Commands,
-    world: Extract<Option<Res<WorldDrawGpuPlan>>>,
-    smodel: Extract<Option<Res<SmodelGpuPlan>>>,
-    xmodel: Extract<Option<Res<XModelDrawPlan>>>,
-    runtime: Extract<Option<Res<render_frontend::assemble::drawsurf::MaterialGeneration>>>,
-    dpvs: Extract<Option<Res<render_frontend::prepare::scene::cull::DpvsFrameStats>>>,
-    spawn_job: Extract<Option<Res<render_gpu::GpuSubmitReady>>>,
-    existing: Option<ResMut<render_gpu::ExtractedDiagnosticGeometry>>,
-    slot: Option<Res<SharedRenderStagesSlot>>,
-) {
+pub fn extract_geometry(main: &World, render: &mut World) {
+    let slot = render.get_resource::<SharedRenderStagesSlot>().cloned();
+    let existing = render.get_resource_mut::<render_gpu::ExtractedDiagnosticGeometry>();
+    let world = main.get_resource::<WorldDrawGpuPlan>();
+    let smodel = main.get_resource::<SmodelGpuPlan>();
+    let xmodel = main.get_resource::<XModelDrawPlan>();
+    let runtime = main.get_resource::<render_frontend::assemble::drawsurf::MaterialGeneration>();
+    let dpvs = main.get_resource::<render_frontend::prepare::scene::cull::DpvsFrameStats>();
+    let spawn_job = main.get_resource::<render_gpu::GpuSubmitReady>();
     if !render_gpu::geometry_diagnostic_enabled() {
         return;
     }
@@ -870,11 +859,10 @@ pub fn extract_geometry(
             }
             return;
         }
-        let (_, _, world_ranges) = overlay_world_shares(world.as_ref().map(|plan| plan.as_ref()));
-        let (_, _, smodel_ranges) =
-            overlay_smodel_shares(smodel.as_ref().map(|plan| plan.as_ref()));
+        let (_, _, world_ranges) = overlay_world_shares(world);
+        let (_, _, smodel_ranges) = overlay_smodel_shares(smodel);
         let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) =
-            overlay_xmodel_shares(xmodel.as_ref().map(|plan| plan.as_ref()));
+            overlay_xmodel_shares(xmodel);
         existing.world_surface_ranges = world_ranges;
         existing.smodel_surface_ranges = smodel_ranges;
         existing.xmodel_vertices = xmodel_vertices;
@@ -887,12 +875,9 @@ pub fn extract_geometry(
         }
         return;
     }
-    let (world_vertices, world_indices, world_surface_ranges) =
-        overlay_world_shares(world.as_ref().map(|plan| plan.as_ref()));
-    let (smodel_vertices, smodel_indices, smodel_surface_ranges) =
-        overlay_smodel_shares(smodel.as_ref().map(|plan| plan.as_ref()));
-    let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) =
-        overlay_xmodel_shares(xmodel.as_ref().map(|plan| plan.as_ref()));
+    let (world_vertices, world_indices, world_surface_ranges) = overlay_world_shares(world);
+    let (smodel_vertices, smodel_indices, smodel_surface_ranges) = overlay_smodel_shares(smodel);
+    let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) = overlay_xmodel_shares(xmodel);
     let next = render_gpu::ExtractedDiagnosticGeometry {
         generation,
         overlay_gpu_wait,
@@ -911,17 +896,15 @@ pub fn extract_geometry(
     if let Some(mut existing) = existing {
         *existing = next;
     } else {
-        commands.insert_resource(next);
+        render.insert_resource(next);
     }
     if let Some(slot) = slot {
         slot.stamp_extract_diag(started.elapsed().as_secs_f32() * 1000.0);
     }
 }
 
-pub fn extract_model_lighting_tiles(
-    mut main_world: ResMut<frame::render_runtime::MainWorld>,
-    mut uploads: ResMut<render_gpu::ModelLightingTileUploads>,
-) {
+pub fn extract_model_lighting_tiles(main_world: &mut World, render: &mut World) {
+    let mut uploads = render.resource_mut::<render_gpu::ModelLightingTileUploads>();
     let pending = main_world
         .get_resource::<render_scene::ModelLightingAtlasTileWrites>()
         .is_some_and(|writes| !writes.tiles.is_empty());

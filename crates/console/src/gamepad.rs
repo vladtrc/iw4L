@@ -1,22 +1,23 @@
-use bevy::ecs::system::SystemParam;
-use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton, GamepadConnection, GamepadEvent};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use bevy_math::prelude::*;
+use bevy_time::prelude::*;
+use frame::controller::{Gamepad, GamepadAxis, GamepadButton, GamepadEvent, Gamepads, PadId};
+use frame::window::WindowRuntime;
 use frame::{UiMenuKey, UiMenuRequest};
 
 #[derive(SystemParam)]
-pub(crate) struct ActiveGamepad<'w, 's> {
-    gamepads: Query<'w, 's, &'static Gamepad>,
+pub(crate) struct ActiveGamepad<'w> {
+    gamepads: Res<'w, Gamepads>,
     active: Res<'w, frame::ActivePad>,
 }
 
-impl ActiveGamepad<'_, '_> {
+impl ActiveGamepad<'_> {
     pub(crate) fn get(&self) -> Option<&Gamepad> {
-        self.active
-            .0
-            .and_then(|entity| self.gamepads.get(entity).ok())
+        self.active.0.and_then(|id| self.gamepads.get(id))
     }
 
-    pub(crate) fn entity(&self) -> Option<Entity> {
+    pub(crate) fn id(&self) -> Option<PadId> {
         self.active.0
     }
 }
@@ -88,73 +89,74 @@ pub(crate) fn shaped_look(look: Vec2, settings: &frame::GameSettings) -> Vec2 {
 
 #[derive(Default)]
 pub(crate) struct PadActivity {
-    axes: std::collections::HashMap<(Entity, GamepadAxis), f32>,
-    buttons: std::collections::HashMap<(Entity, GamepadButton), f32>,
+    axes: std::collections::HashMap<(PadId, GamepadAxis), f32>,
+    buttons: std::collections::HashMap<(PadId, GamepadButton), f32>,
 }
 
 pub(crate) fn track_active_pad(
-    gamepads: Query<&Gamepad>,
-    mut events: MessageReader<GamepadEvent>,
+    gamepads: Res<Gamepads>,
     mut active: ResMut<frame::ActivePad>,
     mut devices: ResMut<frame::InputDevices>,
     settings: Res<frame::GameSettings>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut activity: Local<PadActivity>,
 ) {
-    devices.focused = windows.single().map_or(true, |window| window.focused);
-    if active.0.is_some_and(|entity| gamepads.get(entity).is_err()) {
+    devices.focused = windows
+        .as_deref()
+        .is_none_or(|runtime| runtime.window.focused);
+    if active.0.is_some_and(|entity| !gamepads.contains(entity)) {
         active.0 = None;
     }
     let PadActivity { axes, buttons } = &mut *activity;
     axes.retain(|(entity, _), _| gamepads.contains(*entity));
     buttons.retain(|(entity, _), _| gamepads.contains(*entity));
     let mut connected = std::collections::HashSet::new();
-    for event in events.read() {
+    for &event in gamepads.events() {
         let activity = match event {
-            GamepadEvent::Connection(event) => {
-                if matches!(event.connection, GamepadConnection::Connected { .. }) {
-                    connected.insert(event.gamepad);
-                }
-                if matches!(event.connection, GamepadConnection::Disconnected) {
-                    axes.retain(|(entity, _), _| *entity != event.gamepad);
-                    buttons.retain(|(entity, _), _| *entity != event.gamepad);
-                    if active.0 == Some(event.gamepad) {
-                        active.0 = None;
-                    }
-                }
-                if matches!(event.connection, GamepadConnection::Connected { .. })
-                    && let Ok(pad) = gamepads.get(event.gamepad)
-                {
+            GamepadEvent::Connection {
+                id,
+                connected: true,
+            } => {
+                connected.insert(id);
+                if let Some(pad) = gamepads.get(id) {
                     for axis in [
                         GamepadAxis::LeftStickX,
                         GamepadAxis::LeftStickY,
                         GamepadAxis::RightStickX,
                         GamepadAxis::RightStickY,
                     ] {
-                        axes.insert((event.gamepad, axis), pad.get(axis).unwrap_or(0.0));
+                        axes.insert((id, axis), pad.get(axis).unwrap_or(0.0));
                     }
                 }
                 None
             }
-            GamepadEvent::Button(event) => {
-                let previous = buttons
-                    .insert((event.entity, event.button), event.value)
-                    .unwrap_or(0.0);
-                (event.value >= 0.55 && previous < 0.55).then_some(event.entity)
+            GamepadEvent::Connection {
+                id,
+                connected: false,
+            } => {
+                axes.retain(|(pad, _), _| *pad != id);
+                buttons.retain(|(pad, _), _| *pad != id);
+                if active.0 == Some(id) {
+                    active.0 = None;
+                }
+                None
             }
-            GamepadEvent::Axis(event) => {
-                let previous = axes.entry((event.entity, event.axis)).or_insert(0.0);
-                let deadzone = match event.axis {
+            GamepadEvent::Button { id, button, value } => {
+                let previous = buttons.insert((id, button), value).unwrap_or(0.0);
+                (value >= 0.55 && previous < 0.55).then_some(id)
+            }
+            GamepadEvent::Axis { id, axis, value } => {
+                let previous = axes.entry((id, axis)).or_insert(0.0);
+                let deadzone = match axis {
                     GamepadAxis::LeftStickX | GamepadAxis::LeftStickY => settings.pad_deadzone_left,
                     _ => settings.pad_deadzone_right,
                 }
                 .max(0.15);
-                let meaningful =
-                    event.value.abs() > deadzone + 0.08 && (event.value - *previous).abs() > 0.12;
-                if meaningful || event.value.abs() < deadzone {
-                    *previous = event.value;
+                let meaningful = value.abs() > deadzone + 0.08 && (value - *previous).abs() > 0.12;
+                if meaningful || value.abs() < deadzone {
+                    *previous = value;
                 }
-                meaningful.then_some(event.entity)
+                meaningful.then_some(id)
             }
         };
         if let Some(entity) = activity.filter(|entity| {

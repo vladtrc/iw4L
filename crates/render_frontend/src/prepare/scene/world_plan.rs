@@ -1,7 +1,9 @@
 use render_scene::TextureHandle;
 use std::collections::HashMap;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use render_fx::{FxWorldColorImages, PreparedFxCatalog, PreparedTracers};
 
 use crate::assemble::drawsurf::{RuntimeImageHandles, RuntimeMaterial};

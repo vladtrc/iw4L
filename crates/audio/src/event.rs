@@ -45,7 +45,7 @@ pub struct AudioEvent {
 
 impl AudioEvent {
     pub fn from_entity(
-        entity: bevy::prelude::Entity,
+        entity: bevy_ecs::prelude::Entity,
         event: &net::DispatchedEntityEvent,
         ordinal: u16,
     ) -> Self {

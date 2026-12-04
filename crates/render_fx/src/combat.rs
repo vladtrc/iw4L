@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use fx::{FxMsec, FxSystemHost, PlayResult, SpawnFail, axis_from_hit_normal};
 use fx_iw4::{
     FX_IMPACT_EXIT_SURFACE_FLAG, FX_SURF_TYPE_FLESH, flesh_effect_index, impact_table_row,
@@ -190,7 +191,7 @@ pub fn explosion_fx_names<'a>(
     ExplosionFxNames { table, slot, row }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct ImpactFxPresentation<'w> {
     catalog: Option<Res<'w, PreparedFxCatalog>>,
     elem_infos: ResMut<'w, crate::PreparedFxElemInfos>,
@@ -200,7 +201,7 @@ struct ImpactFxPresentation<'w> {
     combat: ResMut<'w, CombatFxDump>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct PelletFxPresentation<'w, 's> {
     level: Option<Res<'w, net::ClientLevel>>,
     world_bolts: Query<'w, 's, &'static render_anim::RemoteFxBolts>,

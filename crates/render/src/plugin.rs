@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{ScopeApp, configure_render_sets};
 use net::ClientSet;
 
@@ -54,34 +55,30 @@ impl Plugin for RenderPlugin {
                 .in_set(ClientSet::Diag),
         );
         if let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
-            render_app.add_systems(
-                frame::render_runtime::ExtractSchedule,
-                (
-                    extract_gpu_load_progress,
-                    crate::extract::extract_exact_colour,
-                    crate::extract::extract_image_handles,
-                    crate::extract::extract_postfx,
-                    crate::extract::extract_model_lighting_tiles,
-                )
-                    .after(frame::ScopeSet::Install),
-            );
-            if render_gpu::geometry_diagnostic_enabled() {
-                render_app.add_systems(
-                    frame::render_runtime::ExtractSchedule,
-                    crate::extract::extract_geometry,
-                );
-            }
+            render_app
+                .world_mut()
+                .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+                .transfer_products = Some(transfer_products);
         }
     }
 }
 
-fn extract_gpu_load_progress(
-    mut main_world: ResMut<frame::render_runtime::MainWorld>,
-    working_set: Res<render_gpu::ColourWorkingSet>,
-    warmup: Res<render_gpu::WorldPipelineWarmup>,
-    skin_failure: Res<render_scene::SkinFailure>,
-    present_ack: Res<render_scene::WorldPresentAck>,
-) {
+fn transfer_products(main: &mut World, render: &mut World) {
+    extract_gpu_load_progress(main, render);
+    crate::extract::extract_exact_colour(main, render);
+    crate::extract::extract_image_handles(main, render);
+    crate::extract::extract_postfx(main, render);
+    crate::extract::extract_model_lighting_tiles(main, render);
+    if render_gpu::geometry_diagnostic_enabled() {
+        crate::extract::extract_geometry(main, render);
+    }
+}
+
+fn extract_gpu_load_progress(main_world: &mut World, render: &World) {
+    let working_set = render.resource::<render_gpu::ColourWorkingSet>();
+    let warmup = render.resource::<render_gpu::WorldPipelineWarmup>();
+    let skin_failure = render.resource::<render_scene::SkinFailure>();
+    let present_ack = render.resource::<render_scene::WorldPresentAck>();
     use render_frontend::prepare::scene::world_gpu::{GpuLoadProgress, OverlayWarmup};
 
     *main_world.resource_mut::<render_gpu::ColourWorkingSet>() = *working_set;

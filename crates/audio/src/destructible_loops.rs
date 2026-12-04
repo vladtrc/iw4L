@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 
 use asset_core::FamilyId;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use net::PresentedSnapshot;
 
 use crate::ambient::SoundBankNamespace;

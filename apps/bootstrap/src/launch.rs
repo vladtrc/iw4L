@@ -1,3 +1,6 @@
+use frame::window::Window;
+use frame::window::WindowPlugin;
+use gpu_core::colour::Rgba;
 use render_scene::camera_state::ClearColor;
 use std::path::PathBuf;
 
@@ -7,8 +10,10 @@ use asset_transport::{LoadProgress, find_runtime_common_mp, find_zone_file, list
 use assets::{
     LoadingPreviewSource, LoadingScreen, MatchLoadRequest, NamespaceSoundIwd, NamespaceTrees,
 };
-use bevy::prelude::*;
-use bevy::window::PresentMode;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_utils::default;
+use frame::window::PresentMode;
 use render::diag::acceptance::{
     ACCEPTANCE_HEIGHT, ACCEPTANCE_PRESENT_MODE, ACCEPTANCE_WIDTH, AcceptanceRun,
 };
@@ -604,7 +609,7 @@ fn run_menu(
         .insert_resource(StartupCommands {
             lines: console::startup_commands(),
         })
-        .insert_resource(ClearColor(Color::srgb(0.04, 0.045, 0.06)))
+        .insert_resource(ClearColor(Rgba::srgb(0.04, 0.045, 0.06)))
         .insert_resource({
             let mut layers = UiLayers::default();
             layers.show_only([UiLayer::Shell, UiLayer::Overlay]);
@@ -816,11 +821,6 @@ fn run_map(
     }
     app.add_plugins(crate::plugins::default_plugins_with_quiet_log(
         WindowPlugin {
-            exit_condition: if dedicated {
-                bevy::window::ExitCondition::DontExit
-            } else {
-                bevy::window::ExitCondition::OnAllClosed
-            },
             primary_window: (!dedicated).then(|| Window {
                 title: match config.role {
                     Role::Replay => format!("iw4l — play {}", config.zone),
@@ -880,7 +880,7 @@ fn run_map(
         .insert_resource(StartupCommands {
             lines: console::startup_commands(),
         })
-        .insert_resource(ClearColor(Color::BLACK))
+        .insert_resource(ClearColor(Rgba::BLACK))
         .insert_resource(AppScreen::Loading)
         .insert_resource({
             let mut layers = UiLayers::default();

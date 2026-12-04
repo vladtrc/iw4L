@@ -1,4 +1,4 @@
-use bevy::prelude::{Commands, Component, Entity, Local, Query, Res};
+use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res};
 use gpu_core::texture::{DepthPassLoads, DepthTarget};
 use render_scene::NativeDevice;
 use render_scene::camera_state::NormalizedRenderTarget;

@@ -1,6 +1,7 @@
 use std::path::{Component, Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::LaunchIdentity;
 use render::diag::capture::{CaptureQueue, CaptureRequest};
 

@@ -8,7 +8,8 @@ use asset_game::{WEAPON_ANIM_SLOTS, WeaponAnimations, WeaponFpvFacts};
 use asset_material::TS_COLOR_MAP;
 use asset_model::FpvMeshCatalog;
 use assets::{AssetEdge, FpvMeshIndex, PreparedWeapons};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_material::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
 use render_scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
@@ -966,7 +967,7 @@ fn refused_table(
     table
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct PrepareFpvInputs<'w> {
     viewer: net::LocalPresentation<'w>,
     weapons: Option<Res<'w, PreparedWeapons>>,

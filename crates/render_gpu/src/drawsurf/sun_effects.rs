@@ -1,8 +1,8 @@
 use crate::drawsurf::scene_depth::SceneDepthTexture;
-use bevy::prelude::{App, Commands, IntoScheduleConfigs, Res, ResMut, Resource};
+use bevy_app::prelude::App;
+use bevy_ecs::prelude::{Commands, Res, ResMut, Resource};
+use frame::NativeViewPasses;
 use frame::render_runtime::NativeRenderApp;
-use frame::render_runtime::NativeRenderStartup;
-use frame::{NativeSceneView, NativeViewStage};
 use render_frame::SunEffectsFrame;
 use render_scene::FrameViewTarget as ViewTarget;
 use render_scene::NativeRenderContext as RenderContext;
@@ -495,11 +495,13 @@ pub(super) fn register(app: &mut App) {
         return;
     };
     render_app
-        .add_systems(NativeRenderStartup, init_sun_effects)
-        .add_systems(
-            NativeSceneView,
-            draw_sun_effects.in_set(NativeViewStage::Sun),
-        );
+        .world_mut()
+        .resource_mut::<NativeViewPasses>()
+        .sun = Some(|world| {
+        world
+            .run_system_cached(draw_sun_effects)
+            .expect("native sun pass");
+    });
 }
 
 #[cfg(test)]
@@ -523,4 +525,10 @@ mod tests {
         let error = futures_lite::future::block_on(scope.pop());
         assert!(error.is_none(), "{error:?}");
     }
+}
+
+pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
+    world
+        .run_system_cached(init_sun_effects)
+        .expect("native init sun effects");
 }

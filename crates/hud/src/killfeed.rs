@@ -1,7 +1,8 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use hud_iw4::{
     GAME_MSG_WIN0_FADE_IN_TIME_MS, GAME_MSG_WIN0_FADE_OUT_TIME_MS, GAME_MSG_WIN0_LINE_COUNT,
     GAME_MSG_WIN0_MSG_TIME_MS, GAME_MSG_WIN0_SCROLL_TIME_MS, KILLICON_DIED, gamenotify_line,
@@ -291,7 +292,7 @@ fn text_cmd(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct KillfeedDisplay<'w, 's> {
     clock: Res<'w, FrameClock>,
     notifies: MessageReader<'w, 's, net::SvcGameNotify>,

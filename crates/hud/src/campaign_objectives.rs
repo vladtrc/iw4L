@@ -2,7 +2,9 @@ use crate::draw2d::{
     Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, TextRunFx, TextRunGlow, tessellate_fonts,
 };
 use crate::gpu_list::{HudTessPass, TessJob};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_transform::prelude::*;
 use frame::ScopeApp;
 use render_scene::camera_state::{Camera, Camera3d};
 use std::collections::HashMap;
@@ -41,7 +43,7 @@ pub(crate) fn register(app: &mut App) {
     );
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct ObjectiveDisplay<'w> {
     content: Option<Res<'w, assets::SessionPresentation>>,
     clock: Res<'w, net::FrameClock>,

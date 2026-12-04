@@ -1,6 +1,7 @@
 use crate::plugin::{Hold, WaitKind};
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use net::{SignonPhase, SignonState};
 use ui::{
     ClassChangeAllowed, ClassChangeBlockReason, ClassSelectHighlight, ClassSelectPhase,

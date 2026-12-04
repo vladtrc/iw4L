@@ -1,9 +1,13 @@
+use frame::window::WindowRuntime;
+use gpu_core::colour::Rgba;
 use render_scene::camera_state::{Camera, Camera2d, ClearColorConfig};
 use render_scene::{NativeDevice, NativeQueue};
 use std::time::Duration;
 
 use async_task::Task;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_utils::default;
 use futures_lite::future;
 
 use crate::native_ui::{
@@ -37,7 +41,7 @@ fn spawn_overlay_ui_camera(commands: &mut Commands) {
         Camera {
             order: 200,
 
-            clear_color: ClearColorConfig::Custom(Color::NONE),
+            clear_color: ClearColorConfig::Custom(Rgba::TRANSPARENT),
             ..default()
         },
         crate::UiCamera,
@@ -102,16 +106,15 @@ const STATUS_SLOTS: usize = 6;
 /// The table is redrawn about ten times a second; the letters keep their own
 /// per-frame animation.
 const STATUS_TABLE_PERIOD: Duration = Duration::from_millis(100);
-const LOADING_CLEAR: Color = Color::srgb(0.08, 0.09, 0.12);
-const STATUS_TOTAL: Color = Color::srgb(0.92, 0.93, 0.95);
-const STATUS_FAILED: Color = Color::srgb(1.0, 0.35, 0.25);
+const LOADING_CLEAR: Rgba = Rgba::srgb(0.08, 0.09, 0.12);
+const STATUS_TOTAL: Rgba = Rgba::srgb(0.92, 0.93, 0.95);
+const STATUS_FAILED: Rgba = Rgba::srgb(1.0, 0.35, 0.25);
 
-fn rgba(color: Color) -> [f32; 4] {
-    let c = color.to_srgba();
-    [c.red, c.green, c.blue, c.alpha]
+fn rgba(color: Rgba) -> [f32; 4] {
+    color.srgb_array()
 }
 
-fn shadow(canvas: &mut Canvas, x: f32, y: f32, size: f32, color: Color, text: &str) {
+fn shadow(canvas: &mut Canvas, x: f32, y: f32, size: f32, color: Rgba, text: &str) {
     canvas.text([x + 1.5, y + 1.5], size, [0., 0., 0., 0.75], text);
     canvas.text([x, y], size, rgba(color), text);
 }
@@ -120,11 +123,11 @@ fn shadow(canvas: &mut Canvas, x: f32, y: f32, size: f32, color: Color, text: &s
 pub(crate) struct LoadingCanvasState {
     preview: Option<TextureHandle>,
     slots: [Option<asset_transport::StageId>; STATUS_SLOTS],
-    rows: Vec<(String, String, String, Color)>,
+    rows: Vec<(String, String, String, Rgba)>,
     next_refresh: Option<std::time::Instant>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct LoadingPreviewRequest<'w> {
     source: Option<Res<'w, LoadingPreviewSource>>,
     inflight: Option<Res<'w, LoadingPreviewTask>>,
@@ -265,7 +268,7 @@ fn stack_previews(previews: &[Option<(u32, u32, Vec<u8>)>]) -> Option<(u32, u32,
     let width = previews.iter().flatten().map(|p| p.0).max()?;
     let height = previews.iter().flatten().map(|p| p.1).max()?;
     let bands = previews.len() as u32;
-    let clear = LOADING_CLEAR.to_srgba().to_u8_array();
+    let clear = LOADING_CLEAR.srgb_bytes();
     let mut pixels = clear.repeat((width * height) as usize);
     for y in 0..height {
         let band = (y * bands / height).min(bands - 1);
@@ -434,7 +437,7 @@ pub(crate) fn update_loading_screen(
     load: Option<Res<assets::LoadRuntime>>,
     mut state: ResMut<LoadingCanvasState>,
     mut ui: ResMut<NativeUi>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     roots: Query<Entity, Or<(With<LoadingRoot>, With<LoadingCamera>)>>,
 ) {
     let Some(screen) = screen.as_deref_mut() else {
@@ -454,7 +457,7 @@ pub(crate) fn update_loading_screen(
         screen,
         load.as_deref().and_then(|state| state.process.as_ref()),
     );
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         ui.loading = None;
         return;
     };
@@ -483,15 +486,15 @@ pub(crate) fn update_loading_screen(
         screen.title().chars().count(),
     );
     let inactive = if screen.preview_ready() {
-        Color::srgb(0.96, 0.96, 0.97)
+        Rgba::srgb(0.96, 0.96, 0.97)
     } else {
-        Color::srgb(0.42, 0.44, 0.47)
+        Rgba::srgb(0.42, 0.44, 0.47)
     };
     let mut x = left;
     for (i, letter) in screen.title().chars().enumerate() {
         let letter = letter.to_string();
         let color = if i == active {
-            Color::srgb(1., 0.62, 0.12)
+            Rgba::srgb(1., 0.62, 0.12)
         } else {
             inactive
         };
@@ -505,7 +508,7 @@ pub(crate) fn update_loading_screen(
             left,
             y,
             WORLD_FONT_PX,
-            Color::srgb(0.72, 0.74, 0.77),
+            Rgba::srgb(0.72, 0.74, 0.77),
             world,
         );
     }

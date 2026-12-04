@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use crate::native_ui::{NativeTexture, TextureHandle, TextureUpload};
 use async_task::Task;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use futures_lite::future;
 use gpu_core::wgpu as rr;
 

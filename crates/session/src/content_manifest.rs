@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use asset_core::{AssetKey, AssetKind};
 use asset_game::WeaponRegistry;
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 
 pub const SESSION_MANIFEST_SCHEME: u32 = 3;
 

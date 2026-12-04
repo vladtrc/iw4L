@@ -3,7 +3,8 @@ use crate::cue::CueHandle;
 use crate::cue_execution::CueTrigger;
 use crate::playback::TrackedCuePlayback;
 use crate::{SoundBank, SoundClass};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 
 #[derive(Resource, Default)]

@@ -1,6 +1,8 @@
 use std::hash::{Hash, Hasher};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 
 use crate::draw2d::{DRAW2D_QUAD_INDICES, Draw2dQuad};
 use crate::images::{HudGpuAccess, HudImages};
@@ -308,7 +310,7 @@ pub fn take_tess_body_cost() -> (f32, u32) {
     (ns as f32 / 1e6, jobs)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudTessWriter<'w> {
     surface: Res<'w, crate::surface::Hud2dSurface>,
     hud_images: ResMut<'w, HudImages>,

@@ -2,7 +2,10 @@ use render_scene::camera_state::{Camera, Camera3d};
 use std::collections::HashMap;
 
 use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use frame::UiPlaySound;
 use hud_iw4::{
     HE_TYPE_MATERIAL, HE_TYPE_PLAYERNAME, HE_TYPE_TENTHS_TIMER_DOWN, HE_TYPE_TENTHS_TIMER_STATIC,
@@ -193,7 +196,7 @@ fn face_color(color: [u8; 4]) -> [f32; 4] {
     color.map(|c| f32::from(c) / 255.0)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudElemDisplay<'w> {
     catalog: Option<Res<'w, assets::FrontendContent>>,
     strings: Option<Res<'w, assets::SessionPresentation>>,

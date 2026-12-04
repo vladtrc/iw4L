@@ -61,7 +61,10 @@ pub use colour_submit::{
     cached_lighting_port_variant, colour_ports_static, dump_shader_program_names,
     dump_sorted_material_names, surface_bounds, vertex_layouts_from_contract,
 };
-pub(crate) use draw::register_drawsurf_render;
+pub(crate) use draw::{
+    initialize_drawsurf, prepare_drawsurf_assets, prepare_drawsurf_frame, register_drawsurf_render,
+    retire_drawsurf_frame, transfer_drawsurf,
+};
 pub use geometry_diagnostic::{ExtractedDiagnosticGeometry, geometry_diagnostic_enabled};
 pub use gpu_resources::*;
 pub use model_lighting_tiles::{ModelLightingTileUpload, ModelLightingTileUploads};

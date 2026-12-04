@@ -1,4 +1,7 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
+use bevy_utils::default;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldCameraPose {
@@ -30,7 +33,7 @@ pub struct FpvLens;
 
 #[derive(Component)]
 #[require(CameraWorld)]
-#[require(bevy::prelude::DespawnOnExit<frame::MatchScope> = bevy::prelude::DespawnOnExit(frame::MatchScope::Live))]
+#[require(frame::ScopedEntity<frame::MatchScope> = frame::ScopedEntity(frame::MatchScope::Live))]
 pub struct FlyCamera {
     pub yaw: f32,
     pub pitch: f32,

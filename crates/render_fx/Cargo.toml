@@ -6,6 +6,10 @@ license.workspace = true
 description = "Bevy-facing FX presentation producer over the pure fx host pool."
 
 [dependencies]
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+bevy_math.workspace = true
+bevy_transform.workspace = true
 asset_audio.workspace = true
 asset_core.workspace = true
 asset_game.workspace = true
@@ -28,7 +32,6 @@ render_anim.workspace = true
 render_scene.workspace = true
 sim.workspace = true
 weapon_iw4.workspace = true
-bevy.workspace = true
 
 [lints]
 workspace = true

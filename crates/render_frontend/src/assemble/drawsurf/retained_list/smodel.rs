@@ -1,7 +1,7 @@
 use super::common::with_catalog;
 use crate::assemble::drawsurf::tess::smodel::{SmodelGpuPlan, SmodelMeshSurfaces, SmodelPlacement};
 use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
-use bevy::prelude::Mat4;
+use bevy_math::prelude::Mat4;
 use dpvs_iw4::{GfxDrawSurfFields, material_sort_key_row, pack};
 use render_frame::{RetainedDrawItem, RetainedDrawKind, SmodelPretessRange};
 use std::collections::HashSet;

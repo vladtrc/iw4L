@@ -64,7 +64,7 @@ pub use xmodel_draw::{
     PreparedSunShadowFrame, XModelCasterBound, XModelColourRefusal, XModelSurfaceDraw,
 };
 
-#[derive(bevy::prelude::Resource, Default)]
+#[derive(bevy_ecs::prelude::Resource, Default)]
 pub struct PortalRenderControls(pub render_frame::portal_plan::PortalRenderSettings);
 
 /// Transitional renderer-owned image handle publication.

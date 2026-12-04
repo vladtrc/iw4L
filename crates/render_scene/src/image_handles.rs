@@ -2,7 +2,7 @@ use crate::TextureHandle;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 
 use render_material::MaterialGenerationId;
 

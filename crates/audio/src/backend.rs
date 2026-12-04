@@ -1,5 +1,9 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use frame::ClientSet;
+use frame::ScopeApp;
 
 pub(crate) use crate::render_core::AudioScope;
 use crate::runtime::AudioRuntime;
@@ -7,13 +11,22 @@ use crate::runtime::AudioRuntime;
 use frame::MatchScope;
 
 pub(crate) fn register(app: &mut App) {
-    app.add_systems(OnExit(frame::Timeline::Live), stop_timeline_audio)
-        .add_systems(OnExit(frame::Timeline::Killcam), stop_timeline_audio);
+    app.on_scope_exit(frame::Timeline::Live, |world| {
+        world
+            .run_system_cached(stop_timeline_audio)
+            .expect("lifecycle stop_timeline_audio");
+    })
+    .on_scope_exit(frame::Timeline::Killcam, |world| {
+        world
+            .run_system_cached(stop_timeline_audio)
+            .expect("lifecycle stop_timeline_audio");
+    });
 
-    app.add_systems(
-        OnExit(MatchScope::Live),
-        release_audio.in_set(frame::ScopeSet::Release),
-    );
+    app.on_scope_exit(MatchScope::Live, |world| {
+        world
+            .run_system_cached(release_audio)
+            .expect("lifecycle release_audio");
+    });
     app.init_resource::<AudioRuntime>();
     app.add_systems(
         Update,
@@ -30,7 +43,7 @@ pub(crate) fn register(app: &mut App) {
     );
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct AudioPresentation<'w> {
     presented: Option<Res<'w, net::PresentedSnapshot>>,
     local: Option<Res<'w, net::LocalPresentClient>>,
@@ -85,7 +98,7 @@ impl AudioPresentation<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct AudioMediaSource<'w> {
     clips: Option<Res<'w, crate::ClipStore>>,
     frontend: Option<Res<'w, crate::frontend::FrontendAudio>>,
@@ -174,7 +187,7 @@ fn cancel_audio_on_exit(mut exit: MessageReader<AppExit>, runtime: Res<AudioRunt
     );
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct PresentedAudioSources<'w, 's> {
     destructibles: Option<Res<'w, crate::destructible_loops::DestructibleSources>>,
     projectiles: Query<'w, 's, &'static crate::projectile_loops::ProjectileLoop>,

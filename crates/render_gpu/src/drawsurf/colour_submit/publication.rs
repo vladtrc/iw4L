@@ -1,6 +1,6 @@
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use crate::drawsurf::gpu_resources::SamplerTable;
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use render_frame::{MaterialExecFrame, SunShadowForcedFrame};
 use render_material::{MaterialGenerationId, PreparedMaterialTable, RuntimeMaterialCatalog};
 use std::sync::Arc;

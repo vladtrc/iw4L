@@ -1,5 +1,6 @@
 //! Native immediate-mode 2D draw list and text renderer.
 //! Coordinates are logical pixels; the target is owned by the caller.
+use crate::colour::srgb_to_linear;
 use std::collections::HashMap;
 use std::sync::{Arc, Weak};
 
@@ -584,14 +585,6 @@ impl CanvasRenderer {
             pass.set_bind_group(0, &batch.bind, &[]);
             pass.draw(batch.first..batch.first + batch.count, 0..1);
         }
-    }
-}
-
-fn srgb_to_linear(x: f32) -> f32 {
-    if x <= 0.04045 {
-        x / 12.92
-    } else {
-        ((x + 0.055) / 1.055).powf(2.4)
     }
 }
 

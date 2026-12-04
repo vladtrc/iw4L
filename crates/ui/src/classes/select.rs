@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 use frame::{AppScreen, ClientSet, RuntimeRole};
 use net::SignonState;

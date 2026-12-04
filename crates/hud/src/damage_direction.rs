@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_utils::default;
 use frame::{LifeStarted, UiDraw, ViewSubject};
 use net::FrameClock;
 
@@ -24,7 +25,7 @@ pub(crate) struct DamageDirections {
     random: u32,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct DamageDirectionDisplay<'w, 's> {
     clock: Res<'w, FrameClock>,
     started: MessageReader<'w, 's, LifeStarted>,

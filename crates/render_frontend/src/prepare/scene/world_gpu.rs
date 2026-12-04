@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 
 use super::spawn::{WorldSpawnJob, WorldSpawnPhase};
@@ -273,10 +274,7 @@ pub(crate) fn register_resources(app: &mut App) {
         );
 }
 
-pub(crate) fn extract_images_ready(
-    mut main_world: ResMut<frame::render_runtime::MainWorld>,
-    device: Res<render_scene::NativeDevice>,
-) {
+pub(crate) fn extract_images_ready(main_world: &mut World, device: &render_scene::NativeDevice) {
     let wants_residency = main_world
         .get_resource::<GpuSubmitDemand>()
         .is_some_and(|demand| demand.wants_residency);

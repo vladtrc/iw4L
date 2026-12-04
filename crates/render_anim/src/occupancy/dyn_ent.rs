@@ -1,4 +1,7 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use dpvs_iw4::{
     Bounds, DpvsPlanes, dyn_ent_cell_bits_len, dyn_ent_client_word_count, dyn_ent_in_cell,
     dyn_ent_primary_light_vis_word_count, filter_dyn_ent_into_cells,
@@ -639,7 +642,7 @@ fn pose_dyn_ents(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct DynEntDrawPublisher<'w, 's> {
     plan: ResMut<'w, DynEntDrawPlan>,
     lighting_requests: ResMut<'w, ModelLightingRequests>,

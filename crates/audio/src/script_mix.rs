@@ -1,7 +1,8 @@
 use crate::media::LiveGain;
 use asset_audio::ChannelKey;
 use asset_core::FamilyId;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 use std::{collections::HashMap, sync::Arc};
 

@@ -1,4 +1,7 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use frame::ScopeApp;
 
 use crate::anim::scene_submission::{AnimDObjSceneSkels, AnimDObjSceneSubmission, AnimSceneSubmit};
@@ -141,7 +144,7 @@ fn local_has_scavenger_perk(
         .is_some_and(|ps| (ps.perks[0] & PERK_SCAVENGER) != 0)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct ItemSceneProducer<'w> {
     level: Option<Res<'w, net::ClientLevel>>,
     compositions: ResMut<'w, PreparedItemCompositions>,
@@ -379,7 +382,7 @@ fn pose_items(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct ItemDrawPublisher<'w, 's> {
     gfx: Res<'w, HostGfxScene>,
     plan: ResMut<'w, ItemDrawPlan>,

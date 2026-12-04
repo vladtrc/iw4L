@@ -6,6 +6,13 @@ license.workspace = true
 description = "wgpu resources, pipelines, upload, render graph, and submit."
 
 [dependencies]
+bevy_app.workspace = true
+bevy_derive.workspace = true
+bevy_ecs.workspace = true
+bevy_math.workspace = true
+bevy_platform.workspace = true
+bevy_transform.workspace = true
+bevy_utils.workspace = true
 gpu_core.workspace = true
 glam.workspace = true
 async-task.workspace = true
@@ -30,7 +37,6 @@ render_backend.workspace = true
 render_frame.workspace = true
 render_scene.workspace = true
 render_material.workspace = true
-bevy.workspace = true
 wgpu = { version = "30", default-features = false, features = ["std", "vulkan", "wgsl"] }
 
 [lints]

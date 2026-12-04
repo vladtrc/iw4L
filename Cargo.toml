@@ -156,11 +156,16 @@ async-lock = "3"
 audio = { path = "crates/audio" }
 bink = { path = "crates/bink" }
 bcdec_rs = "0.2"
-bevy = { default-features = false, features = ["bevy_state", "debug", "bevy_window", "bevy_color", "bevy_log", "bevy_gilrs", "multi_threaded", "system_clipboard"], version = "0.20" }
-bevy_ecs = "0.20"
+bevy_ecs = { version = "0.20", features = ["multi_threaded", "debug"] }
 bevy_app = "0.20"
-bevy_extract = "0.20"
-bevy_state = "0.20"
+bevy_math = { version = "0.20", default-features = false, features = ["std", "bevy_reflect"] }
+bevy_time = "0.20"
+bevy_transform = { version = "0.20", features = ["multi_threaded"] }
+bevy_tasks = { version = "0.20", features = ["multi_threaded"] }
+bevy_log = "0.20"
+bevy_utils = "0.20"
+bevy_platform = "0.20"
+bevy_derive = "0.20"
 rayon = "1.10"
 async-task = "4.7"
 futures-lite = "2.6"

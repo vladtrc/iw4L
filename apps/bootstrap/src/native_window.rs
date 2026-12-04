@@ -1,25 +1,23 @@
 //! Application-owned winit event loop. Until the remaining ECS consumers are
 //! migrated, the window adapter publishes their existing input contracts, and
 //! the raw handle is handed to the renderer during startup.
+use frame::input::{
+    FocusLost, KeyboardInput, MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel,
+};
+use frame::window::{
+    CursorEntered, CursorGrabMode, Window, WindowFocused, WindowMode, WindowPlugin, WindowRuntime,
+};
+use gpu_core::colour::Rgba;
 use render_scene::camera_state::{Camera2d, ClearColor};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use crate::native_input as converters;
-use bevy::{
-    app::PluginsState,
-    input::{
-        keyboard::KeyboardFocusLost,
-        mouse::{MouseButtonInput, MouseMotion, MouseScrollUnit, MouseWheel},
-    },
-    math::DVec2,
-    prelude::*,
-    window::{
-        CursorEntered, CursorGrabMode, CursorLeft, CursorMoved, CursorOptions, PrimaryWindow,
-        WindowBackendScaleFactorChanged, WindowCloseRequested, WindowCreated, WindowFocused,
-        WindowMode, WindowResized, WindowScaleFactorChanged,
-    },
-};
+use bevy_app::PluginsState;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::DVec2;
+use bevy_math::prelude::*;
+use bevy_utils::default;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -27,14 +25,6 @@ use winit::{
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
     window::{CursorGrabMode as WinitGrab, Fullscreen, Window as WinitWindow, WindowId},
 };
-
-fn primary(app: &mut App) -> Option<Entity> {
-    let world = app.world_mut();
-    world
-        .query_filtered::<Entity, With<PrimaryWindow>>()
-        .iter(world)
-        .next()
-}
 
 fn finish_plugins(app: &mut App) {
     loop {
@@ -50,7 +40,7 @@ fn finish_plugins(app: &mut App) {
                 return;
             }
             PluginsState::Adding => {
-                bevy::tasks::tick_global_task_pools_on_main_thread();
+                bevy_tasks::tick_global_task_pools_on_main_thread();
                 std::thread::sleep(Duration::from_millis(1));
             }
         }
@@ -58,7 +48,7 @@ fn finish_plugins(app: &mut App) {
 }
 
 pub(crate) fn run(mut app: App) {
-    let Some(entity) = primary(&mut app) else {
+    if !app.world().contains_resource::<WindowRuntime>() {
         finish_plugins(&mut app);
         while app.should_exit().is_none() {
             app.update();
@@ -67,22 +57,21 @@ pub(crate) fn run(mut app: App) {
         }
         crate::native_render_worker::shutdown(&mut app);
         return;
-    };
+    }
     let event_loop = EventLoop::new().expect("create native event loop");
-    run_window(app, entity, event_loop);
+    run_window(app, event_loop);
 }
 
-fn run_window(app: App, entity: Entity, event_loop: EventLoop<()>) {
+fn run_window(app: App, event_loop: EventLoop<()>) {
     let continuous = crate::run_manifest::enabled();
     let mut runner = NativeWindowRunner {
         app,
-        entity,
         window: None,
+        controllers: crate::native_controllers::NativeControllers::new(),
         settings: None,
         cursor: None,
         continuous,
         focused: true,
-        mouse: Vec::new(),
         next_frame: Instant::now(),
         occluded: false,
     };
@@ -91,13 +80,12 @@ fn run_window(app: App, entity: Entity, event_loop: EventLoop<()>) {
 
 struct NativeWindowRunner {
     app: App,
-    entity: Entity,
     window: Option<Arc<WinitWindow>>,
+    controllers: crate::native_controllers::NativeControllers,
     settings: Option<WindowSettings>,
     cursor: Option<(CursorGrabMode, bool)>,
     continuous: bool,
     focused: bool,
-    mouse: Vec<MouseButton>,
     next_frame: Instant,
     occluded: bool,
 }
@@ -129,10 +117,11 @@ impl NativeWindowRunner {
     }
 
     fn create(&mut self, event_loop: &ActiveEventLoop) {
-        let Some(description) = self.app.world().get::<Window>(self.entity).cloned() else {
+        let Some(runtime) = self.app.world().get_resource::<WindowRuntime>().cloned() else {
             event_loop.exit();
             return;
         };
+        let description = runtime.window;
         let attrs = WinitWindow::default_attributes()
             .with_title(&description.title)
             .with_inner_size(LogicalSize::new(description.width(), description.height()))
@@ -157,7 +146,7 @@ impl NativeWindowRunner {
             let instance = gpu.0.instance.clone();
             let native_window = window.clone();
             self.app.insert_resource(
-                render_gpu::NativeSurfaceSource::new(self.entity, move || {
+                render_gpu::NativeSurfaceSource::new(runtime.id, move || {
                     instance
                         .create_surface(native_window.clone())
                         .map_err(|error| error.to_string())
@@ -167,63 +156,43 @@ impl NativeWindowRunner {
         }
         let size = window.inner_size();
         let scale = window.scale_factor();
-        if let Some(mut description) = self.app.world_mut().get_mut::<Window>(self.entity) {
+        if let Some(mut runtime) = self.app.world_mut().get_resource_mut::<WindowRuntime>() {
+            let description = &mut runtime.window;
             description.resolution.set_scale_factor(scale as f32);
             description
                 .resolution
                 .set_physical_resolution(size.width, size.height);
             description.focused = window.has_focus();
             self.focused = description.focused;
-            self.settings = Some(WindowSettings::from(&description));
+            self.settings = Some(WindowSettings::from(description));
         }
         self.window = Some(window);
-        self.message(WindowCreated {
-            window: self.entity,
-        });
         self.resize(size);
         finish_plugins(&mut self.app);
         self.sync_settings();
     }
 
     fn resize(&mut self, size: PhysicalSize<u32>) {
-        let mut logical = None;
-        if let Some(mut window) = self.app.world_mut().get_mut::<Window>(self.entity) {
+        if let Some(mut runtime) = self.app.world_mut().get_resource_mut::<WindowRuntime>() {
+            let window = &mut runtime.window;
             window
                 .resolution
                 .set_physical_resolution(size.width, size.height);
-            logical = Some((window.width(), window.height()));
         }
         if let Some(settings) = &mut self.settings {
             settings.size = [size.width, size.height];
-        }
-        if let Some((width, height)) = logical {
-            self.message(WindowResized {
-                window: self.entity,
-                width,
-                height,
-            });
         }
     }
 
     fn focus(&mut self, focused: bool) {
         self.focused = focused;
-        if let Some(mut window) = self.app.world_mut().get_mut::<Window>(self.entity) {
+        if let Some(mut runtime) = self.app.world_mut().get_resource_mut::<WindowRuntime>() {
+            let window = &mut runtime.window;
             window.focused = focused;
         }
-        self.message(WindowFocused {
-            window: self.entity,
-            focused,
-        });
+        self.message(WindowFocused { focused });
         if !focused {
-            self.message(KeyboardFocusLost);
-            let pressed = std::mem::take(&mut self.mouse);
-            for button in pressed {
-                self.message(MouseButtonInput {
-                    button,
-                    state: bevy::input::ButtonState::Released,
-                    window: self.entity,
-                });
-            }
+            self.message(FocusLost);
         }
     }
 
@@ -231,10 +200,10 @@ impl NativeWindowRunner {
         let Some(window) = &self.window else {
             return;
         };
-        let Some(description) = self.app.world().get::<Window>(self.entity) else {
+        let Some(runtime) = self.app.world().get_resource::<WindowRuntime>() else {
             return;
         };
-        let next = WindowSettings::from(description);
+        let next = WindowSettings::from(&runtime.window);
         let old = self.settings.as_ref();
         if old.is_none_or(|old| old.title != next.title) {
             window.set_title(&next.title);
@@ -259,7 +228,8 @@ impl NativeWindowRunner {
             window.set_visible(next.visible);
         }
         self.settings = Some(next);
-        if let Some(cursor) = self.app.world().get::<CursorOptions>(self.entity) {
+        {
+            let cursor = &runtime.cursor;
             let desired = (cursor.grab_mode, cursor.visible);
             if self.cursor != Some(desired) {
                 let mode = match desired.0 {
@@ -287,7 +257,9 @@ impl NativeWindowRunner {
         if let Some(window) = &self.window {
             window.pre_present_notify();
         }
+        self.controllers.poll(self.app.world_mut());
         self.app.update();
+        self.controllers.flush_rumble(self.app.world_mut());
         self.next_frame = Instant::now() + Duration::from_millis(16);
         self.sync_settings();
         if self.app.should_exit().is_some() {
@@ -313,59 +285,38 @@ impl ApplicationHandler for NativeWindowRunner {
         match event {
             WindowEvent::RedrawRequested => self.frame(event_loop),
             WindowEvent::CloseRequested => {
-                self.message(WindowCloseRequested {
-                    window: self.entity,
-                });
-                self.frame(event_loop);
+                self.message(AppExit::Success);
+                event_loop.exit();
             }
             WindowEvent::Destroyed => {
                 event_loop.exit();
             }
             WindowEvent::Resized(size) => self.resize(size),
             WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
-                if let Some(mut window) = self.app.world_mut().get_mut::<Window>(self.entity) {
+                if let Some(mut runtime) = self.app.world_mut().get_resource_mut::<WindowRuntime>()
+                {
+                    let window = &mut runtime.window;
                     window.resolution.set_scale_factor(scale_factor as f32);
                 }
-                self.message(WindowBackendScaleFactorChanged {
-                    window: self.entity,
-                    scale_factor,
-                });
-                self.message(WindowScaleFactorChanged {
-                    window: self.entity,
-                    scale_factor,
-                });
                 if let Some(size) = self.window.as_ref().map(|window| window.inner_size()) {
                     self.resize(size);
                 }
             }
             WindowEvent::Focused(focused) => self.focus(focused),
             WindowEvent::Occluded(occluded) => self.occluded = occluded,
-            WindowEvent::CursorEntered { .. } => self.message(CursorEntered {
-                window: self.entity,
-            }),
+            WindowEvent::CursorEntered { .. } => self.message(CursorEntered),
             WindowEvent::CursorLeft { .. } => {
-                if let Some(mut window) = self.app.world_mut().get_mut::<Window>(self.entity) {
+                if let Some(mut runtime) = self.app.world_mut().get_resource_mut::<WindowRuntime>()
+                {
+                    let window = &mut runtime.window;
                     window.set_physical_cursor_position(None);
                 }
-                self.message(CursorLeft {
-                    window: self.entity,
-                });
             }
             WindowEvent::CursorMoved { position, .. } => {
-                let mut message = None;
-                if let Some(mut window) = self.app.world_mut().get_mut::<Window>(self.entity) {
-                    let old = window.cursor_position();
+                if let Some(mut runtime) = self.app.world_mut().get_resource_mut::<WindowRuntime>()
+                {
+                    let window = &mut runtime.window;
                     window.set_physical_cursor_position(Some(DVec2::new(position.x, position.y)));
-                    if let Some(position) = window.cursor_position() {
-                        message = Some(CursorMoved {
-                            window: self.entity,
-                            position,
-                            delta: old.map(|old| position - old),
-                        });
-                    }
-                }
-                if let Some(message) = message {
-                    self.message(message);
                 }
             }
             WindowEvent::KeyboardInput {
@@ -374,24 +325,20 @@ impl ApplicationHandler for NativeWindowRunner {
                 ..
             } => {
                 if !is_synthetic {
-                    self.message(converters::convert_keyboard_input(&event, self.entity));
+                    self.message(KeyboardInput {
+                        key_code: match event.physical_key {
+                            winit::keyboard::PhysicalKey::Code(code) => Some(code),
+                            winit::keyboard::PhysicalKey::Unidentified(_) => None,
+                        },
+                        logical_key: event.logical_key,
+                        state: event.state,
+                        text: event.text.map(|text| text.to_string()),
+                        repeat: event.repeat,
+                    });
                 }
             }
             WindowEvent::MouseInput { state, button, .. } => {
-                let button = converters::convert_mouse_button(button);
-                let state = converters::convert_element_state(state);
-                if state.is_pressed() {
-                    if !self.mouse.contains(&button) {
-                        self.mouse.push(button);
-                    }
-                } else {
-                    self.mouse.retain(|pressed| *pressed != button);
-                }
-                self.message(MouseButtonInput {
-                    button,
-                    state,
-                    window: self.entity,
-                });
+                self.message(MouseButtonInput { button, state });
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
                 let (unit, x, y) = match delta {
@@ -400,13 +347,7 @@ impl ApplicationHandler for NativeWindowRunner {
                         (MouseScrollUnit::Pixel, p.x as f32, p.y as f32)
                     }
                 };
-                self.message(MouseWheel {
-                    unit,
-                    x,
-                    y,
-                    window: self.entity,
-                    phase: converters::convert_touch_phase(phase),
-                });
+                self.message(MouseWheel { unit, x, y, phase });
             }
             _ => {}
         }
@@ -421,6 +362,7 @@ impl ApplicationHandler for NativeWindowRunner {
         }
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
+        self.controllers.stop_all();
         crate::native_render_worker::shutdown(&mut self.app);
         // Raw window handles are kept in the app. Drop these while the event
         // loop still owns a valid display connection.
@@ -459,7 +401,7 @@ pub fn smoke_native_window() {
     };
     let mut app = App::new();
     app.add_plugins(crate::plugins::default_plugins_with_quiet_log(
-        bevy::window::WindowPlugin {
+        WindowPlugin {
             primary_window: Some(Window {
                 title: "Native window smoke test".into(),
                 resolution: (320, 240).into(),
@@ -473,24 +415,52 @@ pub fn smoke_native_window() {
         .world()
         .resource::<render_gpu::NativeTimingResults>()
         .clone();
-    app.insert_resource(ClearColor(Color::srgb(1.0, 0.0, 0.0)));
+    app.insert_resource(ClearColor(Rgba::srgb(1.0, 0.0, 0.0)));
     let frames = Arc::new(AtomicUsize::new(0));
     let count = frames.clone();
     let presented = Arc::new(AtomicUsize::new(0));
-    let render_count = presented.clone();
+    #[derive(Resource)]
+    struct PresentCount(Arc<AtomicUsize>);
+    fn observe(world: &mut World) {
+        let count = world.resource::<render_gpu::NativePresentedFrames>().0;
+        world
+            .resource::<PresentCount>()
+            .0
+            .store(count as usize, Ordering::SeqCst);
+    }
+    #[derive(Resource)]
+    struct Trace(Arc<std::sync::Mutex<Vec<u8>>>);
+    fn mark<const N: u8>(world: &mut World) {
+        world.resource::<Trace>().0.lock().unwrap().push(N);
+    }
+    let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
     app.get_sub_app_mut(frame::render_runtime::NativeRenderApp)
         .expect("render adapter")
-        .add_systems(
-            frame::render_runtime::NativeRender,
-            (move |frames: Res<render_gpu::NativePresentedFrames>| {
-                render_count.store(frames.0 as usize, Ordering::SeqCst);
-            })
-            .after(frame::render_runtime::NativeRenderStage::Render)
-            .before(frame::render_runtime::NativeRenderStage::Cleanup),
-        );
+        .insert_resource(Trace(trace.clone()))
+        .insert_resource(frame::NativeViewPasses {
+            scene: Some(mark::<0>),
+            geometry_diagnostic: Some(mark::<1>),
+            sun: Some(mark::<2>),
+            effects: Some(mark::<3>),
+            hud: Some(mark::<4>),
+            ui: Some(mark::<5>),
+            scaled_background: Some(mark::<6>),
+        })
+        .insert_resource(PresentCount(presented.clone()))
+        .world_mut()
+        .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+        .after_present = Some(observe);
     let captures = Arc::new(AtomicUsize::new(0));
     let captured = captures.clone();
     app.add_systems(Startup, move |mut commands: Commands| {
+        use render_scene::camera_state::{Camera, Camera3d};
+        commands.spawn((
+            Camera3d::default(),
+            Camera {
+                order: -1,
+                ..default()
+            },
+        ));
         commands.spawn(Camera2d);
         let captured = captured.clone();
         commands.spawn(render_gpu::NativeCaptureRequest::new(move |result| {
@@ -530,6 +500,14 @@ pub fn smoke_native_window() {
         presented.load(Ordering::SeqCst) >= 4,
         "four output frames were submitted and presented"
     );
+    let trace = trace.lock().unwrap();
+    assert!(trace.len() >= 4 * 8, "both native views executed");
+    assert!(
+        trace
+            .chunks_exact(8)
+            .all(|frame| frame == [0, 1, 2, 3, 4, 5, 6, 5])
+    );
+    assert_eq!(trace.len() % 8, 0);
     let batch = timings.latest().expect("native timing batch delivered");
     assert!(
         batch

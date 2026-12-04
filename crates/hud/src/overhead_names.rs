@@ -1,7 +1,10 @@
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
 use asset_game::MenuCatalog;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
 use frame::ScopeApp;
 use hud_iw4::*;
 use net::{CEntity, CEntityRuntime, FrameClock};
@@ -144,7 +147,7 @@ fn aimed_distance(eye: Vec3, forward: Vec3, origin: Vec3, head: Vec3) -> Option<
     (near <= far).then_some(near)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct OverheadNameDisplay<'w, 's> {
     slots: Res<'w, net::CEntitySlots>,
     posed_models: Res<'w, OverheadPosedModelFrame>,

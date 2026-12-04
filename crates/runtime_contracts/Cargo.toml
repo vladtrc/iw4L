@@ -7,13 +7,15 @@ description = "Value-level contracts for independent runtime services."
 
 [features]
 default = []
-bevy-compat = ["dep:bevy_ecs", "dep:bevy_state"]
+native-input = ["dep:winit"]
+bevy-compat = ["dep:bevy_ecs"]
 
 [dependencies]
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"], optional = true }
+glam.workspace = true
 asset_core.workspace = true
 master_protocol.workspace = true
 bevy_ecs = { workspace = true, optional = true }
-bevy_state = { workspace = true, optional = true }
 
 [lints]
 workspace = true

@@ -7,7 +7,7 @@
 //! camera frustum sweeps as seen from the sun, the cascade's own usable
 //! rectangle, and, for the far cascade, the seam where the near one ends.
 
-use bevy::math::{Vec2, Vec3};
+use bevy_math::{Vec2, Vec3};
 use render_frame::SunShadowClipPlanes;
 
 /// Below this, a cross product between neighbouring frustum rays is treated as

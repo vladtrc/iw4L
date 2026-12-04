@@ -2,7 +2,7 @@ use render_scene::NativeDevice;
 use std::sync::{Arc, Mutex};
 
 use async_task::Task;
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use futures_lite::future;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use std::collections::HashMap;

@@ -2,8 +2,9 @@ use render_scene::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 use wgpu::Buffer;
 
-use bevy::platform::collections::HashMap;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_platform::collections::HashMap;
 use wgpu::{BufferDescriptor, BufferUsages};
 
 use super::{ExtractedColourRefs, GpuSubmitRefusal};

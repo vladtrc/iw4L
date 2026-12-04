@@ -18,7 +18,9 @@ use crate::prepare::scene::smodel_geom_cache::{
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use crate::prepare::scene::view_parms::PreparedSceneView;
 use crate::prepare::scene::world::WorldScene;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 use std::sync::Arc;
 use std::time::Instant;

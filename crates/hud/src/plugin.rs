@@ -2,7 +2,9 @@ use frame::ScopeApp;
 use render_scene::camera_state::{Camera, Camera3d};
 use std::time::Instant;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_utils::default;
 use frame::{AppScreen, LaunchIdentity, LaunchReport, LifeFrontPublished, LifeStarted, UiDraw};
 use net::{ClientSet, UpdatePhaseCensus};
 
@@ -28,10 +30,11 @@ pub struct HudPlugin;
 
 impl Plugin for HudPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(
-            OnExit(frame::MatchScope::Live),
-            release_hud_publication.in_set(frame::ScopeSet::Release),
-        );
+        app.on_scope_exit(frame::MatchScope::Live, |world| {
+            world
+                .run_system_cached(release_hud_publication)
+                .expect("lifecycle release_hud_publication");
+        });
         crate::gpu_list::register(app);
         let _ = crate::scorebar::milliseconds();
         app.init_resource::<frame::HudDraw>()
@@ -183,14 +186,14 @@ pub(crate) fn flush_hud_frame(
     flash_job: Option<Res<FlashGpuJob>>,
     reticle: Res<ReticleSprites>,
     iris: Res<IrisSprites>,
-    scope: Res<State<frame::MatchScope>>,
+    scope: Res<frame::LifecycleState>,
 ) {
     let _body = gpu_list::TessBody::open();
     writer.begin_frame();
     if !writer.is_ready() {
         return;
     }
-    let in_match = *scope.get() == frame::MatchScope::Live;
+    let in_match = scope.scope == frame::MatchScope::Live;
     if in_match && let (Some(flash), Some(job)) = (flash, flash_job) {
         writer.set_saved_screen_sequence(flash.save_sequence);
         if *job == FlashGpuJob::Write && !flash.packed.is_empty() {
@@ -338,10 +341,10 @@ struct FrontendCamera;
 fn sync_frontend_camera(
     mut commands: Commands,
     screen: Res<AppScreen>,
-    scope: Res<State<frame::MatchScope>>,
+    scope: Res<frame::LifecycleState>,
     cameras: Query<Entity, With<FrontendCamera>>,
 ) {
-    if *screen == AppScreen::MainMenu && *scope.get() == frame::MatchScope::Absent {
+    if *screen == AppScreen::MainMenu && scope.scope == frame::MatchScope::Absent {
         if cameras.is_empty() {
             commands.spawn((
                 FrontendCamera,

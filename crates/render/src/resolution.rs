@@ -1,11 +1,15 @@
 //! Native scaled render target and fullscreen presentation. The camera bridge
 //! only publishes a view of the texture to the current camera implementation.
+use frame::window::WindowRuntime;
+use gpu_core::colour::Rgba;
 
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
-use bevy::window::PrimaryWindow;
-use frame::render_runtime::{Extract, ExtractSchedule, NativeRenderApp, NativeRenderEntity};
-use frame::{NativeOverlayView, NativeViewStage};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use bevy_math::prelude::*;
+use bevy_utils::default;
+use frame::NativeViewPasses;
+use frame::render_runtime::{NativeFrameDriver, NativeRenderApp, NativeRenderEntity};
 use gpu_core::wgpu as rr;
 use gpu_core::{
     blit::Blitter,
@@ -16,7 +20,7 @@ use render_scene::NativeRenderContext as RenderContext;
 use render_scene::NativeViewQuery;
 use render_scene::camera_state::{
     Camera, Camera2d, CameraOutputMode, ClearColorConfig, ManualTextureViewHandle, Projection,
-    RenderTarget, WindowRef,
+    RenderTarget,
 };
 use render_scene::{FpvLens, NativeTextureView, NativeTextureViews};
 use render_scene::{NativeDevice, NativeQueue};
@@ -44,13 +48,19 @@ pub(crate) fn register(app: &mut App) {
     app.init_resource::<ScaledTarget>()
         .add_systems(Update, sync_render_resolution);
     if let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) {
+        render_app.init_resource::<ExtractedScaledTarget>();
         render_app
-            .init_resource::<ExtractedScaledTarget>()
-            .add_systems(ExtractSchedule, extract_scaled_target)
-            .add_systems(
-                NativeOverlayView,
-                present_scaled_target.in_set(NativeViewStage::Background),
-            );
+            .world_mut()
+            .resource_mut::<NativeFrameDriver>()
+            .transfer_scaled_target = Some(extract_scaled_target);
+        render_app
+            .world_mut()
+            .resource_mut::<NativeViewPasses>()
+            .scaled_background = Some(|world| {
+            world
+                .run_system_cached(present_scaled_target)
+                .expect("native scaled background");
+        });
     }
 }
 
@@ -105,7 +115,7 @@ fn opaque_output() -> CameraOutputMode {
                 operation: rr::BlendOperation::Add,
             },
         }),
-        clear_color: ClearColorConfig::Custom(Color::BLACK),
+        clear_color: ClearColorConfig::Custom(Rgba::BLACK),
     }
 }
 
@@ -167,7 +177,7 @@ impl ScaledPresentation<'_, '_> {
                 frame::UiCamera,
                 Camera {
                     order: 1,
-                    clear_color: ClearColorConfig::Custom(Color::BLACK),
+                    clear_color: ClearColorConfig::Custom(Rgba::BLACK),
                     ..default()
                 },
             ));
@@ -178,12 +188,12 @@ impl ScaledPresentation<'_, '_> {
 
 fn sync_render_resolution(
     settings: Option<Res<frame::GameSettings>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut lenses: Query<(&mut Camera, &mut Projection), With<FpvLens>>,
     mut presentation: ScaledPresentation,
 ) {
-    let want = match (settings, windows.single()) {
-        (Some(settings), Ok(window)) => scaled_size(
+    let want = match (settings, windows.as_deref().map(|runtime| &runtime.window)) {
+        (Some(settings), Some(window)) => scaled_size(
             &settings,
             UVec2::new(window.physical_width(), window.physical_height()),
         )
@@ -196,8 +206,8 @@ fn sync_render_resolution(
     let Some(changed) = changed else {
         presentation.clear();
         for (mut camera, mut projection) in &mut lenses {
-            if !matches!(camera.target, RenderTarget::Window(WindowRef::Primary)) {
-                camera.target = RenderTarget::Window(WindowRef::Primary);
+            if !matches!(camera.target, RenderTarget::Window) {
+                camera.target = RenderTarget::Window;
                 camera.output_mode = CameraOutputMode::default();
                 projection.set_changed();
             }
@@ -215,13 +225,12 @@ fn sync_render_resolution(
     }
 }
 
-fn extract_scaled_target(
-    scaled: Extract<Res<ScaledTarget>>,
-    cameras: Extract<Query<&NativeRenderEntity, With<PresentCamera>>>,
-    mut out: ResMut<ExtractedScaledTarget>,
-) {
+fn extract_scaled_target(main: &mut World, render: &mut World) {
+    let mut out = render.resource_mut::<ExtractedScaledTarget>();
+    let mut cameras = main.query_filtered::<&NativeRenderEntity, With<PresentCamera>>();
+    let scaled = main.resource::<ScaledTarget>();
     out.texture = scaled.0.as_ref().map(|frame| frame.texture.clone());
-    out.present = cameras.iter().next().map(|entity| entity.id());
+    out.present = cameras.iter(main).next().map(|entity| entity.id());
 }
 
 fn present_scaled_target(

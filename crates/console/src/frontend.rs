@@ -1,5 +1,6 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use frame::{UiMenuDvars, UiMenuRequest, UiPartyState};
 use ui::frontend::maps::{map_label, map_preview, pack_maps};
 use ui::frontend::rules::{MATCH_CONFIG, host_rules, seed_rules, selected_game};
@@ -112,9 +113,9 @@ fn change_page(page: &mut usize, command: &ConsoleCommand, len: usize) {
 pub(crate) fn route(
     mut events: MessageReader<ConsoleCommand>,
     (mut returned, scope, match_scope): (
-        MessageReader<StateTransitionEvent<frame::MatchScope>>,
+        MessageReader<frame::LifecycleTransition<frame::MatchScope>>,
         Res<session::ScopeControl>,
-        Res<State<frame::MatchScope>>,
+        Res<frame::LifecycleState>,
     ),
     mut commands: Commands,
     mut dvars: ResMut<UiMenuDvars>,
@@ -279,7 +280,7 @@ pub(crate) fn route(
                             {
                                 if state.public
                                     || (party.in_lobby && !party.is_host)
-                                    || *match_scope.get() != frame::MatchScope::Absent
+                                    || match_scope.scope != frame::MatchScope::Absent
                                 {
                                     return Err("Change asset families in a private host lobby before starting the match".into());
                                 }
@@ -349,7 +350,7 @@ pub(crate) fn route(
                     if !party.in_lobby
                         || !party.is_host
                         || state.public
-                        || *match_scope.get() != frame::MatchScope::Absent
+                        || match_scope.scope != frame::MatchScope::Absent
                     {
                         return Err(
                             "Change asset families in a private host lobby before making it public"
@@ -459,7 +460,7 @@ pub(crate) fn route(
                     if party.active || state.public {
                         return Err("Leave the multiplayer lobby before starting campaign".into());
                     }
-                    if *match_scope.get() != frame::MatchScope::Absent {
+                    if match_scope.scope != frame::MatchScope::Absent {
                         return Err("Return to the main menu before starting campaign".into());
                     }
                     let entry_dvars: Vec<_> = asset_game::campaign_entry_dvars(zone)

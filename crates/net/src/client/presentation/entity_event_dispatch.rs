@@ -1,5 +1,6 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use entity_iw4::{
     EntityEventAction, EntityEventKind, UnsupportedEntityEvent, consume_entity_events,
     entity_event_action, packet_entity_uses_event_ring,
@@ -281,7 +282,7 @@ fn dispatch_owner_events(
     mut delivery: ClientEventDelivery,
     prediction: ResMut<ClientPredictionState>,
     pellet_fx: ResMut<crate::PendingPelletFx>,
-    timeline: Res<State<frame::Timeline>>,
+    timeline: Res<frame::LifecycleState>,
     (collision, level): (Res<crate::ClientCollision>, Res<crate::ClientLevel>),
 ) {
     delivery.deliver_owner(prediction, pellet_fx, timeline, &collision, &level);
@@ -514,11 +515,11 @@ impl ClientEventDelivery<'_, '_> {
         &mut self,
         mut prediction: ResMut<ClientPredictionState>,
         mut pellet_fx: ResMut<crate::PendingPelletFx>,
-        timeline: Res<State<frame::Timeline>>,
+        timeline: Res<frame::LifecycleState>,
         collision: &crate::ClientCollision,
         level: &crate::ClientLevel,
     ) {
-        if *timeline.get() == frame::Timeline::Killcam {
+        if timeline.timeline == Some(frame::Timeline::Killcam) {
             prediction.0.take_actions();
             return;
         }

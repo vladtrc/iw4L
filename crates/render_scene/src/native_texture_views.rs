@@ -1,5 +1,6 @@
 use crate::camera_state::ManualTextureViewHandle;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use gpu_core::wgpu::{TextureFormat, TextureView};
 use std::{
     collections::HashMap,

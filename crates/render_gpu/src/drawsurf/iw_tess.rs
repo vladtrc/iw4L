@@ -4,11 +4,11 @@ use render_scene::{NativeDevice, NativeQueue};
 use render_scene::{NativeSceneCamera, NativeView};
 use std::num::NonZeroU64;
 
-use bevy::prelude::*;
-use frame::render_runtime::Extract;
-use frame::render_runtime::NativeRenderStartup;
-use frame::render_runtime::{ExtractSchedule, NativeRender, NativeRenderApp, NativeRenderStage};
-use frame::{NativeSceneView, NativeViewStage};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use frame::NativeViewPasses;
+use frame::render_runtime::NativeRenderApp;
 use hud::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
 use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
 use render_scene::FrameViewTarget as ViewTarget;
@@ -296,7 +296,9 @@ fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
     });
 }
 
-fn extract_iw_tess(mut extracted: ResMut<ExtractedIwTess>, frame: Extract<Res<HudTessGpuFrame>>) {
+pub(super) fn extract_iw_tess(main: &World, render: &mut World) {
+    let mut extracted = render.resource_mut::<ExtractedIwTess>();
+    let frame = main.resource::<HudTessGpuFrame>();
     extracted.0 = ExtractedTessFrame {
         vertices: frame
             .vertices
@@ -478,13 +480,13 @@ fn prepare_iw_tess(
     queue.write_buffer(&pipeline.params, 0, bytemuck::bytes_of(&coeffs));
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct IwTessResources<'w> {
     device: Res<'w, NativeDevice>,
     queue: Res<'w, NativeQueue>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct IwTessRecorder<'w> {
     pipeline: ResMut<'w, IwTessPipeline>,
     texture_table: ResMut<'w, super::texture_table::ExactTextureTable>,
@@ -852,18 +854,15 @@ pub(super) fn register(app: &mut App) {
     render_app
         .init_resource::<ExtractedIwTess>()
         .init_resource::<HudBloodGpu>()
-        .init_resource::<SavedScreenGpu>()
-        .add_systems(NativeRenderStartup, init_pipeline)
-        .add_systems(ExtractSchedule, extract_iw_tess)
-        .add_systems(
-            NativeRender,
-            (
-                prepare_iw_tess.in_set(NativeRenderStage::PrepareResources),
-                prepare_hud_blood.in_set(NativeRenderStage::PrepareResources),
-                prepare_saved_screen.in_set(NativeRenderStage::PrepareResources),
-            ),
-        )
-        .add_systems(NativeSceneView, draw_iw_tess.in_set(NativeViewStage::Hud));
+        .init_resource::<SavedScreenGpu>();
+    render_app
+        .world_mut()
+        .resource_mut::<NativeViewPasses>()
+        .hud = Some(|world| {
+        world
+            .run_system_cached(draw_iw_tess)
+            .expect("native hud pass");
+    });
 }
 
 #[cfg(test)]
@@ -898,4 +897,22 @@ mod tests {
         let error = futures_lite::future::block_on(scope.pop());
         assert!(error.is_none(), "{error:?}");
     }
+}
+
+pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
+    world
+        .run_system_cached(init_pipeline)
+        .expect("native init pipeline");
+}
+
+pub(super) fn prepare_frame(world: &mut bevy_ecs::prelude::World) {
+    world
+        .run_system_cached(prepare_iw_tess)
+        .expect("native prepare iw tess");
+    world
+        .run_system_cached(prepare_hud_blood)
+        .expect("native prepare hud blood");
+    world
+        .run_system_cached(prepare_saved_screen)
+        .expect("native prepare saved screen");
 }

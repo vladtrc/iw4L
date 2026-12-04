@@ -4,7 +4,9 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_transform::prelude::*;
 use frame::LaunchIdentity;
 use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
 
@@ -13,7 +15,7 @@ use crate::ConsoleCommand;
 use super::echo::ConsoleEcho;
 use super::hitvol::hitvol_report;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SceneLifetimeDump<'w, 's> {
     scope: Option<Res<'w, frame::ScopeRegistry>>,
     remote_bodies: Query<'w, 's, &'static render_anim::anim::remote_body::RemoteBodyState>,
@@ -176,7 +178,7 @@ impl SceneLifetimeDump<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct BrowserDump<'w> {
     browser: Option<Res<'w, net::MasterBrowser>>,
     dvars: Res<'w, frame::UiMenuDvars>,
@@ -290,7 +292,7 @@ fn parse_state_dump_name(args: &[String]) -> Result<String, String> {
     Ok(raw.to_owned())
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct StateDumpWriter<'w> {
     identity: Option<Res<'w, LaunchIdentity>>,
     authority_clock: Option<Res<'w, AuthorityClock>>,

@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 
 const CAPACITY: usize = 8192;
 const RETENTION_MS: i32 = 5000;

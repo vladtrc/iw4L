@@ -8,8 +8,9 @@
 //! the schedule reports a fraction of itself in its own column while the rest
 //! lands in the next row as carried-in time.
 
-use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_app::{RunFixedMainLoop, RunFixedMainLoopSystems};
+use bevy_ecs::prelude::*;
 
 /// The frame clock, and with it the one allocation figure that is per frame
 /// rather than per system: the process-wide count since the previous bookend.
@@ -48,7 +49,7 @@ pub(crate) fn register_frame_spans(app: &mut App) {
         )
         .add_systems(
             PostUpdate,
-            begin_postupdate.before(bevy::transform::TransformSystems::Propagate),
+            begin_postupdate.before(bevy_transform::TransformSystems::Propagate),
         )
         .add_systems(Last, end_postupdate);
 }

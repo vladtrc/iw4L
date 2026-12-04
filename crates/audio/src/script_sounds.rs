@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 
 use crate::cue::CueHandle;
@@ -17,7 +18,7 @@ struct ScriptSounds {
     voices: Vec<TrackedSound>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct SoundPlayback<'w> {
     ready: Res<'w, crate::AudioReady>,
     loading: Option<Res<'w, assets::LoadingScreen>>,
@@ -106,6 +107,6 @@ pub(crate) fn register(app: &mut App) {
             update
                 .in_set(frame::InMatch)
                 .in_set(net::ClientSet::Effects)
-                .run_if(in_state(frame::Timeline::Live)),
+                .run_if(frame::scope::in_scope(frame::Timeline::Live)),
         );
 }

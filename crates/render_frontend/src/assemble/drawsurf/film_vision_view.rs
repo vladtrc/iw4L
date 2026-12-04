@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 
 use super::dof::GlowDvars;
 
@@ -357,7 +359,7 @@ fn apply_screen_blur_request(
     film.blur = film.blur.max(request.0);
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct FilmVisionPlayback<'w> {
     film: ResMut<'w, FilmVisionView>,
     applied: ResMut<'w, AppliedVision>,

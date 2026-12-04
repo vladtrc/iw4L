@@ -65,7 +65,7 @@ pub use weapon_dispatch::{attach_completions, weapon_completions};
 
 pub(crate) use synthetic_input::is_bind_command;
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 
 #[derive(Resource, Debug, Default, Clone)]
 pub struct ConsoleLine(pub String);

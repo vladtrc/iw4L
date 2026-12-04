@@ -1,6 +1,7 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct CommunityServerPicker<'w, 's> {
     dvars: ResMut<'w, frame::UiMenuDvars>,
     choice: Local<'s, Option<String>>,

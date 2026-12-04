@@ -1,10 +1,11 @@
 use crate::{BindButton, ConsoleCommand, ConsoleSettings, ConsoleState, KeyBinds};
-use bevy::ecs::system::SystemParam;
-use bevy::{
-    input::{ButtonState, keyboard::KeyboardInput},
-    prelude::*,
-};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use bevy_time::prelude::*;
 use frame::ScopeApp;
+use frame::input::{ButtonState, InputFrame, KeyCode, KeyboardInput, MouseWheel};
+use frame::window::WindowRuntime;
 
 #[derive(Resource, Default)]
 pub(crate) struct ChatState {
@@ -77,12 +78,11 @@ pub(crate) fn keyboard(
         Res<frame::AppScreen>,
         Option<Res<replay::ReplayPlayback>>,
     ),
-    (keys, mouse, pads, active, mut wheel): (
-        Res<ButtonInput<KeyCode>>,
-        Res<ButtonInput<MouseButton>>,
-        Query<&bevy::input::gamepad::Gamepad>,
+    (input, pads, active, mut wheel): (
+        Res<InputFrame>,
+        Res<frame::controller::Gamepads>,
         Res<frame::ActivePad>,
-        MessageReader<bevy::input::mouse::MouseWheel>,
+        MessageReader<MouseWheel>,
     ),
     mut outbox: ChatOutbox,
 ) {
@@ -109,8 +109,8 @@ pub(crate) fn keyboard(
         }
     });
     if !state.open {
-        let inputs = crate::BindInputs::new(&keys, &mouse)
-            .with_pad(active.0.and_then(|id| pads.get(id).ok()));
+        let inputs = crate::BindInputs::new(&input.keys, &input.mouse)
+            .with_pad(active.0.and_then(|id| pads.get(id)));
         for (button, id) in binds
             .iter()
             .filter(|(button, _)| !matches!(button, BindButton::Key(_)))
@@ -130,8 +130,9 @@ pub(crate) fn keyboard(
     for event in events.read().filter(|e| e.state == ButtonState::Pressed) {
         if !state.open {
             if !event.repeat {
-                match binds
-                    .get(BindButton::Key(event.key_code))
+                match event
+                    .key_code
+                    .and_then(|code| binds.get(BindButton::Key(code)))
                     .and_then(input_iw4::command_name)
                 {
                     Some("chatmodepublic") => state.begin(false),
@@ -143,32 +144,32 @@ pub(crate) fn keyboard(
         }
         state.captured = true;
         match event.key_code {
-            KeyCode::Escape | KeyCode::Backquote => {
+            Some(KeyCode::Escape | KeyCode::Backquote) => {
                 state.open = false;
                 state.line.clear();
             }
-            KeyCode::Enter | KeyCode::NumpadEnter => submit(&mut state, &mut outbox),
-            KeyCode::ArrowLeft => {
+            Some(KeyCode::Enter | KeyCode::NumpadEnter) => submit(&mut state, &mut outbox),
+            Some(KeyCode::ArrowLeft) => {
                 state.caret = state.line[..state.caret]
                     .char_indices()
                     .last()
                     .map_or(0, |(i, _)| i);
             }
-            KeyCode::ArrowRight => {
+            Some(KeyCode::ArrowRight) => {
                 state.caret += state.line[state.caret..]
                     .chars()
                     .next()
                     .map_or(0, char::len_utf8);
             }
-            KeyCode::Home => state.caret = 0,
-            KeyCode::End => state.caret = state.line.len(),
-            KeyCode::Backspace if state.caret > 0 => {
+            Some(KeyCode::Home) => state.caret = 0,
+            Some(KeyCode::End) => state.caret = state.line.len(),
+            Some(KeyCode::Backspace) if state.caret > 0 => {
                 let end = state.caret;
                 let start = state.line[..end].char_indices().last().unwrap().0;
                 state.line.replace_range(start..end, "");
                 state.caret = start;
             }
-            KeyCode::Delete if state.caret < state.line.len() => {
+            Some(KeyCode::Delete) if state.caret < state.line.len() => {
                 let start = state.caret;
                 let end = start + state.line[start..].chars().next().unwrap().len_utf8();
                 state.line.replace_range(start..end, "");
@@ -243,7 +244,7 @@ fn display(
     ),
     mut ui: ResMut<ui::native_ui::NativeUi>,
     font: Res<ui::native_ui::NativeUiFont>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
 ) {
     let Some(mut state) = state else {
         messages.clear();
@@ -290,7 +291,7 @@ fn display(
         .snapshot()
         .and_then(|s| s.meta.for_client(local.0))
         .map_or(0, |m| m.client_state_team);
-    let Ok(window) = windows.single() else {
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         ui.chat = None;
         return;
     };

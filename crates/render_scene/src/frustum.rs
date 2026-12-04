@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 
 #[derive(Clone, Copy, Debug)]
 pub struct FrustumSpec {

@@ -65,7 +65,7 @@ struct RemoteKitOwner {
     world: u64,
 }
 
-#[derive(bevy::prelude::Resource, Default)]
+#[derive(bevy_ecs::prelude::Resource, Default)]
 pub(crate) struct PreparedRemoteKits {
     owner: Option<RemoteKitOwner>,
     kits: HashMap<(asset_model::SoldierKit, u32, u8), Option<PreparedRemoteKit>>,

@@ -1,5 +1,6 @@
 use asset_game::WeaponSoundSlot;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_time::prelude::*;
 
 use crate::backend::AudioScope;
 use crate::sources::{DesiredSource, SourceKey};

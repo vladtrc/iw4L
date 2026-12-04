@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::window::WindowRuntime;
 use hud_iw4::{AppliedRect, ScreenPlacement};
 
 const SQUARE_PIXELS: f32 = 1.0;
@@ -65,12 +66,12 @@ impl Hud2dSurface {
 }
 
 pub(crate) fn update_hud_surface(
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     mut surface: ResMut<Hud2dSurface>,
 ) {
-    let next = match windows.single() {
-        Ok(window) => Hud2dSurface::new(window.width(), window.height()),
-        Err(_) => Hud2dSurface::new(0.0, 0.0),
+    let next = match windows.as_deref().map(|runtime| &runtime.window) {
+        Some(window) => Hud2dSurface::new(window.width(), window.height()),
+        None => Hud2dSurface::new(0.0, 0.0),
     };
     *surface = next;
 }

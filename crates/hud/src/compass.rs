@@ -1,5 +1,5 @@
 use asset_game::{MenuCatalog, MenuItem};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use hud_iw4::{
     COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_FRIENDLY_HEIGHT_DEFAULT,
     COMPASS_FRIENDLY_WIDTH_DEFAULT, COMPASS_MAX_RANGE_DEFAULT_MP, COMPASS_PLAYER_HEIGHT_DEFAULT,
@@ -73,7 +73,7 @@ fn catalog_compass(catalog: &MenuCatalog) -> Option<CatalogCompass<'_>> {
     })
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct CompassContacts<'w, 's> {
     clock: Res<'w, FrameClock>,
     latch: ResMut<'w, CompassPingLatch>,
@@ -273,7 +273,7 @@ impl CompassContacts<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct CompassRenderer<'w> {
     compass: Option<Res<'w, assets::SessionCompass>>,
     catalog: Option<Res<'w, assets::FrontendContent>>,

@@ -1,5 +1,5 @@
 use crate::TextureHandle;
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use gpu_core::texture::{NativeTexture, TextureUpload};
 use lighting_iw4::{
     MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_ATLAS_WIDTH, MODEL_LIGHTING_TILE_BYTES,

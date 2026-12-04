@@ -1,5 +1,6 @@
 use crate::TextureHandle;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
 use render_material::RuntimeMaterialCatalog;
 use std::{collections::BTreeMap, sync::Arc};
 

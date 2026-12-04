@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use net::AUTHORITY_MS;
 use sim::Snapshot;
 

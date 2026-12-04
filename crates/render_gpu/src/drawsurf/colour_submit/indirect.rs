@@ -15,7 +15,7 @@ pub(super) fn multi_draw_requested() -> bool {
     *REQUESTED.get_or_init(|| perf::switch("IW4L_MULTI_DRAW"))
 }
 
-#[derive(bevy::prelude::Resource, Default)]
+#[derive(bevy_ecs::prelude::Resource, Default)]
 pub(super) struct ExactIndirectDraws {
     stream: BufferStream,
 

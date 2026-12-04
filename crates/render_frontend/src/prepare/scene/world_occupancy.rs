@@ -1,4 +1,8 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
+use bevy_utils::default;
 use render_scene::NativeMsaa;
 use render_scene::TextureHandle;
 use render_scene::camera_state::SceneVisibility;

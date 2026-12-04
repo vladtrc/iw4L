@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frame::{SmodelVertex, SourceRevisions};
 use render_scene::{SmodelPassMaterial, XModelSurfaceDraw};
 use std::sync::Arc;

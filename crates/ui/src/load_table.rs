@@ -2,9 +2,9 @@
 //!
 //! Everything here is presentation: which rows exist, in what order, and what
 //! their cells say. Nothing in this file may change what the load does.
+use gpu_core::colour::Rgba;
 
 use asset_transport::{LoadSnapshot, StageId, StageOutcome, StageSnapshot};
-use bevy::prelude::Color;
 
 /// What a row is doing, once its stages have been folded together.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -30,7 +30,7 @@ impl RowState {
         }
     }
 
-    pub(crate) fn color(self) -> Color {
+    pub(crate) fn color(self) -> Rgba {
         match self {
             Self::Running => RUNNING,
             Self::Done => DONE,
@@ -41,11 +41,11 @@ impl RowState {
     }
 }
 
-const RUNNING: Color = Color::srgb(1.0, 0.72, 0.28);
-const DONE: Color = Color::srgb(0.62, 0.92, 0.68);
-const SKIPPED: Color = Color::srgb(0.52, 0.56, 0.62);
-const CANCELLED: Color = Color::srgb(0.86, 0.72, 0.42);
-const FAILED: Color = Color::srgb(1.0, 0.35, 0.25);
+const RUNNING: Rgba = Rgba::srgb(1.0, 0.72, 0.28);
+const DONE: Rgba = Rgba::srgb(0.62, 0.92, 0.68);
+const SKIPPED: Rgba = Rgba::srgb(0.52, 0.56, 0.62);
+const CANCELLED: Rgba = Rgba::srgb(0.86, 0.72, 0.42);
+const FAILED: Rgba = Rgba::srgb(1.0, 0.35, 0.25);
 
 pub(crate) struct Metric {
     pub number: String,

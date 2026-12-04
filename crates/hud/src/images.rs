@@ -8,7 +8,7 @@ use asset_core::FamilyId;
 use asset_game::{BloodOverlayAssets, HUD_CHROME_MENUS, MenuCatalog};
 use asset_material::{TS_2D, TS_COLOR_MAP};
 use assets::{NamespaceTrees, SessionCompass};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use gamemode_iw4::DAMAGE_FEEDBACK_SHADER;
 use gpu_core::wgpu::{Extent3d, TextureDimension, TextureFormat};
 use hud_iw4::{COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_RADAR_LINE_IMAGE};
@@ -136,7 +136,7 @@ pub struct HudImages {
 }
 
 /// Device and queue access for the native HUD texture publication.
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct HudGpuAccess<'w> {
     device: Res<'w, NativeDevice>,
     queue: Res<'w, NativeQueue>,
@@ -177,7 +177,7 @@ impl HudGpuAccess<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudImageLoader<'w> {
     cache: ResMut<'w, HudImages>,
     gpu: HudGpuAccess<'w>,

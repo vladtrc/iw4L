@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 use net::{ClientActionInbox, ClientSet, LocalPresentClient, PresentedSnapshot};
 use sim::{ClassId, ClientAction, ClientLifecycle};
@@ -9,7 +10,7 @@ use crate::classes::select::{
 };
 use crate::classes::store::SessionClassStore;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct PersonalClassSource<'w> {
     store: Res<'w, SessionClassStore>,
     catalog: Res<'w, crate::ClassLoadoutCatalog>,
@@ -180,10 +181,11 @@ pub fn sync_class_equip_state(
 }
 
 pub(crate) fn register_equip_systems(app: &mut App) {
-    app.add_systems(
-        OnExit(frame::MatchScope::Live),
-        release_equip.in_set(frame::ScopeSet::Release),
-    )
+    app.on_scope_exit(frame::MatchScope::Live, |world| {
+        world
+            .run_system_cached(release_equip)
+            .expect("lifecycle release_equip");
+    })
     .scoped::<crate::classes::store::EquippedClass>(frame::MatchScope::Live)
     .init_resource::<frame::ClassSelectHandoff>()
     .add_systems(
@@ -212,13 +214,13 @@ fn sync_server_class_families(
     mut store: ResMut<SessionClassStore>,
     bridge: Option<Res<net::MasterBridge>>,
     families: Option<Res<frame::AssetFamilies>>,
-    scope: Res<State<frame::MatchScope>>,
+    scope: Res<frame::LifecycleState>,
 ) {
     let selected = bridge
         .as_ref()
         .and_then(|bridge| bridge.state().families())
         .or_else(|| {
-            (*scope.get() == frame::MatchScope::Live)
+            (scope.scope == frame::MatchScope::Live)
                 .then(|| families.as_deref().cloned())
                 .flatten()
         });

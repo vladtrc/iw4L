@@ -1,5 +1,7 @@
 use crate::{CommandSpec, ConsoleCommand, ConsoleRegistry};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_log::prelude::*;
 use frame::UiMenuDvars;
 use ui::frontend::maps::map_label;
 

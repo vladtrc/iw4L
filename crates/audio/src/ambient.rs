@@ -5,7 +5,8 @@ use asset_core::FamilyId;
 use asset_transport::GamesRoot;
 use assets::{NamespaceSoundIwd, NamespaceTrees};
 use async_task::Task;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use futures_lite::future;
 
 use crate::backend::AudioScope;
@@ -217,7 +218,7 @@ pub(crate) fn start_sound_bank_compose(
     };
     let match_key = accepted.match_key;
     commands.queue(move |world: &mut World| {
-        if *world.resource::<State<frame::MatchScope>>().get() != frame::MatchScope::Loading {
+        if world.resource::<frame::LifecycleState>().scope != frame::MatchScope::Loading {
             return;
         }
         frame::scope::insert(
@@ -237,7 +238,7 @@ pub(crate) fn start_sound_bank_compose(
     });
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SoundBankResidency<'w> {
     clips: Res<'w, crate::clip_store::ResidentClipCache>,
     archives: ResMut<'w, ResidentSoundBank>,
@@ -394,8 +395,7 @@ pub(crate) fn install_sound_bank(
             };
             let match_key = compose.match_key;
             commands.queue(move |world: &mut World| {
-                if *world.resource::<State<frame::MatchScope>>().get() != frame::MatchScope::Loading
-                {
+                if world.resource::<frame::LifecycleState>().scope != frame::MatchScope::Loading {
                     return;
                 }
                 frame::scope::insert(
@@ -422,7 +422,7 @@ pub(crate) fn install_sound_bank(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MapAmbientBoot<'w, 's> {
     booted: ResMut<'w, MapAmbientBooted>,
     loading: Option<Res<'w, assets::LoadingScreen>>,

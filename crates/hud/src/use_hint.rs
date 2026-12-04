@@ -2,7 +2,9 @@ use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellat
 use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImageLoader;
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_time::prelude::*;
 use std::collections::HashMap;
 
 type UseHintCaption = Option<(
@@ -17,7 +19,7 @@ pub(crate) struct HintMemory {
     last_seen: f64,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct UseHintHistory<'w, 's> {
     memory: Local<'s, HintMemory>,
     time: Res<'w, Time>,
@@ -173,7 +175,7 @@ impl UseHintHistory<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct UseHintPainter<'w> {
     surface: Res<'w, crate::surface::Hud2dSurface>,
     catalog: Option<Res<'w, assets::FrontendContent>>,

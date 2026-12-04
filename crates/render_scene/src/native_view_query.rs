@@ -1,9 +1,7 @@
-use bevy::{
-    ecs::{
-        query::{QueryData, QueryFilter},
-        system::SystemParam,
-    },
-    prelude::*,
+use bevy_ecs::prelude::*;
+use bevy_ecs::{
+    query::{QueryData, QueryFilter},
+    system::SystemParam,
 };
 
 /// Temporary ECS adapter for the explicit view selected by the native driver.

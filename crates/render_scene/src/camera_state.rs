@@ -1,6 +1,10 @@
 //! Native camera state, target routing and projection. The temporary component
 //! annotations do not affect its mathematical or GPU-side contract.
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_math::prelude::*;
+use bevy_transform::prelude::*;
+use frame::window::NativeWindowId;
+use gpu_core::colour::Rgba;
 use gpu_core::{present::SourceColour, wgpu};
 use std::ops::Range;
 
@@ -8,16 +12,16 @@ use std::ops::Range;
 pub enum ClearColorConfig {
     #[default]
     Default,
-    Custom(Color),
+    Custom(Rgba),
     None,
 }
 
 #[derive(Clone, Copy, Debug, Resource)]
-pub struct ClearColor(pub Color);
+pub struct ClearColor(pub Rgba);
 
 impl Default for ClearColor {
     fn default() -> Self {
-        Self(Color::srgb(0.25, 0.25, 0.25))
+        Self(Rgba::srgb(0.25, 0.25, 0.25))
     }
 }
 
@@ -43,36 +47,29 @@ impl Default for CameraOutputMode {
 pub struct ManualTextureViewHandle(pub u64);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum WindowRef {
-    Primary,
-    Entity(Entity),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RenderTarget {
-    Window(WindowRef),
+    Window,
     TextureView(ManualTextureViewHandle),
     None { size: UVec2 },
 }
 
 impl Default for RenderTarget {
     fn default() -> Self {
-        Self::Window(WindowRef::Primary)
+        Self::Window
     }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum NormalizedRenderTarget {
-    Window(Entity),
+    Window(NativeWindowId),
     TextureView(ManualTextureViewHandle),
     None { width: u32, height: u32 },
 }
 
 impl RenderTarget {
-    pub fn normalize(self, primary: Option<Entity>) -> Option<NormalizedRenderTarget> {
+    pub fn normalize(self, primary: Option<NativeWindowId>) -> Option<NormalizedRenderTarget> {
         match self {
-            Self::Window(WindowRef::Primary) => primary.map(NormalizedRenderTarget::Window),
-            Self::Window(WindowRef::Entity(entity)) => Some(NormalizedRenderTarget::Window(entity)),
+            Self::Window => primary.map(NormalizedRenderTarget::Window),
             Self::TextureView(handle) => Some(NormalizedRenderTarget::TextureView(handle)),
             Self::None { size } => Some(NormalizedRenderTarget::None {
                 width: size.x,
@@ -297,9 +294,13 @@ impl Projection {
     pub fn get_clip_from_view(&self) -> Mat4 {
         match self {
             Self::Perspective(lens) => {
-                Mat4::perspective_infinite_reverse_rh(lens.fov, lens.aspect_ratio, lens.near)
+                glam::camera::rh::proj::directx::perspective_infinite_reverse(
+                    lens.fov,
+                    lens.aspect_ratio,
+                    lens.near,
+                )
             }
-            Self::Orthographic(lens) => Mat4::orthographic_rh(
+            Self::Orthographic(lens) => glam::camera::rh::proj::directx::orthographic(
                 -lens.size.x * 0.5,
                 lens.size.x * 0.5,
                 -lens.size.y * 0.5,
@@ -375,25 +376,6 @@ mod tests {
     }
 }
 
-pub fn gpu_clear_color(color: Color, source: SourceColour) -> wgpu::Color {
-    let channels = match source {
-        SourceColour::Linear => {
-            let color = color.to_linear();
-            [color.red, color.green, color.blue, color.alpha]
-        }
-        SourceColour::Srgb => {
-            let color = Srgba::from(color);
-            [color.red, color.green, color.blue, color.alpha]
-        }
-        SourceColour::Oklab => {
-            let color = Oklaba::from(color);
-            [color.lightness, color.a, color.b, color.alpha]
-        }
-    };
-    wgpu::Color {
-        r: f64::from(channels[0]),
-        g: f64::from(channels[1]),
-        b: f64::from(channels[2]),
-        a: f64::from(channels[3]),
-    }
+pub fn gpu_clear_color(color: Rgba, source: SourceColour) -> wgpu::Color {
+    color.clear(source)
 }

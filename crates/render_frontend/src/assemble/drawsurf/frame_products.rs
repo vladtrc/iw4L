@@ -1,6 +1,8 @@
-use bevy::ecs::system::SystemParam;
-use bevy::platform::collections::HashMap;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use bevy_math::prelude::*;
+use bevy_platform::collections::HashMap;
 use std::sync::Arc;
 
 use super::command_context::LightAttenuationBind;

@@ -2,6 +2,7 @@
 use std::num::NonZeroU64;
 pub mod blit;
 pub mod canvas;
+pub mod colour;
 pub mod commands;
 pub mod device;
 pub use wgpu;

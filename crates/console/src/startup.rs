@@ -30,10 +30,10 @@ fn startup_commands_from(args: impl Iterator<Item = String>, env: Option<String>
         .collect()
 }
 
-#[derive(bevy::prelude::Resource)]
+#[derive(bevy_ecs::prelude::Resource)]
 pub(crate) struct StdinCommands(std::sync::Mutex<std::sync::mpsc::Receiver<String>>);
 
-pub(crate) fn install_stdin(app: &mut bevy::prelude::App) {
+pub(crate) fn install_stdin(app: &mut bevy_app::prelude::App) {
     if std::env::var("IW4L_CONSOLE_STDIN").as_deref() != Ok("1") {
         return;
     }
@@ -51,8 +51,8 @@ pub(crate) fn install_stdin(app: &mut bevy::prelude::App) {
 }
 
 pub(crate) fn drain_stdin(
-    input: Option<bevy::prelude::Res<StdinCommands>>,
-    mut queue: bevy::prelude::ResMut<crate::ConsoleQueue>,
+    input: Option<bevy_ecs::prelude::Res<StdinCommands>>,
+    mut queue: bevy_ecs::prelude::ResMut<crate::ConsoleQueue>,
 ) {
     let Some(input) = input else { return };
     let Ok(receiver) = input.0.lock() else { return };

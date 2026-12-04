@@ -1,6 +1,8 @@
 use async_task::Task;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ClientSet;
+use frame::window::WindowRuntime;
 use futures_lite::future;
 
 use asset_game::{LocalizeCatalog, load_localized_strings_for_zone};
@@ -99,7 +101,7 @@ fn insert_loading_chrome(
     });
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MenuScreenTransition<'w> {
     class_overlay: ResMut<'w, ClassSelectOverlayOpen>,
     app_screen: ResMut<'w, AppScreen>,
@@ -112,12 +114,12 @@ impl MenuScreenTransition<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SessionLoadingOverlay<'w, 's> {
     commands: Commands<'w, 's>,
     menu_screen: MenuScreenTransition<'w>,
     identity: Option<ResMut<'w, LaunchIdentity>>,
-    window: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
+    window: Option<ResMut<'w, WindowRuntime>>,
 }
 
 impl SessionLoadingOverlay<'_, '_> {
@@ -162,7 +164,11 @@ impl SessionLoadingOverlay<'_, '_> {
             .unwrap_or_else(LoadProgress::default);
 
         identity.zone = zone.clone();
-        if let Ok(mut window) = self.window.single_mut() {
+        if let Some(window) = self
+            .window
+            .as_deref_mut()
+            .map(|runtime| &mut runtime.window)
+        {
             window.title = format!("iw4l — {zone}");
         }
         self.menu_screen.show(AppScreen::Loading);
@@ -199,7 +205,7 @@ pub(crate) fn begin_load_from_session(
 )]
 pub(crate) fn restore_menu_on_return(
     mut commands: Commands,
-    mut returned: MessageReader<StateTransitionEvent<frame::MatchScope>>,
+    mut returned: MessageReader<frame::LifecycleTransition<frame::MatchScope>>,
     mut menu_screen: MenuScreenTransition,
     mut maps: ResMut<MenuMapList>,
     identity: Option<Res<LaunchIdentity>>,
@@ -236,13 +242,13 @@ fn start_menu_strings_prepare(
     running: Option<Res<MenuStringsPrepare>>,
     root: Option<Res<crate::UiAssetRoot>>,
     loading: Option<Res<assets::LoadRuntime>>,
-    scope: Res<State<frame::MatchScope>>,
+    scope: Res<frame::LifecycleState>,
     mut commands: Commands,
 ) {
     if !loc.strings.is_empty() || running.is_some() {
         return;
     }
-    if loading.is_some_and(|state| state.pending()) || *scope.get() == frame::MatchScope::Loading {
+    if loading.is_some_and(|state| state.pending()) || scope.scope == frame::MatchScope::Loading {
         return;
     }
     let Some(root) = root.as_ref().and_then(|root| root.0.clone()) else {

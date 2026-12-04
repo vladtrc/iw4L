@@ -1,5 +1,5 @@
 use asset_core::FamilyId;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use net::{LocalPresentClient, PresentedSnapshot};
 use playerstate_iw4::{breath_hold_time_ms, weap_flags};
 
@@ -21,7 +21,7 @@ pub(crate) struct BreathSources {
     next_version: u64,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct BreathPlayer<'w> {
     bank: Option<Res<'w, crate::SoundBank>>,
     runtime: Res<'w, crate::AudioRuntime>,

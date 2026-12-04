@@ -1,4 +1,4 @@
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use render_frame::skinning::SkinBatchLimits;
 use std::sync::{Arc, Mutex};
 

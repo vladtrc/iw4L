@@ -1,5 +1,7 @@
-use bevy::prelude::*;
-use frame::render_runtime::{Extract, ExtractSchedule, NativeRenderApp};
+use bevy_app::prelude::*;
+use bevy_ecs::message::MessageCursor;
+use bevy_ecs::prelude::*;
+use frame::render_runtime::NativeRenderApp;
 
 use super::colour_submit::{
     ColourSubmitScratch, ExactColourBindingCache, ExactPipelineKickCache, ExactShadowBindingCache,
@@ -17,81 +19,52 @@ pub(crate) fn register(app: &mut App) {
             .init_resource::<PublishedRenderFrame>()
             .init_resource::<render_scene::SkinFailure>()
             .init_resource::<render_scene::WorldPresentAck>()
-            .add_systems(
-                ExtractSchedule,
-                apply_scope_transitions.in_set(frame::ScopeSet::Install),
-            );
+            .init_resource::<ScopeCursors>();
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct MatchPipelineState<'w> {
-    pipelines: ResMut<'w, ExactPipelineRegistry>,
-    colour_scratch: ResMut<'w, ColourSubmitScratch>,
-    shadow_scratch: ResMut<'w, ShadowSubmitScratch>,
-    colour_bindings: ResMut<'w, ExactColourBindingCache>,
-    shadow_bindings: ResMut<'w, ExactShadowBindingCache>,
-    kicked: ResMut<'w, ExactPipelineKickCache>,
-    warmup: ResMut<'w, crate::WorldPipelineWarmup>,
-    working: ResMut<'w, crate::ColourWorkingSet>,
+#[derive(Resource, Default)]
+struct ScopeCursors {
+    matches: MessageCursor<frame::LifecycleTransition<frame::MatchScope>>,
+    timelines: MessageCursor<frame::LifecycleTransition<frame::Timeline>>,
 }
 
-impl MatchPipelineState<'_> {
-    fn clear(&mut self) {
-        *self.pipelines = Default::default();
-        *self.colour_scratch = Default::default();
-        *self.shadow_scratch = Default::default();
-        *self.colour_bindings = Default::default();
-        *self.shadow_bindings = Default::default();
-        *self.kicked = Default::default();
-        *self.warmup = Default::default();
-        *self.working = Default::default();
-    }
-}
-
-#[derive(bevy::ecs::system::SystemParam)]
-struct RenderWorldPublication<'w> {
-    skin_failure: ResMut<'w, render_scene::SkinFailure>,
-    present_ack: ResMut<'w, render_scene::WorldPresentAck>,
-    world: ResMut<'w, InstalledRenderWorld>,
-    published: ResMut<'w, PublishedRenderFrame>,
-}
-
-impl RenderWorldPublication<'_> {
-    fn clear(&mut self) {
-        *self.skin_failure = Default::default();
-        *self.present_ack = Default::default();
-        *self.world = Default::default();
-        *self.published = Default::default();
-    }
-}
-
-fn apply_scope_transitions(
-    mut matches: Extract<MessageReader<StateTransitionEvent<frame::MatchScope>>>,
-    mut timelines: Extract<MessageReader<StateTransitionEvent<frame::Timeline>>>,
-    mut pipelines: MatchPipelineState,
-    mut publication: RenderWorldPublication,
-    mut temporal: ResMut<TemporalScreenGpu>,
-    mut saved: ResMut<SavedScreenGpu>,
-) {
+pub(super) fn apply_scope_transitions(main: &World, render: &mut World) {
+    let mut cursors = render.resource_mut::<ScopeCursors>();
     let mut match_boundary = false;
-    for transition in matches.read() {
+    for transition in cursors
+        .matches
+        .read(main.resource::<Messages<frame::LifecycleTransition<frame::MatchScope>>>())
+    {
         if transition.entered != transition.exited || transition.allow_same_state_transitions {
             match_boundary |= transition.entered == Some(frame::MatchScope::Live)
                 || transition.exited == Some(frame::MatchScope::Live);
         }
     }
     let mut timeline_boundary = false;
-    for transition in timelines.read() {
+    for transition in cursors
+        .timelines
+        .read(main.resource::<Messages<frame::LifecycleTransition<frame::Timeline>>>())
+    {
         timeline_boundary |=
             transition.entered != transition.exited || transition.allow_same_state_transitions;
     }
     if match_boundary {
-        pipelines.clear();
-        publication.clear();
+        *render.resource_mut::<ExactPipelineRegistry>() = Default::default();
+        *render.resource_mut::<ColourSubmitScratch>() = Default::default();
+        *render.resource_mut::<ShadowSubmitScratch>() = Default::default();
+        *render.resource_mut::<ExactColourBindingCache>() = Default::default();
+        *render.resource_mut::<ExactShadowBindingCache>() = Default::default();
+        *render.resource_mut::<ExactPipelineKickCache>() = Default::default();
+        *render.resource_mut::<crate::WorldPipelineWarmup>() = Default::default();
+        *render.resource_mut::<crate::ColourWorkingSet>() = Default::default();
+        *render.resource_mut::<render_scene::SkinFailure>() = Default::default();
+        *render.resource_mut::<render_scene::WorldPresentAck>() = Default::default();
+        *render.resource_mut::<InstalledRenderWorld>() = Default::default();
+        *render.resource_mut::<PublishedRenderFrame>() = Default::default();
     }
     if match_boundary || timeline_boundary {
-        *temporal = Default::default();
-        *saved = Default::default();
+        *render.resource_mut::<TemporalScreenGpu>() = Default::default();
+        *render.resource_mut::<SavedScreenGpu>() = Default::default();
     }
 }

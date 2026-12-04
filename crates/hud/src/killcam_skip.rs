@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ViewSubject;
 use hud_iw4::{ExprError, ExprHost, Operand};
 use net::ClientActionInput;
@@ -86,7 +86,7 @@ impl ExprHost for KillcamExprHost<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct KillcamSkipRenderer<'w> {
     catalog: Option<Res<'w, assets::FrontendContent>>,
     hud_images: HudImageLoader<'w>,

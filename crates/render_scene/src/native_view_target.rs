@@ -1,4 +1,4 @@
-use bevy::prelude::Component;
+use bevy_ecs::prelude::Component;
 use gpu_core::view_target::NativeViewTarget;
 use std::ops::Deref;
 

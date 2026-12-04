@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use asset_game::{FontDef, MapTeamSettings};
 use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use entity_iw4::client_state_name;
 use frame::LaunchIdentity;
 use gamemode_iw4::{ParsedScores, Score};
@@ -307,7 +308,7 @@ pub(crate) fn recorded_hold(snap: &Snapshot, local: sim::ClientId) -> bool {
         != 0
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScoreboardRenderer<'w> {
     catalog: Option<Res<'w, assets::FrontendContent>>,
     session: Option<Res<'w, assets::SessionPresentation>>,

@@ -1,14 +1,14 @@
 use std::collections::HashMap;
 
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use playerstate_iw4::{breath_hold_time_ms, weap_flags};
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImageLoader;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct BreathHintRenderer<'w> {
     catalog: Option<Res<'w, assets::FrontendContent>>,
     hud_images: HudImageLoader<'w>,

@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use lighting_iw4::{LIGHT_GRID_ATPOINT_EMPTY_PRIMARY, LightRegionHull, PrimaryLightCull};
 
 #[derive(Resource, Clone, Debug, Default)]

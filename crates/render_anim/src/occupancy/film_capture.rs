@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_transform::prelude::*;
 use net::{LocalPresentClient, PresentedSnapshot};
 use render_frame::skinning::PackedSkinJob;
 use render_scene::camera_state::Projection;
@@ -160,7 +162,7 @@ impl PacketWriter<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct CaptureScene<'w> {
     presented: Option<Res<'w, PresentedSnapshot>>,
     local: Option<Res<'w, LocalPresentClient>>,

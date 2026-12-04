@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_transform::prelude::*;
 use frame::FxSoundPublished;
 use fx::{FxMsec, set_presentation_clock};
 use net::{

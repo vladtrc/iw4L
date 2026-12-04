@@ -1,5 +1,5 @@
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{LifeStarted, ViewSubject};
 use hud_iw4::{
     CG_CROSSHAIR_ALPHA_DEFAULT, CG_CROSSHAIR_ALPHA_MIN_DEFAULT, HipCrosshairGate,
@@ -38,7 +38,7 @@ pub(crate) struct ReticleAdsLatch {
 #[derive(Resource, Default)]
 pub(crate) struct ReticleSprites(pub PackedList);
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ReticleRenderer<'w, 's> {
     hud_images: ResMut<'w, HudImages>,
     gpu: HudGpuAccess<'w>,
