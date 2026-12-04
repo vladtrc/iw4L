@@ -1,12 +1,13 @@
+use async_task::Task;
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
 use frame::ClientSet;
+use futures_lite::future;
 
 use asset_game::{LocalizeCatalog, load_localized_strings_for_zone};
 use asset_transport::{
     GamesRoot, LoadProgress, find_runtime_common_mp, find_zone_file, list_mp_map_packs,
 };
-use assets::{LoadingPreviewSource, MatchLoadRequest};
+use assets::LoadingPreviewSource;
 
 use crate::classes::select::ClassSelectOverlayOpen;
 use crate::layers::{UiLayer, UiLayers};
@@ -125,7 +126,7 @@ impl SessionLoadingOverlay<'_, '_> {
         mut approved: MessageReader<MapLoadApproved>,
         mode: Option<Res<sim::HostGameModeSelection>>,
         loading: Option<Res<LoadingScreen>>,
-        request: Option<Res<MatchLoadRequest>>,
+        request: Option<Res<assets::LoadRuntime>>,
         transition: Res<session::SessionSwapRequest>,
     ) {
         let Some(fact) = approved.read().last() else {
@@ -155,7 +156,8 @@ impl SessionLoadingOverlay<'_, '_> {
         }
         let probe = launch_report(zone.clone(), common_mp, zone_ff.clone());
         let progress = request
-            .as_ref()
+            .as_deref()
+            .and_then(|state| state.request.as_ref())
             .map(|r| r.progress.clone())
             .unwrap_or_else(LoadProgress::default);
 
@@ -185,7 +187,7 @@ pub(crate) fn begin_load_from_session(
     approved: MessageReader<MapLoadApproved>,
     mode: Option<Res<sim::HostGameModeSelection>>,
     loading: Option<Res<LoadingScreen>>,
-    request: Option<Res<MatchLoadRequest>>,
+    request: Option<Res<assets::LoadRuntime>>,
     transition: Res<session::SessionSwapRequest>,
 ) {
     overlay.begin(approved, mode, loading, request, transition);
@@ -230,32 +232,23 @@ struct MenuStringsPrepare(Task<Option<LocalizeCatalog>>);
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 fn start_menu_strings_prepare(
-    loc: Res<LocalizeCatalog>,
+    loc: Res<assets::FrontendContent>,
     running: Option<Res<MenuStringsPrepare>>,
     root: Option<Res<crate::UiAssetRoot>>,
-    loading: (
-        Option<Res<assets::MatchLoadBusy>>,
-        Option<Res<MatchLoadRequest>>,
-        Option<Res<assets::MatchLoadAccepted>>,
-    ),
+    loading: Option<Res<assets::LoadRuntime>>,
     scope: Res<State<frame::MatchScope>>,
     mut commands: Commands,
 ) {
-    if !loc.is_empty() || running.is_some() {
+    if !loc.strings.is_empty() || running.is_some() {
         return;
     }
-    let (busy, request, accepted) = loading;
-    if busy.is_some_and(|busy| busy.0)
-        || request.is_some()
-        || accepted.is_some()
-        || *scope.get() == frame::MatchScope::Loading
-    {
+    if loading.is_some_and(|state| state.pending()) || *scope.get() == frame::MatchScope::Loading {
         return;
     }
     let Some(root) = root.as_ref().and_then(|root| root.0.clone()) else {
         return;
     };
-    let task = AsyncComputeTaskPool::get().spawn(async move {
+    let task = assets::spawn_load(async move {
         match load_localized_strings_for_zone(&GamesRoot(root), "iw4:code_post_gfx_mp") {
             Ok(catalog) => Some(catalog),
             Err(error) => {
@@ -269,7 +262,7 @@ fn start_menu_strings_prepare(
 
 fn install_menu_strings_prepare(
     mut prepare: Option<ResMut<MenuStringsPrepare>>,
-    mut loc: ResMut<LocalizeCatalog>,
+    mut loc: ResMut<assets::FrontendContent>,
     mut commands: Commands,
 ) {
     let Some(prepare) = prepare.as_deref_mut() else {
@@ -283,7 +276,7 @@ fn install_menu_strings_prepare(
         return;
     };
     diag::info!(Ui, "menu: {} localize keys resident", built.len());
-    *loc = built;
+    loc.strings = built;
 }
 
 pub(crate) fn register_menu_load_systems(app: &mut App) {
@@ -295,8 +288,8 @@ pub(crate) fn register_menu_load_systems(app: &mut App) {
             start_menu_strings_prepare,
             install_menu_strings_prepare.after(start_menu_strings_prepare),
         )
-            .after(assets::MapLoadApproval)
-            .before(assets::MatchLoadDispatch)
+            .after(session::MapLoadApproval)
+            .before(session::MatchLoadDispatch)
             .in_set(ClientSet::Load),
     );
 }

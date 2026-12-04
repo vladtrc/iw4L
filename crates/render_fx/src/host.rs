@@ -1,3 +1,4 @@
+use render_scene::TextureHandle;
 use std::collections::HashMap;
 
 use asset_game::FxDefinitions;
@@ -37,11 +38,11 @@ impl PreparedImpactFx {
 #[derive(Resource, Default)]
 pub struct FxWorldColorImages {
     pub motion_tracker: [Option<crate::drawsurf::tess::fx::FxPassMaterial>; 4],
-    pub colors: HashMap<String, Handle<Image>>,
+    pub colors: HashMap<String, TextureHandle>,
     pub keys: HashMap<String, (u8, u16)>,
-    pub colors_by_asset: HashMap<usize, Handle<Image>>,
+    pub colors_by_asset: HashMap<usize, TextureHandle>,
     pub keys_by_asset: HashMap<usize, (u8, u16)>,
-    pub mark_colors_by_asset: HashMap<usize, Handle<Image>>,
+    pub mark_colors_by_asset: HashMap<usize, TextureHandle>,
     pub mark_keys_by_asset: HashMap<usize, (u8, u16)>,
 }
 

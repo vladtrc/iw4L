@@ -1,3 +1,4 @@
+use crate::TextureHandle;
 use bevy::prelude::*;
 use render_material::RuntimeMaterialCatalog;
 use std::{collections::BTreeMap, sync::Arc};
@@ -5,12 +6,11 @@ use std::{collections::BTreeMap, sync::Arc};
 #[derive(Clone, Debug, PartialEq)]
 pub struct SmodelPassMaterial {
     pub model_lighting_required: bool,
-    pub color: Option<Handle<Image>>,
-    pub specular: Option<Handle<Image>>,
-    pub probe: Option<Handle<Image>>,
+    pub color: Option<TextureHandle>,
+    pub specular: Option<TextureHandle>,
+    pub probe: Option<TextureHandle>,
 
-    pub atlas: Option<Handle<Image>>,
-    pub alpha_mode: AlphaMode,
+    pub atlas: Option<TextureHandle>,
 
     pub draw_mode: Option<asset_material::MaterialDrawMode>,
 
@@ -192,9 +192,8 @@ pub fn runtime_cull_face(cull_mode: Option<u8>) -> Option<bevy::render::render_r
 
 #[derive(Clone, Debug)]
 pub struct AuthoredMaps {
-    pub color: Option<Handle<Image>>,
-    pub specular: Option<Handle<Image>>,
-    pub alpha_mode: AlphaMode,
+    pub color: Option<TextureHandle>,
+    pub specular: Option<TextureHandle>,
 
     pub draw_mode: Option<asset_material::MaterialDrawMode>,
     pub cull_mode: Option<bevy::render::render_resource::Face>,
@@ -204,7 +203,7 @@ pub struct AuthoredMaps {
 pub fn runtime_maps(
     material: Option<assets::MaterialIndex>,
     catalog: &RuntimeMaterialCatalog,
-    exact_handles: &[Option<Handle<Image>>],
+    exact_handles: &[Option<TextureHandle>],
 ) -> AuthoredMaps {
     let runtime = material.and_then(|id| catalog.derived(id));
     let tex = |semantic: u8| {
@@ -216,7 +215,6 @@ pub fn runtime_maps(
     AuthoredMaps {
         color: tex(asset_material::TS_COLOR_MAP),
         specular: tex(asset_material::TS_SPECULAR_MAP),
-        alpha_mode: AlphaMode::Opaque,
         draw_mode: None,
         cull_mode: runtime.and_then(|m| runtime_cull_face(m.cull_mode)),
         env_map_parms: runtime.map(|m| m.env_map_parms()).unwrap_or([0.0; 4]),

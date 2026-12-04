@@ -4,13 +4,46 @@ use asset_transport::progress::LoadProgress;
 use assets::session_load::{
     MatchLoadOutcome, PreparedMatch, atlas_load, load_prepared_match_with_atlas,
 };
-use assets::{
-    MapLoadApproval, MapLoadProcess, MatchLoadAccepted, MatchLoadBusy, MatchLoadDispatch,
-    MatchLoadRequest, MergedMap, PreparedMatchSound,
-};
+use assets::{LoadRuntime, MapLoadProcess, MatchLoadAccepted, MergedMap, PreparedMatchSound};
+use async_task::Task;
 use bevy::prelude::*;
-use bevy::tasks::{Task, futures_lite::future};
-use frame::{ClientSet, LaunchIdentity, MapLoadFailed};
+use frame::{ClientSet, LaunchIdentity, MapLoadApproved, MapLoadFailed};
+use futures_lite::future;
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MapLoadApproval;
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct MatchLoadDispatch;
+
+fn approve_map_load(
+    mut commands: Commands,
+    mut approved: MessageReader<MapLoadApproved>,
+    mut failed: MessageWriter<MapLoadFailed>,
+    identity: Res<LaunchIdentity>,
+    role: Res<frame::RuntimeRole>,
+    dvars: Res<frame::UiMenuDvars>,
+    server_families: Option<Res<frame::AssetFamilies>>,
+) {
+    for request in approved.read() {
+        match assets::resolve_map_load(
+            request,
+            &identity,
+            *role,
+            &dvars,
+            server_families.as_deref(),
+        ) {
+            Ok(candidate) => {
+                commands.queue(move |world: &mut World| {
+                    world.resource_mut::<LoadRuntime>().request = Some(candidate)
+                });
+            }
+            Err(error) => {
+                failed.write(error);
+            }
+        }
+    }
+}
 
 fn loading(world: &World) -> bool {
     *world.resource::<State<frame::MatchScope>>().get() == frame::MatchScope::Loading
@@ -35,13 +68,12 @@ pub(crate) struct PreparedMatchReady {
 fn start_match_load(
     mut commands: Commands,
     identity: Option<Res<LaunchIdentity>>,
-    request: Option<Res<MatchLoadRequest>>,
+    mut load: ResMut<LoadRuntime>,
     busy: Option<Res<MatchLoadTask>>,
     retiring: Option<Res<frame::Retiring>>,
-    mut inflight: ResMut<MatchLoadBusy>,
     mut failed: MessageWriter<MapLoadFailed>,
 ) {
-    let Some(request) = request else {
+    let Some(request) = load.request.as_ref() else {
         return;
     };
     if busy.is_some() {
@@ -56,8 +88,8 @@ fn start_match_load(
             zone: request.zone.clone(),
             error: error.clone(),
         });
-        commands.remove_resource::<MatchLoadRequest>();
-        inflight.0 = false;
+        load.request = None;
+        load.clear_walk();
         return;
     }
     let profile = request.profile;
@@ -76,7 +108,7 @@ fn start_match_load(
     let process = MapLoadProcess::new(match_key, zone.clone(), cancel_handle.clone());
     commands.queue(move |world: &mut World| {
         if loading(world) {
-            world.insert_resource(process);
+            world.resource_mut::<LoadRuntime>().process = Some(process);
         }
     });
 
@@ -92,7 +124,7 @@ fn start_match_load(
             world.remove_resource::<MergedMap>();
         }
     });
-    let task = assets::session_load::load_pool().spawn(async move {
+    let task = assets::spawn_load(async move {
         let sound_path = zone_ff.clone();
         match load_prepared_match_with_atlas(
             zone_ff,
@@ -176,20 +208,16 @@ fn start_match_load(
             }),
         }
     });
-    inflight.0 = true;
+    load.mark_started();
     commands.queue(move |world: &mut World| {
         if !loading(world) {
             return;
         }
-        frame::scope::insert(
-            world,
-            MatchLoadAccepted {
-                match_key,
-                zone: zone_accepted,
-                families: accepted_families,
-            },
-            frame::MatchScope::Loading,
-        );
+        world.resource_mut::<LoadRuntime>().accepted = Some(MatchLoadAccepted {
+            match_key,
+            zone: zone_accepted,
+            families: accepted_families,
+        });
     });
     commands.queue(move |world: &mut World| {
         if !loading(world) {
@@ -207,13 +235,12 @@ fn start_match_load(
             frame::MatchScope::Loading,
         );
     });
-    commands.remove_resource::<MatchLoadRequest>();
 }
 
 fn poll_match_load(
     mut commands: Commands,
     mut task: Option<ResMut<MatchLoadTask>>,
-    mut inflight: ResMut<MatchLoadBusy>,
+    mut load: ResMut<LoadRuntime>,
     mut failed: MessageWriter<MapLoadFailed>,
 ) {
     let Some(task) = task.as_deref_mut() else {
@@ -229,9 +256,8 @@ fn poll_match_load(
         Err(panic) => Err(walk_panic_failure(task, panic.as_ref())),
     };
 
-    inflight.0 = false;
+    load.clear_walk();
     commands.remove_resource::<MatchLoadTask>();
-    commands.remove_resource::<MatchLoadAccepted>();
     let outcome = match outcome {
         Ok(ready) => ready,
         Err(error) => {
@@ -296,7 +322,14 @@ pub(crate) fn register(app: &mut App) {
         OnExit(frame::MatchScope::Loading),
         cancel_loading.in_set(frame::ScopeSet::Release),
     );
-    app.init_resource::<MatchLoadBusy>().add_systems(
+    app.add_systems(
+        PreUpdate,
+        approve_map_load
+            .in_set(MapLoadApproval)
+            .after(frame::SessionSwapApplied)
+            .in_set(ClientSet::Load),
+    );
+    app.init_resource::<LoadRuntime>().add_systems(
         PreUpdate,
         (
             start_match_load.run_if(in_state(frame::MatchScope::Loading)),
@@ -309,18 +342,9 @@ pub(crate) fn register(app: &mut App) {
     );
 }
 
-fn cancel_loading(
-    mut commands: Commands,
-    task: Option<Res<MatchLoadTask>>,
-    request: Option<Res<MatchLoadRequest>>,
-    mut busy: ResMut<MatchLoadBusy>,
-) {
+fn cancel_loading(task: Option<Res<MatchLoadTask>>, mut load: ResMut<LoadRuntime>) {
     if let Some(task) = task {
         task.progress.cancel();
     }
-    if let Some(request) = request {
-        request.progress.cancel();
-        commands.remove_resource::<MatchLoadRequest>();
-    }
-    busy.0 = false;
+    load.cancel_pending();
 }

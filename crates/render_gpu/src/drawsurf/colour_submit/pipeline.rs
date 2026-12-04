@@ -29,12 +29,12 @@ fn adapt_admitted_port(port: &crate::AdmittedExactPort) -> ExactColourPortGpu {
         .filter(|_| !cached_vertex_buffers.is_empty())
         .map(Arc::<str>::from);
     ExactColourPortGpu {
-        constants_layout: crate::bind_group_layout_from_entries(
+        constants_layout: super::bind_group_layout_from_entries(
             "iw4_exact_colour_constants",
             &constants,
             true,
         ),
-        textures_layout: crate::bind_group_layout_from_entries(
+        textures_layout: super::bind_group_layout_from_entries(
             "iw4_exact_colour_textures",
             &textures,
             true,
@@ -75,7 +75,7 @@ pub(super) fn init_or_update_pipeline(
 )]
 pub(super) fn kick_extracted_colour_pipelines(
     frame: Option<Res<PublishedRenderFrame>>,
-    views: Query<(&ViewTarget, Option<&Msaa>), (With<Camera3d>, With<ViewUpscalingPipeline>)>,
+    views: Query<(&ViewTarget, Option<&Msaa>), With<Camera3d>>,
     device: Res<RenderDevice>,
     mut registry: ResMut<ExactPipelineRegistry>,
     pipeline: Res<ExactColourPipeline>,
@@ -108,7 +108,7 @@ pub(super) fn kick_extracted_colour_pipelines(
 )]
 pub(super) fn kick_admitted_pipelines(
     extracted: Option<ExtractedColourRefs<'_>>,
-    views: &Query<(&ViewTarget, Option<&Msaa>), (With<Camera3d>, With<ViewUpscalingPipeline>)>,
+    views: &Query<(&ViewTarget, Option<&Msaa>), With<Camera3d>>,
     device: &RenderDevice,
     registry: &mut ExactPipelineRegistry,
     pipeline: &ExactColourPipeline,
@@ -145,7 +145,7 @@ pub(super) fn kick_admitted_pipelines(
         .exec_frame
         .portal
         .as_ref()
-        .map(|_| super::portal_scene::exit_clip_mode(device));
+        .map(|_| super::portal_scene::exit_clip_mode(device.wgpu_device()));
     let demand_changed = kicked.demand_revision != extracted.frame.pipeline_demand_revision
         || kicked.portal_mode != portal_mode;
     if generation_changed || views_changed {
@@ -305,9 +305,10 @@ impl ExactPipelineKickCache {
                                 .contains(&material.0);
                         if !shadow && scene_material && extracted.frame.exec_frame.portal.is_some()
                         {
-                            for exit_clip in
-                                [None, Some(super::portal_scene::exit_clip_mode(device))]
-                            {
+                            for exit_clip in [
+                                None,
+                                Some(super::portal_scene::exit_clip_mode(device.wgpu_device())),
+                            ] {
                                 let portal_key = ExactColourPipelineKey {
                                     portal_stencil: true,
                                     exit_clip,

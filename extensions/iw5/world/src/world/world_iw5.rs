@@ -1,13 +1,12 @@
+use asset_material::TextureData;
 use asset_model::{normalize_or_up, unpack_color, unpack_unit_vec};
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
-use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use dpvs_iw4::{AabbNodeView, Bounds, CPlane, SurfRange};
 use ext_iw5_fastfile::size as sz;
 use ext_iw5_fastfile::{
     GfxImageGeometry, GfxWorldGeometry, MAX_LIGHTMAP_PAGES, ZonePtr, ZoneStream,
 };
+use glam::UVec2;
+use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use asset_material::MaterialCatalog;
 use asset_world::world_draw::{
@@ -666,7 +665,7 @@ fn decode_lightmap_images(
     let mut secondary_rgba = Vec::with_capacity(needed);
     secondary_rgba.extend_from_slice(&ambient_rgba);
     secondary_rgba.extend_from_slice(&directional_rgba);
-    let mut secondary_image = Image::new(
+    let mut secondary_image = TextureData::new(
         Extent3d {
             width: u32::from(image.width),
             height: u32::from(image.height),
@@ -675,10 +674,10 @@ fn decode_lightmap_images(
         TextureDimension::D2,
         secondary_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    secondary_image.sampler = ImageSampler::linear();
-    let mut ambient_image = Image::new(
+    secondary_image.sampler = Some(asset_material::linear_sampler());
+    let mut ambient_image = TextureData::new(
         Extent3d {
             width: u32::from(image.width),
             height: page_height as u32,
@@ -687,10 +686,10 @@ fn decode_lightmap_images(
         TextureDimension::D2,
         ambient_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    ambient_image.sampler = ImageSampler::linear();
-    let mut directional_image = Image::new(
+    ambient_image.sampler = Some(asset_material::linear_sampler());
+    let mut directional_image = TextureData::new(
         Extent3d {
             width: u32::from(image.width),
             height: page_height as u32,
@@ -699,9 +698,9 @@ fn decode_lightmap_images(
         TextureDimension::D2,
         directional_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    directional_image.sampler = ImageSampler::linear();
+    directional_image.sampler = Some(asset_material::linear_sampler());
     let ambient_source_name = image
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -732,7 +731,7 @@ fn decode_lightmap_images(
             have: primary.source_len,
         })?;
     let mask_source = primary_mask_payload(mask_source, primary.width, primary.height)?;
-    let mut primary_image = Image::new(
+    let mut primary_image = TextureData::new(
         Extent3d {
             width: u32::from(primary.width),
             height: u32::from(primary.height),
@@ -741,9 +740,9 @@ fn decode_lightmap_images(
         TextureDimension::D2,
         mask_source.to_vec(),
         TextureFormat::R8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    primary_image.sampler = ImageSampler::linear();
+    primary_image.sampler = Some(asset_material::linear_sampler());
     let sun_mask_image = primary_image.clone();
     let sun_mask_source_name = primary
         .name

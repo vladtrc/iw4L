@@ -94,6 +94,9 @@ mod cue_execution;
 mod event;
 pub use event::{AnimationMarkerId, AudioEvent, AudioEventId, AudioOccurrence};
 
-pub use ambient::{LoadingAudio, LoadingAudioStatus, PreparedMatchAudio};
+pub use ambient::{
+    CreateFxOneshotEmitters, LoadingAudio, LoadingAudioStatus, PreparedMatchAudio,
+    SessionMapScriptSound,
+};
 
 mod portal_space;

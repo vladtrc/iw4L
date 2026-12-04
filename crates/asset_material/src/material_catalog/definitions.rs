@@ -1,5 +1,5 @@
+use crate::TextureData;
 use crate::asset_graph::{AssetRef, AssetRefCensus};
-use bevy::prelude::{Image, Resource};
 use fastfile_iw4::{AssetType, Ptr};
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -37,7 +37,7 @@ pub struct AuthoredImage {
     pub level_count: u8,
     pub format: u32,
     pub payload: Arc<Vec<u8>>,
-    pub decoded: Option<Arc<Image>>,
+    pub decoded: Option<Arc<TextureData>>,
     pub common_owned: bool,
     pub decoded_variant: Option<ImageVariantId>,
     pub decoded_by: Option<u64>,
@@ -77,9 +77,9 @@ impl AuthoredImage {
 
 #[derive(Clone, Debug, Default)]
 pub struct StandInTextures {
-    pub color: Option<(String, Arc<Image>, bool)>,
-    pub normal: Option<(String, Arc<Image>, bool)>,
-    pub specular: Option<(String, Arc<Image>, bool)>,
+    pub color: Option<(String, Arc<TextureData>, bool)>,
+    pub normal: Option<(String, Arc<TextureData>, bool)>,
+    pub specular: Option<(String, Arc<TextureData>, bool)>,
 }
 
 #[derive(Clone, Debug)]
@@ -145,7 +145,7 @@ pub struct VertexDeclStreamCensus {
     pub ppcc_stream_count: Option<u8>,
 }
 
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct AssetRefDumpCensus {
     pub materials: AssetRefCensus,
     pub images: AssetRefCensus,

@@ -94,14 +94,14 @@ pub fn step_phys_world0(
     clip: Res<DynEntPhysClip>,
     atlas: Option<Res<super::killcam::AtlasClips>>,
     clock: Option<Res<FrameClock>>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     mut impulses: MessageReader<DynEntPhysImpulse>,
     mut instances: Query<
         (Entity, &mut WorldDynEntInstance, &mut Transform),
         With<DynEntModelEntity>,
     >,
 ) {
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     for impulse in impulses.read() {
         let Ok((entity, inst, transform)) = instances.get(impulse.entity) else {
             continue;

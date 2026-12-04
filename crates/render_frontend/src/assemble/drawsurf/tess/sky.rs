@@ -68,7 +68,6 @@ pub fn build_sky_model_draw_plan(
             specular: None,
             probe: None,
             atlas: None,
-            alpha_mode: maps.alpha_mode,
             draw_mode: maps.draw_mode,
             cull_mode: maps.cull_mode,
             env_map_parms: maps.env_map_parms,

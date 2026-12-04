@@ -346,16 +346,18 @@ impl Iw4Lane {
         let mut dyn_ents = asset_world::DynEntCatalog::default();
         let materials_side = &mut materials;
 
-        let image_report = crate::session_load::load_pool().scope(|scope| {
-            scope.spawn(async move {
-                decode_map_material_images(
+        let mut image_report = Vec::new();
+        crate::session_load::load_pool().in_place_scope(|scope| {
+            let image_report = &mut image_report;
+            scope.spawn(move |_| {
+                *image_report = decode_map_material_images(
                     path,
                     materials_side,
                     image_stage,
                     fx_material_keys,
                     glass_names,
                     region_keys,
-                )
+                );
             });
 
             clip = match stream.clip_map() {
@@ -473,7 +475,7 @@ impl Iw4Lane {
             dyn_ents.models.retain(|row| region.contains(row.origin));
             dyn_ents.brushes.retain(|row| region.contains(row.origin));
         }
-        report.extend(image_report.into_iter().flatten());
+        report.extend(image_report);
         report.extend(clip_report);
         let map_content = std::sync::Arc::new(asset_world::build_map_content(
             &stream,

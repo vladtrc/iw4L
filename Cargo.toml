@@ -55,6 +55,7 @@ members = [
     "crates/entity_iw4",
     "crates/fastfile_iw4",
     "crates/frame",
+    "crates/runtime_contracts",
     "crates/fx",
     "crates/fx_iw4",
     "crates/game_family",
@@ -79,6 +80,7 @@ members = [
     "crates/render_frontend",
     "crates/render_fx",
     "crates/render_gpu",
+    "crates/gpu_core",
     "crates/render_material",
     "crates/render_scene",
     "crates/replay",
@@ -154,8 +156,14 @@ async-lock = "3"
 audio = { path = "crates/audio" }
 bink = { path = "crates/bink" }
 bcdec_rs = "0.2"
-bevy = { default-features = false, features = ["bevy_state", "debug", "bevy_window", "bevy_winit", "bevy_ui", "bevy_ui_render", "bevy_text", "bevy_render", "bevy_core_pipeline", "bevy_log", "bevy_sprite", "bevy_sprite_render", "bevy_asset", "bevy_gilrs", "multi_threaded", "x11", "wayland", "png", "system_clipboard", "bevy_ui_widgets", "ui_picking"], version = "0.20" }
+bevy = { default-features = false, features = ["bevy_state", "debug", "bevy_window", "bevy_render", "bevy_log", "bevy_asset", "bevy_gilrs", "multi_threaded", "png", "system_clipboard"], version = "0.20" }
 bevy_ecs = "0.20"
+bevy_app = "0.20"
+bevy_state = "0.20"
+rayon = "1.10"
+async-task = "4.7"
+futures-lite = "2.6"
+wgpu-types = "30"
 bootstrap = { path = "apps/bootstrap", default-features = false }
 bots = { path = "crates/bots" }
 clipmap_iw4 = { path = "crates/clipmap_iw4" }
@@ -176,6 +184,8 @@ ext_t5_fastfile = { path = "extensions/t5/fastfile" }
 ext_t6_fastfile = { path = "extensions/t6/fastfile" }
 flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1" }
 frame = { path = "crates/frame" }
+gpu_core = { path = "crates/gpu_core" }
+runtime_contracts = { path = "crates/runtime_contracts" }
 fx = { path = "crates/fx" }
 fx_iw4 = { path = "crates/fx_iw4" }
 game_family = { path = "crates/game_family" }

@@ -2,7 +2,8 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
-use bevy::tasks::{AsyncComputeTaskPool, Task, TaskPool, futures_lite::future};
+use async_task::Task;
+use futures_lite::future;
 
 use super::postfx_plan::{POSTFX_TECH_TYPE, POSTFX_VERTEX_TYPE, postfx_compile_location};
 use super::sun_shadow::SUN_SHADOW_CASTER_TECH;
@@ -54,13 +55,9 @@ fn compile_one_job(catalog: &RuntimeMaterialCatalog, job: CompileJob) -> PassOut
 /// The pool's workers already exist and hold the process affinity; a thread
 /// spawned here would inherit the coordinator's narrower one instead.
 ///
-/// The results keep the order of `jobs` whatever order the chunks finish in:
-/// `TaskPool::scope` returns one `Vec` per task in spawn order, and every task
-/// here is spawned directly from this closure.
-///
-/// The cooperative policy is explicit and off: the calling thread waits for the
-/// chunks instead of ticking the pool's queue, so no unrelated load work is
-/// pulled onto the narrow-affinity thread or onto the main thread mid-spawn.
+/// Indexed Rayon chunks preserve order even if work finishes out of order.
+/// The shared pool owns the workers, including when the coordinator is
+/// already running inside that pool.
 fn compile_jobs_parallel(
     catalog: Arc<RuntimeMaterialCatalog>,
     jobs: Vec<CompileJob>,
@@ -104,20 +101,20 @@ fn compile_jobs_parallel(
     let nthreads = assets::load_workers().clamp(1, unique.len());
     let chunk_len = unique.len().div_ceil(nthreads * 16);
 
+    use rayon::prelude::*;
     let outcomes: Vec<_> = assets::load_pool()
-        .scope_with_executor(false, None, |scope| {
-            for chunk in unique.chunks(chunk_len) {
-                let catalog = Arc::clone(&catalog);
-                let progress = Arc::clone(&progress);
-                scope.spawn(async move {
+        .install(|| {
+            unique
+                .par_chunks(chunk_len)
+                .map(|chunk| {
                     let mut out = Vec::with_capacity(chunk.len());
                     for &(job, count) in chunk {
                         out.push(compile_one_job(&catalog, job));
                         progress.fetch_add(count, Ordering::Relaxed);
                     }
                     out
-                });
-            }
+                })
+                .collect::<Vec<_>>()
         })
         .into_iter()
         .flatten()
@@ -467,7 +464,7 @@ impl MaterialProgramCompile {
                 assets::load_workers()
             );
             if paced {
-                let task = AsyncComputeTaskPool::get_or_init(TaskPool::default).spawn(async move {
+                let task = assets::spawn_load(async move {
                     future::yield_now().await;
                     compile_jobs_parallel(catalog, jobs, progress)
                 });

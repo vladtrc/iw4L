@@ -19,7 +19,8 @@ fx_iw4.workspace = true
 weapon_iw4.workspace = true
 bcdec_rs.workspace = true
 xmodel_runtime.workspace = true
-bevy.workspace = true
+glam.workspace = true
+wgpu-types.workspace = true
 
 [lints]
 workspace = true

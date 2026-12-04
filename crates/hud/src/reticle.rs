@@ -1,6 +1,5 @@
 use assets::PreparedWeapons;
 use bevy::prelude::*;
-use bevy::ui::Display;
 use frame::{LifeStarted, ViewSubject};
 use hud_iw4::{
     CG_CROSSHAIR_ALPHA_DEFAULT, CG_CROSSHAIR_ALPHA_MIN_DEFAULT, HipCrosshairGate,
@@ -16,11 +15,13 @@ use weapon_iw4::{
     perk_weap_spread_multiplier, should_apply_view_org_bob,
 };
 
+use crate::gpu_list::{PackedList, sprite_uv};
 use crate::images::HudImages;
+use crate::images::{HudGpuAccess, HudSampling};
 use crate::presentation_scale::{PresentationScale, ScaleClass};
-use crate::ui_write::adopt_display;
+use gpu_core::texture::TextureHandle;
 
-#[derive(Component, Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum ReticleQuad {
     Side(u8),
 
@@ -33,48 +34,15 @@ pub(crate) struct ReticleAdsLatch {
     pub(crate) position_to_ads: bool,
 }
 
-pub(crate) fn spawn_reticle(root: &mut ChildSpawnerCommands) {
-    for quad in [
-        ReticleQuad::Side(0),
-        ReticleQuad::Side(1),
-        ReticleQuad::Side(2),
-        ReticleQuad::Side(3),
-        ReticleQuad::Center,
-    ] {
-        root.spawn((
-            quad,
-            Node {
-                position_type: PositionType::Absolute,
-                display: Display::None,
-                ..default()
-            },
-            UiTransform::IDENTITY,
-            ImageNode::default(),
-        ));
-    }
-}
-
-fn hide_all(quads: &mut Query<(&ReticleQuad, &mut Node, &mut ImageNode, &mut UiTransform)>) {
-    for (_, mut node, _, _) in quads.iter_mut() {
-        adopt_display(&mut node, Display::None);
-    }
-}
+#[derive(Resource, Default)]
+pub(crate) struct ReticleSprites(pub PackedList);
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ReticleRenderer<'w, 's> {
     hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: HudGpuAccess<'w>,
     ads_latch: ResMut<'w, ReticleAdsLatch>,
-    quads: Query<
-        'w,
-        's,
-        (
-            &'static ReticleQuad,
-            &'static mut Node,
-            &'static mut ImageNode,
-            &'static mut UiTransform,
-        ),
-    >,
+    sprites: ResMut<'w, ReticleSprites>,
     cameras: Query<'w, 's, &'static Projection, With<Camera3d>>,
     started: MessageReader<'w, 's, LifeStarted>,
     view: Res<'w, ViewSubject>,
@@ -121,7 +89,7 @@ impl ReticleRenderer<'_, '_> {
     }
 
     fn hide(&mut self) {
-        hide_all(&mut self.quads);
+        self.sprites.0 = PackedList::default();
     }
 
     fn render(
@@ -226,7 +194,7 @@ impl ReticleRenderer<'_, '_> {
             &assets.center_image,
             weapon_ns,
             &mut self.hud_images,
-            &mut self.images,
+            &self.gpu,
         );
         let side = resolve_slot(
             "side",
@@ -234,7 +202,7 @@ impl ReticleRenderer<'_, '_> {
             &assets.side_image,
             weapon_ns,
             &mut self.hud_images,
-            &mut self.images,
+            &self.gpu,
         );
         let center_handle = center.handle();
         let side_handle = side.handle();
@@ -242,21 +210,25 @@ impl ReticleRenderer<'_, '_> {
             diag::warn_once!(Ui, "{}", cause)
         }
 
-        for (quad, mut node, mut image_node, mut xform) in self.quads.iter_mut() {
-            let (handle, size_v, offset) = match *quad {
+        self.sprites.0 = PackedList::default();
+        for quad in [
+            ReticleQuad::Side(0),
+            ReticleQuad::Side(1),
+            ReticleQuad::Side(2),
+            ReticleQuad::Side(3),
+            ReticleQuad::Center,
+        ] {
+            let (handle, size_v, offset) = match quad {
                 ReticleQuad::Center => (center_handle.clone(), center_size_v, None),
                 ReticleQuad::Side(i) => (side_handle.clone(), side_size_v[0], Some(i)),
             };
             let Some(handle) = handle else {
-                adopt_display(&mut node, Display::None);
                 continue;
             };
             if size_v <= 0.0 {
-                adopt_display(&mut node, Display::None);
                 continue;
             }
             let size = size_v * factor;
-
             let (dx, dy, turns) = match offset {
                 None => (0.0, 0.0, 0u8),
                 Some(0) => (0.0, -(gap_v[1] * factor), 0),
@@ -264,14 +236,17 @@ impl ReticleRenderer<'_, '_> {
                 Some(2) => (0.0, gap_v[1] * factor, 2),
                 Some(_) => (-(gap_v[0] * factor), 0.0, 3),
             };
-            adopt_display(&mut node, Display::Flex);
-            node.left = Val::Px(cx + xhair_px.0 + dx - size * 0.5);
-            node.top = Val::Px(cy + xhair_px.1 + dy - size * 0.5);
-            node.width = Val::Px(size);
-            node.height = Val::Px(size);
-            xform.rotation = Rot2::degrees(f32::from(turns) * 90.0);
-            image_node.image = handle;
-            image_node.color = Color::srgba(1.0, 1.0, 1.0, alpha);
+            self.sprites.0.push_sprite(
+                handle,
+                [
+                    cx + xhair_px.0 + dx - size * 0.5,
+                    cy + xhair_px.1 + dy - size * 0.5,
+                    size,
+                    size,
+                ],
+                sprite_uv(turns, false, false),
+                [1.0, 1.0, 1.0, alpha],
+            );
         }
     }
 }
@@ -287,6 +262,7 @@ pub(crate) fn update_reticle(
 ) {
     renderer.begin_frame(presentation.client_id().0);
     if !surface.is_ready() {
+        renderer.hide();
         return;
     }
     let Some(ps) = presentation.player() else {
@@ -385,13 +361,13 @@ struct SlotResolution {
 enum SlotImage {
     Unnamed,
 
-    Drawn(Handle<Image>),
+    Drawn(TextureHandle),
 
     Missing { name: String, miss: &'static str },
 }
 
 impl SlotResolution {
-    fn handle(&self) -> Option<Handle<Image>> {
+    fn handle(&self) -> Option<TextureHandle> {
         match &self.image {
             SlotImage::Drawn(handle) => Some(handle.clone()),
             SlotImage::Unnamed | SlotImage::Missing { .. } => None,
@@ -405,17 +381,19 @@ fn resolve_slot(
     name: &Option<String>,
     namespace: asset_core::FamilyId,
     hud_images: &mut HudImages,
-    images: &mut Assets<Image>,
+    gpu: &HudGpuAccess,
 ) -> SlotResolution {
     let image = match name.as_deref() {
         None => SlotImage::Unnamed,
-        Some(name) => match hud_images.get(namespace, name, images) {
-            Some(handle) => SlotImage::Drawn(handle),
-            None => SlotImage::Missing {
-                name: name.to_owned(),
-                miss: hud_images.miss_reason(),
-            },
-        },
+        Some(name) => {
+            match hud_images.get_sampled_native(namespace, name, HudSampling::Data, None, gpu) {
+                Some(handle) => SlotImage::Drawn(handle),
+                None => SlotImage::Missing {
+                    name: name.to_owned(),
+                    miss: hud_images.miss_reason(),
+                },
+            }
+        }
     };
     SlotResolution {
         slot,

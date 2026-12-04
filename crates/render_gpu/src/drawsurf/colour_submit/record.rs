@@ -15,7 +15,6 @@ pub(super) struct ColourFrameSource<'w> {
 pub(super) struct ColourPassBindings<'w> {
     pipeline: Res<'w, ExactColourPipeline>,
     registry: Res<'w, ExactPipelineRegistry>,
-    cache: Res<'w, PipelineCache>,
     device: Res<'w, RenderDevice>,
     queue: Res<'w, RenderQueue>,
     adapter: Res<'w, bevy::render::renderer::RenderAdapter>,
@@ -62,7 +61,7 @@ impl ColourPassBindings<'_> {
     fn has_ports(&self) -> bool {
         !self.pipeline.ports.is_empty()
     }
-    fn texture_layout(&self) -> &BindGroupLayoutDescriptor {
+    fn texture_layout(&self) -> &gpu_core::pipeline::BindingLayout {
         texture_table_layout(self.pipeline.as_ref()).expect("ports are non-empty above")
     }
 }
@@ -408,12 +407,24 @@ impl ColourPassRecorder<'_> {
                 &bindings.queue,
             );
             let exec_frame = &extracted.frame.exec_frame;
+            // Only this adapter sees the camera implementation. All recorded
+            // pass groups below share one native surface and load state.
+            let native_target = gpu_core::texture::ColourSurface::new(
+                target.main_texture(),
+                target.main_texture_view(),
+                target
+                    .sampled_main_texture()
+                    .zip(target.sampled_main_texture_view())
+                    .map(|(texture, view)| (&**texture, &**view)),
+                target.get_color_attachment().ops,
+            );
+            let target = &native_target;
             let Some(effect_depth) = self.floatz.effect_view().cloned() else {
                 return;
             };
             let colour_input = ColourPassInputs {
                 effect_depth: &effect_depth,
-                device: &bindings.device,
+                device: bindings.device.wgpu_device(),
                 depth,
                 viewport: extracted_view.viewport.as_vec4().to_array(),
                 geometry: geometry::record_geometry(
@@ -496,12 +507,7 @@ impl ColourPassRecorder<'_> {
                 if needs_floatz {
                     let span = diagnostics
                         .time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_FLOATZ);
-                    let ready = floatz::resolve_depth(
-                        encoder,
-                        &bindings.cache,
-                        &bindings.device,
-                        &self.floatz,
-                    );
+                    let ready = floatz::resolve_depth(encoder, &self.floatz);
                     span.end(encoder);
                     if !ready {
                         resolve_failures += 1;
@@ -528,7 +534,7 @@ impl ColourPassRecorder<'_> {
             if needs_floatz {
                 let span =
                     diagnostics.time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_FLOATZ);
-                if floatz::resolve_depth(encoder, &bindings.cache, &bindings.device, &self.floatz) {
+                if floatz::resolve_depth(encoder, &self.floatz) {
                     floatz_blit = 1;
                     self.floatz.resolved_frame = Some(products.0.frame_id);
                 } else {

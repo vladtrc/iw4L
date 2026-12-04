@@ -4,26 +4,21 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
-use bevy::core_pipeline::upscaling::ViewUpscalingPipeline;
-use bevy::core_pipeline::{Core3d, Core3dSystems};
-use bevy::mesh::VertexBufferLayout;
 use bevy::platform::collections::{HashMap, HashSet};
 use bevy::prelude::*;
 use bevy::render::diagnostic::RecordDiagnostics;
-use bevy::render::render_resource::binding_types::{
-    sampler, storage_buffer_read_only, texture_2d, texture_3d, texture_cube, uniform_buffer_sized,
-};
 use bevy::render::render_resource::{
-    BindGroup, BindGroupLayoutDescriptor, Buffer, BufferDescriptor, BufferUsages, ColorTargetState,
-    ColorWrites, CompareFunction, DepthBiasState, DepthStencilState, Face, FrontFace,
-    MultisampleState, PipelineCache, PolygonMode, PrimitiveState, SamplerBindingType, ShaderStages,
-    SpecializedRenderPipelines, TextureFormat, TextureSampleType, TextureView,
-    TextureViewDescriptor, VertexAttribute, VertexFormat, VertexStepMode,
+    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CompareFunction, DepthBiasState,
+    DepthStencilState, Face, FrontFace, MultisampleState, PolygonMode, PrimitiveState,
+    SamplerBindingType, ShaderStages, TextureFormat, TextureSampleType, VertexAttribute,
+    VertexFormat, VertexStepMode,
 };
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
 use bevy::render::view::{ExtractedView, Msaa, ViewTarget};
 use bevy::render::{Render, RenderSystems};
+use frame::{NativeSceneView, NativeViewStage};
+use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use wgpu::{BindGroup, Buffer};
 
 use super::ExtractedRenderFrameProducts;
 use super::backend::{
@@ -227,8 +222,8 @@ impl ExactColourPipeline {
 }
 
 struct ExactColourPortGpu {
-    constants_layout: BindGroupLayoutDescriptor,
-    textures_layout: BindGroupLayoutDescriptor,
+    constants_layout: gpu_core::pipeline::BindingLayout,
+    textures_layout: gpu_core::pipeline::BindingLayout,
     vertex_buffers: Vec<VertexBufferLayout>,
     cached_source: Option<Arc<str>>,
     clipped_sources: [std::sync::OnceLock<Arc<d3d9_sm3::PassWgsl>>; 4],
@@ -288,48 +283,6 @@ fn exact_colour_target_format(target: TextureFormat, srgb_write: bool) -> Textur
         target.add_srgb_suffix()
     } else {
         target
-    }
-}
-
-struct ExactColourTargetViews {
-    main_raw: TextureView,
-    main_srgb: TextureView,
-    sampled_raw: Option<TextureView>,
-    sampled_srgb: Option<TextureView>,
-}
-
-impl ExactColourTargetViews {
-    fn new(target: &ViewTarget) -> Self {
-        let raw_format = target.main_texture_format();
-        let srgb_format = raw_format.add_srgb_suffix();
-        Self {
-            main_raw: target.main_texture_view().clone(),
-            main_srgb: target.main_texture().create_view(&TextureViewDescriptor {
-                label: Some("iw4_exact_colour_main_srgb"),
-                format: Some(srgb_format),
-                ..Default::default()
-            }),
-            sampled_raw: target.sampled_main_texture_view().cloned(),
-            sampled_srgb: target.sampled_main_texture().map(|texture| {
-                texture.create_view(&TextureViewDescriptor {
-                    label: Some("iw4_exact_colour_sampled_srgb"),
-                    format: Some(srgb_format),
-                    ..Default::default()
-                })
-            }),
-        }
-    }
-
-    fn attachment_views(&self, srgb_write: bool) -> (&TextureView, Option<&TextureView>) {
-        let (main, sampled) = if srgb_write {
-            (&self.main_srgb, self.sampled_srgb.as_ref())
-        } else {
-            (&self.main_raw, self.sampled_raw.as_ref())
-        };
-        match sampled {
-            Some(sampled) => (sampled, Some(main)),
-            None => (main, None),
-        }
     }
 }
 
@@ -477,7 +430,7 @@ fn exact_pipeline_plan(
         textures_layout: registry.bind_group_layout(device, &port.textures_layout),
         exit_clip_layout: key
             .exit_clip
-            .map(|_| portal_scene::exit_plane_layout(device)),
+            .map(|_| portal_scene::exit_plane_layout(device.wgpu_device())),
     };
     (source, plan)
 }
@@ -831,7 +784,7 @@ pub fn bind_group_layout_from_entries(
     label: &'static str,
     entries: &[WgpuBindLayoutEntry],
     dynamic_uniforms: bool,
-) -> BindGroupLayoutDescriptor {
+) -> gpu_core::pipeline::BindingLayout {
     let mut built = Vec::with_capacity(entries.len());
     for entry in entries {
         let visibility = match entry.visibility {
@@ -839,31 +792,48 @@ pub fn bind_group_layout_from_entries(
             WgpuShaderVisibility::Fragment => ShaderStages::FRAGMENT,
             WgpuShaderVisibility::VertexFragment => ShaderStages::VERTEX_FRAGMENT,
         };
-        let builder = match entry.kind {
-            WgpuBindingKind::UniformBuffer { min_size } => {
-                uniform_buffer_sized(dynamic_uniforms, NonZeroU64::new(min_size))
-                    .visibility(visibility)
-            }
-            WgpuBindingKind::ReadOnlyStorageBuffer => {
-                storage_buffer_read_only::<[u32; 4]>(false).visibility(visibility)
-            }
-            WgpuBindingKind::TextureArray { dimension, count } => {
-                let sample = TextureSampleType::Float { filterable: true };
-                match dimension {
-                    super::SamplerTextureDimension::D2 => texture_2d(sample),
-                    super::SamplerTextureDimension::Cube => texture_cube(sample),
-                    super::SamplerTextureDimension::D3 => texture_3d(sample),
-                }
-                .visibility(visibility)
-                .count(texture_table::array_count(count))
-            }
-            WgpuBindingKind::SamplerArray { count } => sampler(SamplerBindingType::Filtering)
-                .visibility(visibility)
-                .count(texture_table::array_count(count)),
+        let (ty, count) = match entry.kind {
+            WgpuBindingKind::UniformBuffer { min_size } => (
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: dynamic_uniforms,
+                    min_binding_size: NonZeroU64::new(min_size),
+                },
+                None,
+            ),
+            WgpuBindingKind::ReadOnlyStorageBuffer => (
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: NonZeroU64::new(16),
+                },
+                None,
+            ),
+            WgpuBindingKind::TextureArray { dimension, count } => (
+                wgpu::BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: match dimension {
+                        super::SamplerTextureDimension::D2 => wgpu::TextureViewDimension::D2,
+                        super::SamplerTextureDimension::Cube => wgpu::TextureViewDimension::Cube,
+                        super::SamplerTextureDimension::D3 => wgpu::TextureViewDimension::D3,
+                    },
+                    multisampled: false,
+                },
+                Some(texture_table::array_count(count)),
+            ),
+            WgpuBindingKind::SamplerArray { count } => (
+                wgpu::BindingType::Sampler(SamplerBindingType::Filtering),
+                Some(texture_table::array_count(count)),
+            ),
         };
-        built.push(builder.build(u32::from(entry.binding), visibility));
+        built.push(wgpu::BindGroupLayoutEntry {
+            binding: u32::from(entry.binding),
+            visibility,
+            ty,
+            count,
+        });
     }
-    BindGroupLayoutDescriptor::new(label, &built)
+    gpu_core::pipeline::BindingLayout::new(label, &built)
 }
 
 pub fn vertex_layouts_from_contract(
@@ -1268,7 +1238,7 @@ fn world_pretess_dest_ib(
     let need = padded_upload_len(bytes.len()) as u64;
     let buf = match reuse {
         Some(existing) if existing.size() >= need => existing,
-        _ => device.create_buffer(&BufferDescriptor {
+        _ => device.wgpu_device().create_buffer(&BufferDescriptor {
             label: Some("iw4_world_pretess_dest_ib"),
             size: need,
             usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
@@ -2516,7 +2486,7 @@ fn exact_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) 
         && prev.port == next.port
         && same_packed_constants(prev, next)
         && prev.portal_tag == next.portal_tag
-        && prev.slice_clip.as_ref().map(|g| g.id()) == next.slice_clip.as_ref().map(|g| g.id())
+        && prev.slice_clip.as_deref() == next.slice_clip.as_deref()
         && same_texture_slots(prev, next)
         && prev.depth_min == next.depth_min
         && prev.depth_max == next.depth_max
@@ -3018,16 +2988,21 @@ impl ExactPrepare<'_> {
                 .ok_or(GpuSubmitRefusal::PortalSliceCameraMissing)?;
             let key = std::array::from_fn(|i| planes[i / 4][i % 4].to_bits());
             Some(Arc::clone(self.slice_groups.entry(key).or_insert_with(
-                || Arc::new(portal_scene::clip_planes_group(self.device, planes)),
+                || {
+                    Arc::new(portal_scene::clip_planes_group(
+                        self.device.wgpu_device(),
+                        planes,
+                    ))
+                },
             )))
         } else {
             None
         };
         let exit_clip = if target.forward_z {
             self.slice_plane
-                .map(|_| portal_scene::exit_clip_mode(self.device))
+                .map(|_| portal_scene::exit_clip_mode(self.device.wgpu_device()))
         } else if slice_clip.is_some() {
-            Some(portal_scene::exit_clip_mode(self.device))
+            Some(portal_scene::exit_clip_mode(self.device.wgpu_device()))
         } else {
             self.portal_view
                 .and_then(|tag| tag.checked_sub(1).map(|view| (tag, view)))
@@ -3042,7 +3017,7 @@ impl ExactPrepare<'_> {
                         .map(|_| tag)
                 })
                 .and_then(|tag| {
-                    let mode = portal_scene::exit_clip_mode(self.device);
+                    let mode = portal_scene::exit_clip_mode(self.device.wgpu_device());
                     if mode == d3d9_sm3::ExitClipMode::FragmentDiscard
                         && portal_scene::exit_class(self.extracted, tag, &kind)
                             == portal_scene::ExitClass::Inside
@@ -3210,7 +3185,9 @@ impl ExactPrepare<'_> {
     }
 }
 
-fn texture_table_layout(pipeline: &ExactColourPipeline) -> Option<&BindGroupLayoutDescriptor> {
+fn texture_table_layout(
+    pipeline: &ExactColourPipeline,
+) -> Option<&gpu_core::pipeline::BindingLayout> {
     pipeline.ports.first().map(|port| &port.textures_layout)
 }
 
@@ -3218,7 +3195,7 @@ fn prepare_constant_bases<'a>(
     draws: &mut [PreparedExactDraw],
     packed: &mut ArenaPack,
     pipeline: &'a ExactColourPipeline,
-) -> Option<&'a BindGroupLayoutDescriptor> {
+) -> Option<&'a gpu_core::pipeline::BindingLayout> {
     for draw in draws.iter_mut() {
         if draw.constant_base.is_none()
             && let Some(ref constants) = draw.constants
@@ -3291,13 +3268,14 @@ pub(super) fn register(app: &mut App) {
             ),
         )
         .add_systems(
-            Core3d,
+            NativeSceneView,
             (
                 record::draw_exact_colour
-                    .in_set(Core3dSystems::MainPass)
-                    .in_set(super::draw::ExactColourDrawSet)
-                    .after(main_opaque_pass_3d),
-                diagnostics::copy_submit_prepare_ms.after(super::draw::ExactColourDrawSet),
+                    .in_set(NativeViewStage::Scene)
+                    .in_set(super::draw::ExactColourDrawSet),
+                diagnostics::copy_submit_prepare_ms
+                    .in_set(NativeViewStage::Scene)
+                    .after(super::draw::ExactColourDrawSet),
             ),
         );
 }

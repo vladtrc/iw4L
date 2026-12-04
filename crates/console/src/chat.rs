@@ -31,71 +31,12 @@ impl ChatState {
     }
 }
 
-#[derive(Component)]
-struct ChatText(usize);
-
-#[derive(Component)]
-struct ChatBody(usize);
-
-#[derive(Component)]
-struct ChatPrompt;
-
 pub(crate) fn install(app: &mut App) {
     app.scoped::<ChatState>(frame::MatchScope::Live)
-        .add_systems(Startup, setup)
         .add_systems(
             Update,
             (commands, display).chain().in_set(net::ClientSet::Diag),
         );
-}
-
-fn setup(mut commands: Commands, font: Res<ui::GameUiFont>) {
-    commands
-        .spawn((
-            ui::UiLayer::Hud,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(12),
-                top: percent(25),
-                width: px(300),
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
-            GlobalZIndex(20),
-        ))
-        .with_children(|parent| {
-            for index in 0..5 {
-                parent
-                    .spawn((
-                        ChatText(index),
-                        Text::new(""),
-                        ui::game_text_font(&font.0, 12.0),
-                        TextColor(Color::WHITE),
-                        TextShadow {
-                            offset: Vec2::splat(1.0),
-                            color: Color::BLACK,
-                        },
-                    ))
-                    .with_children(|parent| {
-                        parent.spawn((
-                            ChatBody(index),
-                            TextSpan::new(""),
-                            ui::game_text_font(&font.0, 12.0),
-                            TextColor(Color::WHITE),
-                        ));
-                    });
-            }
-            parent.spawn((
-                ChatPrompt,
-                Text::new(""),
-                ui::game_text_font(&font.0, 12.0),
-                TextColor(Color::WHITE),
-                TextShadow {
-                    offset: Vec2::splat(1.0),
-                    color: Color::BLACK,
-                },
-            ));
-        });
 }
 
 #[derive(SystemParam)]
@@ -298,29 +239,15 @@ fn display(
         Res<frame::AppScreen>,
         Res<net::LocalPresentClient>,
         Res<net::PresentedSnapshot>,
-        Option<Res<assets::PreparedLocalizedStrings>>,
+        Option<Res<assets::SessionPresentation>>,
     ),
-    mut names: Query<(&ChatText, &mut Text, &mut TextColor), Without<ChatPrompt>>,
-    mut bodies: Query<(&ChatBody, &mut TextSpan)>,
-    mut prompt: Query<&mut Text, (With<ChatPrompt>, Without<ChatText>)>,
+    mut ui: ResMut<ui::native_ui::NativeUi>,
+    font: Res<ui::native_ui::NativeUiFont>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
 ) {
     let Some(mut state) = state else {
         messages.clear();
-        for (_, mut text, _) in &mut names {
-            if !text.0.is_empty() {
-                text.0.clear();
-            }
-        }
-        for (_, mut body) in &mut bodies {
-            if !body.0.is_empty() {
-                body.0.clear();
-            }
-        }
-        if let Ok(mut text) = prompt.single_mut()
-            && !text.0.is_empty()
-        {
-            text.0.clear();
-        }
+        ui.chat = None;
         return;
     };
     let now = time.elapsed_secs_f64();
@@ -339,7 +266,11 @@ fn display(
             let key = body.strip_prefix(": ").unwrap_or(body);
             format!(
                 ": {}",
-                strings.as_ref().and_then(|s| s.0.text(key)).unwrap_or(key)
+                strings
+                    .as_deref()
+                    .map(|state| &state.strings)
+                    .and_then(|s| s.0.text(key))
+                    .unwrap_or(key)
             )
         } else {
             body.to_owned()
@@ -359,35 +290,38 @@ fn display(
         .snapshot()
         .and_then(|s| s.meta.for_client(local.0))
         .map_or(0, |m| m.client_state_team);
-    for (index, mut text, mut color) in &mut names {
-        let row = state.recent.get(index.0).filter(|_| in_game);
-        let name = row.map_or("", |(_, name, ..)| name.as_str());
-        if text.0 != name {
-            text.0 = name.to_owned();
-        }
-        let rgba = row.map_or([1.0; 4], |(_, _, _, team)| {
-            presented.snapshot().map_or([1.0; 4], |s| {
-                hud::team_name_color(local_team, *team, s.meta.script_dvars(local.0))
-            })
-        });
-        let next = Color::srgba(rgba[0], rgba[1], rgba[2], rgba[3]);
-        if color.0 != next {
-            color.0 = next;
-        }
-    }
-    for (index, mut body) in &mut bodies {
-        let next = state
-            .recent
-            .get(index.0)
-            .filter(|_| in_game)
-            .map_or("", |(_, _, body, _)| body.as_str());
-        if body.0 != next {
-            body.0 = next.to_owned();
-        }
-    }
-    let Ok(mut text) = prompt.single_mut() else {
+    let Ok(window) = windows.single() else {
+        ui.chat = None;
         return;
     };
+    if !in_game || (state.recent.is_empty() && !state.open) {
+        ui.chat = None;
+        return;
+    }
+    use ui::native_ui::canvas::{Canvas, text_width};
+    let mut canvas = Canvas::new(window.width(), window.height());
+    let x = 12.;
+    let y = window.height() * 0.25;
+    let size = 12.;
+    let paint = |canvas: &mut Canvas, x, y, color, text: &str| {
+        canvas.text([x + 1., y + 1.], size, [0., 0., 0., 1.], text);
+        canvas.text([x, y], size, color, text);
+    };
+    let mut next_y = y;
+    for (_, name, body, team) in &state.recent {
+        let rgba = presented.snapshot().map_or([1.; 4], |s| {
+            hud::team_name_color(local_team, *team, s.meta.script_dvars(local.0))
+        });
+        paint(&mut canvas, x, next_y, rgba, name);
+        paint(
+            &mut canvas,
+            x + text_width(&font.0, size, name),
+            next_y,
+            [1.; 4],
+            body,
+        );
+        next_y += size + 3.;
+    }
     let next = if in_game && state.open {
         let label = if state.team_only { "Team" } else { "Say" };
         format!(
@@ -402,7 +336,6 @@ fn display(
     } else {
         String::new()
     };
-    if text.0 != next {
-        text.0 = next;
-    }
+    paint(&mut canvas, x, next_y, [1.; 4], &next);
+    ui.chat = Some(std::sync::Arc::new(canvas));
 }

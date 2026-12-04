@@ -53,7 +53,6 @@ pub enum PostFxAdmissionRefusal {
     Execute(MaterialRefusal),
     StableShellMissing,
     PortMissing { port: PortId },
-    ShaderHandleMissing { port: PortId },
     StateBitsMismatch { actual: [u32; 2] },
     AlphaTestEnabled,
     SamplerAbiMismatch,
@@ -65,7 +64,6 @@ pub struct RuntimePostFx {
     pub name: &'static str,
     pub generation: MaterialGenerationId,
     pub port: RuntimeProgramPort,
-    pub shader: Handle<bevy::shader::Shader>,
     pub shell: StableMaterialShell,
 }
 
@@ -173,7 +171,6 @@ fn build_postfx_material(
     catalog: &RuntimeMaterialCatalog,
     prepared: &PreparedMaterialTable,
     programs: &RuntimeProgramRegistry,
-    shaders: &[Handle<bevy::shader::Shader>],
     material_name: &'static str,
     require_film_state: bool,
 ) -> RuntimePostFxResources {
@@ -181,7 +178,6 @@ fn build_postfx_material(
         catalog,
         prepared,
         programs,
-        shaders,
         material_name,
         require_film_state,
     ) {
@@ -207,11 +203,10 @@ pub(crate) fn build_runtime_blood(
     catalog: &RuntimeMaterialCatalog,
     prepared: &PreparedMaterialTable,
     programs: &RuntimeProgramRegistry,
-    shaders: &[Handle<bevy::shader::Shader>],
     profile: asset_core::RuntimeProfile,
 ) -> Result<RuntimeBloodMaterial, PostFxAdmissionRefusal> {
     let material_name = asset_game::BloodOverlayAssets::for_profile(profile).material;
-    let film = admit_unlit_2d(catalog, prepared, programs, shaders, material_name, false)?;
+    let film = admit_unlit_2d(catalog, prepared, programs, material_name, false)?;
     let (material, _, _) = postfx_material_location(catalog, material_name)?;
     let texture_slots = film
         .port
@@ -242,7 +237,6 @@ fn admit_unlit_2d(
     catalog: &RuntimeMaterialCatalog,
     prepared: &PreparedMaterialTable,
     programs: &RuntimeProgramRegistry,
-    shaders: &[Handle<bevy::shader::Shader>],
     material_name: &'static str,
     require_film_state: bool,
 ) -> Result<RuntimePostFx, PostFxAdmissionRefusal> {
@@ -305,19 +299,10 @@ fn admit_unlit_2d(
     ) else {
         return Err(PostFxAdmissionRefusal::StableShellMissing);
     };
-    let Some((_, shader)) = programs
-        .ports()
-        .iter()
-        .zip(shaders)
-        .find(|(candidate, _)| candidate.id() == pass.port)
-    else {
-        return Err(PostFxAdmissionRefusal::ShaderHandleMissing { port: pass.port });
-    };
     Ok(RuntimePostFx {
         name: material_name,
         generation: catalog.generation_id(),
         port,
-        shader: shader.clone(),
         shell,
     })
 }
@@ -346,11 +331,10 @@ pub(crate) fn build_runtime_postfx(
     catalog: &RuntimeMaterialCatalog,
     prepared: &PreparedMaterialTable,
     programs: &RuntimeProgramRegistry,
-    shaders: &[Handle<bevy::shader::Shader>],
 ) -> RuntimePostFxResources {
     let mut passes = Vec::new();
     for &name in POSTFX_MATERIALS {
-        match build_postfx_material(catalog, prepared, programs, shaders, name, true) {
+        match build_postfx_material(catalog, prepared, programs, name, true) {
             RuntimePostFxResources::Ready(mut ready) => passes.append(&mut ready),
             refused => {
                 diag::warn!(
@@ -362,7 +346,7 @@ pub(crate) fn build_runtime_postfx(
         }
     }
     for &name in GLOW_MATERIALS.iter().chain(WATER_MATERIALS) {
-        match build_postfx_material(catalog, prepared, programs, shaders, name, false) {
+        match build_postfx_material(catalog, prepared, programs, name, false) {
             RuntimePostFxResources::Ready(mut ready) => passes.append(&mut ready),
             RuntimePostFxResources::Refused(PostFxAdmissionRefusal::MaterialMissing) => {}
             refused => {

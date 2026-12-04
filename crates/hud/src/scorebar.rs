@@ -1,33 +1,14 @@
 use std::collections::HashMap;
 
-use asset_game::{MapTeamSettings, MenuCatalog, MenuDef, SessionTeamSettings};
-use assets::PreparedLocalizedStrings;
+use asset_game::{MapTeamSettings, MenuDef};
 use bevy::prelude::*;
-use bevy::ui::{Display, FocusPolicy};
 use hud_iw4::{ExprHost, Operand, ScorebarStatus, scorebar_gametype_loc_key};
 
 use crate::chrome::{ChromeAssets, ChromeFrame, execute_chrome_menu};
 use crate::draw2d::{Draw2dOp, tessellate_fonts};
-use crate::gpu_list::{GpuListLatch, HudTessPass, TessJob};
+use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImageLoader;
 use crate::playercard::UiLocalVars;
-
-#[derive(Component)]
-pub(crate) struct ScorebarRaster;
-pub(crate) fn spawn_scorebar(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        ScorebarRaster,
-        GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
-}
 
 pub(crate) fn milliseconds() -> u32 {
     use std::sync::OnceLock;
@@ -275,9 +256,8 @@ fn eval_scorebar_status(
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ScorebarRenderer<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
-    session_icons: Option<Res<'w, SessionTeamSettings>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    session: Option<Res<'w, assets::SessionPresentation>>,
     hud_images: HudImageLoader<'w>,
     exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
     pass: ResMut<'w, HudTessPass>,
@@ -344,12 +324,17 @@ impl ScorebarRenderer<'_> {
         let rank1 = rank_scores[0];
         let rank2 = if n_ranks > 1 { rank_scores[1] } else { 0 };
 
-        let Some(menu) = self.catalog.as_ref().and_then(|c| c.get("scorebar_hd")) else {
+        let Some(menu) = self
+            .catalog
+            .as_deref()
+            .map(|content| &content.menus)
+            .and_then(|c| c.get("scorebar_hd"))
+        else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; scorebar visExp cannot run");
             self.hide();
             return;
         };
-        let Some(teams) = self.session_icons.as_deref() else {
+        let Some(teams) = self.session.as_deref().map(|state| &state.teams) else {
             self.hide();
             return;
         };
@@ -361,7 +346,11 @@ impl ScorebarRenderer<'_> {
             time_left: remaining_s,
             dvars: snap.meta.script_dvars(presentation.client_id()),
             time_limit_minutes: (snap.meta.time_limit_ms / 60_000) as i32,
-            localize: self.strings.as_ref().map(|s| &s.0),
+            localize: self
+                .session
+                .as_deref()
+                .map(|state| &state.strings)
+                .map(|s| &s.0),
             score_limit: snap.meta.score_limit,
             kind: snap.meta.kind,
             client_state_team: local_meta.client_state_team,
@@ -394,8 +383,12 @@ impl ScorebarRenderer<'_> {
             &host,
             &surface,
             ChromeAssets {
-                catalog: self.catalog.as_deref(),
-                localize: self.strings.as_ref().map(|s| &s.0),
+                catalog: self.catalog.as_deref().map(|content| &content.menus),
+                localize: self
+                    .session
+                    .as_deref()
+                    .map(|state| &state.strings)
+                    .map(|s| &s.0),
             },
             &mut self.exprs,
         );
@@ -419,7 +412,7 @@ impl ScorebarRenderer<'_> {
             }
             let _ = self.hud_images.load(cmd.material_namespace, &cmd.material);
         }
-        if let Some(cat) = self.catalog.as_deref() {
+        if let Some(cat) = self.catalog.as_deref().map(|content| &content.menus) {
             for cmd in &list.cmds {
                 if let Draw2dOp::TextRun { font, .. } = &cmd.op {
                     if fonts.contains_key(font) {

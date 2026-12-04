@@ -21,7 +21,6 @@ pub use random_doors::{
 };
 mod map_scripts;
 mod match_load;
-pub mod plugin;
 pub mod prepared;
 pub mod session_load;
 
@@ -51,24 +50,23 @@ pub use lighting_iw4::MODEL_LIGHTING_TILE_BYTES;
 pub use loading_screen::{LoadingPreviewSource, LoadingScreen};
 pub use map_load_process::MapLoadProcess;
 pub use match_load::{
-    MapLoadApproval, MatchLoadAccepted, MatchLoadBusy, MatchLoadDispatch, MatchLoadRequest,
-    PreparedMatchSound,
+    LoadRuntime, MatchLoadAccepted, MatchLoadRequest, PreparedMatchSound, resolve_map_load,
 };
-pub use plugin::AssetPlugin;
 pub use prepared::{
-    BoundWeapons, MapFacts, MatchMaterials, MatchType10SoundHints, PreparedBodies,
-    PreparedBodyClips, PreparedDestructibleDeath, PreparedFpvMeshes, PreparedGaps,
-    PreparedLocalizedStrings, PreparedMap, PreparedProjectileMeshes, PreparedWeapons,
-    PreparedWorldWeapons, PreparedXAnims, PreparedXModelWalkCensus, SessionCompass,
+    ActiveUiImages, BoundWeapons, CampaignHudCatalog, FrontendContent, MapFacts, MatchMaterials,
+    MatchType10SoundHints, PreparedBodies, PreparedDestructibleDeath, PreparedFpvMeshes,
+    PreparedGaps, PreparedLocalizedStrings, PreparedMap, PreparedModelContent,
+    PreparedProjectileMeshes, PreparedSceneModels, PreparedWeapons, PreparedWorldWeapons,
+    PreparedXAnims, PreparedXModelWalkCensus, SessionCompass, SessionPresentation,
+    SessionTeamSettings,
 };
 pub use session_load::{
     MatchLoadOutcome, MatchMaterialSeed, PreparedAtlasWorld, PreparedMatch, ShellCommon,
     apply_match_material_map, load_match_material_catalog, load_match_material_seed, load_pool,
-    load_prepared_match, load_shell_common, load_workers, publish_process_cpus, use_process_cpus,
+    load_prepared_match, load_shell_common, load_workers, publish_process_cpus, spawn_load,
+    use_process_cpus,
 };
 pub use zone_lane::*;
-
-pub mod image_handles;
 
 mod script_sources;
 pub use script_sources::{ScriptSourceOrigin, ScriptSources, ScriptTable};

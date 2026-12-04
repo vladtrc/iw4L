@@ -1,7 +1,8 @@
+use async_task::Task;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::tasks::{Task, futures_lite::future};
 use frame::ScopeApp;
+use futures_lite::future;
 use net::{
     AUTHORITY_MS, AuthorityClock, AuthorityWorld, ClientActionInbox, ClientCommandInbox,
     LocalPresentClient, ReliableEventHub, authority_should_tick, look_angles_from_degrees,
@@ -443,7 +444,7 @@ fn prepare_navigation(
     role: Res<RuntimeRole>,
     mut nav: ResMut<BotNav>,
     mut ready: ResMut<BotNavigationReady>,
-    load: Option<Res<assets::MapLoadProcess>>,
+    load: Option<Res<assets::LoadRuntime>>,
 ) {
     ready.0 = frame::WorldReadiness::new(frame::ReadinessState::Pending);
     if !matches!(*role, RuntimeRole::Listen | RuntimeRole::Dedicated) {
@@ -456,7 +457,11 @@ fn prepare_navigation(
     let Some(world) = world else {
         return;
     };
-    if refresh_nav(&world.0, &mut nav, load.as_deref()) {
+    if refresh_nav(
+        &world.0,
+        &mut nav,
+        load.as_deref().and_then(|state| state.process.as_ref()),
+    ) {
         ready.0.state = frame::ReadinessState::Ready;
     }
 }
@@ -518,7 +523,7 @@ fn refresh_nav(world: &SimWorld, nav: &mut BotNav, load: Option<&assets::MapLoad
     let generation = nav.graph.generation.wrapping_add(1);
     nav.pending = Some((
         digest,
-        assets::load_pool().spawn(async move {
+        assets::spawn_load(async move {
             let mut graph = navigation_for(&collision, bounds, &seeds, digest);
             if let Some(atlas) = &atlas {
                 for (world_id, world) in atlas.worlds.iter().enumerate().skip(1) {

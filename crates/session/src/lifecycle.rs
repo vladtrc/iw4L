@@ -1,5 +1,4 @@
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, TaskPool};
 use frame::ScopeApp;
 use frame::{
     AppScreen, ClassSelectHandoff, InstalledMatch, LaunchIdentity, MapLoadApproved, MapLoadFailed,
@@ -226,7 +225,7 @@ fn release_match(
     bridge: Option<Res<net::MasterBridge>>,
     mut retiring: ResMut<Retiring>,
 ) {
-    let Some(reason) = control.teardown.take() else {
+    let Some(reason) = control.take_teardown() else {
         return;
     };
 
@@ -523,21 +522,20 @@ fn retire_handed_over(mut retiring: ResMut<Retiring>, scope: Res<State<frame::Ma
     let values = batch.len();
     let guard = retiring.ship(teardown);
     let reclaim_heap = *scope.get() == frame::MatchScope::Absent;
-    AsyncComputeTaskPool::get_or_init(TaskPool::default)
-        .spawn(async move {
-            drop(batch);
-            if guard.settle() == Some(0) {
-                if reclaim_heap {
-                    let trim_ms = diag::release_freed_heap().as_secs_f32() * 1000.0;
-                    diag::info!(
-                        Sim,
-                        "session: released freed teardown heap in {trim_ms:.1} ms"
-                    );
-                }
-                diag::lifecycle_boundary("retirement_settled", &format!(" values={values}"));
+    assets::spawn_load(async move {
+        drop(batch);
+        if guard.settle() == Some(0) {
+            if reclaim_heap {
+                let trim_ms = diag::release_freed_heap().as_secs_f32() * 1000.0;
+                diag::info!(
+                    Sim,
+                    "session: released freed teardown heap in {trim_ms:.1} ms"
+                );
             }
-        })
-        .detach();
+            diag::lifecycle_boundary("retirement_settled", &format!(" values={values}"));
+        }
+    })
+    .detach();
     let (jobs, total, waiting) = retiring.counts();
     diag::info!(
         Sim,
@@ -721,8 +719,7 @@ impl MasterMatchFollower<'_, '_> {
         identity: Res<LaunchIdentity>,
         live: Option<Res<LiveWorldIdentity>>,
         has_world: Res<State<frame::MatchScope>>,
-        busy: Option<Res<assets::MatchLoadBusy>>,
-        request: Option<Res<assets::MatchLoadRequest>>,
+        load: Option<Res<assets::LoadRuntime>>,
         ready: Option<Res<crate::match_load::PreparedMatchReady>>,
     ) {
         if let Some(offer) = self.offers.take() {
@@ -756,7 +753,8 @@ impl MasterMatchFollower<'_, '_> {
             *self.pending = None;
             return;
         }
-        let loading = busy.is_some_and(|busy| busy.0) || request.is_some() || ready.is_some();
+        let loading =
+            load.is_some_and(|load| load.busy() || load.request.is_some()) || ready.is_some();
         if !*retiring
             && ((*has_world.get() == frame::MatchScope::Live)
                 || loading
@@ -805,11 +803,10 @@ fn follow_master_match(
     identity: Res<LaunchIdentity>,
     live: Option<Res<LiveWorldIdentity>>,
     has_world: Res<State<frame::MatchScope>>,
-    busy: Option<Res<assets::MatchLoadBusy>>,
-    request: Option<Res<assets::MatchLoadRequest>>,
+    load: Option<Res<assets::LoadRuntime>>,
     ready: Option<Res<crate::match_load::PreparedMatchReady>>,
 ) {
-    follower.follow(identity, live, has_world, busy, request, ready);
+    follower.follow(identity, live, has_world, load, ready);
 }
 
 pub fn register_lifecycle(app: &mut App) {

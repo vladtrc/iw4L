@@ -65,7 +65,7 @@ impl SkinGpu {
     pub(super) fn dispatch(
         &mut self,
         jobs: &[PackedSkinJob],
-        output: Option<&Buffer>,
+        output: Option<&wgpu::Buffer>,
         vertex_count: usize,
         device: &RenderDevice,
         pending: &mut PendingCommandBuffers,

@@ -3,6 +3,7 @@ mod atlas;
 mod campaign_reload;
 mod match_load;
 pub use atlas::replace_clip as prepare_scene_collision;
+pub use match_load::{MapLoadApproval, MatchLoadDispatch};
 pub mod readiness;
 pub use net::LocalAccount;
 pub use readiness::SessionReadinessPolicy;

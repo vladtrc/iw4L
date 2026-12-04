@@ -4,13 +4,12 @@ use crate::drawsurf::backend::{D3dScissorRect, SHADOWMAP_CLEAR_Z};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::shadowmap_sun_gpu::scissor_xywh;
 use bevy::prelude::LinearRgba;
-use bevy::render::render_phase::TrackedRenderPass;
 use bevy::render::render_resource::{
-    BindGroup, Buffer, CommandEncoder, IndexFormat, LoadOp, Operations, RenderPassColorAttachment,
-    RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp, TextureView,
+    CommandEncoder, IndexFormat, LoadOp, Operations, RenderPassColorAttachment,
+    RenderPassDepthStencilAttachment, RenderPassDescriptor, StoreOp,
 };
-use bevy::render::renderer::RenderDevice;
 use render_frame::SunShadowViewport;
+use wgpu::{BindGroup, Buffer, TextureView};
 
 #[derive(Clone, Copy)]
 pub(super) struct ShadowGeometry<'a> {
@@ -45,7 +44,6 @@ impl<'a> ShadowGeometry<'a> {
 }
 
 pub(super) struct ShadowPassInputs<'a> {
-    pub(super) device: &'a RenderDevice,
     pub(super) registry: &'a ExactPipelineRegistry,
     pub(super) geometry: ShadowGeometry<'a>,
     pub(super) constants_bind: Option<&'a BindGroup>,
@@ -55,7 +53,7 @@ pub(super) struct ShadowPassInputs<'a> {
     pub(super) scissor: D3dScissorRect,
     pub(super) viewport: SunShadowViewport,
     pub(super) cleared: bool,
-    pub(super) tile_clear: Option<&'a bevy::render::render_resource::RenderPipeline>,
+    pub(super) tile_clear: Option<&'a wgpu::RenderPipeline>,
 }
 
 #[derive(Default)]
@@ -71,7 +69,6 @@ pub(super) fn record_shadowmap_draws<'a>(
     label: &'static str,
 ) -> ShadowRecordResult {
     let ShadowPassInputs {
-        device,
         registry,
         geometry,
         constants_bind,
@@ -99,35 +96,32 @@ pub(super) fn record_shadowmap_draws<'a>(
         },
         depth_slice: None,
     })];
-    let mut pass = TrackedRenderPass::new(
-        device,
-        encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(label),
-            color_attachments: &attachments,
-            depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
-                view: depth_view,
-                depth_ops: Some(Operations {
-                    load: if cleared {
-                        LoadOp::Clear(SHADOWMAP_CLEAR_Z)
-                    } else {
-                        LoadOp::Load
-                    },
-                    store: StoreOp::Store,
-                }),
-                stencil_ops: Some(Operations {
-                    load: if cleared {
-                        LoadOp::Clear(0)
-                    } else {
-                        LoadOp::Load
-                    },
-                    store: StoreOp::Store,
-                }),
+    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &attachments,
+        depth_stencil_attachment: Some(RenderPassDepthStencilAttachment {
+            view: depth_view,
+            depth_ops: Some(Operations {
+                load: if cleared {
+                    LoadOp::Clear(SHADOWMAP_CLEAR_Z)
+                } else {
+                    LoadOp::Load
+                },
+                store: StoreOp::Store,
             }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
+            stencil_ops: Some(Operations {
+                load: if cleared {
+                    LoadOp::Clear(0)
+                } else {
+                    LoadOp::Load
+                },
+                store: StoreOp::Store,
+            }),
         }),
-    );
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
     if sw > 0 && sh > 0 {
         pass.set_scissor_rect(sx, sy, sw, sh);
     }
@@ -141,7 +135,7 @@ pub(super) fn record_shadowmap_draws<'a>(
             1.,
         );
         pass.set_stencil_reference(0);
-        pass.set_render_pipeline(pipeline);
+        pass.set_pipeline(pipeline);
         pass.draw(0..3, 0..1);
     }
     let mut record_n = RecordCensus {
@@ -178,7 +172,7 @@ pub(super) fn record_shadowmap_draws<'a>(
             || bound_tess != Some(draw.tess)
             || bound_epoch != Some(draw.ring_epoch)
         {
-            pass.set_render_pipeline(gpu_pipeline);
+            pass.set_pipeline(gpu_pipeline);
             pass.set_vertex_buffer(0, vertex.slice(..));
             if let Some(lighting) = mesh.lighting {
                 pass.set_vertex_buffer(1, lighting.slice(..));
@@ -214,16 +208,16 @@ pub(super) fn record_shadowmap_draws<'a>(
             bound_depth = Some((draw.depth_min, draw.depth_max));
             record_n.state = record_n.state.saturating_add(1);
         }
-        let slice = draw.slice_clip.as_ref().map(|group| group.id());
+        let slice = draw.slice_clip.as_deref();
         if bound_slice != slice {
             if let Some(group) = draw.slice_clip.as_deref() {
-                pass.set_bind_group(2, group, &[]);
+                pass.set_bind_group(2, Some(group), &[]);
             }
             bound_slice = slice;
         }
         if !constants_bound {
-            pass.set_bind_group(0, constants_bind, &[]);
-            pass.set_bind_group(1, textures_bind, &[]);
+            pass.set_bind_group(0, Some(constants_bind), &[]);
+            pass.set_bind_group(1, Some(textures_bind), &[]);
             constants_bound = true;
             record_n.group0 = record_n.group0.saturating_add(1);
             record_n.group1 = record_n.group1.saturating_add(1);
@@ -243,8 +237,8 @@ pub(super) fn record_shadowmap_draws<'a>(
 
 pub(super) fn clear_empty_shadowmap_sun_partition_zero(
     encoder: &mut CommandEncoder,
-    color_view: &bevy::render::render_resource::TextureView,
-    depth_view: &bevy::render::render_resource::TextureView,
+    color_view: &wgpu::TextureView,
+    depth_view: &wgpu::TextureView,
 ) {
     let attachments = [Some(RenderPassColorAttachment {
         view: color_view,

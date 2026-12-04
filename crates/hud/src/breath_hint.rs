@@ -1,7 +1,6 @@
 use std::collections::HashMap;
 
-use asset_game::MenuCatalog;
-use assets::{PreparedLocalizedStrings, PreparedWeapons};
+use assets::PreparedWeapons;
 use bevy::prelude::*;
 use playerstate_iw4::{breath_hold_time_ms, weap_flags};
 
@@ -9,12 +8,9 @@ use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellat
 use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImageLoader;
 
-#[derive(Component)]
-pub(crate) struct BreathHintRaster;
-
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct BreathHintRenderer<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
     hud_images: HudImageLoader<'w>,
     pass: ResMut<'w, HudTessPass>,
 }
@@ -29,10 +25,10 @@ impl BreathHintRenderer<'_> {
         surface: &crate::surface::Hud2dSurface,
         ps: &playerstate_iw4::PlayerState,
         input: &frame::HudInputView,
-        strings: Option<Res<PreparedLocalizedStrings>>,
+        strings: Option<Res<assets::SessionPresentation>>,
         facts: Option<asset_game::WeaponHudFacts>,
     ) {
-        let Some(catalog) = self.catalog.as_ref() else {
+        let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
             return;
         };
         let Some(item) = catalog
@@ -55,7 +51,8 @@ impl BreathHintRenderer<'_> {
             .map(String::as_str)
             .unwrap_or("UNBOUND");
         let template = strings
-            .as_ref()
+            .as_deref()
+            .map(|state| &state.strings)
             .and_then(|s| s.0.text("PLATFORM_HOLD_BREATH"));
         let mut text = if ps.weap_flags & weap_flags::HOLD_BREATH != 0 {
             format!(
@@ -152,7 +149,7 @@ impl BreathHintRenderer<'_> {
 
 pub(crate) fn update(
     surface: Res<crate::surface::Hud2dSurface>,
-    strings: Option<Res<PreparedLocalizedStrings>>,
+    strings: Option<Res<assets::SessionPresentation>>,
     weapons: Option<Res<PreparedWeapons>>,
     presentation: net::LocalPresentation,
     input: Res<frame::HudInputView>,

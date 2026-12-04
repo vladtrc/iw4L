@@ -1,10 +1,8 @@
 use bevy::prelude::*;
-use bevy::render::render_asset::RenderAssets;
 use bevy::render::render_resource::{
     Extent3d, Origin3d, TexelCopyBufferLayout, TexelCopyTextureInfo, TextureAspect,
 };
-use bevy::render::renderer::RenderQueue;
-use bevy::render::texture::GpuImage;
+use bevy::render::renderer::{RenderDevice, RenderQueue};
 use bevy::render::{Render, RenderApp, RenderSystems};
 use lighting_iw4::{
     MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_TILE_BYTES, MODEL_LIGHTING_TILE_DIM,
@@ -16,7 +14,7 @@ pub struct ModelLightingTileUploads {
 }
 
 pub struct ModelLightingTileUpload {
-    pub image: AssetId<Image>,
+    pub image: render_scene::TextureHandle,
     pub origin: (u32, u32),
     pub texels: [u8; MODEL_LIGHTING_TILE_BYTES],
 }
@@ -33,22 +31,21 @@ pub(super) fn register(app: &mut App) {
         );
 }
 
-/// Must run after `PrepareAssets`: a tile for an atlas with no texture yet is
-/// dropped, relying on the texture being created from data that holds it.
+/// Native atlas handles retain the allocation until all submitted frame writes retire.
 fn upload_model_lighting_tiles(
     mut uploads: ResMut<ModelLightingTileUploads>,
-    images: Res<RenderAssets<GpuImage>>,
+    device: Res<RenderDevice>,
     queue: Res<RenderQueue>,
 ) {
     const ROW_BYTES: u32 = (MODEL_LIGHTING_TILE_DIM * 4) as u32;
     const DIM: u32 = MODEL_LIGHTING_TILE_DIM as u32;
     for tile in uploads.tiles.drain(..) {
-        let Some(gpu) = images.get(tile.image) else {
+        if !tile.image.belongs_to(device.wgpu_device()) {
             continue;
-        };
+        }
         queue.write_texture(
             TexelCopyTextureInfo {
-                texture: &gpu.texture,
+                texture: &tile.image.texture,
                 mip_level: 0,
                 origin: Origin3d {
                     x: tile.origin.0,

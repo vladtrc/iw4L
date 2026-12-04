@@ -183,11 +183,11 @@ impl DynEntWakeBroadphase {
 }
 
 pub(crate) fn rebuild_dyn_ent_wake_broadphase(
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     instances: Query<(Entity, &WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
 ) {
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     broadphase.rebuild(instances.iter().map(|(entity, inst, transform)| {
         let radius = can_wake(inst)
             .map(|_| xmodel_radius(catalog, &inst.current_model).max(1.0))
@@ -728,7 +728,7 @@ impl DynEntSegmentHit {
 pub(crate) fn hit_dyn_ents_from_pellets(
     mut hits: MessageReader<net::AcceptedImpact>,
     weapons: Option<Res<PreparedWeapons>>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
     targets: DynEntDamageTargets,
 ) {
@@ -742,7 +742,7 @@ pub(crate) fn hit_dyn_ents_from_pellets(
         entity_marks,
     } = targets;
 
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     let fx = fx.as_deref();
     let scene = scene.as_deref();
     let marks = entity_marks.as_ref();
@@ -836,7 +836,7 @@ pub(crate) fn hit_dyn_ents_from_pellets(
 pub(crate) fn on_entity_event_sound(
     sound: On<EntityEventSound>,
     weapons: Option<Res<PreparedWeapons>>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
     targets: DynEntDamageTargets,
 ) {
@@ -857,7 +857,7 @@ pub(crate) fn on_entity_event_sound(
     let payload = sound.event.payload;
     let start = Vec3::from_array(payload.origin2);
     let end = Vec3::from_array(payload.origin);
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     let host = host.as_deref_mut();
     let fx = fx.as_deref();
     let scene = scene.as_deref();
@@ -875,7 +875,7 @@ pub(crate) fn on_entity_event_sound(
 pub(crate) fn wake_player_overlap(
     prediction: Option<Res<ClientPredictionState>>,
     world: Res<DynEntPhysWorld>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     instances: Query<(Entity, &WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
     mut impulses: MessageWriter<DynEntPhysImpulse>,
 ) {
@@ -889,7 +889,7 @@ pub(crate) fn wake_player_overlap(
     let origin = Vec3::from_array(ps.origin);
     let mins = origin + PLAYER_MINS;
     let maxs = origin + PLAYER_MAXS;
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     for (entity, inst, transform) in &instances {
         if inst.ty != asset_world::DynEntType::Clutter || world.is_awake(entity) {
             continue;

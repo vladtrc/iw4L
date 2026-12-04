@@ -1,17 +1,12 @@
-use super::{
-    ExactColourTargetViews, ExactTessBind, GpuSubmitRefusal, PreparedExactDraw, bsp_kind_index,
-    indirect,
-};
+use super::{ExactTessBind, GpuSubmitRefusal, PreparedExactDraw, bsp_kind_index, indirect};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::scene_depth::SceneDepthTexture;
-use bevy::render::render_phase::TrackedRenderPass;
 use bevy::render::render_resource::{
-    BindGroup, Buffer, CommandEncoder, IndexFormat, LoadOp, RenderPassColorAttachment,
-    RenderPassDescriptor, StoreOp,
+    CommandEncoder, IndexFormat, LoadOp, RenderPassColorAttachment, RenderPassDescriptor, StoreOp,
 };
-use bevy::render::renderer::RenderDevice;
-use bevy::render::view::ViewTarget;
+use gpu_core::texture::ColourSurface;
 use std::time::Instant;
+use wgpu::{BindGroup, Buffer};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(super) struct RecordCensus {
@@ -82,15 +77,15 @@ impl<'a> RecordGeometry<'a> {
 
 #[derive(Clone, Copy)]
 pub(super) struct ColourPassInputs<'a> {
-    pub(super) device: &'a RenderDevice,
+    pub(super) device: &'a wgpu::Device,
     pub(super) depth: &'a SceneDepthTexture,
-    pub(super) effect_depth: &'a bevy::render::render_resource::TextureView,
+    pub(super) effect_depth: &'a wgpu::TextureView,
     pub(super) viewport: [f32; 4],
     pub(super) portal_level: Option<u8>,
     pub(super) exit_clip: Option<&'a BindGroup>,
     pub(super) scissor: Option<[u32; 4]>,
     pub(super) geometry: RecordGeometry<'a>,
-    pub(super) indirect_args: Option<&'a Buffer>,
+    pub(super) indirect_args: Option<&'a wgpu::Buffer>,
     pub(super) registry: &'a ExactPipelineRegistry,
     pub(super) constants: [Option<&'a BindGroup>; super::COLOUR_PREPARE_LANES],
     pub(super) focused_object_id: Option<u16>,
@@ -130,7 +125,7 @@ impl ColourRecordResult {
 pub(super) fn record_colour_pass<'a>(
     input: &ColourPassInputs<'_>,
     encoder: &mut CommandEncoder,
-    target: &ViewTarget,
+    target: &ColourSurface<'_>,
     textures_bind: [&BindGroup; 2],
     draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
     label: &'static str,
@@ -139,16 +134,15 @@ pub(super) fn record_colour_pass<'a>(
     if draws.peek().is_none() {
         return ColourRecordResult::default();
     }
-    let views = ExactColourTargetViews::new(target);
     let mut result = ColourRecordResult::default();
     while let Some(first) = draws.peek() {
         let srgb_write = first.state.srgb_write_enable();
-        let mut ops = target.get_color_attachment().ops;
+        let mut ops = target.next_ops();
         if srgb_write && matches!(ops.load, LoadOp::Clear(_)) {
-            let (view, resolve_target) = views.attachment_views(false);
+            let (view, resolve_target) = target.attachment_views(false);
             let clear_attachments = [Some(RenderPassColorAttachment {
                 view,
-                resolve_target: resolve_target.map(|view| &**view),
+                resolve_target,
                 ops,
                 depth_slice: None,
             })];
@@ -163,10 +157,10 @@ pub(super) fn record_colour_pass<'a>(
             drop(clear_pass);
             ops.load = LoadOp::Load;
         }
-        let (view, resolve_target) = views.attachment_views(srgb_write);
+        let (view, resolve_target) = target.attachment_views(srgb_write);
         let attachment = RenderPassColorAttachment {
             view,
-            resolve_target: resolve_target.map(|view| &**view),
+            resolve_target,
             ops,
             depth_slice: None,
         };
@@ -206,17 +200,14 @@ fn record_colour_run<'a>(
             depth_slice: None,
         }),
     ];
-    let mut pass = TrackedRenderPass::new(
-        input.device,
-        encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some(label),
-            color_attachments: &attachments,
-            depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        }),
-    );
+    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &attachments,
+        depth_stencil_attachment: Some(input.depth.get_attachment(StoreOp::Store)),
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
     if let Some([x, y, w, h]) = input.scissor {
         pass.set_scissor_rect(x, y, w, h);
     }
@@ -274,11 +265,11 @@ fn record_colour_run<'a>(
         };
         let mesh = input.geometry.mesh(draw.tess);
         let clip = draw.slice_clip.as_deref().or(input.exit_clip);
-        let clip_id = clip.map(|group| group.id());
+        let clip_id = clip;
         if bound_exit_clip != clip_id {
             issue_indirect_batch!();
             if let Some(group) = clip {
-                pass.set_bind_group(2, group, &[]);
+                pass.set_bind_group(2, Some(group), &[]);
             }
             bound_exit_clip = clip_id;
         }
@@ -301,7 +292,7 @@ fn record_colour_run<'a>(
                 && bound_smc_off != Some(draw.smc_stream_off))
         {
             issue_indirect_batch!();
-            pass.set_render_pipeline(gpu_pipeline);
+            pass.set_pipeline(gpu_pipeline);
             let vertex_slice = if draw.tess == ExactTessBind::SmodelCached {
                 let end = draw
                     .smc_stream_off
@@ -349,12 +340,12 @@ fn record_colour_run<'a>(
 
         if bound_arena != Some(draw.arena_lane) {
             issue_indirect_batch!();
-            pass.set_bind_group(0, constants_bind, &[]);
+            pass.set_bind_group(0, Some(constants_bind), &[]);
             bound_arena = Some(draw.arena_lane);
             result.bindings.group0 = result.bindings.group0.saturating_add(1);
         }
         if !textures_bound {
-            pass.set_bind_group(1, textures_bind, &[]);
+            pass.set_bind_group(1, Some(textures_bind), &[]);
             textures_bound = true;
             result.bindings.group1 = result.bindings.group1.saturating_add(1);
         }
@@ -404,8 +395,8 @@ fn record_colour_run<'a>(
 }
 
 fn issue_indirect<'a>(
-    pass: &mut TrackedRenderPass<'a>,
-    args: Option<&'a Buffer>,
+    pass: &mut wgpu::RenderPass<'a>,
+    args: Option<&'a wgpu::Buffer>,
     batch: indirect::IndirectBatch,
     record_n: &mut RecordCensus,
 ) {

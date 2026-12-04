@@ -1,34 +1,8 @@
 use std::time::Instant;
 
-use bevy::{camera::visibility::VisibilitySystems, prelude::*, ui::UiSystems};
+use bevy::prelude::*;
 
-const GAME_UI_FONT_BYTES: &[u8] = include_bytes!("../assets/OpenMono-Regular.ttf");
-
-#[derive(Resource, Clone, Debug)]
-pub struct GameUiFont(pub Handle<Font>);
-
-pub(crate) struct GameUiFontPlugin;
-
-impl Plugin for GameUiFontPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_systems(PreStartup, load_game_ui_font);
-    }
-}
-
-fn load_game_ui_font(mut commands: Commands, mut fonts: ResMut<Assets<Font>>) {
-    let handle = fonts.add(Font::from_bytes(GAME_UI_FONT_BYTES.to_vec()));
-    commands.insert_resource(GameUiFont(handle));
-}
-
-pub fn game_text_font(font: &Handle<Font>, size_px: f32) -> TextFont {
-    TextFont {
-        font: font.clone().into(),
-        font_size: bevy::text::FontSize::Px(size_px),
-        ..default()
-    }
-}
-
-#[derive(Component, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum UiLayer {
     Hud,
 
@@ -54,9 +28,6 @@ impl UiLayer {
         }
     }
 }
-
-#[derive(Component, Debug, Clone, Copy, Default)]
-pub struct UiLayerVisibility;
 
 pub use frame::UiDraw;
 
@@ -116,95 +87,12 @@ impl Plugin for UiLayersPlugin {
         app.init_resource::<UiLayers>()
             .init_resource::<UiDraw>()
             .init_resource::<UiLayerCpu>()
-            .configure_sets(
-                PostUpdate,
-                ApplyUiLayers
-                    .before(UiSystems::Prepare)
-                    .before(VisibilitySystems::VisibilityPropagate),
-            )
             .add_systems(
                 PostUpdate,
                 begin_ui_layers.before(crate::screen::sync_ui_layers),
             )
-            .add_systems(
-                PostUpdate,
-                end_ui_layers
-                    .after(apply_ui_layers)
-                    .before(UiSystems::Prepare),
-            )
-            .add_systems(PostUpdate, apply_ui_layers.in_set(ApplyUiLayers))
-            .add_systems(
-                PostUpdate,
-                select_ui_camera
-                    .after(ApplyUiLayers)
-                    .before(UiSystems::Prepare),
-            );
-    }
-}
-
-#[allow(clippy::type_complexity)]
-fn apply_ui_layers(
-    layers: Res<UiLayers>,
-    mut roots: Query<(
-        &UiLayer,
-        Option<&mut Node>,
-        Option<&mut Visibility>,
-        Option<&UiLayerVisibility>,
-        Option<&mut Camera>,
-    )>,
-) {
-    for (layer, node, visibility, layer_vis, camera) in &mut roots {
-        let visible = layers.is_visible(*layer);
-        if let Some(mut node) = node {
-            let want = if visible {
-                Display::Flex
-            } else {
-                Display::None
-            };
-
-            if node.display != want {
-                node.display = want;
-            }
-        }
-
-        if layer_vis.is_some()
-            && let Some(mut visibility) = visibility
-        {
-            let want = if visible {
-                Visibility::Inherited
-            } else {
-                Visibility::Hidden
-            };
-            if *visibility != want {
-                *visibility = want;
-            }
-        }
-        if let Some(mut camera) = camera
-            && camera.is_active != visible
-        {
-            camera.is_active = visible;
-        }
+            .add_systems(PostUpdate, end_ui_layers.in_set(ApplyUiLayers));
     }
 }
 
 pub use frame::UiCamera;
-
-fn select_ui_camera(
-    mut commands: Commands,
-    cameras: Query<(Entity, &Camera, Has<IsDefaultUiCamera>), With<UiCamera>>,
-) {
-    let selected = cameras
-        .iter()
-        .filter(|(_, camera, _)| camera.is_active)
-        .max_by_key(|(entity, camera, _)| (camera.order, entity.to_bits()))
-        .map(|(entity, _, _)| entity);
-    for (entity, _, marked) in &cameras {
-        if Some(entity) == selected {
-            if !marked {
-                commands.entity(entity).insert(IsDefaultUiCamera);
-            }
-        } else if marked {
-            commands.entity(entity).remove::<IsDefaultUiCamera>();
-        }
-    }
-}

@@ -77,7 +77,6 @@ impl Plugin for RenderPlugin {
 
 fn extract_gpu_load_progress(
     mut main_world: ResMut<bevy::render::MainWorld>,
-    pipelines: Res<bevy::render::render_resource::PipelineCache>,
     working_set: Res<render_gpu::ColourWorkingSet>,
     warmup: Res<render_gpu::WorldPipelineWarmup>,
     skin_failure: Res<render_scene::SkinFailure>,
@@ -91,8 +90,8 @@ fn extract_gpu_load_progress(
     };
     progress.skin_failure = skin_failure.reason;
     progress.presented_at = present_ack.at;
-    progress.waiting_n = pipelines.waiting_pipelines().count() as u32;
-    progress.pipeline_n = pipelines.pipelines().count() as u32;
+    progress.waiting_n = warmup.total.saturating_sub(warmup.ready);
+    progress.pipeline_n = warmup.total;
     progress.warmup = OverlayWarmup {
         initialized: warmup.initialized,
         total: warmup.total,
@@ -100,31 +99,6 @@ fn extract_gpu_load_progress(
     };
     progress.working_hits = working_set.hits;
     progress.working_not_ready = working_set.pipeline_not_ready;
-    let pending = std::mem::take(&mut progress.pending_shaders);
-    progress.pending_shaders = waiting_pipeline_shaders(&pipelines, pending);
-}
-
-fn waiting_pipeline_shaders(
-    pipelines: &bevy::render::render_resource::PipelineCache,
-    mut out: Vec<bevy::asset::AssetId<bevy::shader::Shader>>,
-) -> Vec<bevy::asset::AssetId<bevy::shader::Shader>> {
-    use bevy::render::render_resource::PipelineDescriptor;
-
-    out.clear();
-    let waiting: std::collections::HashSet<_> = pipelines.waiting_pipelines().collect();
-    if waiting.is_empty() {
-        return out;
-    }
-    for (index, pipeline) in pipelines.pipelines().enumerate() {
-        if !waiting.contains(&index) {
-            continue;
-        }
-        if let PipelineDescriptor::RenderPipelineDescriptor(desc) = &pipeline.descriptor {
-            out.push(desc.vertex.shader.id());
-            out.extend(desc.fragment.iter().map(|fragment| fragment.shader.id()));
-        }
-    }
-    out
 }
 
 fn stamp_gpu_submit_ready(

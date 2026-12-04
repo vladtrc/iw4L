@@ -1,3 +1,4 @@
+use render_scene::TextureHandle;
 use std::collections::HashMap;
 
 use bevy::prelude::*;
@@ -8,34 +9,10 @@ use crate::assemble::drawsurf::{RuntimeImageHandles, RuntimeMaterial};
 use super::world::WorldScene;
 use super::world_images::WorldImageUpload;
 
-fn log_image_asset_memory(images: &Assets<Image>) {
-    use bevy::asset::RenderAssetUsages;
-    let (mut count, mut main_bytes, mut render_bytes) = (0usize, 0usize, 0usize);
-    for (_, image) in images.iter() {
-        let bytes = image.data.as_ref().map_or(0, Vec::len);
-        count += 1;
-        if image.asset_usage.contains(RenderAssetUsages::MAIN_WORLD) {
-            main_bytes += bytes;
-        }
-        if image.asset_usage.contains(RenderAssetUsages::RENDER_WORLD) {
-            render_bytes += bytes;
-        }
-    }
-    let mib = |bytes: usize| bytes as f64 / (1024.0 * 1024.0);
-    diag::info!(
-        World,
-        "image asset memory: assets={count} main_world_retained={:.1}MiB uploaded={:.1}MiB rss={:.0}MiB",
-        mib(main_bytes),
-        mib(render_bytes),
-        asset_transport::process_resident_bytes()
-            .map_or(0.0, |bytes| bytes as f64 / (1024.0 * 1024.0)),
-    );
-}
-
 fn exact_color_handle_for_runtime_mat(
     material: &RuntimeMaterial,
-    exact_handles: &[Option<Handle<Image>>],
-) -> Option<Handle<Image>> {
+    exact_handles: &[Option<TextureHandle>],
+) -> Option<TextureHandle> {
     let binding = material
         .texture_semantic(asset_material::TS_COLOR_MAP)
         .or_else(|| material.texture_semantic(asset_material::TS_2D))?;
@@ -43,9 +20,9 @@ fn exact_color_handle_for_runtime_mat(
 }
 
 fn stitch_fx_color_by_asset(
-    colors_by_asset: &mut HashMap<usize, Handle<Image>>,
+    colors_by_asset: &mut HashMap<usize, TextureHandle>,
     keys_by_asset: &mut HashMap<usize, (u8, u16)>,
-    exact_handles: &[Option<Handle<Image>>],
+    exact_handles: &[Option<TextureHandle>],
     scene: &WorldScene,
     asset_id: usize,
 ) {
@@ -63,13 +40,13 @@ fn stitch_fx_color_by_asset(
 
 pub(crate) fn world_color_images(
     scene: &WorldScene,
-    exact_material_handles: &[Option<Handle<Image>>],
+    exact_material_handles: &[Option<TextureHandle>],
     tracers: Option<&PreparedTracers>,
     fx_catalog: Option<&PreparedFxCatalog>,
 ) -> FxWorldColorImages {
-    let mut fx_color_by_name = HashMap::<String, Handle<Image>>::new();
+    let mut fx_color_by_name = HashMap::<String, TextureHandle>::new();
     let mut fx_keys = HashMap::<String, (u8, u16)>::new();
-    let mut colors_by_asset = HashMap::<usize, Handle<Image>>::new();
+    let mut colors_by_asset = HashMap::<usize, TextureHandle>::new();
     let mut keys_by_asset = HashMap::<usize, (u8, u16)>::new();
     let mut tracer_bound = 0usize;
     if let Some(tracers) = tracers {
@@ -109,7 +86,7 @@ pub(crate) fn world_color_images(
             }
         }
     }
-    let mut mark_colors_by_asset = HashMap::<usize, Handle<Image>>::new();
+    let mut mark_colors_by_asset = HashMap::<usize, TextureHandle>::new();
     let mut mark_keys_by_asset = HashMap::<usize, (u8, u16)>::new();
     let mut mark_bound = 0usize;
     if let Some(fx) = fx_catalog {
@@ -368,7 +345,6 @@ pub(crate) fn prepare_fx_model_geometry(
 pub fn install(
     commands: &mut Commands,
     scene: &WorldScene,
-    images: &Assets<Image>,
     uploaded: &WorldImageUpload,
     tracers: Option<&PreparedTracers>,
     fx_catalog: Option<&PreparedFxCatalog>,
@@ -403,7 +379,6 @@ pub fn install(
             frame::scope::insert(world, value, frame::MatchScope::Live);
         });
     };
-    log_image_asset_memory(images);
     diag::info!(
         World,
         "drawsurf typed image registry: material={exact_material_views}/{} probe={exact_probe_views}/{} lightmap_exact={exact_lightmap_views}/{}",

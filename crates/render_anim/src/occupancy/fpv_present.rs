@@ -464,7 +464,7 @@ pub fn occupy_fpv_scene(
     owners: FpvOwnerInputs,
 ) {
     let (view, settings) = view_settings;
-    let fpv_meshes = owners.meshes.as_ref();
+    let fpv_meshes = owners.meshes();
     if presented.viewweapon_player(local.0).is_none()
         || presented_is_third_person(
             &presented,
@@ -557,7 +557,7 @@ pub fn tick_fpv_viewmodel(
     view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
 ) {
     let (view, settings) = view_settings;
-    let fpv_meshes = owners.meshes.as_ref();
+    let fpv_meshes = owners.meshes();
     let table = prepared.table().map(|table| &**table);
     pending_notes.batch = None;
     bolts.clear();
@@ -905,7 +905,7 @@ fn skin_fpv_geometry(
         ),
     >,
 ) {
-    let fpv_meshes = owners.meshes.as_ref();
+    let fpv_meshes = owners.meshes();
     fpv_plan.drawgun = product.drawgun;
     let handle = fpv_plan.lighting_handle;
     match &product.kind {

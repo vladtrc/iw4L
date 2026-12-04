@@ -1,7 +1,7 @@
 //! Bounded snapshots of completed views, reprojected from their effect depth.
-use super::{Aperture, ApertureFrame, ColourPassInputs, ExactColourTargetViews, MASK_SHADER};
-use bevy::math::{Mat4, Vec3};
-use bevy::render::view::ViewTarget;
+use super::{Aperture, ApertureFrame, ColourPassInputs, MASK_SHADER};
+use glam::{Mat4, Vec3};
+use gpu_core::texture::ColourSurface;
 use std::collections::HashMap;
 use wgpu::util::DeviceExt;
 use wgpu::*;
@@ -392,7 +392,7 @@ impl PortalFallbackGpu {
         &mut self,
         input: &ColourPassInputs<'_>,
         encoder: &mut CommandEncoder,
-        target: &ViewTarget,
+        target: &ColourSurface<'_>,
         aperture: &Aperture,
         samples: u32,
     ) {
@@ -408,7 +408,7 @@ impl PortalFallbackGpu {
         {
             return;
         }
-        let device = input.device.wgpu_device();
+        let device = input.device;
         let ms = samples > 1;
         let pipeline = self
             .capture
@@ -493,7 +493,7 @@ impl PortalFallbackGpu {
         };
         let target = scene.target;
         let samples = scene.samples;
-        let device = input.device.wgpu_device();
+        let device = input.device;
         let entry = self
             .entries
             .get(&aperture.key)
@@ -610,12 +610,11 @@ impl PortalFallbackGpu {
                 binding(2, constants.as_entire_binding()),
             ],
         });
-        let views = ExactColourTargetViews::new(target);
-        let (view, resolve) = views.attachment_views(false);
+        let (view, resolve) = target.attachment_views(false);
         let attachments = [
             Some(RenderPassColorAttachment {
                 view,
-                resolve_target: resolve.map(|v| &**v),
+                resolve_target: resolve,
                 depth_slice: None,
                 ops: Operations {
                     load: LoadOp::Load,
@@ -647,7 +646,7 @@ impl PortalFallbackGpu {
         pass.set_pipeline(&pipeline.pipeline);
         pass.set_bind_group(0, &group, &[]);
         pass.set_stencil_reference(u32::from(level) << 6);
-        pass.set_vertex_buffer(0, *masks.vertices.slice(..));
+        pass.set_vertex_buffer(0, masks.vertices.slice(..));
         pass.draw(aperture.start..aperture.start + aperture.count, 0..1);
     }
 }

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use asset_game::MenuCatalog;
 use assets::PreparedLocalizedStrings;
 use bevy::prelude::*;
 use frame::UiPlaySound;
@@ -17,7 +16,6 @@ use sim::{ClientLifecycle, SnapshotMeta};
 
 use crate::chrome::text_width;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
-use crate::font_overlay;
 use crate::gpu_list::{HudTessPass, TessJob};
 use crate::hudelem::resolve_hud_text;
 use crate::images::HudImageLoader;
@@ -28,18 +26,6 @@ const WAYPOINT_OFFSCREEN_PAD: f32 = 24.0;
 const HUDELEM_FLAG_FOREGROUND: i32 = 0x1;
 const HUDELEM_FLAG_HIDEWHENDEAD: i32 = 0x2;
 const HUDELEM_FLAG_HIDEWHENINMENU: i32 = 0x4;
-
-#[derive(Component)]
-pub(crate) struct HudElemsRaster;
-pub(crate) fn spawn_hud_elems(root: &mut ChildSpawnerCommands) {
-    font_overlay::spawn_overlay(root, HudElemsRaster);
-}
-
-#[derive(Component)]
-pub(crate) struct HudElemsBackRaster;
-pub(crate) fn spawn_hud_elems_back(root: &mut ChildSpawnerCommands) {
-    font_overlay::spawn_overlay(root, HudElemsBackRaster);
-}
 
 fn sprintf_g(value: f32) -> String {
     if value.fract() == 0.0 {
@@ -208,8 +194,8 @@ fn face_color(color: [u8; 4]) -> [f32; 4] {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct HudElemDisplay<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    strings: Option<Res<'w, assets::SessionPresentation>>,
     cg_clock: Res<'w, FrameClock>,
     hud_images: HudImageLoader<'w>,
     pass: ResMut<'w, HudTessPass>,
@@ -262,12 +248,12 @@ impl HudElemDisplay<'_> {
             return;
         }
         elems.sort_by(|a, b| a.sort.total_cmp(&b.sort));
-        let Some(catalog) = self.catalog.as_ref() else {
+        let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
             self.hide();
             return;
         };
-        let Some(strings) = self.strings.as_ref() else {
+        let Some(strings) = self.strings.as_deref().map(|state| &state.strings) else {
             diag::warn_once!(Ui, "no localized string table is loaded");
             self.hide();
             return;

@@ -34,9 +34,6 @@ impl OverheadPosedModelFrame {
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OverheadPosedPlayerFramePublished;
 
-#[derive(Component)]
-pub(crate) struct OverheadNamesRaster;
-
 #[derive(Clone, Copy, Debug)]
 struct TargetBoxSettings {
     client: Option<sim::ClientId>,
@@ -91,7 +88,7 @@ pub(crate) fn register(app: &mut App) {
                 .after(OverheadPosedPlayerFramePublished)
                 .after(frame::ScreenEffectsPublished)
                 .after(crate::surface::update_hud_surface)
-                .before(crate::plugin::flush_overhead_names_tess)
+                .before(crate::plugin::flush_hud_frame)
                 .in_set(frame::LifeFrontPublished),
         );
 }
@@ -152,8 +149,8 @@ struct OverheadNameDisplay<'w, 's> {
     posed_models: Res<'w, OverheadPosedModelFrame>,
     players: Query<'w, 's, (&'static CEntity, &'static CEntityRuntime)>,
     cg_clock: Res<'w, FrameClock>,
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, assets::PreparedLocalizedStrings>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    strings: Option<Res<'w, assets::SessionPresentation>>,
     collision: Option<Res<'w, net::ClientCollision>>,
     pass: ResMut<'w, HudTessPass>,
     names: Query<'w, 's, &'static mut OverheadNameState>,
@@ -214,13 +211,14 @@ impl OverheadNameDisplay<'_, '_> {
                         .shellshock()
                         .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type),
                 ) != 0;
-            if !hidden && let Some(catalog) = self.catalog.as_deref() {
+            if !hidden && let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus)
+            {
                 self.pass.overhead_names = crate::actor_overlay::draw(
                     overlay,
                     dvars,
                     &surface,
                     catalog,
-                    self.strings.as_deref(),
+                    self.strings.as_deref().map(|state| &state.strings),
                 );
             }
             return;
@@ -299,7 +297,12 @@ impl OverheadNameDisplay<'_, '_> {
             return;
         };
         let font_name = ui_get_font_handle(2, surface.scale_virtual_to_real()[1], 1.0);
-        let Some(font) = self.catalog.as_ref().and_then(|c| c.font(font_name)) else {
+        let Some(font) = self
+            .catalog
+            .as_deref()
+            .map(|content| &content.menus)
+            .and_then(|c| c.font(font_name))
+        else {
             diag::warn_once!(Ui, "fonts/hudsmallfont or its atlas is unavailable");
             return;
         };
@@ -465,7 +468,8 @@ impl OverheadNameDisplay<'_, '_> {
             let mut text_runs = vec![(name, x, pixel.y.round(), scale, color)];
             if let Some((icon, level)) = self
                 .catalog
-                .as_ref()
+                .as_deref()
+                .map(|content| &content.menus)
                 .and_then(|c| rank_presentation(c, rank, prestige))
             {
                 let text_size = font.pixel_height as f32 * scale;

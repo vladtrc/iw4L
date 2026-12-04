@@ -5,10 +5,13 @@ edition.workspace = true
 license.workspace = true
 description = "Asset lane orchestration, linking and conversion into engine objects."
 
+[features]
+default = []
+bevy-compat = ["dep:bevy_ecs"]
+
 [dependencies]
 dpvs_iw4.workspace = true
 structured_data_iw4.workspace = true
-render_material.workspace = true
 diag.workspace = true
 xmodel_runtime.workspace = true
 asset_core.workspace = true
@@ -25,8 +28,12 @@ asset_iw4.workspace = true
 clipmap_iw4.workspace = true
 # Light-grid CPU sample chain for authored smodel `$model_lighting` tiles.
 lighting_iw4.workspace = true
-bevy.workspace = true
-frame.workspace = true
+bevy_ecs = { workspace = true, optional = true }
+rayon.workspace = true
+async-task.workspace = true
+futures-lite.workspace = true
+glam.workspace = true
+runtime_contracts.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 async-lock.workspace = true

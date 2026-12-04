@@ -1,71 +1,53 @@
-use bevy::asset::RenderAssetUsages;
-use bevy::prelude::*;
-use bevy::render::render_resource::{
-    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
-};
+use crate::TextureHandle;
+use bevy::prelude::Resource;
+use gpu_core::texture::{NativeTexture, TextureUpload};
 use lighting_iw4::{
     MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_ATLAS_WIDTH, MODEL_LIGHTING_TILE_BYTES,
-    ModelLightingAtlasDims, ModelLightingTileIndex, model_lighting_write_tile_to_atlas,
+    MODEL_LIGHTING_TILE_DIM, ModelLightingAtlasDims, ModelLightingTileIndex,
+};
+use wgpu::{
+    Device, Extent3d, Queue, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
+    TextureViewDescriptor, TextureViewDimension,
 };
 
 #[derive(Resource)]
 pub struct WorldModelLightingAtlas {
-    pub image: Handle<Image>,
+    pub image: TextureHandle,
     pub dims: ModelLightingAtlasDims,
 }
 
 impl WorldModelLightingAtlas {
-    pub fn new(images: &mut Assets<Image>, dims: ModelLightingAtlasDims) -> Self {
-        Self {
-            image: images.add(model_lighting_atlas_image(dims)),
-            dims,
-        }
+    pub fn new(device: &Device, queue: &Queue, dims: ModelLightingAtlasDims) -> Self {
+        let image = NativeTexture::upload(
+            device,
+            queue,
+            TextureUpload {
+                descriptor: TextureDescriptor {
+                    label: Some("model lighting atlas"),
+                    size: Extent3d {
+                        width: MODEL_LIGHTING_ATLAS_WIDTH,
+                        height: dims.image_height,
+                        depth_or_array_layers: MODEL_LIGHTING_ATLAS_DEPTH,
+                    },
+                    dimension: TextureDimension::D3,
+                    format: TextureFormat::Rgba8Unorm,
+                    mip_level_count: 1,
+                    sample_count: 1,
+                    usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+                    view_formats: &[],
+                },
+                data: None,
+                data_order: Default::default(),
+                view: Some(TextureViewDescriptor {
+                    dimension: Some(TextureViewDimension::D3),
+                    ..Default::default()
+                }),
+                sampler: None,
+                retain_cpu: false,
+            },
+        );
+        Self { image, dims }
     }
-}
-
-pub fn model_lighting_atlas_image(dims: ModelLightingAtlasDims) -> Image {
-    let width = MODEL_LIGHTING_ATLAS_WIDTH;
-    let depth = MODEL_LIGHTING_ATLAS_DEPTH;
-    let bytes = (width * dims.image_height * depth * 4) as usize;
-    let mut image = Image::new(
-        Extent3d {
-            width,
-            height: dims.image_height,
-            depth_or_array_layers: depth,
-        },
-        TextureDimension::D3,
-        vec![0u8; bytes],
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    image.texture_view_descriptor = Some(TextureViewDescriptor {
-        dimension: Some(TextureViewDimension::D3),
-        ..default()
-    });
-    image
-}
-
-pub fn model_lighting_atlas_write_tile(
-    atlas: &mut Image,
-    dims: ModelLightingAtlasDims,
-    entry: ModelLightingTileIndex,
-    tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-) -> bool {
-    if atlas.texture_descriptor.size.width != MODEL_LIGHTING_ATLAS_WIDTH
-        || atlas.texture_descriptor.size.height != dims.image_height
-        || atlas.texture_descriptor.size.depth_or_array_layers != MODEL_LIGHTING_ATLAS_DEPTH
-    {
-        return false;
-    }
-    let Some(data) = atlas.data.as_mut() else {
-        return false;
-    };
-    model_lighting_write_tile_to_atlas(
-        data,
-        dims.image_height,
-        entry,
-        &model_lighting_tile_texels(tile),
-    )
 }
 
 pub fn model_lighting_tile_texels(
@@ -87,7 +69,7 @@ pub struct ModelLightingAtlasTileWrites {
 }
 
 pub struct ModelLightingAtlasTileWrite {
-    pub image: AssetId<Image>,
+    pub image: TextureHandle,
     pub origin: (u32, u32),
     pub texels: [u8; MODEL_LIGHTING_TILE_BYTES],
 }
@@ -95,15 +77,24 @@ pub struct ModelLightingAtlasTileWrite {
 impl ModelLightingAtlasTileWrites {
     pub fn push(
         &mut self,
-        image: AssetId<Image>,
+        image: &TextureHandle,
         entry: ModelLightingTileIndex,
         tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-    ) {
+    ) -> bool {
+        let origin = entry.texel_origin();
+        let tile_dim = MODEL_LIGHTING_TILE_DIM as u32;
+        if origin.0.saturating_add(tile_dim) > image.texture.width()
+            || origin.1.saturating_add(tile_dim) > image.texture.height()
+            || image.texture.depth_or_array_layers() != MODEL_LIGHTING_ATLAS_DEPTH
+        {
+            return false;
+        }
         self.tiles.push(ModelLightingAtlasTileWrite {
-            image,
-            origin: entry.texel_origin(),
+            image: image.clone(),
+            origin,
             texels: model_lighting_tile_texels(tile),
         });
+        true
     }
 }
 

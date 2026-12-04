@@ -15,7 +15,9 @@ dpvs_iw4.workspace = true
 lighting_iw4.workspace = true
 render_material.workspace = true
 diag.workspace = true
-bevy.workspace = true
+rayon.workspace = true
+glam.workspace = true
+wgpu-types.workspace = true
 bcdec_rs.workspace = true
 
 [lints]

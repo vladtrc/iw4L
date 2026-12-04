@@ -19,8 +19,8 @@ pub(super) struct Inputs<'w, 's> {
     level: Res<'w, net::ClientLevel>,
     presented: Res<'w, net::PresentedSnapshot>,
     clock: Res<'w, net::FrameClock>,
-    xanims: Option<Res<'w, assets::PreparedXAnims>>,
-    catalog: Option<Res<'w, asset_world::MapXModelSceneCatalog>>,
+    xanims: Option<Res<'w, assets::PreparedModelContent>>,
+    catalog: Option<Res<'w, assets::PreparedSceneModels>>,
     prepared: Res<'w, crate::anim::model_materials::PreparedModelMaterials>,
 }
 
@@ -71,7 +71,7 @@ pub(super) fn update(
     {
         return;
     }
-    let Some(catalog) = inputs.catalog.as_deref() else {
+    let Some(catalog) = inputs.catalog.as_deref().map(|prepared| &prepared.0) else {
         return;
     };
     let at_ms = inputs
@@ -151,7 +151,8 @@ pub(super) fn update(
         let Ok(request) = owner.dobj_state.resolve_request(|name| {
             inputs
                 .xanims
-                .as_ref()?
+                .as_deref()
+                .map(|state| &state.animations)?
                 .0
                 .clip(asset_core::FamilyId::IW4, name)
         }) else {
@@ -217,7 +218,7 @@ fn actor_eye(
     compose_or_reuse_script_dobj(
         persist,
         id,
-        inputs.catalog.as_deref()?,
+        inputs.catalog.as_deref().map(|prepared| &prepared.0)?,
         &owner.dobj_state,
         &inputs.prepared,
     )?;
@@ -227,7 +228,8 @@ fn actor_eye(
         .resolve_request(|name| {
             inputs
                 .xanims
-                .as_ref()?
+                .as_deref()
+                .map(|state| &state.animations)?
                 .0
                 .clip(asset_core::FamilyId::IW4, name)
         })

@@ -167,7 +167,7 @@ pub fn decode_reflection_probes(
     report: &mut Vec<String>,
     draw: &asset_world::WorldDraw,
     materials: &MaterialCatalog,
-) -> Vec<Option<bevy::prelude::Image>> {
+) -> Vec<Option<asset_material::TextureData>> {
     let images: Vec<_> = draw
         .reflection_probes
         .iter()

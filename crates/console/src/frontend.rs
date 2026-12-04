@@ -124,13 +124,14 @@ pub(crate) fn route(
     (maps, identity): (Res<ui::MenuMapList>, Res<frame::LaunchIdentity>),
     presentation: Option<Res<ui::frontend::maps::MapPresentation>>,
     settings: Res<frame::GameSettings>,
-    localize: Option<Res<asset_game::LocalizeCatalog>>,
-    catalog: Option<Res<asset_game::MenuCatalog>>,
+    frontend: Option<Res<assets::FrontendContent>>,
     mut services: LobbyServices,
     mut cheats: Option<ResMut<sim::HostCheats>>,
     mut state: Local<FrontendState>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
 ) {
+    let localize = frontend.as_deref().map(|content| &content.strings);
+    let catalog = frontend.as_deref().map(|content| &content.menus);
     if services.browser.is_none() {
         dvars.set("ui_master_status", "Master: Not connected");
     }

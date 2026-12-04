@@ -1,18 +1,21 @@
+use bevy::camera::NormalizedRenderTarget;
 use bevy::camera::{Camera3d, Camera3dDepthLoadOp};
-use bevy::prelude::*;
+use bevy::prelude::{Commands, Component, Entity, Local, Query, Res};
 use bevy::render::camera::ExtractedCamera;
-use bevy::render::render_resource::*;
 use bevy::render::renderer::RenderDevice;
-use bevy::render::texture::TextureCache;
-use bevy::render::view::{Msaa, ViewDepthStencilTexture};
+use bevy::render::view::Msaa;
+use gpu_core::texture::{DepthPassLoads, DepthTarget};
+use std::collections::{HashMap, HashSet};
+use wgpu::*;
 
 pub const SCENE_DEPTH_FORMAT: TextureFormat = TextureFormat::Depth24PlusStencil8;
 
 #[derive(Component)]
 pub struct SceneDepthTexture {
     pub texture: Texture,
-    attachment: ViewDepthStencilTexture,
+    attachment: TextureView,
     sampled: TextureView,
+    loads: DepthPassLoads,
 }
 
 impl SceneDepthTexture {
@@ -21,62 +24,64 @@ impl SceneDepthTexture {
     }
 
     pub fn get_attachment(&self, store: StoreOp) -> RenderPassDepthStencilAttachment<'_> {
-        self.attachment.get_attachment(store)
+        self.loads.attachment(&self.attachment, store)
     }
+}
+
+#[derive(Default)]
+pub(crate) struct SceneDepthAllocations {
+    device: Option<wgpu::Device>,
+    targets: HashMap<(Option<NormalizedRenderTarget>, u32), DepthTarget>,
 }
 
 pub(crate) fn prepare_scene_depth(
     mut commands: Commands,
     device: Res<RenderDevice>,
-    mut cache: ResMut<TextureCache>,
-    mut sampled_views: Local<std::collections::HashMap<TextureId, TextureView>>,
+    mut allocations: Local<SceneDepthAllocations>,
     views: Query<(Entity, &ExtractedCamera, &Camera3d, &Msaa)>,
 ) {
-    let mut textures = std::collections::HashMap::new();
-    let mut live = Vec::new();
+    let device = device.wgpu_device();
+    if allocations.device.as_ref() != Some(device) {
+        allocations.targets.clear();
+        allocations.device = Some(device.clone());
+    }
+    let mut live = HashSet::new();
     for (entity, camera, settings, msaa) in &views {
         let Some(size) = camera.physical_target_size else {
+            commands.entity(entity).remove::<SceneDepthTexture>();
             continue;
         };
-        let texture = textures
-            .entry((camera.target.clone(), *msaa))
-            .or_insert_with(|| {
-                cache.get(
-                    &device,
-                    TextureDescriptor {
-                        label: Some("scene_depth_stencil"),
-                        size: Extent3d {
-                            width: size.x,
-                            height: size.y,
-                            depth_or_array_layers: 1,
-                        },
-                        mip_level_count: 1,
-                        sample_count: msaa.samples(),
-                        dimension: TextureDimension::D2,
-                        format: SCENE_DEPTH_FORMAT,
-                        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
-                        view_formats: &[],
-                    },
-                )
-            })
-            .clone();
-        let id = texture.texture.id();
-        live.push(id);
-        let sampled = sampled_views
-            .entry(id)
-            .or_insert_with(|| {
-                texture.texture.create_view(&TextureViewDescriptor {
-                    aspect: TextureAspect::DepthOnly,
-                    ..Default::default()
-                })
-            })
-            .clone();
-        let raw = texture.texture.clone();
+        if size.x == 0 || size.y == 0 {
+            commands.entity(entity).remove::<SceneDepthTexture>();
+            continue;
+        }
+        let key = (camera.target.clone(), msaa.samples());
+        live.insert(key.clone());
+        let target = allocations.targets.entry(key).or_insert_with(|| {
+            DepthTarget::new(
+                device,
+                "scene_depth_stencil",
+                size.x,
+                size.y,
+                msaa.samples(),
+                SCENE_DEPTH_FORMAT,
+            )
+        });
+        if target.texture.width() != size.x || target.texture.height() != size.y {
+            *target = DepthTarget::new(
+                device,
+                "scene_depth_stencil",
+                size.x,
+                size.y,
+                msaa.samples(),
+                SCENE_DEPTH_FORMAT,
+            );
+        }
         commands.entity(entity).insert(SceneDepthTexture {
-            texture: raw,
-            sampled,
-            attachment: ViewDepthStencilTexture::new(
-                texture,
+            texture: target.texture.clone(),
+            attachment: target.attachment.clone(),
+            sampled: target.sampled_depth.clone(),
+            loads: DepthPassLoads::new(
                 match settings.depth_load_op {
                     Camera3dDepthLoadOp::Clear(value) => Some(value),
                     Camera3dDepthLoadOp::Load => None,
@@ -85,7 +90,7 @@ pub(crate) fn prepare_scene_depth(
             ),
         });
     }
-    sampled_views.retain(|id, _| live.contains(id));
+    allocations.targets.retain(|key, _| live.contains(key));
 }
 
 pub(crate) fn stencil_state(bits: u32) -> StencilState {

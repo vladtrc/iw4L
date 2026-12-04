@@ -40,8 +40,7 @@ impl Plugin for MenuPlugin {
             .init_resource::<crate::SessionClassStore>()
             .init_resource::<ClassStoreFile>()
             .init_resource::<frame::HostClassLoadouts>()
-            .init_resource::<asset_game::MenuCatalog>()
-            .init_resource::<asset_game::LocalizeCatalog>()
+            .init_resource::<assets::FrontendContent>()
             .add_systems(
                 Update,
                 (

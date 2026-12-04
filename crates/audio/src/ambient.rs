@@ -4,14 +4,19 @@ use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
 use asset_transport::GamesRoot;
 use assets::{NamespaceSoundIwd, NamespaceTrees};
-use bevy::{
-    prelude::*,
-    tasks::{AsyncComputeTaskPool, Task, TaskPool, futures_lite::future},
-};
+use async_task::Task;
+use bevy::prelude::*;
+use futures_lite::future;
 
 use crate::backend::AudioScope;
 use crate::playback::SoundBank;
 use crate::sources::{DesiredSource, SourceCueRequest, SourceKey, SourceRenderGroup};
+
+#[derive(Clone, Debug, Default, PartialEq, Eq, Resource)]
+pub struct SessionMapScriptSound(pub asset_audio::MapScriptSoundFacts);
+
+#[derive(Clone, Debug, Default, Resource)]
+pub struct CreateFxOneshotEmitters(pub Vec<asset_audio::CreateFxOneshot>);
 
 pub(crate) const MAP_BED_SLOT: u32 = 2;
 const MAP_EMITTER_SLOT: u32 = 3;
@@ -155,13 +160,16 @@ pub(crate) struct SoundBankNamespace {
 
 pub(crate) fn start_sound_bank_compose(
     mut loading: ResMut<LoadingAudio>,
-    accepted: Option<Res<assets::MatchLoadAccepted>>,
+    accepted: Option<Res<assets::LoadRuntime>>,
     identity: Option<Res<frame::LaunchIdentity>>,
     silent: Option<Res<crate::AudioSilent>>,
     resident: Res<ResidentSoundBank>,
     mut commands: Commands,
 ) {
-    let Some(accepted) = accepted else {
+    let Some(accepted) = accepted
+        .as_deref()
+        .and_then(|state| state.accepted.as_ref())
+    else {
         return;
     };
     if loading.attempted == Some(accepted.match_key) {
@@ -196,9 +204,8 @@ pub(crate) fn start_sound_bank_compose(
             IwdOpen::Open(Arc::clone(&resident.iwd))
         }
         None => {
-            let pool = AsyncComputeTaskPool::get_or_init(TaskPool::default);
             let families = families.clone();
-            IwdOpen::Opening(pool.spawn(async move {
+            IwdOpen::Opening(assets::spawn_load(async move {
                 let mut trees = NamespaceTrees::discover(&games);
                 if let Ok(zone) = asset_transport::find_zone_file(&games, &opened_zone) {
                     trees.adopt_zone(&zone.path);
@@ -263,7 +270,7 @@ pub(crate) fn install_sound_bank(
     mut compose: Option<ResMut<SoundBankCompose>>,
     identity: Option<Res<frame::LaunchIdentity>>,
     mut map_sound: Option<ResMut<assets::PreparedMatchSound>>,
-    process: Option<Res<assets::MapLoadProcess>>,
+    process: Option<Res<assets::LoadRuntime>>,
     mut residency: SoundBankResidency,
     mut commands: Commands,
 ) {
@@ -307,8 +314,8 @@ pub(crate) fn install_sound_bank(
         });
         let namespace = arrived.namespace;
         let gaps = arrived.gaps;
-        let pool = AsyncComputeTaskPool::get_or_init(TaskPool::default);
-        compose.bank = Some(pool.spawn(async move {
+
+        compose.bank = Some(assets::spawn_load(async move {
             ComposedBank {
                 loaded: map.map(|catalog| (Arc::new(catalog), gaps)),
                 namespace,
@@ -327,7 +334,8 @@ pub(crate) fn install_sound_bank(
             (IwdOpen::Open(_), Some(_)) => SoundBankWaitStage::Composition,
         };
         let progress = process
-            .as_ref()
+            .as_deref()
+            .and_then(|state| state.process.as_ref())
             .filter(|process| process.match_key == compose.match_key)
             .map(|process| &process.progress);
         if let Some(elapsed) = SoundBankWait::update(
@@ -430,7 +438,7 @@ impl MapAmbientBoot<'_, '_> {
         presented: Option<Res<net::PresentedSnapshot>>,
         bank: Option<Res<SoundBank>>,
         identity: Option<Res<frame::LaunchIdentity>>,
-        script_sound: Option<Res<asset_audio::SessionMapScriptSound>>,
+        script_sound: Option<Res<SessionMapScriptSound>>,
         namespace: Option<Res<SoundBankNamespace>>,
     ) {
         if self.booted.0 {
@@ -514,11 +522,10 @@ impl MapAmbientBoot<'_, '_> {
                 audible: true,
             });
         }
-        self.commands
-            .insert_resource(asset_audio::CreateFxOneshotEmitters(
-                bank.0
-                    .createfx_oneshots(namespace.namespace, &identity.zone),
-            ));
+        self.commands.insert_resource(CreateFxOneshotEmitters(
+            bank.0
+                .createfx_oneshots(namespace.namespace, &identity.zone),
+        ));
         self.booted.0 = true;
         perf::instant!("ambient_boot", "iw4l.sim", |ctx| {
             let (zone, alias): (&str, Option<&str>) = (&identity.zone, ambient_alias);
@@ -538,7 +545,7 @@ pub(crate) fn boot_map_ambient_once(
     presented: Option<Res<net::PresentedSnapshot>>,
     bank: Option<Res<SoundBank>>,
     identity: Option<Res<frame::LaunchIdentity>>,
-    script_sound: Option<Res<asset_audio::SessionMapScriptSound>>,
+    script_sound: Option<Res<SessionMapScriptSound>>,
     namespace: Option<Res<SoundBankNamespace>>,
 ) {
     boot.boot(presented, bank, identity, script_sound, namespace);

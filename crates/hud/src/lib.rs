@@ -34,7 +34,6 @@ mod scoreboard;
 mod splash;
 mod surface;
 mod targetmap;
-mod ui_write;
 mod weapon_name;
 mod weaponbar;
 

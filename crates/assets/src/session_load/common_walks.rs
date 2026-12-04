@@ -12,7 +12,7 @@ pub fn load_match_material_seed(
     let runtime = find_zone_file_version(&root, "common_mp", fastfile_iw4::ZONE_VERSION_PC)?;
 
     let (catalog, mut report, _, _, _, _) =
-        bevy::tasks::futures_lite::future::block_on(walk_startup_material_zones(
+        futures_lite::future::block_on(walk_startup_material_zones(
             Some(&runtime.path),
             progress,
             asset_core::RuntimeProfile::Multiplayer,
@@ -186,7 +186,7 @@ fn walk_foreign_material_population(
         zone_ff,
         runtime_common,
         &mut report,
-        frame::AssetFamilies::all_installed(),
+        runtime_contracts::AssetFamilies::all_installed(),
     ) else {
         return (MaterialCatalog::default(), report);
     };
@@ -205,7 +205,7 @@ pub(super) fn resolve_foreign_material_donor(
     zone_ff: Option<&Path>,
     runtime_common: Option<&Path>,
     report: &mut Vec<String>,
-    enabled: frame::AssetFamilies,
+    enabled: runtime_contracts::AssetFamilies,
 ) -> Option<PathBuf> {
     crate::plan_common_material_donor(
         zone_ff?,
@@ -339,7 +339,7 @@ pub(super) fn merge_image_batch(
 /// there. The walk that discovers the demand hands both over itself.
 pub(super) struct PendingImages {
     pub(super) job: load_jobs::Job,
-    pub(super) task: bevy::tasks::Task<(
+    pub(super) task: async_task::Task<(
         &'static str,
         asset_material::material_images::DecodedImageBatch,
     )>,
@@ -399,7 +399,7 @@ impl HeldImagePlan {
         let Self { label, plan, job } = self;
         let job = job.enqueued();
         let progress = progress.clone();
-        let task = load_pool().spawn(async move {
+        let task = spawn_load(async move {
             job.started();
             let stage = progress.begin_scoped(StageId::Images, label, None);
             // The plan splits itself across this same pool. The worker this
@@ -478,7 +478,7 @@ pub(super) struct SeededCommonPrep {
 pub(super) fn prepare_seeded_common(
     runtime: Option<&Path>,
     progress: &LoadProgress,
-    enabled: frame::AssetFamilies,
+    enabled: runtime_contracts::AssetFamilies,
 ) -> SeededCommonPrep {
     let mut prep = SeededCommonPrep {
         sources: Vec::new(),
@@ -642,7 +642,7 @@ pub(super) struct SupplementalCommonProducts {
 pub(super) fn walk_supplemental_common(
     runtime: Option<&Path>,
     progress: &LoadProgress,
-    enabled: frame::AssetFamilies,
+    enabled: runtime_contracts::AssetFamilies,
 ) -> SupplementalCommonProducts {
     let mut products = SupplementalCommonProducts {
         sources: Vec::new(),
@@ -777,7 +777,7 @@ pub(super) async fn walk_startup_material_zones(
             let games = games.clone();
             let map_path = map_path.clone();
             let progress = progress.clone();
-            load_pool().spawn(async move {
+            spawn_load(async move {
                 let found = match &games {
                     Some(root) => find_runtime_zone(root, &map_path, zone),
                     None => find_zone_for_tree(&map_path, zone),

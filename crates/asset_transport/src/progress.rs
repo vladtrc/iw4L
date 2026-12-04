@@ -31,7 +31,7 @@ pub enum StageId {
     Preview,
     /// Moving the prepared match into the live world on the main thread.
     Install,
-    /// Handing world images to `Assets<Image>`. Not the same as GPU-ready.
+    /// Publishing decoded world image requests. Not the same as GPU-ready.
     WorldImages,
     /// Compiling material programs on the worker pool.
     Programs,

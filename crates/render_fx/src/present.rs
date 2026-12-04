@@ -4,7 +4,6 @@ use std::sync::Arc;
 
 use asset_audio::CreateFxOneshot;
 use asset_game::{FxDefinitions, FxName, OwnedFxEffectDef};
-use bevy::tasks::ComputeTaskPool;
 use fx::{
     FX_CATALOG_INDEX_NONE, FxBoltTarget, FxChildKind, FxCloudInstance, FxDrawElemContext,
     FxDrawTrailContext, FxDrawTrailSampleContext, FxEffectDefInfo, FxElemCollision, FxElemDefInfo,
@@ -812,21 +811,16 @@ fn run_collide_jobs(
     } else {
         let chunk_len = jobs.len().div_ceil(workers);
 
-        ComputeTaskPool::get()
-            .scope(|scope| {
-                for chunk in jobs.chunks(chunk_len) {
-                    scope.spawn(async move {
-                        let mut trace = clip_world.map(FxWorldTrace::new);
-                        chunk
-                            .iter()
-                            .map(|job| eval_pending_collide(catalog, trace.as_mut(), job))
-                            .collect::<Vec<_>>()
-                    });
-                }
-            })
-            .into_iter()
-            .flatten()
-            .collect()
+        frame::workers::compute_map(jobs.chunks(chunk_len).collect(), |chunk| {
+            let mut trace = clip_world.map(FxWorldTrace::new);
+            chunk
+                .iter()
+                .map(|job| eval_pending_collide(catalog, trace.as_mut(), job))
+                .collect::<Vec<_>>()
+        })
+        .into_iter()
+        .flatten()
+        .collect()
     };
     let mut map = HashMap::with_capacity(outs.len());
     let mut gaps = Vec::new();

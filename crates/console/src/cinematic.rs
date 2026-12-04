@@ -3,10 +3,18 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy::render::{
+    render_resource as rr,
+    renderer::{RenderDevice, RenderQueue},
+};
+use ui::native_ui::{NativeTexture, NativeUi, TextureHandle, TextureUpload, canvas::Canvas};
+
+#[derive(bevy::ecs::system::SystemParam)]
+pub(crate) struct VideoGpu<'w> {
+    device: Option<Res<'w, RenderDevice>>,
+    queue: Option<Res<'w, RenderQueue>>,
+}
 
 use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
@@ -22,8 +30,8 @@ pub(crate) struct Cinematic {
     frames: std::sync::Mutex<Receiver<Msg>>,
     recycle: SyncSender<Vec<u8>>,
     stop: Arc<AtomicBool>,
-    image: Handle<Image>,
-    root: Entity,
+    image: TextureHandle,
+    fullscreen: bool,
     clock: Option<audio::PcmClock>,
     audio_sync: Option<(u64, std::time::Instant)>,
     last_now: f64,
@@ -50,7 +58,6 @@ fn remove(c: &Cinematic, commands: &mut Commands, playback: &mut ScriptPlayback)
     if let Kind::Script { request_id } = c.kind {
         playback.finished = Some(request_id);
     }
-    commands.entity(c.root).despawn();
     commands.remove_resource::<Cinematic>();
     match c.kind {
         Kind::Load => commands.remove_resource::<frame::LoadCinematicPlaying>(),
@@ -109,7 +116,7 @@ pub(crate) fn route(
     settings: Res<ConsoleSettings>,
     mut line: ResMut<ConsoleLine>,
     mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
+    gpu: VideoGpu,
     audio: Option<Res<audio::AudioRuntime>>,
     playing: Option<Res<Cinematic>>,
     mut playback: ResMut<ScriptPlayback>,
@@ -141,13 +148,7 @@ pub(crate) fn route(
                     if let Some(c) = &playing {
                         remove(c, &mut commands, &mut playback);
                     }
-                    match start(
-                        &path,
-                        &mut commands,
-                        &mut images,
-                        audio.as_deref(),
-                        Kind::Console,
-                    ) {
+                    match start(&path, &mut commands, &gpu, audio.as_deref(), Kind::Console) {
                         Ok(info) => info,
                         Err(e) => format!("cinematic: {e}"),
                     }
@@ -164,17 +165,17 @@ pub(crate) fn route(
 fn start(
     path: &Path,
     commands: &mut Commands,
-    images: &mut Assets<Image>,
+    gpu: &VideoGpu,
     audio: Option<&audio::AudioRuntime>,
     kind: Kind,
 ) -> Result<String, bink::Error> {
-    start_looped(path, commands, images, audio, kind, false, true)
+    start_looped(path, commands, gpu, audio, kind, false, true)
 }
 
 fn start_looped(
     path: &Path,
     commands: &mut Commands,
-    images: &mut Assets<Image>,
+    gpu: &VideoGpu,
     audio: Option<&audio::AudioRuntime>,
     kind: Kind,
     looped: bool,
@@ -183,49 +184,51 @@ fn start_looped(
     let bink = bink::Bink::open(path)?;
     let h = *bink.header();
     let (w, hh) = (h.width, h.height);
-    let size = (w * hh * 4) as usize;
 
-    let mut image = Image::new(
-        Extent3d {
-            width: w,
-            height: hh,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        vec![0; size],
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    image.sampler = ImageSampler::linear();
-    let handle = images.add(image);
-    let root = commands
-        .spawn((
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                display: if fullscreen {
-                    Display::Flex
-                } else {
-                    Display::None
+    let device = gpu
+        .device
+        .as_deref()
+        .ok_or_else(|| bink::Error::Io(std::io::Error::other("GPU unavailable")))?;
+    let queue = gpu
+        .queue
+        .as_deref()
+        .ok_or_else(|| bink::Error::Io(std::io::Error::other("GPU queue unavailable")))?;
+    let limit = device.wgpu_device().limits().max_texture_dimension_2d;
+    if w == 0 || hh == 0 || w > limit || hh > limit {
+        return Err(bink::Error::Io(std::io::Error::other(
+            "unsupported video dimensions",
+        )));
+    }
+    let size = usize::try_from(u64::from(w) * u64::from(hh) * 4).map_err(|_| {
+        bink::Error::Io(std::io::Error::other(
+            "video dimensions exceed address space",
+        ))
+    })?;
+    let handle = NativeTexture::upload(
+        device.wgpu_device(),
+        queue,
+        TextureUpload {
+            descriptor: rr::TextureDescriptor {
+                label: Some("streamed video"),
+                size: rr::Extent3d {
+                    width: w,
+                    height: hh,
+                    depth_or_array_layers: 1,
                 },
-                ..default()
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: rr::TextureDimension::D2,
+                format: rr::TextureFormat::Rgba8UnormSrgb,
+                usage: rr::TextureUsages::TEXTURE_BINDING | rr::TextureUsages::COPY_DST,
+                view_formats: &[],
             },
-            BackgroundColor(Color::BLACK),
-            GlobalZIndex(15_000),
-        ))
-        .with_child((
-            Node {
-                height: Val::Percent(100.0),
-                max_width: Val::Percent(100.0),
-                aspect_ratio: Some(w as f32 / hh as f32),
-                ..default()
-            },
-            ImageNode::new(handle.clone()),
-        ))
-        .id();
+            data: Some(vec![0; size]),
+            data_order: Default::default(),
+            view: None,
+            sampler: None,
+            retain_cpu: false,
+        },
+    );
 
     let (frames_tx, frames) = std::sync::mpsc::sync_channel(QUEUE);
     let (recycle, recycle_rx) = std::sync::mpsc::sync_channel(QUEUE + 2);
@@ -254,7 +257,7 @@ fn start_looped(
         recycle,
         stop,
         image: handle,
-        root,
+        fullscreen,
         clock,
         audio_sync: None,
         last_now: 0.0,
@@ -384,7 +387,7 @@ pub(crate) fn tick(
     mut commands: Commands,
     mut c: ResMut<Cinematic>,
     mut playback: ResMut<ScriptPlayback>,
-    mut images: ResMut<Assets<Image>>,
+    gpu: VideoGpu,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     keys: Res<ButtonInput<KeyCode>>,
@@ -467,11 +470,26 @@ pub(crate) fn tick(
             let _ = c.recycle.try_send(old);
         }
     }
-    if let Some((_, rgba)) = newest
-        && let Some(mut image) = images.get_mut(&c.image)
-        && let Some(old) = image.data.replace(rgba)
-    {
-        let _ = c.recycle.try_send(old);
+    if let Some((_, rgba)) = newest {
+        if let Some(queue) = gpu.queue.as_deref()
+            && gpu
+                .device
+                .as_deref()
+                .is_some_and(|device| c.image.belongs_to(device.wgpu_device()))
+        {
+            let extent = c.image.texture.size();
+            queue.write_texture(
+                c.image.texture.as_image_copy(),
+                &rgba,
+                rr::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(extent.width * 4),
+                    rows_per_image: Some(extent.height),
+                },
+                extent,
+            );
+        }
+        let _ = c.recycle.try_send(rgba);
     }
     if ended {
         remove(&c, &mut commands, &mut playback);
@@ -481,7 +499,7 @@ pub(crate) fn tick(
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_script_cinematic(
     mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
+    gpu: VideoGpu,
     audio: Option<Res<audio::AudioRuntime>>,
     authority: Option<Res<net::AuthorityWorld>>,
     playing: Option<Res<Cinematic>>,
@@ -526,7 +544,7 @@ pub(crate) fn sync_script_cinematic(
             Some(path) => match start_looped(
                 &path,
                 &mut commands,
-                &mut images,
+                &gpu,
                 audio.as_deref(),
                 Kind::Script {
                     request_id: next.request_id,
@@ -564,7 +582,7 @@ pub(crate) fn clear_script_cinematic(
 )]
 pub(crate) fn start_load_cinematic(
     mut commands: Commands,
-    mut images: ResMut<Assets<Image>>,
+    gpu: VideoGpu,
     audio: Option<Res<audio::AudioRuntime>>,
     mut approved: MessageReader<frame::MapLoadApproved>,
     signon: Option<Res<net::SignonState>>,
@@ -588,17 +606,49 @@ pub(crate) fn start_load_cinematic(
     let Some(path) = find_video(&format!("{zone}_load")) else {
         return;
     };
-    match start(
-        &path,
-        &mut commands,
-        &mut images,
-        audio.as_deref(),
-        Kind::Load,
-    ) {
+    match start(&path, &mut commands, &gpu, audio.as_deref(), Kind::Load) {
         Ok(info) => {
             diag::info!(Console, "briefing {info}");
             commands.insert_resource(frame::LoadCinematicPlaying);
         }
         Err(e) => diag::warn!(Console, "briefing: {}: {e}", path.display()),
     }
+}
+
+// Publish separately from decoder ticks, so stopping a stream also clears the
+// layer on that frame (even when no decoder resource exists).
+pub(crate) fn publish_video(
+    playing: Option<Res<Cinematic>>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    mut ui: ResMut<NativeUi>,
+) {
+    let Some(playing) = playing.filter(|p| p.fullscreen) else {
+        ui.video = None;
+        return;
+    };
+    let Ok(window) = windows.single() else {
+        ui.video = None;
+        return;
+    };
+    let (width, height) = (window.width(), window.height());
+    if width <= 0. || height <= 0. {
+        ui.video = None;
+        return;
+    }
+    if ui.video.as_ref().is_some_and(|canvas| {
+        canvas.width == width && canvas.height == height && canvas.draws.iter().any(|draw| {
+            matches!(draw, ui::native_ui::canvas::Draw::Image { texture, .. } if Arc::ptr_eq(texture, &playing.image))
+        })
+    }) { return; }
+    let extent = playing.image.texture.size();
+    let scale = (width / extent.width as f32).min(height / extent.height as f32);
+    let (w, h) = (extent.width as f32 * scale, extent.height as f32 * scale);
+    let mut canvas = Canvas::new(width, height);
+    canvas.rect([0., 0., width, height], [0., 0., 0., 1.]);
+    canvas.image(
+        [(width - w) * 0.5, (height - h) * 0.5, w, h],
+        [1.; 4],
+        playing.image.clone(),
+    );
+    ui.video = Some(Arc::new(canvas));
 }

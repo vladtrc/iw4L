@@ -753,7 +753,6 @@ pub fn extract_postfx(
                         layout: film.port.wgpu_layout().clone(),
                         lowering: film.port.lowering_recipe(),
                     },
-                    shader: film.shader.clone(),
                     shell: film.shell.clone(),
                 })
                 .collect();
@@ -775,7 +774,6 @@ pub fn extract_postfx(
                     layout: blood.film.port.wgpu_layout().clone(),
                     lowering: blood.film.port.lowering_recipe(),
                 },
-                shader: blood.film.shader.clone(),
                 shell: blood.film.shell.clone(),
             },
             texture_slots: blood.texture_slots.clone(),

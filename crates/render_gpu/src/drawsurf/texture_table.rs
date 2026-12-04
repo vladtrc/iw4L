@@ -5,17 +5,16 @@ use super::gpu_contract::{
     TEXTURE_TABLE_SAMPLER_CAPACITY,
 };
 use super::gpu_resources::{DecodedSampler, UploadedTextureBind, UploadedTextureIdentity};
-use bevy::platform::collections::HashMap;
 use bevy::prelude::*;
 use bevy::render::render_resource::{
-    BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, Extent3d, Sampler,
-    SamplerDescriptor, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
-    TextureView, TextureViewDescriptor, TextureViewDimension, TextureViewId, WgpuSampler,
-    WgpuTextureView,
+    BindGroupEntry, BindingResource, Extent3d, SamplerDescriptor, TextureDescriptor,
+    TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor, TextureViewDimension,
+    WgpuSampler, WgpuTextureView,
 };
 use bevy::render::renderer::RenderDevice;
 use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
 use render_material::{MaterialGenerationId, SamplerTextureDimension};
+use std::collections::HashMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub(super) struct SamplerKey {
@@ -48,13 +47,13 @@ pub(super) enum TextureTableRefusal {
 }
 
 pub(super) struct TextureTableBinds {
-    pub scene: BindGroup,
-    pub sun_caster: BindGroup,
+    pub scene: wgpu::BindGroup,
+    pub sun_caster: wgpu::BindGroup,
 }
 
 struct Placeholders {
-    views: [TextureView; 3],
-    sampler: Sampler,
+    views: [wgpu::TextureView; 3],
+    sampler: wgpu::Sampler,
 }
 
 #[derive(Resource, Default, Deref, DerefMut)]
@@ -77,11 +76,11 @@ pub(super) struct TableEpoch {
 #[derive(Resource, Default)]
 pub(super) struct ExactTextureTable {
     epoch: TableEpoch,
-    views: [Vec<TextureView>; 3],
-    view_index: HashMap<TextureViewId, u16>,
+    views: [Vec<wgpu::TextureView>; 3],
+    view_index: HashMap<(usize, wgpu::TextureView), u16>,
 
     sun_shadow_indices: Vec<u16>,
-    samplers: Vec<Sampler>,
+    samplers: Vec<wgpu::Sampler>,
     sampler_index: HashMap<SamplerKey, u16>,
     placeholders: Option<Placeholders>,
     binds: Option<TextureTableBinds>,
@@ -132,7 +131,8 @@ impl ExactTextureTable {
     ) -> Result<u32, TextureTableRefusal> {
         self.ensure_placeholders(device);
         let lane_i = dimension_lane(lane.dimension);
-        let texture = match self.view_index.get(&lane.view.id()) {
+        let view_key = (lane_i, lane.view.clone());
+        let texture = match self.view_index.get(&view_key) {
             Some(&index) => index,
             None => {
                 let cap = capacity(lane.dimension);
@@ -144,8 +144,8 @@ impl ExactTextureTable {
                     });
                 }
                 let index = u16::try_from(index).expect("capacities fit the 16-bit slot half");
-                self.views[lane_i].push(lane.view.clone());
-                self.view_index.insert(lane.view.id(), index);
+                self.views[lane_i].push(view_key.1.clone());
+                self.view_index.insert(view_key, index);
                 if lane.identity == UploadedTextureIdentity::Code(super::CODE_TEXTURE_SHADOWMAP_SUN)
                 {
                     self.sun_shadow_indices.push(index);
@@ -165,8 +165,11 @@ impl ExactTextureTable {
                     });
                 }
                 let index = u16::try_from(index).expect("capacities fit the 16-bit slot half");
-                self.samplers
-                    .push(device.create_sampler(&lane.sampler.descriptor()));
+                self.samplers.push(
+                    device
+                        .wgpu_device()
+                        .create_sampler(&lane.sampler.descriptor()),
+                );
                 self.sampler_index.insert(key, index);
                 self.binds = None;
                 index
@@ -176,7 +179,7 @@ impl ExactTextureTable {
     }
 
     pub fn census(&self) -> (usize, usize, usize, usize) {
-        let n = |lane: &[TextureView]| lane.len().saturating_sub(1);
+        let n = |lane: &[wgpu::TextureView]| lane.len().saturating_sub(1);
         (
             n(&self.views[0]),
             n(&self.views[1]),
@@ -189,7 +192,7 @@ impl ExactTextureTable {
         &mut self,
         device: &RenderDevice,
         registry: &super::exact_pipeline::ExactPipelineRegistry,
-        layout: &BindGroupLayoutDescriptor,
+        layout: &gpu_core::pipeline::BindingLayout,
     ) -> &TextureTableBinds {
         self.ensure_placeholders(device);
         if self.binds.is_none() {
@@ -215,83 +218,85 @@ impl ExactTextureTable {
     pub fn views_bind_group(
         &mut self,
         device: &RenderDevice,
-        bgl: &bevy::render::render_resource::BindGroupLayout,
+        bgl: &wgpu::BindGroupLayout,
         label: &'static str,
-        views: &[&TextureView],
-        samplers: &[&Sampler],
-    ) -> BindGroup {
-        let views: Vec<&WgpuTextureView> = views.iter().map(|v| &***v).collect();
-        let samplers: Vec<&WgpuSampler> = samplers.iter().map(|v| &***v).collect();
+        views: &[&wgpu::TextureView],
+        samplers: &[&wgpu::Sampler],
+    ) -> wgpu::BindGroup {
         self.ensure_placeholders(device);
         let placeholders = self.placeholders.as_ref().expect("built above");
-        device.create_bind_group(
-            label,
-            bgl,
-            &[
-                BindGroupEntry {
-                    binding: TEXTURE_TABLE_BINDING_2D,
-                    resource: BindingResource::TextureViewArray(&views),
-                },
-                BindGroupEntry {
-                    binding: TEXTURE_TABLE_BINDING_CUBE,
-                    resource: BindingResource::TextureViewArray(&[&*placeholders.views[1]]),
-                },
-                BindGroupEntry {
-                    binding: TEXTURE_TABLE_BINDING_3D,
-                    resource: BindingResource::TextureViewArray(&[&*placeholders.views[2]]),
-                },
-                BindGroupEntry {
-                    binding: d3d9_sm3::TEXTURE_TABLE_BINDING_SAMPLERS,
-                    resource: BindingResource::SamplerArray(&samplers),
-                },
-            ],
-        )
+        device
+            .wgpu_device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: TEXTURE_TABLE_BINDING_2D,
+                        resource: BindingResource::TextureViewArray(views),
+                    },
+                    BindGroupEntry {
+                        binding: TEXTURE_TABLE_BINDING_CUBE,
+                        resource: BindingResource::TextureViewArray(&[&placeholders.views[1]]),
+                    },
+                    BindGroupEntry {
+                        binding: TEXTURE_TABLE_BINDING_3D,
+                        resource: BindingResource::TextureViewArray(&[&placeholders.views[2]]),
+                    },
+                    BindGroupEntry {
+                        binding: d3d9_sm3::TEXTURE_TABLE_BINDING_SAMPLERS,
+                        resource: BindingResource::SamplerArray(samplers),
+                    },
+                ],
+            })
     }
 
     fn create_bind_group(
         &self,
         device: &RenderDevice,
-        bgl: &bevy::render::render_resource::BindGroupLayout,
+        bgl: &wgpu::BindGroupLayout,
         label: &'static str,
-        mask_sun_shadow_with: Option<&TextureView>,
-    ) -> BindGroup {
-        let mut views_2d: Vec<&WgpuTextureView> = self.views[0].iter().map(|v| &**v).collect();
+        mask_sun_shadow_with: Option<&wgpu::TextureView>,
+    ) -> wgpu::BindGroup {
+        let mut views_2d: Vec<&WgpuTextureView> = self.views[0].iter().collect();
         if let Some(placeholder) = mask_sun_shadow_with {
             for &index in &self.sun_shadow_indices {
-                views_2d[usize::from(index)] = &**placeholder;
+                views_2d[usize::from(index)] = placeholder;
             }
         }
-        let views_cube: Vec<&WgpuTextureView> = self.views[1].iter().map(|v| &**v).collect();
-        let views_3d: Vec<&WgpuTextureView> = self.views[2].iter().map(|v| &**v).collect();
-        let samplers: Vec<&WgpuSampler> = self.samplers.iter().map(|s| &**s).collect();
-        device.create_bind_group(
-            label,
-            bgl,
-            &[
-                BindGroupEntry {
-                    binding: TEXTURE_TABLE_BINDING_2D,
-                    resource: BindingResource::TextureViewArray(&views_2d),
-                },
-                BindGroupEntry {
-                    binding: TEXTURE_TABLE_BINDING_CUBE,
-                    resource: BindingResource::TextureViewArray(&views_cube),
-                },
-                BindGroupEntry {
-                    binding: TEXTURE_TABLE_BINDING_3D,
-                    resource: BindingResource::TextureViewArray(&views_3d),
-                },
-                BindGroupEntry {
-                    binding: d3d9_sm3::TEXTURE_TABLE_BINDING_SAMPLERS,
-                    resource: BindingResource::SamplerArray(&samplers),
-                },
-            ],
-        )
+        let views_cube: Vec<&WgpuTextureView> = self.views[1].iter().collect();
+        let views_3d: Vec<&WgpuTextureView> = self.views[2].iter().collect();
+        let samplers: Vec<&WgpuSampler> = self.samplers.iter().collect();
+        device
+            .wgpu_device()
+            .create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some(label),
+                layout: bgl,
+                entries: &[
+                    BindGroupEntry {
+                        binding: TEXTURE_TABLE_BINDING_2D,
+                        resource: BindingResource::TextureViewArray(&views_2d),
+                    },
+                    BindGroupEntry {
+                        binding: TEXTURE_TABLE_BINDING_CUBE,
+                        resource: BindingResource::TextureViewArray(&views_cube),
+                    },
+                    BindGroupEntry {
+                        binding: TEXTURE_TABLE_BINDING_3D,
+                        resource: BindingResource::TextureViewArray(&views_3d),
+                    },
+                    BindGroupEntry {
+                        binding: d3d9_sm3::TEXTURE_TABLE_BINDING_SAMPLERS,
+                        resource: BindingResource::SamplerArray(&samplers),
+                    },
+                ],
+            })
     }
 
     fn ensure_placeholders(&mut self, device: &RenderDevice) {
         let placeholders = self.placeholders.get_or_insert_with(|| {
             let make = |label, layers, dimension, view_dimension| {
-                let texture = device.create_texture(&TextureDescriptor {
+                let texture = device.wgpu_device().create_texture(&TextureDescriptor {
                     label: Some(label),
                     size: Extent3d {
                         width: 1,
@@ -332,7 +337,7 @@ impl ExactTextureTable {
                         TextureViewDimension::D3,
                     ),
                 ],
-                sampler: device.create_sampler(&SamplerDescriptor {
+                sampler: device.wgpu_device().create_sampler(&SamplerDescriptor {
                     label: Some("iw4_texture_table_placeholder_sampler"),
                     ..default()
                 }),

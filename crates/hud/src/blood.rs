@@ -8,7 +8,7 @@ use net::FrameClock;
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate};
 use crate::gpu_list::{PackedList, pack_splatter_alt};
-use crate::images::{HudImages, HudSampling};
+use crate::images::{HudGpuAccess, HudImages, HudSampling};
 
 #[derive(Resource, Default, Clone, Debug)]
 pub(crate) struct HudRootVisible(pub Option<i32>);
@@ -55,7 +55,7 @@ fn gpu_stretch_bits_unchanged(
 pub(crate) struct BloodOverlay<'w, 's> {
     latch: ResMut<'w, BloodOverlayLatch>,
     hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: HudGpuAccess<'w>,
     job: ResMut<'w, BloodGpuJob>,
     started: MessageReader<'w, 's, LifeStarted>,
 }
@@ -112,12 +112,12 @@ impl BloodOverlay<'_, '_> {
             }
         };
 
-        let Some(color) = self.hud_images.get_sampled_with_sampler(
+        let Some(color) = self.hud_images.get_sampled_native(
             crate::images::HUD_CHROME_NAMESPACE,
             binding.assets.color,
             HudSampling::Data,
             Some(binding.color_sampler),
-            &mut self.images,
+            &self.gpu,
         ) else {
             diag::warn_once!(
                 Ui,
@@ -128,12 +128,12 @@ impl BloodOverlay<'_, '_> {
             self.hide();
             return;
         };
-        let Some(mask) = self.hud_images.get_sampled_with_sampler(
+        let Some(mask) = self.hud_images.get_sampled_native(
             crate::images::HUD_CHROME_NAMESPACE,
             binding.assets.mask,
             HudSampling::Data,
             Some(binding.mask_sampler),
-            &mut self.images,
+            &self.gpu,
         ) else {
             diag::warn_once!(
                 Ui,

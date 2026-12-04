@@ -7,6 +7,7 @@ description = "Snapshot to pixels: scene, viewmodel, effects. No game logic."
 
 [dependencies]
 diag.workspace = true
+gpu_core.workspace = true
 bevy.workspace = true
 fx.workspace = true
 hud = { workspace = true }
@@ -18,7 +19,7 @@ render_fx.workspace = true
 render_gpu.workspace = true
 render_scene.workspace = true
 net = { workspace = true }
-assets.workspace = true
+assets = { workspace = true, features = ["bevy-compat"] }
 serde.workspace = true
 serde_json.workspace = true
 naga = { version = "30", features = ["wgsl-in"] }

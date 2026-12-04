@@ -1,7 +1,7 @@
 pub mod scope;
 pub use scope::{
-    InMatch, InRound, MatchScope, RoundPhase, ScopeApp, ScopePlugin, ScopeRegistry, ScopeSet,
-    Staging, Timeline,
+    InMatch, InRound, LifecycleState, MatchScope, RoundPhase, ScopeApp, ScopePlugin, ScopeRegistry,
+    ScopeSet, Staging, Timeline,
 };
 mod screen_effects;
 pub use screen_effects::{
@@ -42,3 +42,5 @@ pub use ui::{
     UiExecCommand, UiMenuDvars, UiMenuKey, UiMenuRequest, UiPartyState, UiPlayMusic, UiPlaySound,
     UiStopMusic, register_ui_contracts,
 };
+pub mod workers;
+pub use schedule::{NativeOverlayView, NativeSceneView, NativeViewStage};

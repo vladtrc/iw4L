@@ -1,11 +1,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
+use crate::native_ui::{NativeTexture, TextureHandle, TextureUpload};
+use async_task::Task;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use bevy::render::{
+    render_resource as rr,
+    renderer::{RenderDevice, RenderQueue},
+};
+use futures_lite::future;
 
 use crate::classes::setup::picker_icon_stems;
 use asset_game::CacItemPresentation;
@@ -17,31 +20,32 @@ pub struct UiAssetRoot(pub Option<PathBuf>);
 #[derive(Resource, Default)]
 pub struct ClassSelectIconCache {
     publication: Option<u64>,
-    pub images: HashMap<String, Handle<Image>>,
+    pub images: HashMap<String, TextureHandle>,
 
     pub warmed: bool,
 }
 
 impl ClassSelectIconCache {
-    pub fn get(&self, stem: &str) -> Option<Handle<Image>> {
+    pub fn get(&self, stem: &str) -> Option<TextureHandle> {
         self.images.get(stem).cloned()
     }
 }
 
-type DecodedClassIcons = Vec<(String, Image)>;
+type DecodedClassIcons = Vec<(String, u32, u32, Vec<u8>)>;
 
 pub fn warm_class_select_icons(
     root: Res<UiAssetRoot>,
-    publication: Option<Res<asset_material::UiImagePublication>>,
+    publication: Option<Res<assets::ActiveUiImages>>,
     mut cache: ResMut<ClassSelectIconCache>,
-    mut images: ResMut<Assets<Image>>,
+    device: Option<Res<RenderDevice>>,
+    queue: Option<Res<RenderQueue>>,
     mut pending: Local<Option<(u64, Task<DecodedClassIcons>)>>,
 ) {
-    let Some(publication) = publication else {
+    let (Some(publication), Some(device), Some(queue)) = (publication, device, queue) else {
         return;
     };
-    if cache.publication != Some(publication.id()) {
-        cache.publication = Some(publication.id());
+    if cache.publication != Some(publication.0.id()) {
+        cache.publication = Some(publication.0.id());
         cache.images.clear();
         cache.warmed = false;
         *pending = None;
@@ -51,8 +55,10 @@ pub fn warm_class_select_icons(
     }
     if let Some((_, task)) = pending.as_mut() {
         if let Some(decoded) = future::block_on(future::poll_once(task)) {
-            for (stem, image) in decoded {
-                cache.images.insert(stem, images.add(image));
+            for (stem, width, height, pixels) in decoded {
+                if let Some(texture) = rgba_ui_image(&device, &queue, width, height, pixels) {
+                    cache.images.insert(stem, texture);
+                }
             }
             // Publish completion only with the images so the open menu rebuilds.
             cache.warmed = true;
@@ -64,11 +70,11 @@ pub fn warm_class_select_icons(
         return;
     }
     // Archive discovery and decoding must not hold up window event processing.
-    let publication = publication.clone();
+    let publication = publication.0.clone();
     let id = publication.id();
     *pending = Some((
         id,
-        AsyncComputeTaskPool::get().spawn(async move { decode_class_select_icons(&publication) }),
+        assets::spawn_load(async move { decode_class_select_icons(&publication) }),
     ));
 }
 
@@ -123,7 +129,7 @@ fn decode_class_select_icons(
         let key = format!("iw4:material/{stem}");
         match asset_material::decode_ui_image(publication, &key) {
             Ok(Some((width, height, pixels))) => {
-                decoded.push((stem.to_owned(), rgba_ui_image(width, height, pixels)));
+                decoded.push((stem.to_owned(), width, height, pixels));
             }
             Ok(None) => {
                 missing += 1;
@@ -143,18 +149,45 @@ fn decode_class_select_icons(
     decoded
 }
 
-pub(crate) fn rgba_ui_image(width: u32, height: u32, pixels: Vec<u8>) -> Image {
-    let mut image = Image::new(
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
+fn rgba_ui_image(
+    device: &RenderDevice,
+    queue: &RenderQueue,
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+) -> Option<TextureHandle> {
+    let limit = device.wgpu_device().limits().max_texture_dimension_2d;
+    if width == 0
+        || height == 0
+        || width > limit
+        || height > limit
+        || pixels.len() as u64 != u64::from(width) * u64::from(height) * 4
+    {
+        return None;
+    }
+    Some(NativeTexture::upload(
+        device.wgpu_device(),
+        queue,
+        TextureUpload {
+            descriptor: rr::TextureDescriptor {
+                label: Some("UI icon"),
+                size: rr::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: rr::TextureDimension::D2,
+                format: rr::TextureFormat::Rgba8UnormSrgb,
+                usage: rr::TextureUsages::TEXTURE_BINDING | rr::TextureUsages::COPY_DST,
+                view_formats: &[],
+            },
+            data: Some(pixels),
+            data_order: Default::default(),
+            view: None,
+            sampler: None,
+            retain_cpu: false,
         },
-        TextureDimension::D2,
-        pixels,
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    );
-    image.sampler = ImageSampler::linear();
-    image
+    ))
 }

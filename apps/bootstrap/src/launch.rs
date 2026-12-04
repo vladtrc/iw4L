@@ -35,7 +35,7 @@ fn adopt_shell_ui_images(
     mut commands: Commands,
     shell: Option<Res<ShellUiImages>>,
     weapons: Option<Res<assets::PreparedWeapons>>,
-    selected: Option<Res<asset_material::UiImagePublication>>,
+    selected: Option<Res<assets::ActiveUiImages>>,
 ) {
     if weapons.is_some() {
         return;
@@ -43,9 +43,9 @@ fn adopt_shell_ui_images(
     if let Some(shell) = shell
         && selected
             .as_ref()
-            .is_none_or(|selected| selected.id() != shell.0.id())
+            .is_none_or(|selected| selected.0.id() != shell.0.id())
     {
-        commands.insert_resource(shell.0.clone());
+        commands.insert_resource(assets::ActiveUiImages(shell.0.clone()));
     }
 }
 
@@ -76,7 +76,7 @@ struct ShellUiImages(asset_material::UiImagePublication);
 
 #[derive(Resource)]
 struct ShellCommonTask {
-    task: bevy::tasks::Task<assets::ShellCommon>,
+    task: async_task::Task<assets::ShellCommon>,
     perk_table: Option<asset_game::CapturedStringTable>,
     started: std::time::Instant,
 }
@@ -85,7 +85,7 @@ fn start_shell_common_prepare(
     mut commands: Commands,
     screen: Res<AppScreen>,
     identity: Res<LaunchIdentity>,
-    menus: Res<asset_game::MenuCatalog>,
+    menus: Res<assets::FrontendContent>,
     task: Option<Res<ShellCommonTask>>,
     shell: Option<Res<ShellUiImages>>,
 ) {
@@ -94,8 +94,8 @@ fn start_shell_common_prepare(
     }
     let games = asset_transport::GamesRoot(identity.games_root.clone());
     commands.insert_resource(ShellCommonTask {
-        task: assets::load_pool().spawn(assets::load_shell_common(games)),
-        perk_table: menus.string_table("mp/perkTable.csv").cloned(),
+        task: assets::spawn_load(assets::load_shell_common(games)),
+        perk_table: menus.menus.string_table("mp/perkTable.csv").cloned(),
         started: std::time::Instant::now(),
     });
     commands.insert_resource(frame::FrontendContentLoading);
@@ -119,12 +119,11 @@ fn install_class_catalog(
     mut commands: Commands,
     screen: Res<AppScreen>,
     shell: Option<ResMut<ShellCommonTask>>,
-    mut strings: ResMut<asset_game::LocalizeCatalog>,
-    mut menus: ResMut<asset_game::MenuCatalog>,
+    mut frontend: ResMut<assets::FrontendContent>,
     account: Option<Res<net::LocalAccount>>,
     mut player_data: ResMut<sim::LocalPlayerData>,
 ) {
-    use bevy::tasks::futures_lite::future;
+    use futures_lite::future;
     if *screen != AppScreen::MainMenu {
         return;
     }
@@ -134,6 +133,9 @@ fn install_class_catalog(
     let Some(common) = future::block_on(future::poll_once(&mut shell.task)) else {
         return;
     };
+    let content = &mut *frontend;
+    let menus = &mut content.menus;
+    let strings = &mut content.strings;
     for line in &common.report {
         diag::info!(Launch, "{line}");
     }
@@ -381,8 +383,8 @@ fn run_export_gltf(games: asset_transport::GamesRoot, artifacts: PathBuf, zone_a
     let common_mp = find_runtime_common_mp(&games, &found.path).map(|zone| zone.path);
     let atlas = assets::session_load::atlas_load(Some(&games), merged.as_ref());
 
-    let prepared = match bevy::tasks::futures_lite::future::block_on(
-        assets::session_load::load_prepared_match_with_atlas(
+    let prepared =
+        match futures_lite::future::block_on(assets::session_load::load_prepared_match_with_atlas(
             Ok(found.path),
             common_mp,
             asset_transport::LoadProgress::default(),
@@ -393,14 +395,13 @@ fn run_export_gltf(games: asset_transport::GamesRoot, artifacts: PathBuf, zone_a
             .unwrap_or_else(|error| fatal(&error)),
             atlas,
             None,
-        ),
-    ) {
-        assets::MatchLoadOutcome::Ready(prepared) => *prepared,
-        assets::MatchLoadOutcome::Canceled => fatal("export-gltf: map walk canceled"),
-        assets::MatchLoadOutcome::Refused(reason) => {
-            fatal(&format!("export-gltf: map walk refused: {reason}"))
-        }
-    };
+        )) {
+            assets::MatchLoadOutcome::Ready(prepared) => *prepared,
+            assets::MatchLoadOutcome::Canceled => fatal("export-gltf: map walk canceled"),
+            assets::MatchLoadOutcome::Refused(reason) => {
+                fatal(&format!("export-gltf: map walk refused: {reason}"))
+            }
+        };
     if let Some(directory) = std::env::var_os("IW4L_FILM_MATERIALS") {
         assets::export_film_materials(&prepared, std::path::Path::new(&directory))
             .unwrap_or_else(|error| fatal(&format!("export-gltf materials: {error}")));
@@ -489,7 +490,7 @@ fn run_menu(
         diag::warn!(Launch, "{error}");
         fatal(&mw2_not_found(&games, steam))
     });
-    let shell_common = assets::load_pool().spawn(assets::load_shell_common(games.clone()));
+    let shell_common = assets::spawn_load(assets::load_shell_common(games.clone()));
     let (mut menus, menu_report) = load_ui_menu_catalog(&ui_games);
     ui::install_frontend_menus(&mut menus).unwrap_or_else(|error| fatal(&error));
     for line in &menu_report {
@@ -559,14 +560,17 @@ fn run_menu(
     })
     .insert_resource(frame::FrontendContentLoading);
     register_shell_common_systems(&mut app);
-    match load_localized_strings_for_zone(&ui_games, "iw4:code_post_gfx_mp") {
+    let strings = match load_localized_strings_for_zone(&ui_games, "iw4:code_post_gfx_mp") {
         Ok(loc) => {
             diag::info!(Launch, "menu: {} localize keys", loc.len());
-            app.insert_resource(loc);
+            loc
         }
-        Err(error) => diag::warn!(Launch, "menu: localize: {error}"),
-    }
-    app.insert_resource(menus);
+        Err(error) => {
+            diag::warn!(Launch, "menu: localize: {error}");
+            Default::default()
+        }
+    };
+    app.insert_resource(assets::FrontendContent { menus, strings });
     let menu_bank = match load_mp_sound_bank(&ui_games, "iw4:code_post_gfx_mp") {
         Ok(loaded) => {
             diag::info!(Launch, "menu: sound bank ready");
@@ -627,7 +631,7 @@ fn run_menu(
             asset_transport::LoadProgress::default(),
         );
     }
-    app.run();
+    crate::native_window::run(app);
     if run_manifest::enabled() {
         run_manifest::finish();
     }
@@ -807,8 +811,7 @@ fn run_map(
     app.insert_resource(master_intent);
     let dedicated = config.role == Role::Dedicated;
     if dedicated {
-        app.insert_resource(bevy::winit::WinitSettings::continuous())
-            .insert_resource(frame::Headless);
+        app.insert_resource(frame::Headless);
     }
     app.add_plugins(crate::plugins::default_plugins_with_quiet_log(
         WindowPlugin {
@@ -845,8 +848,11 @@ fn run_map(
     app.insert_resource(launch_identity(&config))
         .insert_resource(cheats)
         .insert_resource(probe)
-        .insert_resource(menus)
-        .insert_resource(MatchLoadRequest {
+        .insert_resource(assets::FrontendContent {
+            menus,
+            ..Default::default()
+        })
+        .insert_resource(assets::LoadRuntime::with_request(MatchLoadRequest {
             match_key: Default::default(),
             profile: None,
             zone: zone.clone(),
@@ -855,7 +861,7 @@ fn run_map(
             progress: progress.clone(),
             families,
             merged,
-        })
+        }))
         .insert_resource(
             LoadingScreen::new(
                 progress.clone(),
@@ -930,7 +936,7 @@ fn run_map(
             progress.clone(),
         );
     }
-    app.run();
+    crate::native_window::run(app);
     if bench {
         run_manifest::finish();
     }

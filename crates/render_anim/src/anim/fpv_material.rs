@@ -1,13 +1,14 @@
 use super::*;
+use render_scene::TextureHandle;
 
 pub(super) fn admit_surface(
     global: &RuntimeMaterialCatalog,
-    images: &[Option<Handle<Image>>],
+    images: &[Option<TextureHandle>],
     entry: &asset_model::FpvMeshEntry,
     surface_index: usize,
     lighting: &WorldModelLightingAtlas,
     admission: &mut FpvMaterialAdmission,
-    image_cache: &mut HashMap<u32, Handle<Image>>,
+    image_cache: &mut HashMap<u32, TextureHandle>,
 ) -> FpvSurfaceVerdict {
     let edge = entry
         .material_edges
@@ -47,12 +48,12 @@ pub(super) fn admit_surface(
 
 pub(super) fn admit_material(
     global: &RuntimeMaterialCatalog,
-    images: &[Option<Handle<Image>>],
+    images: &[Option<TextureHandle>],
     mat_i: usize,
     present_name: &str,
     lighting: &WorldModelLightingAtlas,
     admission: &mut FpvMaterialAdmission,
-    image_cache: &mut HashMap<u32, Handle<Image>>,
+    image_cache: &mut HashMap<u32, TextureHandle>,
 ) -> FpvSurfaceVerdict {
     use lighting_iw4::{
         MODEL_LIGHTING_INV_ATLAS_WIDTH, MODEL_LIGHTING_VOLUME_W, model_lighting_inv_image_height,
@@ -87,7 +88,7 @@ pub(super) fn admit_material(
     else {
         return FpvSurfaceVerdict::Inapplicable(NO_COLOUR_MAP);
     };
-    let mut image = |image_index: u32| -> Option<Handle<Image>> {
+    let mut image = |image_index: u32| -> Option<TextureHandle> {
         if let Some(cached) = image_cache.get(&image_index) {
             return Some(cached.clone());
         }
@@ -131,7 +132,6 @@ pub(super) fn admit_material(
         specular,
         probe: None,
         atlas: Some(lighting.image.clone()),
-        alpha_mode: AlphaMode::Opaque,
         draw_mode: None,
         cull_mode,
         env_map_parms,

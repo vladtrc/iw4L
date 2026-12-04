@@ -2,12 +2,34 @@ use bevy::prelude::*;
 
 pub struct RenderGpuPlugin;
 
+// The frame marker is data. Only the renderer owns its sub-world extraction.
+impl bevy::render::sync_component::SyncComponent<bevy::render::RenderApp, RenderGpuPlugin>
+    for frame::DisplayEncodedCamera
+{
+    type Target = Self;
+}
+
+impl bevy::render::extract_component::ExtractComponent<bevy::render::RenderApp, RenderGpuPlugin>
+    for frame::DisplayEncodedCamera
+{
+    type QueryData = &'static Self;
+    type QueryFilter = ();
+    type Out = Self;
+
+    fn extract_component(
+        item: bevy::ecs::query::QueryItem<'_, '_, Self::QueryData>,
+    ) -> Option<Self::Out> {
+        Some(item.clone())
+    }
+}
+
 impl Plugin for RenderGpuPlugin {
     fn build(&self, app: &mut App) {
         let skin = crate::SkinSupport::default();
         app.insert_resource(skin.clone());
         app.add_plugins(bevy::render::extract_component::ExtractComponentPlugin::<
             frame::DisplayEncodedCamera,
+            RenderGpuPlugin,
         >::default());
         match crate::SamplerTable::captured_2026_08_11() {
             Ok(table) => {
@@ -23,6 +45,7 @@ impl Plugin for RenderGpuPlugin {
             }
             Err(cause) => diag::warn!(World, "drawsurf sampler profile: cause={cause:?}"),
         }
+        crate::register_native_views(app);
         crate::drawsurf::register_drawsurf_render(app);
         crate::drawsurf::scope::register(app);
         app.init_resource::<crate::GpuSubmitReady>()
@@ -37,9 +60,7 @@ impl Plugin for RenderGpuPlugin {
             .init_resource::<crate::WorldPipelineWarmup>()
             .add_systems(
                 bevy::render::ExtractSchedule,
-                extract_display_encoded_formats
-                    .after(bevy::render::camera::extract_cameras)
-                    .before(bevy::ui_render::extract_ui_camera_view),
+                extract_display_encoded_formats.after(bevy::render::camera::extract_cameras),
             )
             .add_systems(
                 bevy::render::Render,

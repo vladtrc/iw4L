@@ -111,8 +111,7 @@ fn fs_history(_in: HistoryOut) -> @location(0) vec4<f32> {
     return vec4<f32>(vis, flare, blind, glare);
 }
 
-@vertex
-fn vs_billboard(@builtin(vertex_index) vertex_index: u32) -> BillboardOut {
+fn billboard(vertex_index: u32, size: f32) -> BillboardOut {
     var out: BillboardOut;
     let corners = array<vec2<f32>, 6>(
         vec2<f32>(1.0, 1.0),
@@ -123,10 +122,6 @@ fn vs_billboard(@builtin(vertex_index) vertex_index: u32) -> BillboardOut {
         vec2<f32>(-1.0, 1.0),
     );
     let o = corners[vertex_index];
-    @if(SUN_FLARE)
-    let size = params.viewport.w;
-    @else
-    let size = params.viewport.z;
     var clip = params.clip;
     clip.x = clip.x + o.x * clip.w * (size / 640.0);
     clip.y = clip.y + o.y * clip.w * (size / 480.0);
@@ -134,6 +129,16 @@ fn vs_billboard(@builtin(vertex_index) vertex_index: u32) -> BillboardOut {
     out.uv = vec2<f32>(o.x * 0.5 + 0.5, -o.y * 0.5 + 0.5);
     out.fade = params.fade.x;
     return out;
+}
+
+@vertex
+fn vs_billboard(@builtin(vertex_index) vertex_index: u32) -> BillboardOut {
+    return billboard(vertex_index, params.viewport.z);
+}
+
+@vertex
+fn vs_flare(@builtin(vertex_index) vertex_index: u32) -> BillboardOut {
+    return billboard(vertex_index, params.viewport.w);
 }
 
 @fragment

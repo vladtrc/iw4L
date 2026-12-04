@@ -1,10 +1,8 @@
 use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};
-use assets::PreparedLocalizedStrings;
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
-use bevy::ui::{Display, FocusPolicy};
 use hud_iw4::{
     ExprError, ExprHost, Operand, PLAYER_CARD_SCRIPT_SLOT_COUNT, PLAYERCARD_KILLED_BY_MENU,
     PLAYERCARD_YOU_KILLED_MENU, PlayerCardData, player_cards_set_script_slot, script_menu_name,
@@ -83,9 +81,6 @@ impl PlayerCardCache {
         self.slots.get(slot as usize)
     }
 }
-
-#[derive(Component)]
-pub(crate) struct PlayerCardRaster;
 
 #[derive(Clone, Copy)]
 struct PlayerCardExprHost<'a> {
@@ -268,21 +263,6 @@ impl ExprHost for OpenMenuHost {
     }
 }
 
-pub(crate) fn spawn_playercard(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        PlayerCardRaster,
-        crate::gpu_list::GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
-}
-
 fn apply_card_slots(
     slots: &mut MessageReader<net::SvcCardSlotCmd>,
     cache: &mut PlayerCardCache,
@@ -368,10 +348,10 @@ pub(crate) struct PlayerCardMessages<'w, 's> {
 
 #[derive(SystemParam)]
 pub(crate) struct PlayerCardDisplay<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    strings: Option<Res<'w, assets::SessionPresentation>>,
     hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: crate::images::HudGpuAccess<'w>,
     pass: ResMut<'w, HudTessPass>,
     exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
     cg_clock: Res<'w, FrameClock>,
@@ -404,7 +384,7 @@ impl PlayerCardDisplay<'_> {
         apply_open_menus(
             &mut messages.open_menus,
             &mut local_vars,
-            self.catalog.as_deref(),
+            self.catalog.as_deref().map(|content| &content.menus),
             &mut self.exprs,
             now_ms,
         );
@@ -413,6 +393,7 @@ impl PlayerCardDisplay<'_> {
             let Some(table) = self
                 .catalog
                 .as_deref()
+                .map(|content| &content.menus)
                 .and_then(|c| c.string_table(hud_iw4::SPLASH_TABLE_NAME))
             else {
                 diag::warn_once!(
@@ -431,7 +412,12 @@ impl PlayerCardDisplay<'_> {
             let key = table
                 .cell(row, hud_iw4::SPLASH_COL_DESCRIPTION)
                 .trim_start_matches('@');
-            let Some(description) = self.strings.as_deref().and_then(|s| s.0.text(key)) else {
+            let Some(description) = self
+                .strings
+                .as_deref()
+                .map(|state| &state.strings)
+                .and_then(|s| s.0.text(key))
+            else {
                 diag::warn_once!(
                     Ui,
                     "key `{key}` has no row in the loaded language",
@@ -464,7 +450,7 @@ impl PlayerCardDisplay<'_> {
             self.hide();
             return;
         }
-        let Some(catalog) = self.catalog.as_ref() else {
+        let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; playercard menus cannot run");
             self.hide();
             return;
@@ -563,7 +549,11 @@ impl PlayerCardDisplay<'_> {
                 &surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self.strings.as_ref().map(|s| &s.0),
+                    localize: self
+                        .strings
+                        .as_deref()
+                        .map(|state| &state.strings)
+                        .map(|s| &s.0),
                 },
                 anim,
                 &mut self.exprs,
@@ -586,10 +576,10 @@ impl PlayerCardDisplay<'_> {
         for cmd in &list.cmds {
             if self
                 .hud_images
-                .get(
+                .get_native(
                     crate::images::HUD_CHROME_NAMESPACE,
                     &cmd.material,
-                    &mut self.images,
+                    &self.gpu,
                 )
                 .is_none()
             {

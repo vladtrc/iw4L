@@ -46,7 +46,7 @@ pub use model_lighting::{
 };
 pub use model_lighting_atlas::{
     ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas,
-    model_lighting_atlas_image, model_lighting_atlas_write_tile, model_lighting_tile_texels,
+    model_lighting_tile_texels,
 };
 pub use plugin::RenderScenePlugin;
 pub use present::{TessMaterials, WorldPresentFacts};
@@ -66,3 +66,8 @@ pub use xmodel_draw::{
 
 #[derive(bevy::prelude::Resource, Default)]
 pub struct PortalRenderControls(pub render_frame::portal_plan::PortalRenderSettings);
+
+/// Transitional renderer-owned image handle publication.
+pub mod image_handles;
+
+pub use gpu_core::texture::TextureHandle;

@@ -1,94 +1,23 @@
 use assets::PreparedWeapons;
-use bevy::asset::RenderAssetUsages;
 use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::ui::{Display, FocusPolicy, ZIndex};
 use hud_iw4::{WeaponAdsOverlayFacts, draw_ads_overlay_layout, draw_weap_reticle};
 use net::ViewweaponAim;
 use weapon_iw4::get_viewmodel_weapon_index;
 
-use crate::images::HudImages;
+use crate::gpu_list::{PackedList, sprite_uv};
+use crate::images::{HudGpuAccess, HudImages, HudSampling};
 use crate::presentation_scale::{PresentationScale, ScaleClass};
 use crate::reticle::ReticleAdsLatch;
-use crate::ui_write::adopt_display;
+use gpu_core::texture::TextureHandle;
 
 #[derive(Resource, Default)]
 pub(crate) struct IrisLetterboxFill {
-    source: Option<String>,
-    handle: Option<Handle<Image>>,
-    rgba: Option<[u8; 4]>,
+    source: Option<TextureHandle>,
+    handle: Option<TextureHandle>,
 }
 
-#[derive(Component, Clone, Copy)]
-pub(crate) struct AdsIrisOverlay(u8);
-
-#[derive(Component, Clone, Copy)]
-pub(crate) struct AdsIrisLetterbox(u8);
-
-fn hidden_image_node() -> (Node, ImageNode, FocusPolicy) {
-    (
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            overflow: Overflow::visible(),
-            ..default()
-        },
-        ImageNode::default(),
-        FocusPolicy::Pass,
-    )
-}
-
-pub(crate) fn spawn_iris(root: &mut ChildSpawnerCommands) {
-    for strip in 0..4_u8 {
-        let (node, image, focus) = hidden_image_node();
-        root.spawn((
-            AdsIrisLetterbox(strip),
-            node,
-            image,
-            focus,
-            BackgroundColor(Color::NONE),
-            ZIndex(0),
-        ));
-    }
-    for quad in 0..4_u8 {
-        let (node, image, focus) = hidden_image_node();
-        root.spawn((AdsIrisOverlay(quad), node, image, focus, ZIndex(1)));
-    }
-}
-
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn hide_overlay(
-    overlay: &mut Query<
-        (&mut Node, &mut ImageNode, &AdsIrisOverlay),
-        (With<AdsIrisOverlay>, Without<AdsIrisLetterbox>),
-    >,
-) {
-    for (mut node, mut image_node, _) in overlay.iter_mut() {
-        adopt_display(&mut node, Display::None);
-        image_node.flip_x = false;
-        image_node.flip_y = false;
-    }
-}
-
-fn hide_letterbox(
-    letterbox: &mut Query<
-        (
-            &mut Node,
-            &mut ImageNode,
-            &mut BackgroundColor,
-            &AdsIrisLetterbox,
-        ),
-        Without<AdsIrisOverlay>,
-    >,
-) {
-    for (mut node, _, mut bg, _) in letterbox.iter_mut() {
-        adopt_display(&mut node, Display::None);
-        *bg = BackgroundColor(Color::NONE);
-    }
-}
+#[derive(Resource, Default)]
+pub(crate) struct IrisSprites(pub PackedList);
 
 pub(crate) fn overlay_frame_texel(width: u32, height: u32, rgba: &[u8]) -> Option<[u8; 4]> {
     if width == 0 || height == 0 {
@@ -115,60 +44,17 @@ pub(crate) fn overlay_frame_texel(width: u32, height: u32, rgba: &[u8]) -> Optio
     opaque
 }
 
-fn fill_handle(rgba: [u8; 4], images: &mut Assets<Image>) -> Handle<Image> {
-    images.add(Image::new(
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        vec![rgba[0], rgba[1], rgba[2], rgba[3]],
-        TextureFormat::Rgba8UnormSrgb,
-        RenderAssetUsages::default(),
-    ))
-}
-
 #[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct IrisOverlay<'w, 's> {
+pub(crate) struct IrisOverlay<'w> {
     hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: HudGpuAccess<'w>,
     fill: ResMut<'w, IrisLetterboxFill>,
-    #[expect(
-        clippy::type_complexity,
-        reason = "Bevy system parameters keep scheduler resource access explicit."
-    )]
-    overlay: Query<
-        'w,
-        's,
-        (
-            &'static mut Node,
-            &'static mut ImageNode,
-            &'static AdsIrisOverlay,
-        ),
-        (With<AdsIrisOverlay>, Without<AdsIrisLetterbox>),
-    >,
-    letterbox: Query<
-        'w,
-        's,
-        (
-            &'static mut Node,
-            &'static mut ImageNode,
-            &'static mut BackgroundColor,
-            &'static AdsIrisLetterbox,
-        ),
-        Without<AdsIrisOverlay>,
-    >,
+    sprites: ResMut<'w, IrisSprites>,
 }
 
-impl IrisOverlay<'_, '_> {
+impl IrisOverlay<'_> {
     fn hide(&mut self) {
-        hide_overlay(&mut self.overlay);
-        hide_letterbox(&mut self.letterbox);
-    }
-
-    fn hide_letterbox(&mut self) {
-        hide_letterbox(&mut self.letterbox);
+        self.sprites.0 = PackedList::default();
     }
 
     fn render(
@@ -180,7 +66,13 @@ impl IrisOverlay<'_, '_> {
         namespace: asset_core::FamilyId,
         image_name: &str,
     ) {
-        let Some(handle) = self.hud_images.get(namespace, image_name, &mut self.images) else {
+        let Some(handle) = self.hud_images.get_sampled_native(
+            namespace,
+            image_name,
+            HudSampling::Data,
+            None,
+            &self.gpu,
+        ) else {
             diag::warn_once!(
                 Ui,
                 "iris image `{name}` is {miss}",
@@ -210,86 +102,66 @@ impl IrisOverlay<'_, '_> {
         let inner_top = (cy + xhair.1 + layout.inner_y * factor).round();
         let inner_right = (cx + xhair.0 + (layout.inner_x + layout.inner_w) * factor).round();
         let inner_bottom = (cy + xhair.1 + (layout.inner_y + layout.inner_h) * factor).round();
-        for (mut node, mut image_node, slot) in self.overlay.iter_mut() {
-            let Some(quad) = layout.live_quads().get(usize::from(slot.0)) else {
-                adopt_display(&mut node, Display::None);
-                image_node.flip_x = false;
-                image_node.flip_y = false;
-                continue;
-            };
-            adopt_display(&mut node, Display::Flex);
+        self.sprites.0 = PackedList::default();
+        self.hud_images.ensure_rgba(namespace, image_name);
+        let fill = fill_for_overlay(
+            &mut self.fill,
+            &handle,
+            self.hud_images.rgba(namespace, image_name),
+            &self.gpu,
+        );
+        let quad = layout.quads[0];
+        if let Some(fill) = fill {
+            let frame_x = (quad.w * factor * 1.5 / handle.texture.width() as f32).ceil();
+            let frame_y = (quad.h * factor * 1.5 / handle.texture.height() as f32).ceil();
+            let fill_left = (inner_left + frame_x).clamp(0.0, scale.width());
+            let fill_right = (inner_right - frame_x).clamp(fill_left, scale.width());
+            let fill_top = (inner_top + frame_y).clamp(0.0, scale.height());
+            let fill_bottom = (inner_bottom - frame_y).clamp(fill_top, scale.height());
+            let fill_width = fill_right - fill_left;
+            let screen_w = scale.width().round();
+            let screen_h = scale.height().round();
+            for strip in 0..4 {
+                let placed = match strip {
+                    0 if fill_left > 0.0 => Some((0.0, 0.0, fill_left, screen_h)),
+                    1 if screen_w > fill_right => {
+                        Some((fill_right, 0.0, screen_w - fill_right, screen_h))
+                    }
+                    2 if fill_top > 0.0 => Some((fill_left, 0.0, fill_width, fill_top)),
+                    3 if screen_h > fill_bottom => {
+                        Some((fill_left, fill_bottom, fill_width, screen_h - fill_bottom))
+                    }
+                    _ => None,
+                };
+                let Some((left, top, width, height)) = placed else {
+                    continue;
+                };
+                // The previous node had a background and a textured foreground.
+                self.sprites.0.push_sprite(
+                    fill.handle.clone(),
+                    [left, top, width, height],
+                    sprite_uv(0, false, false),
+                    [1.0, 1.0, 1.0, alpha],
+                );
+                self.sprites.0.push_sprite(
+                    fill.handle.clone(),
+                    [left, top, width, height],
+                    sprite_uv(0, false, false),
+                    [1.0, 1.0, 1.0, alpha],
+                );
+            }
+        }
+        for quad in layout.live_quads() {
             let left = (cx + xhair.0 + quad.x * factor).round();
             let top = (cy + xhair.1 + quad.y * factor).round();
             let right = (cx + xhair.0 + (quad.x + quad.w) * factor).round();
             let bottom = (cy + xhair.1 + (quad.y + quad.h) * factor).round();
-            node.left = Val::Px(left);
-            node.top = Val::Px(top);
-            node.width = Val::Px(right - left);
-            node.height = Val::Px(bottom - top);
-            image_node.image = handle.clone();
-            image_node.color = Color::srgba(1.0, 1.0, 1.0, alpha);
-            image_node.rect = None;
-            image_node.flip_x = quad.flip_s;
-            image_node.flip_y = quad.flip_t;
-        }
-
-        let fill = match fill_for_overlay(&mut self.fill, image_name, &handle, &mut self.images) {
-            Some(sampled) => sampled,
-            None => {
-                self.hide_letterbox();
-                return;
-            }
-        };
-
-        let fill_color = Color::srgba(
-            f32::from(fill.rgba[0]) / 255.0,
-            f32::from(fill.rgba[1]) / 255.0,
-            f32::from(fill.rgba[2]) / 255.0,
-            alpha,
-        );
-        let image = self.images.get(&handle).expect("overlay image was loaded");
-        let quad = layout.quads[0];
-        // Back the outer texture texel and its linear-filter footprint with the frame fill.
-        let frame_x = (quad.w * factor * 1.5 / image.width() as f32).ceil();
-        let frame_y = (quad.h * factor * 1.5 / image.height() as f32).ceil();
-        let fill_left = (inner_left + frame_x).clamp(0.0, scale.width());
-        let fill_right = (inner_right - frame_x).clamp(fill_left, scale.width());
-        let fill_top = (inner_top + frame_y).clamp(0.0, scale.height());
-        let fill_bottom = (inner_bottom - frame_y).clamp(fill_top, scale.height());
-        let fill_width = fill_right - fill_left;
-        let screen_w = scale.width().round();
-        let screen_h = scale.height().round();
-        for (mut node, mut image_node, mut bg, strip) in self.letterbox.iter_mut() {
-            let placed = match strip.0 {
-                0 if fill_left > 0.0 => Some((0.0, 0.0, fill_left, screen_h)),
-                1 if screen_w > fill_right => {
-                    Some((fill_right, 0.0, screen_w - fill_right, screen_h))
-                }
-                2 if fill_top > 0.0 => Some((fill_left, 0.0, fill_width, fill_top)),
-                3 if screen_h > fill_bottom => {
-                    Some((fill_left, fill_bottom, fill_width, screen_h - fill_bottom))
-                }
-                _ => None,
-            };
-            let Some((left, top, width, height)) = placed else {
-                adopt_display(&mut node, Display::None);
-                *bg = BackgroundColor(Color::NONE);
-                continue;
-            };
-            if width <= 0.0 || height <= 0.0 {
-                adopt_display(&mut node, Display::None);
-                *bg = BackgroundColor(Color::NONE);
-                continue;
-            }
-            adopt_display(&mut node, Display::Flex);
-            node.left = Val::Px(left);
-            node.top = Val::Px(top);
-            node.width = Val::Px(width);
-            node.height = Val::Px(height);
-            image_node.image = fill.handle.clone();
-            image_node.color = Color::srgba(1.0, 1.0, 1.0, alpha);
-            image_node.rect = None;
-            *bg = BackgroundColor(fill_color);
+            self.sprites.0.push_sprite(
+                handle.clone(),
+                [left, top, right - left, bottom - top],
+                sprite_uv(0, quad.flip_s, quad.flip_t),
+                [1.0, 1.0, 1.0, alpha],
+            );
         }
     }
 }
@@ -409,31 +281,23 @@ pub(crate) fn update_iris(
 }
 
 struct SampledFill {
-    handle: Handle<Image>,
-    rgba: [u8; 4],
+    handle: TextureHandle,
 }
 
 fn fill_for_overlay(
     fill: &mut IrisLetterboxFill,
-    image_name: &str,
-    overlay: &Handle<Image>,
-    images: &mut Assets<Image>,
+    overlay: &TextureHandle,
+    data: Option<&(u32, u32, Vec<u8>)>,
+    gpu: &HudGpuAccess,
 ) -> Option<SampledFill> {
-    if fill.source.as_deref() == Some(image_name) {
-        let handle = fill.handle.clone()?;
-        let rgba = fill.rgba?;
-        return Some(SampledFill { handle, rgba });
+    if fill.source.as_ref() == Some(overlay) {
+        return fill.handle.clone().map(|handle| SampledFill { handle });
     }
-    fill.source = Some(image_name.to_owned());
+    fill.source = Some(overlay.clone());
     fill.handle = None;
-    fill.rgba = None;
-    let (width, height, data) = {
-        let image = images.get(overlay)?;
-        (image.width(), image.height(), image.data.clone()?)
-    };
-    let rgba = overlay_frame_texel(width, height, &data)?;
-    let handle = fill_handle(rgba, images);
+    let (width, height, data) = data?;
+    let rgba = overlay_frame_texel(*width, *height, data)?;
+    let handle = gpu.upload(1, 1, rgba.to_vec(), HudSampling::Data, None);
     fill.handle = Some(handle.clone());
-    fill.rgba = Some(rgba);
-    Some(SampledFill { handle, rgba })
+    Some(SampledFill { handle })
 }

@@ -169,7 +169,7 @@ impl MissileSceneProducer<'_, '_> {
         &mut self,
         presented: Option<Res<net::PresentedSnapshot>>,
         weapons: Option<Res<assets::PreparedWeapons>>,
-        projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+        projectile_meshes: Option<Res<assets::PreparedModelContent>>,
         cg_clock: Option<Res<net::FrameClock>>,
         local: Option<Res<net::LocalPresentClient>>,
     ) {
@@ -192,7 +192,8 @@ impl MissileSceneProducer<'_, '_> {
             .as_ref()
             .map(|w| w.registry())
             .filter(|reg| !reg.is_empty());
-        let catalog = missile_pose_catalog(projectile_meshes.as_deref());
+        let catalog =
+            missile_pose_catalog(projectile_meshes.as_deref().map(|state| &state.projectiles));
         let Some(catalog) = catalog else {
             return;
         };
@@ -343,7 +344,7 @@ fn occupy_missile_scene_ents(
     mut producer: MissileSceneProducer,
     presented: Option<Res<net::PresentedSnapshot>>,
     weapons: Option<Res<assets::PreparedWeapons>>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+    projectile_meshes: Option<Res<assets::PreparedModelContent>>,
     cg_clock: Option<Res<net::FrameClock>>,
     local: Option<Res<net::LocalPresentClient>>,
 ) {
@@ -378,14 +379,15 @@ fn publish_missile_dobj_poses(
 
 fn pose_missiles(
     occupancy: Res<MissileOccupancy>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+    projectile_meshes: Option<Res<assets::PreparedModelContent>>,
     gfx: Res<HostGfxScene>,
     prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
     mut product: ResMut<MissilePoseProduct>,
     mut last_probe: Local<Option<(usize, bool, usize)>>,
 ) {
     product.rows.clear();
-    let catalog = missile_pose_catalog(projectile_meshes.as_deref());
+    let catalog =
+        missile_pose_catalog(projectile_meshes.as_deref().map(|state| &state.projectiles));
     let Some(catalog) = catalog else {
         return;
     };
@@ -466,7 +468,7 @@ impl MissileDrawPublisher<'_, '_> {
     fn publish(
         mut self,
         product: Res<MissilePoseProduct>,
-        projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+        projectile_meshes: Option<Res<assets::PreparedModelContent>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -479,7 +481,8 @@ impl MissileDrawPublisher<'_, '_> {
         staging.clear_rebuild();
         self.draws.clear();
         self.owners.clear();
-        let catalog = missile_pose_catalog(projectile_meshes.as_deref());
+        let catalog =
+            missile_pose_catalog(projectile_meshes.as_deref().map(|state| &state.projectiles));
         let atlas_ref = missile_lighting_atlas(atlas.as_deref(), None);
         if catalog.is_none() || atlas_ref.is_none() || !facts.spawned || tess.is_none() {
             self.plan
@@ -562,7 +565,7 @@ impl MissileDrawPublisher<'_, '_> {
 fn append_missile_draws(
     publisher: MissileDrawPublisher,
     product: Res<MissilePoseProduct>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+    projectile_meshes: Option<Res<assets::PreparedModelContent>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,

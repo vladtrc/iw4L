@@ -604,7 +604,7 @@ pub(super) fn portal_dump_section(
                     u64::from(rect[2]) * u64::from(rect[3]),
                     plan.selected.get(aperture.child).copied().unwrap_or(false),
                     aperture.fallback, portal.eye_in(aperture.child, frame.view_origin.to_array()),
-                    frame.world_cameras.get(aperture.child).and_then(Option::as_ref).and_then(|c| c.exit_plane_clip).and_then(|_| device.map(render::exit_clip_mode)),
+                    frame.world_cameras.get(aperture.child).and_then(Option::as_ref).and_then(|c| c.exit_plane_clip).and_then(|_| device.map(|device| render::exit_clip_mode(device.wgpu_device()))),
                     portal.exit_plane_in(aperture.child, frame.view_origin.to_array()),
                     portal.worlds.get(aperture.child).and_then(|world| frame.world_fog_colors.get(*world)),
                     frame.world_cameras.get(aperture.child).and_then(Option::as_ref).map(|c| c.sun_shadow),

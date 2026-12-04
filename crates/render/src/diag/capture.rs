@@ -9,7 +9,6 @@ use bevy::image::Image;
 use bevy::prelude::*;
 use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-use bevy::tasks::IoTaskPool;
 use frame::AppScreen;
 
 use render_frontend::prepare::scene::cull::DpvsFrameStats;
@@ -435,16 +434,14 @@ fn take_ready_capture(commands: &mut Commands, queue: &mut CaptureQueue, facts: 
                     let path = path.clone();
                     let writes = writes.clone();
                     WRITES_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    IoTaskPool::get()
-                        .spawn(async move {
-                            let error = write_capture(&path, image).err();
-                            writes
-                                .lock()
-                                .unwrap_or_else(|poison| poison.into_inner())
-                                .push(CaptureWrite { path, error });
-                            WRITES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                        })
-                        .detach();
+                    frame::workers::spawn_io(move || {
+                        let error = write_capture(&path, image).err();
+                        writes
+                            .lock()
+                            .unwrap_or_else(|poison| poison.into_inner())
+                            .push(CaptureWrite { path, error });
+                        WRITES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                    });
                 },
             );
         }

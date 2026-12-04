@@ -141,8 +141,6 @@ pub struct GpuLoadProgress {
     pub working_hits: u32,
     pub working_not_ready: u32,
 
-    pub pending_shaders: Vec<bevy::asset::AssetId<bevy::shader::Shader>>,
-
     pub residency: Option<GpuImageResidency>,
 }
 
@@ -277,7 +275,7 @@ pub(crate) fn register_resources(app: &mut App) {
 
 pub(crate) fn extract_images_ready(
     mut main_world: ResMut<bevy::render::MainWorld>,
-    gpu_images: Res<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>,
+    device: Res<bevy::render::renderer::RenderDevice>,
 ) {
     let wants_residency = main_world
         .get_resource::<GpuSubmitDemand>()
@@ -289,39 +287,37 @@ pub(crate) fn extract_images_ready(
         return;
     }
     let residency = {
-        let mut ids = HashSet::new();
+        let mut images = HashSet::new();
         if let Some(handles) =
             main_world.get_resource::<crate::assemble::drawsurf::RuntimeImageHandles>()
         {
-            ids.extend(
+            images.extend(
                 handles
                     .material_images
                     .iter()
                     .chain(&handles.reflection_probes)
-                    .flatten()
-                    .map(Handle::id),
+                    .flatten(),
             );
-            ids.extend(handles.model_lighting.iter().map(Handle::id));
+            images.extend(handles.model_lighting.iter());
             for page in handles.lightmaps.iter().flatten() {
-                ids.extend(
+                images.extend(
                     page.primary
                         .iter()
                         .chain(&page.secondary)
-                        .chain(&page.secondary_b)
-                        .map(Handle::id),
+                        .chain(&page.secondary_b),
                 );
-                ids.extend([
-                    page.ambient_diagnostic.id(),
-                    page.directional_diagnostic.id(),
-                    page.sun_mask_diagnostic.id(),
+                images.extend([
+                    &page.ambient_diagnostic,
+                    &page.directional_diagnostic,
+                    &page.sun_mask_diagnostic,
                 ]);
             }
         }
         GpuImageResidency {
-            need: ids.len() as u32,
-            ready: ids
+            need: images.len() as u32,
+            ready: images
                 .iter()
-                .filter(|id| gpu_images.get(**id).is_some())
+                .filter(|handle| handle.belongs_to(device.wgpu_device()))
                 .count() as u32,
         }
     };
@@ -333,7 +329,7 @@ pub(crate) fn extract_images_ready(
 pub(crate) fn consume_gpu_load_progress(
     progress: Res<GpuLoadProgress>,
     demand: Res<GpuSubmitDemand>,
-    mut job: Option<ResMut<WorldSpawnJob>>,
+    job: Option<Res<WorldSpawnJob>>,
     mut ready: ResMut<WorldGpuReady>,
     mut skin_failure: ResMut<render_scene::SkinFailure>,
     mut present_ack: ResMut<render_scene::WorldPresentAck>,
@@ -345,9 +341,6 @@ pub(crate) fn consume_gpu_load_progress(
         present_ack.at = progress.presented_at;
     }
 
-    if let Some(job) = job.as_mut() {
-        job.request_pending_shaders(&progress.pending_shaders);
-    }
     ready.waiting_n = progress.waiting_n;
     ready.pipeline_n = progress.pipeline_n;
     ready.warmup = progress.warmup;

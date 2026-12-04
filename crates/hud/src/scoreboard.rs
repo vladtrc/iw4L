@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use asset_game::{FontDef, MapTeamSettings, MenuCatalog, SessionTeamSettings};
+use asset_game::{FontDef, MapTeamSettings};
 use assets::PreparedLocalizedStrings;
 use bevy::prelude::*;
 use entity_iw4::client_state_name;
@@ -71,13 +71,6 @@ struct ScoreboardRow {
     name: String,
     prestige: i32,
     dead: bool,
-}
-
-#[derive(Component)]
-pub(crate) struct ScoreboardRaster;
-
-pub(crate) fn spawn_scoreboard(root: &mut ChildSpawnerCommands) {
-    crate::font_overlay::spawn_overlay(root, ScoreboardRaster);
 }
 
 fn rows_from_parsed(snap: &Snapshot, parsed: &ParsedScores) -> Vec<ScoreboardRow> {
@@ -316,9 +309,8 @@ pub(crate) fn recorded_hold(snap: &Snapshot, local: sim::ClientId) -> bool {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ScoreboardRenderer<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
-    session_icons: Option<Res<'w, SessionTeamSettings>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    session: Option<Res<'w, assets::SessionPresentation>>,
     hud_images: HudImageLoader<'w>,
     pass: ResMut<'w, HudTessPass>,
 }
@@ -341,7 +333,7 @@ impl ScoreboardRenderer<'_> {
         if !displayed(down, snap, presentation.client_id()) || !surface.is_ready() {
             return;
         }
-        let Some(catalog) = self.catalog.as_deref() else {
+        let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
             return;
         };
         let Some(font) = catalog.font(HUD_SMALL_FONT) else {
@@ -356,8 +348,8 @@ impl ScoreboardRenderer<'_> {
         if rows.is_empty() {
             return;
         }
-        let loc = self.strings.as_deref();
-        let Some(teams) = self.session_icons.as_deref() else {
+        let loc = self.session.as_deref().map(|state| &state.strings);
+        let Some(teams) = self.session.as_deref().map(|state| &state.teams) else {
             return;
         };
         let icons = &teams.0;

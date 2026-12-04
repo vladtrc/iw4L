@@ -1,30 +1,21 @@
-use bevy::prelude::*;
-use bevy::render::render_resource::*;
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-
-#[derive(Resource)]
-pub(super) struct GradeShader(pub Handle<Shader>);
+use glam::UVec2;
+use wgpu::*;
 
 pub(super) struct GradeGpu {
-    pub pipeline: CachedRenderPipelineId,
-    layout: BindGroupLayoutDescriptor,
+    pipeline: RenderPipeline,
+    layout: BindGroupLayout,
     uniform: Buffer,
     sampler: Sampler,
-    bloom_pipelines: Vec<CachedRenderPipelineId>,
+    bloom_pipelines: Vec<RenderPipeline>,
     bloom_targets: Vec<(Texture, TextureView)>,
     pub size: UVec2,
 }
 
 impl GradeGpu {
-    pub fn new(
-        device: &RenderDevice,
-        cache: &PipelineCache,
-        shader: Handle<Shader>,
-        size: UVec2,
-    ) -> Self {
-        let layout = BindGroupLayoutDescriptor::new(
-            "gsc_grade",
-            &[
+    pub fn new(device: &Device, size: UVec2) -> Self {
+        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: Some("gsc_grade"),
+            entries: &[
                 BindGroupLayoutEntry {
                     binding: 0,
                     visibility: ShaderStages::FRAGMENT,
@@ -62,29 +53,26 @@ impl GradeGpu {
                     count: None,
                 },
             ],
-        );
-        let pipeline_descriptor = |entry: &str, format| RenderPipelineDescriptor {
-            label: Some("gsc_grade".into()),
-            layout: vec![layout.clone()],
-            vertex: VertexState {
-                shader: shader.clone(),
-                entry_point: Some("vertex".into()),
-                ..default()
-            },
-            fragment: Some(FragmentState {
-                shader: shader.clone(),
-                entry_point: Some(entry.to_owned().into()),
-                targets: vec![Some(ColorTargetState {
+        });
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("gsc_grade"),
+            source: ShaderSource::Wgsl(include_str!("script_grade.wgsl").into()),
+        });
+        let pipeline = |entry, format| {
+            gpu_core::pipeline::fullscreen_pipeline(
+                device,
+                "gsc_grade",
+                &layout,
+                &shader,
+                "vertex",
+                entry,
+                ColorTargetState {
                     format,
                     blend: None,
                     write_mask: ColorWrites::ALL,
-                })],
-                ..default()
-            }),
-            ..default()
+                },
+            )
         };
-        let pipeline =
-            cache.queue_render_pipeline(pipeline_descriptor("fragment", TextureFormat::Rgba8Unorm));
         let bloom_pipelines = [
             "bloom_extract",
             "bloom_downsample",
@@ -92,10 +80,9 @@ impl GradeGpu {
             "bloom_blur_y",
             "bloom_combine",
         ]
-        .map(|entry| {
-            cache.queue_render_pipeline(pipeline_descriptor(entry, TextureFormat::Rgba16Float))
-        })
+        .map(|entry| pipeline(entry, TextureFormat::Rgba16Float))
         .to_vec();
+        let pipeline = pipeline("fragment", TextureFormat::Rgba8Unorm);
         let bloom_targets = [4, 8, 16, 16, 16, 8, 8, 8]
             .into_iter()
             .map(|divisor| {
@@ -132,14 +119,14 @@ impl GradeGpu {
             sampler: device.create_sampler(&SamplerDescriptor {
                 mag_filter: FilterMode::Linear,
                 min_filter: FilterMode::Linear,
-                ..default()
+                ..Default::default()
             }),
         }
     }
 
     pub fn prepare(
         &self,
-        queue: &RenderQueue,
+        queue: &Queue,
         grading: [f32; 4],
         native: Option<asset_world::T6Vision>,
     ) -> GradeDraw<'_> {
@@ -163,17 +150,6 @@ impl GradeGpu {
             has_bloom,
         }
     }
-
-    pub fn required_pipelines(
-        &self,
-        bloom: bool,
-    ) -> impl Iterator<Item = CachedRenderPipelineId> + '_ {
-        std::iter::once(self.pipeline).chain(self.bloom_pipelines.iter().copied().take(if bloom {
-            5
-        } else {
-            0
-        }))
-    }
 }
 
 pub(super) struct GradeDraw<'a> {
@@ -184,59 +160,56 @@ pub(super) struct GradeDraw<'a> {
 impl GradeDraw<'_> {
     pub fn record(
         self,
-        device: &RenderDevice,
-        cache: &PipelineCache,
+        device: &Device,
         encoder: &mut CommandEncoder,
         source: &TextureView,
         target: &TextureView,
     ) {
         let Self { gpu, has_bloom } = self;
-        let mut draw_pass =
-            |pipeline, source: &TextureView, second: &TextureView, target: &TextureView| {
-                let group = device.create_bind_group(
-                    "gsc_grade",
-                    &cache.get_bind_group_layout(&gpu.layout),
-                    &[
-                        BindGroupEntry {
-                            binding: 0,
-                            resource: BindingResource::TextureView(source),
-                        },
-                        BindGroupEntry {
-                            binding: 1,
-                            resource: BindingResource::Sampler(&gpu.sampler),
-                        },
-                        BindGroupEntry {
-                            binding: 3,
-                            resource: BindingResource::TextureView(second),
-                        },
-                        BindGroupEntry {
-                            binding: 2,
-                            resource: gpu.uniform.as_entire_binding(),
-                        },
-                    ],
-                );
-                let attachments = [Some(RenderPassColorAttachment {
-                    view: target,
-                    resolve_target: None,
-                    ops: Operations {
-                        load: LoadOp::Clear(LinearRgba::BLACK.into()),
-                        store: StoreOp::Store,
+        let mut draw_pass = |pipeline: &RenderPipeline,
+                             source: &TextureView,
+                             second: &TextureView,
+                             target: &TextureView| {
+            let group = device.create_bind_group(&BindGroupDescriptor {
+                label: Some("gsc_grade"),
+                layout: &gpu.layout,
+                entries: &[
+                    BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::TextureView(source),
                     },
-                    depth_slice: None,
-                })];
-                let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                    label: Some("gsc_grade"),
-                    color_attachments: &attachments,
-                    ..default()
-                });
-                pass.set_pipeline(
-                    cache
-                        .get_render_pipeline(pipeline)
-                        .expect("grade preflight"),
-                );
-                pass.set_bind_group(0, &group, &[]);
-                pass.draw(0..3, 0..1);
-            };
+                    BindGroupEntry {
+                        binding: 1,
+                        resource: BindingResource::Sampler(&gpu.sampler),
+                    },
+                    BindGroupEntry {
+                        binding: 3,
+                        resource: BindingResource::TextureView(second),
+                    },
+                    BindGroupEntry {
+                        binding: 2,
+                        resource: gpu.uniform.as_entire_binding(),
+                    },
+                ],
+            });
+            let attachments = [Some(RenderPassColorAttachment {
+                view: target,
+                resolve_target: None,
+                ops: Operations {
+                    load: LoadOp::Clear(Color::BLACK),
+                    store: StoreOp::Store,
+                },
+                depth_slice: None,
+            })];
+            let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+                label: Some("gsc_grade"),
+                color_attachments: &attachments,
+                ..Default::default()
+            });
+            pass.set_pipeline(pipeline);
+            pass.set_bind_group(0, &group, &[]);
+            pass.draw(0..3, 0..1);
+        };
         if has_bloom {
             let image = |index: usize| &gpu.bloom_targets[index].1;
             for (pipeline, input, second, output) in [
@@ -249,11 +222,11 @@ impl GradeDraw<'_> {
                 (2, image(5), image(5), image(6)),
                 (3, image(6), image(6), image(7)),
             ] {
-                draw_pass(gpu.bloom_pipelines[pipeline], input, second, output);
+                draw_pass(&gpu.bloom_pipelines[pipeline], input, second, output);
             }
         }
         draw_pass(
-            gpu.pipeline,
+            &gpu.pipeline,
             source,
             if has_bloom {
                 &gpu.bloom_targets[7].1
@@ -262,5 +235,37 @@ impl GradeDraw<'_> {
             },
             target,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn native_grade_pipeline_records_without_asset_server() {
+        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
+        let adapter = futures_lite::future::block_on(
+            instance.request_adapter(&RequestAdapterOptions::default()),
+        )
+        .expect("GPU adapter");
+        let (device, queue) =
+            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
+                .expect("GPU device");
+        let scope = device.push_error_scope(ErrorFilter::Validation);
+        let grade = GradeGpu::new(&device, UVec2::splat(16));
+        let source = gpu_core::texture::ColourTarget::new(&device, "grade source", 16, 16);
+        let target = gpu_core::texture::ColourTarget::new(&device, "grade target", 16, 16);
+        let mut encoder = device.create_command_encoder(&Default::default());
+        grade.prepare(&queue, [0.0, 1.0, 0.0, 1.0], None).record(
+            &device,
+            &mut encoder,
+            &source.linear,
+            &target.linear,
+        );
+        queue.submit([encoder.finish()]);
+        let error = futures_lite::future::block_on(scope.pop());
+        assert!(error.is_none(), "{error:?}");
     }
 }

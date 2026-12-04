@@ -1,6 +1,6 @@
 use super::{FrameStep, LocalLightWriter, MaterialLocalLightInputs};
 use asset_core::FamilyId;
-use bevy::math::Vec3;
+use glam::Vec3;
 use std::{
     collections::BTreeMap,
     sync::{Arc, OnceLock},

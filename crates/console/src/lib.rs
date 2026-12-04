@@ -55,8 +55,8 @@ pub use editor::ConsoleEditor;
 pub use feature_dispatch::register_feature_commands;
 pub use game_folders::stored_game_folders;
 pub use plugin::{
-    ConsoleCommandQueue, ConsoleDispatch, ConsoleDispatchSet, ConsoleFont, ConsolePlugin,
-    ConsoleSettings, ConsoleState,
+    ConsoleCommandQueue, ConsoleDispatch, ConsoleDispatchSet, ConsolePlugin, ConsoleSettings,
+    ConsoleState,
 };
 pub use registry::{ArgCompleter, CommandSpec, ConsoleRegistry, StaticCompleter};
 pub use startup::{startup_commands, strip_cmds_flag};

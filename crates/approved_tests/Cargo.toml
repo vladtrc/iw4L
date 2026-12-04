@@ -13,7 +13,7 @@ desktop.workspace = true
 asset_transport.workspace = true
 serde_json.workspace = true
 asset_core.workspace = true
-assets.workspace = true
+assets = { workspace = true, features = ["bevy-compat"] }
 master_protocol.workspace = true
 quinn = { version = "0.11.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rustls = { version = "0.23.31", default-features = false, features = ["ring", "std"] }

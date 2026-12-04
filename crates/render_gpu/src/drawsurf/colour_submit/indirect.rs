@@ -2,7 +2,7 @@ use bevy::render::render_resource::{BufferUsages, DownlevelFlags};
 use bevy::render::renderer::{RenderAdapter, RenderDevice, RenderQueue};
 use bevy::render::settings::WgpuFeatures;
 
-use super::residency::GpuStream;
+use gpu_core::BufferStream;
 
 const ARG_WORDS: usize = 5;
 
@@ -17,7 +17,7 @@ pub(super) fn multi_draw_requested() -> bool {
 
 #[derive(bevy::prelude::Resource, Default)]
 pub(super) struct ExactIndirectDraws {
-    stream: GpuStream,
+    stream: BufferStream,
 
     words: Vec<u32>,
 
@@ -92,7 +92,7 @@ impl ExactIndirectDraws {
             return;
         }
         self.stream.reserve(
-            device,
+            device.wgpu_device(),
             "iw4_exact_colour_indirect_args",
             BufferUsages::INDIRECT,
             self.words.len(),
@@ -129,7 +129,7 @@ impl ExactIndirectDraws {
         self.live = (self.words.len() / ARG_WORDS) as u32;
     }
 
-    pub(super) fn buffer(&self) -> Option<&bevy::render::render_resource::Buffer> {
+    pub(super) fn buffer(&self) -> Option<&wgpu::Buffer> {
         if self.live == 0 {
             return None;
         }

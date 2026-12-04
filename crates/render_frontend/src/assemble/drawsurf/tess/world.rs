@@ -1,3 +1,4 @@
+use render_scene::TextureHandle;
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -12,14 +13,13 @@ pub use render_frame::WorldVertex;
 
 #[derive(Clone, Debug)]
 pub struct WorldPassMaterial {
-    pub color: Option<Handle<Image>>,
-    pub normal: Option<Handle<Image>>,
-    pub specular: Option<Handle<Image>>,
-    pub probe: Option<Handle<Image>>,
-    pub ambient: Option<Handle<Image>>,
-    pub directional: Option<Handle<Image>>,
+    pub color: Option<TextureHandle>,
+    pub normal: Option<TextureHandle>,
+    pub specular: Option<TextureHandle>,
+    pub probe: Option<TextureHandle>,
+    pub ambient: Option<TextureHandle>,
+    pub directional: Option<TextureHandle>,
     pub sun: Option<WorldSun>,
-    pub alpha_mode: AlphaMode,
 
     pub draw_mode: Option<asset_material::MaterialDrawMode>,
     pub square_color_map: bool,
@@ -110,9 +110,9 @@ impl WorldDrawGpuPlan {
 
     pub fn from_scene(
         scene: &mut WorldScene,
-        exact_handles: &[Option<Handle<Image>>],
+        exact_handles: &[Option<TextureHandle>],
         lightmap_handles: &[Option<crate::assemble::drawsurf::RuntimeLightmapHandles>],
-        reflection_probe_handles: &[Option<Handle<Image>>],
+        reflection_probe_handles: &[Option<TextureHandle>],
     ) -> Self {
         let packed_vertices = std::mem::replace(
             &mut scene.retained_packed_vertices,
@@ -199,7 +199,6 @@ impl WorldDrawGpuPlan {
                 ambient,
                 directional,
                 sun: batch.sun,
-                alpha_mode: AlphaMode::Opaque,
                 draw_mode: None,
                 square_color_map: runtime.is_some_and(|m| m.square_color_map),
                 env_map_parms: runtime.map(|m| m.env_map_parms()).unwrap_or([0.0; 4]),

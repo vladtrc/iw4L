@@ -6,9 +6,12 @@ license.workspace = true
 description = "Shared frame schedules, session identity and state-scoped ownership."
 
 [dependencies]
+rayon.workspace = true
 asset_core.workspace = true
-bevy.workspace = true
-master_protocol.workspace = true
+bevy_ecs.workspace = true
+bevy_app.workspace = true
+bevy_state.workspace = true
+runtime_contracts = { workspace = true, features = ["bevy-compat"] }
 
 [lints]
 workspace = true

@@ -1,9 +1,17 @@
 use std::time::Duration;
 
+use async_task::Task;
 use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use futures_lite::future;
 
-use crate::{GameUiFont, UiLayer, UiLayerVisibility, game_text_font};
+use crate::native_ui::{
+    NativeUi, NativeUiFont, TextureHandle,
+    canvas::{Canvas, text_width},
+};
+use bevy::render::render_resource as rr;
+use bevy::render::renderer::{RenderDevice, RenderQueue};
+use gpu_core::texture::{NativeTexture, TextureUpload};
+use std::sync::Arc;
 
 pub use asset_transport::LoadProgress;
 pub use assets::{LoadingPreviewSource, LoadingScreen};
@@ -60,24 +68,6 @@ pub(crate) fn dismiss_loading_overlay(
     }
 }
 
-#[derive(Component)]
-pub(crate) struct LoadingLetter(usize);
-
-#[derive(Component)]
-pub(crate) struct LoadingStatusList;
-
-#[derive(Component)]
-pub(crate) struct LoadingStatusRow;
-
-#[derive(Component)]
-pub(crate) struct LoadingStatusCaption;
-
-#[derive(Component)]
-pub(crate) struct LoadingStatusCount;
-
-#[derive(Component)]
-pub(crate) struct LoadingStatusTime;
-
 #[derive(Resource)]
 pub(crate) struct LoadingPreviewTask {
     identity: PreviewIdentity,
@@ -115,25 +105,36 @@ const LOADING_CLEAR: Color = Color::srgb(0.08, 0.09, 0.12);
 const STATUS_TOTAL: Color = Color::srgb(0.92, 0.93, 0.95);
 const STATUS_FAILED: Color = Color::srgb(1.0, 0.35, 0.25);
 
-fn loading_text_shadow() -> TextShadow {
-    TextShadow {
-        offset: Vec2::splat(1.5),
-        color: Color::linear_rgba(0., 0., 0., 0.75),
-    }
+fn rgba(color: Color) -> [f32; 4] {
+    let c = color.to_srgba();
+    [c.red, c.green, c.blue, c.alpha]
+}
+
+fn shadow(canvas: &mut Canvas, x: f32, y: f32, size: f32, color: Color, text: &str) {
+    canvas.text([x + 1.5, y + 1.5], size, [0., 0., 0., 0.75], text);
+    canvas.text([x, y], size, rgba(color), text);
+}
+
+#[derive(Resource, Default)]
+pub(crate) struct LoadingCanvasState {
+    preview: Option<TextureHandle>,
+    slots: [Option<asset_transport::StageId>; STATUS_SLOTS],
+    rows: Vec<(String, String, String, Color)>,
+    next_refresh: Option<std::time::Instant>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct LoadingPreviewRequest<'w> {
     source: Option<Res<'w, LoadingPreviewSource>>,
     inflight: Option<Res<'w, LoadingPreviewTask>>,
-    publication: Option<Res<'w, asset_material::UiImagePublication>>,
+    publication: Option<Res<'w, assets::ActiveUiImages>>,
 }
 
 impl LoadingPreviewRequest<'_> {
     fn publication_id(&self) -> u64 {
         self.publication
             .as_ref()
-            .map_or(0, |publication| publication.id())
+            .map_or(0, |publication| publication.0.id())
     }
 
     fn start(&self, commands: &mut Commands, progress: &LoadProgress) {
@@ -141,14 +142,14 @@ impl LoadingPreviewRequest<'_> {
             && let Some(publication) = self.publication.as_deref()
         {
             let same = self.inflight.as_deref().is_some_and(|task| {
-                task.identity.matches(source) && task.identity.publication_id == publication.id()
+                task.identity.matches(source) && task.identity.publication_id == publication.0.id()
             });
             if !same {
                 begin_loading_preview_decode(
                     commands,
                     source,
                     progress.clone(),
-                    publication.clone(),
+                    publication.0.clone(),
                 );
             }
         }
@@ -158,7 +159,7 @@ impl LoadingPreviewRequest<'_> {
 pub(crate) fn spawn_loading_screen(
     mut commands: Commands,
     screen: Option<Res<LoadingScreen>>,
-    font: Option<Res<GameUiFont>>,
+    mut state: ResMut<LoadingCanvasState>,
     preview: LoadingPreviewRequest,
     existing: Query<(Entity, Option<&LoadingOverlayTitle>), With<LoadingRoot>>,
     cameras: Query<Entity, With<LoadingCamera>>,
@@ -168,21 +169,15 @@ pub(crate) fn spawn_loading_screen(
         return;
     };
     let title = screen.title();
-    let title_ok = existing
-        .iter()
-        .any(|(_, spawned)| spawned.is_some_and(|s| s.0 == title));
     let publication_id = preview.publication_id();
-    let owner_ok = existing
+    if existing
         .iter()
-        .any(|(_, spawned)| spawned.is_some_and(|s| s.1 == publication_id));
-    if title_ok && owner_ok && leftover_overlay.is_empty() {
+        .any(|(_, owner)| owner.is_some_and(|owner| owner.0 == title && owner.1 == publication_id))
+        && leftover_overlay.is_empty()
+    {
         return;
     }
-    let Some(font) = font else {
-        diag::warn!(Ui, "loading: GameUiFont missing; loading screen skipped");
-        return;
-    };
-    let font = font.0.clone();
+    *state = LoadingCanvasState::default();
 
     let stale: Vec<Entity> = existing
         .iter()
@@ -205,105 +200,10 @@ pub(crate) fn spawn_loading_screen(
         LoadingCamera,
     ));
 
-    commands
-        .spawn((
-            Node {
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-
-                justify_content: JustifyContent::FlexEnd,
-                align_items: AlignItems::Center,
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
-            BackgroundColor(LOADING_CLEAR),
-            GlobalZIndex(10_000),
-            UiLayer::Loading,
-            UiLayerVisibility,
-            Visibility::Inherited,
-            LoadingRoot,
-            LoadingOverlayTitle(title.to_owned(), publication_id),
-        ))
-        .with_children(|root| {
-            root.spawn(Node {
-                width: Val::Percent(78.0),
-                margin: UiRect {
-                    bottom: Val::Percent(10.0),
-                    ..default()
-                },
-                flex_direction: FlexDirection::Row,
-                justify_content: JustifyContent::SpaceBetween,
-                align_items: AlignItems::FlexEnd,
-                column_gap: Val::Px(48.0),
-                ..default()
-            })
-            .with_children(|row| {
-                row.spawn(Node {
-                    width: Val::Percent(48.0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::FlexStart,
-                    row_gap: Val::Px(8.0),
-                    ..default()
-                })
-                .with_children(|left| {
-                    // A merged map's worlds, stacked upward from world 0 as
-                    // the preview's bands are.
-                    for world in screen.worlds().iter().rev() {
-                        left.spawn((
-                            Text::new(world.clone()),
-                            game_text_font(&font, WORLD_FONT_PX),
-                            TextColor(Color::srgb(0.72, 0.74, 0.77)),
-                            TextLayout::justify(Justify::Left),
-                            loading_text_shadow(),
-                        ));
-                    }
-                    left.spawn((
-                        Text::default(),
-                        TextLayout::justify(Justify::Left),
-                        loading_text_shadow(),
-                    ))
-                    .with_children(|text| {
-                        let letter_px = letter_font_px(screen.title());
-                        for (index, letter) in screen.title().chars().enumerate() {
-                            text.spawn((
-                                TextSpan::new(letter.to_string()),
-                                game_text_font(&font, letter_px),
-                                TextColor(Color::srgb(0.42, 0.44, 0.47)),
-                                LoadingLetter(index),
-                            ));
-                        }
-                    });
-                    left.spawn((
-                        Text::new(screen.mode_label().to_owned()),
-                        game_text_font(&font, MODE_FONT_PX),
-                        TextColor(Color::srgb(0.92, 0.93, 0.95)),
-                        TextLayout::justify(Justify::Left),
-                        loading_text_shadow(),
-                    ));
-                });
-                row.spawn(Node {
-                    width: Val::Percent(48.0),
-                    flex_direction: FlexDirection::Column,
-                    align_items: AlignItems::Stretch,
-                    justify_content: JustifyContent::FlexEnd,
-                    row_gap: Val::Px(2.0),
-                    ..default()
-                })
-                .with_children(|right| {
-                    right.spawn((
-                        LoadingStatusList,
-                        StatusTable::default(),
-                        Node {
-                            width: Val::Percent(100.0),
-                            flex_direction: FlexDirection::Column,
-                            align_items: AlignItems::Stretch,
-                            row_gap: Val::Px(2.0),
-                            ..default()
-                        },
-                    ));
-                });
-            });
-        });
+    commands.spawn((
+        LoadingRoot,
+        LoadingOverlayTitle(title.to_owned(), publication_id),
+    ));
 
     diag::info!(
         Ui,
@@ -329,7 +229,7 @@ fn begin_loading_preview_decode(
             .chain(source.more.iter().cloned())
             .collect();
 
-    let task = AsyncComputeTaskPool::get().spawn(async move {
+    let task = assets::spawn_load(async move {
         let stage = progress.begin(asset_transport::StageId::Preview, None);
         let mut previews = Vec::with_capacity(worlds.len());
         for (zone_ff, map_name) in &worlds {
@@ -406,8 +306,10 @@ pub(crate) fn poll_loading_preview(
     mut task: Option<ResMut<LoadingPreviewTask>>,
     mut loading: Option<ResMut<LoadingScreen>>,
     source: Option<Res<LoadingPreviewSource>>,
-    publication: Option<Res<asset_material::UiImagePublication>>,
-    mut images: ResMut<Assets<Image>>,
+    publication: Option<Res<assets::ActiveUiImages>>,
+    device: Option<Res<RenderDevice>>,
+    queue: Option<Res<RenderQueue>>,
+    mut state: ResMut<LoadingCanvasState>,
     loading_root: Query<Entity, With<LoadingRoot>>,
 ) {
     let Some(task) = task.as_deref_mut() else {
@@ -424,7 +326,7 @@ pub(crate) fn poll_loading_preview(
     if !identity.matches(source)
         || publication
             .as_ref()
-            .is_none_or(|publication| publication.id() != identity.publication_id)
+            .is_none_or(|publication| publication.0.id() != identity.publication_id)
     {
         return;
     }
@@ -432,24 +334,41 @@ pub(crate) fn poll_loading_preview(
         return;
     };
     match (decoded, loading_root.single()) {
-        (Some((width, height, pixels)), Ok(root)) => {
-            let size = bevy::render::render_resource::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
+        (Some((width, height, pixels)), Ok(_)) => {
+            let (Some(device), Some(queue)) = (device, queue) else {
+                return;
             };
-            let mut image = Image::new(
-                size,
-                bevy::render::render_resource::TextureDimension::D2,
-                pixels,
-                bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
-                bevy::asset::RenderAssetUsages::default(),
-            );
-            image.sampler = bevy::image::ImageSampler::linear();
-            let handle = images.add(image);
-            commands
-                .entity(root)
-                .insert(ImageNode::new(handle).with_mode(bevy::ui::widget::NodeImageMode::Stretch));
+            if width == 0
+                || height == 0
+                || pixels.len() as u64 != u64::from(width) * u64::from(height) * 4
+            {
+                return;
+            }
+            state.preview = Some(NativeTexture::upload(
+                device.wgpu_device(),
+                &queue,
+                TextureUpload {
+                    descriptor: rr::TextureDescriptor {
+                        label: Some("loading preview"),
+                        size: rr::Extent3d {
+                            width,
+                            height,
+                            depth_or_array_layers: 1,
+                        },
+                        mip_level_count: 1,
+                        sample_count: 1,
+                        dimension: rr::TextureDimension::D2,
+                        format: rr::TextureFormat::Rgba8UnormSrgb,
+                        usage: rr::TextureUsages::TEXTURE_BINDING | rr::TextureUsages::COPY_DST,
+                        view_formats: &[],
+                    },
+                    data: Some(pixels),
+                    data_order: Default::default(),
+                    view: None,
+                    sampler: None,
+                    retain_cpu: false,
+                },
+            ));
             loading.mark_preview_ready();
             diag::info!(Ui, "loading: map preview ready ({width}x{height})");
         }
@@ -460,317 +379,168 @@ pub(crate) fn poll_loading_preview(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct LoadingScreenView<'w, 's> {
-    letters:
-        Query<'w, 's, (&'static LoadingLetter, &'static mut TextColor), Without<LoadingStatusCell>>,
-    list: Query<
-        'w,
-        's,
-        (Entity, Option<&'static Children>, &'static mut StatusTable),
-        With<LoadingStatusList>,
-    >,
-    cells: Query<
-        'w,
-        's,
-        (
-            &'static LoadingStatusCell,
-            &'static mut Text,
-            &'static mut TextColor,
-        ),
-        Without<LoadingLetter>,
-    >,
-}
-
-impl LoadingScreenView<'_, '_> {
-    fn animate(&mut self, screen: &LoadingScreen) {
-        let count = self.letters.iter().count().max(1);
-        let step = (screen.elapsed().as_millis() / LETTER_STEP.as_millis()) as usize;
-        let active = ping_pong(step, count);
-        let inactive = if screen.preview_ready() {
-            Color::srgb(0.96, 0.96, 0.97)
-        } else {
-            Color::srgb(0.42, 0.44, 0.47)
-        };
-        for (letter, mut color) in &mut self.letters {
-            color.0 = if letter.0 == active {
-                Color::srgb(1.0, 0.62, 0.12)
-            } else {
-                inactive
-            };
-        }
-    }
-
-    fn refresh(
-        &mut self,
-        commands: &mut Commands,
-        screen: &LoadingScreen,
-        font: Option<&GameUiFont>,
-        load: Option<&assets::MapLoadProcess>,
-    ) {
-        let (Ok((list_entity, children, mut shown)), Some(font)) = (self.list.single_mut(), font)
-        else {
-            return;
-        };
+impl LoadingCanvasState {
+    fn refresh(&mut self, screen: &LoadingScreen, load: Option<&assets::MapLoadProcess>) {
         let now = std::time::Instant::now();
-        if shown.next_refresh.is_some_and(|due| now < due) {
+        if self.next_refresh.is_some_and(|due| now < due) {
             return;
         }
-        shown.next_refresh = Some(now + STATUS_TABLE_PERIOD);
-
-        // The process is the load; the screen is one way of watching it. When both
-        // are here the process wins, because it is the one a new request replaces.
-        let progress = load
-            .map(|process| &process.progress)
-            .unwrap_or(&screen.progress);
-        let snapshot = progress.snapshot();
+        self.next_refresh = Some(now + STATUS_TABLE_PERIOD);
+        let snapshot = load
+            .map(|p| &p.progress)
+            .unwrap_or(&screen.progress)
+            .snapshot();
         let table = project(&snapshot);
-
-        if children.is_none_or(|children| children.is_empty()) {
-            for entity in shown.drain() {
-                commands.entity(entity).try_despawn();
-            }
-            let mut children = Vec::with_capacity(2 + STATUS_SLOTS);
-            // Replacing children only detaches old rows, and a detached row stays on
-            // screen as its own UI root.
-            let head = spawn_metric_row(commands, &font.0, StatusLine::Head);
-            let spacer = spawn_spacer_row(commands);
-            shown.head = Some(head);
-            shown.spacer = Some(spacer);
-            children.extend([head, spacer]);
-            for slot in 0..STATUS_SLOTS {
-                let entity = spawn_metric_row(commands, &font.0, StatusLine::Slot(slot));
-                shown.slots.push((None, entity));
-                children.push(entity);
-            }
-            commands.entity(list_entity).replace_children(&children);
-        }
-
         for row in table.running.iter().chain(table.ended.iter()) {
-            if shown.slots.iter().any(|(id, _)| *id == Some(row.id)) {
+            if self.slots.contains(&Some(row.id)) {
                 continue;
             }
-            let free = shown.slots.iter().position(|(id, _)| id.is_none());
-            let slot = free.or_else(|| {
-                shown.slots.iter().position(|(id, _)| {
+            let slot = self.slots.iter().position(Option::is_none).or_else(|| {
+                self.slots.iter().position(|id| {
                     id.and_then(|id| table.row(id))
                         .is_some_and(|held| matches!(held.state, RowState::Done | RowState::Reused))
                 })
             });
-            let Some(slot) = slot else { continue };
-            shown.slots[slot].0 = Some(row.id);
+            if let Some(slot) = slot {
+                self.slots[slot] = Some(row.id);
+            }
         }
-
-        // Stages overlap, so this is shorter than their column added up.
         let elapsed = format_elapsed(total_elapsed(&snapshot));
-        let (head_name, head_paint) = match screen.failure() {
+        let (name, paint) = match screen.failure() {
             Some(reason) => (format!("Map load failed — {reason}"), STATUS_FAILED),
             None => ("Loading".to_owned(), STATUS_TOTAL),
         };
-
-        for (cell, mut text, mut color) in &mut self.cells {
-            let (value, name, paint) = match cell.line {
-                StatusLine::Head => (Some(&elapsed), head_name.as_str(), head_paint),
-                StatusLine::Slot(slot) => {
-                    match shown
-                        .slots
-                        .get(slot)
-                        .and_then(|(id, _)| *id)
-                        .and_then(|id| table.row(id))
-                    {
-                        Some(row) => (Some(&row.value), row.name.as_str(), row.state.color()),
-                        None => (None, "", STATUS_TOTAL),
-                    }
-                }
-            };
-            set_text(
-                &mut text,
-                match cell.column {
-                    StatusColumn::Name => name,
-                    StatusColumn::Number => value.map_or("", |metric| metric.number.as_str()),
-                    StatusColumn::Unit => value.map_or("", |metric| metric.unit.as_str()),
-                },
-            );
-            color.0 = paint;
+        self.rows.clear();
+        self.rows.push((name, elapsed.number, elapsed.unit, paint));
+        for id in self.slots {
+            self.rows.push(match id.and_then(|id| table.row(id)) {
+                Some(row) => (
+                    row.name.clone(),
+                    row.value.number.clone(),
+                    row.value.unit.clone(),
+                    row.state.color(),
+                ),
+                None => (String::new(), String::new(), String::new(), STATUS_TOTAL),
+            });
         }
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub(crate) fn update_loading_screen(
     mut commands: Commands,
-    font: Option<Res<GameUiFont>>,
+    font: Res<NativeUiFont>,
     mut screen: Option<ResMut<LoadingScreen>>,
-    load: Option<Res<assets::MapLoadProcess>>,
-    mut view: LoadingScreenView,
+    load: Option<Res<assets::LoadRuntime>>,
+    mut state: ResMut<LoadingCanvasState>,
+    mut ui: ResMut<NativeUi>,
+    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
     roots: Query<Entity, Or<(With<LoadingRoot>, With<LoadingCamera>)>>,
 ) {
     let Some(screen) = screen.as_deref_mut() else {
+        ui.loading = None;
+        *state = LoadingCanvasState::default();
         return;
     };
-
     screen.tick_elapsed();
-
-    view.animate(screen);
-
     if screen.is_complete() {
+        ui.loading = None;
+        *state = LoadingCanvasState::default();
         dismiss_loading_overlay(&mut commands, roots.iter(), std::iter::empty(), true);
         diag::info!(Ui, "loading: screen dismissed");
         return;
     }
-
-    view.refresh(&mut commands, screen, font.as_deref(), load.as_deref());
-}
-
-/// Rewriting a `Text` that already says this would re-lay out the row.
-fn set_text(text: &mut Text, value: &str) {
-    if text.0 != value {
-        text.0.clear();
-        text.0.push_str(value);
+    state.refresh(
+        screen,
+        load.as_deref().and_then(|state| state.process.as_ref()),
+    );
+    let Ok(window) = windows.single() else {
+        ui.loading = None;
+        return;
+    };
+    let (w, h) = (window.width(), window.height());
+    let mut canvas = Canvas::new(w, h);
+    canvas.rect([0., 0., w, h], rgba(LOADING_CLEAR));
+    if let Some(preview) = state.preview.clone() {
+        canvas.image([0., 0., w, h], [1.; 4], preview);
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StatusColumn {
-    Name,
-    Number,
-    Unit,
-}
-
-#[derive(Component, Default)]
-pub(crate) struct StatusTable {
-    next_refresh: Option<std::time::Instant>,
-    head: Option<Entity>,
-    spacer: Option<Entity>,
-    slots: Vec<(Option<asset_transport::StageId>, Entity)>,
-}
-
-impl StatusTable {
-    fn drain(&mut self) -> Vec<Entity> {
-        self.head
-            .take()
-            .into_iter()
-            .chain(self.spacer.take())
-            .chain(self.slots.drain(..).map(|(_, entity)| entity))
-            .collect()
+    let left = w * 0.11;
+    let right = w * 0.89;
+    let bottom = h * 0.9;
+    let letter_px = letter_font_px(screen.title());
+    let mode_y = bottom - MODE_FONT_PX;
+    shadow(
+        &mut canvas,
+        left,
+        mode_y,
+        MODE_FONT_PX,
+        STATUS_TOTAL,
+        screen.mode_label(),
+    );
+    let title_y = mode_y - letter_px - 8.;
+    let active = ping_pong(
+        (screen.elapsed().as_millis() / LETTER_STEP.as_millis()) as usize,
+        screen.title().chars().count(),
+    );
+    let inactive = if screen.preview_ready() {
+        Color::srgb(0.96, 0.96, 0.97)
+    } else {
+        Color::srgb(0.42, 0.44, 0.47)
+    };
+    let mut x = left;
+    for (i, letter) in screen.title().chars().enumerate() {
+        let letter = letter.to_string();
+        let color = if i == active {
+            Color::srgb(1., 0.62, 0.12)
+        } else {
+            inactive
+        };
+        shadow(&mut canvas, x, title_y, letter_px, color, &letter);
+        x += text_width(&font.0, letter_px, &letter);
     }
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum StatusLine {
-    Head,
-    Slot(usize),
-}
-
-#[derive(Component)]
-pub(crate) struct LoadingStatusCell {
-    line: StatusLine,
-    column: StatusColumn,
-}
-
-fn status_row_node() -> Node {
-    Node {
-        width: Val::Percent(100.0),
-        height: Val::Px(STATUS_ROW_PX),
-        flex_direction: FlexDirection::Row,
-        justify_content: JustifyContent::SpaceBetween,
-        align_items: AlignItems::Center,
-        column_gap: Val::Px(8.0),
-        ..default()
+    for (i, world) in screen.worlds().iter().enumerate() {
+        let y = title_y - (i + 1) as f32 * (WORLD_FONT_PX + 8.);
+        shadow(
+            &mut canvas,
+            left,
+            y,
+            WORLD_FONT_PX,
+            Color::srgb(0.72, 0.74, 0.77),
+            world,
+        );
     }
-}
-
-fn spawn_spacer_row(commands: &mut Commands) -> Entity {
-    commands.spawn((LoadingStatusRow, status_row_node())).id()
-}
-
-fn spawn_metric_row(commands: &mut Commands, font: &Handle<Font>, line: StatusLine) -> Entity {
-    let entity = commands.spawn((LoadingStatusRow, status_row_node())).id();
-    commands.entity(entity).with_children(|parent| {
-        parent
-            .spawn(Node {
-                flex_grow: 1.0,
-                flex_shrink: 1.0,
-                overflow: Overflow::clip_x(),
-                justify_content: JustifyContent::FlexEnd,
-                align_items: AlignItems::Center,
-                padding: UiRect::right(Val::Px(STATUS_NAME_GAP_PX)),
-                ..default()
-            })
-            .with_children(|cell| {
-                cell.spawn((
-                    LoadingStatusCaption,
-                    LoadingStatusCell {
-                        line,
-                        column: StatusColumn::Name,
-                    },
-                    Text::new(""),
-                    game_text_font(font, STATUS_FONT_PX),
-                    TextColor(STATUS_TOTAL),
-                    status_text_layout(),
-                    loading_text_shadow(),
-                ));
-            });
-        parent
-            .spawn(status_cell_node(
-                STATUS_NUMBER_COL_PX,
-                JustifyContent::FlexEnd,
-            ))
-            .with_children(|cell| {
-                cell.spawn((
-                    LoadingStatusCount,
-                    LoadingStatusCell {
-                        line,
-                        column: StatusColumn::Number,
-                    },
-                    Text::new(""),
-                    game_text_font(font, STATUS_FONT_PX),
-                    TextColor(STATUS_TOTAL),
-                    status_text_layout(),
-                    loading_text_shadow(),
-                ));
-            });
-        parent
-            .spawn(Node {
-                padding: UiRect::left(Val::Px(6.0)),
-                ..status_cell_node(STATUS_UNIT_COL_PX, JustifyContent::FlexStart)
-            })
-            .with_children(|cell| {
-                cell.spawn((
-                    LoadingStatusTime,
-                    LoadingStatusCell {
-                        line,
-                        column: StatusColumn::Unit,
-                    },
-                    Text::new(""),
-                    game_text_font(font, STATUS_FONT_PX),
-                    TextColor(STATUS_TOTAL),
-                    status_text_layout(),
-                    loading_text_shadow(),
-                ));
-            });
-    });
-    entity
-}
-
-/// A wrapped cell is a taller box in a row of fixed height, and a taller box
-/// centres its first line higher than its neighbours'.
-fn status_text_layout() -> TextLayout {
-    TextLayout::new(Justify::Left, bevy::text::LineBreak::NoWrap)
-}
-
-fn status_cell_node(width: f32, justify: JustifyContent) -> Node {
-    Node {
-        width: Val::Px(width),
-        min_width: Val::Px(width),
-        flex_shrink: 0.0,
-        justify_content: justify,
-        align_items: AlignItems::Center,
-        ..default()
+    let unit_x = right - STATUS_UNIT_COL_PX;
+    let name_end = unit_x - STATUS_NUMBER_COL_PX - STATUS_NAME_GAP_PX;
+    let row_height = STATUS_ROW_PX + 2.;
+    let top = bottom - (STATUS_SLOTS + 2) as f32 * row_height;
+    for (i, (name, number, unit, color)) in state.rows.iter().enumerate() {
+        let row = if i == 0 { 0 } else { i + 1 };
+        let y = top + row as f32 * row_height;
+        let name_left = w * 0.51;
+        let mut name = name.clone();
+        while !name.is_empty()
+            && text_width(&font.0, STATUS_FONT_PX, &name) > (name_end - name_left).max(0.)
+        {
+            name.pop();
+        }
+        shadow(
+            &mut canvas,
+            name_end - text_width(&font.0, STATUS_FONT_PX, &name),
+            y,
+            STATUS_FONT_PX,
+            *color,
+            &name,
+        );
+        shadow(
+            &mut canvas,
+            unit_x - 8. - text_width(&font.0, STATUS_FONT_PX, number),
+            y,
+            STATUS_FONT_PX,
+            *color,
+            number,
+        );
+        shadow(&mut canvas, unit_x + 6., y, STATUS_FONT_PX, *color, unit);
     }
+    ui.loading = Some(Arc::new(canvas));
 }
 
 fn ping_pong(step: usize, count: usize) -> usize {

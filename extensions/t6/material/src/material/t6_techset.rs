@@ -947,5 +947,5 @@ pub struct T6Texture {
     pub sampler_state: u8,
     pub semantic: u8,
     pub image: String,
-    pub texels: std::sync::Arc<bevy::prelude::Image>,
+    pub texels: std::sync::Arc<asset_material::TextureData>,
 }

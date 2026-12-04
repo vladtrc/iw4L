@@ -1,7 +1,6 @@
-use bevy::asset::RenderAssetUsages;
+use asset_core::TriangleMesh;
+
 use bevy::math::{Mat4, Vec3};
-use bevy::prelude::Mesh;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
 
 use anim_iw4::{set_hide_part_bit, surface_hidden};
 
@@ -21,7 +20,7 @@ pub enum FpvSurfOwner {
 #[derive(Debug)]
 pub struct PosedModelSurface {
     pub surface_index: usize,
-    pub mesh: Mesh,
+    pub mesh: TriangleMesh,
     pub material: Option<usize>,
     pub packed_vertices: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
     pub owner: FpvSurfOwner,
@@ -253,15 +252,14 @@ pub(crate) fn meshes_from_blended(
     let DecodedSkel { positions, normals } = decoded?;
     let surface_count = skel.surface_vertex_ranges.len();
     if surface_count == 0 {
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-        );
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, skel.uvs().collect::<Vec<_>>());
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, skel.colors().collect::<Vec<_>>());
-        mesh.insert_indices(Indices::U32(skel.indices.to_vec()));
+        let mesh = TriangleMesh {
+            positions,
+            normals: Some(normals),
+            uv0: Some(skel.uvs().collect::<Vec<_>>()),
+            colors: Some(skel.colors().collect::<Vec<_>>()),
+            indices: skel.indices.to_vec(),
+            ..TriangleMesh::default()
+        };
         return Some(vec![PosedModelSurface {
             surface_index: 0,
             mesh,
@@ -325,33 +323,24 @@ pub(crate) fn meshes_from_blended(
         } else {
             Vec::new()
         };
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_POSITION,
-            positions[first_vertex..vertex_end].to_vec(),
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_NORMAL,
-            normals[first_vertex..vertex_end].to_vec(),
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_UV_0,
-            skel.uvs()
-                .skip(first_vertex)
-                .take(vertex_count)
-                .collect::<Vec<_>>(),
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_COLOR,
-            skel.colors()
-                .skip(first_vertex)
-                .take(vertex_count)
-                .collect::<Vec<_>>(),
-        );
-        mesh.insert_indices(Indices::U32(local_indices));
+        let mesh = TriangleMesh {
+            positions: positions[first_vertex..vertex_end].to_vec(),
+            normals: Some(normals[first_vertex..vertex_end].to_vec()),
+            uv0: Some(
+                skel.uvs()
+                    .skip(first_vertex)
+                    .take(vertex_count)
+                    .collect::<Vec<_>>(),
+            ),
+            colors: Some(
+                skel.colors()
+                    .skip(first_vertex)
+                    .take(vertex_count)
+                    .collect::<Vec<_>>(),
+            ),
+            indices: local_indices,
+            ..TriangleMesh::default()
+        };
         let packed_vertices = posed_packed
             .as_ref()
             .and_then(|vertices| vertices.get(first_vertex..vertex_end))

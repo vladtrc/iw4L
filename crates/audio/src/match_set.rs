@@ -4,7 +4,7 @@ use std::collections::{BTreeSet, HashSet};
 use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
 use asset_game::WeaponRegistry;
-use assets::{MapLoadProcess, MatchType10SoundHints, PreparedWeapons};
+use assets::{LoadRuntime, MatchType10SoundHints, PreparedWeapons};
 use bevy::prelude::*;
 use frame::{ClientSet, LaunchIdentity};
 
@@ -92,9 +92,9 @@ struct MatchClipInputs<'w> {
     weapons: Option<Res<'w, PreparedWeapons>>,
     type10: Option<Res<'w, MatchType10SoundHints>>,
     bank: Option<Res<'w, SoundBank>>,
-    catalog: Option<Res<'w, asset_game::MenuCatalog>>,
-    script_sound: Option<Res<'w, asset_audio::SessionMapScriptSound>>,
-    teams: Option<Res<'w, asset_game::SessionTeamSettings>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    script_sound: Option<Res<'w, crate::SessionMapScriptSound>>,
+    teams: Option<Res<'w, assets::SessionPresentation>>,
     namespace: Option<Res<'w, SoundBankNamespace>>,
 }
 
@@ -103,9 +103,9 @@ struct MatchSoundCatalogs<'w> {
     type10: Res<'w, MatchType10SoundHints>,
     bank: Res<'w, SoundBank>,
     namespace: Res<'w, SoundBankNamespace>,
-    script_sound: Res<'w, asset_audio::SessionMapScriptSound>,
-    catalog: Option<Res<'w, asset_game::MenuCatalog>>,
-    teams: Option<Res<'w, asset_game::SessionTeamSettings>>,
+    script_sound: Res<'w, crate::SessionMapScriptSound>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    teams: Option<Res<'w, assets::SessionPresentation>>,
 }
 
 impl<'w> MatchClipInputs<'w> {
@@ -162,7 +162,7 @@ impl MatchSoundCatalogs<'_> {
         }
         if let Some(identity) = identity {
             let (allies, axis) = crate::match_voices::voice_prefixes_for_zone(
-                self.catalog.as_deref(),
+                self.catalog.as_deref().map(|content| &content.menus),
                 Some(self.bank.as_ref()),
                 identity,
             );
@@ -171,7 +171,11 @@ impl MatchSoundCatalogs<'_> {
                 allies.as_deref(),
                 axis.as_deref(),
             );
-            let native = self.teams.as_deref().map(|teams| &teams.0);
+            let native = self
+                .teams
+                .as_deref()
+                .map(|state| &state.teams)
+                .map(|teams| &teams.0);
             **announcer = crate::match_voices::AnnouncerRoutes::build(
                 &self.bank.0,
                 self.namespace.namespace,
@@ -202,7 +206,7 @@ impl MatchSoundCatalogs<'_> {
                 &mut set,
             );
         }
-        if let Some(catalog) = self.catalog.as_deref() {
+        if let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) {
             for alias in catalog.played_sound_aliases().into_iter().chain(MENU_CODE) {
                 aliases += 1;
                 request_named(clips, &self.bank.0, FamilyId::IW4, alias, &mut set);
@@ -259,7 +263,7 @@ impl MatchSoundCatalogs<'_> {
 struct MatchClipPreparation<'w> {
     walk: Option<Res<'w, SoundBankCompose>>,
     clips: Option<ResMut<'w, ClipStore>>,
-    loading: Option<Res<'w, MapLoadProcess>>,
+    loading: Option<Res<'w, LoadRuntime>>,
     prep: ResMut<'w, MatchClipPrep>,
     announcer: ResMut<'w, crate::match_voices::AnnouncerRoutes>,
     ready: ResMut<'w, AudioReady>,
@@ -274,7 +278,11 @@ impl MatchClipPreparation<'_> {
         }
         if self.silent.is_some() {
             self.ready.0.state = frame::ReadinessState::Silent;
-            if let Some(loading) = self.loading.as_ref() {
+            if let Some(loading) = self
+                .loading
+                .as_deref()
+                .and_then(|state| state.process.as_ref())
+            {
                 loading
                     .progress
                     .record_skipped(asset_transport::StageId::Audio);
@@ -287,7 +295,11 @@ impl MatchClipPreparation<'_> {
         }
         let Some(clips) = self.clips.as_mut() else {
             self.ready.0.state = frame::ReadinessState::Failed;
-            if let Some(loading) = self.loading.as_ref() {
+            if let Some(loading) = self
+                .loading
+                .as_deref()
+                .and_then(|state| state.process.as_ref())
+            {
                 loading
                     .progress
                     .begin(asset_transport::StageId::Audio, None)
@@ -314,7 +326,11 @@ impl MatchClipPreparation<'_> {
         self.prep.required = set.required;
         self.prep.capacity_failure = set.capacity_failure;
         self.prep.submitted = true;
-        if let Some(loading) = self.loading {
+        if let Some(loading) = self
+            .loading
+            .as_deref()
+            .and_then(|state| state.process.as_ref())
+        {
             self.prep.sample_bytes_at_queue = prepared_sample_bytes();
             if self.prep.total == 0 && set.resolved_aliases > 0 {
                 loading

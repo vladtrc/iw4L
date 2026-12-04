@@ -1,6 +1,5 @@
 use std::path::Path;
 
-use bevy::prelude::Resource;
 
 use crate::CapturedStringTable;
 
@@ -156,9 +155,6 @@ impl ObjectiveVisuals {
             .filter_map(|(a, b)| Some((a.as_deref()?, b.as_deref()?)))
     }
 }
-
-#[derive(Clone, Debug, Default, PartialEq, Resource)]
-pub struct SessionTeamSettings(pub MapTeamSettings);
 
 fn table_icon(
     table: &CapturedStringTable,

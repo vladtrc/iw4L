@@ -1,9 +1,8 @@
 use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};
-use assets::{BoundWeapons, PreparedLocalizedStrings, PreparedWeapons, SessionCompass};
+use assets::{BoundWeapons, PreparedWeapons, SessionCompass};
 use bevy::prelude::*;
-use bevy::ui::{Display, FocusPolicy};
 use hud_iw4::{
     ExprError, ExprHost, LowAmmoWarningQuery, Operand, PERKS_INFO_HD_MENU, SCREEN_BLEND_BLURRED,
     SPECIALTY_NULL, WEAPON_NAME_FADE_DURATION_MS, WEAPON_NAME_FADE_TAIL_MS, WEAPONBAR_HD_MENU,
@@ -25,7 +24,7 @@ use crate::chrome::{
     OwnerDrawPaint, push_owner_pic, push_owner_text, push_owner_text_right_of_rect,
 };
 use crate::draw2d::{Draw2dOp, tessellate_fonts};
-use crate::gpu_list::{GpuListLatch, HudTessPass, TessJob};
+use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImages;
 use crate::playercard::UiLocalVars;
 use crate::scorebar::milliseconds;
@@ -36,24 +35,6 @@ const EFLAGS_HIDE_AMMO_HUD: u32 = 0x100000;
 const WEAPFLAGS_HIDE_AMMO_HUD: u32 = 0x80;
 
 const WEAPON_NAME_RIGHT_INSET: f32 = 28.0;
-
-#[derive(Component)]
-pub(crate) struct WeaponbarRaster;
-
-pub(crate) fn spawn_weaponbar(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        WeaponbarRaster,
-        GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
-}
 
 fn chrome_error(frame: &ChromeFrame) -> Option<String> {
     if let Some((item, error)) = frame.vis_errors.first() {
@@ -688,12 +669,12 @@ pub(crate) struct WeaponbarInput<'w, 's> {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct WeaponHudDisplay<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    strings: Option<Res<'w, assets::SessionPresentation>>,
     compass: Option<Res<'w, SessionCompass>>,
     cg_clock: Res<'w, FrameClock>,
     hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: crate::images::HudGpuAccess<'w>,
     pass: ResMut<'w, HudTessPass>,
     exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
 }
@@ -720,7 +701,7 @@ impl WeaponHudDisplay<'_> {
             self.hide();
             return;
         };
-        let Some(catalog) = self.catalog.as_ref() else {
+        let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
             let perks_live = local_vars.int("ui_show_perks") != 0;
             if perks_live {
                 diag::warn_once!(Ui, "MenuCatalog is not loaded; perks_info_hd cannot run");
@@ -746,7 +727,7 @@ impl WeaponHudDisplay<'_> {
         let name = localized_weapon_name(
             selected_weapon_index(ps, client_input.select.index),
             weapons.as_ref(),
-            self.strings.as_deref(),
+            self.strings.as_deref().map(|state| &state.strings),
         );
         let hide_ammo = ammo_hud_hidden(ps)
             || presentation.snapshot().is_some_and(|snapshot| {
@@ -850,7 +831,11 @@ impl WeaponHudDisplay<'_> {
                 &surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self.strings.as_ref().map(|s| &s.0),
+                    localize: self
+                        .strings
+                        .as_deref()
+                        .map(|state| &state.strings)
+                        .map(|s| &s.0),
                 },
                 ChromeMenuAnim::IDENTITY,
                 &mut self.exprs,
@@ -896,7 +881,11 @@ impl WeaponHudDisplay<'_> {
                 &surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self.strings.as_ref().map(|s| &s.0),
+                    localize: self
+                        .strings
+                        .as_deref()
+                        .map(|state| &state.strings)
+                        .map(|s| &s.0),
                 },
                 ChromeMenuAnim::IDENTITY,
                 &mut self.exprs,
@@ -935,7 +924,11 @@ impl WeaponHudDisplay<'_> {
                 &surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self.strings.as_ref().map(|s| &s.0),
+                    localize: self
+                        .strings
+                        .as_deref()
+                        .map(|state| &state.strings)
+                        .map(|s| &s.0),
                 },
                 ChromeMenuAnim::IDENTITY,
                 &mut self.exprs,
@@ -973,7 +966,7 @@ impl WeaponHudDisplay<'_> {
         for cmd in &list.cmds {
             if self
                 .hud_images
-                .get(cmd.material_namespace, &cmd.material, &mut self.images)
+                .get_native(cmd.material_namespace, &cmd.material, &self.gpu)
                 .is_none()
             {
                 let miss = if self.hud_images.has_games_root() {

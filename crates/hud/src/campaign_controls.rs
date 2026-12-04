@@ -7,9 +7,6 @@ use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::{HUD_CHROME_NAMESPACE, HudImages};
 use crate::surface::Hud2dSurface;
 
-#[derive(Component)]
-pub(crate) struct CampaignControlsRaster;
-
 #[derive(Resource, Default)]
 struct StanceDisplay {
     client: Option<u32>,
@@ -72,7 +69,7 @@ pub(crate) fn register(app: &mut App) {
                 .in_set(frame::InMatch)
                 .in_set(frame::LifeFrontPublished)
                 .after(crate::surface::update_hud_surface)
-                .before(crate::plugin::flush_campaign_controls_tess),
+                .before(crate::plugin::flush_hud_frame),
         );
 }
 
@@ -201,13 +198,13 @@ fn paint(
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct Display<'w> {
-    catalog: Option<Res<'w, asset_game::CampaignHudCatalog>>,
+    catalog: Option<Res<'w, assets::SessionPresentation>>,
     surface: Res<'w, Hud2dSurface>,
     clock: Res<'w, net::FrameClock>,
     stance: ResMut<'w, StanceDisplay>,
     pass: ResMut<'w, HudTessPass>,
     hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: crate::images::HudGpuAccess<'w>,
     input: Option<Res<'w, frame::HudInputView>>,
     weapons: Option<Res<'w, assets::PreparedWeapons>>,
 }
@@ -231,7 +228,12 @@ fn update(mut display: Display, presentation: net::LocalPresentation) {
     if !display.surface.is_ready() || dvars.int("cg_draw2d") == Some(0) {
         return;
     }
-    let Some(catalog) = display.catalog.as_ref().map(|c| c.0.as_ref()) else {
+    let Some(catalog) = display
+        .catalog
+        .as_deref()
+        .and_then(|state| state.campaign.as_ref())
+        .map(|c| c.0.as_ref())
+    else {
         return;
     };
     let settings = Settings::read(dvars);
@@ -270,11 +272,11 @@ fn update(mut display: Display, presentation: net::LocalPresentation) {
     let requested = list.cmds.len();
     let mut missing = 0;
     let Display {
-        hud_images, images, ..
+        hud_images, gpu, ..
     } = &mut display;
     list.cmds.retain(|cmd| {
         let available = hud_images
-            .get(cmd.material_namespace, &cmd.material, images)
+            .get_native(cmd.material_namespace, &cmd.material, gpu)
             .is_some();
         if !available {
             missing += 1;

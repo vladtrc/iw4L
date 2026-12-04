@@ -249,16 +249,17 @@ pub(crate) fn route(
     loading: Option<Res<frame::FrontendContentLoading>>,
     menu_state: hud::MenuState,
     loc: (
-        Res<asset_game::LocalizeCatalog>,
-        Option<Res<assets::PreparedLocalizedStrings>>,
+        Res<assets::FrontendContent>,
+        Option<Res<assets::SessionPresentation>>,
     ),
     mut menus: MessageWriter<UiMenuRequest>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
 ) {
     let (shell_loc, prepared_loc) = loc;
     let loc = prepared_loc
-        .as_ref()
-        .map_or(&*shell_loc, |strings| &strings.0);
+        .as_deref()
+        .map(|state| &state.strings)
+        .map_or(&shell_loc.strings, |strings| &strings.0);
     if loading.is_none() && menu_state.is_some_and(|menus| menus.is_open("class_loading")) {
         menus.write(UiMenuRequest::Close("class_loading".into()));
         if let Some(reason) = editor.catalog.progression_lock("cac", &editor.player_data) {

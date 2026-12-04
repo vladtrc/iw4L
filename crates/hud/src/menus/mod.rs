@@ -43,10 +43,8 @@ impl MenuState<'_> {
 
 use std::collections::HashMap;
 
-use asset_game::{MenuCatalog, MenuDef, SessionTeamSettings};
-use assets::PreparedLocalizedStrings;
+use asset_game::MenuDef;
 use bevy::prelude::*;
-use bevy::ui::FocusPolicy;
 use frame::{AppScreen, RuntimeRole, UiExecCommand, UiMenuKey, UiMenuRequest, UiPlaySound};
 use net::{ClientActionInbox, ClientActionInput};
 
@@ -58,7 +56,7 @@ use crate::chrome::{
 use crate::draw2d::{Draw2dList, Draw2dOp, tessellate_fonts};
 use crate::expr_cache::MenuExprCache;
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImages;
+use crate::images::{HudGpuAccess, HudImages};
 use crate::playercard::UiLocalVars;
 use host::{MenuHost, MenuWorld};
 const WINDOW_DECORATION: i32 = 0x0010_0000;
@@ -190,24 +188,6 @@ fn class_unavailable<'a>(
     dvars.get(&key).filter(|reason| !reason.is_empty())
 }
 
-#[derive(Component)]
-pub(crate) struct ScriptMenuRaster;
-
-pub(crate) fn spawn_script_menus(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        ScriptMenuRaster,
-        crate::gpu_list::GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
-}
-
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct MenuInputs<'w, 's> {
     keys: Res<'w, ButtonInput<KeyCode>>,
@@ -223,7 +203,7 @@ pub(crate) struct MenuInputs<'w, 's> {
     weapons: Option<Res<'w, assets::PreparedWeapons>>,
     compass: Option<Res<'w, assets::SessionCompass>>,
     party: Res<'w, frame::UiPartyState>,
-    frontend_strings: Option<Res<'w, asset_game::LocalizeCatalog>>,
+    frontend_strings: Option<Res<'w, assets::FrontendContent>>,
     player_data: Option<Res<'w, sim::LocalPlayerData>>,
 }
 
@@ -254,10 +234,8 @@ pub(crate) struct MenuOutputs<'w> {
 
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ScriptMenuRuntime<'w, 's> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    campaign: Option<Res<'w, asset_game::CampaignHudCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
-    teams: Option<Res<'w, SessionTeamSettings>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
+    session: Option<Res<'w, assets::SessionPresentation>>,
     transitions: MessageReader<'w, 's, StateTransitionEvent<frame::MatchScope>>,
     menu_states: (Option<ResMut<'w, ScriptMenus>>, ResMut<'w, FrontendMenus>),
     local_states: (
@@ -273,7 +251,7 @@ pub(crate) struct ScriptMenuRuntime<'w, 's> {
 #[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ScriptMenuCanvas<'w> {
     hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: HudGpuAccess<'w>,
     pass: ResMut<'w, HudTessPass>,
 }
 
@@ -314,12 +292,13 @@ impl ScriptMenuRuntime<'_, '_> {
             *menus = ScriptMenus::default();
         }
         let catalog = if matches!(*input.screen, AppScreen::InGame | AppScreen::ClassSelect) {
-            self.campaign
-                .as_ref()
+            self.session
+                .as_deref()
+                .and_then(|state| state.campaign.as_ref())
                 .map(|catalog| catalog.0.as_ref())
-                .or(self.catalog.as_deref())
+                .or(self.catalog.as_deref().map(|content| &content.menus))
         } else {
-            self.catalog.as_deref()
+            self.catalog.as_deref().map(|content| &content.menus)
         };
         let Some(catalog) = catalog else {
             return;
@@ -352,9 +331,15 @@ impl ScriptMenuRuntime<'_, '_> {
             self.out.stop_music.write(frame::UiStopMusic);
         }
         let localize = if in_game {
-            self.strings.as_ref().map(|s| &s.0)
+            self.session
+                .as_deref()
+                .map(|state| &state.strings)
+                .map(|s| &s.0)
         } else {
-            input.frontend_strings.as_deref()
+            input
+                .frontend_strings
+                .as_deref()
+                .map(|content| &content.strings)
         };
         let world = MenuWorld {
             player_data: input.player_data.as_deref(),
@@ -376,7 +361,11 @@ impl ScriptMenuRuntime<'_, '_> {
                 let now_ms = s.tick.0.saturating_mul(sim::MATCH_TICK_MS) as i32;
                 s.meta.objectives.time_left_ms(now_ms).div_euclid(1000)
             }),
-            teams: self.teams.as_ref().map(|t| &t.0),
+            teams: self
+                .session
+                .as_deref()
+                .map(|state| &state.teams)
+                .map(|t| &t.0),
             scores_open: in_game
                 && (snapshot.is_some_and(|s| {
                     crate::scoreboard::recorded_hold(s, presentation.client_id())
@@ -803,9 +792,9 @@ impl ScriptMenuCanvas<'_> {
         menus.reported = reported;
         let mut fonts: HashMap<String, &asset_game::FontDef> = HashMap::new();
         for cmd in &list.cmds {
-            let _ =
-                self.hud_images
-                    .get_native(cmd.material_namespace, &cmd.material, &mut self.images);
+            let _ = self
+                .hud_images
+                .get_native(cmd.material_namespace, &cmd.material, &self.gpu);
             if let Draw2dOp::TextRun { font, .. } = &cmd.op
                 && !fonts.contains_key(font)
                 && let Some(def) = catalog.font(font)

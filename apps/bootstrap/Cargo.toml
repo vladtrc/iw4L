@@ -24,7 +24,11 @@ bevy-debug = ["bevy/debug", "bevy/track_location"]
 bevy-trace = ["bevy/trace", "bevy/trace_chrome"]
 
 [dependencies]
+async-task.workspace = true
+futures-lite.workspace = true
 bevy.workspace = true
+gpu_core.workspace = true
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 asset_audio.workspace = true
 asset_core.workspace = true
 asset_iw4.workspace = true
@@ -33,7 +37,7 @@ asset_game.workspace = true
 asset_material.workspace = true
 asset_world.workspace = true
 asset_transport.workspace = true
-assets.workspace = true
+assets = { workspace = true, features = ["bevy-compat"] }
 audio.workspace = true
 console.workspace = true
 diag.workspace = true
@@ -65,3 +69,8 @@ libc = "0.2"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "native_window_smoke"
+path = "tests/native_window_smoke.rs"
+harness = false

@@ -1,9 +1,10 @@
 use bevy::prelude::*;
-use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages};
+use bevy::render::render_resource::{BufferDescriptor, BufferUsages};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use lighting_iw4::{
     SMC_BANK_VB_BYTES, SMC_INDEX_U16_N, SMC_VB_BYTES, SmcPatchLock, smc_stream_source_byte_offset,
 };
+use wgpu::Buffer;
 
 use crate::drawsurf::backend::DYNAMIC_INDEX_BUFFER_CAPACITY;
 use crate::drawsurf::gpu_resources::{padded_upload_len, write_buffer_padded};
@@ -21,7 +22,7 @@ pub struct SmodelCacheGpu {
 impl SmodelCacheGpu {
     pub fn ensure(&mut self, device: &RenderDevice) {
         if self.vb.is_none() {
-            self.vb = Some(device.create_buffer(&BufferDescriptor {
+            self.vb = Some(device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some("iw4_r_alloc_static_model_cache_vb"),
                 size: u64::from(SMC_VB_BYTES),
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
@@ -29,7 +30,7 @@ impl SmodelCacheGpu {
             }));
         }
         if self.ib.is_none() {
-            self.ib = Some(device.create_buffer(&BufferDescriptor {
+            self.ib = Some(device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some("iw4_r_cache_static_model_indices"),
                 size: (SMC_INDEX_U16_N * 2) as u64,
                 usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
@@ -37,7 +38,7 @@ impl SmodelCacheGpu {
             }));
         }
         if self.dynamic_ib.is_none() {
-            self.dynamic_ib = Some(device.create_buffer(&BufferDescriptor {
+            self.dynamic_ib = Some(device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some("iw4_r_set_index_data_smc"),
                 size: u64::from(DYNAMIC_INDEX_BUFFER_CAPACITY) * 2,
                 usage: BufferUsages::INDEX | BufferUsages::COPY_DST,

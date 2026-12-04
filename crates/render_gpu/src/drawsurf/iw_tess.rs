@@ -1,28 +1,16 @@
 use std::num::NonZeroU64;
 
-use bevy::core_pipeline::{Core3d, Core3dSystems};
-use bevy::mesh::VertexBufferLayout;
 use bevy::prelude::*;
 use bevy::render::Extract;
 use bevy::render::RenderStartup;
-use bevy::render::render_asset::RenderAssets;
-use bevy::render::render_resource::binding_types::{sampler, texture_2d, uniform_buffer_sized};
-use bevy::render::render_resource::{
-    BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, BlendComponent,
-    BlendFactor, BlendOperation, BlendState, Buffer, BufferDescriptor, BufferUsages,
-    ColorTargetState, ColorWrites, Extent3d, FragmentState, FrontFace, IndexFormat, PipelineCache,
-    PrimitiveState, RenderPipelineDescriptor, Sampler, SamplerBindingType, SamplerDescriptor,
-    ShaderStages, SpecializedRenderPipeline, SpecializedRenderPipelines, Texture,
-    TextureDescriptor, TextureDimension, TextureFormat, TextureSampleType, TextureUsages,
-    TextureView, TextureViewDescriptor, VertexAttribute, VertexFormat, VertexState, VertexStepMode,
-};
 use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::texture::GpuImage;
 use bevy::render::view::{ExtractedView, ViewTarget};
 use bevy::render::{ExtractSchedule, Render, RenderApp, RenderSystems};
-use bevy::shader::Shader;
+use frame::{NativeSceneView, NativeViewStage};
 use hud::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
 use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
+use std::collections::HashMap;
+use wgpu::*;
 
 use super::backend::{
     DYNAMIC_INDEX_BUFFER_CAPACITY, DYNAMIC_TESSELLATION_VB_CAPACITY, GfxCmdBufStreams,
@@ -32,7 +20,6 @@ use super::backend::{
 };
 use crate::diag::render_frame_diag::SharedRenderStagesSlot;
 
-const SHADER_PATH: &str = "embedded://render_gpu/drawsurf/iw_tess.wgsl";
 const PARAMS_SIZE: u64 = 16;
 
 #[repr(C)]
@@ -70,7 +57,7 @@ struct PreparedTessGeom {
 }
 
 fn create_tess_vb(device: &RenderDevice) -> Buffer {
-    device.create_buffer(&BufferDescriptor {
+    device.wgpu_device().create_buffer(&BufferDescriptor {
         label: Some("iw_tess_dynamic_vb"),
         size: u64::from(DYNAMIC_TESSELLATION_VB_CAPACITY),
         usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
@@ -79,7 +66,7 @@ fn create_tess_vb(device: &RenderDevice) -> Buffer {
 }
 
 fn create_tess_ib(device: &RenderDevice) -> Buffer {
-    device.create_buffer(&BufferDescriptor {
+    device.wgpu_device().create_buffer(&BufferDescriptor {
         label: Some("iw_tess_dynamic_ib"),
         size: u64::from(DYNAMIC_INDEX_BUFFER_CAPACITY) * 2,
         usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
@@ -119,8 +106,9 @@ pub(super) struct SavedScreenGpu {
 
 #[derive(Resource)]
 struct IwTessPipeline {
-    shader: Handle<Shader>,
-    modulate_layout: BindGroupLayoutDescriptor,
+    shader: ShaderModule,
+    modulate_layout: BindGroupLayout,
+    pipelines: HashMap<IwTessPipelineKey, RenderPipeline>,
     params: Buffer,
 }
 
@@ -131,108 +119,161 @@ struct IwTessPipelineKey {
     state: Option<render_material::CompiledPassState>,
 }
 
-impl SpecializedRenderPipeline for IwTessPipeline {
-    type Key = IwTessPipelineKey;
-
-    fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
-        let blend = BlendComponent {
-            src_factor: BlendFactor::SrcAlpha,
-            dst_factor: BlendFactor::OneMinusSrcAlpha,
-            operation: BlendOperation::Add,
-        };
-        let state = key
-            .state
-            .map(|bits| crate::GfxPassState::from_prepared(bits).apply_change_state_0_host(false));
-        RenderPipelineDescriptor {
-            label: Some("iw_tess_stretchpic".into()),
-            layout: vec![self.modulate_layout.clone()],
-            immediate_size: 0,
-            vertex: VertexState {
-                shader: self.shader.clone(),
-                shader_defs: Vec::new(),
-                constants: Vec::new(),
-                entry_point: Some("vs_tess".into()),
-                buffers: vec![VertexBufferLayout {
-                    array_stride: 32,
-                    step_mode: VertexStepMode::Vertex,
-                    attributes: vec![
-                        VertexAttribute {
-                            format: VertexFormat::Float32x4,
-                            offset: 0,
-                            shader_location: 0,
-                        },
-                        VertexAttribute {
-                            format: VertexFormat::Unorm8x4,
-                            offset: 16,
-                            shader_location: 1,
-                        },
-                        VertexAttribute {
-                            format: VertexFormat::Float32x2,
-                            offset: 20,
-                            shader_location: 2,
-                        },
-                    ],
-                }],
-            },
-            fragment: Some(FragmentState {
-                shader: self.shader.clone(),
-                shader_defs: Vec::new(),
-                constants: Vec::new(),
-                entry_point: Some("fs_tess".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: key.target,
-                    blend: match state {
-                        Some(state) => state.blend.blend_state(),
-                        None => Some(BlendState {
-                            color: blend,
-                            alpha: blend,
-                        }),
+impl IwTessPipeline {
+    fn pipeline(&mut self, device: &Device, key: IwTessPipelineKey) -> RenderPipeline {
+        self.pipelines
+            .entry(key)
+            .or_insert_with(|| {
+                let blend = BlendComponent {
+                    src_factor: BlendFactor::SrcAlpha,
+                    dst_factor: BlendFactor::OneMinusSrcAlpha,
+                    operation: BlendOperation::Add,
+                };
+                let state = key.state.map(|bits| {
+                    crate::GfxPassState::from_prepared(bits).apply_change_state_0_host(false)
+                });
+                let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                    label: Some("iw_tess_stretchpic"),
+                    bind_group_layouts: &[Some(&self.modulate_layout)],
+                    immediate_size: 0,
+                });
+                device.create_render_pipeline(&RenderPipelineDescriptor {
+                    label: Some("iw_tess_stretchpic"),
+                    layout: Some(&layout),
+                    vertex: VertexState {
+                        module: &self.shader,
+                        entry_point: Some("vs_tess"),
+                        buffers: &[Some(VertexBufferLayout {
+                            array_stride: 32,
+                            step_mode: VertexStepMode::Vertex,
+                            attributes: &[
+                                VertexAttribute {
+                                    format: VertexFormat::Float32x4,
+                                    offset: 0,
+                                    shader_location: 0,
+                                },
+                                VertexAttribute {
+                                    format: VertexFormat::Unorm8x4,
+                                    offset: 16,
+                                    shader_location: 1,
+                                },
+                                VertexAttribute {
+                                    format: VertexFormat::Float32x2,
+                                    offset: 20,
+                                    shader_location: 2,
+                                },
+                            ],
+                        })],
+                        compilation_options: Default::default(),
                     },
-                    write_mask: state.map_or(ColorWrites::ALL, |state| state.colour_writes()),
-                })],
+                    fragment: Some(FragmentState {
+                        module: &self.shader,
+                        entry_point: Some("fs_tess"),
+                        targets: &[Some(ColorTargetState {
+                            format: key.target,
+                            blend: state.map_or(
+                                Some(BlendState {
+                                    color: blend,
+                                    alpha: blend,
+                                }),
+                                |state| state.blend.blend_state(),
+                            ),
+                            write_mask: state
+                                .map_or(ColorWrites::ALL, |state| state.colour_writes()),
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: PrimitiveState {
+                        front_face: FrontFace::Ccw,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: None,
+                    multisample: MultisampleState {
+                        count: key.samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+            })
+            .clone()
+    }
+
+    fn bind(&self, device: &Device, view: &TextureView, sampler: &Sampler) -> BindGroup {
+        device.create_bind_group(&BindGroupDescriptor {
+            label: Some("iw_tess_modulate"),
+            layout: &self.modulate_layout,
+            entries: &[
+                BindGroupEntry {
+                    binding: 0,
+                    resource: self.params.as_entire_binding(),
+                },
+                BindGroupEntry {
+                    binding: 1,
+                    resource: BindingResource::TextureView(view),
+                },
+                BindGroupEntry {
+                    binding: 2,
+                    resource: BindingResource::Sampler(sampler),
+                },
+            ],
+        })
+    }
+}
+
+impl IwTessPipeline {
+    fn new(device: &Device) -> Self {
+        let params = device.create_buffer(&BufferDescriptor {
+            label: Some("iw_tess_params"),
+            size: PARAMS_SIZE,
+            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        Self {
+            shader: device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("iw_tess"),
+                source: ShaderSource::Wgsl(include_str!("iw_tess.wgsl").into()),
             }),
-            primitive: PrimitiveState {
-                front_face: FrontFace::Ccw,
-                cull_mode: None,
-                ..default()
-            },
-            depth_stencil: None,
-            multisample: bevy::render::render_resource::MultisampleState {
-                count: key.samples,
-                mask: !0,
-                alpha_to_coverage_enabled: false,
-            },
-            zero_initialize_workgroup_memory: false,
+            modulate_layout: device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("iw_tess_modulate_layout"),
+                entries: &[
+                    BindGroupLayoutEntry {
+                        binding: 0,
+                        visibility: ShaderStages::VERTEX_FRAGMENT,
+                        ty: BindingType::Buffer {
+                            ty: BufferBindingType::Uniform,
+                            has_dynamic_offset: false,
+                            min_binding_size: NonZeroU64::new(PARAMS_SIZE),
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 1,
+                        visibility: ShaderStages::VERTEX_FRAGMENT,
+                        ty: BindingType::Texture {
+                            sample_type: TextureSampleType::Float { filterable: true },
+                            view_dimension: TextureViewDimension::D2,
+                            multisampled: false,
+                        },
+                        count: None,
+                    },
+                    BindGroupLayoutEntry {
+                        binding: 2,
+                        visibility: ShaderStages::VERTEX_FRAGMENT,
+                        ty: BindingType::Sampler(SamplerBindingType::Filtering),
+                        count: None,
+                    },
+                ],
+            }),
+            pipelines: HashMap::new(),
+            params,
         }
     }
 }
 
-fn init_pipeline(
-    mut commands: Commands,
-    asset_server: Res<AssetServer>,
-    device: Res<RenderDevice>,
-) {
-    let params = device.create_buffer(&bevy::render::render_resource::BufferDescriptor {
-        label: Some("iw_tess_params"),
-        size: PARAMS_SIZE,
-        usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-        mapped_at_creation: false,
-    });
-    commands.insert_resource(IwTessPipeline {
-        shader: asset_server.load(SHADER_PATH),
-        modulate_layout: BindGroupLayoutDescriptor::new(
-            "iw_tess_modulate_layout",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::VERTEX_FRAGMENT,
-                (
-                    uniform_buffer_sized(false, NonZeroU64::new(PARAMS_SIZE)),
-                    texture_2d(TextureSampleType::Float { filterable: true }),
-                    sampler(SamplerBindingType::Filtering),
-                ),
-            ),
-        ),
-        params,
-    });
+fn init_pipeline(mut commands: Commands, device: Res<RenderDevice>) {
+    commands.insert_resource(IwTessPipeline::new(device.wgpu_device()));
     commands.insert_resource(IwTessMeta {
         vb: create_tess_vb(&device),
         ib: create_tess_ib(&device),
@@ -438,14 +479,11 @@ fn prepare_iw_tess(
 struct IwTessResources<'w> {
     device: Res<'w, RenderDevice>,
     queue: Res<'w, RenderQueue>,
-    cache: Res<'w, PipelineCache>,
-    images: Res<'w, RenderAssets<GpuImage>>,
 }
 
 #[derive(bevy::ecs::system::SystemParam)]
 struct IwTessRecorder<'w> {
-    pipeline: Res<'w, IwTessPipeline>,
-    specialized: ResMut<'w, SpecializedRenderPipelines<IwTessPipeline>>,
+    pipeline: ResMut<'w, IwTessPipeline>,
     texture_table: ResMut<'w, super::texture_table::ExactTextureTable>,
     blood: ResMut<'w, HudBloodGpu>,
     saved: ResMut<'w, SavedScreenGpu>,
@@ -454,8 +492,13 @@ struct IwTessRecorder<'w> {
 }
 
 impl IwTessResources<'_> {
-    fn image(&self, handle: &Handle<Image>) -> Option<&GpuImage> {
-        self.images.get(handle)
+    fn image<'a>(
+        &self,
+        handle: &'a gpu_core::texture::TextureHandle,
+    ) -> Option<&'a gpu_core::texture::NativeTexture> {
+        handle
+            .belongs_to(self.device.wgpu_device())
+            .then_some(handle.as_ref())
     }
 }
 
@@ -478,8 +521,8 @@ impl IwTessRecorder<'_> {
             };
             let mut attachment = target.get_unsampled_color_attachment();
             attachment.ops.load = bevy::render::render_resource::LoadOp::Clear(color.into());
-            let _clear = context.begin_tracked_render_pass(
-                bevy::render::render_resource::RenderPassDescriptor {
+            let _clear = context.command_encoder().begin_render_pass(
+                &bevy::render::render_resource::RenderPassDescriptor {
                     label: Some("film_clear_before_native_2d"),
                     multiview_mask: None,
                     color_attachments: &[Some(attachment)],
@@ -497,11 +540,10 @@ impl IwTessRecorder<'_> {
                 texture: target.main_texture(),
                 view: target.main_texture_view(),
                 format,
-                device: &resources.device,
+                device: resources.device.wgpu_device(),
                 queue: &resources.queue,
-                cache: &resources.cache,
                 pipeline: &mut self.temporal_pipeline,
-                context: &mut context,
+                encoder: context.command_encoder(),
             });
         if extracted.0.saved_screen_sequence != self.saved.sequence {
             self.saved.captured = false;
@@ -548,26 +590,18 @@ impl IwTessRecorder<'_> {
             };
             let (id, bind, textures) = match batch.technique {
                 HudTessTechnique::Modulate => {
-                    let id = self.specialized.specialize(
-                        &resources.cache,
-                        &self.pipeline,
+                    let id = self.pipeline.pipeline(
+                        resources.device.wgpu_device(),
                         IwTessPipelineKey {
                             target: format,
                             samples,
                             state: batch.state,
                         },
                     );
-                    let layout = resources
-                        .cache
-                        .get_bind_group_layout(&self.pipeline.modulate_layout);
-                    let bind = resources.device.create_bind_group(
-                        "iw_tess_modulate",
-                        &layout,
-                        &BindGroupEntries::sequential((
-                            self.pipeline.params.as_entire_buffer_binding(),
-                            &gpu_image.texture_view,
-                            &gpu_image.sampler,
-                        )),
+                    let bind = self.pipeline.bind(
+                        resources.device.wgpu_device(),
+                        &gpu_image.view,
+                        &gpu_image.sampler,
                     );
                     (id, bind, None)
                 }
@@ -575,26 +609,18 @@ impl IwTessRecorder<'_> {
                     let Some(copy) = saved_copy else {
                         continue;
                     };
-                    let id = self.specialized.specialize(
-                        &resources.cache,
-                        &self.pipeline,
+                    let id = self.pipeline.pipeline(
+                        resources.device.wgpu_device(),
                         IwTessPipelineKey {
                             target: format,
                             samples,
                             state: batch.state,
                         },
                     );
-                    let layout = resources
-                        .cache
-                        .get_bind_group_layout(&self.pipeline.modulate_layout);
-                    let bind = resources.device.create_bind_group(
-                        "iw_tess_saved_screen",
-                        &layout,
-                        &BindGroupEntries::sequential((
-                            self.pipeline.params.as_entire_buffer_binding(),
-                            &copy.view,
-                            &copy.sampler,
-                        )),
+                    let bind = self.pipeline.bind(
+                        resources.device.wgpu_device(),
+                        &copy.view,
+                        &copy.sampler,
                     );
                     (id, bind, None)
                 }
@@ -609,16 +635,16 @@ impl IwTessRecorder<'_> {
                     let textures = port.textures(
                         &mut self.texture_table,
                         &resources.device,
-                        &resources.cache,
                         gpu_image,
                         gpu_mask,
                     );
-                    (port.pipeline, port.constants.clone(), Some(textures))
+                    (
+                        port.pipeline.clone(),
+                        port.constants.clone(),
+                        Some(textures),
+                    )
                 }
             };
-            if resources.cache.get_render_pipeline(id).is_none() {
-                continue;
-            }
             prepared.push((id, bind, textures, geom));
         }
         if prepared.is_empty() {
@@ -631,8 +657,8 @@ impl IwTessRecorder<'_> {
             return;
         }
         let attachments = [Some(target.get_unsampled_color_attachment())];
-        let mut pass = context.begin_tracked_render_pass(
-            bevy::render::render_resource::RenderPassDescriptor {
+        let mut pass = context.command_encoder().begin_render_pass(
+            &bevy::render::render_resource::RenderPassDescriptor {
                 label: Some("iw_tess_stretchpic_pass"),
                 color_attachments: &attachments,
                 depth_stencil_attachment: None,
@@ -645,10 +671,7 @@ impl IwTessRecorder<'_> {
         let mut bind_n = 0u32;
         let mut skip_n = 0u32;
         for (id, bind, textures, geom) in &prepared {
-            let Some(gpu_pipeline) = resources.cache.get_render_pipeline(*id) else {
-                continue;
-            };
-            pass.set_render_pipeline(gpu_pipeline);
+            pass.set_pipeline(id);
             pass.set_bind_group(0, bind, &[]);
             if let Some(textures) = textures {
                 pass.set_bind_group(1, textures, &[]);
@@ -711,9 +734,7 @@ impl HudBloodGpu {
 fn prepare_saved_screen(
     views: Query<&ViewTarget, With<Camera3d>>,
     device: Res<RenderDevice>,
-    cache: Res<PipelineCache>,
-    pipeline: Res<IwTessPipeline>,
-    mut specialized: ResMut<SpecializedRenderPipelines<IwTessPipeline>>,
+    mut pipeline: ResMut<IwTessPipeline>,
     mut saved: ResMut<SavedScreenGpu>,
 ) {
     let Some(target) = views.iter().next() else {
@@ -721,9 +742,8 @@ fn prepare_saved_screen(
     };
     let format = target.main_texture_format();
     let size = target.main_texture().size();
-    specialized.specialize(
-        &cache,
-        &pipeline,
+    pipeline.pipeline(
+        device.wgpu_device(),
         IwTessPipelineKey {
             target: format,
             samples: 1,
@@ -737,7 +757,7 @@ fn prepare_saved_screen(
     {
         return;
     }
-    let texture = device.create_texture(&TextureDescriptor {
+    let texture = device.wgpu_device().create_texture(&TextureDescriptor {
         label: Some("iw_tess_saved_screen"),
         size,
         mip_level_count: 1,
@@ -748,7 +768,9 @@ fn prepare_saved_screen(
         view_formats: &[],
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
-    let sampler = device.create_sampler(&SamplerDescriptor::default());
+    let sampler = device
+        .wgpu_device()
+        .create_sampler(&SamplerDescriptor::default());
     // Resizing invalidates the frozen image; only a new flash may capture again.
     saved.captured = false;
     saved.copy = Some(SavedScreenCopy {
@@ -765,7 +787,6 @@ fn prepare_hud_blood(
     extracted: Res<ExtractedIwTess>,
     views: Query<&ViewTarget, With<Camera3d>>,
     device: Res<RenderDevice>,
-    cache: Res<PipelineCache>,
     queue: Res<RenderQueue>,
     mut gpu: ResMut<HudBloodGpu>,
 ) {
@@ -783,7 +804,7 @@ fn prepare_hud_blood(
         .is_none_or(|port| !port.matches(blood, format))
     {
         gpu.port = None;
-        match super::hud_blood::BloodPortGpu::create(blood, format, &device, &cache) {
+        match super::hud_blood::BloodPortGpu::create(blood, format, &device) {
             Ok(port) => {
                 gpu.port = Some(port);
                 gpu.refusal = None;
@@ -816,7 +837,6 @@ fn prepare_hud_blood(
 
 pub(super) fn register(app: &mut App) {
     super::shellshock_screen::register(app);
-    bevy::asset::embedded_asset!(app, "iw_tess.wgsl");
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         return;
     };
@@ -824,7 +844,6 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<ExtractedIwTess>()
         .init_resource::<HudBloodGpu>()
         .init_resource::<SavedScreenGpu>()
-        .init_resource::<SpecializedRenderPipelines<IwTessPipeline>>()
         .add_systems(RenderStartup, init_pipeline)
         .add_systems(ExtractSchedule, extract_iw_tess)
         .add_systems(
@@ -835,10 +854,39 @@ pub(super) fn register(app: &mut App) {
                 prepare_saved_screen.in_set(RenderSystems::PrepareResources),
             ),
         )
-        .add_systems(
-            Core3d,
-            draw_iw_tess
-                .in_set(Core3dSystems::PostProcess)
-                .after(super::postfx::PostFxSet),
+        .add_systems(NativeSceneView, draw_iw_tess.in_set(NativeViewStage::Hud));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn native_ui_pipeline_and_binding_create() {
+        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
+        let adapter = futures_lite::future::block_on(
+            instance.request_adapter(&RequestAdapterOptions::default()),
+        )
+        .expect("GPU adapter");
+        let (device, _queue) =
+            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
+                .expect("GPU device");
+        let scope = device.push_error_scope(ErrorFilter::Validation);
+        let mut registry = IwTessPipeline::new(&device);
+        let key = IwTessPipelineKey {
+            target: TextureFormat::Rgba8Unorm,
+            samples: 1,
+            state: None,
+        };
+        assert_eq!(
+            registry.pipeline(&device, key),
+            registry.pipeline(&device, key)
         );
+        let image = gpu_core::texture::ColourTarget::new(&device, "synthetic UI texture", 4, 4);
+        let sampler = device.create_sampler(&Default::default());
+        let _bind = registry.bind(&device, &image.linear, &sampler);
+        let error = futures_lite::future::block_on(scope.pop());
+        assert!(error.is_none(), "{error:?}");
+    }
 }

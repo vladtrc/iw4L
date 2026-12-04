@@ -3,14 +3,13 @@ use std::sync::Arc;
 use asset_audio::{SoundCatalog, load_mp_sound_bank};
 use asset_transport::GamesRoot;
 use assets::{NamespaceSoundIwd, NamespaceTrees};
+use async_task::Task;
 use bevy::ecs::system::SystemParam;
-use bevy::{
-    prelude::*,
-    tasks::{AsyncComputeTaskPool, Task, TaskPool, futures_lite::future},
-};
+use bevy::prelude::*;
 use frame::{
     ClientSet, LaunchIdentity, UiPlayMusic, UiPlaySound, UiStopMusic, register_ui_contracts,
 };
+use futures_lite::future;
 
 use crate::{
     ClipStore, SoundClass,
@@ -71,9 +70,7 @@ fn start_frontend_audio_prepare(
     identity: Option<Res<LaunchIdentity>>,
     silent: Option<Res<crate::AudioSilent>>,
     loading: (
-        Option<Res<assets::MatchLoadBusy>>,
-        Option<Res<assets::MatchLoadRequest>>,
-        Option<Res<assets::MatchLoadAccepted>>,
+        Option<Res<assets::LoadRuntime>>,
         Option<Res<crate::ambient::SoundBankCompose>>,
     ),
     scope: Res<State<frame::MatchScope>>,
@@ -82,10 +79,8 @@ fn start_frontend_audio_prepare(
     if frontend.is_some() || running.is_some() || silent.is_some() {
         return;
     }
-    let (busy, request, accepted, walk) = loading;
-    if busy.is_some_and(|busy| busy.0)
-        || request.is_some()
-        || accepted.is_some()
+    let (load, walk) = loading;
+    if load.is_some_and(|state| state.pending())
         || *scope.get() == frame::MatchScope::Loading
         || walk.is_some()
     {
@@ -98,8 +93,8 @@ fn start_frontend_audio_prepare(
         return;
     }
     let games = GamesRoot(identity.games_root.clone());
-    let pool = AsyncComputeTaskPool::get_or_init(TaskPool::default);
-    let task = pool.spawn(async move {
+
+    let task = assets::spawn_load(async move {
         let mut lines = Vec::new();
         let bank = match load_mp_sound_bank(&games, FRONTEND_SOUND_ZONE) {
             Ok(loaded) => {

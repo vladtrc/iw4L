@@ -83,7 +83,7 @@ pub(crate) fn route(
     mut commands: MessageReader<ConsoleCommand>,
     mut output: ConsoleEcho,
     weapons: Option<Res<PreparedWeapons>>,
-    animations: Option<Res<PreparedXAnims>>,
+    animations: Option<Res<assets::PreparedModelContent>>,
     mut viewmodel: Option<ResMut<SessionViewmodel>>,
 ) {
     for command in commands.read().filter(|cmd| cmd.name == "anim") {
@@ -95,7 +95,10 @@ pub(crate) fn route(
             output.write(USAGE);
             continue;
         }
-        let (Some(weapons), Some(animations)) = (weapons.as_deref(), animations.as_deref()) else {
+        let (Some(weapons), Some(animations)) = (
+            weapons.as_deref(),
+            animations.as_deref().map(|state| &state.animations),
+        ) else {
             output.write("anim: weapon animations are not loaded");
             continue;
         };

@@ -1,5 +1,3 @@
-use bevy::prelude::Resource;
-
 use crate::asset_graph::DestructibleDeathRow;
 use asset_anim::XAnimCatalog;
 use asset_game::WeaponRegistry;
@@ -60,10 +58,12 @@ pub struct PreparedMap {
     pub gaps: PreparedGaps,
 }
 
-#[derive(Clone, Debug, Default, Resource)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedKillstreaks(pub Vec<String>);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedWeapons(std::sync::Arc<WeaponRegistry>);
 
 #[derive(Clone, Copy)]
@@ -97,22 +97,23 @@ impl PreparedWeapons {
     }
 }
 
-#[derive(Clone, Debug, Default, Resource)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Clone, Debug, Default)]
 pub struct MatchType10SoundHints(pub Vec<String>);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedFpvMeshes(pub std::sync::Arc<FpvMeshCatalog>);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedBodies(pub std::sync::Arc<BodyMeshCatalog>);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedWorldWeapons(pub std::sync::Arc<WorldWeaponCatalog>);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedProjectileMeshes(pub asset_model::ProjectileMeshCatalog);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedXModelWalkCensus {
     pub walked_n: usize,
 
@@ -145,16 +146,37 @@ impl PreparedXModelWalkCensus {
     }
 }
 
-#[derive(Clone, Debug, Default, Resource)]
-pub struct PreparedXAnims(pub std::sync::Arc<XAnimCatalog>);
+#[derive(Clone, Debug)]
+pub struct PreparedXAnims(
+    pub std::sync::Arc<XAnimCatalog>,
+    pub std::sync::Arc<asset_anim::PlayerAnimSources>,
+    pub std::sync::Arc<asset_game::SoldierPresentations>,
+);
 
-#[derive(Clone, Debug, Default, Resource)]
+impl PreparedXAnims {
+    pub fn soldiers(&self) -> &asset_game::SoldierPresentations {
+        &self.2
+    }
+
+    pub fn sources(&self) -> &asset_anim::PlayerAnimSources {
+        &self.1
+    }
+}
+
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+pub struct PreparedSceneModels(pub asset_world::MapXModelSceneCatalog);
+
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+pub struct ActiveUiImages(pub asset_material::UiImagePublication);
+
+#[derive(Clone, Debug, Default)]
 pub struct PreparedDestructibleDeath(pub Vec<DestructibleDeathRow>);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedLocalizedStrings(pub asset_game::LocalizeCatalog);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Clone, Debug, Default)]
 pub struct SessionCompass {
     pub namespace: Option<asset_core::FamilyId>,
     pub worlds: std::collections::BTreeMap<asset_core::atlas::WorldId, SessionCompass>,
@@ -176,9 +198,6 @@ impl SessionCompass {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Resource, PartialEq, Eq)]
-pub struct PreparedBodyClips(pub bool);
-
 impl crate::PreparedCapabilities {
     pub fn prepare(prepared: &crate::PreparedMatch) -> Self {
         let has_weapon = |namespace, predicate: fn(&str) -> bool| {
@@ -196,7 +215,7 @@ impl crate::PreparedCapabilities {
             )
         };
         Self::from_content(
-            frame::WorldProducts::from_walk(prepared.materials.products_id),
+            runtime_contracts::WorldProducts::from_walk(prepared.materials.products_id),
             &prepared.fx,
             prepared.scripts.fx_references(),
             asset_game::WeaponPresentationInputs {
@@ -206,4 +225,38 @@ impl crate::PreparedCapabilities {
             },
         )
     }
+}
+
+/// Runtime publication of the prepared HUD catalog.
+#[derive(Clone)]
+pub struct CampaignHudCatalog(pub std::sync::Arc<asset_game::MenuCatalog>);
+
+/// Runtime publication of the active session settings.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct SessionTeamSettings(pub asset_game::MapTeamSettings);
+
+/// Frontend catalog ownership, independent of loader data types.
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Default)]
+pub struct FrontendContent {
+    pub menus: asset_game::MenuCatalog,
+    pub strings: asset_game::LocalizeCatalog,
+}
+
+/// Immutable presentation catalogs of one installed session.
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+pub struct SessionPresentation {
+    pub strings: PreparedLocalizedStrings,
+    pub campaign: Option<CampaignHudCatalog>,
+    pub teams: SessionTeamSettings,
+}
+
+/// The immutable geometry and animation catalogs installed together.
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+pub struct PreparedModelContent {
+    pub bodies: PreparedBodies,
+    pub fpv_meshes: PreparedFpvMeshes,
+    pub world_weapons: PreparedWorldWeapons,
+    pub projectiles: PreparedProjectileMeshes,
+    pub animations: PreparedXAnims,
 }

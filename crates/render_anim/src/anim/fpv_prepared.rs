@@ -1,3 +1,4 @@
+use render_scene::TextureHandle;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -6,7 +7,7 @@ use asset_anim::XAnimCatalog;
 use asset_game::{WEAPON_ANIM_SLOTS, WeaponAnimations, WeaponFpvFacts};
 use asset_material::TS_COLOR_MAP;
 use asset_model::FpvMeshCatalog;
-use assets::{AssetEdge, FpvMeshIndex, PreparedFpvMeshes, PreparedWeapons, PreparedXAnims};
+use assets::{AssetEdge, FpvMeshIndex, PreparedWeapons};
 use bevy::prelude::*;
 use render_material::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
 use render_scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
@@ -52,7 +53,7 @@ struct FpvPreparationJob {
     camouflage_materials: Vec<usize>,
     next_camouflage: usize,
     admission: FpvMaterialAdmission,
-    image_cache: HashMap<u32, Handle<Image>>,
+    image_cache: HashMap<u32, TextureHandle>,
 
     layouts_queue: Vec<(usize, Option<[u32; 6]>)>,
     next_layout: usize,
@@ -969,24 +970,26 @@ fn refused_table(
 pub struct PrepareFpvInputs<'w> {
     viewer: net::LocalPresentation<'w>,
     weapons: Option<Res<'w, PreparedWeapons>>,
-    fpv_meshes: Option<Res<'w, PreparedFpvMeshes>>,
-    xanims: Option<Res<'w, PreparedXAnims>>,
+    models: Option<Res<'w, assets::PreparedModelContent>>,
     tess: Res<'w, TessMaterials>,
     lighting: Option<Res<'w, WorldModelLightingAtlas>>,
-    load: Option<Res<'w, assets::MapLoadProcess>>,
+    load: Option<Res<'w, assets::LoadRuntime>>,
 }
 
 pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<PreparedFpv>) {
     let PrepareFpvInputs {
         viewer,
         weapons,
-        fpv_meshes,
-        xanims,
+        models,
         tess,
         lighting,
         load,
     } = inputs;
-    let (Some(weapons), Some(fpv_meshes), Some(xanims)) = (weapons, fpv_meshes, xanims) else {
+    let (Some(weapons), Some(fpv_meshes), Some(xanims)) = (
+        weapons,
+        models.as_deref().map(|state| &state.fpv_meshes),
+        models.as_deref().map(|state| &state.animations),
+    ) else {
         if prepared.table.is_some() || prepared.job.is_some() {
             prepared.clear();
         }
@@ -1010,7 +1013,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         weapons: Arc::clone(weapons.registry()),
         meshes: Arc::clone(&fpv_meshes.0),
         clips: Arc::clone(&xanims.0),
-        atlas: lighting.as_ref().map(|atlas| atlas.image.id()),
+        atlas: lighting.as_ref().map(|atlas| atlas.image.clone()),
     };
     if prepared.job.is_none()
         && prepared
@@ -1057,6 +1060,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         }
         let progress = load
             .as_deref()
+            .and_then(|state| state.process.as_ref())
             .filter(|process| !process.is_complete())
             .map(|process| {
                 process

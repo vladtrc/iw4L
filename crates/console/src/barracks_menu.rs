@@ -36,13 +36,14 @@ fn localized(loc: &asset_game::LocalizeCatalog, key: &str) -> String {
 
 pub(crate) fn route(
     mut commands: MessageReader<ConsoleCommand>,
-    catalog: Res<asset_game::MenuCatalog>,
-    loc: Res<asset_game::LocalizeCatalog>,
+    frontend: Res<assets::FrontendContent>,
     settings: Res<frame::GameSettings>,
     mut profile: ResMut<BarracksProfile>,
     mut state: Local<BarracksMenuState>,
     mut dvars: ResMut<UiMenuDvars>,
 ) {
+    let catalog = &frontend.menus;
+    let loc = &frontend.strings;
     if !profile.loaded {
         commands.read().for_each(drop);
         return;

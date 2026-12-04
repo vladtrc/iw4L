@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bevy::tasks::{TaskPool, TaskPoolBuilder};
+use rayon::{ThreadPool, ThreadPoolBuilder};
 
 use crate::{LoadedWorld, PreparedGaps, PreparedMap, PreparedWorld, lane};
 use asset_anim::{XAnimBuild, XAnimCatalog};
@@ -66,22 +66,42 @@ pub fn load_workers() -> usize {
         .map_or(1, |n| n.saturating_sub(2).max(1))
 }
 
-pub fn load_pool() -> &'static TaskPool {
-    static POOL: std::sync::OnceLock<TaskPool> = std::sync::OnceLock::new();
+pub fn load_pool() -> &'static ThreadPool {
+    static POOL: std::sync::OnceLock<ThreadPool> = std::sync::OnceLock::new();
     POOL.get_or_init(|| {
-        TaskPoolBuilder::new()
+        ThreadPoolBuilder::new()
             .num_threads(load_workers())
-            // Native zone parsers carry bounded capture tables on the stack.
-            // The debug IW4 world path exceeds the platform's 2 MiB default.
+            // Native parsers carry bounded capture tables on the stack.
             .stack_size(8 * 1024 * 1024)
-            .thread_name("iw4l load".to_owned())
-            .on_thread_spawn(|| {
-                if let Some(cpus) = PROCESS_CPUS.get() {
-                    set_thread_cpus(cpus);
-                }
-            })
+            .thread_name(|index| format!("iw4l load {index}"))
+            .start_handler(|_| use_process_cpus())
             .build()
+            .expect("load worker pool")
     })
+}
+
+/// Schedule a future on the same bounded worker pool used for CPU-side load
+/// work. A pending future gives its worker back rather than blocking it.
+pub fn spawn_load<T: Send + 'static>(
+    future: impl std::future::Future<Output = T> + Send + 'static,
+) -> async_task::Task<T> {
+    spawn_on(load_pool(), future)
+}
+
+fn spawn_on<T: Send + 'static>(
+    pool: &'static ThreadPool,
+    future: impl std::future::Future<Output = T> + Send + 'static,
+) -> async_task::Task<T> {
+    let (runnable, task) = async_task::Builder::new().propagate_panic(true).spawn(
+        |_| future,
+        move |runnable: async_task::Runnable| {
+            pool.spawn_fifo(move || {
+                runnable.run();
+            });
+        },
+    );
+    runnable.schedule();
+    task
 }
 
 #[cfg(target_os = "linux")]
@@ -109,7 +129,7 @@ pub struct PreparedAtlasWorld {
 }
 
 pub struct PreparedMatch {
-    pub campaign_hud: Option<asset_game::CampaignHudCatalog>,
+    pub campaign_hud: Option<crate::CampaignHudCatalog>,
     pub profile: asset_core::RuntimeProfile,
     pub ui_images: asset_material::UiImagePublication,
     pub scripts: crate::ScriptSources,
@@ -156,3 +176,48 @@ pub enum MatchLoadOutcome {
 }
 
 mod atlas_dynents;
+
+#[cfg(test)]
+mod loader_pool_tests {
+    use super::*;
+    use rayon::prelude::*;
+    use std::sync::{OnceLock, mpsc};
+    use std::time::Duration;
+
+    #[test]
+    fn nested_future_and_cpu_work_complete_on_one_worker() {
+        static POOL: OnceLock<ThreadPool> = OnceLock::new();
+        let pool = POOL.get_or_init(|| ThreadPoolBuilder::new().num_threads(1).build().unwrap());
+        let (sender, receiver) = mpsc::channel();
+        spawn_on(pool, async move {
+            let child = spawn_on(pool, async move {
+                pool.install(|| (1..=10u32).into_par_iter().sum::<u32>())
+            });
+            sender.send(child.await).unwrap();
+        })
+        .detach();
+        assert_eq!(receiver.recv_timeout(Duration::from_secs(10)), Ok(55));
+    }
+    #[test]
+    fn cancel_pending_future_releases_owned_values() {
+        static POOL: OnceLock<ThreadPool> = OnceLock::new();
+        let pool = POOL.get_or_init(|| ThreadPoolBuilder::new().num_threads(1).build().unwrap());
+        let (started, running) = mpsc::channel();
+        let (dropped, finished) = mpsc::channel();
+        struct NotifyOnDrop(mpsc::Sender<()>);
+        impl Drop for NotifyOnDrop {
+            fn drop(&mut self) {
+                let _ = self.0.send(());
+            }
+        }
+        let marker = NotifyOnDrop(dropped);
+        let task = spawn_on(pool, async move {
+            let _marker = marker;
+            started.send(()).unwrap();
+            std::future::pending::<()>().await;
+        });
+        assert_eq!(running.recv_timeout(Duration::from_secs(10)), Ok(()));
+        drop(task);
+        assert_eq!(finished.recv_timeout(Duration::from_secs(10)), Ok(()));
+    }
+}

@@ -83,7 +83,7 @@ pub(crate) struct WeaponCompletionState(Option<(u32, Vec<String>)>);
 
 pub(crate) fn refresh_weapon_arg_completions(
     weapons: Res<PreparedWeapons>,
-    animations: Option<Res<assets::PreparedXAnims>>,
+    animations: Option<Res<assets::PreparedModelContent>>,
     killstreaks: Option<Res<assets::prepared::PreparedKillstreaks>>,
     presented: Res<PresentedSnapshot>,
     local: Res<LocalPresentClient>,
@@ -130,7 +130,8 @@ pub(crate) fn refresh_weapon_arg_completions(
     };
     completions.publish(Some(WeaponArgCompletions {
         give: weapon_completions(&weapons),
-        animation_catalog: animations.map(|clips| ((*weapons).clone(), (*clips).clone())),
+        animation_catalog: animations
+            .map(|content| ((*weapons).clone(), content.animations.clone())),
         attach: if held == 0 {
             Vec::new()
         } else {

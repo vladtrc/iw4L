@@ -1,7 +1,7 @@
-use bevy::core_pipeline::tonemapping::Tonemapping;
 use bevy::prelude::*;
 use bevy::render::render_resource::TextureUsages;
 use bevy::render::view::Msaa;
+use render_scene::TextureHandle;
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 use crate::prepare::scene::camera::{FlyCamera, FpvLens, transform_from_iw_view};
@@ -17,9 +17,10 @@ pub(crate) fn camera_far_inches(radius: f32) -> f32 {
 pub fn place(
     commands: &mut Commands,
     scene: &mut WorldScene,
-    images: &mut Assets<Image>,
-    exact_material_handles: Vec<Option<Handle<Image>>>,
-    reflection_probe_handles: Vec<Option<Handle<Image>>>,
+    device: &bevy::render::renderer::RenderDevice,
+    queue: &bevy::render::renderer::RenderQueue,
+    exact_material_handles: Vec<Option<TextureHandle>>,
+    reflection_probe_handles: Vec<Option<TextureHandle>>,
     lightmap_handles: Vec<Option<RuntimeLightmapHandles>>,
 ) {
     let _batches = std::mem::take(&mut scene.batches);
@@ -31,7 +32,11 @@ pub fn place(
     let dyn_ent_brush_n = scene.dyn_ent_brush_n;
     let model_lighting_atlas = if scene.light_grid.is_some() {
         lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS).map(|dims| {
-            crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas::new(images, dims)
+            crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas::new(
+                device.wgpu_device(),
+                queue,
+                dims,
+            )
         })
     } else {
         None
@@ -249,7 +254,7 @@ pub fn place(
     );
 
     {
-        let value = map_xmodel_scene_assets;
+        let value = assets::PreparedSceneModels(map_xmodel_scene_assets);
         commands.queue(move |world: &mut World| {
             frame::scope::insert(world, value, frame::MatchScope::Live);
         });
@@ -335,8 +340,6 @@ pub fn place(
             ..default()
         },
         frame::DisplayEncodedCamera,
-        Tonemapping::None,
-        bevy::render::view::DebandDither::Disabled,
         Msaa::Off,
         Transform::IDENTITY,
         Projection::Perspective(PerspectiveProjection {

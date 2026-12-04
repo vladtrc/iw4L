@@ -1,4 +1,4 @@
-import bevy_render::view::View;
+struct View { clip_from_world: mat4x4<f32>, }
 
 @group(0) @binding(0) var<uniform> view: View;
 

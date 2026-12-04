@@ -7,6 +7,7 @@ use assets::FpvMeshIndex;
 use bevy::prelude::*;
 use render_material::RuntimeMaterialCatalog;
 use render_scene::SmodelPassMaterial;
+use render_scene::TextureHandle;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -144,8 +145,8 @@ impl FpvWeaponTable {
         meshes: &Arc<FpvMeshCatalog>,
         clips: &Arc<XAnimCatalog>,
         materials: &Arc<RuntimeMaterialCatalog>,
-        images: &Arc<Vec<Option<Handle<Image>>>>,
-        atlas: Option<bevy::asset::AssetId<Image>>,
+        images: &Arc<Vec<Option<TextureHandle>>>,
+        atlas: Option<TextureHandle>,
     ) -> Result<BoundFpvTable<'a>, &'static str> {
         if self.owner.weapons.revision() != weapons.revision()
             || !Arc::ptr_eq(&self.owner.meshes, meshes)
@@ -195,11 +196,11 @@ impl FpvWeaponTable {
 pub(super) struct FpvPreparationOwner {
     pub(super) weapon_visuals: Vec<(u32, u32)>,
     pub(super) materials: Arc<RuntimeMaterialCatalog>,
-    pub(super) images: Arc<Vec<Option<Handle<Image>>>>,
+    pub(super) images: Arc<Vec<Option<TextureHandle>>>,
     pub(super) weapons: Arc<WeaponRegistry>,
     pub(super) meshes: Arc<FpvMeshCatalog>,
     pub(super) clips: Arc<XAnimCatalog>,
-    pub(super) atlas: Option<bevy::asset::AssetId<Image>>,
+    pub(super) atlas: Option<TextureHandle>,
 }
 
 impl FpvPreparationOwner {
@@ -253,23 +254,26 @@ impl<'a> BoundFpvTable<'a> {
 #[derive(bevy::ecs::system::SystemParam)]
 pub struct FpvOwnerInputs<'w> {
     pub(crate) weapons: Option<Res<'w, assets::PreparedWeapons>>,
-    pub(crate) meshes: Option<Res<'w, assets::PreparedFpvMeshes>>,
-    pub(crate) clips: Option<Res<'w, assets::PreparedXAnims>>,
+    models: Option<Res<'w, assets::PreparedModelContent>>,
     tess: Option<Res<'w, render_scene::TessMaterials>>,
     lighting: Option<Res<'w, render_scene::WorldModelLightingAtlas>>,
 }
 
 impl FpvOwnerInputs<'_> {
+    pub(crate) fn meshes(&self) -> Option<&assets::PreparedFpvMeshes> {
+        self.models.as_deref().map(|state| &state.fpv_meshes)
+    }
+
     pub(crate) fn bind<'a>(&self, table: &'a FpvWeaponTable) -> Option<BoundFpvTable<'a>> {
         let tess = self.tess.as_ref()?;
         table
             .bind(
                 self.weapons.as_ref()?.registry(),
-                &self.meshes.as_ref()?.0,
-                &self.clips.as_ref()?.0,
+                &self.meshes()?.0,
+                &self.models.as_deref()?.animations.0,
                 tess.catalog(),
                 &tess.material_images,
-                self.lighting.as_ref().map(|atlas| atlas.image.id()),
+                self.lighting.as_ref().map(|atlas| atlas.image.clone()),
             )
             .ok()
     }

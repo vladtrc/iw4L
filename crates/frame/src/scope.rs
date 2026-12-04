@@ -1,32 +1,12 @@
-use bevy::ecs::message::MessageCursor;
-use bevy::ecs::schedule::ScheduleLabel;
-use bevy::prelude::*;
-use bevy::state::{app::StatesPlugin, state::StateTransitionSystems};
+use bevy_app::prelude::*;
+use bevy_ecs::message::MessageCursor;
+use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::ScheduleLabel;
+use bevy_state::prelude::*;
+use bevy_state::{app::StatesPlugin, state::StateTransitionSystems};
 use std::any::{TypeId, type_name};
 
-#[derive(States, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub enum MatchScope {
-    #[default]
-    Absent,
-    Loading,
-    Live,
-}
-
-#[derive(SubStates, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-#[source(MatchScope = MatchScope::Live)]
-pub enum RoundPhase {
-    #[default]
-    Between,
-    Playing,
-}
-
-#[derive(SubStates, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-#[source(MatchScope = MatchScope::Live)]
-pub enum Timeline {
-    #[default]
-    Live,
-    Killcam,
-}
+pub use runtime_contracts::{LifecycleState, MatchScope, RoundPhase, Timeline};
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ScopeCommit;
@@ -132,6 +112,11 @@ impl Plugin for ScopePlugin {
             .add_sub_state::<RoundPhase>()
             .add_sub_state::<Timeline>()
             .init_resource::<ScopeRegistry>()
+            .init_resource::<LifecycleState>()
+            .add_systems(
+                StateTransition,
+                mirror_native_lifecycle.before(StateTransitionSystems::DependentTransitions),
+            )
             .init_resource::<crate::Retiring>()
             .add_systems(
                 StateTransition,
@@ -157,8 +142,15 @@ impl Plugin for ScopePlugin {
             PostUpdate.intern(),
             Last.intern(),
         ] {
-            app.configure_sets(schedule, InMatch.run_if(in_state(MatchScope::Live)))
-                .configure_sets(schedule, InRound.run_if(in_state(RoundPhase::Playing)));
+            app.configure_sets(
+                schedule,
+                InMatch.run_if(|state: Res<LifecycleState>| state.scope == MatchScope::Live),
+            )
+            .configure_sets(
+                schedule,
+                InRound
+                    .run_if(|state: Res<LifecycleState>| state.round == Some(RoundPhase::Playing)),
+            );
         }
         app.configure_sets(
             PostUpdate,
@@ -168,7 +160,7 @@ impl Plugin for ScopePlugin {
                 crate::RenderSet::FrontendPrepare,
                 crate::RenderSet::Fx,
             )
-                .run_if(in_state(MatchScope::Live)),
+                .run_if(|state: Res<LifecycleState>| state.scope == MatchScope::Live),
         );
         app.add_systems(
             Update,
@@ -184,6 +176,25 @@ impl Plugin for ScopePlugin {
         if cfg!(debug_assertions) {
             app.add_systems(Last, verify_registry.after(ScopeCommit));
         }
+    }
+}
+
+// The only remaining bridge that writes the framework's NextState values.
+fn mirror_native_lifecycle(
+    mut native: ResMut<LifecycleState>,
+    mut scope: ResMut<NextState<MatchScope>>,
+    mut round: ResMut<NextState<RoundPhase>>,
+    mut timeline: ResMut<NextState<Timeline>>,
+) {
+    let changes = native.commit();
+    if let Some(target) = changes.scope {
+        scope.set(target);
+    }
+    if let Some(target) = changes.round {
+        round.set(target);
+    }
+    if let Some(target) = changes.timeline {
+        timeline.set(target);
     }
 }
 
@@ -258,7 +269,7 @@ fn retire_state<S: States>(
             registry.retirement_serial = registry.retirement_serial.wrapping_add(1);
             registry.retired_resources = actions.len();
         }
-        let mut entities = world.query_filtered::<&DespawnOnExit<S>, bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>>();
+        let mut entities = world.query_filtered::<&DespawnOnExit<S>, bevy_ecs::query::Allow<bevy_ecs::entity_disabling::Disabled>>();
         assert!(
             !entities.iter(world).any(|owner| owner.0 == state),
             "scope entity survived exit of {label}"
@@ -277,10 +288,8 @@ fn verify_registry(world: &World) {
                 row.label
             );
         }
-        let install_pending = matches!(
-            world.resource::<NextState<MatchScope>>(),
-            NextState::Pending(MatchScope::Live)
-        );
+        let install_pending =
+            world.resource::<LifecycleState>().pending_scope() == Some(MatchScope::Live);
         if !install_pending {
             assert!(
                 (row.lifecycle.staging_empty)(world),
@@ -568,5 +577,49 @@ fn capture_census(world: &mut World) {
         .zip(live)
     {
         row.live = live;
+    }
+}
+
+#[cfg(test)]
+mod native_lifecycle_bridge_tests {
+    use super::*;
+    #[derive(Resource, Default)]
+    struct LiveValue;
+
+    #[test]
+    fn native_lifecycle_drives_legacy_scope_install_and_retirement() {
+        let mut app = App::new();
+        app.scoped::<LiveValue>(MatchScope::Live);
+        app.world_mut()
+            .resource_mut::<LifecycleState>()
+            .request_scope(MatchScope::Live);
+        app.world_mut().run_schedule(StateTransition);
+        assert!(app.world().contains_resource::<LiveValue>());
+        assert_eq!(
+            app.world().resource::<State<MatchScope>>().get(),
+            &MatchScope::Live
+        );
+        assert_eq!(
+            app.world().resource::<LifecycleState>().scope,
+            MatchScope::Live
+        );
+        app.world_mut()
+            .resource_mut::<LifecycleState>()
+            .request_round(RoundPhase::Playing);
+        app.world_mut().run_schedule(StateTransition);
+        assert_eq!(
+            app.world().resource::<State<RoundPhase>>().get(),
+            &RoundPhase::Playing
+        );
+        assert_eq!(
+            app.world().resource::<LifecycleState>().round,
+            Some(RoundPhase::Playing)
+        );
+        app.world_mut()
+            .resource_mut::<LifecycleState>()
+            .request_scope(MatchScope::Absent);
+        app.world_mut().run_schedule(StateTransition);
+        assert!(!app.world().contains_resource::<LiveValue>());
+        assert_eq!(app.world().resource::<LifecycleState>().round, None);
     }
 }

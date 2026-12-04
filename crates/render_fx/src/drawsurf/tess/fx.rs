@@ -1,3 +1,4 @@
+use render_scene::TextureHandle;
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_PACKED_VERTEX;
@@ -15,7 +16,7 @@ use render_frame::PackedVertexRefusal;
 
 #[derive(Clone, Debug)]
 pub struct FxPassMaterial {
-    pub color: Option<Handle<Image>>,
+    pub color: Option<TextureHandle>,
 
     pub sort_key: u8,
 
@@ -212,7 +213,7 @@ impl FxCodeMeshPlan {
 
     pub fn begin_material_draw(
         &mut self,
-        color: Option<Handle<Image>>,
+        color: Option<TextureHandle>,
         sort_key: u8,
         material_sorted_index: Option<u32>,
     ) -> u32 {

@@ -4,10 +4,12 @@ use super::residency;
 use super::{CameraWorldPretess, ExactTessBind, NEUTRAL_VERTEX_LIGHTING};
 use crate::drawsurf::smodel_cache_gpu::SmodelCacheGpu;
 use bevy::prelude::Resource;
-use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferInitDescriptor, BufferUsages};
+use bevy::render::render_resource::{BufferDescriptor, BufferInitDescriptor, BufferUsages};
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use render_frame::{CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE};
 use render_material::MaterialGenerationId;
+use wgpu::Buffer;
+use wgpu::util::DeviceExt;
 
 #[derive(Resource, Default)]
 pub(super) struct ExactColourGeometry {
@@ -156,29 +158,35 @@ pub(super) fn upload_exact_geometry(
                 source.world().static_geometry.smodel_vertices.len(),
                 source.world().world_products.0,
             );
-            geometry.world_vertex = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_exact_colour_world_vb"),
-                contents: bytemuck::cast_slice(
-                    source.world().static_geometry.world_vertices.as_slice(),
-                ),
-                usage: BufferUsages::VERTEX,
-            }));
+            geometry.world_vertex = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_exact_colour_world_vb"),
+                    contents: bytemuck::cast_slice(
+                        source.world().static_geometry.world_vertices.as_slice(),
+                    ),
+                    usage: BufferUsages::VERTEX,
+                },
+            ));
             // Dynamic impact updates can patch this independently of static vertices.
-            geometry.world_effect = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("world_surface_effect_vb"),
-                contents: bytemuck::cast_slice(&vec![
+            geometry.world_effect = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("world_surface_effect_vb"),
+                    contents: bytemuck::cast_slice(&vec![
                     0u32;
                     geometry.static_identity.world_vertex_count
                 ]),
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-            }));
-            geometry.world_index = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_exact_colour_world_ib"),
-                contents: bytemuck::cast_slice(
-                    source.world().static_geometry.world_indices.as_slice(),
-                ),
-                usage: BufferUsages::INDEX,
-            }));
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                },
+            ));
+            geometry.world_index = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_exact_colour_world_ib"),
+                    contents: bytemuck::cast_slice(
+                        source.world().static_geometry.world_indices.as_slice(),
+                    ),
+                    usage: BufferUsages::INDEX,
+                },
+            ));
             geometry
                 .world_surface_ranges
                 .clone_from(source.world().static_geometry.world_surface_ranges.as_ref());
@@ -187,46 +195,54 @@ pub(super) fn upload_exact_geometry(
                 .clone_from(source.world().static_geometry.world_indices.as_ref());
         }
         if !source.world().static_geometry.world_layer.is_empty() {
-            geometry.world_layer = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_exact_colour_world_layer_vb"),
-                contents: source.world().static_geometry.world_layer.as_slice(),
-                usage: BufferUsages::VERTEX,
-            }));
+            geometry.world_layer = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_exact_colour_world_layer_vb"),
+                    contents: source.world().static_geometry.world_layer.as_slice(),
+                    usage: BufferUsages::VERTEX,
+                },
+            ));
         }
         if !source.world().static_geometry.smodel_vertices.is_empty()
             && !source.world().static_geometry.smodel_indices.is_empty()
         {
-            geometry.smodel_vertex = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_exact_colour_smodel_vb"),
-                contents: bytemuck::cast_slice(
-                    source.world().static_geometry.smodel_vertices.as_slice(),
-                ),
-                usage: BufferUsages::VERTEX,
-            }));
+            geometry.smodel_vertex = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_exact_colour_smodel_vb"),
+                    contents: bytemuck::cast_slice(
+                        source.world().static_geometry.smodel_vertices.as_slice(),
+                    ),
+                    usage: BufferUsages::VERTEX,
+                },
+            ));
             if source.world().static_geometry.smodel_vertex_lighting.len()
                 == source.world().static_geometry.smodel_vertices.len()
             {
                 geometry.smodel_vertex_lighting = Some(
-                    device.create_buffer_with_data(&BufferInitDescriptor {
-                        label: Some("iw4_exact_colour_smodel_vertex_lighting_vb"),
-                        contents: bytemuck::cast_slice(
-                            source
-                                .world()
-                                .static_geometry
-                                .smodel_vertex_lighting
-                                .as_slice(),
-                        ),
-                        usage: BufferUsages::VERTEX,
-                    }),
+                    device
+                        .wgpu_device()
+                        .create_buffer_init(&BufferInitDescriptor {
+                            label: Some("iw4_exact_colour_smodel_vertex_lighting_vb"),
+                            contents: bytemuck::cast_slice(
+                                source
+                                    .world()
+                                    .static_geometry
+                                    .smodel_vertex_lighting
+                                    .as_slice(),
+                            ),
+                            usage: BufferUsages::VERTEX,
+                        }),
                 );
             }
-            geometry.smodel_index = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_exact_colour_smodel_ib"),
-                contents: bytemuck::cast_slice(
-                    source.world().static_geometry.smodel_indices.as_slice(),
-                ),
-                usage: BufferUsages::INDEX,
-            }));
+            geometry.smodel_index = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_exact_colour_smodel_ib"),
+                    contents: bytemuck::cast_slice(
+                        source.world().static_geometry.smodel_indices.as_slice(),
+                    ),
+                    usage: BufferUsages::INDEX,
+                },
+            ));
             geometry.smodel_surface_ranges.clone_from(
                 source
                     .world()
@@ -301,13 +317,13 @@ pub(super) fn upload_exact_geometry(
         }
     } else {
         if fx_kind == 2 {
-            geometry.fx_vertex = Some(device.create_buffer(&BufferDescriptor {
+            geometry.fx_vertex = Some(device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some("iw4_code_mesh_vb"),
                 size: u64::from(CODE_MESH_VERT_CAP) * u64::from(CODE_MESH_VERT_STRIDE),
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-            geometry.fx_index = Some(device.create_buffer(&BufferDescriptor {
+            geometry.fx_index = Some(device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some("iw4_code_mesh_ib"),
                 size: u64::from(CODE_MESH_INDEX_CAP) * 4,
                 usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
@@ -360,12 +376,13 @@ fn ensure_neutral_vertex_lighting(geometry: &mut ExactColourGeometry, device: &R
         return;
     }
     let count = need.next_power_of_two();
-    geometry.neutral_vertex_lighting =
-        Some(device.create_buffer_with_data(&BufferInitDescriptor {
+    geometry.neutral_vertex_lighting = Some(device.wgpu_device().create_buffer_init(
+        &BufferInitDescriptor {
             label: Some("iw4_exact_colour_neutral_vertex_lighting_vb"),
             contents: bytemuck::cast_slice(&vec![NEUTRAL_VERTEX_LIGHTING; count]),
             usage: BufferUsages::VERTEX,
-        }));
+        },
+    ));
     geometry.neutral_vertex_lighting_count = count;
 }
 
@@ -397,14 +414,14 @@ fn upload_particle_cloud(
     let vertex_stride = fx_iw4::GFX_POS_TEX_VERTEX_STRIDE;
     let index_stride = size_of::<u32>();
     mesh.vertex.reserve(
-        device,
+        device.wgpu_device(),
         "iw4_exact_colour_sparkcloud_vb",
         BufferUsages::VERTEX,
         vertex_count,
         vertex_stride,
     );
     mesh.index.reserve(
-        device,
+        device.wgpu_device(),
         "iw4_exact_colour_sparkcloud_ib",
         BufferUsages::INDEX,
         index_count,
@@ -492,14 +509,14 @@ fn upload_retained_mesh(
         return;
     }
     mesh.vertex.reserve(
-        device,
+        device.wgpu_device(),
         src.labels.0,
         BufferUsages::VERTEX,
         src.vertex_count,
         src.vertex_stride,
     );
     mesh.index.reserve(
-        device,
+        device.wgpu_device(),
         src.labels.1,
         BufferUsages::INDEX,
         src.index_count,
@@ -557,14 +574,14 @@ fn upload_xmodel_streams(
         XModelUpload::Rewrite { vertices, indices } => (vertices, indices),
         XModelUpload::Grow => {
             geometry.xmodel.vertex.reserve(
-                device,
+                device.wgpu_device(),
                 "iw4_exact_colour_xmodel_vb",
                 BufferUsages::VERTEX | BufferUsages::STORAGE,
                 verts,
                 asset_iw4::size::GFX_PACKED_VERTEX,
             );
             geometry.xmodel.index.reserve(
-                device,
+                device.wgpu_device(),
                 "iw4_exact_colour_xmodel_ib",
                 BufferUsages::INDEX,
                 indices,

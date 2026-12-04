@@ -1,7 +1,6 @@
 use super::{
     ArenaPack, Buffer, MaterialGenerationId, PackDraw, PreparedExactDraw, RunPackCache, TableEpoch,
 };
-use bevy::tasks::{ComputeTaskPool, TaskPool};
 use dpvs_iw4::GfxDrawSurf;
 use render_backend::MaterialRunCensus;
 
@@ -13,16 +12,16 @@ use super::{
     ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
     ExactTessBind, ExtractedColourRefs, ExtractedRenderFrameProducts, ExtractedView, FrameProduct,
     FrameProductKind, FrameProductStatus, GpuConstantArena, GpuSubmitRefusal, Mat4,
-    MaterialExecView, MaterialRefusal, MaterialRunExecutor, Msaa, PipelineCache,
-    PipelineWaitCensus, PrepareCost, PrepareTextureTables, PreparedColourRow, PublishedRenderFrame,
-    Query, RenderDevice, RenderQueue, Res, ResMut, ResidentShadowStaticDraws, Resource,
-    RetainedDrawKind, RuntimeShaderStage, RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT,
-    SamplerTable, SceneDepthTexture, SceneTextureState, SceneTextureTables, ShadowSubmitScratch,
+    MaterialExecView, MaterialRefusal, MaterialRunExecutor, Msaa, PipelineWaitCensus, PrepareCost,
+    PrepareTextureTables, PreparedColourRow, PublishedRenderFrame, Query, RenderDevice,
+    RenderQueue, Res, ResMut, ResidentShadowStaticDraws, Resource, RetainedDrawKind,
+    RuntimeShaderStage, RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT, SamplerTable,
+    SceneDepthTexture, SceneTextureState, SceneTextureTables, ShadowSubmitScratch,
     ShadowTextureTable, ShadowmapSpotArena, ShadowmapSpotGpu, ShadowmapSunArena, ShadowmapSunGpu,
-    SmodelCacheGpu, SpecializedRenderPipelines, UnsupportedStateCensus, Vec3, Vec4, ViewTarget,
-    With, WorldPretessLayout, as_u32, bind_world_packed_rows, bsp_draw_source, bsp_kind_index,
-    build_colour_row_plan, colour_census_clock, colour_census_ms, colour_draw_at, colour_pack_key,
-    colour_tech_at, draw_surf_list_work_colour, empty_world_run_gather, exec_tables, floatz,
+    SmodelCacheGpu, UnsupportedStateCensus, Vec3, Vec4, ViewTarget, With, WorldPretessLayout,
+    as_u32, bind_world_packed_rows, bsp_draw_source, bsp_kind_index, build_colour_row_plan,
+    colour_census_clock, colour_census_ms, colour_draw_at, colour_pack_key, colour_tech_at,
+    draw_surf_list_work_colour, empty_world_run_gather, exec_tables, floatz,
     gather_world_run_indices, is_viewmodel_colour_draw, material_refusal_class,
     pack_sun_shadow_frontend, prepare_constant_bases, publish_this_frame_spot_shadow_views,
     publish_this_frame_sun_shadow_view, smodel_skinned, spot_rt_for_light,
@@ -33,8 +32,8 @@ use super::{
 
 fn run_colour_lanes(camera: CameraLane<'_>, shadow: ShadowLane<'_>) {
     let _prepare = perf::span!("colour_prepare", "iw4l.render");
-    ComputeTaskPool::get_or_init(TaskPool::default).scope(|scope| {
-        scope.spawn(async move { prepare_shadow_passes(shadow) });
+    frame::workers::compute_pool().in_place_scope(|scope| {
+        scope.spawn(move |_| prepare_shadow_passes(shadow));
         prepare_camera_colour(camera);
     });
 }
@@ -407,7 +406,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let rows = pack_plan.row_plan.as_slice();
     let share = rows.len().div_ceil(COLOUR_PREPARE_LANES).max(1);
     let mut tallies: [Option<CameraRowTally>; COLOUR_PREPARE_LANES] = Default::default();
-    ComputeTaskPool::get_or_init(TaskPool::default).scope(|scope| {
+    frame::workers::compute_pool().in_place_scope(|scope| {
         let mut work = scratch
             .lanes
             .iter_mut()
@@ -418,7 +417,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         for (index, ((lane, gpu), tally)) in work {
             let input = &input;
             let rows = lane_rows(rows, share, index);
-            scope.spawn(async move {
+            scope.spawn(move |_| {
                 *tally = Some(prepare_camera_rows(input, rows, lane, gpu, index as u8));
             });
         }
@@ -656,10 +655,8 @@ pub(super) struct CameraTargetSetup<'w, 's> {
         ),
         With<Camera3d>,
     >,
-    pipeline_cache: Res<'w, PipelineCache>,
     dof: Res<'w, super::super::postfx::ExtractedPostFx>,
     floatz: ResMut<'w, ExactFloatZResolve>,
-    floatz_pipelines: ResMut<'w, SpecializedRenderPipelines<ExactFloatZResolve>>,
     resolved_scene: ResMut<'w, super::super::resolved_scene::ResolvedScene>,
 }
 
@@ -679,11 +676,9 @@ impl CameraTargetSetup<'_, '_> {
             view: camera_view,
             extracted,
             dof: &self.dof,
-            pipeline_cache: &self.pipeline_cache,
             device,
             uploaded,
             floatz: &mut self.floatz,
-            floatz_pipelines: &mut self.floatz_pipelines,
             resolved_scene: &mut self.resolved_scene,
         })
     }
@@ -753,11 +748,9 @@ struct CameraTargetInstall<'a, 'r> {
     view: Option<CameraTargetView<'a>>,
     extracted: ExtractedColourRefs<'r>,
     dof: &'a super::super::postfx::ExtractedPostFx,
-    pipeline_cache: &'a PipelineCache,
     device: &'a RenderDevice,
     uploaded: &'a mut RuntimeUploadedImageRegistry,
     floatz: &'a mut ExactFloatZResolve,
-    floatz_pipelines: &'a mut SpecializedRenderPipelines<ExactFloatZResolve>,
     resolved_scene: &'a mut super::super::resolved_scene::ResolvedScene,
 }
 
@@ -796,7 +789,7 @@ fn install_camera_frame_targets(install: CameraTargetInstall<'_, '_>) -> CameraF
     if needs_resolved_scene {
         let (view, _resized) = install
             .resolved_scene
-            .ensure(install.device, target.main_texture());
+            .ensure(install.device.wgpu_device(), target.main_texture());
         install
             .uploaded
             .publish_frame_target(|registry| &mut registry.resolved_post_sun, Some(view));
@@ -804,7 +797,7 @@ fn install_camera_frame_targets(install: CameraTargetInstall<'_, '_>) -> CameraF
     let size = depth.texture.size();
     let view = floatz::ensure_target(
         install.floatz,
-        install.device,
+        install.device.wgpu_device(),
         size.width,
         size.height,
         samples,
@@ -813,12 +806,7 @@ fn install_camera_frame_targets(install: CameraTargetInstall<'_, '_>) -> CameraF
         install
             .uploaded
             .publish_frame_target(|registry| &mut registry.float_z, view);
-        floatz::prepare_blit(
-            install.floatz,
-            install.pipeline_cache,
-            install.device,
-            install.floatz_pipelines,
-        );
+        floatz::prepare_blit(install.floatz, install.device.wgpu_device());
     } else {
         floatz::forget_blit(install.floatz);
     }
@@ -1267,7 +1255,7 @@ fn prepare_camera_rows(
                     tech
                 };
                 exact_prepare.portal_view = Some(portal_tag);
-                if super::portal_scene::exit_clip_mode(device)
+                if super::portal_scene::exit_clip_mode(device.wgpu_device())
                     == d3d9_sm3::ExitClipMode::FragmentDiscard
                     && super::portal_scene::exit_class(extracted, portal_tag, &item.kind)
                         == super::portal_scene::ExitClass::Outside

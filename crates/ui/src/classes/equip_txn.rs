@@ -277,7 +277,7 @@ fn consume_class_select_handoff(
     mut catalog: ResMut<crate::ClassLoadoutCatalog>,
     mut store: ResMut<SessionClassStore>,
     weapons: Option<Res<assets::PreparedWeapons>>,
-    menus: Res<asset_game::MenuCatalog>,
+    menus: Res<assets::FrontendContent>,
 ) {
     if !handoff.pending {
         return;
@@ -289,7 +289,7 @@ fn consume_class_select_handoff(
     let mut updated = crate::ClassLoadoutCatalog::from_editor_catalog(std::sync::Arc::new(
         weapons.registry().editor_catalog(),
     ));
-    if let Some(table) = menus.string_table("mp/perkTable.csv") {
+    if let Some(table) = menus.menus.string_table("mp/perkTable.csv") {
         updated = updated.with_perk_table(table);
     }
     updated.perks = catalog.perks.clone();

@@ -192,8 +192,8 @@ fn sync_theater_occupancy(
         pending.in_place = false;
         commands.queue(|world: &mut World| {
             world
-                .resource_mut::<NextState<frame::Timeline>>()
-                .set(frame::Timeline::Live);
+                .resource_mut::<frame::LifecycleState>()
+                .request_timeline(frame::Timeline::Live);
         });
         return;
     }

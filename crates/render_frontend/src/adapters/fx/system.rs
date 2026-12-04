@@ -1,4 +1,5 @@
 use frame::ScopeApp;
+use render_scene::TextureHandle;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -308,7 +309,7 @@ impl TagLaserLights<'_, '_> {
 }
 
 fn boot_createfx_oneshots(
-    emitters: Option<Res<asset_audio::CreateFxOneshotEmitters>>,
+    emitters: Option<Res<audio::CreateFxOneshotEmitters>>,
     runtime: FxRuntimeAccess,
     mut cursor: ResMut<FxJournalCursor>,
     fx_world: FxSceneAccess,
@@ -576,7 +577,7 @@ struct FxPresentEnv<'w> {
 
 #[derive(SystemParam)]
 struct EntityMarkGeneration<'w, 's> {
-    models: Option<Res<'w, asset_world::MapXModelSceneCatalog>>,
+    models: Option<Res<'w, assets::PreparedSceneModels>>,
     owners: Query<
         'w,
         's,
@@ -586,18 +587,21 @@ struct EntityMarkGeneration<'w, 's> {
             &'static Visibility,
         ),
     >,
-    xanims: Option<Res<'w, assets::PreparedXAnims>>,
+    xanims: Option<Res<'w, assets::PreparedModelContent>>,
 }
 
 impl EntityMarkGeneration<'_, '_> {
     fn generate(&self, host: &mut FxSystemHost, fx_world: &FxSceneAccess) {
-        if let (Some(scene), Some(models)) = (fx_world.scene(), self.models.as_deref()) {
+        if let (Some(scene), Some(models)) = (
+            fx_world.scene(),
+            self.models.as_deref().map(|prepared| &prepared.0),
+        ) {
             super::entity_mark::generate(
                 host,
                 scene,
                 fx_world.marks(),
                 &self.owners,
-                self.xanims.as_deref(),
+                self.xanims.as_deref().map(|state| &state.animations),
                 models,
             );
         }
@@ -1750,7 +1754,7 @@ pub(crate) enum FxPresentSkip {
 
 pub(crate) enum FxCodeMeshBind {
     Ready {
-        color: Option<Handle<Image>>,
+        color: Option<TextureHandle>,
         sort_key: u8,
         ordinal: u32,
     },
@@ -2509,7 +2513,7 @@ fn eject_brass(
 fn tick_missile_present_state(
     occupancy: Option<Res<crate::adapters::anim::missile::MissileOccupancy>>,
     weapons: Option<Res<assets::PreparedWeapons>>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+    projectile_meshes: Option<Res<assets::PreparedModelContent>>,
     runtime: FxRuntimeAccess,
     mut commands: Commands,
     slots: Res<CEntitySlots>,
@@ -2541,6 +2545,7 @@ fn tick_missile_present_state(
     };
     let Some(meshes) = projectile_meshes
         .as_deref()
+        .map(|state| &state.projectiles)
         .map(|prepared| &prepared.0)
         .filter(|catalog| !catalog.is_empty())
     else {

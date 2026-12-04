@@ -38,3 +38,6 @@ pub use drawsurf::{
 pub use plugin::RenderGpuPlugin;
 
 pub use drawsurf::exit_clip_mode;
+
+mod native_view;
+pub use native_view::register_native_views;

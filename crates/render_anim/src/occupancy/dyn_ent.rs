@@ -347,7 +347,7 @@ fn admitted_vis(vis: &PublishedCellVis) -> AdmittedCellVis<'_> {
 fn link_dyn_ent_cells(
     cells: Res<WorldDpvsCells>,
     atpoint: Res<DynAtPointLookup>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     mut membership: ResMut<DynEntCellBits>,
     mut vis: ResMut<DynEntPrimaryLightVis>,
     changed: Query<
@@ -373,7 +373,7 @@ fn link_dyn_ent_cells(
         nodes: &cells.nodes,
         cell_count: cells.cell_count as u32,
     };
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     let client_count = all
         .iter()
         .map(|(inst, _)| inst.index)
@@ -495,7 +495,7 @@ pub(super) fn portal_lod_eye(
 }
 
 fn cull_dyn_ent_cell_models(
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
     cell_vis: Res<PublishedCellVis>,
     membership: Res<DynEntCellBits>,
@@ -507,7 +507,7 @@ fn cull_dyn_ent_cell_models(
 ) {
     let planes = fpv_frustum_planes(&cameras);
     let vis = admitted_vis(&cell_vis);
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     for (inst, transform, mut visibility) in &mut instances {
         if inst.dead {
             *visibility = Visibility::Hidden;
@@ -539,7 +539,7 @@ fn cull_dyn_ent_cell_models(
 
 fn pose_dyn_ents(
     cell_vis: Res<PublishedCellVis>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     instances: Query<(Entity, &WorldDynEntInstance, &Transform, &Visibility)>,
     cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
@@ -550,7 +550,7 @@ fn pose_dyn_ents(
     if catalog.as_ref().is_some_and(|c| c.is_changed()) {
         product.assets.clear();
     }
-    let Some(catalog) = catalog.as_deref() else {
+    let Some(catalog) = catalog.as_deref().map(|prepared| &prepared.0) else {
         product.assets.clear();
         return;
     };
@@ -650,7 +650,7 @@ struct DynEntDrawPublisher<'w, 's> {
 impl DynEntDrawPublisher<'_, '_> {
     fn publish(
         mut self,
-        catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+        catalog: Option<Res<assets::PreparedSceneModels>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -772,7 +772,7 @@ impl DynEntDrawPublisher<'_, '_> {
 
 fn append_dynent_draws(
     publisher: DynEntDrawPublisher,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<assets::PreparedSceneModels>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,

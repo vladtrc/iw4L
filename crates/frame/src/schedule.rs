@@ -1,5 +1,6 @@
-use bevy::ecs::schedule::ScheduleLabel;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::ScheduleLabel;
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AuthoritySet {
@@ -183,4 +184,24 @@ pub fn configure_worker_cmd_sets(app: &mut App) {
             .in_set(ClientSet::Present),
     );
     app.configure_sets(Update, ModelLightingSeated.in_set(ClientSet::Present));
+}
+
+/// Temporary schedule adapter for our own render stages. None of these labels
+/// execute Bevy's stock mesh, tonemapping, or upscale passes.
+#[derive(ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NativeSceneView;
+
+#[derive(ScheduleLabel, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct NativeOverlayView;
+
+#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum NativeViewStage {
+    Clear,
+    Scene,
+    Background,
+    Sun,
+    Effects,
+    Hud,
+    Overlay,
+    Present,
 }

@@ -121,7 +121,7 @@ pub(crate) fn route(
     mut levels: Local<Vec<String>>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
     presented: Res<net::PresentedSnapshot>,
-    strings: Option<Res<assets::PreparedLocalizedStrings>>,
+    strings: Option<Res<assets::SessionPresentation>>,
     mut app_commands: Commands,
     rules: Option<Res<frame::HostMatchRules>>,
 ) {
@@ -193,7 +193,9 @@ pub(crate) fn route(
                 for row in 0..OBJECTIVE_ROWS {
                     let text = rows
                         .get(row)
-                        .map(|row| objective_line(row, strings.as_deref()))
+                        .map(|row| {
+                            objective_line(row, strings.as_deref().map(|state| &state.strings))
+                        })
                         .unwrap_or_else(String::new);
                     dvars.set(&format!("ui_obj_{row}"), text);
                 }

@@ -5,9 +5,6 @@ use net::FrameClock;
 use crate::draw2d::{Draw2dProvenance, Draw2dQuad};
 use crate::gpu_list::{HudTessPass, TessJob};
 
-#[derive(Component)]
-pub(crate) struct DamageDirectionRaster;
-
 #[derive(Clone, Copy, Default)]
 struct Hit {
     time: i32,
@@ -25,10 +22,6 @@ pub(crate) struct DamageDirections {
     weapon_frac: f32,
     ads_in: bool,
     random: u32,
-}
-
-pub(crate) fn spawn(root: &mut ChildSpawnerCommands) {
-    crate::font_overlay::spawn_overlay(root, DamageDirectionRaster);
 }
 
 #[derive(bevy::ecs::system::SystemParam)]

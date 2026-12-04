@@ -156,11 +156,14 @@ impl ItemSceneProducer<'_> {
         presented: Option<Res<net::PresentedSnapshot>>,
         local_client: Option<Res<net::LocalPresentClient>>,
         weapons: Option<Res<assets::PreparedWeapons>>,
-        world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+        world_weapons: Option<Res<assets::PreparedModelContent>>,
         cg_clock: Option<Res<net::FrameClock>>,
     ) {
         self.occupancy.rows.clear();
-        let (Some(weapons), Some(world)) = (weapons.as_deref(), world_weapons.as_deref()) else {
+        let (Some(weapons), Some(world)) = (
+            weapons.as_deref(),
+            world_weapons.as_deref().map(|state| &state.world_weapons),
+        ) else {
             self.compositions.clear();
             return;
         };
@@ -279,7 +282,7 @@ fn occupy_item_scene_ents(
     presented: Option<Res<net::PresentedSnapshot>>,
     local_client: Option<Res<net::LocalPresentClient>>,
     weapons: Option<Res<assets::PreparedWeapons>>,
-    world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+    world_weapons: Option<Res<assets::PreparedModelContent>>,
     cg_clock: Option<Res<net::FrameClock>>,
 ) {
     producer.produce(presented, local_client, weapons, world_weapons, cg_clock);
@@ -288,7 +291,7 @@ fn occupy_item_scene_ents(
 fn pose_items(
     occupancy: Res<ItemOccupancy>,
     weapons: Option<Res<assets::PreparedWeapons>>,
-    world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+    world_weapons: Option<Res<assets::PreparedModelContent>>,
     gfx: Res<HostGfxScene>,
     mut product: ResMut<ItemPoseProduct>,
 ) {
@@ -301,7 +304,8 @@ fn pose_items(
         product.assets.clear();
     }
     let catalog = world_weapons
-        .as_ref()
+        .as_deref()
+        .map(|state| &state.world_weapons)
         .map(|prepared| &prepared.0)
         .filter(|c| !c.is_empty());
     let Some(catalog) = catalog else {
@@ -317,7 +321,7 @@ fn pose_items(
         let composition = &row.composition;
         if weapons
             .as_deref()
-            .zip(world_weapons.as_deref())
+            .zip(world_weapons.as_deref().map(|state| &state.world_weapons))
             .is_none_or(|(w, c)| !composition.owned_by(w, c))
         {
             continue;
@@ -390,7 +394,7 @@ impl ItemDrawPublisher<'_, '_> {
     fn publish(
         mut self,
         product: Res<ItemPoseProduct>,
-        world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+        world_weapons: Option<Res<assets::PreparedModelContent>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -399,7 +403,8 @@ impl ItemDrawPublisher<'_, '_> {
         self.draws.clear();
         self.owners.clear();
         let catalog = world_weapons
-            .as_ref()
+            .as_deref()
+            .map(|state| &state.world_weapons)
             .map(|prepared| &prepared.0)
             .filter(|c| !c.is_empty());
         let atlas_ref = atlas.as_deref();
@@ -581,7 +586,7 @@ impl ItemDrawPublisher<'_, '_> {
 fn append_item_draws(
     publisher: ItemDrawPublisher,
     product: Res<ItemPoseProduct>,
-    world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+    world_weapons: Option<Res<assets::PreparedModelContent>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,

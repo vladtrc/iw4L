@@ -19,7 +19,7 @@ static PIPELINED: OnceLock<bool> = OnceLock::new();
 
 pub(crate) fn scheduling(app: &App) {
     let _ = PIPELINED
-        .set(app.is_plugin_added::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>());
+        .set(app.is_plugin_added::<crate::native_render_worker::NativeRenderWorkerPlugin>());
 }
 
 pub(crate) fn snapshot() -> RuntimeFacts {
@@ -32,6 +32,8 @@ pub(crate) fn snapshot() -> RuntimeFacts {
         facts.demo = demo.clone();
         facts.role = Some(role.clone());
     }
+    facts.compute_threads = frame::workers::compute_threads();
+    facts.pools = pools();
     facts
 }
 
@@ -81,7 +83,7 @@ pub(crate) fn collect(
             .map(|window| format!("{:?}", window.present_mode)),
         pools: pools(),
         pipelined_rendering: PIPELINED.get().copied(),
-        compute_threads: ComputeTaskPool::try_get().map(|pool| pool.thread_num()),
+        compute_threads: frame::workers::compute_threads(),
         bevy_tracing: cfg!(feature = "bevy-trace"),
         frame_latency_requested: crate::plugins::frame_latency(),
     };
@@ -130,13 +132,19 @@ fn pools() -> Vec<(String, usize)> {
     use bevy::tasks::{AsyncComputeTaskPool, IoTaskPool};
     let mut out = Vec::new();
     if let Some(pool) = ComputeTaskPool::try_get() {
-        out.push(("compute".to_owned(), pool.thread_num()));
+        out.push(("bevy_compute".to_owned(), pool.thread_num()));
     }
     if let Some(pool) = AsyncComputeTaskPool::try_get() {
-        out.push(("async_compute".to_owned(), pool.thread_num()));
+        out.push(("bevy_async_compute".to_owned(), pool.thread_num()));
     }
     if let Some(pool) = IoTaskPool::try_get() {
-        out.push(("io".to_owned(), pool.thread_num()));
+        out.push(("bevy_io".to_owned(), pool.thread_num()));
+    }
+    if let Some(threads) = frame::workers::compute_threads() {
+        out.push(("compute".to_owned(), threads));
+    }
+    if let Some(threads) = frame::workers::io_threads() {
+        out.push(("io".to_owned(), threads));
     }
     out.push(("load".to_owned(), assets::session_load::load_workers()));
     out

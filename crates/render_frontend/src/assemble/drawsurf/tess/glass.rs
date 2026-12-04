@@ -1,3 +1,4 @@
+use render_scene::TextureHandle;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -203,7 +204,7 @@ impl GfxGlassMeshPlan {
         &mut self,
         glass: &asset_world::FxGlassReset,
         catalog: &RuntimeMaterialCatalog,
-        colors: &std::collections::HashMap<usize, Handle<Image>>,
+        colors: &std::collections::HashMap<usize, TextureHandle>,
         applied: &[(u32, u8)],
         host: Option<&fx::FxGlassSystemHost>,
     ) {

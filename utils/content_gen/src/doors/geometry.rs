@@ -2,8 +2,7 @@
 //! Project opaque BSP/static geometry through the measured wall. Coplanar wall
 //! faces matter too, so collision rays alone cannot describe this silhouette.
 use super::{Door, MapClip};
-use bevy::math::{Mat3, Vec2, Vec3};
-use bevy::mesh::{Mesh, VertexAttributeValues};
+use glam::{Mat3, Vec2, Vec3};
 
 pub(super) struct VisibleScene<'a> {
     prepared: &'a assets::PreparedMatch,
@@ -11,11 +10,8 @@ pub(super) struct VisibleScene<'a> {
     access: super::accessibility::NativeAccess,
 }
 
-fn positions(mesh: &Mesh) -> Option<&Vec<[f32; 3]>> {
-    match mesh.attribute(Mesh::ATTRIBUTE_POSITION)? {
-        VertexAttributeValues::Float32x3(p) => Some(p),
-        _ => None,
-    }
+fn positions(mesh: &asset_core::TriangleMesh) -> Option<&Vec<[f32; 3]>> {
+    (!mesh.positions.is_empty()).then_some(&mesh.positions)
 }
 fn intersects(a: (Vec3, Vec3), b: (Vec3, Vec3)) -> bool {
     a.0.cmple(b.1).all() && b.0.cmple(a.1).all()
@@ -153,16 +149,13 @@ impl<'a> VisibleScene<'a> {
                 let Some(vertices) = positions(&surface.mesh) else {
                     return Err("missing static-model render positions".into());
                 };
-                let indices = surface
-                    .mesh
-                    .indices()
-                    .map(|v| v.iter().collect::<Vec<_>>())
-                    .unwrap_or_else(|| (0..vertices.len()).collect());
-                for tri in indices.as_chunks::<3>().0 {
+                for tri in surface.mesh.indices.as_chunks::<3>().0 {
                     let mut out = [Vec3::ZERO; 3];
                     for (at, &i) in out.iter_mut().zip(tri) {
                         *at = world(Vec3::from_array(
-                            *vertices.get(i).ok_or("invalid static-model render index")?,
+                            *vertices
+                                .get(i as usize)
+                                .ok_or("invalid static-model render index")?,
                         ));
                     }
                     if bounds(out.into_iter()).is_some_and(|b| intersects(region, b)) {

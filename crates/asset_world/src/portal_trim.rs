@@ -3,10 +3,10 @@ use crate::{
     AtlasDoorway, CameraRangeKind, CameraSurfRange, CameraSurfRanges, ClipBrush, ClipCollision,
     SurfaceCastsSunShadow, SurfaceDrawFields, WorldBatch, WorldDraw, WorldVertexPayload,
 };
-use bevy::{
-    asset::RenderAssetUsages, mesh::Indices, prelude::*, render::render_resource::PrimitiveTopology,
-};
+use asset_core::TriangleMesh;
+
 use dpvs_iw4::{Bounds, DpvsPlanes};
+use glam::{Quat, Vec2, Vec3};
 
 #[derive(Clone, Debug)]
 pub struct PortalDoorTrim {
@@ -273,26 +273,15 @@ impl PortalDoorTrim {
                 } else {
                     vec![0, 1, 2, 0, 2, 3]
                 };
-                let mut mesh = Mesh::new(
-                    PrimitiveTopology::TriangleList,
-                    RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-                );
-                mesh.insert_attribute(
-                    Mesh::ATTRIBUTE_POSITION,
-                    points.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
-                );
-                mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![normal.to_array(); 4]);
-                mesh.insert_attribute(
-                    Mesh::ATTRIBUTE_TANGENT,
-                    vec![[tangent.x, tangent.y, tangent.z, 1.0]; 4],
-                );
-                mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, vec![source_color; 4]);
-                mesh.insert_attribute(
-                    Mesh::ATTRIBUTE_UV_0,
-                    uvs.iter().map(|v| v.to_array()).collect::<Vec<_>>(),
-                );
-                mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, vec![light_uv.to_array(); 4]);
-                mesh.insert_indices(Indices::U32(indices.clone()));
+                let mesh = TriangleMesh {
+                    positions: points.iter().map(|p| p.to_array()).collect::<Vec<_>>(),
+                    normals: Some(vec![normal.to_array(); 4]),
+                    tangents: Some(vec![[tangent.x, tangent.y, tangent.z, 1.0]; 4]),
+                    colors: Some(vec![source_color; 4]),
+                    uv0: Some(uvs.iter().map(|v| v.to_array()).collect::<Vec<_>>()),
+                    uv1: Some(vec![light_uv.to_array(); 4]),
+                    indices: indices.clone(),
+                };
                 draw.surface_batch_ranges.push((draw.batches.len(), 0, 6));
                 draw.batches.push(WorldBatch {
                     mesh,

@@ -1,5 +1,6 @@
 mod browser;
 mod editor;
+mod native_controls;
 mod navigation;
 mod project;
 

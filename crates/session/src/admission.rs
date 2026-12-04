@@ -136,7 +136,7 @@ pub fn update_admission(
 pub fn drive_class_select_screen(
     mut screen: ResMut<AppScreen>,
     mut loading: Option<ResMut<LoadingScreen>>,
-    mut load: Option<ResMut<assets::MapLoadProcess>>,
+    mut load: Option<ResMut<assets::LoadRuntime>>,
     signon: Res<SignonState>,
     has_world: Option<Res<State<frame::MatchScope>>>,
 ) {
@@ -149,7 +149,7 @@ pub fn drive_class_select_screen(
         {
             loading.fail(reason.to_string());
         }
-        if let Some(load) = load.as_deref_mut() {
+        if let Some(load) = load.as_deref_mut().and_then(|state| state.process.as_mut()) {
             load.fail();
         }
         if matches!(*screen, AppScreen::ClassSelect | AppScreen::InGame) {
@@ -161,13 +161,15 @@ pub fn drive_class_select_screen(
         // Local preparation can be finished long before the session says this
         // client may continue. That wait is the load's own row, so the table
         // can say what is holding it rather than showing everything green.
-        if world_installed && let Some(load) = load.as_deref_mut() {
+        if world_installed
+            && let Some(load) = load.as_deref_mut().and_then(|state| state.process.as_mut())
+        {
             load.await_admission();
         }
         return;
     }
     // The load ends here, with or without a screen over it.
-    if let Some(load) = load.as_deref_mut() {
+    if let Some(load) = load.as_deref_mut().and_then(|state| state.process.as_mut()) {
         load.finish();
     }
     // The overlay comes down on its own terms, the class-select hop on the

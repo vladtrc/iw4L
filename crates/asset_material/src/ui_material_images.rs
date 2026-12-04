@@ -3,7 +3,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use asset_core::FamilyId;
-use bevy::prelude::Resource;
 
 use crate::material_images::{ZoneUiImage, ZoneUiRgba};
 
@@ -24,7 +23,7 @@ struct UiImageData {
     build: UiImageBuild,
 }
 
-#[derive(Resource, Clone)]
+#[derive(Clone)]
 pub struct UiImagePublication(Arc<UiImageData>);
 
 impl Default for UiImagePublication {

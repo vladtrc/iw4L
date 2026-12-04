@@ -1,7 +1,7 @@
 use asset_material::material_bindings::{
     LocalLightProducer, LocalLightWriter, MaterialLocalLightInputs,
 };
-use bevy::math::Vec3;
+use glam::Vec3;
 fn float4_bits(row: [f32; 4]) -> [u32; 4] {
     row.map(f32::to_bits)
 }

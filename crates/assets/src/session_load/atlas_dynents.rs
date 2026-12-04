@@ -1,7 +1,7 @@
 use crate::PreparedWorld;
 use asset_core::world_frame::WorldFrame;
 use asset_world::{DynEntDef, MapXModelAssetKey};
-use bevy::math::{Mat4, Quat, Vec3};
+use glam::{Mat4, Quat, Vec3};
 
 pub(super) fn frame_pose(frame: WorldFrame) -> Mat4 {
     Mat4::from_cols(

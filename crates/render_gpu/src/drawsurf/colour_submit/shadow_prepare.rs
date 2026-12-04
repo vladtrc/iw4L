@@ -15,7 +15,7 @@ use super::{
     RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT,
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, SamplerTable, ShadowTextureTable,
     ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush, SunShadowPartition, TableEpoch, TechType,
-    TextureView, append_constant_span, as_u32, coalesce_indexed_runs, draw_spot_shadow_map,
+    append_constant_span, as_u32, coalesce_indexed_runs, draw_spot_shadow_map,
     draw_sun_shadow_map_forced, encode, ensure_shadowmap_spot_targets, ensure_shadowmap_sun_target,
     exec_tables, geometry, overlay_packed_code_on_banks, prepare_constant_bases,
     prim_args_from_world_flush, prim_args_u32_index_span, rank_count_map, same_texture_slots,
@@ -24,6 +24,7 @@ use super::{
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use bevy::prelude::{Mat4, Resource, Vec3};
 use bevy::render::diagnostic::RecordDiagnostics;
+use wgpu::TextureView;
 
 pub(super) fn open_shadow_table_epoch(
     binding_cache: &mut ExactShadowBindingCache,
@@ -906,7 +907,7 @@ struct PreparedSpotSlot {
 #[derive(Default)]
 struct PreparedSpotWork {
     generation: MaterialGenerationId,
-    clear_pipeline: Option<bevy::render::render_resource::RenderPipeline>,
+    clear_pipeline: Option<wgpu::RenderPipeline>,
     miss: u32,
     miss_rows: BTreeMap<String, u32>,
     all_prepared: Vec<PreparedExactDraw>,
@@ -952,7 +953,7 @@ impl SpotShadowContent {
     fn overlaps(&self, other: &Self) -> bool {
         let a = self.viewport;
         let b = other.viewport;
-        self.target.id() == other.target.id()
+        self.target == other.target
             && a.x < b.x + b.width
             && b.x < a.x + a.width
             && a.y < b.y + b.height
@@ -962,7 +963,7 @@ impl SpotShadowContent {
         let a = self.viewport;
         let b = other.viewport;
         self.light == other.light
-            && self.target.id() == other.target.id()
+            && self.target == other.target
             && [a.x, a.y, a.width, a.height] == [b.x, b.y, b.width, b.height]
             && self.generation == other.generation
             && Arc::ptr_eq(&self.geometry, &other.geometry)
@@ -2205,7 +2206,7 @@ impl ShadowRecorder<'_, '_, '_> {
                 && work
                     .prepared_slots
                     .iter()
-                    .any(|slot| slot.color_view.id() == entry.target.id())
+                    .any(|slot| slot.color_view == entry.target)
         });
         for slot in &mut work.prepared_slots {
             if slot
@@ -2223,7 +2224,7 @@ impl ShadowRecorder<'_, '_, '_> {
                 } else {
                     let a = entry.viewport;
                     let b = slot.envelope.viewport;
-                    entry.target.id() != slot.color_view.id()
+                    entry.target != slot.color_view
                         || a.x >= b.x + b.width
                         || b.x >= a.x + a.width
                         || a.y >= b.y + b.height
@@ -2236,7 +2237,6 @@ impl ShadowRecorder<'_, '_, '_> {
             let result = record_shadowmap_draws(
                 encoder,
                 ShadowPassInputs {
-                    device,
                     registry,
                     geometry: geometry::shadow_record_geometry(
                         geometry,
@@ -2329,7 +2329,6 @@ impl ShadowRecorder<'_, '_, '_> {
                 let result = record_shadowmap_draws(
                     encoder,
                     ShadowPassInputs {
-                        device,
                         registry,
                         geometry: geometry::shadow_record_geometry(
                             geometry,
@@ -2415,7 +2414,7 @@ fn prepare_shadow_slice(
     draw: &mut PreparedExactDraw,
     clip_from_world: Mat4,
     device: &RenderDevice,
-    groups: &mut HashMap<[u32; 28], Arc<bevy::render::render_resource::BindGroup>>,
+    groups: &mut HashMap<[u32; 28], Arc<wgpu::BindGroup>>,
 ) {
     if let Some(plane) = draw.slice_world {
         let planes = super::portal_scene::entity_clip_uniform(
@@ -2427,7 +2426,10 @@ fn prepare_shadow_slice(
         );
         let key = std::array::from_fn(|i| planes[i / 4][i % 4].to_bits());
         draw.slice_clip = Some(Arc::clone(groups.entry(key).or_insert_with(|| {
-            Arc::new(super::portal_scene::clip_planes_group(device, planes))
+            Arc::new(super::portal_scene::clip_planes_group(
+                device.wgpu_device(),
+                planes,
+            ))
         })));
     }
 }

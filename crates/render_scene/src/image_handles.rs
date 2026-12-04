@@ -1,28 +1,29 @@
+use crate::TextureHandle;
 use std::ops::Deref;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy::prelude::Resource;
 
 use render_material::MaterialGenerationId;
 
 #[derive(Clone, Debug)]
 pub struct RuntimeLightmapHandles {
-    pub primary: Option<Handle<Image>>,
-    pub secondary: Option<Handle<Image>>,
-    pub secondary_b: Option<Handle<Image>>,
-    pub ambient_diagnostic: Handle<Image>,
-    pub directional_diagnostic: Handle<Image>,
-    pub sun_mask_diagnostic: Handle<Image>,
+    pub primary: Option<TextureHandle>,
+    pub secondary: Option<TextureHandle>,
+    pub secondary_b: Option<TextureHandle>,
+    pub ambient_diagnostic: TextureHandle,
+    pub directional_diagnostic: TextureHandle,
+    pub sun_mask_diagnostic: TextureHandle,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct RuntimeImageHandlesData {
     pub generation_id: MaterialGenerationId,
-    pub material_images: Vec<Option<Handle<Image>>>,
+    pub material_images: Vec<Option<TextureHandle>>,
     pub material_names: Vec<String>,
-    pub reflection_probes: Vec<Option<Handle<Image>>>,
+    pub reflection_probes: Vec<Option<TextureHandle>>,
     pub lightmaps: Vec<Option<RuntimeLightmapHandles>>,
-    pub model_lighting: Option<Handle<Image>>,
+    pub model_lighting: Option<TextureHandle>,
 }
 
 #[derive(Resource, Clone, Debug, Default)]
@@ -41,11 +42,11 @@ impl Deref for RuntimeImageHandles {
 impl RuntimeImageHandles {
     pub fn from_pools(
         generation_id: MaterialGenerationId,
-        material_images: Vec<Option<Handle<Image>>>,
+        material_images: Vec<Option<TextureHandle>>,
         material_names: Vec<String>,
-        reflection_probes: Vec<Option<Handle<Image>>>,
+        reflection_probes: Vec<Option<TextureHandle>>,
         lightmaps: Vec<Option<RuntimeLightmapHandles>>,
-        model_lighting: Option<Handle<Image>>,
+        model_lighting: Option<TextureHandle>,
     ) -> Self {
         Self {
             inner: Arc::new(RuntimeImageHandlesData {

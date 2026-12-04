@@ -90,7 +90,10 @@ fn finish_replay_playback(
 }
 
 pub(crate) fn register_diagnostics_mirror(app: &mut App) {
-    app.init_resource::<DebugPosOverlay>();
+    app.init_resource::<DebugPosOverlay>().add_systems(
+        OnExit(frame::MatchScope::Live),
+        crate::debug_move::clear_showpos_overlay,
+    );
     app.add_systems(
         Update,
         (

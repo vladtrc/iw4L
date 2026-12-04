@@ -559,7 +559,7 @@ fn is_weapon_camera_vehicle(
 
 fn occupy_script_model_scene_ents(
     (assets, persist): (
-        Option<Res<asset_world::MapXModelSceneCatalog>>,
+        Option<Res<assets::PreparedSceneModels>>,
         Res<ScriptModelDobjs>,
     ),
     cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
@@ -585,9 +585,9 @@ fn occupy_script_model_scene_ents(
         if *visibility == Visibility::Hidden {
             continue;
         }
-        let Some(skels) = presented_skel_arcs(&assets, &owner.dobj_state) else {
+        let Some(skels) = presented_skel_arcs(&assets.0, &owner.dobj_state) else {
             for descriptor in &owner.dobj_state.composition.models {
-                let why = match assets.get_name(&descriptor.model) {
+                let why = match assets.0.get_name(&descriptor.model) {
                     None => "not in the scene catalog",
                     Some(asset_world::MapXModelSceneAsset::Unavailable { reason }) => reason,
                     Some(asset_world::MapXModelSceneAsset::Captured { skel, .. })
@@ -666,11 +666,11 @@ fn occupy_script_model_scene_ents(
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 fn pose_script_models(
-    assets: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    assets: Option<Res<assets::PreparedSceneModels>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     atpoint: Res<render_scene::DynAtPointLookup>,
     facts: Res<WorldPresentFacts>,
-    xanims: Option<Res<assets::PreparedXAnims>>,
+    xanims: Option<Res<assets::PreparedModelContent>>,
     cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
     owners: Query<(Entity, &WorldScriptModelInstance, &Transform, &Visibility)>,
     mut persist: ResMut<ScriptModelDobjs>,
@@ -757,7 +757,7 @@ fn pose_script_models(
             }
             continue;
         }
-        let Some(skels) = presented_skels(&assets, &owner.dobj_state) else {
+        let Some(skels) = presented_skels(&assets.0, &owner.dobj_state) else {
             if let Some(id) = focused_owner_id {
                 focus.refuse(id, &owner.current_model.0, "skeleton_unavailable");
             }
@@ -812,17 +812,26 @@ fn pose_script_models(
             .collect();
 
         let asset_index = if let Some(id) = owner_id {
-            if compose_or_reuse_script_dobj(&mut persist, id, &assets, &owner.dobj_state, &prepared)
-                .is_none()
+            if compose_or_reuse_script_dobj(
+                &mut persist,
+                id,
+                &assets.0,
+                &owner.dobj_state,
+                &prepared,
+            )
+            .is_none()
             {
                 persist.by_id.remove(&id);
                 continue;
             }
             live_ids.insert(id);
-            let Ok(request) = owner
-                .dobj_state
-                .resolve_request(|name| xanims.as_ref()?.0.clip(asset_core::FamilyId::IW4, name))
-            else {
+            let Ok(request) = owner.dobj_state.resolve_request(|name| {
+                xanims
+                    .as_deref()
+                    .map(|state| &state.animations)?
+                    .0
+                    .clip(asset_core::FamilyId::IW4, name)
+            }) else {
                 continue;
             };
             let Some(slot_dobj) = persist.by_id.get(&id) else {
@@ -842,7 +851,7 @@ fn pose_script_models(
                 .collect();
             let Some(gpu) = gpu_skin::pose(
                 &mut gpu_cache,
-                &assets,
+                &assets.0,
                 &skels,
                 &keys,
                 &slot_dobj.dobj,
@@ -901,7 +910,7 @@ fn pose_script_models(
             index
         };
         let box_half =
-            crate::script_model_lighting_box_half(&assets, &owner.dobj_state.composition.models);
+            crate::script_model_lighting_box_half(&assets.0, &owner.dobj_state.composition.models);
         product.rows.push(ScriptOwnerRow {
             entity,
             asset_index,
@@ -967,7 +976,7 @@ fn pose_script_models(
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 fn commit_script_model_draw_plan(
-    assets: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    assets: Option<Res<assets::PreparedSceneModels>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,
@@ -1068,7 +1077,7 @@ fn commit_script_model_draw_plan(
                 "script model surfaces without a bound material: {} (first {});              MapXModelSceneCatalog resolved={}",
                 product.surface_material_unbound,
                 product.surface_material_first.as_deref().unwrap_or("-"),
-                u8::from(assets.materials_resolved()),
+                u8::from(assets.0.materials_resolved()),
             );
         }
     }
@@ -1482,7 +1491,7 @@ fn lod_culled(
 fn publish_script_model_bolt_poses(
     owners: Query<(&WorldScriptModelInstance, &Transform)>,
     persist: Res<ScriptModelDobjs>,
-    xanims: Option<Res<assets::PreparedXAnims>>,
+    xanims: Option<Res<assets::PreparedModelContent>>,
     mut demand: ResMut<crate::anim::dobj_pose::ScriptModelBoltDemand>,
     mut dobj_poses: ResMut<crate::anim::dobj_pose::HostDObjPoseFrame>,
 ) {
@@ -1502,10 +1511,13 @@ fn publish_script_model_bolt_poses(
         else {
             continue;
         };
-        let Ok(request) = owner
-            .dobj_state
-            .resolve_request(|name| xanims.as_ref()?.0.clip(asset_core::FamilyId::IW4, name))
-        else {
+        let Ok(request) = owner.dobj_state.resolve_request(|name| {
+            xanims
+                .as_deref()
+                .map(|state| &state.animations)?
+                .0
+                .clip(asset_core::FamilyId::IW4, name)
+        }) else {
             continue;
         };
         let animated;
@@ -1524,7 +1536,7 @@ fn publish_script_model_bolt_poses(
 }
 
 fn publish_script_model_dobjs(
-    assets: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    assets: Option<Res<assets::PreparedSceneModels>>,
     facts: Res<WorldPresentFacts>,
     owners: Query<(&WorldScriptModelInstance, &Visibility)>,
     mut persist: ResMut<ScriptModelDobjs>,
@@ -1545,11 +1557,11 @@ fn publish_script_model_dobjs(
         ) else {
             continue;
         };
-        if collect_presented_models(&assets, &owner.dobj_state).is_some()
+        if collect_presented_models(&assets.0, &owner.dobj_state).is_some()
             && compose_or_reuse_script_dobj(
                 &mut persist,
                 id.to_wire(),
-                &assets,
+                &assets.0,
                 &owner.dobj_state,
                 &prepared,
             )

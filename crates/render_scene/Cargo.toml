@@ -6,13 +6,15 @@ license.workspace = true
 description = "Scene occupancy storage and plugin. No frontend tess, anim, FX, or GPU."
 
 [dependencies]
+gpu_core.workspace = true
+wgpu = { version = "30", default-features = false, features = ["std"] }
 asset_core.workspace = true
 frame.workspace = true
 asset_game.workspace = true
 asset_material.workspace = true
 asset_model.workspace = true
 asset_world.workspace = true
-assets.workspace = true
+assets = { workspace = true, features = ["bevy-compat"] }
 xmodel_runtime.workspace = true
 bevy.workspace = true
 diag.workspace = true

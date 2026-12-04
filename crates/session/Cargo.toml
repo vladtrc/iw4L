@@ -6,10 +6,13 @@ license.workspace = true
 description = "Domain `session`: installing and tearing down a match, and which phase the client is in."
 
 [dependencies]
+async-task.workspace = true
+futures-lite.workspace = true
 serde_json.workspace = true
 diag.workspace = true
 bevy.workspace = true
 frame.workspace = true
+runtime_contracts = { workspace = true, features = ["bevy-compat"] }
 asset_anim.workspace = true
 asset_audio.workspace = true
 asset_core.workspace = true
@@ -18,7 +21,7 @@ asset_material.workspace = true
 asset_model.workspace = true
 asset_transport.workspace = true
 asset_world.workspace = true
-assets.workspace = true
+assets = { workspace = true, features = ["bevy-compat"] }
 audio.workspace = true
 net.workspace = true
 render_frame.workspace = true

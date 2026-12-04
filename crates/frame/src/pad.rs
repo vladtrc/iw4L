@@ -1,4 +1,4 @@
-use bevy::prelude::{Entity, Message, Resource};
+use bevy_ecs::prelude::{Entity, Message, Resource};
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ActivePad(pub Option<Entity>);

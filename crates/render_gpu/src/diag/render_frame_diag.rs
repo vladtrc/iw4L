@@ -2,13 +2,10 @@ use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use bevy::diagnostic::{DiagnosticPath, DiagnosticsStore};
-use bevy::ecs::schedule::MainThreadExecutor;
 use bevy::prelude::*;
 use bevy::render::diagnostic::RenderDiagnosticsPlugin;
-use bevy::render::pipelined_rendering::{RenderAppChannels, RenderExtractApp};
 use bevy::render::renderer::{PendingCommandBuffers, RenderGraph, RenderGraphSystems};
 use bevy::render::{Render, RenderApp, RenderSystems};
-use bevy::tasks::ComputeTaskPool;
 
 const RENDER_FRAME_LOG_EVERY: u32 = 64;
 
@@ -942,8 +939,6 @@ pub fn register_render_frame_diag(app: &mut App) {
     app.insert_resource(slot.clone())
         .init_resource::<RenderFrameDiag>();
 
-    instrument_pipelined_extract(app);
-
     let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
         diag::warn!(
             World,
@@ -1078,36 +1073,6 @@ pub fn register_render_frame_diag(app: &mut App) {
             graph_present_mark.in_set(RenderGraphSystems::Finish),
         ),
     );
-}
-
-// Mirrors Bevy 0.19 `renderer_extract` to time the ownership boundaries; keep
-// its executor servicing and shutdown semantics when upgrading Bevy.
-fn instrument_pipelined_extract(app: &mut App) {
-    let Some(extract_app) = app.get_sub_app_mut(RenderExtractApp) else {
-        return;
-    };
-    extract_app.set_extract(|main_world, _| {
-        main_world.resource_scope(|world, executor: Mut<MainThreadExecutor>| {
-            world.resource_scope(|world, mut channels: Mut<RenderAppChannels>| {
-                let render_app = {
-                    let _receive = perf::span!("receive_render_world", "iw4l.render");
-                    ComputeTaskPool::get()
-                        .scope_with_executor(true, Some(&*executor.0), |scope| {
-                            scope.spawn(async { channels.recv().await });
-                        })
-                        .pop()
-                        .unwrap()
-                };
-                if let Some(mut render_app) = render_app {
-                    render_app.extract(world);
-                    let _dispatch = perf::span!("dispatch_render_world", "iw4l.render");
-                    channels.send_blocking(render_app);
-                } else {
-                    world.write_message(AppExit::error());
-                }
-            });
-        });
-    });
 }
 
 pub(crate) const GPU_SPAN_COLOUR: &str = "iw4_colour";

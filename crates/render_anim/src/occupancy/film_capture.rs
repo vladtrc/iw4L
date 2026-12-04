@@ -13,18 +13,18 @@ pub struct State {
     tick: Option<u32>,
     seen: HashSet<String>,
 }
-fn texture(
-    dir: &Path,
-    images: &Assets<Image>,
-    m: &SmodelPassMaterial,
-    seen: &mut HashSet<String>,
-) -> Option<String> {
+fn texture(dir: &Path, m: &SmodelPassMaterial, seen: &mut HashSet<String>) -> Option<String> {
     let handle = m.color.as_ref()?;
-    let tag =
-        format!("texture-{:?}", handle.id()).replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    handle.hash(&mut hash);
+    let tag = format!("texture-{:016x}", hash.finish());
     if !seen.contains(&tag) {
-        let image = images.get(handle)?;
-        let (w, h, pix) = asset_material::decoded_image_top_level_rgba8(image).ok()?;
+        let (w, h, pix) = asset_material::decode_texture_top_level_rgba8(
+            &handle.descriptor(),
+            handle.retained_texels.as_deref(),
+        )
+        .ok()?;
         let mut f = w.to_le_bytes().to_vec();
         f.extend(h.to_le_bytes());
         f.extend(pix);
@@ -36,7 +36,6 @@ fn texture(
 struct PacketWriter<'a> {
     dir: &'a Path,
     tess: &'a render_scene::TessMaterials,
-    images: &'a Assets<Image>,
     seen: &'a mut HashSet<String>,
 }
 
@@ -77,7 +76,7 @@ impl PacketWriter<'_> {
                 .collect::<Vec<_>>();
             let textures: Vec<_> = mats
                 .iter()
-                .map(|material| texture(self.dir, self.images, material, self.seen))
+                .map(|material| texture(self.dir, material, self.seen))
                 .collect();
             let desc = json!({
                 "materials": bindings,
@@ -170,7 +169,6 @@ pub(super) struct CaptureScene<'w> {
     scripted: Option<Res<'w, crate::ScriptModelDrawPlan>>,
     missiles: Option<Res<'w, crate::MissileDrawPlan>>,
     tess: Option<Res<'w, render_scene::TessMaterials>>,
-    images: Res<'w, Assets<Image>>,
     view: Option<Res<'w, render_scene::PreparedSceneView>>,
 }
 
@@ -193,7 +191,6 @@ pub(super) fn capture(
         scripted,
         missiles,
         tess,
-        images,
         view,
     } = scene;
     let (Some(p), Some(local), Some(fpv), Ok((cam, proj))) =
@@ -225,7 +222,6 @@ pub(super) fn capture(
     let mut writer = PacketWriter {
         dir: &dir,
         tess: &tess,
-        images: &images,
         seen: &mut state.seen,
     };
     if fpv.visible {

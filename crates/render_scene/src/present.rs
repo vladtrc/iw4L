@@ -1,3 +1,4 @@
+use crate::TextureHandle;
 use std::sync::Arc;
 
 use bevy::prelude::*;
@@ -8,7 +9,7 @@ pub struct TessMaterials {
     catalog: Arc<RuntimeMaterialCatalog>,
     prepared: Arc<PreparedMaterialTable>,
 
-    pub material_images: Arc<Vec<Option<Handle<Image>>>>,
+    pub material_images: Arc<Vec<Option<TextureHandle>>>,
 }
 
 impl TessMaterials {

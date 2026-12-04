@@ -6,11 +6,15 @@ license.workspace = true
 description = "wgpu resources, pipelines, upload, render graph, and submit."
 
 [dependencies]
+gpu_core.workspace = true
+glam.workspace = true
+async-task.workspace = true
+futures-lite.workspace = true
 asset_iw4.workspace = true
 asset_core.workspace = true
 asset_material.workspace = true
 asset_world.workspace = true
-assets.workspace = true
+assets = { workspace = true, features = ["bevy-compat"] }
 bytemuck = { version = "1", features = ["derive"] }
 d3d9_sm3.workspace = true
 d3d9_state.workspace = true

@@ -8,8 +8,7 @@ use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
 use crate::drawsurf::gpu_resources::padded_upload_len;
 use bevy::platform::collections::HashMap;
 use bevy::render::render_resource::{
-    BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, Buffer, BufferBinding,
-    BufferDescriptor, BufferUsages,
+    BindGroupEntry, BindingResource, Buffer, BufferBinding, BufferDescriptor, BufferUsages,
 };
 use bevy::render::renderer::{RenderDevice, RenderQueue};
 use render_material::{
@@ -17,6 +16,7 @@ use render_material::{
 };
 use std::num::NonZeroU64;
 use std::sync::Arc;
+use wgpu::BindGroup;
 
 #[derive(Default)]
 pub(super) struct GpuConstantArena {
@@ -438,7 +438,7 @@ impl ArenaPack {
     pub(super) fn upload(
         &mut self,
         arena: &mut GpuConstantArena,
-        layout: Option<&BindGroupLayoutDescriptor>,
+        layout: Option<&gpu_core::pipeline::BindingLayout>,
         registry: &ExactPipelineRegistry,
         device: &RenderDevice,
         queue: &RenderQueue,
@@ -646,7 +646,7 @@ impl GpuConstantArena {
     pub(super) fn upload(
         &mut self,
         update: PackedArenaUpdate<'_>,
-        layout: Option<&BindGroupLayoutDescriptor>,
+        layout: Option<&gpu_core::pipeline::BindingLayout>,
         registry: &ExactPipelineRegistry,
         device: &RenderDevice,
         queue: &RenderQueue,
@@ -762,18 +762,20 @@ impl GpuConstantArena {
             && let Some(layout_source) = layout
         {
             let bgl = registry.bind_group_layout(device, layout_source);
-            let bind_group = device.create_bind_group(
-                "iw4_exact_constant_arena",
-                &bgl,
-                &[BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::Buffer(BufferBinding {
-                        buffer: arena.buffer.as_ref().expect("constant arena exists"),
-                        offset: 0,
-                        size: None,
-                    }),
-                }],
-            );
+            let bind_group = device
+                .wgpu_device()
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("iw4_exact_constant_arena"),
+                    layout: &bgl,
+                    entries: &[BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::Buffer(BufferBinding {
+                            buffer: arena.buffer.as_ref().expect("constant arena exists"),
+                            offset: 0,
+                            size: None,
+                        }),
+                    }],
+                });
             arena.bind_group = Some(bind_group);
         }
         total_len

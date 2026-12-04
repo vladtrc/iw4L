@@ -47,9 +47,9 @@ pub struct PreparedMatchSource<'w, 's> {
     bridge: Option<Res<'w, net::MasterBridge>>,
     intent: Option<Res<'w, net::MasterLaunchIntent>>,
     loading: Option<ResMut<'w, LoadingScreen>>,
-    load: Option<Res<'w, assets::MapLoadProcess>>,
+    load: Option<Res<'w, assets::LoadRuntime>>,
     host_classes: Option<Res<'w, HostClassLoadouts>>,
-    catalog: Option<Res<'w, asset_game::MenuCatalog>>,
+    catalog: Option<Res<'w, assets::FrontendContent>>,
     identity: Option<Res<'w, LaunchIdentity>>,
     merged: Option<Res<'w, assets::MergedMap>>,
     install_stage: Local<'s, Option<asset_transport::StageHandle>>,
@@ -210,6 +210,7 @@ impl PreparedMatchSource<'_, '_> {
         let live_load = self
             .load
             .as_deref()
+            .and_then(|state| state.process.as_ref())
             .filter(|process| !process.is_complete())
             .map(|process| &process.progress);
         if live_load.is_some() && self.install_stage.is_none() {
@@ -245,7 +246,7 @@ impl PreparedMatchSource<'_, '_> {
             prepared,
             &zone,
             self.merged.as_deref(),
-            self.catalog.as_deref(),
+            self.catalog.as_deref().map(|content| &content.menus),
             self.identity.as_deref(),
             self.swap.campaign_dvars(),
         ) {
@@ -292,13 +293,9 @@ impl PreparedMatchSource<'_, '_> {
                 killstreaks,
                 fpv_meshes,
                 bodies,
-                soldiers,
                 world_weapons,
                 projectile_meshes,
-                xmodel_walk,
                 xanims,
-                death,
-                player_anim_sources,
                 mut prepared_map,
                 strings,
                 clip,
@@ -316,9 +313,6 @@ impl PreparedMatchSource<'_, '_> {
             let spawn_count = prepared_map.spawns.len();
             let runtime_profile = script_level.profile;
             stage_resource(&mut install, frame::MatchRuntimeProfile(runtime_profile));
-            if let Some(catalog) = campaign_hud {
-                stage_resource(&mut install, catalog);
-            }
 
             if runtime_profile == asset_core::RuntimeProfile::Multiplayer {
                 let mut local_player_data = player_data.clone();
@@ -376,10 +370,10 @@ impl PreparedMatchSource<'_, '_> {
                         .0
                         .push(move |world: &mut World| {
                             if let Some(mut catalog) =
-                                world.get_resource_mut::<asset_game::MenuCatalog>()
+                                world.get_resource_mut::<assets::FrontendContent>()
                             {
                                 for table in rank_tables {
-                                    catalog.insert_string_table(table);
+                                    catalog.menus.insert_string_table(table);
                                 }
                             }
                             world.insert_resource(local_player_data);
@@ -405,13 +399,16 @@ impl PreparedMatchSource<'_, '_> {
             );
             stage_resource(
                 &mut install,
-                asset_audio::SessionMapScriptSound(facts.script_sound),
+                audio::SessionMapScriptSound(facts.script_sound),
             );
             stage_resource(
                 &mut install,
-                asset_game::SessionTeamSettings(facts.team_settings),
+                assets::SessionPresentation {
+                    strings: assets::PreparedLocalizedStrings(strings),
+                    campaign: campaign_hud,
+                    teams: assets::SessionTeamSettings(facts.team_settings),
+                },
             );
-            stage_resource(&mut install, assets::PreparedLocalizedStrings(strings));
             stage_resource(&mut install, fx_catalog);
             stage_resource(&mut install, type10);
             stage_resource(&mut install, fx_models);
@@ -435,11 +432,10 @@ impl PreparedMatchSource<'_, '_> {
                     script_sound_aliases,
                     script_sound_channels,
                     script_fx: capabilities.script_fx.clone(),
-                    soldiers: &soldiers,
-                    player_anim_sources: &player_anim_sources,
+                    soldiers: xanims.soldiers(),
+                    player_anim_sources: xanims.sources(),
                     xanims: &xanims,
                 })?;
-            stage_resource(&mut install, capabilities);
             let mut sim = sim::SimWorld::new();
             if policy.role.runs_authority()
                 && let Some(previous) = previous.as_ref()
@@ -459,7 +455,7 @@ impl PreparedMatchSource<'_, '_> {
             }
             install_team_voice_prefixes(
                 &mut content,
-                self.catalog.as_deref(),
+                self.catalog.as_deref().map(|content| &content.menus),
                 self.identity.as_deref(),
                 &zone,
             );
@@ -472,7 +468,11 @@ impl PreparedMatchSource<'_, '_> {
                 atlas_clips
                     .unwrap_or_else(render_frontend::adapters::anim::killcam::AtlasClips::default),
             );
-            install_shocks(&mut content, self.catalog.as_deref(), &map_shocks);
+            install_shocks(
+                &mut content,
+                self.catalog.as_deref().map(|content| &content.menus),
+                &map_shocks,
+            );
             let mut primary = Vec::new();
             let mut secondary = Vec::new();
             let mut lethal = Vec::new();
@@ -498,15 +498,16 @@ impl PreparedMatchSource<'_, '_> {
                 }
             }
             excluded.extend(families.excluded().iter().cloned());
-            stage_resource(&mut install, fpv_meshes);
-            stage_resource(&mut install, bodies);
-            stage_resource(&mut install, world_weapons);
-            stage_resource(&mut install, projectile_meshes);
-            stage_resource(&mut install, xmodel_walk);
-            stage_resource(&mut install, xanims);
-            stage_resource(&mut install, death);
-            stage_resource(&mut install, player_anim_sources);
-            stage_resource(&mut install, soldiers);
+            stage_resource(
+                &mut install,
+                assets::PreparedModelContent {
+                    bodies,
+                    fpv_meshes,
+                    world_weapons,
+                    projectiles: projectile_meshes,
+                    animations: xanims,
+                },
+            );
             input_gate.local_cmds_enabled = false;
 
             stage_resource(&mut install, DynEntPhysWorld::default());
@@ -818,7 +819,7 @@ pub fn apply_prepared_match(
 /// commit half of `apply_prepared_match` has nothing to install until preflight
 /// hands one over.
 struct MatchInstallPlan {
-    campaign_hud: Option<asset_game::CampaignHudCatalog>,
+    campaign_hud: Option<assets::CampaignHudCatalog>,
     capabilities: assets::PreparedCapabilities,
     ui_images: asset_material::UiImagePublication,
     scripts: sim::script::Program,
@@ -836,13 +837,9 @@ struct MatchInstallPlan {
     killstreaks: assets::prepared::PreparedKillstreaks,
     fpv_meshes: PreparedFpvMeshes,
     bodies: assets::PreparedBodies,
-    soldiers: asset_game::SoldierPresentations,
     world_weapons: assets::PreparedWorldWeapons,
     projectile_meshes: assets::PreparedProjectileMeshes,
-    xmodel_walk: assets::PreparedXModelWalkCensus,
     xanims: PreparedXAnims,
-    death: PreparedDestructibleDeath,
-    player_anim_sources: asset_anim::PlayerAnimSources,
     prepared_map: assets::PreparedMap,
     strings: asset_game::LocalizeCatalog,
     clip: Option<Arc<ClipCollision>>,
@@ -1088,15 +1085,19 @@ fn preflight_match_install(
     let weapons = PreparedWeapons::for_match(prepared.weapons);
     let fpv_meshes = PreparedFpvMeshes(prepared.fpv_meshes);
     let bodies = assets::PreparedBodies(prepared.bodies);
-    let soldiers = prepared.soldiers;
     let world_weapons = assets::PreparedWorldWeapons(Arc::new(prepared.world_weapons));
     let projectile_meshes = assets::PreparedProjectileMeshes(prepared.projectile_meshes);
-    let xmodel_walk = std::mem::take(&mut prepared.xmodel_walk);
-    let xanims = PreparedXAnims(prepared.xanims);
+    let xanims = PreparedXAnims(
+        prepared.xanims,
+        Arc::new(prepared.player_anim_sources),
+        Arc::new(prepared.soldiers),
+    );
     let death = PreparedDestructibleDeath(std::mem::take(&mut prepared.destructible_death));
     log_destructible_death_assets(&death);
-    let player_anim_sources = prepared.player_anim_sources;
-    if !soldiers.owned_by(&bodies.0, &fpv_meshes.0, &xanims.0, &player_anim_sources) {
+    if !xanims
+        .soldiers()
+        .owned_by(&bodies.0, &fpv_meshes.0, &xanims.0, xanims.sources())
+    {
         return Err(InstallRefusal::new(
             "soldier presentation owners differ from match catalogs",
         ));
@@ -1452,13 +1453,9 @@ fn preflight_match_install(
         killstreaks,
         fpv_meshes,
         bodies,
-        soldiers,
         world_weapons,
         projectile_meshes,
-        xmodel_walk,
         xanims,
-        death,
-        player_anim_sources,
         prepared_map,
         strings,
         clip: prepared.clip,
@@ -2537,8 +2534,8 @@ fn prepare_headless(
             script_sound_aliases: plan.script_sound_aliases,
             script_sound_channels: plan.script_sound_channels,
             script_fx: plan.capabilities.script_fx.clone(),
-            soldiers: &plan.soldiers,
-            player_anim_sources: &plan.player_anim_sources,
+            soldiers: plan.xanims.soldiers(),
+            player_anim_sources: plan.xanims.sources(),
             xanims: &plan.xanims,
         })?;
         content.set_atlas(atlas.map(|atlas| atlas.atlas));

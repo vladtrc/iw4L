@@ -1,24 +1,24 @@
 //! Native aperture rendering. Colour-format changes and scene/depth resolves
 //! retain the same depth/stencil attachment across render-pass boundaries.
+use super::PreparedExactDraw;
 use super::encode::{ColourPassInputs, ColourRecordResult, record_colour_pass};
-use super::{ExactColourTargetViews, PreparedExactDraw};
 
 use bevy::render::diagnostic::{DiagnosticsRecorder, RecordDiagnostics};
-use bevy::render::render_resource::*;
-use bevy::render::renderer::RenderDevice;
-use bevy::render::view::ViewTarget;
+use gpu_core::texture::ColourSurface;
 use render_frame::portal_stencil::{PORTAL_LEVEL_MASK, PortalStencilTransition};
 use std::sync::Arc;
+use wgpu::util::{BufferInitDescriptor, DeviceExt};
+use wgpu::*;
 mod fallback;
 mod occlusion;
 pub(crate) use fallback::PortalFallbackGpu;
 pub(crate) use occlusion::PortalQueryGpu;
 
-pub fn exit_clip_mode(device: &RenderDevice) -> d3d9_sm3::ExitClipMode {
+pub fn exit_clip_mode(device: &Device) -> d3d9_sm3::ExitClipMode {
     static FORCE_DISCARD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     let discard =
         *FORCE_DISCARD.get_or_init(|| std::env::var_os("IW4L_PORTAL_EXIT_DISCARD").is_some());
-    if !discard && device.features().contains(WgpuFeatures::CLIP_DISTANCES) {
+    if !discard && device.features().contains(Features::CLIP_DISTANCES) {
         d3d9_sm3::ExitClipMode::ClipDistance
     } else {
         d3d9_sm3::ExitClipMode::FragmentDiscard
@@ -35,13 +35,13 @@ pub(super) enum ExitClass {
 pub(super) fn classify_sphere(
     plane: [f64; 4],
     sphere: Option<([f32; 3], f32)>,
-    pose: bevy::math::Mat4,
+    pose: glam::Mat4,
 ) -> ExitClass {
     let Some((center, radius)) = sphere else {
         return ExitClass::Intersect;
     };
     let pose = pose.as_dmat4();
-    let center = pose.transform_point3(bevy::math::DVec3::from_array(center.map(f64::from)));
+    let center = pose.transform_point3(glam::DVec3::from_array(center.map(f64::from)));
     // Frobenius norm bounds any scale/shear, so a bound cannot be made too
     // small by a placement transform. Unknown/non-finite bounds stay clipped.
     let radius = f64::from(radius)
@@ -49,7 +49,7 @@ pub(super) fn classify_sphere(
             + pose.y_axis.truncate().length_squared()
             + pose.z_axis.truncate().length_squared())
         .sqrt();
-    let p = bevy::math::DVec4::from_array(plane);
+    let p = glam::DVec4::from_array(plane);
     let distance = p.dot(center.extend(1.0));
     let extent = radius * p.truncate().length() + 0.05;
     if !distance.is_finite() || !extent.is_finite() || radius < 0.0 {
@@ -131,10 +131,10 @@ pub(super) fn exit_class(
     }
 }
 
-pub(super) fn exit_plane_layout(device: &RenderDevice) -> BindGroupLayout {
-    device.create_bind_group_layout(
-        Some("portal exit plane"),
-        &[BindGroupLayoutEntry {
+pub(super) fn exit_plane_layout(device: &Device) -> BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("portal exit plane"),
+        entries: &[BindGroupLayoutEntry {
             binding: 0,
             visibility: ShaderStages::VERTEX,
             ty: BindingType::Buffer {
@@ -144,23 +144,23 @@ pub(super) fn exit_plane_layout(device: &RenderDevice) -> BindGroupLayout {
             },
             count: None,
         }],
-    )
+    })
 }
 
-pub(super) fn clip_planes_group(device: &RenderDevice, planes: [[f32; 4]; 7]) -> BindGroup {
-    let buffer = device.create_buffer_with_data(&BufferInitDescriptor {
+pub(super) fn clip_planes_group(device: &Device, planes: [[f32; 4]; 7]) -> BindGroup {
+    let buffer = device.create_buffer_init(&BufferInitDescriptor {
         label: Some("portal clip planes"),
         contents: bytemuck::cast_slice(&planes),
         usage: BufferUsages::UNIFORM,
     });
-    device.create_bind_group(
-        Some("portal clip planes"),
-        &exit_plane_layout(device),
-        &[BindGroupEntry {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("portal clip planes"),
+        layout: &exit_plane_layout(device),
+        entries: &[BindGroupEntry {
             binding: 0,
             resource: buffer.as_entire_binding(),
         }],
-    )
+    })
 }
 
 pub(super) fn entity_slice_planes(
@@ -203,7 +203,7 @@ pub(super) fn simple_clip_planes(planes: [[f32; 4]; 2]) -> [[f32; 4]; 7] {
 }
 
 pub(super) fn entity_clip_uniform(
-    clip: bevy::math::Mat4,
+    clip: glam::Mat4,
     exit: Option<[f32; 4]>,
     slice: [f64; 4],
     aperture: Option<render_frame::PortalEntityAperture>,
@@ -211,7 +211,7 @@ pub(super) fn entity_clip_uniform(
 ) -> [[f32; 4]; 7] {
     let matrix = clip.as_dmat4().inverse().transpose();
     let project = |plane| {
-        (matrix * bevy::math::DVec4::from_array(plane))
+        (matrix * glam::DVec4::from_array(plane))
             .as_vec4()
             .to_array()
     };
@@ -237,18 +237,17 @@ pub(super) fn entity_clip_uniform(
 // from its discarded side belongs to the next portal's child scene, except
 // when the current exit explicitly opens that same retained half-space.
 fn slice_hidden_in_view(slice: [f64; 4], exit: Option<[f64; 4]>, eye: [f32; 3]) -> bool {
-    let slice = bevy::math::DVec4::from_array(slice);
+    let slice = glam::DVec4::from_array(slice);
     let matching = exit.is_some_and(|exit| {
-        let exit = bevy::math::DVec4::from_array(exit);
+        let exit = glam::DVec4::from_array(exit);
         (exit.truncate() - slice.truncate()).length() < 1e-5 && (exit.w - slice.w).abs() < 0.05
     });
     let opposing = exit.is_some_and(|exit| {
-        let exit = bevy::math::DVec4::from_array(exit);
+        let exit = glam::DVec4::from_array(exit);
         (exit.truncate() + slice.truncate()).length() < 1e-5 && (exit.w + slice.w).abs() < 0.05
     });
     opposing
-        || (!matching
-            && slice.dot(bevy::math::DVec3::from_array(eye.map(f64::from)).extend(1.)) < 0.)
+        || (!matching && slice.dot(glam::DVec3::from_array(eye.map(f64::from)).extend(1.)) < 0.)
 }
 
 const MASK_SHADER: &str = r#"
@@ -291,8 +290,8 @@ pub(crate) struct PortalMaskPipelines {
 }
 
 impl PortalMaskPipelines {
-    pub(crate) fn new(device: &RenderDevice, format: TextureFormat, samples: u32) -> Self {
-        let shader = device.create_and_validate_shader_module(ShaderModuleDescriptor {
+    pub(crate) fn new(device: &Device, format: TextureFormat, samples: u32) -> Self {
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("native portal aperture"),
             source: ShaderSource::Wgsl(MASK_SHADER.into()),
         });
@@ -308,13 +307,13 @@ impl PortalMaskPipelines {
                 fail_op: StencilOperation::Keep,
                 depth_fail_op: StencilOperation::Keep,
             };
-            device.create_render_pipeline(&RawRenderPipelineDescriptor {
+            device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&layout),
-                vertex: RawVertexState {
+                vertex: VertexState {
                     module: &shader,
                     entry_point: Some("vs"),
-                    buffers: &[Some(RawVertexBufferLayout {
+                    buffers: &[Some(VertexBufferLayout {
                         array_stride: 84,
                         step_mode: VertexStepMode::Vertex,
                         attributes: &[
@@ -352,7 +351,7 @@ impl PortalMaskPipelines {
                     })],
                     compilation_options: Default::default(),
                 },
-                fragment: Some(RawFragmentState {
+                fragment: Some(FragmentState {
                     module: &shader,
                     entry_point: Some(match mode {
                         1 => "fill",
@@ -502,7 +501,7 @@ impl ApertureFrame {
         &self,
         input: &ColourPassInputs<'_>,
         encoder: &mut CommandEncoder,
-        target: &ViewTarget,
+        target: &ColourSurface<'_>,
         apertures: &[&Aperture],
         level: u8,
         queries: &occlusion::QueryBatch,
@@ -510,12 +509,11 @@ impl ApertureFrame {
         if apertures.is_empty() {
             return;
         }
-        let views = ExactColourTargetViews::new(target);
-        let (view, resolve) = views.attachment_views(false);
+        let (view, resolve) = target.attachment_views(false);
         let attachments = [
             Some(RenderPassColorAttachment {
                 view,
-                resolve_target: resolve.map(|v| &**v),
+                resolve_target: resolve,
                 ops: Operations {
                     load: LoadOp::Load,
                     store: StoreOp::Store,
@@ -544,7 +542,7 @@ impl ApertureFrame {
         pass.set_viewport(x, y, w, h, 0.0, 1.0);
         pass.set_pipeline(&self.pipelines.query);
         pass.set_stencil_reference(u32::from(level) << 6);
-        pass.set_vertex_buffer(0, *self.vertices.slice(..));
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
         for aperture in apertures {
             let [x, y, w, h] = aperture.rect;
             pass.set_scissor_rect(x, y, w, h);
@@ -556,7 +554,7 @@ impl ApertureFrame {
 
     fn new(
         input: &ColourPassInputs<'_>,
-        target: &ViewTarget,
+        target: &ColourSurface<'_>,
         frame: &render_frame::MaterialExecFrame,
         samples: u32,
     ) -> Option<Self> {
@@ -594,9 +592,9 @@ impl ApertureFrame {
             fog[3] = 1.0;
             if aperture.fallback.is_some() && blocked == 0.0 {
                 let opening = view.openings[aperture.opening];
-                let delta = frame.view_origin - bevy::math::Vec3::from_array(opening.base);
-                let across = bevy::math::Vec3::from_array(opening.across);
-                let up = bevy::math::Vec3::from_array(opening.up);
+                let delta = frame.view_origin - glam::Vec3::from_array(opening.base);
+                let across = glam::Vec3::from_array(opening.across);
+                let up = glam::Vec3::from_array(opening.up);
                 let nearest = across
                     * delta
                         .dot(across)
@@ -653,7 +651,7 @@ impl ApertureFrame {
                 blocked: blocked > 0.,
             });
         }
-        let vertices = input.device.create_buffer_with_data(&BufferInitDescriptor {
+        let vertices = input.device.create_buffer_init(&BufferInitDescriptor {
             label: Some("portal aperture vertices"),
             contents: bytemuck::cast_slice(&vertices),
             usage: BufferUsages::VERTEX,
@@ -674,17 +672,16 @@ impl ApertureFrame {
         &self,
         input: &ColourPassInputs<'_>,
         encoder: &mut CommandEncoder,
-        target: &ViewTarget,
+        target: &ColourSurface<'_>,
         aperture: &Aperture,
         level: u8,
         enter: bool,
     ) {
-        let views = ExactColourTargetViews::new(target);
-        let (view, resolve) = views.attachment_views(false);
+        let (view, resolve) = target.attachment_views(false);
         let attachments = [
             Some(RenderPassColorAttachment {
                 view,
-                resolve_target: resolve.map(|v| &**v),
+                resolve_target: resolve,
                 ops: Operations {
                     load: LoadOp::Load,
                     store: StoreOp::Store,
@@ -717,7 +714,7 @@ impl ApertureFrame {
         pass.set_viewport(x, y, w, h, 0.0, 1.0);
         let [x, y, w, h] = aperture.rect;
         pass.set_scissor_rect(x, y, w, h);
-        pass.set_vertex_buffer(0, *self.vertices.slice(..));
+        pass.set_vertex_buffer(0, self.vertices.slice(..));
         let range = aperture.start..aperture.start + aperture.count;
         if enter && level == 3 {
             // The deepest accepted view already uses level 3. Paint only the
@@ -765,7 +762,7 @@ fn fog_for_view(
 
 pub(super) struct PortalScene<'a, 'input> {
     pub(super) input: &'a ColourPassInputs<'input>,
-    pub(super) target: &'a ViewTarget,
+    pub(super) target: &'a ColourSurface<'a>,
     pub(super) binds: [&'a BindGroup; 4],
     pub(super) draws: &'a [PreparedExactDraw],
     pub(super) samples: u32,

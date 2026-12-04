@@ -6,6 +6,7 @@ license.workspace = true
 description = "Draws what hud_iw4 computes / Snapshot presents."
 
 [dependencies]
+gpu_core.workspace = true
 resvg = { version = "0.48.1", default-features = false }
 structured_data_iw4.workspace = true
 diag.workspace = true
@@ -15,7 +16,7 @@ asset_game.workspace = true
 asset_material.workspace = true
 render_material.workspace = true
 asset_transport.workspace = true
-assets.workspace = true
+assets = { workspace = true, features = ["bevy-compat"] }
 hud_iw4 = { workspace = true }
 weapon_iw4 = { workspace = true }
 movement_iw4 = { workspace = true }
