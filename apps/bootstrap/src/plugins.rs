@@ -15,9 +15,8 @@ pub fn add_runtime_plugins(state: &mut EngineState) {
 }
 
 pub fn add_runtime_plugins_with_role(state: &mut EngineState, role: RuntimeRole) {
-    state.frame.role = role;
     let master_intent = state.net.master_launch_intent.clone();
-    state.net = net::NetState::new(role, master_intent);
+    state.net = net::NetPlugin { role }.init(&mut state.frame, master_intent);
     let (audio_runtime, audio_worker) = audio::AudioRuntime::start(
         role != RuntimeRole::Dedicated && !audio::AudioSilent::active(),
     );

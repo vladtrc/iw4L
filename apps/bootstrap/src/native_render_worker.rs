@@ -228,7 +228,9 @@ impl NativeFrameLoop {
             if has_runtime {
                 crate::frame_schedule::fixed_update(main);
             }
+            main.frame.messages_ready = true;
         }
+        main.frame.time_fixed.value = clocks.fixed;
         main.frame.time.value = clocks.scaled.sample();
         net::authority::runtime::end_fixed_span(&mut main.net);
         if crate::native_exit::requested() {
