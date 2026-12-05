@@ -6,7 +6,7 @@ use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 use frame::{ClientSet, FxSoundPublished};
 use net::{LastAdoptedSnapshot, SvcLocalSound};
 

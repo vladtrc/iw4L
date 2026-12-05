@@ -12,7 +12,6 @@ use assets::{
 };
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_utils::default;
 use frame::window::PresentMode;
 use render::diag::acceptance::{
     ACCEPTANCE_HEIGHT, ACCEPTANCE_PRESENT_MODE, ACCEPTANCE_WIDTH, AcceptanceRun,
@@ -554,9 +553,9 @@ fn run_menu(
             primary_window: Some(Window {
                 title: "iw4l".into(),
                 resolution: (1280, 720).into(),
-                ..default()
+                ..Default::default()
             }),
-            ..default()
+            ..Default::default()
         },
     ));
     app.insert_resource(ShellCommonTask {
@@ -829,9 +828,9 @@ fn run_map(
                 },
                 resolution: (ACCEPTANCE_WIDTH, ACCEPTANCE_HEIGHT).into(),
                 present_mode,
-                ..default()
+                ..Default::default()
             }),
-            ..default()
+            ..Default::default()
         },
     ));
     if let Ok(path) = &zone_ff {

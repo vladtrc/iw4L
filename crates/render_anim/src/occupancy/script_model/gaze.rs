@@ -64,7 +64,7 @@ pub(super) fn update(
     owners: Query<(
         Entity,
         &WorldScriptModelInstance,
-        &Transform,
+        &LocalPose,
         &SceneVisibility,
     )>,
     mut persist: ResMut<ScriptModelDobjs>,
@@ -209,7 +209,7 @@ fn actor_eye(
     owners: &Query<(
         Entity,
         &WorldScriptModelInstance,
-        &Transform,
+        &LocalPose,
         &SceneVisibility,
     )>,
     persist: &mut ScriptModelDobjs,

@@ -1,6 +1,5 @@
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_utils::default;
 use frame::ScopeApp;
 use playerstate_iw4::{eflags, pm_flags as movement_flags};
 
@@ -23,7 +22,7 @@ impl StanceDisplay {
         if self.client != Some(client) || now < self.time {
             *self = Self {
                 client: Some(client),
-                ..default()
+                ..Default::default()
             };
         }
         let stance = pm_flags & (movement_flags::PRONE | movement_flags::CROUCH);

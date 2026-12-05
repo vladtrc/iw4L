@@ -1,11 +1,11 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 
 use crate::occupancy::dyn_ent::xmodel_phys_hull;
 use asset_world::ClipCollision;
@@ -100,7 +100,7 @@ pub fn step_phys_world0(
     catalog: Option<Res<assets::PreparedSceneModels>>,
     mut impulses: MessageReader<DynEntPhysImpulse>,
     mut instances: Query<
-        (Entity, &mut WorldDynEntInstance, &mut Transform),
+        (Entity, &mut WorldDynEntInstance, &mut LocalPose),
         With<DynEntModelEntity>,
     >,
 ) {

@@ -1,7 +1,7 @@
+use frame::pose::LocalPose;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use marks_iw4::{FxAllocMarkRequest, FxMarkStagingPoint, FxMarkStagingTri};
 use render_fx::{EntityMarkAttachment, EntityMarkRequest, EntityMarks};
 use render_scene::camera_state::SceneVisibility;
@@ -46,7 +46,7 @@ pub(crate) fn generate(
     host: &mut fx::FxSystemHost,
     scene: &WorldScene,
     marks: &EntityMarks,
-    owners: &Query<(&WorldScriptModelInstance, &Transform, &SceneVisibility)>,
+    owners: &Query<(&WorldScriptModelInstance, &LocalPose, &SceneVisibility)>,
     xanims: Option<&assets::PreparedXAnims>,
     models: &asset_world::MapXModelSceneCatalog,
 ) {

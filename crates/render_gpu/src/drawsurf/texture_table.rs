@@ -6,9 +6,8 @@ use super::gpu_contract::{
     TEXTURE_TABLE_SAMPLER_CAPACITY,
 };
 use super::gpu_resources::{DecodedSampler, UploadedTextureBind, UploadedTextureIdentity};
-use bevy_derive::{Deref, DerefMut};
+use std::ops::{Deref, DerefMut};
 use bevy_ecs::prelude::*;
-use bevy_utils::default;
 use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
 use render_material::{MaterialGenerationId, SamplerTextureDimension};
 use std::collections::HashMap;
@@ -58,11 +57,40 @@ struct Placeholders {
     sampler: wgpu::Sampler,
 }
 
-#[derive(Resource, Default, Deref, DerefMut)]
+#[derive(Resource, Default)]
 pub(super) struct ShadowTextureTable(pub ExactTextureTable);
 
-#[derive(Resource, Default, Deref, DerefMut)]
+#[derive(Resource, Default)]
 pub(super) struct SceneTextureTables(pub [ExactTextureTable; 4]);
+
+impl Deref for ShadowTextureTable {
+    type Target = ExactTextureTable;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for ShadowTextureTable {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
+impl Deref for SceneTextureTables {
+    type Target = [ExactTextureTable; 4];
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl DerefMut for SceneTextureTables {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.0
+    }
+}
+
 
 pub(super) fn scene_table_index(after_scene_resolve: bool, srgb_write: bool) -> usize {
     usize::from(after_scene_resolve) * 2 + usize::from(srgb_write)
@@ -315,7 +343,7 @@ impl ExactTextureTable {
                 texture.create_view(&TextureViewDescriptor {
                     label: Some(label),
                     dimension: Some(view_dimension),
-                    ..default()
+                    ..Default::default()
                 })
             };
             Placeholders {
@@ -341,7 +369,7 @@ impl ExactTextureTable {
                 ],
                 sampler: device.wgpu_device().create_sampler(&SamplerDescriptor {
                     label: Some("iw4_texture_table_placeholder_sampler"),
-                    ..default()
+                    ..Default::default()
                 }),
             }
         });

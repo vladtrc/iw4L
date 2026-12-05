@@ -2,7 +2,7 @@ use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PosedPlayerHead {

@@ -48,7 +48,6 @@ use std::collections::HashMap;
 use asset_game::MenuDef;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_utils::default;
 use frame::{AppScreen, RuntimeRole, UiExecCommand, UiMenuKey, UiMenuRequest, UiPlaySound};
 use net::{ClientActionInbox, ClientActionInput};
 
@@ -329,7 +328,7 @@ impl ScriptMenuRuntime<'_, '_> {
             self.binding.command = None;
             *menus = ScriptMenus {
                 screen: Some(*input.screen),
-                ..default()
+                ..Default::default()
             };
             self.out.stop_music.write(frame::UiStopMusic);
         }

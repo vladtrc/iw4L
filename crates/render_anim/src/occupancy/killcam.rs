@@ -3,7 +3,7 @@ use std::sync::Arc;
 use asset_world::{ClipCollision, ClipSweepHit};
 use assets::PreparedWeapons;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 use entity_iw4::{EntityState, Trajectory, evaluate_trajectory};
 use net::PresentedSnapshot;
 use playerstate_iw4::{ENTITYNUM_NONE, KillCamMode};

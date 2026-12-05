@@ -5,7 +5,7 @@ use asset_game::{CapturedStringTable, MenuCatalog};
 use assets::{BoundWeapons, PreparedWeapons, SessionCompass};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 use hud_iw4::{
     ExprError, ExprHost, LowAmmoWarningQuery, Operand, PERKS_INFO_HD_MENU, SCREEN_BLEND_BLURRED,
     SPECIALTY_NULL, WEAPON_NAME_FADE_DURATION_MS, WEAPON_NAME_FADE_TAIL_MS, WEAPONBAR_HD_MENU,

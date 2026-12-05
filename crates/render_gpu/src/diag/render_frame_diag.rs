@@ -4,7 +4,7 @@ use std::time::Instant;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use frame::render_runtime::{NativeFrameDriver, NativeRenderApp};
+use frame::render_runtime::NativeRenderRegistration;
 use render_scene::NativeTimingResults;
 
 const RENDER_FRAME_LOG_EVERY: u32 = 64;
@@ -827,10 +827,10 @@ pub fn register_render_frame_diag(app: &mut App) {
     app.insert_resource(slot.clone())
         .init_resource::<RenderFrameDiag>();
 
-    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
+    let Some(render_app) = NativeRenderRegistration::get(app) else {
         diag::warn!(
             World,
-            "render frame diag: NativeRenderApp missing — extract/queue/prepare columns stay NULL"
+            "render frame diag: NativeRenderRegistration missing — extract/queue/prepare columns stay NULL"
         );
         return;
     };
@@ -838,7 +838,7 @@ pub fn register_render_frame_diag(app: &mut App) {
     render_app.insert_resource(slot.clone());
     render_app.init_resource::<GraphPresentMark>();
 
-    let mut driver = render_app.world_mut().resource_mut::<NativeFrameDriver>();
+    let driver = render_app.driver_mut();
     driver.begin_transfer = Some(begin_transfer);
     driver.finish_transfer = Some(finish_transfer);
 }

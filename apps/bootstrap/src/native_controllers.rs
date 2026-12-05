@@ -1,5 +1,3 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use frame::controller::{
     GamepadAxis, GamepadButton, GamepadEvent, GamepadRumbleRequest, Gamepads, PadId, RumbleQueue,
 };
@@ -32,8 +30,7 @@ impl NativeControllers {
         }
     }
 
-    pub fn poll(&mut self, world: &mut World) {
-        let mut pads = world.resource_mut::<Gamepads>();
+    pub fn poll(&mut self, pads: &mut Gamepads) {
         pads.begin_frame();
         let Some(backend) = &mut self.backend else {
             return;
@@ -81,8 +78,8 @@ impl NativeControllers {
         backend.inc();
     }
 
-    pub fn flush_rumble(&mut self, world: &mut World) {
-        let requests = world.resource_mut::<RumbleQueue>().take();
+    pub fn flush_rumble(&mut self, queue: &mut RumbleQueue) {
+        let requests = queue.take();
         let now = Instant::now();
         self.effects.retain(|_, effects| {
             effects.retain(|(deadline, _)| *deadline > now);

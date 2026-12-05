@@ -26,7 +26,7 @@ impl Plugin for RenderGpuPlugin {
         crate::drawsurf::scope::register(app);
         app.init_resource::<crate::GpuSubmitReady>()
             .init_resource::<crate::ColourWorkingSet>();
-        let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) else {
+        let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) else {
             return;
         };
         render_app

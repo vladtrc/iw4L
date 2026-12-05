@@ -1,7 +1,7 @@
 use crate::plugin::WaitKind;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_time::prelude::*;
+use frame::clock::prelude::*;
 use frame::window::WindowRuntime;
 use net::PresentedSnapshot;
 use sim::{ClientAction, ClientLifecycle, MatchPhase, SpawnPick};

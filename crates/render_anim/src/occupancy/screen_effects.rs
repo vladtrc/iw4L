@@ -1,6 +1,5 @@
 use assets::PreparedWeapons;
 use bevy_ecs::prelude::*;
-use bevy_utils::default;
 use frame::{ScreenEffectsDvars, ScreenEffectsView, ViewSubject};
 use net::{FrameClock, LocalPresentation};
 use playerstate_iw4::{KillCamMode, get_viewmodel_weapon_index};
@@ -99,7 +98,7 @@ impl ScreenEffectsComposer<'_> {
                                     w.registry().overlay_material_of(index).is_some(),
                                 ),
                                 overlay_reticle: f.overlay_reticle,
-                                ..default()
+                                ..Default::default()
                             },
                         );
                         Some(f.thermal_scope && zoom.active)

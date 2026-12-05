@@ -1,3 +1,4 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
 use render_scene::TextureHandle;
 use render_scene::camera_state::SceneVisibility;
@@ -9,8 +10,7 @@ use assets::PreparedWeapons;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use dpvs_iw4::pack_mark_mesh_draw_surf;
 use entity_iw4::{is_left_hand_fire_event, is_weapon_fire_last_shot_event};
 use frame::ViewSubject;
@@ -597,7 +597,7 @@ struct EntityMarkGeneration<'w, 's> {
         's,
         (
             &'static crate::prepare::scene::world::WorldScriptModelInstance,
-            &'static Transform,
+            &'static LocalPose,
             &'static SceneVisibility,
         ),
     >,
@@ -634,7 +634,7 @@ struct FxFrameGenerator<'w> {
 impl FxFrameGenerator<'_> {
     fn generate(
         &mut self,
-        cam_q: Query<&Transform, With<FlyCamera>>,
+        cam_q: Query<&LocalPose, With<FlyCamera>>,
         fx_world: FxSceneAccess,
         lasers: &mut TagLaserLights,
         marks: &EntityMarkGeneration,
@@ -646,7 +646,7 @@ impl FxFrameGenerator<'_> {
                 _present_span: present_span,
             };
         };
-        let cam_tf = cam_q.iter().next().copied().unwrap_or(Transform::IDENTITY);
+        let cam_tf = cam_q.iter().next().copied().unwrap_or(LocalPose::IDENTITY);
         lasers.queue(cam_tf.translation.to_array());
         self.host.0.generate_world_mark_verts();
         marks.generate(&mut self.host.0, &fx_world);
@@ -709,7 +709,7 @@ impl FxFrameGenerator<'_> {
 
 fn generate_fx_transaction(
     _main_thread: bevy_ecs::system::NonSendMarker,
-    cam_q: Query<&Transform, With<FlyCamera>>,
+    cam_q: Query<&LocalPose, With<FlyCamera>>,
     fx_world: FxSceneAccess,
     mut lasers: TagLaserLights,
     marks: EntityMarkGeneration,
@@ -930,7 +930,7 @@ fn commit_fx_transaction(
                     let dist = delta.length();
                     dist_min = dist_min.min(dist);
                     dist_max = dist_max.max(dist);
-                    if delta.dot(*cam_fwd) > 0.0 {
+                    if delta.dot(cam_fwd) > 0.0 {
                         in_front = in_front.saturating_add(1);
                     } else {
                         behind = behind.saturating_add(1);
@@ -1237,7 +1237,7 @@ fn commit_fx_transaction(
             &out,
             &batches,
             cam_origin,
-            *cam_fwd,
+            cam_fwd,
             dump_req.radius,
             &spark_plan,
             env.outdoor.as_ref().and_then(|o| o.image).map(|id| id.0),
@@ -1248,7 +1248,7 @@ fn commit_fx_transaction(
             &out.sprites,
             &out.spark_clouds,
             cam_origin,
-            *cam_fwd,
+            cam_fwd,
             dump_req.radius,
         );
         cursor.draw_logged = true;
@@ -1998,10 +1998,10 @@ fn runtime_material_for_bind<'a>(
     catalog.material_for_name(bind)
 }
 
-fn sprite_transform(sprite: &FxSpriteInstance, cam: &Transform) -> Transform {
+fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
     let spin = Quat::from_rotation_z(sprite.rotation_rad);
     if sprite.elem_type == 0 {
-        Transform {
+        LocalPose {
             translation: Vec3::from_array(sprite.origin),
             rotation: cam.rotation * spin,
 
@@ -2011,7 +2011,7 @@ fn sprite_transform(sprite: &FxSpriteInstance, cam: &Transform) -> Transform {
         let origin = tail_anchor_origin(sprite.origin, sprite.vel_dir, sprite.size1);
         let cam_o = cam.translation.to_array();
         let Some(axes) = tail_sprite_axes(sprite.vel_dir, cam_o, origin) else {
-            return Transform {
+            return LocalPose {
                 translation: Vec3::from_array(origin),
                 rotation: cam.rotation,
                 scale: Vec3::ZERO,
@@ -2022,7 +2022,7 @@ fn sprite_transform(sprite: &FxSpriteInstance, cam: &Transform) -> Transform {
         let up = Vec3::from_array(axes[1]).normalize_or_zero();
         let forward = Vec3::from_array(axes[2]).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        Transform {
+        LocalPose {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_mat3(&mat) * spin,
             scale: Vec3::new(
@@ -2036,7 +2036,7 @@ fn sprite_transform(sprite: &FxSpriteInstance, cam: &Transform) -> Transform {
         let up = Vec3::from_array(sprite.axis[2]).normalize_or_zero();
         let forward = right.cross(up).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        Transform {
+        LocalPose {
             translation: Vec3::from_array(sprite.origin),
             rotation: Quat::from_mat3(&mat) * spin,
 

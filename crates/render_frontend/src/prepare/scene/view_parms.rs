@@ -1,3 +1,4 @@
+use frame::pose::LocalPose;
 use gpu_core::colour::Rgba;
 use render_scene::camera_state::{Camera, ClearColorConfig, Projection, Viewport};
 pub use render_scene::{
@@ -8,8 +9,7 @@ pub use render_scene::{
 };
 
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 
 use crate::prepare::scene::camera::{FlyCamera, FpvLens};
 
@@ -63,8 +63,8 @@ impl SceneViewStamp<'_> {
         fog: SceneViewFog,
         depthhack: Res<RZnearDepthhackDvar>,
         subwindow: Res<RSubwindowDvar>,
-        hosts: Query<(&Transform, &render_scene::CameraWorld), With<FlyCamera>>,
-        mut lenses: Query<(&Transform, &Projection, &mut Camera), With<FpvLens>>,
+        hosts: Query<(&LocalPose, &render_scene::CameraWorld), With<FlyCamera>>,
+        mut lenses: Query<(&LocalPose, &Projection, &mut Camera), With<FpvLens>>,
     ) {
         *self.view = PreparedSceneView::default();
         let Ok((parent, camera_world)) = hosts.single() else {
@@ -156,8 +156,8 @@ pub(crate) fn stamp_prepared_scene_view(
     fog: SceneViewFog,
     depthhack: Res<RZnearDepthhackDvar>,
     subwindow: Res<RSubwindowDvar>,
-    hosts: Query<(&Transform, &render_scene::CameraWorld), With<FlyCamera>>,
-    lenses: Query<(&Transform, &Projection, &mut Camera), With<FpvLens>>,
+    hosts: Query<(&LocalPose, &render_scene::CameraWorld), With<FlyCamera>>,
+    lenses: Query<(&LocalPose, &Projection, &mut Camera), With<FpvLens>>,
 ) {
     stamp.stamp(znear, fog, depthhack, subwindow, hosts, lenses);
 }

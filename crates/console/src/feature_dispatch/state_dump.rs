@@ -1,3 +1,4 @@
+use frame::pose::LocalPose;
 use render_scene::camera_state::SceneVisibility;
 use std::fs::OpenOptions;
 use std::io::Write;
@@ -6,7 +7,6 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_transform::prelude::*;
 use frame::LaunchIdentity;
 use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
 
@@ -24,7 +24,7 @@ pub(crate) struct SceneLifetimeDump<'w, 's> {
         's,
         (
             &'static render_frontend::prepare::scene::world::WorldDynEntInstance,
-            &'static Transform,
+            &'static LocalPose,
             &'static SceneVisibility,
         ),
     >,
@@ -34,7 +34,7 @@ pub(crate) struct SceneLifetimeDump<'w, 's> {
         's,
         (
             &'static render_frontend::prepare::scene::world::WorldScriptModelInstance,
-            &'static Transform,
+            &'static LocalPose,
             &'static SceneVisibility,
         ),
     >,

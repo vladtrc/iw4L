@@ -2,7 +2,7 @@ use std::{fs, path::PathBuf};
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_log::prelude::*;
+use tracing::warn;
 use frame::input::{InputFrame, KeyCode, MouseWheel};
 
 use crate::{BindButton, KeyBinds, binds::wheel_button, display_button};

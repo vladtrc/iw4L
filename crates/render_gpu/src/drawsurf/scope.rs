@@ -1,7 +1,7 @@
 use bevy_app::prelude::*;
 use bevy_ecs::message::MessageCursor;
 use bevy_ecs::prelude::*;
-use frame::render_runtime::NativeRenderApp;
+use frame::render_runtime::NativeRenderRegistration;
 
 use super::colour_submit::{
     ColourSubmitScratch, ExactColourBindingCache, ExactPipelineKickCache, ExactShadowBindingCache,
@@ -13,7 +13,7 @@ use super::shellshock_screen::TemporalScreenGpu;
 use super::{InstalledRenderWorld, PublishedRenderFrame};
 
 pub(crate) fn register(app: &mut App) {
-    if let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) {
+    if let Some(render_app) = NativeRenderRegistration::get(app) {
         render_app
             .init_resource::<InstalledRenderWorld>()
             .init_resource::<PublishedRenderFrame>()

@@ -1,6 +1,6 @@
+use frame::pose::LocalPose;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_transform::prelude::*;
 use net::{LocalPresentClient, PresentedSnapshot};
 use render_frame::skinning::PackedSkinJob;
 use render_scene::camera_state::Projection;
@@ -177,7 +177,7 @@ pub(super) struct CaptureScene<'w> {
 
 pub(super) fn capture(
     scene: CaptureScene,
-    cameras: Query<(&Transform, Option<&Projection>), With<FlyCamera>>,
+    cameras: Query<(&LocalPose, Option<&Projection>), With<FlyCamera>>,
     lenses: Query<&Projection, With<FpvLens>>,
     output: Query<&crate::FilmOutputFrame, Added<crate::FilmOutputFrame>>,
     mut state: Local<State>,

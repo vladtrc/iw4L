@@ -3,7 +3,7 @@ use super::xmodel::XModelSurfaceDraw;
 use crate::prepare::scene::{spawn::WorldSpawnJob, world::WorldScene};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 use render_frame::SourceRevisions;
 
 #[derive(Resource, Default)]

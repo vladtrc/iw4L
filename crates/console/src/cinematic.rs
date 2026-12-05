@@ -7,7 +7,7 @@ use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 use frame::controller::{GamepadButton, Gamepads};
 use frame::input::{InputFrame, KeyCode};
 use gpu_core::wgpu as rr;

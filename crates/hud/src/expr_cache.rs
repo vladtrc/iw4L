@@ -1,5 +1,5 @@
 use bevy_ecs::prelude::*;
-use bevy_platform::collections::HashMap;
+use frame::collections::HashMap;
 use hud_iw4::{ExprError, ExprHost, Statement};
 
 #[derive(Resource, Default)]

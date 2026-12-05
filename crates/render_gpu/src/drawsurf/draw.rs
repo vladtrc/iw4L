@@ -1,12 +1,12 @@
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use frame::render_runtime::NativeRenderApp;
+use frame::render_runtime::NativeRenderRegistration;
 
 pub(crate) fn register_drawsurf_render(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
+    let Some(render_app) = NativeRenderRegistration::get(app) else {
         diag::warn!(
             World,
-            "drawsurf: NativeRenderApp missing — exact Colour execution cannot be extracted"
+            "drawsurf: NativeRenderRegistration missing — exact Colour execution cannot be extracted"
         );
         return;
     };

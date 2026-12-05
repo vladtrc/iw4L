@@ -1,4 +1,4 @@
-use bevy_transform::prelude::*;
+use frame::pose::LocalPose;
 use fx::{FxGenerateVertsOut, GfxMarkMesh};
 use fx_iw4::FxPostLight;
 
@@ -16,7 +16,7 @@ pub struct FxGeneratedFrame {
     pub mark_mesh: Option<GfxMarkMesh>,
     pub post_lights: Vec<FxPostLight>,
     pub tracers: TracerWorld,
-    pub cam_tf: Transform,
+    pub cam_tf: LocalPose,
     pub frustum_planes: Vec<[f32; 4]>,
     pub clip_from_world: Option<[f32; 16]>,
     pub tan_half_fov: Option<(f32, f32)>,

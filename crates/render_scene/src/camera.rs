@@ -1,7 +1,6 @@
+use frame::pose::LocalPose;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
-use bevy_utils::default;
+use glam::{Mat3, Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct WorldCameraPose {
@@ -48,7 +47,7 @@ pub struct SimCamera {
     pub view_override: Option<CameraView>,
 }
 
-pub fn transform_from_iw_view(view: WorldCameraPose) -> Transform {
+pub fn transform_from_iw_view(view: WorldCameraPose) -> LocalPose {
     let [pitch, yaw, roll] = view.angles.map(f32::to_radians);
     let (sp, cp) = pitch.sin_cos();
     let (sy, cy) = yaw.sin_cos();
@@ -57,16 +56,16 @@ pub fn transform_from_iw_view(view: WorldCameraPose) -> Transform {
     let forward = Vec3::new(cp * cy, cp * sy, -sp);
     let right = Vec3::new(-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp);
     let up = Vec3::new(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp);
-    Transform {
+    LocalPose {
         translation: Vec3::from_array(view.origin),
         rotation: Quat::from_mat3(&Mat3::from_cols(right, up, -forward)),
-        ..default()
+        ..Default::default()
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct CameraView {
-    pub transform: Transform,
+    pub transform: LocalPose,
     pub horizontal_fov: f32,
     /// Physical world for an authored scene-space camera. Legacy free cameras
     /// may omit it and retain slab inference.
@@ -75,8 +74,8 @@ pub struct CameraView {
 
 pub fn place_simulation_transform(
     space: Option<&asset_core::world_frame::SceneSpace>,
-    mut pose: Transform,
-) -> Transform {
+    mut pose: LocalPose,
+) -> LocalPose {
     let Some(space @ asset_core::world_frame::SceneSpace::Shared(_)) = space else {
         return pose;
     };

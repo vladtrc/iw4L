@@ -8,7 +8,6 @@ description = "Recording and playback of the same frames that go over the wire; 
 [dependencies]
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_time.workspace = true
 diag.workspace = true
 frame.workspace = true
 net.workspace = true

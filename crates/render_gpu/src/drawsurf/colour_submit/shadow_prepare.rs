@@ -23,7 +23,7 @@ use super::{
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use bevy_ecs::prelude::Resource;
-use bevy_math::prelude::{Mat4, Vec3};
+use glam::prelude::{Mat4, Vec3};
 use gpu_core::timing::RecordDiagnostics;
 use wgpu::TextureView;
 
@@ -481,7 +481,7 @@ impl ResidentSunCommands {
         self.placement_index.clear();
         self.bytes.clear();
         self.refused = 0;
-        let mut seen = HashMap::new();
+        let mut seen = HashMap::default();
         let mut world_draws = Vec::new();
         let mut smodel_draws = Vec::new();
         for flush in world.iter().flatten() {
@@ -1190,7 +1190,7 @@ impl ShadowLane<'_> {
         };
         let mut miss = 0u32;
         let mut miss_rows = BTreeMap::<String, u32>::new();
-        let mut overlay_intern = ShadowOverlayIntern::new();
+        let mut overlay_intern = ShadowOverlayIntern::default();
         let mut all_prepared = Vec::new();
         let mut prepared_slots = Vec::new();
 
@@ -2001,7 +2001,7 @@ impl ShadowLane<'_> {
             }
             let refused_before = plan.refused;
             let mut xmodel_draws = Vec::with_capacity(xmodel_gpu.len());
-            let mut xmodel_seen = HashMap::new();
+            let mut xmodel_seen = HashMap::default();
             for flush in &xmodel_gpu {
                 plan.push_flush(flush, &mut xmodel_seen, &mut xmodel_draws);
             }
@@ -2013,7 +2013,7 @@ impl ShadowLane<'_> {
             }
             coalesce_shadow_draws(&mut xmodel_draws);
             let mut skinned_draws = Vec::with_capacity(skinned_gpu.len());
-            let mut skinned_seen = HashMap::new();
+            let mut skinned_seen = HashMap::default();
             for flush in &skinned_gpu {
                 plan.push_flush(flush, &mut skinned_seen, &mut skinned_draws);
             }

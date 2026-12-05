@@ -6,13 +6,9 @@ license.workspace = true
 description = "wgpu resources, pipelines, upload, render graph, and submit."
 
 [dependencies]
+render_contracts.workspace = true
 bevy_app.workspace = true
-bevy_derive.workspace = true
 bevy_ecs.workspace = true
-bevy_math.workspace = true
-bevy_platform.workspace = true
-bevy_transform.workspace = true
-bevy_utils.workspace = true
 gpu_core.workspace = true
 glam.workspace = true
 async-task.workspace = true

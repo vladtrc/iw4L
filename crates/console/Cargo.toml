@@ -6,12 +6,10 @@ license.workspace = true
 description = "Our console: input, parsing, execution, cvar storage, coverage report."
 
 [dependencies]
+glam.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_log.workspace = true
-bevy_math.workspace = true
-bevy_time.workspace = true
-bevy_transform.workspace = true
+tracing.workspace = true
 arboard = { version = "3.6.1", default-features = false }
 gpu_core.workspace = true
 render_scene.workspace = true

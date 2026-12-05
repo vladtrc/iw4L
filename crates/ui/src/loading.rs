@@ -7,7 +7,6 @@ use std::time::Duration;
 use async_task::Task;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_utils::default;
 use futures_lite::future;
 
 use crate::native_ui::{
@@ -42,7 +41,7 @@ fn spawn_overlay_ui_camera(commands: &mut Commands) {
             order: 200,
 
             clear_color: ClearColorConfig::Custom(Rgba::TRANSPARENT),
-            ..default()
+            ..Default::default()
         },
         crate::UiCamera,
         OverlayUiCamera,
@@ -198,7 +197,7 @@ pub(crate) fn spawn_loading_screen(
         Camera {
             order: 100,
             clear_color: ClearColorConfig::Custom(LOADING_CLEAR),
-            ..default()
+            ..Default::default()
         },
         crate::UiCamera,
         LoadingCamera,

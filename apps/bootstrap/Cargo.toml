@@ -21,17 +21,16 @@ bevy-debug = ["bevy_ecs/debug", "bevy_ecs/track_location"]
 # this runtime's own Perfetto capture does not contain them. A diagnostic run
 # on this feature is what turns "the interval across bevy's submit set was
 # long" into a statement about where the time went.
-bevy-trace = ["bevy_app/trace", "bevy_ecs/trace", "bevy_transform/trace", "bevy_log/trace", "bevy_log/tracing-chrome"]
+bevy-trace = ["bevy_app/trace", "bevy_ecs/trace", "dep:tracing-chrome"]
 
 [dependencies]
+glam.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_log.workspace = true
-bevy_math.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-chrome = { version = "0.7", optional = true }
 bevy_tasks.workspace = true
-bevy_time.workspace = true
-bevy_transform.workspace = true
-bevy_utils.workspace = true
 gilrs = "0.11.2"
 render_scene.workspace = true
 async-task.workspace = true

@@ -1,9 +1,9 @@
+use frame::pose::LocalPose;
 use std::collections::BTreeSet;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use dpvs_iw4::{
     AabbNodeView, Bounds, CPlane, CellPortalGraph, PortalView, SurfRange, bounds_from_origin_axis,
     cell_caster_matrix_words, generate_shadow_map_caster_cells,
@@ -482,7 +482,7 @@ pub struct WorldStaticModelSurface {
 #[derive(Clone, Copy, Debug)]
 pub struct WorldStaticModelInstance {
     pub mesh: usize,
-    pub transform: Transform,
+    pub transform: LocalPose,
     pub origin: [f32; 3],
     pub axis: [[f32; 3]; 3],
     pub scale: f32,
@@ -526,14 +526,14 @@ pub struct WorldDynEntBrush {
     pub surface_count: u16,
 }
 
-pub(crate) fn transform_from_gfx_placement(origin: [f32; 3], quat: [f32; 4]) -> Transform {
+pub(crate) fn transform_from_gfx_placement(origin: [f32; 3], quat: [f32; 4]) -> LocalPose {
     let q = Quat::from_xyzw(quat[0], quat[1], quat[2], quat[3]);
     let rotation = if q.length_squared() > 1e-12 {
         q.normalize()
     } else {
         Quat::IDENTITY
     };
-    Transform {
+    LocalPose {
         translation: Vec3::from_array(origin),
         rotation,
         scale: Vec3::ONE,
@@ -1948,8 +1948,8 @@ pub(crate) fn cell_caster_bits(dpvs: &WorldDpvs, sun_dir: [f32; 3]) -> Vec<u32> 
     bits
 }
 
-fn presentation_transform(pose: asset_world::ModelTransform) -> Transform {
-    Transform {
+fn presentation_transform(pose: asset_world::ModelTransform) -> LocalPose {
+    LocalPose {
         translation: pose.translation,
         rotation: pose.rotation,
         scale: pose.scale,

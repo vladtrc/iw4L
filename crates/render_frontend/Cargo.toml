@@ -6,13 +6,9 @@ license.workspace = true
 description = "R_* construction: pack drawsurf lists, worker-cmd ring, GfxScene occupancy."
 
 [dependencies]
+glam.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_math.workspace = true
-bevy_platform.workspace = true
-bevy_time.workspace = true
-bevy_transform.workspace = true
-bevy_utils.workspace = true
 gpu_core.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true

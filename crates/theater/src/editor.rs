@@ -1,3 +1,4 @@
+use frame::pose::LocalPose;
 use crate::native_controls::{Control, directional, hit};
 use frame::ScopeApp;
 use frame::window::WindowRuntime;
@@ -11,11 +12,9 @@ use ui::native_ui::{
 use async_task::Task;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_log::prelude::*;
-use bevy_math::prelude::*;
-use bevy_time::prelude::*;
-use bevy_transform::prelude::*;
-use bevy_utils::default;
+use tracing::warn;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use frame::input::{InputFrame, KeyCode, MouseButton};
 use frame::{AppScreen, ClientSet, RuntimeRole};
 use futures_lite::future;
@@ -92,7 +91,7 @@ pub(crate) struct TheaterState {
     show_controls: bool,
     show_tools: bool,
     show_hud: bool,
-    free: Option<Transform>,
+    free: Option<LocalPose>,
     fov: f32,
     status: String,
     seek_loading: bool,
@@ -242,7 +241,7 @@ fn attach_editor(
         *state = TheaterState {
             active: true,
             path: Some(path.clone()),
-            ..default()
+            ..Default::default()
         };
         state.task = Some(assets::spawn_load(async move { inspect(&path) }));
     }
@@ -435,7 +434,7 @@ fn apply_actions(
     mut swap: ResMut<session::SessionSwapRequest>,
     identity: Option<Res<frame::LaunchIdentity>>,
     mut browser: ResMut<Browser>,
-    camera: Query<(&Transform, &render_scene::CameraWorld), With<FlyCamera>>,
+    camera: Query<(&LocalPose, &render_scene::CameraWorld), With<FlyCamera>>,
     presented: Option<Res<PresentedSnapshot>>,
     view: Option<Res<render_anim::occupancy::view_kick::SessionViewKick>>,
 ) {
@@ -672,7 +671,7 @@ fn apply_actions(
                         source_frames: state.info.frames,
                         source_sha256: state.info.source_sha256.clone(),
                         segments: vec![segment],
-                        ..default()
+                        ..Default::default()
                     };
                     let source = state.path.clone().ok_or("no recording")?;
                     state.export_task = Some(assets::spawn_load(async move {
@@ -739,7 +738,7 @@ fn apply_actions(
                         .find(|key| key.frame == key_frame)
                         .ok_or("waypoint no longer exists")?;
                     state.free = Some(
-                        Transform::from_translation(Vec3::from_array(key.origin))
+                        LocalPose::from_translation(Vec3::from_array(key.origin))
                             .with_rotation(Quat::from_array(key.rotation)),
                     );
                     state.fov = key.fov;
@@ -831,7 +830,7 @@ fn apply_actions(
                         start,
                         PlaybackControl {
                             stop_at: Some(end),
-                            ..default()
+                            ..Default::default()
                         },
                     )?;
                     state.preview_segment = Some(0);
@@ -912,7 +911,7 @@ fn apply_actions(
                 start,
                 PlaybackControl {
                     stop_at: Some(end),
-                    ..default()
+                    ..Default::default()
                 },
             ) {
                 state.status = error;
@@ -955,7 +954,7 @@ struct EditorCameraInput<'w, 's> {
     frame: Res<'w, InputFrame>,
     time: Res<'w, Time>,
     console: Res<'w, console::ConsoleState>,
-    world_camera: Query<'w, 's, &'static Transform, With<FlyCamera>>,
+    world_camera: Query<'w, 's, &'static LocalPose, With<FlyCamera>>,
 }
 
 #[expect(
@@ -1006,10 +1005,10 @@ fn update_camera(
                 }
                 let mut movement = Vec3::ZERO;
                 for (key, direction) in [
-                    (KeyCode::KeyW, *transform.forward()),
-                    (KeyCode::KeyS, *transform.back()),
-                    (KeyCode::KeyA, *transform.left()),
-                    (KeyCode::KeyD, *transform.right()),
+                    (KeyCode::KeyW, transform.forward()),
+                    (KeyCode::KeyS, transform.back()),
+                    (KeyCode::KeyA, transform.left()),
+                    (KeyCode::KeyD, transform.right()),
                     (KeyCode::KeyQ, -Vec3::Z),
                     (KeyCode::KeyE, Vec3::Z),
                 ] {

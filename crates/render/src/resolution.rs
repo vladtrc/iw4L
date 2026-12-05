@@ -6,18 +6,16 @@ use gpu_core::colour::Rgba;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_math::prelude::*;
-use bevy_utils::default;
-use frame::NativeViewPasses;
-use frame::render_runtime::{NativeFrameDriver, NativeRenderApp, NativeRenderEntity};
+use frame::render_runtime::{
+    NativeFrameLayer, NativeLayerFrame, NativeRenderEntity, NativeRenderRegistration,
+};
+use glam::prelude::*;
 use gpu_core::wgpu as rr;
 use gpu_core::{
     blit::Blitter,
     texture::{NativeTexture, TextureHandle, TextureUpload},
 };
 use render_scene::FrameViewTarget as ViewTarget;
-use render_scene::NativeRenderContext as RenderContext;
-use render_scene::NativeViewQuery;
 use render_scene::camera_state::{
     Camera, Camera2d, CameraOutputMode, ClearColorConfig, ManualTextureViewHandle, Projection,
     RenderTarget,
@@ -38,29 +36,19 @@ struct ScaledFrame {
 #[derive(Resource, Default)]
 struct ScaledTarget(Option<ScaledFrame>);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct ExtractedScaledTarget {
     texture: Option<TextureHandle>,
     present: Option<Entity>,
+    blitter: Option<Blitter>,
 }
 
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<ScaledTarget>()
         .add_systems(Update, sync_render_resolution);
-    if let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) {
-        render_app.init_resource::<ExtractedScaledTarget>();
-        render_app
-            .world_mut()
-            .resource_mut::<NativeFrameDriver>()
-            .transfer_scaled_target = Some(extract_scaled_target);
-        render_app
-            .world_mut()
-            .resource_mut::<NativeViewPasses>()
-            .scaled_background = Some(|world| {
-            world
-                .run_system_cached(present_scaled_target)
-                .expect("native scaled background");
-        });
+    if let Some(render_app) = NativeRenderRegistration::get(app) {
+        render_app.passes_mut().scaled_background =
+            Some(Box::new(ExtractedScaledTarget::default()));
     }
 }
 
@@ -178,7 +166,7 @@ impl ScaledPresentation<'_, '_> {
                 Camera {
                     order: 1,
                     clear_color: ClearColorConfig::Custom(Rgba::BLACK),
-                    ..default()
+                    ..Default::default()
                 },
             ));
         }
@@ -225,31 +213,33 @@ fn sync_render_resolution(
     }
 }
 
-fn extract_scaled_target(main: &mut World, render: &mut World) {
-    let mut out = render.resource_mut::<ExtractedScaledTarget>();
-    let mut cameras = main.query_filtered::<&NativeRenderEntity, With<PresentCamera>>();
-    let scaled = main.resource::<ScaledTarget>();
-    out.texture = scaled.0.as_ref().map(|frame| frame.texture.clone());
-    out.present = cameras.iter(main).next().map(|entity| entity.id());
+impl NativeFrameLayer for ExtractedScaledTarget {
+    fn transfer(&mut self, main: &mut World) {
+        let mut cameras = main.query_filtered::<&NativeRenderEntity, With<PresentCamera>>();
+        let scaled = main.resource::<ScaledTarget>();
+        self.texture = scaled.0.as_ref().map(|frame| frame.texture.clone());
+        self.present = cameras.iter(main).next().map(|entity| entity.id());
+    }
+    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<rr::CommandEncoder> {
+        if self.present != Some(frame.id) {
+            return None;
+        }
+        let texture = self.texture.as_ref()?;
+        Some(record_scaled_target(
+            frame.target,
+            texture,
+            frame.device.wgpu_device(),
+            &mut self.blitter,
+        ))
+    }
 }
 
-fn present_scaled_target(
-    view: NativeViewQuery<&ViewTarget>,
-    scaled: Res<ExtractedScaledTarget>,
-    device: Res<NativeDevice>,
-    mut render: RenderContext,
-    mut blitter: Local<Option<Blitter>>,
-) {
-    if scaled.present != Some(view.entity()) {
-        return;
-    }
-    let Some(texture) = &scaled.texture else {
-        return;
-    };
-    let Some(target) = view.into_inner() else {
-        return;
-    };
-    let device = device.wgpu_device();
+fn record_scaled_target(
+    target: &ViewTarget,
+    texture: &TextureHandle,
+    device: &rr::Device,
+    blitter: &mut Option<Blitter>,
+) -> rr::CommandEncoder {
     if blitter
         .as_ref()
         .is_none_or(|blitter| !blitter.belongs_to(device))
@@ -257,13 +247,17 @@ fn present_scaled_target(
         *blitter = Some(Blitter::new(device));
     }
     let attachment = target.get_unsampled_color_attachment();
+    let mut encoder = device.create_command_encoder(&rr::CommandEncoderDescriptor {
+        label: Some("native scaled background"),
+    });
     blitter
         .as_mut()
         .expect("native presentation")
         .record_display(
-            render.command_encoder(),
+            &mut encoder,
             texture,
             attachment.view,
             target.main_texture_format(),
         );
+    encoder
 }

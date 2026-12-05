@@ -104,7 +104,8 @@ impl ColourShadowRecorder<'_> {
 impl ColourPassRecorder<'_> {
     fn record(
         mut self,
-        view: NativeViewQuery<(
+        entity: Entity,
+        view: Query<(
             &ViewTarget,
             &SceneDepthTexture,
             &NativeView,
@@ -291,7 +292,7 @@ impl ColourPassRecorder<'_> {
             );
             return;
         }
-        let Some((target, depth, extracted_view, _msaa)) = view.into_inner() else {
+        let Some((target, depth, extracted_view, _msaa)) = view.get_inner(entity).ok() else {
             return;
         };
         if !self.cam.active {
@@ -775,7 +776,8 @@ impl ColourPassRecorder<'_> {
 }
 
 pub(super) fn draw_exact_colour(
-    view: NativeViewQuery<(
+    In(entity): In<Entity>,
+    view: Query<(
         &ViewTarget,
         &SceneDepthTexture,
         &NativeView,
@@ -788,5 +790,5 @@ pub(super) fn draw_exact_colour(
     recorder: ColourPassRecorder,
     context: RenderContext,
 ) {
-    recorder.record(view, source, bindings, shadow, accounting, context);
+    recorder.record(entity, view, source, bindings, shadow, accounting, context);
 }

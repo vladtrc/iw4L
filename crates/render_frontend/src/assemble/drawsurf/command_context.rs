@@ -1,7 +1,7 @@
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::Mat4;
-use bevy_math::prelude::*;
+use glam::Mat4;
+use glam::prelude::*;
 pub use render_frame::code_math::{
     camera_relative_view_projection, code_transpose_matrix_row4, code_transpose_matrix_rows,
     float4_bits,

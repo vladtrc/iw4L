@@ -1,16 +1,14 @@
 use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
 use render_scene::NativeDevice;
 use render_scene::NativeRenderContext as RenderContext;
-use render_scene::NativeViewQuery;
 use render_scene::{NativeMsaa, NativeView};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use bevy_app::prelude::App;
-use bevy_ecs::prelude::{Commands, Component, Entity, Local, Query, Res, ResMut, Resource};
-use bevy_math::prelude::Mat4;
-use frame::NativeViewPasses;
+use bevy_ecs::prelude::{Commands, Component, Entity, In, Local, Query, Res, ResMut, Resource};
+use glam::prelude::Mat4;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use render_scene::FrameViewTarget as ViewTarget;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -541,7 +539,8 @@ impl DiagnosticFrameInputs<'_> {
 }
 
 fn draw_geometry_diagnostic(
-    view: NativeViewQuery<(
+    In(entity): In<Entity>,
+    view: Query<(
         &ViewTarget,
         &SceneDepthTexture,
         &NativeView,
@@ -595,7 +594,7 @@ fn draw_geometry_diagnostic(
     if draws.is_empty() {
         return;
     }
-    let Some((target, depth, extracted_view, view_bind)) = view.into_inner() else {
+    let Some((target, depth, extracted_view, view_bind)) = view.get_inner(entity).ok() else {
         return;
     };
     let world_pipeline = Some(&view_bind.world_pipeline);
@@ -810,18 +809,17 @@ pub(super) fn register(app: &mut App) {
     if !geometry_diagnostic_enabled() {
         return;
     }
-    let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) else {
+    let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) else {
         return;
     };
     render_app
         .init_resource::<ExtractedDiagnosticGeometry>()
         .init_resource::<DiagnosticGeometry>();
     render_app
-        .world_mut()
-        .resource_mut::<NativeViewPasses>()
-        .geometry_diagnostic = Some(|world| {
+        .passes_mut()
+        .geometry_diagnostic = Some(|world, entity| {
         world
-            .run_system_cached(draw_geometry_diagnostic)
+            .run_system_cached_with(draw_geometry_diagnostic, entity)
             .expect("native geometry_diagnostic pass");
     });
 }

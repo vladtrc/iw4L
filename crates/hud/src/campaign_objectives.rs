@@ -1,10 +1,10 @@
+use frame::pose::WorldPose;
 use crate::draw2d::{
     Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, TextRunFx, TextRunGlow, tessellate_fonts,
 };
 use crate::gpu_list::{HudTessPass, TessJob};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_transform::prelude::*;
 use frame::ScopeApp;
 use render_scene::camera_state::{Camera, Camera3d};
 use std::collections::HashMap;
@@ -221,7 +221,7 @@ fn update_markers(
     surface: Res<crate::surface::Hud2dSurface>,
     content: Option<Res<assets::SessionPresentation>>,
     clock: Res<net::FrameClock>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
     mut pass: ResMut<HudTessPass>,
 ) {
     let Some(snapshot) = presentation

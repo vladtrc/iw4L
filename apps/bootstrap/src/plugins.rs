@@ -1,8 +1,6 @@
 use audio::AudioPlugin;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_log::LogPlugin;
-use bevy_utils::default;
 use bots::BotsPlugin;
 use console::ConsolePlugin;
 use frame::RuntimeRole;
@@ -43,7 +41,7 @@ pub fn assemble_listen_app() -> App {
     let mut app = App::new();
     app.add_plugins(default_plugins_with_quiet_log(WindowPlugin {
         primary_window: None,
-        ..default()
+        ..Default::default()
     }));
     add_runtime_plugins(&mut app);
     app
@@ -86,14 +84,10 @@ impl PluginGroup for RuntimePlugins {
     fn build(self) -> bevy_app::PluginGroupBuilder {
         let plugins = bevy_app::PluginGroupBuilder::start::<Self>()
             .add(bevy_app::PanicHandlerPlugin)
-            .add(LogPlugin {
-                filter: "warn,iw4l=info".into(),
-                level: bevy_log::Level::WARN,
-                ..default()
-            })
+            .add(NativeLogging)
             .add(TaskPoolPlugin::default())
-            .add(bevy_time::TimePlugin)
-            .add(bevy_transform::TransformPlugin);
+            .add(frame::clock_bridge::NativeClockPlugin)
+            .add(frame::pose_bridge::NativePosePlugin);
         #[cfg(any(all(unix, not(target_os = "horizon")), windows))]
         let plugins = plugins.add(bevy_app::TerminalCtrlCHandlerPlugin);
         plugins
@@ -111,7 +105,7 @@ impl Plugin for NativeGpuOwner {
         render_scene::register_native_projection(app);
         app.insert_resource(self.clone());
         render_scene::publish_native_gpu(app.world_mut(), &self.0);
-        if let Some(render) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
+        if let Some(render) = frame::render_runtime::NativeRenderRegistration::get(app) {
             render_scene::publish_native_gpu(render.world_mut(), &self.0);
         }
     }
@@ -165,4 +159,40 @@ pub(crate) fn frame_latency() -> u32 {
             }
         }
     })
+}
+
+// Registration is temporary; logging itself is independent of the app scheduler.
+struct NativeLogging;
+
+impl Plugin for NativeLogging {
+    fn build(&self, _app: &mut App) {
+        use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
+
+        let defaults = EnvFilter::new("warn,iw4l=info");
+        let filter = std::env::var("RUST_LOG")
+            .ok()
+            .and_then(|value| {
+                value.split(',').filter(|s| !s.is_empty()).try_fold(
+                    defaults.clone(),
+                    |filter, directive| directive.parse().ok().map(|d| filter.add_directive(d)),
+                )
+            })
+            .unwrap_or(defaults);
+        let subscriber = tracing_subscriber::registry()
+            .with(filter)
+            .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
+        #[cfg(feature = "bevy-trace")]
+        let (subscriber, guard) = {
+            let mut builder = tracing_chrome::ChromeLayerBuilder::new();
+            if let Ok(path) = std::env::var("TRACE_CHROME") {
+                builder = builder.file(path);
+            }
+            let (layer, guard) = builder.build();
+            (subscriber.with(layer), guard)
+        };
+        if subscriber.try_init().is_ok() {
+            #[cfg(feature = "bevy-trace")]
+            _app.insert_non_send(guard);
+        }
+    }
 }

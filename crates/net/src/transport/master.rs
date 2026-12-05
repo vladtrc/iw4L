@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_utils::default;
 use frame::ScopeApp;
 use master_protocol::{
     ALPN, AdmissionFailure, AdvertId, ContentFamilies, ControlFrame, ControlHello, ControlRequest,
@@ -1090,7 +1089,7 @@ fn arm_master_browser(
             .unwrap_or(String::new()),
         loading: true,
         have: browser_config.have.clone(),
-        ..default()
+        ..Default::default()
     }));
     let refresh = Arc::new(AtomicU64::new(0));
     let cancel = CancellationToken::new();

@@ -1,9 +1,9 @@
-use bevy_platform::collections::HashSet;
+use frame::collections::HashSet;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_time::prelude::*;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use dpvs_iw4::{
     AabbCullStats, AabbTreeCull, BspDrawSurfCensus, BspDrawSurfRun, CellClipPlanes, DpvsPlanes,
     DpvsVisData, GfxDrawSurf, VisBits, WalkScratch, add_aabb_tree_surfaces_in_frustum,
@@ -428,7 +428,7 @@ pub fn apply_dpvs_cull(
     portal_controls: Res<render_scene::PortalRenderControls>,
     time: Res<Time<Real>>,
     active: Option<Res<net::GameActive>>,
-    time_strategy: Res<bevy_time::TimeUpdateStrategy>,
+    time_strategy: Res<frame::clock::TimeUpdateStrategy>,
     mut budget: Local<render_frame::portal_budget::PortalBudget>,
     presented: Option<Res<net::PresentedSnapshot>>,
     mut scratch: Local<PortalCullScratch>,
@@ -474,7 +474,7 @@ pub fn apply_dpvs_cull(
     let effective_settings = budget.update(
         generation,
         time.delta_secs_f64(),
-        matches!(*time_strategy, bevy_time::TimeUpdateStrategy::Automatic)
+        matches!(*time_strategy, frame::clock::TimeUpdateStrategy::Automatic)
             && active.as_ref().is_some_and(|active| active.get())
             && prepared.ready
             && portaled

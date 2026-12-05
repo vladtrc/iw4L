@@ -1,7 +1,7 @@
+use frame::pose::LocalPose;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use frame::ClientSet;
 use frame::ScopeApp;
 
@@ -128,7 +128,7 @@ pub(crate) fn publish_audio_context(
     presentation: AudioPresentation,
     media: AudioMediaSource,
     (mix, channels, rates): CueMixInputs,
-    listeners: Query<&Transform, With<crate::AmbientListener>>,
+    listeners: Query<&LocalPose, With<crate::AmbientListener>>,
     level: Option<Res<net::ClientLevel>>,
     paused: Option<Res<frame::GamePaused>>,
 ) {
@@ -230,7 +230,7 @@ fn submit_presented_audio(
     mut runtime: ResMut<AudioRuntime>,
     sources: PresentedAudioSources,
     settings: Option<Res<frame::GameSettings>>,
-    listeners: Query<&Transform, With<crate::AmbientListener>>,
+    listeners: Query<&LocalPose, With<crate::AmbientListener>>,
     level: Option<Res<net::ClientLevel>>,
     presented: Option<Res<net::PresentedSnapshot>>,
 ) {
@@ -264,7 +264,7 @@ fn stop_timeline_audio(runtime: Res<AudioRuntime>) {
 }
 
 fn listener_snapshot(
-    pose: &Transform,
+    pose: &LocalPose,
     level: Option<&net::ClientLevel>,
     snapshot: Option<&sim::Snapshot>,
 ) -> crate::spatial::ListenerSnapshot {

@@ -1,13 +1,75 @@
-//! Temporary ECS bridge for the native frame owner. This sub-app has no
-//! renderer plugin, graphics resources or camera implementation of its own.
-use bevy_app::{App, AppLabel, SubApp};
+//! Temporary ECS storage bridge for the native frame owner. Registration is
+//! detached from the application schedule before the native host starts.
+use bevy_app::App;
 use bevy_ecs::prelude::*;
 use std::collections::{HashMap, HashSet};
-#[derive(Resource, Default)]
-struct RenderEntities(HashMap<Entity, Entity>);
+/// The renderer owns its native state directly. Only migration adapters
+/// receive the legacy worlds during transfer and recording.
+pub trait NativeFrameExecution: Send + Sync + 'static {
+    fn initialize(&mut self, render: &mut World);
+    fn transfer(&mut self, main: &mut World, render: &mut World);
+    fn execute(
+        &mut self,
+        render: &mut World,
+        driver: NativeFrameDriver,
+        passes: &mut NativeViewPasses,
+    );
+}
 
-#[derive(AppLabel, Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub struct NativeRenderApp;
+#[derive(Default)]
+pub struct RenderRuntime {
+    execution: Option<Box<dyn NativeFrameExecution>>,
+    world: World,
+    entities: HashMap<Entity, Entity>,
+    initialized: bool,
+    driver: NativeFrameDriver,
+    passes: NativeViewPasses,
+}
+
+/// Startup-only owner for legacy render storage. It is not an application or
+/// a schedule and is removed from the main world before the first frame.
+#[derive(Resource, Default)]
+pub struct NativeRenderRegistration(RenderRuntime);
+
+impl NativeRenderRegistration {
+    pub fn exists(app: &App) -> bool {
+        app.world().contains_resource::<Self>()
+    }
+    pub fn get(app: &mut App) -> Option<&mut Self> {
+        app.world_mut()
+            .get_resource_mut::<Self>()
+            .map(Mut::into_inner)
+    }
+    pub fn take(app: &mut App) -> Option<RenderRuntime> {
+        app.world_mut()
+            .remove_resource::<Self>()
+            .map(|registration| registration.0)
+    }
+    pub fn set_execution(&mut self, execution: impl NativeFrameExecution) {
+        self.0.execution = Some(Box::new(execution));
+    }
+    pub fn driver_mut(&mut self) -> &mut NativeFrameDriver {
+        &mut self.0.driver
+    }
+    pub fn passes_mut(&mut self) -> &mut NativeViewPasses {
+        &mut self.0.passes
+    }
+    pub fn set_passes(&mut self, passes: NativeViewPasses) -> &mut Self {
+        self.0.passes = passes;
+        self
+    }
+    pub fn world_mut(&mut self) -> &mut World {
+        &mut self.0.world
+    }
+    pub fn init_resource<R: Resource + FromWorld>(&mut self) -> &mut Self {
+        self.0.world.init_resource::<R>();
+        self
+    }
+    pub fn insert_resource<R: Resource>(&mut self, resource: R) -> &mut Self {
+        self.0.world.insert_resource(resource);
+        self
+    }
+}
 
 #[derive(Component, Clone, Copy)]
 pub struct NativeRenderEntity(Entity);
@@ -19,48 +81,21 @@ impl NativeRenderEntity {
 #[derive(Component, Default)]
 pub struct SyncNativeRender;
 
-#[derive(Resource, Default, Clone, Copy)]
+#[derive(Default, Clone, Copy)]
 pub struct NativeFrameDriver {
-    pub initialize: Option<fn(&mut World)>,
-    pub execute: Option<fn(&mut World)>,
     pub after_present: Option<fn(&mut World)>,
-    pub worker_thread: bool,
-    pub transfer_core: Option<fn(&mut World, &mut World)>,
     pub transfer_world: Option<fn(&mut World, &mut World)>,
     pub transfer_products: Option<fn(&mut World, &mut World)>,
-    pub transfer_ui: Option<fn(&mut World, &mut World)>,
-    pub transfer_scaled_target: Option<fn(&mut World, &mut World)>,
     pub begin_transfer: Option<fn(&World)>,
     pub finish_transfer: Option<fn(&World, f32)>,
 }
 
-pub fn execute_native_frame(world: &mut World) {
-    if let Some(execute) = world.resource::<NativeFrameDriver>().execute {
-        execute(world);
-    }
-}
-
-#[derive(Resource)]
-struct Initialized;
-
-fn initialize_frame_world(_: &mut World, render: &mut World) {
-    if !render.contains_resource::<Initialized>() {
-        if let Some(initialize) = render.resource::<NativeFrameDriver>().initialize {
-            initialize(render);
-        }
-        render.insert_resource(Initialized);
-    }
-}
-
-fn sync_entities(main: &mut World, render: &mut World) {
+fn sync_entities(main: &mut World, render: &mut World, entities: &mut HashMap<Entity, Entity>) {
     let active: HashSet<_> = main
         .query_filtered::<Entity, With<SyncNativeRender>>()
         .iter(main)
         .collect();
-    let mut entities = render
-        .remove_resource::<RenderEntities>()
-        .unwrap_or_default();
-    entities.0.retain(|source, target| {
+    entities.retain(|source, target| {
         if active.contains(source) {
             return true;
         }
@@ -72,7 +107,6 @@ fn sync_entities(main: &mut World, render: &mut World) {
     });
     for source in active {
         let target = *entities
-            .0
             .entry(source)
             .or_insert_with(|| render.spawn_empty().id());
         if main
@@ -83,45 +117,76 @@ fn sync_entities(main: &mut World, render: &mut World) {
             main.entity_mut(source).insert(NativeRenderEntity(target));
         }
     }
-    render.insert_resource(entities);
 }
 
-fn transfer_frame(main: &mut World, render: &mut World) {
-    let driver = *render.resource::<NativeFrameDriver>();
-    if let Some(begin) = driver.begin_transfer {
-        begin(render);
+impl RenderRuntime {
+    pub fn transfer(&mut self, main: &mut World) {
+        let render = &mut self.world;
+        let driver = self.driver;
+        if let Some(begin) = driver.begin_transfer {
+            begin(render);
+        }
+        let started = std::time::Instant::now();
+        if !self.initialized {
+            if let Some(execution) = &mut self.execution {
+                execution.initialize(render);
+            }
+            self.initialized = true;
+        }
+        sync_entities(main, render, &mut self.entities);
+        if let Some(execution) = &mut self.execution {
+            execution.transfer(main, render);
+        }
+        for transfer in [driver.transfer_world, driver.transfer_products]
+            .into_iter()
+            .flatten()
+        {
+            transfer(main, render);
+        }
+        if let Some(ui) = self.passes.ui.as_mut() {
+            ui.transfer(main);
+        }
+        if let Some(scaled) = self.passes.scaled_background.as_mut() {
+            scaled.transfer(main);
+        }
+        if let Some(finish) = driver.finish_transfer {
+            finish(render, started.elapsed().as_secs_f32() * 1000.0);
+        }
     }
-    let started = std::time::Instant::now();
-    initialize_frame_world(main, render);
-    sync_entities(main, render);
-    if let Some(transfer) = driver.transfer_core {
-        transfer(main, render);
-    }
-    if let Some(transfer) = driver.transfer_world {
-        transfer(main, render);
-    }
-    if let Some(transfer) = driver.transfer_products {
-        transfer(main, render);
-    }
-    if let Some(transfer) = driver.transfer_ui {
-        transfer(main, render);
-    }
-    if let Some(transfer) = driver.transfer_scaled_target {
-        transfer(main, render);
-    }
-    if let Some(finish) = driver.finish_transfer {
-        finish(render, started.elapsed().as_secs_f32() * 1000.0);
-    }
-    if !driver.worker_thread {
-        execute_native_frame(render);
+
+    pub fn execute(&mut self) {
+        if let Some(execution) = &mut self.execution {
+            execution.execute(&mut self.world, self.driver, &mut self.passes);
+        }
+        self.world.clear_trackers();
     }
 }
 
 pub fn register_native_render_world(app: &mut App) {
-    let mut render = SubApp::new();
-    render
-        .init_resource::<crate::NativeViewPasses>()
-        .init_resource::<NativeFrameDriver>();
-    render.set_extract(transfer_frame);
-    app.insert_sub_app(NativeRenderApp, render);
+    app.init_resource::<NativeRenderRegistration>();
+}
+
+/// A native layer owns its transfer snapshot and its renderer directly.
+pub trait NativeFrameLayer: Send + Sync + 'static {
+    fn transfer(&mut self, _main: &mut World) {}
+    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<gpu_core::wgpu::CommandEncoder>;
+}
+
+/// The layer receives the actual owned view target, never a render world.
+pub struct NativeLayerFrame<'a> {
+    pub id: Entity,
+    pub target: &'a render_contracts::FrameViewTarget,
+    pub device: &'a render_contracts::device::NativeDevice,
+    pub queue: &'a render_contracts::device::NativeQueue,
+}
+
+#[derive(Default)]
+pub struct NativeViewPasses {
+    pub scene: Option<fn(&mut World, Entity)>,
+    pub geometry_diagnostic: Option<fn(&mut World, Entity)>,
+    pub sun: Option<fn(&mut World, Entity)>,
+    pub effects: Option<fn(&mut World, Entity)>,
+    pub hud: Option<fn(&mut World, Entity)>,
+    pub ui: Option<Box<dyn NativeFrameLayer>>,
+    pub scaled_background: Option<Box<dyn NativeFrameLayer>>,
 }

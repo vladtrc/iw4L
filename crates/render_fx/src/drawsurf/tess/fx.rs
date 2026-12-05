@@ -1,10 +1,10 @@
+use frame::pose::LocalPose;
 use render_scene::TextureHandle;
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_PACKED_VERTEX;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use fx_iw4::{
     FX_SPRITE_QUAD_LOCAL_XY, FxSpriteAtlasUv, pack_code_mesh_vertex, sprite_quad_indices,
     trail_pack_normal, trail_pack_texcoord,
@@ -107,7 +107,7 @@ impl FxCodeMeshPlan {
 
     pub fn push_quad(
         &mut self,
-        transform: Transform,
+        transform: LocalPose,
         color_rgba: [u8; 4],
         uv: FxSpriteAtlasUv,
     ) -> bool {

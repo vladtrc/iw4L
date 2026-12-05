@@ -3,8 +3,8 @@ use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImageLoader;
 use assets::PreparedWeapons;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_time::prelude::*;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use std::collections::HashMap;
 
 type UseHintCaption = Option<(

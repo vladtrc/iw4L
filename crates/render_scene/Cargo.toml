@@ -6,12 +6,9 @@ license.workspace = true
 description = "Scene occupancy storage and plugin. No frontend tess, anim, FX, or GPU."
 
 [dependencies]
+render_contracts = { workspace = true, features = ["bevy-compat"] }
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_math.workspace = true
-bevy_platform.workspace = true
-bevy_transform.workspace = true
-bevy_utils.workspace = true
 glam.workspace = true
 gpu_core.workspace = true
 wgpu = { version = "30", default-features = false, features = ["std"] }

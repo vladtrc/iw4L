@@ -6,10 +6,9 @@ license.workspace = true
 description = "Domain `session`: installing and tearing down a match, and which phase the client is in."
 
 [dependencies]
+glam.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_math.workspace = true
-bevy_time.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true
 serde_json.workspace = true

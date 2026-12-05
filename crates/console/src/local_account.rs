@@ -7,7 +7,7 @@ use std::{
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_log::prelude::*;
+use tracing::warn;
 use session::LocalAccount;
 use sim::{AccountId, AccountSnapshot, PLAYER_DATA_BUFFER_BYTES};
 

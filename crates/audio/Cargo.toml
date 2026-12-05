@@ -6,11 +6,9 @@ license.workspace = true
 description = "Sound aliases and mixing."
 
 [dependencies]
+glam.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_math.workspace = true
-bevy_time.workspace = true
-bevy_transform.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true
 diag.workspace = true

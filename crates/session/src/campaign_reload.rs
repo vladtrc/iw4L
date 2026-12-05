@@ -1,6 +1,6 @@
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_time::prelude::*;
+use frame::clock::prelude::*;
 use frame::ScopeApp;
 use std::time::Duration;
 

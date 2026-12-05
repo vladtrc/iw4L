@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_time::TimeUpdateStrategy;
+use frame::clock::TimeUpdateStrategy;
 use render::{NativeCaptureRequest, RgbaFrame};
 use replay::ReplayPlayback;
 

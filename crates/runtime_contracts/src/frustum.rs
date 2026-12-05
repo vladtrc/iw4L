@@ -1,5 +1,6 @@
-use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+//! View frustum plane construction independent of runtime storage.
+
+use glam::{Mat4, Vec3};
 
 #[derive(Clone, Copy, Debug)]
 pub struct FrustumSpec {

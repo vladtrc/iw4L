@@ -101,12 +101,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "fc7eb209b1518d6bb87b283c20095f5228ecda460da70b44f0802523dea6da04"
 
 [[package]]
-name = "android_log-sys"
-version = "0.3.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "84521a3cf562bc62942e294181d9eef17eb38ceb8c68677bc49f144e4c3d4f8d"
-
-[[package]]
 name = "android_system_properties"
 version = "0.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -138,15 +132,6 @@ dependencies = [
  "serde_json",
  "tokio",
  "toml",
-]
-
-[[package]]
-name = "approx"
-version = "0.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cab112f0a86d568ea0e627cc1d6be74a1e9cd55214684db5561995f6dad897c6"
-dependencies = [
- "num-traits",
 ]
 
 [[package]]
@@ -460,15 +445,13 @@ dependencies = [
  "async-task",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_time",
- "bevy_transform",
  "cpal",
  "diag",
  "entity_iw4",
  "frame",
  "futures-lite",
  "gamemode_iw4",
+ "glam",
  "hud_iw4",
  "movement_iw4",
  "net",
@@ -582,15 +565,12 @@ dependencies = [
  "bevy_reflect",
  "bevy_tasks",
  "bevy_utils",
- "console_error_panic_hook",
  "ctrlc",
  "downcast-rs 2.0.2",
  "log",
  "thiserror 2.0.19",
  "tracing",
  "variadics_please",
- "wasm-bindgen",
- "web-sys",
 ]
 
 [[package]]
@@ -660,26 +640,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "bevy_log"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a87d5152292b0e581a589cffb6b7e83e0afe345279d4126545ce7b786bd8a47a"
-dependencies = [
- "android_log-sys",
- "bevy_app",
- "bevy_ecs",
- "bevy_platform",
- "bevy_utils",
- "tracing",
- "tracing-chrome",
- "tracing-error",
- "tracing-log",
- "tracing-oslog",
- "tracing-subscriber",
- "tracing-wasm",
-]
-
-[[package]]
 name = "bevy_macro_utils"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -689,22 +649,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
  "toml_edit",
-]
-
-[[package]]
-name = "bevy_math"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "598cbdcec4d0f0d966905996240ac76f77a644c583f95fb612d4f59f5f649038"
-dependencies = [
- "approx",
- "bevy_reflect",
- "derive_more",
- "glam",
- "rand",
- "serde",
- "thiserror 2.0.19",
- "variadics_please",
 ]
 
 [[package]]
@@ -725,7 +669,6 @@ dependencies = [
  "spin",
  "wasm-bindgen",
  "wasm-bindgen-futures",
- "web-time",
  "windows-sys 0.61.2",
 ]
 
@@ -796,45 +739,11 @@ dependencies = [
 ]
 
 [[package]]
-name = "bevy_time"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "13901174b792bb7848d8e088075f0009ea409b99179934c0d5bdd2b95622694e"
-dependencies = [
- "bevy_app",
- "bevy_ecs",
- "bevy_platform",
- "bevy_reflect",
- "crossbeam-channel",
- "log",
- "serde",
-]
-
-[[package]]
-name = "bevy_transform"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "83379023d77a0739569a5bcb859eed652781a1b3271e94a86dfbb56fc5d067e0"
-dependencies = [
- "bevy_app",
- "bevy_ecs",
- "bevy_math",
- "bevy_reflect",
- "bevy_tasks",
- "bevy_utils",
- "derive_more",
- "serde",
- "thiserror 2.0.19",
- "tracing",
-]
-
-[[package]]
 name = "bevy_utils"
 version = "0.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "5cbd58495039d4e63e6fcfef1242fecab33ffe62b4a5e010467e69e790879812"
 dependencies = [
- "async-channel",
  "bevy_platform",
  "disqualified",
  "indexmap",
@@ -956,12 +865,7 @@ dependencies = [
  "audio",
  "bevy_app",
  "bevy_ecs",
- "bevy_log",
- "bevy_math",
  "bevy_tasks",
- "bevy_time",
- "bevy_transform",
- "bevy_utils",
  "bots",
  "console",
  "desktop",
@@ -974,6 +878,7 @@ dependencies = [
  "futures-lite",
  "game_family",
  "gilrs",
+ "glam",
  "gpu_core",
  "hud",
  "libc",
@@ -991,6 +896,9 @@ dependencies = [
  "sha2",
  "sim",
  "theater",
+ "tracing",
+ "tracing-chrome",
+ "tracing-subscriber",
  "ui",
  "winit",
 ]
@@ -1209,16 +1117,13 @@ dependencies = [
  "audio",
  "bevy_app",
  "bevy_ecs",
- "bevy_log",
- "bevy_math",
- "bevy_time",
- "bevy_transform",
  "bink",
  "bots",
  "diag",
  "entity_iw4",
  "frame",
  "getrandom 0.3.4",
+ "glam",
  "gpu_core",
  "hud",
  "image",
@@ -1237,17 +1142,8 @@ dependencies = [
  "serde_json",
  "session",
  "sim",
+ "tracing",
  "ui",
-]
-
-[[package]]
-name = "console_error_panic_hook"
-version = "0.1.7"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
-dependencies = [
- "cfg-if",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -1429,15 +1325,6 @@ name = "critical-section"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "790eea4361631c5e7d22598ecd5723ff611904e3344ce8720784c93e3d83d40b"
-
-[[package]]
-name = "crossbeam-channel"
-version = "0.5.16"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d85363c37faeca707aef026efa9f3b34d077bce547e48f770770625c6013679e"
-dependencies = [
- "crossbeam-utils",
-]
 
 [[package]]
 name = "crossbeam-deque"
@@ -2312,7 +2199,9 @@ dependencies = [
  "asset_core",
  "bevy_app",
  "bevy_ecs",
+ "gpu_core",
  "rayon",
+ "render_contracts",
  "runtime_contracts",
 ]
 
@@ -2563,7 +2452,6 @@ version = "0.33.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
 dependencies = [
- "bytemuck",
  "serde_core",
 ]
 
@@ -2733,16 +2621,12 @@ dependencies = [
  "assets",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_platform",
- "bevy_time",
- "bevy_transform",
- "bevy_utils",
  "diag",
  "entity_iw4",
  "fastfile_iw4",
  "frame",
  "gamemode_iw4",
+ "glam",
  "gpu_core",
  "hud_iw4",
  "math_iw4",
@@ -3502,14 +3386,12 @@ dependencies = [
  "anim_iw4",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_time",
- "bevy_utils",
  "community",
  "diag",
  "entity_iw4",
  "frame",
  "gamemode_iw4",
+ "glam",
  "hud_iw4",
  "input_iw4",
  "killcam_iw4",
@@ -4452,13 +4334,10 @@ dependencies = [
  "assets",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_time",
- "bevy_transform",
- "bevy_utils",
  "diag",
  "frame",
  "fx",
+ "glam",
  "gpu_core",
  "hud",
  "image",
@@ -4492,11 +4371,6 @@ dependencies = [
  "audio",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_platform",
- "bevy_time",
- "bevy_transform",
- "bevy_utils",
  "bytemuck",
  "diag",
  "dpvs_iw4",
@@ -4504,6 +4378,7 @@ dependencies = [
  "frame",
  "fx",
  "fx_iw4",
+ "glam",
  "gpu_core",
  "hud_iw4",
  "lighting_iw4",
@@ -4531,6 +4406,16 @@ dependencies = [
  "lighting_iw4",
  "render_frame",
  "render_material",
+]
+
+[[package]]
+name = "render_contracts"
+version = "0.1.0"
+dependencies = [
+ "bevy_ecs",
+ "glam",
+ "gpu_core",
+ "runtime_contracts",
 ]
 
 [[package]]
@@ -4566,11 +4451,6 @@ dependencies = [
  "audio",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_platform",
- "bevy_time",
- "bevy_transform",
- "bevy_utils",
  "bytemuck",
  "d3d9_sm3",
  "d3d9_state",
@@ -4581,6 +4461,7 @@ dependencies = [
  "futures-lite",
  "fx",
  "fx_iw4",
+ "glam",
  "gpu_core",
  "hud_iw4",
  "lighting_iw4",
@@ -4616,13 +4497,12 @@ dependencies = [
  "audio",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_transform",
  "diag",
  "entity_iw4",
  "frame",
  "fx",
  "fx_iw4",
+ "glam",
  "lighting_iw4",
  "marks_iw4",
  "math_iw4",
@@ -4645,12 +4525,7 @@ dependencies = [
  "assets",
  "async-task",
  "bevy_app",
- "bevy_derive",
  "bevy_ecs",
- "bevy_math",
- "bevy_platform",
- "bevy_transform",
- "bevy_utils",
  "bytemuck",
  "d3d9_sm3",
  "d3d9_state",
@@ -4667,6 +4542,7 @@ dependencies = [
  "naga",
  "perf",
  "render_backend",
+ "render_contracts",
  "render_frame",
  "render_material",
  "render_scene",
@@ -4697,10 +4573,6 @@ dependencies = [
  "assets",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_platform",
- "bevy_transform",
- "bevy_utils",
  "diag",
  "dpvs_iw4",
  "frame",
@@ -4710,6 +4582,7 @@ dependencies = [
  "hud_iw4",
  "lighting_iw4",
  "math_iw4",
+ "render_contracts",
  "render_frame",
  "render_material",
  "sim",
@@ -4729,7 +4602,6 @@ version = "0.1.0"
 dependencies = [
  "bevy_app",
  "bevy_ecs",
- "bevy_time",
  "diag",
  "frame",
  "getrandom 0.3.4",
@@ -4860,7 +4732,9 @@ version = "0.1.0"
 dependencies = [
  "asset_core",
  "bevy_ecs",
+ "foldhash",
  "glam",
+ "hashbrown 0.16.1",
  "master_protocol",
  "winit",
 ]
@@ -5192,13 +5066,12 @@ dependencies = [
  "audio",
  "bevy_app",
  "bevy_ecs",
- "bevy_math",
- "bevy_time",
  "clipmap_iw4",
  "diag",
  "frame",
  "futures-lite",
  "gamemode_iw4",
+ "glam",
  "hud_iw4",
  "net",
  "perf",
@@ -5614,14 +5487,10 @@ dependencies = [
  "async-task",
  "bevy_app",
  "bevy_ecs",
- "bevy_log",
- "bevy_math",
- "bevy_time",
- "bevy_transform",
- "bevy_utils",
  "console",
  "frame",
  "futures-lite",
+ "glam",
  "gpu_core",
  "image",
  "net",
@@ -5634,6 +5503,7 @@ dependencies = [
  "session",
  "sha2",
  "sim",
+ "tracing",
  "ui",
 ]
 
@@ -5950,16 +5820,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "tracing-error"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b1581020d7a273442f5b45074a6a57d5757ad0a47dac0e9f0bd57b81936f3db"
-dependencies = [
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
 name = "tracing-log"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5968,18 +5828,6 @@ dependencies = [
  "log",
  "once_cell",
  "tracing-core",
-]
-
-[[package]]
-name = "tracing-oslog"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d76902d2a8d5f9f55a81155c08971734071968c90f2d9bfe645fe700579b2950"
-dependencies = [
- "cc",
- "cfg-if",
- "tracing-core",
- "tracing-subscriber",
 ]
 
 [[package]]
@@ -5998,17 +5846,6 @@ dependencies = [
  "tracing",
  "tracing-core",
  "tracing-log",
-]
-
-[[package]]
-name = "tracing-wasm"
-version = "0.2.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4575c663a174420fa2d78f4108ff68f65bf2fbb7dd89f33749b6e826b3626e07"
-dependencies = [
- "tracing",
- "tracing-subscriber",
- "wasm-bindgen",
 ]
 
 [[package]]
@@ -6048,7 +5885,6 @@ dependencies = [
  "async-task",
  "bevy_app",
  "bevy_ecs",
- "bevy_utils",
  "community",
  "diag",
  "frame",

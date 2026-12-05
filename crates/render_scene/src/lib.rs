@@ -6,7 +6,7 @@ pub mod camera;
 pub mod dpvs_cells;
 pub mod dyn_atpoint;
 pub mod film;
-pub mod frustum;
+pub use frame::frustum;
 pub mod gfx_scene;
 pub mod host;
 pub mod model_lighting;
@@ -72,8 +72,7 @@ pub mod image_handles;
 
 pub use gpu_core::texture::TextureHandle;
 
-mod native_view_target;
-pub use native_view_target::FrameViewTarget;
+pub use render_contracts::FrameViewTarget;
 
 mod native_commands;
 pub use native_commands::{
@@ -85,18 +84,14 @@ pub use native_gpu::{
     NativeAdapter, NativeAdapterInfo, NativeDevice, NativeQueue, publish_native_gpu,
 };
 
-mod native_view_query;
-pub use native_view_query::{NativeCurrentView, NativeViewQuery};
 
-mod native_camera;
-pub use native_camera::{
-    NativeCamera, NativeMsaa, NativeSceneCamera, NativeSortedCamera, NativeSortedCameras,
-    NativeView, ViewKind,
+pub use render_contracts::native_camera::{
+    NativeCamera, NativeMsaa, NativeSceneCamera,
+    NativeView, ViewKind, prepare_camera_submission,
 };
 
-mod native_texture_views;
-pub use native_texture_views::{NativeTextureView, NativeTextureViews};
+pub use render_contracts::{NativeTextureView, NativeTextureViews};
 mod native_projection;
-pub use native_projection::register_native_projection;
+pub use native_projection::{publish_projection, register_native_projection};
 
-pub mod camera_state;
+pub use render_contracts::camera_state;

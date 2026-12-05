@@ -1,11 +1,11 @@
+use frame::pose::WorldPose;
 use render_scene::camera_state::{Camera, Camera3d};
 use std::collections::HashMap;
 
 use assets::PreparedLocalizedStrings;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use frame::UiPlaySound;
 use hud_iw4::{
     HE_TYPE_MATERIAL, HE_TYPE_PLAYERNAME, HE_TYPE_TENTHS_TIMER_DOWN, HE_TYPE_TENTHS_TIMER_STATIC,
@@ -140,7 +140,7 @@ fn elem_text(
 
 fn place_waypoint(
     elem: &HudElem,
-    camera: (&Camera, &GlobalTransform),
+    camera: (&Camera, &WorldPose),
     entities: &Query<(&CEntity, &CEntityRuntime)>,
     surface: &crate::surface::Hud2dSurface,
 ) -> Option<(Vec2, f32)> {
@@ -155,7 +155,7 @@ fn place_waypoint(
     };
     let (camera, transform) = camera;
     let eye = transform.translation();
-    let forward = *transform.forward();
+    let forward = transform.forward();
     let depth = (world - eye).dot(forward);
     let bits = elem.value as i32;
     let constant = bits & WAYPOINT_CONSTANT_SIZE != 0;
@@ -173,7 +173,7 @@ fn place_waypoint(
             return None;
         }
         let edge = camera
-            .world_to_viewport(transform, world + *transform.right() * elem.width as f32)
+            .world_to_viewport(transform, world + transform.right() * elem.width as f32)
             .ok()?;
         return Some((pos, (edge - pos).length()));
     }
@@ -218,7 +218,7 @@ impl HudElemDisplay<'_> {
         surface: Res<crate::surface::Hud2dSurface>,
         input: Res<frame::HudInputView>,
         presentation: net::LocalPresentation,
-        cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+        cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
         entities: Query<(&CEntity, &CEntityRuntime)>,
     ) {
         if !surface.is_ready() {
@@ -488,7 +488,7 @@ pub(crate) fn update_hud_elems(
     surface: Res<crate::surface::Hud2dSurface>,
     input: Res<frame::HudInputView>,
     presentation: net::LocalPresentation,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
     entities: Query<(&CEntity, &CEntityRuntime)>,
     mut display: HudElemDisplay,
 ) {

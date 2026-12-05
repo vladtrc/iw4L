@@ -1,7 +1,6 @@
-use bevy_app::prelude::*;
+use frame::pose::LocalPose;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::{Mat4, Vec3};
 
 use crate::frustum::{FrustumSpec, perspective_frustum_planes};
 
@@ -44,7 +43,7 @@ pub fn pack_live_view_parms(
 
 #[must_use]
 pub fn host_clip_from_view(fov: f32, aspect: f32, near: f32) -> Mat4 {
-    bevy_math::proj::perspective_infinite_reverse(fov, aspect, near)
+    glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, near)
 }
 
 #[derive(Resource, Clone, Debug)]
@@ -241,7 +240,7 @@ impl Default for PreparedSceneView {
 }
 
 #[must_use]
-pub fn lens_world_from_parent_child(parent: Transform, child: Transform) -> Mat4 {
+pub fn lens_world_from_parent_child(parent: LocalPose, child: LocalPose) -> Mat4 {
     parent.to_matrix() * child.to_matrix()
 }
 

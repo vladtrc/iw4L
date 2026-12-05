@@ -1,11 +1,11 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
 use std::collections::HashMap;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use net::FrameClock;
 use render_anim::{FpvBoltTargets, PreparedFpv};
 use render_fx::{FxCodeMeshPlan, FxWorldColorImages};
@@ -266,7 +266,7 @@ impl MotionTrackerMesh<'_> {
             );
             self.plan.draws[slot as usize].viewmodel = true;
             self.plan.push_quad(
-                Transform {
+                LocalPose {
                     translation: center + right * offset.x + up * offset.y,
                     rotation,
                     scale: Vec3::new(size.x, size.y, 1.0),

@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_time::Real;
-use bevy_time::prelude::*;
+use frame::clock::Real;
+use frame::clock::prelude::*;
 use frame::window::PresentMode;
 use net::ClientSet;
 use render_gpu::NativeCaptureRequest;

@@ -1,13 +1,11 @@
 use crate::drawsurf::scene_depth::SceneDepthTexture;
 use bevy_app::prelude::App;
-use bevy_ecs::prelude::{Commands, Res, ResMut, Resource};
-use frame::NativeViewPasses;
-use frame::render_runtime::NativeRenderApp;
+use bevy_ecs::prelude::{Commands, Entity, In, Query, Res, ResMut, Resource};
+use frame::render_runtime::NativeRenderRegistration;
 use render_frame::SunEffectsFrame;
 use render_scene::FrameViewTarget as ViewTarget;
 use render_scene::NativeRenderContext as RenderContext;
 use render_scene::NativeView;
-use render_scene::NativeViewQuery;
 use render_scene::{NativeDevice, NativeQueue};
 use std::num::NonZeroU64;
 use wgpu::*;
@@ -340,7 +338,8 @@ fn bind_sun(
 }
 
 fn draw_sun_effects(
-    view: NativeViewQuery<(&ViewTarget, &NativeView, &SceneDepthTexture)>,
+    In(entity): In<Entity>,
+    view: Query<(&ViewTarget, &NativeView, &SceneDepthTexture)>,
     frame: Res<super::PublishedRenderFrame>,
     gpu: Option<ResMut<SunEffectsGpu>>,
     queue: Res<NativeQueue>,
@@ -357,7 +356,7 @@ fn draw_sun_effects(
         return;
     };
     let [history_pipe, sprite_pipe, flare_pipe, blind_pipe] = &gpu.pipelines;
-    let Some((target, extracted, depth)) = view.into_inner() else {
+    let Some((target, extracted, depth)) = view.get_inner(entity).ok() else {
         return;
     };
     if extracted.viewport.z == 0 || extracted.viewport.w == 0 {
@@ -491,15 +490,14 @@ fn draw_sun_effects(
 }
 
 pub(super) fn register(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
+    let Some(render_app) = NativeRenderRegistration::get(app) else {
         return;
     };
     render_app
-        .world_mut()
-        .resource_mut::<NativeViewPasses>()
-        .sun = Some(|world| {
+        .passes_mut()
+        .sun = Some(|world, entity| {
         world
-            .run_system_cached(draw_sun_effects)
+            .run_system_cached_with(draw_sun_effects, entity)
             .expect("native sun pass");
     });
 }

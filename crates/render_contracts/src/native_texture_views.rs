@@ -1,6 +1,5 @@
 use crate::camera_state::ManualTextureViewHandle;
-use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::UVec2;
 use gpu_core::wgpu::{TextureFormat, TextureView};
 use std::{
     collections::HashMap,
@@ -15,7 +14,8 @@ pub struct NativeTextureView {
     pub format: TextureFormat,
 }
 
-#[derive(Clone, Default, Resource)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Clone, Default)]
 pub struct NativeTextureViews(HashMap<ManualTextureViewHandle, NativeTextureView>);
 
 impl Deref for NativeTextureViews {

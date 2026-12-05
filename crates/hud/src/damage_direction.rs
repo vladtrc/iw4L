@@ -1,5 +1,4 @@
 use bevy_ecs::prelude::*;
-use bevy_utils::default;
 use frame::{LifeStarted, UiDraw, ViewSubject};
 use net::FrameClock;
 
@@ -119,7 +118,7 @@ impl DamageDirectionDisplay<'_, '_> {
                                 weapons.registry().overlay_material_of(index).is_some(),
                             ),
                             overlay_reticle: facts.overlay_reticle,
-                            ..default()
+                            ..Default::default()
                         },
                     )
                     .active

@@ -6,13 +6,10 @@ license.workspace = true
 description = "Local film editing, timeline navigation and camera tracks."
 
 [dependencies]
+glam.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_log.workspace = true
-bevy_math.workspace = true
-bevy_time.workspace = true
-bevy_transform.workspace = true
-bevy_utils.workspace = true
+tracing.workspace = true
 gpu_core.workspace = true
 async-task.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png"] }

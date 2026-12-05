@@ -1,10 +1,10 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
 use render_scene::camera_state::SceneVisibility;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 
 use crate::anim::scene_submission::{AnimDObjSceneSkels, AnimDObjSceneSubmission, AnimSceneSubmit};
 use crate::anim::xmodel_pose::PosedModelSurface;
@@ -162,7 +162,7 @@ struct MissileSceneProducer<'w, 's> {
         (
             Entity,
             &'static WorldScriptModelInstance,
-            &'static Transform,
+            &'static LocalPose,
             &'static SceneVisibility,
         ),
     >,
@@ -580,7 +580,7 @@ fn append_missile_draws(
 
 pub(crate) fn missile_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4 {
     let [pitch, yaw, roll] = angles;
-    Transform {
+    LocalPose {
         translation: Vec3::from_array(origin),
         rotation: Quat::from_euler(
             EulerRot::ZYX,

@@ -169,7 +169,8 @@ impl Plugin for ScopePlugin {
         for schedule in [
             First.intern(),
             PreUpdate.intern(),
-            RunFixedMainLoop.intern(),
+            crate::clock_bridge::BeforeFixedSteps.intern(),
+            crate::clock_bridge::AfterFixedSteps.intern(),
             FixedFirst.intern(),
             FixedPreUpdate.intern(),
             FixedUpdate.intern(),

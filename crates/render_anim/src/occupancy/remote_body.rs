@@ -1,3 +1,5 @@
+use frame::pose::WorldPose;
+use frame::pose::LocalPose;
 use crate::anim::remote_body::{
     AdvancedRemoteTree, AssembledRemoteBody, CpuBodyGeom, CpuSurfMeta, PendingGunSkin,
     PreparedRemoteKits, RemoteAnimTracks, RemoteBodySkinnedItem, RemoteBodySkinnedQueue,
@@ -22,9 +24,8 @@ use assets::{PreparedBodies, PreparedWeapons, PreparedWorldWeapons};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::query::QueryData;
-use bevy_math::prelude::*;
-use bevy_time::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use entity_iw4::{ET_PLAYER, ET_PLAYER_CORPSE};
 use frame::ScopeApp;
 use frame::{ModelLightingSeated, ViewSubject, WorkerCmdSet};
@@ -370,7 +371,7 @@ fn occupy_remote_scene_ents(
     mut scene_submissions: MessageWriter<AnimDObjSceneSubmission>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
     cell_vis: Res<render_scene::PublishedCellVis>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<&WorldPose, With<Camera3d>>,
     presentation: net::LocalPresentation,
     subject: Option<Res<ViewSubject>>,
     settings: Res<frame::GameSettings>,
@@ -379,7 +380,7 @@ fn occupy_remote_scene_ents(
     prepared_kits: Res<PreparedRemoteKits>,
     compositions: Res<PreparedItemCompositions>,
     remotes: Query<
-        (&CEntity, &CEntityRuntime, &Transform),
+        (&CEntity, &CEntityRuntime, &LocalPose),
         (
             Without<WorldScriptModelInstance>,
             Without<FpvLens>,
@@ -632,7 +633,7 @@ fn sync_remote_bodies(
 
         let origin = runtime.origin;
         let yaw = runtime.angles[1];
-        let pose = Transform {
+        let pose = LocalPose {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_rotation_z(yaw.to_radians()),
             scale: Vec3::ONE,
@@ -656,7 +657,7 @@ fn sync_remote_bodies(
 struct PendingBodySkin<'a> {
     entity: Entity,
     number: u32,
-    transform: Transform,
+    transform: LocalPose,
     matrices: Vec<Mat4>,
     body: &'a asset_model::BodyMeshEntry,
     head: Option<(&'a asset_model::BodyMeshEntry, usize)>,
@@ -680,7 +681,7 @@ struct RemoteBodyRoot {
     entity: Entity,
     identity: &'static CEntity,
     runtime: &'static CEntityRuntime,
-    transform: &'static Transform,
+    transform: &'static LocalPose,
     bolts: &'static mut RemoteFxBolts,
     remote: &'static RemotePlayer,
     state: &'static mut RemoteBodyState,
@@ -745,7 +746,7 @@ fn pose_remote_bodies(
     mut skin_shapes: ResMut<BodySkinShapes>,
     mut submit: ResMut<RemoteBodySkinnedQueue>,
     dpvs: (
-        Query<&GlobalTransform, With<render_scene::FpvLens>>,
+        Query<&WorldPose, With<render_scene::FpvLens>>,
         Res<render_scene::LodRampSkinnedDvar>,
         ResMut<crate::anim::dobj_pose::HostDObjPoseFrame>,
         ResMut<crate::anim::dobj_pose::PosedPlayerFrame>,
@@ -1201,7 +1202,7 @@ fn publish_remote_bones(
     world: &[Mat4],
     number: u32,
     runtime: &CEntityRuntime,
-    transform: &Transform,
+    transform: &LocalPose,
     bolts: &mut RemoteFxBolts,
     dobj_poses: &mut crate::anim::dobj_pose::HostDObjPoseFrame,
 ) -> Result<(), String> {
@@ -1235,7 +1236,7 @@ fn publish_posed_player_head(
     head_bone: Option<usize>,
     world: &[Mat4],
     identity: &CEntity,
-    transform: &Transform,
+    transform: &LocalPose,
     frame: &mut crate::anim::dobj_pose::PosedPlayerFrame,
 ) -> Result<(), String> {
     let head = match head_bone {
@@ -1969,7 +1970,7 @@ fn remote_written_leaves_bound<'a>(
 fn attach_remote_root(
     commands: &mut Commands,
     entity: Entity,
-    transform: Transform,
+    transform: LocalPose,
     remote: RemotePlayer,
 ) {
     commands

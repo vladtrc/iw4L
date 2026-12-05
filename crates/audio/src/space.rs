@@ -1,4 +1,4 @@
-use bevy_math::Vec3;
+use glam::Vec3;
 
 pub fn distance_inches(a: [f32; 3], b: [f32; 3]) -> f32 {
     let dx = a[0] - b[0];

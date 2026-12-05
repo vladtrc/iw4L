@@ -15,9 +15,8 @@ use std::time::{Duration, Instant};
 use bevy_app::PluginsState;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::DVec2;
-use bevy_math::prelude::*;
-use bevy_utils::default;
+use glam::DVec2;
+use glam::prelude::*;
 use winit::{
     application::ApplicationHandler,
     dpi::{LogicalSize, PhysicalSize},
@@ -50,12 +49,13 @@ fn finish_plugins(app: &mut App) {
 pub(crate) fn run(mut app: App) {
     if !app.world().contains_resource::<WindowRuntime>() {
         finish_plugins(&mut app);
+        let mut frames = crate::native_render_worker::NativeFrameLoop::take(&mut app);
         while app.should_exit().is_none() {
-            app.update();
+            frames.update(&mut app);
             // Dedicated processing is independent of display refresh.
             std::thread::sleep(Duration::from_millis(1));
         }
-        crate::native_render_worker::shutdown(&mut app);
+        frames.shutdown(&app);
         return;
     }
     let event_loop = EventLoop::new().expect("create native event loop");
@@ -66,6 +66,7 @@ fn run_window(app: App, event_loop: EventLoop<()>) {
     let continuous = crate::run_manifest::enabled();
     let mut runner = NativeWindowRunner {
         app,
+        frames: Default::default(),
         window: None,
         controllers: crate::native_controllers::NativeControllers::new(),
         settings: None,
@@ -80,6 +81,7 @@ fn run_window(app: App, event_loop: EventLoop<()>) {
 
 struct NativeWindowRunner {
     app: App,
+    frames: crate::native_render_worker::NativeFrameLoop,
     window: Option<Arc<WinitWindow>>,
     controllers: crate::native_controllers::NativeControllers,
     settings: Option<WindowSettings>,
@@ -169,6 +171,7 @@ impl NativeWindowRunner {
         self.window = Some(window);
         self.resize(size);
         finish_plugins(&mut self.app);
+        self.frames = crate::native_render_worker::NativeFrameLoop::take(&mut self.app);
         self.sync_settings();
     }
 
@@ -257,9 +260,19 @@ impl NativeWindowRunner {
         if let Some(window) = &self.window {
             window.pre_present_notify();
         }
-        self.controllers.poll(self.app.world_mut());
-        self.app.update();
-        self.controllers.flush_rumble(self.app.world_mut());
+        self.controllers.poll(
+            &mut self
+                .app
+                .world_mut()
+                .resource_mut::<frame::controller::Gamepads>(),
+        );
+        self.frames.update(&mut self.app);
+        self.controllers.flush_rumble(
+            &mut self
+                .app
+                .world_mut()
+                .resource_mut::<frame::controller::RumbleQueue>(),
+        );
         self.next_frame = Instant::now() + Duration::from_millis(16);
         self.sync_settings();
         if self.app.should_exit().is_some() {
@@ -363,7 +376,7 @@ impl ApplicationHandler for NativeWindowRunner {
     }
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.controllers.stop_all();
-        crate::native_render_worker::shutdown(&mut self.app);
+        self.frames.shutdown(&self.app);
         // Raw window handles are kept in the app. Drop these while the event
         // loop still owns a valid display connection.
         drop(std::mem::take(&mut self.app));
@@ -405,9 +418,9 @@ pub fn smoke_native_window() {
             primary_window: Some(Window {
                 title: "Native window smoke test".into(),
                 resolution: (320, 240).into(),
-                ..default()
+                ..Default::default()
             }),
-            ..default()
+            ..Default::default()
         },
     ));
     render_gpu::register_native_views(&mut app);
@@ -430,25 +443,34 @@ pub fn smoke_native_window() {
     }
     #[derive(Resource)]
     struct Trace(Arc<std::sync::Mutex<Vec<u8>>>);
-    fn mark<const N: u8>(world: &mut World) {
+    fn mark<const N: u8>(world: &mut World, _: Entity) {
         world.resource::<Trace>().0.lock().unwrap().push(N);
     }
+    struct MarkLayer<const N: u8>(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl<const N: u8> frame::render_runtime::NativeFrameLayer for MarkLayer<N> {
+        fn record(
+            &mut self,
+            _: frame::render_runtime::NativeLayerFrame<'_>,
+        ) -> Option<gpu_core::wgpu::CommandEncoder> {
+            self.0.lock().unwrap().push(N);
+            None
+        }
+    }
     let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
-    app.get_sub_app_mut(frame::render_runtime::NativeRenderApp)
+    frame::render_runtime::NativeRenderRegistration::get(&mut app)
         .expect("render adapter")
         .insert_resource(Trace(trace.clone()))
-        .insert_resource(frame::NativeViewPasses {
+        .set_passes(frame::NativeViewPasses {
             scene: Some(mark::<0>),
             geometry_diagnostic: Some(mark::<1>),
             sun: Some(mark::<2>),
             effects: Some(mark::<3>),
             hud: Some(mark::<4>),
-            ui: Some(mark::<5>),
-            scaled_background: Some(mark::<6>),
+            ui: Some(Box::new(MarkLayer::<5>(trace.clone()))),
+            scaled_background: Some(Box::new(MarkLayer::<6>(trace.clone()))),
         })
         .insert_resource(PresentCount(presented.clone()))
-        .world_mut()
-        .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+        .driver_mut()
         .after_present = Some(observe);
     let captures = Arc::new(AtomicUsize::new(0));
     let captured = captures.clone();
@@ -458,7 +480,7 @@ pub fn smoke_native_window() {
             Camera3d::default(),
             Camera {
                 order: -1,
-                ..default()
+                ..Default::default()
             },
         ));
         commands.spawn(Camera2d);

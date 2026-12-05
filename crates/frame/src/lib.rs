@@ -43,7 +43,7 @@ pub use ui::{
     UiStopMusic, register_ui_contracts,
 };
 pub mod workers;
-pub use schedule::NativeViewPasses;
+pub use render_runtime::NativeViewPasses;
 
 pub mod render_runtime;
 
@@ -52,3 +52,15 @@ pub mod window;
 pub mod input;
 
 pub use runtime_contracts::controller;
+
+pub use runtime_contracts::{frustum, pose};
+
+pub use runtime_contracts::ui::{UiLayer, UiLayers};
+
+pub mod pose_bridge;
+
+pub use runtime_contracts::clock;
+
+pub mod clock_bridge;
+
+pub use runtime_contracts::collections;

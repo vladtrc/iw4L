@@ -1,15 +1,14 @@
-//! Thin scheduling adapter for the engine-independent canvas renderer.
+//! Explicit canvas rendering, with a temporary frame storage adapter.
 use render_scene::FrameViewTarget as ViewTarget;
-use render_scene::NativeRenderContext as RenderContext;
-use render_scene::NativeViewQuery;
 use render_scene::camera_state::{Camera, RenderTarget};
 use render_scene::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use frame::NativeViewPasses;
-use frame::render_runtime::{NativeFrameDriver, NativeRenderApp, NativeRenderEntity};
+use frame::render_runtime::{
+    NativeFrameLayer, NativeLayerFrame, NativeRenderEntity, NativeRenderRegistration,
+};
 use gpu_core::canvas::{Canvas, CanvasRenderer};
 
 pub use gpu_core::canvas;
@@ -41,14 +40,13 @@ pub struct NativeUi {
     pub theater_seek: Option<Arc<Canvas>>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct ExtractedUi {
     target: Option<Entity>,
     layers: [Option<Arc<Canvas>>; 9],
 }
 
-fn extract_ui(main: &mut World, render: &mut World) {
-    let mut extracted = render.resource_mut::<ExtractedUi>();
+fn extract_ui(main: &mut World, extracted: &mut ExtractedUi) {
     let mut cameras = main.query::<(Entity, &Camera, &NativeRenderEntity, Has<frame::UiCamera>)>();
     let source = main.resource::<NativeUi>();
     let layers = main.resource::<crate::UiLayers>();
@@ -84,19 +82,15 @@ fn extract_ui(main: &mut World, render: &mut World) {
 struct CanvasRenderState(Option<CanvasRenderer>);
 
 fn render_ui(
-    view: NativeViewQuery<&ViewTarget>,
-    extracted: Res<ExtractedUi>,
-    device: Res<NativeDevice>,
-    queue: Res<NativeQueue>,
-    mut context: RenderContext,
-    mut state: Local<CanvasRenderState>,
-) {
-    if extracted.target != Some(view.entity()) || extracted.layers.iter().all(Option::is_none) {
-        return;
+    target: &ViewTarget,
+    extracted: &ExtractedUi,
+    device: &NativeDevice,
+    queue: &NativeQueue,
+    state: &mut CanvasRenderState,
+) -> Option<gpu_core::wgpu::CommandEncoder> {
+    if extracted.layers.iter().all(Option::is_none) {
+        return None;
     }
-    let Some(target) = view.into_inner() else {
-        return;
-    };
     let format = target.main_texture_format();
     let device = device.wgpu_device();
     if state
@@ -106,34 +100,53 @@ fn render_ui(
     {
         state.0 = Some(CanvasRenderer::new(
             device,
-            &queue,
+            queue,
             ab_glyph::FontArc::try_from_slice(FONT_BYTES).expect("bundled UI font"),
         ));
     }
     // Record all UI layers in one stream upload: later writes to the same
     // buffer must not replace vertices referenced by an earlier pass.
     let attachment = target.get_unsampled_color_attachment();
+    let mut encoder = device.create_command_encoder(&gpu_core::wgpu::CommandEncoderDescriptor {
+        label: Some("native UI pass"),
+    });
     state.0.as_mut().expect("canvas ready").record_layers(
-        &queue,
-        context.command_encoder(),
+        queue,
+        &mut encoder,
         attachment.view,
         format,
         extracted.layers.iter().flatten().map(Arc::as_ref),
     );
+    Some(encoder)
+}
+
+#[derive(Default)]
+struct NativeUiLayer {
+    extracted: ExtractedUi,
+    state: CanvasRenderState,
+}
+impl NativeFrameLayer for NativeUiLayer {
+    fn transfer(&mut self, main: &mut World) {
+        extract_ui(main, &mut self.extracted);
+    }
+    fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<gpu_core::wgpu::CommandEncoder> {
+        if self.extracted.target != Some(frame.id) {
+            return None;
+        }
+        render_ui(
+            frame.target,
+            &self.extracted,
+            frame.device,
+            frame.queue,
+            &mut self.state,
+        )
+    }
 }
 
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<NativeUi>()
         .init_resource::<NativeUiFont>();
-    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
-        return;
-    };
-    render_app.init_resource::<ExtractedUi>();
-    render_app
-        .world_mut()
-        .resource_mut::<NativeFrameDriver>()
-        .transfer_ui = Some(extract_ui);
-    render_app.world_mut().resource_mut::<NativeViewPasses>().ui = Some(|world| {
-        world.run_system_cached(render_ui).expect("native UI pass");
-    });
+    if let Some(render) = NativeRenderRegistration::get(app) {
+        render.passes_mut().ui = Some(Box::new(NativeUiLayer::default()));
+    }
 }

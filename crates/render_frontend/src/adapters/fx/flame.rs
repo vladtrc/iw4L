@@ -1,9 +1,9 @@
+use frame::pose::LocalPose;
 use std::collections::HashMap;
 
 use asset_game::FlameStreamView;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use fx_iw4::{FX_TRAIL_TANGENT_PACKED, FxSpriteAtlasUv, trail_pack_normal, trail_pack_texcoord};
 use render_fx::FxWorldColorImages;
 
@@ -108,7 +108,7 @@ impl FlameStreams {
 
     pub(crate) fn present(
         &self,
-        cam: &Transform,
+        cam: &LocalPose,
         color_images: &FxWorldColorImages,
         runtime: &MaterialGeneration,
         now_ms: i32,
@@ -341,7 +341,7 @@ fn atlas_frame([rows, cols]: [u32; 2], frac: f32) -> FxSpriteAtlasUv {
 fn present_fires(
     stream: &FlameStream,
     material: &str,
-    cam: &Transform,
+    cam: &LocalPose,
     color_images: &FxWorldColorImages,
     runtime: &MaterialGeneration,
     now_ms: i32,
@@ -365,7 +365,7 @@ fn present_fires(
             continue;
         }
         let frac = (now_ms - fire.birth_ms) as f32 / (fire.death_ms - fire.birth_ms).max(1) as f32;
-        let transform = Transform {
+        let transform = LocalPose {
             translation: fire.pos,
             rotation: cam.rotation * Quat::from_rotation_z(fire.rot.to_radians()),
             scale: Vec3::new(2.0 * fire.size, 2.0 * fire.size, 1.0),

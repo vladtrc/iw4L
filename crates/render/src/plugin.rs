@@ -54,10 +54,9 @@ impl Plugin for RenderPlugin {
                 .chain()
                 .in_set(ClientSet::Diag),
         );
-        if let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) {
+        if let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) {
             render_app
-                .world_mut()
-                .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+                .driver_mut()
                 .transfer_products = Some(transfer_products);
         }
     }

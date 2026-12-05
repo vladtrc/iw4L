@@ -1,5 +1,5 @@
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 use render_backend::overlay::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0;
 use render_material::RuntimeCodeSources;
 

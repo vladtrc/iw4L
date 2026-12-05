@@ -1,14 +1,11 @@
 use render_scene::NativeRenderContext as RenderContext;
-use render_scene::NativeViewQuery;
 use render_scene::{NativeDevice, NativeQueue};
 use render_scene::{NativeSceneCamera, NativeView};
 use std::num::NonZeroU64;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use frame::NativeViewPasses;
-use frame::render_runtime::NativeRenderApp;
+use frame::render_runtime::NativeRenderRegistration;
 use hud::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
 use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
 use render_scene::FrameViewTarget as ViewTarget;
@@ -510,14 +507,15 @@ impl IwTessResources<'_> {
 impl IwTessRecorder<'_> {
     fn record(
         mut self,
-        view: NativeViewQuery<(&ViewTarget, &NativeView)>,
+        entity: Entity,
+        view: Query<(&ViewTarget, &NativeView)>,
         extracted: Res<ExtractedIwTess>,
         meta: Res<IwTessMeta>,
         resources: IwTessResources,
         mut context: RenderContext,
         stages: Option<Res<SharedRenderStagesSlot>>,
     ) {
-        let Some((target, _extracted_view)) = view.into_inner() else {
+        let Some((target, _extracted_view)) = view.get_inner(entity).ok() else {
             return;
         };
         if let Ok(plate) = std::env::var("IW4L_FILM_HUD_PLATE") {
@@ -711,7 +709,8 @@ impl IwTessRecorder<'_> {
 }
 
 fn draw_iw_tess(
-    view: NativeViewQuery<(&ViewTarget, &NativeView)>,
+    In(entity): In<Entity>,
+    view: Query<(&ViewTarget, &NativeView)>,
     extracted: Res<ExtractedIwTess>,
     meta: Res<IwTessMeta>,
     resources: IwTessResources,
@@ -719,7 +718,7 @@ fn draw_iw_tess(
     stages: Option<Res<SharedRenderStagesSlot>>,
     recorder: IwTessRecorder,
 ) {
-    recorder.record(view, extracted, meta, resources, context, stages);
+    recorder.record(entity, view, extracted, meta, resources, context, stages);
 }
 
 #[derive(Resource, Default)]
@@ -848,7 +847,7 @@ fn prepare_hud_blood(
 
 pub(super) fn register(app: &mut App) {
     super::shellshock_screen::register(app);
-    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
+    let Some(render_app) = NativeRenderRegistration::get(app) else {
         return;
     };
     render_app
@@ -856,11 +855,10 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<HudBloodGpu>()
         .init_resource::<SavedScreenGpu>();
     render_app
-        .world_mut()
-        .resource_mut::<NativeViewPasses>()
-        .hud = Some(|world| {
+        .passes_mut()
+        .hud = Some(|world, entity| {
         world
-            .run_system_cached(draw_iw_tess)
+            .run_system_cached_with(draw_iw_tess, entity)
             .expect("native hud pass");
     });
 }

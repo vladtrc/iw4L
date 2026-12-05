@@ -1,10 +1,10 @@
+use frame::pose::WorldPose;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
 use asset_game::MenuCatalog;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use frame::ScopeApp;
 use hud_iw4::*;
 use net::{CEntity, CEntityRuntime, FrameClock};
@@ -166,7 +166,7 @@ impl OverheadNameDisplay<'_, '_> {
         &mut self,
         presentation: net::LocalPresentation,
         surface: Res<crate::surface::Hud2dSurface>,
-        cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+        cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
         view: Res<frame::ViewSubject>,
         effects: Res<frame::ScreenEffectsView>,
     ) {
@@ -311,7 +311,7 @@ impl OverheadNameDisplay<'_, '_> {
             return;
         };
         let eye = transform.translation();
-        let forward = *transform.forward();
+        let forward = transform.forward();
         let mut candidates = Vec::new();
         for (identity, runtime) in &self.players {
             if !runtime.in_next_snap()
@@ -552,7 +552,7 @@ impl OverheadNameDisplay<'_, '_> {
 fn update_overhead_names(
     presentation: net::LocalPresentation,
     surface: Res<crate::surface::Hud2dSurface>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
     view: Res<frame::ViewSubject>,
     effects: Res<frame::ScreenEffectsView>,
     mut display: OverheadNameDisplay,
@@ -583,7 +583,7 @@ fn thermal_target_quads(
     local: sim::ClientId,
     now: i32,
     surface: &crate::surface::Hud2dSurface,
-    view: (&Camera, &GlobalTransform),
+    view: (&Camera, &WorldPose),
     players: &Query<(&CEntity, &CEntityRuntime)>,
     settings: &TargetBoxSettings,
 ) -> Vec<crate::draw2d::Draw2dQuad> {
@@ -682,7 +682,7 @@ fn vehicle_target_quads(
     snapshot: &sim::Snapshot,
     local: sim::ClientId,
     surface: &crate::surface::Hud2dSurface,
-    view: (&Camera, &GlobalTransform),
+    view: (&Camera, &WorldPose),
     entities: &Query<(&CEntity, &CEntityRuntime)>,
     posed: &OverheadPosedModelFrame,
     settings: &TargetBoxSettings,

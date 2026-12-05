@@ -1,9 +1,9 @@
+use frame::pose::LocalPose;
 pub use render_scene::{FlyCamera, FpvLens, SimCamera, WorldCameraPose, transform_from_iw_view};
 
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_time::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use frame::input::{InputFrame, KeyCode};
 
 pub(crate) fn fly_camera(
@@ -12,7 +12,7 @@ pub(crate) fn fly_camera(
     sim_cam: Option<Res<SimCamera>>,
     level: Option<Res<net::ClientLevel>>,
     mut q: Query<(
-        &mut Transform,
+        &mut LocalPose,
         &mut FlyCamera,
         &mut render_scene::CameraWorld,
     )>,
@@ -67,7 +67,7 @@ pub(crate) fn fly_camera(
 
         let mut movement = Vec3::ZERO;
         let forward = {
-            let f = *transform.forward();
+            let f = transform.forward();
             let flat = Vec3::new(f.x, f.y, 0.0);
             if flat.length_squared() > 1e-6 {
                 flat.normalize()

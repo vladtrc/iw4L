@@ -1,6 +1,6 @@
 use bevy_app::prelude::App;
 use bevy_ecs::prelude::{Commands, Res, Resource};
-use frame::render_runtime::NativeRenderApp;
+use frame::render_runtime::NativeRenderRegistration;
 use render_scene::NativeDevice;
 use std::{collections::HashMap, num::NonZeroU64};
 use wgpu::*;
@@ -240,7 +240,7 @@ fn init(mut commands: Commands, device: Res<NativeDevice>) {
 }
 
 pub(super) fn register(app: &mut App) {
-    if let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) {
+    if let Some(render_app) = NativeRenderRegistration::get(app) {
         render_app.init_resource::<TemporalScreenGpu>();
     }
 }

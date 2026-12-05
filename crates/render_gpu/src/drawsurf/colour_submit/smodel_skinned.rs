@@ -3,8 +3,8 @@ use std::sync::Arc;
 use wgpu::Buffer;
 
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_platform::collections::HashMap;
+use glam::prelude::*;
+use frame::collections::HashMap;
 use wgpu::{BufferDescriptor, BufferUsages};
 
 use super::{ExtractedColourRefs, GpuSubmitRefusal};

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use bevy_ecs::prelude::*;
-use bevy_math::{Mat4, Vec3};
+use glam::{Mat4, Vec3};
 
 use crate::anim::fpv::{
     EquippedFpv, FpvAuthoritySample, FpvPresentState, tick_equipped_fpv_with_predicted_fire,

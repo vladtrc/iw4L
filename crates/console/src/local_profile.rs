@@ -1,7 +1,7 @@
 use std::{fs, path::PathBuf};
 
 use bevy_ecs::prelude::*;
-use bevy_log::prelude::*;
+use tracing::warn;
 use sim::LocalPlayerProfile;
 
 #[derive(Resource, Default)]

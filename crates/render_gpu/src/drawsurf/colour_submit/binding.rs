@@ -1,5 +1,5 @@
 use bevy_ecs::prelude::Resource;
-use bevy_platform::collections::HashMap;
+use frame::collections::HashMap;
 use render_frame::TextureBindIdentity;
 use render_material::MaterialGenerationId;
 use std::sync::Arc;

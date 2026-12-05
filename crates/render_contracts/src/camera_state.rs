@@ -1,11 +1,11 @@
 //! Native camera state, target routing and projection. The temporary component
 //! annotations do not affect its mathematical or GPU-side contract.
-use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
-use frame::window::NativeWindowId;
+use glam::{Mat4, UVec2, Vec2, Vec3};
 use gpu_core::colour::Rgba;
 use gpu_core::{present::SourceColour, wgpu};
+#[cfg(feature = "bevy-compat")]
+use runtime_contracts::pose::LocalPose;
+use runtime_contracts::{pose::WorldPose, window::NativeWindowId};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -16,7 +16,8 @@ pub enum ClearColorConfig {
     None,
 }
 
-#[derive(Clone, Copy, Debug, Resource)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Clone, Copy, Debug)]
 pub struct ClearColor(pub Rgba);
 
 impl Default for ClearColor {
@@ -120,8 +121,12 @@ impl Default for ComputedCameraValues {
     }
 }
 
-#[derive(Clone, Debug, Component)]
-#[require(Transform)]
+#[cfg_attr(
+    feature = "bevy-compat",
+    derive(bevy_ecs::prelude::Component),
+    require(LocalPose)
+)]
+#[derive(Clone, Debug)]
 pub struct Camera {
     pub target: RenderTarget,
     pub viewport: Option<Viewport>,
@@ -204,7 +209,15 @@ impl Camera {
 
     pub fn world_to_viewport(
         &self,
-        transform: &GlobalTransform,
+        transform: &WorldPose,
+        position: Vec3,
+    ) -> Result<Vec2, ProjectionError> {
+        self.project_world_pose(*transform, position)
+    }
+
+    pub fn project_world_pose(
+        &self,
+        pose: WorldPose,
         position: Vec3,
     ) -> Result<Vec2, ProjectionError> {
         let size = self
@@ -218,8 +231,8 @@ impl Camera {
         let origin = self.viewport.as_ref().map_or(Vec2::ZERO, |viewport| {
             viewport.physical_position.as_vec2() / scale
         });
-        let clip =
-            self.computed.clip_from_view * transform.to_matrix().inverse() * position.extend(1.0);
+        let view_from_world = pose.try_inverse_matrix().ok_or(ProjectionError::Behind)?;
+        let clip = self.computed.clip_from_view * view_from_world * position.extend(1.0);
         if !clip.is_finite() || clip.w <= 0.0 {
             return Err(ProjectionError::Behind);
         }
@@ -267,7 +280,8 @@ impl Default for OrthographicProjection {
     }
 }
 
-#[derive(Clone, Debug, Component)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
+#[derive(Clone, Debug)]
 pub enum Projection {
     Perspective(PerspectiveProjection),
     Orthographic(OrthographicProjection),
@@ -312,12 +326,16 @@ impl Projection {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Component)]
-#[require(Camera, Projection = Projection::orthographic())]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component), require(Camera, Projection = Projection::orthographic()))]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct Camera2d;
 
-#[derive(Clone, Copy, Debug, Component)]
-#[require(Camera, Projection)]
+#[cfg_attr(
+    feature = "bevy-compat",
+    derive(bevy_ecs::prelude::Component),
+    require(Camera, Projection)
+)]
+#[derive(Clone, Copy, Debug)]
 pub struct Camera3d {
     pub depth_clear: Option<f32>,
 }
@@ -330,14 +348,16 @@ impl Default for Camera3d {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Component, PartialEq, Eq)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SceneVisibility {
     #[default]
     Visible,
     Hidden,
 }
 
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::SystemSet))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct CameraUpdateSystems;
 
 #[cfg(test)]
@@ -362,15 +382,15 @@ mod tests {
         camera.computed.clip_from_view = lens.get_clip_from_view();
         assert_eq!(size, Vec2::new(300.0, 200.0));
         assert_eq!(
-            camera.world_to_viewport(&GlobalTransform::IDENTITY, Vec3::new(0.0, 0.0, -1.0)),
+            camera.project_world_pose(WorldPose::IDENTITY, Vec3::new(0.0, 0.0, -1.0)),
             Ok(Vec2::new(200.0, 140.0)),
         );
         assert_eq!(
-            camera.world_to_viewport(&GlobalTransform::IDENTITY, Vec3::new(0.0, 0.0, 1.0)),
+            camera.project_world_pose(WorldPose::IDENTITY, Vec3::new(0.0, 0.0, 1.0)),
             Err(ProjectionError::Behind),
         );
         assert_eq!(
-            camera.world_to_viewport(&GlobalTransform::IDENTITY, Vec3::new(0.0, 0.0, -0.05)),
+            camera.project_world_pose(WorldPose::IDENTITY, Vec3::new(0.0, 0.0, -0.05)),
             Err(ProjectionError::Clipped),
         );
     }

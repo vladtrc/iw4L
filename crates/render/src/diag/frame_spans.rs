@@ -9,7 +9,7 @@
 //! lands in the next row as carried-in time.
 
 use bevy_app::prelude::*;
-use bevy_app::{RunFixedMainLoop, RunFixedMainLoopSystems};
+use frame::clock_bridge::BeforeFixedSteps;
 use bevy_ecs::prelude::*;
 
 /// The frame clock, and with it the one allocation figure that is per frame
@@ -44,12 +44,12 @@ fn end_postupdate() {
 pub(crate) fn register_frame_spans(app: &mut App) {
     app.add_systems(First, (bookend_wall_frame, begin_preupdate).chain())
         .add_systems(
-            RunFixedMainLoop,
-            end_preupdate.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+            BeforeFixedSteps,
+            end_preupdate,
         )
         .add_systems(
-            PostUpdate,
-            begin_postupdate.before(bevy_transform::TransformSystems::Propagate),
+            frame::pose_bridge::BeforeWorldPoses,
+            begin_postupdate,
         )
         .add_systems(Last, end_postupdate);
 }

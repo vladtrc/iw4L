@@ -1,11 +1,11 @@
+use frame::pose::WorldPose;
 use render_scene::camera_state::Camera;
 use std::collections::HashMap;
 
 use asset_game::MenuCatalog;
 use assets::PreparedLocalizedStrings;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 
 use crate::chrome::text_width;
 use crate::draw2d::{Draw2dCmd, Draw2dOp, Draw2dProvenance};
@@ -22,7 +22,7 @@ const EDGE_PAD: f32 = 24.0;
 pub(crate) fn marker_cmds<'a>(
     snapshot: &sim::Snapshot,
     surface: &crate::surface::Hud2dSurface,
-    camera: (&Camera, &GlobalTransform),
+    camera: (&Camera, &WorldPose),
     catalog: Option<&'a MenuCatalog>,
     strings: Option<&PreparedLocalizedStrings>,
     time_ms: i32,
@@ -34,7 +34,7 @@ pub(crate) fn marker_cmds<'a>(
     }
     let (camera, transform) = camera;
     let eye = transform.translation();
-    let forward = *transform.forward();
+    let forward = transform.forward();
     let scale = surface.scale_virtual_to_real()[1];
     let (w, h) = (surface.width(), surface.height());
     let font = catalog.and_then(|c| c.font(crate::font_overlay::HUD_SMALL_FONT));

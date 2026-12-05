@@ -74,3 +74,60 @@ pub enum UiMenuKey {
     Backspace,
     Delete,
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum UiLayer {
+    Hud,
+
+    Debug,
+
+    Shell,
+
+    Loading,
+
+    Overlay,
+}
+
+impl UiLayer {
+    const COUNT: usize = 5;
+
+    const fn index(self) -> usize {
+        match self {
+            Self::Hud => 0,
+            Self::Debug => 1,
+            Self::Shell => 2,
+            Self::Loading => 3,
+            Self::Overlay => 4,
+        }
+    }
+}
+
+#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UiLayers {
+    visible: [bool; UiLayer::COUNT],
+}
+
+impl Default for UiLayers {
+    fn default() -> Self {
+        Self {
+            visible: [false; UiLayer::COUNT],
+        }
+    }
+}
+
+impl UiLayers {
+    pub fn show_only(&mut self, layers: impl IntoIterator<Item = UiLayer>) {
+        let mut visible = [false; UiLayer::COUNT];
+        for layer in layers {
+            visible[layer.index()] = true;
+        }
+        if self.visible != visible {
+            self.visible = visible;
+        }
+    }
+
+    pub fn is_visible(&self, layer: UiLayer) -> bool {
+        self.visible[layer.index()]
+    }
+}

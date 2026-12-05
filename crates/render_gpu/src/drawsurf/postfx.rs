@@ -12,9 +12,8 @@ use super::texture_table::SamplerKey;
 use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use frame::NativeViewPasses;
-use frame::render_runtime::NativeRenderApp;
+use glam::prelude::*;
+use frame::render_runtime::NativeRenderRegistration;
 use gpu_core::timing::RecordDiagnostics;
 use render_frame::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
 use render_material::{
@@ -24,7 +23,6 @@ use render_material::{
 use render_scene::FrameViewTarget as ViewTarget;
 use render_scene::NativeRenderContext as RenderContext;
 use render_scene::NativeView;
-use render_scene::NativeViewQuery;
 use render_scene::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -843,7 +841,8 @@ fn postfx_texture_slots(
 impl PostFxRecorder<'_, '_> {
     fn record(
         mut self,
-        view: NativeViewQuery<(&ViewTarget, &NativeView)>,
+        entity: Entity,
+        view: Query<(&ViewTarget, &NativeView)>,
         source: PostFxFrame,
         pipelines: PostFxPipelineLookup,
         device: Res<NativeDevice>,
@@ -851,7 +850,7 @@ impl PostFxRecorder<'_, '_> {
         mut context: RenderContext,
     ) {
         let products = &source.colour_frame.frame_products;
-        let Some((target, view)) = view.into_inner() else {
+        let Some((target, view)) = view.get_inner(entity).ok() else {
             return;
         };
         let Some(targets) = pipelines.gpu.targets.as_ref() else {
@@ -1159,7 +1158,8 @@ impl PostFxRecorder<'_, '_> {
 }
 
 fn draw_postfx(
-    view: NativeViewQuery<(&ViewTarget, &NativeView)>,
+    In(entity): In<Entity>,
+    view: Query<(&ViewTarget, &NativeView)>,
     source: PostFxFrame,
     pipelines: PostFxPipelineLookup,
     device: Res<NativeDevice>,
@@ -1167,25 +1167,24 @@ fn draw_postfx(
     context: RenderContext,
     recorder: PostFxRecorder,
 ) {
-    recorder.record(view, source, pipelines, device, queue, context);
+    recorder.record(entity, view, source, pipelines, device, queue, context);
 }
 
 pub(super) fn register(app: &mut App) {
-    if app.get_sub_app(NativeRenderApp).is_none() {
+    if !NativeRenderRegistration::exists(app) {
         return;
     }
-    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
+    let Some(render_app) = NativeRenderRegistration::get(app) else {
         return;
     };
     render_app
         .init_resource::<ExtractedPostFx>()
         .init_resource::<ExactPostFxGpu>();
     render_app
-        .world_mut()
-        .resource_mut::<NativeViewPasses>()
-        .effects = Some(|world| {
+        .passes_mut()
+        .effects = Some(|world, entity| {
         world
-            .run_system_cached(draw_postfx)
+            .run_system_cached_with(draw_postfx, entity)
             .expect("native effects pass");
     });
 }

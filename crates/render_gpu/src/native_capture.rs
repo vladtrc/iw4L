@@ -1,25 +1,18 @@
-use crate::native_outputs::FrameOutputs;
-use crate::native_window_frame::NativeWindowFrame;
+use crate::native_view::NativeFrameState;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use frame::render_runtime::NativeRenderApp;
-use gpu_core::{
-    present::{PresentBlitter, PresentKey, SourceColour},
-    readback::RgbaReadback,
-    surface::OutputAttachment,
-    wgpu,
+use frame::render_runtime::NativeRenderRegistration;
+use render_contracts::capture::{
+    CaptureCallback, CaptureCompletions, CaptureResult, finish_capture, prepare_capture,
+    resolve_capture,
 };
-use render_scene::NativeCommands;
 use render_scene::NativeDevice;
-use render_scene::camera_state::NormalizedRenderTarget;
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 pub use gpu_core::readback::RgbaFrame;
-type CaptureResult = Result<RgbaFrame, String>;
-type Callback = Box<dyn FnOnce(CaptureResult) + Send + Sync + 'static>;
 
 #[derive(Component)]
-pub struct NativeCaptureRequest(Mutex<Option<Callback>>);
+pub struct NativeCaptureRequest(Mutex<Option<CaptureCallback>>);
 
 impl NativeCaptureRequest {
     pub fn new(callback: impl FnOnce(CaptureResult) + Send + Sync + 'static) -> Self {
@@ -27,199 +20,62 @@ impl NativeCaptureRequest {
     }
 }
 
-struct Request {
-    entity: Entity,
-    callback: Callback,
-}
-
 #[derive(Clone, Default, Resource)]
-struct Completed(Arc<Mutex<Vec<(Request, CaptureResult)>>>);
-
-struct CaptureTarget {
-    key: NormalizedRenderTarget,
-    real: OutputAttachment,
-    texture: wgpu::Texture,
-    view: wgpu::TextureView,
-}
-
-#[derive(Resource, Default)]
-struct CaptureState {
-    waiting: Vec<Request>,
-    target: Option<CaptureTarget>,
-    readback: Option<(RgbaReadback, Vec<Request>)>,
-    blitter: Option<PresentBlitter>,
-}
+struct Completed(CaptureCompletions<Entity>);
 
 pub fn register(app: &mut App) {
-    if app.get_sub_app(NativeRenderApp).is_none() {
+    if !NativeRenderRegistration::exists(app) {
         return;
     }
     let completed = Completed::default();
     app.insert_resource(completed.clone())
         .add_systems(First, deliver_captures);
-    app.get_sub_app_mut(NativeRenderApp)
+    NativeRenderRegistration::get(app)
         .expect("render adapter")
-        .insert_resource(completed)
-        .init_resource::<CaptureState>();
+        .insert_resource(completed);
 }
 
 fn deliver_captures(mut commands: Commands, completed: Res<Completed>) {
-    let completed = std::mem::take(&mut *completed.0.lock().expect("capture completion queue"));
-    for (request, result) in completed {
-        (request.callback)(result);
-        commands.entity(request.entity).try_despawn();
+    for entity in completed.0.deliver() {
+        commands.entity(entity).try_despawn();
     }
 }
 
-pub(crate) fn extract_captures(main: &mut World, render: &mut World) {
-    let mut state = render.resource_mut::<CaptureState>();
+pub(crate) fn extract_captures(main: &mut World, frame: &mut NativeFrameState) {
+    let state = &mut frame.capture;
     let mut requests = main.query::<(Entity, &NativeCaptureRequest)>();
     for (entity, request) in requests.iter(main) {
         if let Some(callback) = request.0.lock().expect("capture request").take() {
-            state.waiting.push(Request { entity, callback });
+            state.enqueue(entity, callback);
         }
     }
 }
 
-fn prepare_capture(
-    mut outputs: ResMut<FrameOutputs>,
-    window: Res<NativeWindowFrame>,
-    device: Res<NativeDevice>,
-    mut state: ResMut<CaptureState>,
-) {
-    if state.waiting.is_empty() {
-        return;
-    }
-    let Some(window) = window.0.as_ref() else {
-        return;
-    };
-    let entity = window.id;
-    let Some(key) = outputs
-        .keys()
-        .find(|key| matches!(key, NormalizedRenderTarget::Window(window) if *window == entity))
-        .cloned()
-    else {
-        return;
-    };
-    let real = outputs.get(&key).expect("capture output").clone();
-    let texture = device
-        .wgpu_device()
-        .create_texture(&wgpu::TextureDescriptor {
-            label: Some("native screenshot output"),
-            size: wgpu::Extent3d {
-                width: window.settings.width,
-                height: window.settings.height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                | wgpu::TextureUsages::COPY_SRC
-                | wgpu::TextureUsages::TEXTURE_BINDING,
-            view_formats: &[],
-        });
-    let view = texture.create_view(&Default::default());
-    outputs.insert(
-        key.clone(),
-        OutputAttachment::new(view.clone(), texture.format()),
+// Temporary storage boundary: the capture implementation itself receives
+// explicit references and does not register or execute systems.
+pub(crate) fn record(world: &World, frame: &mut NativeFrameState) {
+    finish_capture(
+        &mut frame.capture,
+        &frame.outputs,
+        world.resource::<NativeDevice>().wgpu_device(),
+        &mut frame.commands.0,
+        &world.resource::<Completed>().0,
     );
-    state.target = Some(CaptureTarget {
-        key,
-        real,
-        texture,
-        view,
-    });
 }
 
-fn finish_capture(
-    mut state: ResMut<CaptureState>,
-    outputs: Res<FrameOutputs>,
-    device: Res<NativeDevice>,
-    mut pending: ResMut<NativeCommands>,
-    completed: Res<Completed>,
-) {
-    let Some(target) = state.target.take() else {
-        return;
-    };
-    if !outputs
-        .get(&target.key)
-        .is_some_and(OutputAttachment::needs_present)
-    {
-        return;
-    }
-    let device = device.wgpu_device();
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("native capture copy and present"),
-    });
-    if state
-        .blitter
-        .as_ref()
-        .is_none_or(|blitter| !blitter.belongs_to(device))
-    {
-        state.blitter = Some(PresentBlitter::new(device));
-    }
-    state.blitter.as_mut().expect("capture blitter").record(
-        &mut encoder,
-        &target.view,
-        target.real.get_attachment(None),
-        PresentKey {
-            format: target.real.view_format,
-            blend: None,
-            source: SourceColour::Linear,
-        },
-        None,
-    );
-    let requests = std::mem::take(&mut state.waiting);
-    match RgbaReadback::record(device, &mut encoder, &target.texture) {
-        Ok(readback) => state.readback = Some((readback, requests)),
-        Err(error) => completed
+pub(crate) fn resolve(world: &World, frame: &mut NativeFrameState) {
+    resolve_capture(&mut frame.capture, &world.resource::<Completed>().0);
+}
+
+pub(crate) fn prepare_frame(world: &World, frame: &mut NativeFrameState) {
+    prepare_capture(
+        &mut frame.outputs,
+        frame
+            .window
             .0
-            .lock()
-            .expect("capture completion queue")
-            .extend(
-                requests
-                    .into_iter()
-                    .map(|request| (request, Err(error.to_owned()))),
-            ),
-    }
-    pending.0.push_encoder(encoder);
-}
-
-fn resolve_capture(mut state: ResMut<CaptureState>, completed: Res<Completed>) {
-    let Some((readback, requests)) = state.readback.take() else {
-        return;
-    };
-    let completed = completed.clone();
-    readback.resolve(move |result| {
-        let result = result.map_err(|error| error.to_string());
-        let mut queue = completed.0.lock().expect("capture completion queue");
-        let mut requests = requests.into_iter().peekable();
-        while let Some(request) = requests.next() {
-            if requests.peek().is_none() {
-                queue.push((request, result));
-                break;
-            }
-            queue.push((request, result.clone()));
-        }
-    });
-}
-
-pub(crate) fn record(world: &mut World) {
-    world
-        .run_system_cached(finish_capture)
-        .expect("record native capture");
-}
-
-pub(crate) fn resolve(world: &mut World) {
-    world
-        .run_system_cached(resolve_capture)
-        .expect("resolve native capture");
-}
-
-pub(crate) fn prepare_frame(world: &mut World) {
-    world
-        .run_system_cached(prepare_capture)
-        .expect("native capture routing");
+            .as_ref()
+            .map(|window| (window.id, [window.settings.width, window.settings.height])),
+        world.resource::<NativeDevice>().wgpu_device(),
+        &mut frame.capture,
+    );
 }

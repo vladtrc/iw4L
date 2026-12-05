@@ -1,7 +1,7 @@
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_time::prelude::*;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use frame::controller::{Gamepad, GamepadButton, Gamepads};
 use frame::input::{InputFrame, KeyCode, MouseButton};
 use frame::window::{Window, WindowRuntime};

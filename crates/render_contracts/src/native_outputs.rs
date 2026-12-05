@@ -1,15 +1,13 @@
-use bevy_ecs::prelude::*;
-use gpu_core::surface::OutputAttachment;
-use render_scene::camera_state::{CameraOutputMode, NormalizedRenderTarget};
-use render_scene::{NativeCamera, NativeTextureViews};
+use crate::camera_state::{CameraOutputMode, NormalizedRenderTarget};
+use crate::{NativeTextureViews, native_camera::NativeCamera};
+use gpu_core::surface::{OutputAttachment, SurfaceFrame};
+use runtime_contracts::window::NativeWindowId;
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},
 };
 
-use crate::native_surface::NativeSurfaceState;
-
-#[derive(Default, Resource)]
+#[derive(Default)]
 pub struct FrameOutputs(HashMap<NormalizedRenderTarget, OutputAttachment>);
 
 impl Deref for FrameOutputs {
@@ -25,17 +23,13 @@ impl DerefMut for FrameOutputs {
     }
 }
 
-pub fn clear_native_outputs(mut outputs: ResMut<FrameOutputs>) {
-    outputs.clear();
-}
-
-pub fn prepare_native_outputs(
-    cameras: Query<&NativeCamera>,
-    surface: Res<NativeSurfaceState>,
-    manual: Res<NativeTextureViews>,
-    mut outputs: ResMut<FrameOutputs>,
+pub fn prepare_native_outputs<'a>(
+    cameras: impl IntoIterator<Item = &'a NativeCamera>,
+    surface: Option<(NativeWindowId, &SurfaceFrame)>,
+    manual: &NativeTextureViews,
+    outputs: &mut FrameOutputs,
 ) {
-    for camera in &cameras {
+    for camera in cameras {
         if matches!(camera.output_mode, CameraOutputMode::Skip) {
             continue;
         }
@@ -47,8 +41,6 @@ pub fn prepare_native_outputs(
         }
         let view = match target {
             NormalizedRenderTarget::Window(window) => surface
-                .frame
-                .as_ref()
                 .filter(|(entity, _)| *entity == *window)
                 .map(|(_, frame)| (frame.view.clone(), frame.format)),
             NormalizedRenderTarget::TextureView(id) => {

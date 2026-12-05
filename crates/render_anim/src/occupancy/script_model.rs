@@ -1,3 +1,5 @@
+use frame::pose::WorldPose;
+use frame::pose::LocalPose;
 use render_scene::camera_state::SceneVisibility;
 use render_scene::camera_state::{Camera, Projection};
 mod gaze;
@@ -8,8 +10,7 @@ use std::collections::{HashMap, HashSet};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 
 use crate::anim::scene_submission::{AnimDObjSceneModel, AnimDObjSceneSubmission, AnimSceneSubmit};
 use crate::anim::xmodel_pose::{
@@ -389,7 +390,7 @@ fn sync_spawned_scene_models(
         }) else {
             continue;
         };
-        let transform = Transform::from_matrix(matrix);
+        let transform = LocalPose::from_matrix(matrix);
         commands.spawn((
             SpawnedSceneModel { source },
             transform,
@@ -483,7 +484,7 @@ fn apply_script_mover_centity_pose(
     runtimes: Query<&net::CEntityRuntime>,
     mut owners: Query<(
         &mut WorldScriptModelInstance,
-        &mut Transform,
+        &mut LocalPose,
         &mut SceneVisibility,
     )>,
     mut persist: ResMut<ScriptModelDobjs>,
@@ -567,8 +568,8 @@ fn occupy_script_model_scene_ents(
         Option<Res<assets::PreparedSceneModels>>,
         Res<ScriptModelDobjs>,
     ),
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
-    owners: Query<(&WorldScriptModelInstance, &Transform, &SceneVisibility)>,
+    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
+    owners: Query<(&WorldScriptModelInstance, &LocalPose, &SceneVisibility)>,
     mut scene_submissions: MessageWriter<AnimDObjSceneSubmission>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
     presentation: net::LocalPresentation,
@@ -676,11 +677,11 @@ fn pose_script_models(
     atpoint: Res<render_scene::DynAtPointLookup>,
     facts: Res<WorldPresentFacts>,
     xanims: Option<Res<assets::PreparedModelContent>>,
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
+    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     owners: Query<(
         Entity,
         &WorldScriptModelInstance,
-        &Transform,
+        &LocalPose,
         &SceneVisibility,
     )>,
     mut persist: ResMut<ScriptModelDobjs>,
@@ -1499,7 +1500,7 @@ fn lod_culled(
 }
 
 fn publish_script_model_bolt_poses(
-    owners: Query<(&WorldScriptModelInstance, &Transform)>,
+    owners: Query<(&WorldScriptModelInstance, &LocalPose)>,
     persist: Res<ScriptModelDobjs>,
     xanims: Option<Res<assets::PreparedModelContent>>,
     mut demand: ResMut<crate::anim::dobj_pose::ScriptModelBoltDemand>,

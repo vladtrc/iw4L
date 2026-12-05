@@ -1,5 +1,5 @@
 use bevy_ecs::prelude::*;
-use bevy_time::prelude::*;
+use frame::clock::prelude::*;
 use entity_iw4::Trajectory;
 use sim::{FireCause, ProjectileOwner, ProjectileState};
 use std::time::Duration;

@@ -1,8 +1,7 @@
+use frame::pose::LocalPose;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
-use bevy_utils::default;
+use glam::prelude::*;
 use render_scene::NativeMsaa;
 use render_scene::TextureHandle;
 use render_scene::camera_state::SceneVisibility;
@@ -311,7 +310,7 @@ pub fn place(
                 scene.radius * 0.06,
             );
         let target = scene.center + Vec3::new(0.0, scene.radius * 0.2, 0.0);
-        let mut transform = Transform::from_translation(eye);
+        let mut transform = LocalPose::from_translation(eye);
         transform.look_at(target, Vec3::Z);
         transform
     };
@@ -341,12 +340,12 @@ pub fn place(
         Camera3d::default(),
         frame::DisplayEncodedCamera,
         NativeMsaa::Off,
-        Transform::IDENTITY,
+        LocalPose::IDENTITY,
         Projection::Perspective(PerspectiveProjection {
             fov: horizontal_to_vertical_fov_deg(CG_FOV_DEFAULT).to_radians(),
             near,
             far,
-            ..default()
+            ..Default::default()
         }),
     ));
     let lens_id = lens.id();

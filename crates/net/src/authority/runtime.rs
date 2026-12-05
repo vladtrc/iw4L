@@ -1,5 +1,5 @@
 use bevy_app::prelude::*;
-use bevy_app::{RunFixedMainLoop, RunFixedMainLoopSystems};
+use frame::clock_bridge::AfterFixedSteps;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use frame::ScopeApp;
@@ -1076,8 +1076,8 @@ pub fn register_listen_runtime(app: &mut App) {
         crate::client::presentation::entities::register_authority_entities(app);
     }
     app.add_systems(
-        RunFixedMainLoop,
-        end_fixed_span.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
+        AfterFixedSteps,
+        end_fixed_span,
     );
     app.on_scope_exit(frame::MatchScope::Live, |world| {
         world

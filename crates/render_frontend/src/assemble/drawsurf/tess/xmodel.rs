@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 
 use super::smodel::{PackedVertexRefusal, SmodelPassMaterial, SmodelVertex};
 

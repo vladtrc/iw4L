@@ -1,5 +1,5 @@
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 use render_frame::SmodelVertex;
 use render_scene::{SmodelPassMaterial, XModelSurfaceDraw};
 

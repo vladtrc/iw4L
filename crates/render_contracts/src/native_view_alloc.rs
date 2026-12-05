@@ -1,32 +1,32 @@
+use crate::camera_state::{ClearColor, ClearColorConfig, NormalizedRenderTarget, gpu_clear_color};
 use crate::native_outputs::FrameOutputs;
-use bevy_ecs::prelude::*;
+use crate::{
+    FrameViewTarget,
+    native_camera::{NativeCamera, NativeMsaa, NativeView},
+};
 use gpu_core::present::SourceColour;
 use gpu_core::view_target::{ViewTargetKey, ViewTargetStorage};
-use render_scene::NativeDevice;
-use render_scene::camera_state::{
-    ClearColor, ClearColorConfig, NormalizedRenderTarget, gpu_clear_color,
-};
-use render_scene::{FrameViewTarget, NativeCamera, NativeMsaa, NativeView};
+use gpu_core::wgpu;
 use std::{collections::HashMap, sync::Arc};
 
 type TargetId = (Option<NormalizedRenderTarget>, ViewTargetKey, SourceColour);
 
-#[derive(Default, Resource)]
+#[derive(Default)]
 pub struct NativeViewAllocations(HashMap<TargetId, Arc<ViewTargetStorage>>);
 
-pub fn prepare_native_view_targets(
-    mut commands: Commands,
-    global_clear: Res<ClearColor>,
-    device: Res<NativeDevice>,
-    mut allocations: ResMut<NativeViewAllocations>,
-    cameras: Query<(Entity, &NativeCamera, &NativeView, &NativeMsaa)>,
-    outputs: Res<FrameOutputs>,
-) {
+pub fn prepare_native_view_targets<'a, Id>(
+    global_clear: &ClearColor,
+    device: &wgpu::Device,
+    allocations: &mut NativeViewAllocations,
+    cameras: impl IntoIterator<Item = (Id, &'a NativeCamera, &'a NativeView, &'a NativeMsaa)>,
+    outputs: &FrameOutputs,
+) -> Vec<(Id, Option<FrameViewTarget>)> {
+    let mut updates = Vec::new();
     let mut old = std::mem::take(&mut allocations.0);
     let mut next = HashMap::with_capacity(old.len());
-    for (entity, camera, view, msaa) in &cameras {
+    for (entity, camera, view, msaa) in cameras {
         let Some(size) = camera.physical_target_size.filter(|s| s.x > 0 && s.y > 0) else {
-            commands.entity(entity).try_remove::<FrameViewTarget>();
+            updates.push((entity, None));
             continue;
         };
         let has_output = camera
@@ -34,7 +34,7 @@ pub fn prepare_native_view_targets(
             .as_ref()
             .is_some_and(|target| outputs.contains_key(target));
         if !has_output && !matches!(camera.clear_color, ClearColorConfig::None) {
-            commands.entity(entity).try_remove::<FrameViewTarget>();
+            updates.push((entity, None));
             continue;
         }
         let clear = match camera.clear_color {
@@ -53,12 +53,11 @@ pub fn prepare_native_view_targets(
         let id = (camera.target.clone(), key, view.source);
         let storage = next.entry(id.clone()).or_insert_with(|| {
             old.remove(&id)
-                .filter(|storage| storage.matches(device.wgpu_device(), key))
-                .unwrap_or_else(|| ViewTargetStorage::new(device.wgpu_device(), key))
+                .filter(|storage| storage.matches(device, key))
+                .unwrap_or_else(|| ViewTargetStorage::new(device, key))
         });
-        commands
-            .entity(entity)
-            .insert(FrameViewTarget(storage.view(clear)));
+        updates.push((entity, Some(FrameViewTarget(Arc::new(storage.view(clear))))));
     }
     allocations.0 = next;
+    updates
 }

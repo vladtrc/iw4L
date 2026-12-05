@@ -2,7 +2,7 @@ use crate::{BindButton, ConsoleCommand, ConsoleSettings, ConsoleState, KeyBinds}
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_time::prelude::*;
+use frame::clock::prelude::*;
 use frame::ScopeApp;
 use frame::input::{ButtonState, InputFrame, KeyCode, KeyboardInput, MouseWheel};
 use frame::window::WindowRuntime;

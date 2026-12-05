@@ -6,6 +6,8 @@ license.workspace = true
 description = "Shared frame schedules, session identity and state-scoped ownership."
 
 [dependencies]
+render_contracts.workspace = true
+gpu_core.workspace = true
 rayon.workspace = true
 asset_core.workspace = true
 bevy_ecs.workspace = true

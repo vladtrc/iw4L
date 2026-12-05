@@ -166,8 +166,7 @@ impl Plugin for RenderAssemblePlugin {
         app.add_systems(
             PostUpdate,
             crate::assemble::drawsurf::log_probe_index_census
-                .in_set(frame::InMatch)
-                .after(bevy_transform::TransformSystems::Propagate),
+                .in_set(frame::InMatch),
         );
     }
 }

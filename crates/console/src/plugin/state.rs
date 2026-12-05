@@ -1,5 +1,5 @@
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 
 use crate::ConsoleEditor;
 

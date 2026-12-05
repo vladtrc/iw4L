@@ -1,9 +1,9 @@
-use bevy_platform::collections::{HashMap, HashSet};
+use frame::pose::LocalPose;
+use frame::collections::{HashMap, HashSet};
 
 use anim_iw4::{DOBJ_COMPUTE_BOUNDS_MODEL_LIMIT, DOBJ_RADIUS_PARENT_ROOT, compute_bounds_radius};
 use asset_model::FpvMeshCatalog;
 use bevy_ecs::prelude::*;
-use bevy_transform::prelude::*;
 use lighting_iw4::{
     MODEL_LIGHTING_PIXEL_FREE_BITS_BUFFERS, ModelLightingCacheAlloc, ModelLightingCacheGlob,
     ModelLightingCadence, ModelLightingTileIndex, dyn_pixel_free_bits_index,
@@ -73,7 +73,7 @@ impl WorldModelLightingCache {
             tweaks: None,
             hero_enabled: true,
             slot_hero_lighting: vec![false; limit],
-            body_handles: HashMap::new(),
+            body_handles: HashMap::default(),
             slot_owner: vec![None; limit],
             rover: 0,
             alloc_fail: false,
@@ -508,7 +508,7 @@ pub fn enqueue_fpv_model_lighting(
     atpoint: Res<render_scene::DynAtPointLookup>,
     fpv_meshes: Option<Res<assets::PreparedModelContent>>,
     session_vm: Option<Res<SessionViewmodel>>,
-    cameras: Query<&Transform, With<FlyCamera>>,
+    cameras: Query<&LocalPose, With<FlyCamera>>,
     presented: Option<Res<net::PresentedSnapshot>>,
     local: Option<Res<net::LocalPresentClient>>,
     mut requests: ResMut<ModelLightingRequests>,

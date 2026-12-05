@@ -6,13 +6,9 @@ license.workspace = true
 description = "Presented DObj, FPV, body, item, missile, and script-model producers."
 
 [dependencies]
+glam.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true
-bevy_math.workspace = true
-bevy_platform.workspace = true
-bevy_time.workspace = true
-bevy_transform.workspace = true
-bevy_utils.workspace = true
 gpu_core.workspace = true
 serde_json.workspace = true
 anim_iw4.workspace = true

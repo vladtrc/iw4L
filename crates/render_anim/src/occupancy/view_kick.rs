@@ -1,8 +1,8 @@
+use frame::pose::LocalPose;
 use asset_game::{WeaponFpvFacts, WeaponKickFacts};
 use assets::PreparedWeapons;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use frame::{LifeStarted, ViewSubject};
 use hud_iw4::{
     CG_FOV_MIN_DEFAULT, CG_FOV_SCALE_DEFAULT, FovInputs, WeaponAdsOverlayFacts, calc_fov_from_ads,
@@ -301,7 +301,7 @@ pub fn sync_camera_from_presented(
     weapons: Option<Res<PreparedWeapons>>,
     mut actions: Option<ResMut<ClientActionInput>>,
     mut q: Query<
-        (&mut Transform, &mut render_scene::CameraWorld),
+        (&mut LocalPose, &mut render_scene::CameraWorld),
         (
             With<FlyCamera>,
             Without<RemotePlayer>,
@@ -339,9 +339,9 @@ pub fn sync_camera_from_presented(
         }
         kick.horiz_fov_deg = view.horizontal_fov;
         kick.refdef_vieworg = view.transform.translation.to_array();
-        let forward = *view.transform.forward();
-        let right = *view.transform.right();
-        let up = *view.transform.up();
+        let forward = view.transform.forward();
+        let right = view.transform.right();
+        let up = view.transform.up();
         kick.refdef_view_angles = [
             -forward.z.clamp(-1.0, 1.0).asin().to_degrees(),
             forward.y.atan2(forward.x).to_degrees(),
@@ -774,10 +774,10 @@ pub(crate) fn apply_viewweapon_land_view(origin: [f32; 3], land_view: [f32; 3]) 
 pub(crate) fn iw_view_placement_to_bevy_camera_local(
     origin: [f32; 3],
     angles_deg: [f32; 3],
-) -> Transform {
+) -> LocalPose {
     let [fwd, right, up] = origin;
     let translation = Vec3::new(right, up, -fwd);
-    Transform {
+    LocalPose {
         translation,
         rotation: crate::anim::fpv_pose::placement_angles_to_bevy_camera_quat(angles_deg),
         ..Default::default()

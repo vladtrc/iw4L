@@ -8,7 +8,7 @@ use assets::{
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_math::prelude::*;
+use glam::prelude::*;
 use frame::{
     CacWeaponOffer, ClassSelectHandoff, HostClassLoadouts, InstalledMatch, LaunchIdentity,
     LaunchReport, WorldProducts,

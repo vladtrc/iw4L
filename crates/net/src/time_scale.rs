@@ -1,6 +1,6 @@
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_time::prelude::*;
+use frame::clock::prelude::*;
 use frame::RuntimeRole;
 
 use crate::client::runtime::LastAdoptedSnapshot;

@@ -1,6 +1,6 @@
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use frame::render_runtime::NativeRenderApp;
+use frame::render_runtime::NativeRenderRegistration;
 use lighting_iw4::{
     MODEL_LIGHTING_ATLAS_DEPTH, MODEL_LIGHTING_TILE_BYTES, MODEL_LIGHTING_TILE_DIM,
 };
@@ -19,7 +19,7 @@ pub struct ModelLightingTileUpload {
 }
 
 pub(super) fn register(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(NativeRenderApp) else {
+    let Some(render_app) = NativeRenderRegistration::get(app) else {
         return;
     };
     render_app.init_resource::<ModelLightingTileUploads>();

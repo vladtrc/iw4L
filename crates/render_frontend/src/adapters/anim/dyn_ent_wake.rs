@@ -1,3 +1,4 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
 use render_scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
@@ -6,8 +7,7 @@ use std::time::Instant;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use entity_iw4::EntityEventKind;
 
 use crate::adapters::anim::dyn_ent::xmodel_radius;
@@ -188,7 +188,7 @@ impl DynEntWakeBroadphase {
 
 pub(crate) fn rebuild_dyn_ent_wake_broadphase(
     catalog: Option<Res<assets::PreparedSceneModels>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
 ) {
     let catalog = catalog.as_deref().map(|prepared| &prepared.0);
@@ -405,7 +405,7 @@ struct DynEntBlast {
 struct DynEntTarget<'a> {
     entity: Entity,
     inst: &'a mut WorldDynEntInstance,
-    transform: &'a Transform,
+    transform: &'a LocalPose,
     visibility: &'a mut SceneVisibility,
 }
 
@@ -509,7 +509,7 @@ pub(crate) struct DynEntDamageTargets<'w, 's> {
         (
             Entity,
             &'static mut WorldDynEntInstance,
-            &'static Transform,
+            &'static LocalPose,
             &'static mut SceneVisibility,
         ),
         With<DynEntModelEntity>,
@@ -634,7 +634,7 @@ fn closest_segment_hit(
         (
             Entity,
             &mut WorldDynEntInstance,
-            &Transform,
+            &LocalPose,
             &mut SceneVisibility,
         ),
         With<DynEntModelEntity>,
@@ -690,7 +690,7 @@ impl DynEntSegmentHit {
             (
                 Entity,
                 &mut WorldDynEntInstance,
-                &Transform,
+                &LocalPose,
                 &mut SceneVisibility,
             ),
             With<DynEntModelEntity>,
@@ -880,7 +880,7 @@ pub(crate) fn wake_player_overlap(
     prediction: Option<Res<ClientPredictionState>>,
     world: Res<DynEntPhysWorld>,
     catalog: Option<Res<assets::PreparedSceneModels>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
     mut impulses: MessageWriter<DynEntPhysImpulse>,
 ) {
     let Some(ps) = prediction.as_ref().and_then(|p| p.0.predicted_local()) else {
@@ -914,7 +914,7 @@ pub(crate) fn wake_player_overlap(
 
 fn on_physics_sphere(
     sphere: On<EntityPhysicsSphere>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
     mut impulses: MessageWriter<DynEntPhysImpulse>,
 ) {
     if !sphere.origin.iter().all(|v| v.is_finite())
@@ -951,7 +951,7 @@ fn on_physics_sphere(
 
 #[derive(Resource, Default)]
 struct DynEntPresentationCheckpoint {
-    initial: HashMap<Entity, (WorldDynEntInstance, Transform, SceneVisibility)>,
+    initial: HashMap<Entity, (WorldDynEntInstance, LocalPose, SceneVisibility)>,
 }
 
 fn reconstruct_dyn_ent_presentation(
@@ -961,7 +961,7 @@ fn reconstruct_dyn_ent_presentation(
         (
             Entity,
             &mut WorldDynEntInstance,
-            &mut Transform,
+            &mut LocalPose,
             &mut SceneVisibility,
         ),
         With<DynEntModelEntity>,

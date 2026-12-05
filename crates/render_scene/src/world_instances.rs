@@ -1,6 +1,6 @@
+use frame::pose::LocalPose;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::Vec3;
 
 #[derive(Component, Clone, Debug)]
 pub struct WorldScriptModelInstance {
@@ -9,7 +9,7 @@ pub struct WorldScriptModelInstance {
 
     pub authority_owner: Option<sim::AuthorityModelOwner>,
     pub current_model: asset_world::MapXModelAssetKey,
-    pub transform: Transform,
+    pub transform: LocalPose,
     pub lighting_origin: [f32; 3],
     pub dobj_state: xmodel_runtime::DObjSemanticState,
     pub metadata: asset_world::ScriptModelMetadata,
@@ -24,19 +24,19 @@ impl WorldScriptModelInstance {
         origin: [f32; 3],
         angles: [f32; 3],
         scale: Vec3,
-    ) -> Option<Transform> {
+    ) -> Option<LocalPose> {
         let matrix = content.simulation_model_transform(origin, angles)?;
         self.world = if content.atlas().is_some() {
             asset_core::world_frame::SimPoint::from_slab(origin).world()
         } else {
             asset_core::atlas::WorldId(0)
         };
-        let mut pose = Transform::from_matrix(matrix);
+        let mut pose = LocalPose::from_matrix(matrix);
         pose.scale = scale;
         Some(pose)
     }
 
-    pub fn lighting_origin_at(&self, pose: &Transform) -> [f32; 3] {
+    pub fn lighting_origin_at(&self, pose: &LocalPose) -> [f32; 3] {
         let local = self
             .transform
             .to_matrix()
@@ -52,7 +52,7 @@ pub struct WorldDynEntInstance {
     pub index: u16,
     pub ty: asset_world::DynEntType,
     pub current_model: asset_world::MapXModelAssetKey,
-    pub transform: Transform,
+    pub transform: LocalPose,
     pub lighting_origin: [f32; 3],
 
     pub phys_preset: Option<asset_world::OwnedPhysPreset>,

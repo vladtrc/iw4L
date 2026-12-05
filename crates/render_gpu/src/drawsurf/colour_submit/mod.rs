@@ -1,6 +1,5 @@
 use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
 use render_scene::NativeRenderContext as RenderContext;
-use render_scene::NativeViewQuery;
 use render_scene::{NativeDevice, NativeQueue};
 use render_scene::{NativeMsaa, NativeSceneCamera, NativeView};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,9 +9,8 @@ use std::time::Instant;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_platform::collections::{HashMap, HashSet};
-use frame::NativeViewPasses;
+use glam::prelude::*;
+use frame::collections::{HashMap, HashSet};
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use gpu_core::timing::RecordDiagnostics;
 use render_scene::FrameViewTarget as ViewTarget;
@@ -3221,7 +3219,7 @@ fn prepare_constant_bases<'a>(
 }
 
 pub(super) fn register(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) else {
+    let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) else {
         return;
     };
     render_app
@@ -3251,11 +3249,10 @@ pub(super) fn register(app: &mut App) {
         .init_resource::<indirect::ExactIndirectDraws>()
         .init_resource::<ResidentShadowStaticDraws>();
     render_app
-        .world_mut()
-        .resource_mut::<NativeViewPasses>()
-        .scene = Some(|world| {
+        .passes_mut()
+        .scene = Some(|world, entity| {
         world
-            .run_system_cached(record::draw_exact_colour)
+            .run_system_cached_with(record::draw_exact_colour, entity)
             .expect("native scene draw");
         world
             .run_system_cached(diagnostics::copy_submit_prepare_ms)

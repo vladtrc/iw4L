@@ -1049,17 +1049,15 @@ pub(crate) fn register_world_gpu_ready(app: &mut App) {
     // Not match-scoped: the common set outlives every match, and so must the
     // textures made from it, or each load copies and uploads them again.
     app.init_resource::<super::world_images::ResidentGpuImages>();
-    let Some(render_app) = app.get_sub_app_mut(frame::render_runtime::NativeRenderApp) else {
+    let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) else {
         return;
     };
     render_app.init_resource::<ExtractedWorldPresent>();
     render_app
-        .world_mut()
-        .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+        .driver_mut()
         .transfer_world = Some(transfer_world);
     render_app
-        .world_mut()
-        .resource_mut::<frame::render_runtime::NativeFrameDriver>()
+        .driver_mut()
         .after_present = Some(|world| {
         world
             .run_system_cached(acknowledge_world_present)

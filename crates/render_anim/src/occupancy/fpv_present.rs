@@ -1,3 +1,4 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
 use frame::window::WindowRuntime;
 use render_scene::camera_state::SceneVisibility;
@@ -8,9 +9,8 @@ use anim_iw4::{DOBJ_RADIUS_PARENT_ROOT, compute_bounds_radius};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
-use bevy_math::prelude::*;
-use bevy_time::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use frame::{LifeFrontPublished, PresentedPublished, ViewSubject, WorkerCmdSet};
 use math_iw4::vec3_length;
 use net::{ClientSet, FrameClock, LocalPresentClient, PresentedSnapshot, ViewweaponAim};
@@ -338,7 +338,7 @@ pub fn spawn_pending_fpv(
             FpvViewmodel,
             FpvPlacementRoot,
             frame::ScopedEntity(frame::MatchScope::Live),
-            Transform::IDENTITY,
+            LocalPose::IDENTITY,
             SceneVisibility::Visible,
         ));
     });
@@ -903,7 +903,7 @@ fn skin_fpv_geometry(
     mut fpv_plan: ResMut<crate::FpvDrawPlan>,
     mut status: ResMut<FpvStatusGap>,
     mut lenses: Query<
-        &mut Transform,
+        &mut LocalPose,
         (
             With<FpvLens>,
             Without<RemotePlayer>,
@@ -989,7 +989,7 @@ fn skin_fpv_geometry(
                 idle_sampled: frame.idle_sampled,
             });
             for mut lens_tf in &mut lenses {
-                *lens_tf = Transform::from_matrix(frame.lens);
+                *lens_tf = LocalPose::from_matrix(frame.lens);
             }
         }
     }
@@ -1000,8 +1000,8 @@ fn skin_fpv_geometry(
 /// geometry.
 pub fn stamp_fpv_placement_matrix(
     mut fpv_plan: ResMut<crate::FpvDrawPlan>,
-    cameras: Query<&Transform, (With<FlyCamera>, Without<FpvPlacementRoot>)>,
-    roots: Query<&Transform, With<FpvPlacementRoot>>,
+    cameras: Query<&LocalPose, (With<FlyCamera>, Without<FpvPlacementRoot>)>,
+    roots: Query<&LocalPose, With<FpvPlacementRoot>>,
 ) {
     let (Ok(cam), Ok(local)) = (cameras.single(), roots.single()) else {
         fpv_plan.placement_ok = false;
@@ -1082,7 +1082,7 @@ pub struct FpvPlacement<'w, 's> {
     roots: Query<
         'w,
         's,
-        &'static mut Transform,
+        &'static mut LocalPose,
         (
             With<FpvPlacementRoot>,
             Without<RemotePlayer>,
@@ -1295,7 +1295,7 @@ impl FpvPlacement<'_, '_> {
             .map(|atlas| &atlas.space);
         let scene_pose = render_scene::place_simulation_transform(
             space,
-            Transform {
+            LocalPose {
                 translation: Vec3::from_array(pose_origin),
                 rotation: Quat::from_array(pose_quat),
                 ..Default::default()

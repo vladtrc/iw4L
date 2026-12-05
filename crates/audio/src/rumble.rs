@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_time::prelude::*;
+use frame::clock::prelude::*;
 use frame::ScopeApp;
 use frame::controller::{
     GamepadRumbleIntensity, GamepadRumbleRequest, Gamepads, PadId, RumbleQueue,

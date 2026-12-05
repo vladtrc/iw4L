@@ -1,4 +1,4 @@
-use bevy_platform::collections::HashMap;
+use frame::collections::HashMap;
 
 use super::setup::TechType;
 
@@ -258,7 +258,7 @@ impl RuntimeProgramRegistry {
         only_sets: Option<&std::collections::HashSet<usize>>,
     ) -> Vec<(usize, usize)> {
         let mut indices = Vec::<(usize, usize)>::new();
-        let mut seen: MaterialPassIdentityMap = HashMap::new();
+        let mut seen: MaterialPassIdentityMap = HashMap::default();
         for (set_i, set) in catalog.parts().technique_sets.iter().enumerate() {
             if only_sets.is_some_and(|sets| !sets.contains(&set_i)) {
                 continue;
@@ -305,7 +305,7 @@ impl RuntimeProgramRegistry {
     }
 
     pub fn from_ports(admitted: Vec<RuntimeProgramPort>) -> Result<Self, ProgramRegistryError> {
-        let mut by_id: HashMap<PortId, usize> = HashMap::with_capacity(admitted.len());
+        let mut by_id: HashMap<PortId, usize> = HashMap::with_capacity_and_hasher(admitted.len(), frame::collections::StableHasher);
         for (index, port) in admitted.iter().enumerate() {
             if let Some(&existing) = by_id.get(&port.id) {
                 let other = &admitted[existing];

@@ -1,7 +1,8 @@
+use frame::pose::WorldPose;
+use frame::pose::LocalPose;
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_math::prelude::*;
-use bevy_transform::prelude::*;
+use glam::prelude::*;
 use dpvs_iw4::{
     Bounds, DpvsPlanes, dyn_ent_cell_bits_len, dyn_ent_client_word_count, dyn_ent_in_cell,
     dyn_ent_primary_light_vis_word_count, filter_dyn_ent_into_cells,
@@ -193,7 +194,7 @@ pub fn sphere_behind_frustum(origin: [f32; 3], radius: f32, planes: &[[f32; 4]])
 }
 
 pub fn fpv_frustum_planes(
-    cameras: &Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
+    cameras: &Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
 ) -> Vec<[f32; 4]> {
     if matches!(
         std::env::var("IW4L_NO_FRUSTUM").as_deref(),
@@ -293,7 +294,7 @@ fn xmodel_local_bounds(
 }
 
 pub(crate) fn dyn_ent_world_bounds(
-    transform: &Transform,
+    transform: &LocalPose,
     local: Option<([f32; 3], [f32; 3])>,
     radius: f32,
 ) -> Bounds {
@@ -306,7 +307,7 @@ pub(crate) fn dyn_ent_world_bounds(
 }
 
 fn transform_local_bounds(
-    transform: &Transform,
+    transform: &LocalPose,
     local_mid: [f32; 3],
     local_half: [f32; 3],
 ) -> Bounds {
@@ -356,17 +357,17 @@ fn link_dyn_ent_cells(
     mut membership: ResMut<DynEntCellBits>,
     mut vis: ResMut<DynEntPrimaryLightVis>,
     changed: Query<
-        (&WorldDynEntInstance, &Transform),
+        (&WorldDynEntInstance, &LocalPose),
         (
             With<DynEntModelEntity>,
             Or<(
-                Changed<Transform>,
+                Changed<LocalPose>,
                 Changed<WorldDynEntInstance>,
                 Added<WorldDynEntInstance>,
             )>,
         ),
     >,
-    all: Query<(&WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    all: Query<(&WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
 ) {
     if !cells.is_ready() {
         *membership = DynEntCellBits::default();
@@ -398,7 +399,7 @@ fn link_dyn_ent_cells(
     let relink = |membership: &mut DynEntCellBits,
                   vis: &mut DynEntPrimaryLightVis,
                   inst: &WorldDynEntInstance,
-                  transform: &Transform| {
+                  transform: &LocalPose| {
         let id = u32::from(inst.index);
         if inst.dead {
             unfilter_dyn_ent_from_cells(
@@ -501,12 +502,12 @@ pub(super) fn portal_lod_eye(
 
 fn cull_dyn_ent_cell_models(
     catalog: Option<Res<assets::PreparedSceneModels>>,
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
+    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     cell_vis: Res<PublishedCellVis>,
     membership: Res<DynEntCellBits>,
     cells: Res<WorldDpvsCells>,
     mut instances: Query<
-        (&WorldDynEntInstance, &Transform, &mut SceneVisibility),
+        (&WorldDynEntInstance, &LocalPose, &mut SceneVisibility),
         With<DynEntModelEntity>,
     >,
 ) {
@@ -545,8 +546,8 @@ fn cull_dyn_ent_cell_models(
 fn pose_dyn_ents(
     cell_vis: Res<PublishedCellVis>,
     catalog: Option<Res<assets::PreparedSceneModels>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform, &SceneVisibility)>,
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
+    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose, &SceneVisibility)>,
+    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
     prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
     mut product: ResMut<DynEntPoseProduct>,
