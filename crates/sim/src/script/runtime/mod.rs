@@ -7,7 +7,7 @@ use super::{
     ArrayKey, Binary, Callee, Fault, Frame, Global, Location, Op, Program, Thread, ThreadMode,
     ThreadState, Unary, Value, VecDeque, Waiter, WaiterKind,
 };
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use std::sync::Arc;
 
 pub(crate) use array::ArrayValues;
@@ -21,11 +21,11 @@ pub use table::ScriptTable;
 pub(super) const INSTRUCTION_BUDGET: usize = 16 * 1_000_000;
 
 pub(crate) fn take_signals(world: &mut World) -> Vec<Arc<str>> {
-    std::mem::take(&mut world.resource_mut::<RoundScript>().signals)
+    std::mem::take(&mut world.round_script.signals)
 }
 
 pub(super) fn level_endon_armed(world: &World, name: &str) -> bool {
-    world.resource::<RoundScript>().waiters.iter().any(|w| {
+    world.round_script.waiters.iter().any(|w| {
         w.receiver == Value::level()
             && &*w.name == name
             && matches!(w.kind, WaiterKind::Endon { .. })
@@ -34,16 +34,14 @@ pub(super) fn level_endon_armed(world: &World, name: &str) -> bool {
 
 pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize {
     let Some(&function) = world
-        .resource::<RoundScript>()
-        .program
+        .round_script.program
         .as_ref()
         .and_then(|program| program.names.get(function))
     else {
         return 0;
     };
     let inside: Vec<_> = world
-        .resource::<RoundScript>()
-        .threads
+        .round_script.threads
         .iter()
         .filter_map(|(serial, thread)| {
             let depth = thread.frames.iter().position(|f| f.function == function)?;
@@ -54,8 +52,7 @@ pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize 
         let mut thread = take_thread(world, serial).unwrap();
         unwind(world, &mut thread, depth, now, false);
         world
-            .resource_mut::<RoundScript>()
-            .threads
+            .round_script.threads
             .insert(thread.serial, thread);
     }
     inside.len()
@@ -63,14 +60,13 @@ pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize 
 
 pub(super) fn raise(world: &mut World, receiver: Value, name: &str, args: Vec<Value>) {
     world
-        .resource_mut::<RoundScript>()
-        .pending_notifies
+        .round_script.pending_notifies
         .push((receiver, name.into(), args));
 }
 
 fn deliver_pending(world: &mut World, thread: &mut Thread, now: i64) -> Result<(), String> {
     loop {
-        let pending = std::mem::take(&mut world.resource_mut::<RoundScript>().pending_notifies);
+        let pending = std::mem::take(&mut world.round_script.pending_notifies);
         if pending.is_empty() {
             return Ok(());
         }
@@ -87,12 +83,12 @@ pub(super) fn deliver_external(world: &mut World, now: i64) {
         stack: Vec::new(),
         state: ThreadState::Complete,
     };
-    let pending = std::mem::take(&mut world.resource_mut::<RoundScript>().pending_notifies);
-    let program = world.resource::<RoundScript>().program.clone().unwrap();
+    let pending = std::mem::take(&mut world.round_script.pending_notifies);
+    let program = world.round_script.program.clone().unwrap();
     for (receiver, name, args) in pending {
         let result = notify(world, &mut carrier, &receiver, &name, &args, now);
         if let Err(message) = result {
-            world.resource_mut::<RoundScript>().fault = Some(Fault::at(
+            world.round_script.fault = Some(Fault::at(
                 &Location {
                     module: "<engine>".into(),
                     function: "notify".into(),
@@ -105,7 +101,7 @@ pub(super) fn deliver_external(world: &mut World, now: i64) {
         }
         // A touch handler can wait again before the next toucher is notified.
         run_ready(world, &program, now);
-        if world.resource::<RoundScript>().fault.is_some() {
+        if world.round_script.fault.is_some() {
             break;
         }
     }
@@ -139,7 +135,7 @@ fn entry(world: &World, name: &str) -> Result<(Arc<Program>, usize, Location), F
         line: 0,
         column: 0,
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if let Some(fault) = &runtime.fault {
         return Err(fault.clone());
     }
@@ -162,7 +158,7 @@ pub(crate) fn start(
     args: Vec<Value>,
 ) -> Result<u64, Fault> {
     let (program, function, location) = entry(world, name)?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if runtime.last_tick.is_none()
         && receiver == Value::level()
         && args.is_empty()
@@ -184,13 +180,13 @@ pub(super) fn run_now(
 }
 
 pub(super) fn run_current_threads(world: &mut World, now: i64) {
-    if let Some(program) = world.resource::<RoundScript>().program.clone() {
+    if let Some(program) = world.round_script.program.clone() {
         run_ready(world, &program, now);
     }
 }
 
 pub(super) fn engine_thread_alive(world: &World, serial: u64) -> bool {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     runtime.threads.contains_key(&serial) || runtime.suspended.contains(&serial)
 }
 
@@ -207,20 +203,19 @@ pub(super) fn run_now_owned(
     let serial = thread.serial;
     thread.state = ThreadState::Runnable;
     let budget = std::mem::replace(
-        &mut world.resource_mut::<RoundScript>().budget,
+        &mut world.round_script.budget,
         INSTRUCTION_BUDGET,
     );
     execute(world, &program, &mut thread, now);
-    world.resource_mut::<RoundScript>().budget = budget;
+    world.round_script.budget = budget;
     if thread.state == ThreadState::Complete {
-        retire(&mut world.resource_mut::<RoundScript>(), thread.serial);
+        retire(&mut &mut world.round_script, thread.serial);
     } else {
         world
-            .resource_mut::<RoundScript>()
-            .threads
+            .round_script.threads
             .insert(thread.serial, thread);
     }
-    match world.resource::<RoundScript>().fault.clone() {
+    match world.round_script.fault.clone() {
         Some(fault) => Err(fault),
         None => Ok(serial),
     }
@@ -235,10 +230,9 @@ fn spawn_thread(
 ) -> Result<u64, String> {
     let thread = new_thread(world, program, function, receiver, args)?;
     let serial = thread.serial;
-    world.resource_mut::<RoundScript>().spawned.push(serial);
+    world.round_script.spawned.push(serial);
     world
-        .resource_mut::<RoundScript>()
-        .threads
+        .round_script.threads
         .insert(thread.serial, thread);
     Ok(serial)
 }
@@ -254,7 +248,7 @@ pub(super) fn new_thread(
         .into_iter()
         .map(|value| copy_value(world, value))
         .collect::<Result<Vec<_>, _>>()?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if runtime.suspended_frames >= MAX_FRAMES {
         return Err("script stack overflow (too many embedded function calls)".into());
     }
@@ -272,7 +266,7 @@ pub(super) fn new_thread(
 const MAX_FRAMES: usize = 31;
 
 fn frame_room(world: &World, thread: &Thread) -> Result<(), String> {
-    if world.resource::<RoundScript>().suspended_frames + thread.frames.len() >= MAX_FRAMES {
+    if world.round_script.suspended_frames + thread.frames.len() >= MAX_FRAMES {
         return Err("script stack overflow (too many embedded function calls)".into());
     }
     Ok(())
@@ -280,23 +274,23 @@ fn frame_room(world: &World, thread: &Thread) -> Result<(), String> {
 
 fn settle_owed_deaths(world: &mut World, parent: &mut Thread, now: i64) -> Result<(), String> {
     {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         if runtime.deaths.is_empty() || runtime.current_hit.is_some() {
             return Ok(());
         }
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.suspended.push(parent.serial);
     runtime.suspended_frames += parent.frames.len();
     super::host::players::settle_deaths(world);
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.suspended.pop();
     runtime.suspended_frames -= parent.frames.len();
     resume_suspended(world, parent, now)
 }
 
 fn resume_suspended(world: &mut World, parent: &mut Thread, now: i64) -> Result<(), String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if runtime.fault.is_some() {
         return Err(String::new());
     }
@@ -316,7 +310,7 @@ fn resume_suspended(world: &mut World, parent: &mut Thread, now: i64) -> Result<
 }
 
 fn inherit_endons(world: &mut World, parent: &Thread, serial: u64) {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let mut inherited: Vec<_> = runtime
         .waiters
         .iter()
@@ -352,21 +346,20 @@ fn run_inline(
     mut child: Thread,
     now: i64,
 ) -> Result<(), String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.suspended.push(parent.serial);
     runtime.suspended_frames += parent.frames.len();
     child.state = ThreadState::Runnable;
     execute(world, program, &mut child, now);
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.suspended.pop();
     runtime.suspended_frames -= parent.frames.len();
     let result = if child.state == ThreadState::Complete {
-        retire(&mut runtime, child.serial);
+        retire(runtime, child.serial);
         child.stack.pop().unwrap_or(Value::Undefined)
     } else {
         world
-            .resource_mut::<RoundScript>()
-            .threads
+            .round_script.threads
             .insert(child.serial, child);
         Value::Undefined
     };
@@ -677,8 +670,7 @@ fn instruction(
                 return Err("foreach requires an array".into());
             };
             let keys: Vec<_> = world
-                .resource::<RoundScript>()
-                .arrays
+                .round_script.arrays
                 .get(&id)
                 .ok_or("invalid array reference")?
                 .keys()
@@ -691,7 +683,7 @@ fn instruction(
             let Value::Array(id) = value else {
                 unreachable!()
             };
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let array = runtime.arrays.get_mut(&id).unwrap();
             for (i, key) in keys.into_iter().enumerate() {
                 array.insert(ArrayKey::Integer(i as i32), key);
@@ -710,18 +702,17 @@ fn instruction(
                 return Err("array field requires an object".into());
             };
             super::host::path_nodes::check_field_write(
-                world.resource::<RoundScript>(),
+                &world.round_script,
                 id,
                 &program.symbols[field as usize],
             )?;
             super::host::entities::check_native_array_write(
-                world.resource::<RoundScript>(),
+                &world.round_script,
                 id,
                 &program.symbols[field as usize],
             )?;
             let value = world
-                .resource::<RoundScript>()
-                .objects
+                .round_script.objects
                 .get(&id)
                 .ok_or("invalid object reference")?
                 .get(&field)
@@ -730,8 +721,7 @@ fn instruction(
             let value = if value == Value::Undefined {
                 let value = allocate_array(world)?;
                 world
-                    .resource_mut::<RoundScript>()
-                    .objects
+                    .round_script.objects
                     .get_mut(&id)
                     .unwrap()
                     .insert(field, value.clone());
@@ -744,7 +734,7 @@ fn instruction(
         Op::EnsureIndexArray => {
             let key = array_key(pop(thread)?)?;
             let receiver = pop(thread)?;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let (value, field) = match &receiver {
                 Value::Array(id) => (
                     runtime
@@ -770,7 +760,7 @@ fn instruction(
                             &name.symbol_key(),
                         )?;
                     }
-                    let field = object_key(&mut runtime, key.clone())?;
+                    let field = object_key(runtime, key.clone())?;
                     (
                         runtime
                             .objects
@@ -787,7 +777,7 @@ fn instruction(
                 Some(value) if value != Value::Undefined => value,
                 _ => {
                     let value = allocate_array(world)?;
-                    let mut runtime = world.resource_mut::<RoundScript>();
+                    let runtime = &mut world.round_script;
                     match receiver {
                         Value::Array(id) => {
                             runtime
@@ -816,7 +806,7 @@ fn instruction(
         Op::LoadIndex => {
             let key = array_key(pop(thread)?)?;
             let receiver = pop(thread)?;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let value = match receiver {
                 Value::Array(id) => runtime
                     .arrays
@@ -836,7 +826,7 @@ fn instruction(
                         thread.stack.push(value);
                         return Ok(());
                     }
-                    let field = object_key(&mut runtime, key)?;
+                    let field = object_key(runtime, key)?;
                     runtime
                         .objects
                         .get(&id)
@@ -868,7 +858,7 @@ fn instruction(
             let value = copy_value(world, pop(thread)?)?;
             let key = array_key(pop(thread)?)?;
             let receiver = pop(thread)?;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             match receiver {
                 Value::Array(id) => {
                     let values = runtime
@@ -891,7 +881,7 @@ fn instruction(
                     }
                     if let ArrayKey::String(name) = &key
                         && super::host::entities::store_native_field(
-                            &mut runtime,
+                            runtime,
                             id,
                             &name.symbol_key(),
                             &value,
@@ -899,7 +889,7 @@ fn instruction(
                     {
                         return Ok(());
                     }
-                    let field = object_key(&mut runtime, key)?;
+                    let field = object_key(runtime, key)?;
                     let fields = runtime
                         .objects
                         .get_mut(&id)
@@ -994,13 +984,13 @@ fn instruction(
                     return Err("threading native calls is unsupported".into());
                 }
                 Callee::Native(index) => {
-                    let native = world.resource::<RoundScript>().natives[index as usize];
+                    let native = world.round_script.natives[index as usize];
                     let name = &program.natives[index as usize].name;
                     let native = native.ok_or_else(|| format!("unimplemented native: {name}"))?;
                     // Engine natives may synchronously enter script (for example an actor type).
                     // Keep the caller's endons reachable until that callback returns.
                     {
-                        let mut runtime = world.resource_mut::<RoundScript>();
+                        let runtime = &mut world.round_script;
                         runtime.suspended.push(thread.serial);
                         runtime.suspended_frames += thread.frames.len();
                     }
@@ -1015,7 +1005,7 @@ fn instruction(
                             "cost_us" => started.elapsed().as_secs_f64() * 1e6);
                     }
                     {
-                        let mut runtime = world.resource_mut::<RoundScript>();
+                        let runtime = &mut world.round_script;
                         runtime.suspended.pop();
                         runtime.suspended_frames -= thread.frames.len();
                     }
@@ -1041,8 +1031,7 @@ fn instruction(
         Op::FrameEnd => {
             thread.state = ThreadState::Queued;
             world
-                .resource_mut::<RoundScript>()
-                .buckets
+                .round_script.buckets
                 .entry(now)
                 .or_default()
                 .push_back(thread.serial);
@@ -1069,8 +1058,7 @@ fn instruction(
             let until = now + i64::from(frames) * i64::from(crate::MATCH_TICK_MS);
             thread.state = ThreadState::Queued;
             world
-                .resource_mut::<RoundScript>()
-                .buckets
+                .round_script.buckets
                 .entry(until)
                 .or_default()
                 .push_front(thread.serial);
@@ -1079,8 +1067,7 @@ fn instruction(
             let receiver = pop(thread)?;
             let size = match &receiver {
                 Value::Array(id) => world
-                    .resource::<RoundScript>()
-                    .arrays
+                    .round_script.arrays
                     .get(id)
                     .ok_or("invalid array reference")?
                     .len(),
@@ -1099,14 +1086,14 @@ fn instruction(
                 ));
             };
             if let Some(value) = super::host::entities::load_native_field(
-                world.resource::<RoundScript>(),
+                &world.round_script,
                 id,
                 &program.symbols[field as usize],
             ) {
                 thread.stack.push(value);
                 return Ok(());
             }
-            if let Some(client) = world.resource::<RoundScript>().player_client(id)
+            if let Some(client) = world.round_script.player_client(id)
                 && let Some(value) = super::host::players::load_field(
                     world,
                     client,
@@ -1124,7 +1111,7 @@ fn instruction(
                 thread.stack.push(value);
                 return Ok(());
             }
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let fields = runtime
                 .objects
                 .get(&id)
@@ -1140,19 +1127,19 @@ fn instruction(
                 return Err("native entity fields are not bound".into());
             };
             super::host::path_nodes::check_field_write(
-                world.resource::<RoundScript>(),
+                &world.round_script,
                 id,
                 &program.symbols[field as usize],
             )?;
             if super::host::entities::store_native_field(
-                &mut world.resource_mut::<RoundScript>(),
+                &mut &mut world.round_script,
                 id,
                 &program.symbols[field as usize],
                 &value,
             )? {
                 return Ok(());
             }
-            if let Some(client) = world.resource::<RoundScript>().player_client(id)
+            if let Some(client) = world.round_script.player_client(id)
                 && super::host::players::store_field(
                     world,
                     client,
@@ -1171,7 +1158,7 @@ fn instruction(
                 return Ok(());
             }
             super::host::hud::store_field(world, id, &program.symbols[field as usize], &value)?;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let fields = runtime
                 .objects
                 .get_mut(&id)
@@ -1219,7 +1206,7 @@ fn instruction(
             let name = event_name(pop(thread)?)?;
             let receiver = event_receiver(pop(thread)?)?;
             let frame = thread.frames.len() - 1;
-            world.resource_mut::<RoundScript>().waiters.push(Waiter {
+            world.round_script.waiters.push(Waiter {
                 receiver,
                 name,
                 thread: thread.serial,
@@ -1230,7 +1217,7 @@ fn instruction(
             let value = pop(thread)?;
             let depth = thread.frames.len() - 1;
             let serial = thread.serial;
-            world.resource_mut::<RoundScript>().waiters.retain(|w| {
+            world.round_script.waiters.retain(|w| {
                 w.thread != serial
                     || !matches!(w.kind, WaiterKind::Endon { frame } if frame >= depth)
             });
@@ -1272,7 +1259,7 @@ fn register(
     kind: WaiterKind,
 ) {
     thread.state = ThreadState::Awaiting;
-    world.resource_mut::<RoundScript>().waiters.push(Waiter {
+    world.round_script.waiters.push(Waiter {
         receiver,
         name,
         thread: thread.serial,
@@ -1282,8 +1269,7 @@ fn register(
 
 fn take_thread(world: &mut World, serial: u64) -> Option<Thread> {
     world
-        .resource_mut::<RoundScript>()
-        .threads
+        .round_script.threads
         .swap_remove(&serial)
 }
 
@@ -1300,8 +1286,7 @@ fn with_thread<R>(
     let result = f(world, &mut thread, false);
     if thread.state != ThreadState::Complete {
         world
-            .resource_mut::<RoundScript>()
-            .threads
+            .round_script.threads
             .insert(thread.serial, thread);
     }
     Some(result)
@@ -1322,8 +1307,7 @@ fn dequeue(runtime: &mut RoundScript, serial: u64) {
 fn resume_now(world: &mut World, thread: &mut Thread, now: i64) {
     thread.state = ThreadState::Queued;
     world
-        .resource_mut::<RoundScript>()
-        .buckets
+        .round_script.buckets
         .entry(now)
         .or_default()
         .push_front(thread.serial);
@@ -1331,12 +1315,12 @@ fn resume_now(world: &mut World, thread: &mut Thread, now: i64) {
 
 fn unwind(world: &mut World, thread: &mut Thread, depth: usize, now: i64, running: bool) {
     let serial = thread.serial;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.waiters.retain(|w| {
         w.thread != serial || matches!(w.kind, WaiterKind::Endon { frame } if frame < depth)
     });
     if !running {
-        dequeue(&mut runtime, serial);
+        dequeue(runtime, serial);
     }
     let base = thread.frames[depth].stack_base;
     thread.frames.truncate(depth);
@@ -1371,12 +1355,11 @@ fn notify(
 ) -> Result<(), String> {
     if *receiver == Value::Object(0) {
         world
-            .resource_mut::<RoundScript>()
-            .signals
+            .round_script.signals
             .push(name.clone());
     }
     loop {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let Some(index) = runtime.waiters.iter().position(|w| {
             &w.receiver == receiver
                 && &w.name == name
@@ -1387,10 +1370,10 @@ fn notify(
         }) else {
             return Ok(());
         };
-        let waiter = world.resource_mut::<RoundScript>().waiters.remove(index);
+        let waiter = world.round_script.waiters.remove(index);
         let result = match waiter.kind {
             WaiterKind::Endon { frame } => {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 if runtime.suspended.contains(&waiter.thread) {
                     runtime.pending_unwinds.push((waiter.thread, frame));
                     runtime.waiters.retain(|w| {
@@ -1430,10 +1413,9 @@ fn notify(
 
 fn kill(world: &mut World, serial: u64) {
     world
-        .resource_mut::<RoundScript>()
-        .threads
+        .round_script.threads
         .swap_remove(&serial);
-    retire(&mut world.resource_mut::<RoundScript>(), serial);
+    retire(&mut &mut world.round_script, serial);
 }
 
 const HEAP_COLLECT_TICKS: u32 = 10;
@@ -1445,9 +1427,9 @@ fn detailed_vm_costs() -> bool {
 
 pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
     let _span = perf::span_handle!("script_scheduler", "iw4l.sim").enter();
-    let request = world.resource::<crate::step::StepRequest>();
+    let request = world.step_request.as_ref().expect("step_request");
     let tick = request.tick;
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if runtime.fault.is_some() {
         return;
     }
@@ -1458,7 +1440,7 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         .last_tick
         .is_some_and(|previous| previous.0 >= tick.0)
     {
-        world.resource_mut::<RoundScript>().fault = Some(Fault::at(
+        world.round_script.fault = Some(Fault::at(
             &Location {
                 module: "<scheduler>".into(),
                 function: String::new(),
@@ -1469,10 +1451,10 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         ));
         return;
     }
-    world.resource_mut::<RoundScript>().last_tick = Some(tick);
+    world.round_script.last_tick = Some(tick);
     let now = i64::from(tick.0) * i64::from(crate::MATCH_TICK_MS);
     if let Err(message) = super::host::actors::spatial::initialize_pending(world) {
-        world.resource_mut::<RoundScript>().fault = Some(Fault::at(
+        world.round_script.fault = Some(Fault::at(
             &Location {
                 module: "<engine>".into(),
                 function: "actor spatial initialization".into(),
@@ -1486,7 +1468,7 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
     super::host::mechanics::deliver_finished(world);
     deliver_external(world, now);
     if let Err(message) = super::host::animations::advance(world, animation_seconds, now) {
-        world.resource_mut::<RoundScript>().fault = Some(Fault::at(
+        world.round_script.fault = Some(Fault::at(
             &Location {
                 module: "<engine>".into(),
                 function: "animation".into(),
@@ -1496,7 +1478,7 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
             message,
         ));
     }
-    if world.resource::<RoundScript>().fault.is_some() {
+    if world.round_script.fault.is_some() {
         return;
     }
     let doomed = threads_waiting_on_deleted(world);
@@ -1504,8 +1486,7 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         Vec::new()
     } else {
         world
-            .resource::<RoundScript>()
-            .threads
+            .round_script.threads
             .values()
             .filter(|thread| doomed.contains(&thread.serial))
             .map(|thread| thread.serial)
@@ -1515,7 +1496,7 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         kill(world, serial);
     }
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let due: Vec<_> = runtime.buckets.range(..=now).map(|(k, _)| *k).collect();
         let mut current = VecDeque::new();
         for key in due {
@@ -1527,13 +1508,12 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         runtime.buckets.insert(now, current);
     }
     run_ready(world, &program, now);
-    let deletes = world.resource_mut::<RoundScript>().take_finishing();
+    let deletes = world.round_script.take_finishing();
     for object in deletes {
         // Map objects and HUD elements use script-local numbers. Model presence
         // is retired by its stable identity, never by those synthetic numbers.
         let missile = world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .get(&object)
             .and_then(|entity| match entity.kind {
                 super::host::entities::EntityKind::Missile(id) => Some((id, entity.number)),
@@ -1548,9 +1528,9 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
                 frame.despawn_projectile(number);
             }
         }
-        world.resource_mut::<RoundScript>().delete_entity(object);
+        world.round_script.delete_entity(object);
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     for id in std::mem::take(&mut runtime.dying) {
         if let Some(fields) = runtime.objects.get_mut(&id) {
             fields.clear();
@@ -1569,14 +1549,13 @@ fn run_ready(world: &mut World, program: &Program, now: i64) {
     let _span = perf::span_handle!("script_vm_ready", "iw4l.sim").enter();
     loop {
         let next = world
-            .resource_mut::<RoundScript>()
-            .buckets
+            .round_script.buckets
             .get_mut(&now)
             .and_then(VecDeque::pop_front);
         let Some(serial) = next else {
             break;
         };
-        let Some(thread) = world.resource::<RoundScript>().threads.get(&serial) else {
+        let Some(thread) = world.round_script.threads.get(&serial) else {
             continue;
         };
         let receivers = entity_receivers(world, thread);
@@ -1586,17 +1565,16 @@ fn run_ready(world: &mut World, program: &Program, now: i64) {
         }
         let mut thread = take_thread(world, serial).unwrap();
         thread.state = ThreadState::Runnable;
-        world.resource_mut::<RoundScript>().budget = INSTRUCTION_BUDGET;
+        world.round_script.budget = INSTRUCTION_BUDGET;
         execute(world, program, &mut thread, now);
         if thread.state == ThreadState::Complete {
             kill(world, serial);
         } else {
             world
-                .resource_mut::<RoundScript>()
-                .threads
+                .round_script.threads
                 .insert(thread.serial, thread);
         }
-        if world.resource::<RoundScript>().fault.is_some() {
+        if world.round_script.fault.is_some() {
             break;
         }
     }
@@ -1607,13 +1585,13 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
     // copy is only current around instructions that can run other threads.
     let started = detailed_vm_costs().then(std::time::Instant::now);
     let entry = started.and_then(|_| thread.frames.last().map(|frame| frame.function));
-    let mut budget = world.resource::<RoundScript>().budget;
+    let mut budget = world.round_script.budget;
     while thread.state == ThreadState::Runnable {
         let frame = thread.frames.last().unwrap();
         let function = &program.functions[frame.function];
         let (at_function, at_pc) = (frame.function, frame.pc);
         let Some(op) = function.code.get(frame.pc).map(|(_, op)| op.clone()) else {
-            world.resource_mut::<RoundScript>().fault = Some(Fault::at(
+            world.round_script.fault = Some(Fault::at(
                 &function.location,
                 "invalid IR: instruction position out of range",
             ));
@@ -1633,11 +1611,11 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
                 Op::Call(..) | Op::Spawn(..) | Op::Indirect(..) | Op::Notify(_)
             );
             if nested {
-                world.resource_mut::<RoundScript>().budget = budget;
+                world.round_script.budget = budget;
             }
             let result = instruction(world, program, thread, op, now);
             if nested {
-                budget = world.resource::<RoundScript>().budget;
+                budget = world.round_script.budget;
             }
             result
         };
@@ -1645,7 +1623,7 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             continue;
         };
         let location = &program.functions[at_function].code[at_pc].0;
-        if world.resource::<RoundScript>().fault.is_some() {
+        if world.round_script.fault.is_some() {
             break;
         }
         let mut fault = Fault::at(location, message);
@@ -1662,13 +1640,13 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             })
             .collect();
         if terminal(&fault.message) {
-            world.resource_mut::<RoundScript>().fault = Some(fault);
+            world.round_script.fault = Some(fault);
             break;
         }
         report(world, &fault);
         if exhausted {
             let serial = thread.serial;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             budget = INSTRUCTION_BUDGET;
             runtime.waiters.retain(|w| w.thread != serial);
             thread.frames.clear();
@@ -1680,7 +1658,7 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
         // its results and the thread carries on.
         let base = thread.frames.last().map_or(0, |f| f.stack_base);
         let Some(kept) = before.checked_sub(pops).filter(|kept| *kept >= base) else {
-            world.resource_mut::<RoundScript>().fault =
+            world.round_script.fault =
                 Some(Fault::at(location, "invalid IR: stack underflow"));
             break;
         };
@@ -1692,13 +1670,13 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             match allocate_array(world) {
                 Ok(empty) => *thread.stack.last_mut().unwrap() = empty,
                 Err(message) => {
-                    world.resource_mut::<RoundScript>().fault = Some(Fault::at(location, message));
+                    world.round_script.fault = Some(Fault::at(location, message));
                     break;
                 }
             }
         }
     }
-    world.resource_mut::<RoundScript>().budget = budget;
+    world.round_script.budget = budget;
     if let (Some(started), Some(entry)) = (started, entry) {
         let location = &program.functions[entry].location;
         perf::instant!("gsc_execution_cost", "iw4l.sim",
@@ -1742,7 +1720,7 @@ fn report(world: &mut World, fault: &Fault) {
         "{}:{}:{}",
         fault.location.module, fault.location.line, fault.location.column
     );
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let hits = runtime
         .errors
         .entry((site.clone(), fault.message.clone()))
@@ -1765,7 +1743,7 @@ fn report(world: &mut World, fault: &Fault) {
 }
 
 pub(crate) fn preflight(world: &World, tick: crate::Tick) -> Result<(), Fault> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if let Some(fault) = &runtime.fault {
         return Err(fault.clone());
     }
@@ -1810,7 +1788,7 @@ fn allocate_array(world: &mut World) -> Result<Value, String> {
 }
 
 fn allocate_array_values(world: &mut World, values: ArrayValues) -> Result<Value, String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let id = runtime.next_object;
     runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
     runtime.arrays.insert(id, values);
@@ -1832,8 +1810,7 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
         }
         *remaining -= 1;
         let entries = world
-            .resource::<RoundScript>()
-            .arrays
+            .round_script.arrays
             .get(&id)
             .ok_or("invalid array reference")?
             .clone();
@@ -1854,8 +1831,7 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
         for (key, value) in entries.iter() {
             let value = copy(world, value.clone(), depth + 1, remaining)?;
             world
-                .resource_mut::<RoundScript>()
-                .arrays
+                .round_script.arrays
                 .get_mut(&new_id)
                 .unwrap()
                 .insert(key.clone(), value);
@@ -1868,8 +1844,7 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
 /// Deleting a waited-on object ends the thread; a thread whose self is deleted keeps running.
 fn entity_receivers(world: &World, thread: &Thread) -> Vec<Value> {
     world
-        .resource::<RoundScript>()
-        .waiters
+        .round_script.waiters
         .iter()
         .filter(|w| w.thread == thread.serial)
         .map(|w| &w.receiver)
@@ -1879,7 +1854,7 @@ fn entity_receivers(world: &World, thread: &Thread) -> Vec<Value> {
 }
 
 fn threads_waiting_on_deleted(world: &World) -> std::collections::HashSet<u64> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     runtime
         .waiters
         .iter()
@@ -1891,7 +1866,7 @@ fn threads_waiting_on_deleted(world: &World) -> std::collections::HashSet<u64> {
 }
 
 fn any_deleted(world: &World, receivers: &[Value]) -> bool {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     receivers.iter().any(|value| {
         matches!(value, Value::Object(id) if runtime.dead.contains(id) || !runtime.objects.contains_key(id))
     })
@@ -1961,17 +1936,17 @@ fn collect_heap(world: &mut World) {
     for id in [0, 1, 2] {
         marks.reach(&Value::Object(id));
     }
-    for id in world.resource::<RoundScript>().entities.keys() {
+    for id in world.round_script.entities.keys() {
         marks.reach(&Value::Object(*id));
     }
-    for thread in world.resource::<RoundScript>().threads.values() {
+    for thread in world.round_script.threads.values() {
         thread.stack.iter().for_each(|value| marks.reach(value));
         for frame in &thread.frames {
             marks.reach(&frame.receiver);
             frame.locals.iter().for_each(|value| marks.reach(value));
         }
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let mut native = Vec::new();
     runtime.native_roots(&mut native);
     native.iter().for_each(|value| marks.reach(value));

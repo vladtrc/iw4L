@@ -1,11 +1,9 @@
-use bevy_ecs::prelude::Component;
 use glam::{Mat4, Quat, Vec3};
 pub use runtime_contracts::pose::{
     LocalPose as LocalPoseValue, PoseHierarchy, WorldPose as WorldPoseValue,
 };
 
-#[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
-#[require(WorldPose)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct LocalPose(pub LocalPoseValue);
 
 impl LocalPose {
@@ -32,7 +30,7 @@ impl std::ops::DerefMut for LocalPose {
     }
 }
 
-#[derive(Component, Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct WorldPose(pub WorldPoseValue);
 impl WorldPose {
     pub const IDENTITY: Self = Self(WorldPoseValue::IDENTITY);

@@ -4,8 +4,8 @@
 use crate::frame::FrameWorld;
 use crate::identities::MatchPhase;
 use crate::script::runtime::{level_endon_armed, raise, return_from};
-use crate::script::{RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::Value;
+use crate::SimWorld as World;
 
 pub(crate) fn apply_level_notify(frame: &mut FrameWorld, name: &str) {
     if name == "prematch_over" && frame.phase() == MatchPhase::Warmup {
@@ -17,7 +17,7 @@ const WAIT_FOR_PLAYERS: &str = "maps/mp/gametypes/_gamelogic::waitforplayers";
 const START_TIMER_BEGINNING: &str = "match_start_timer_beginning";
 
 pub(crate) fn force_match_start(world: &mut World, tick: crate::Tick) -> bool {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if runtime.fault.is_some() || runtime.program.is_none() {
         return false;
     }
@@ -28,8 +28,7 @@ pub(crate) fn force_match_start(world: &mut World, tick: crate::Tick) -> bool {
         return false;
     }
     world
-        .resource_mut::<RoundScript>()
-        .set_object_field(0, "prematchperiodend", Value::Int(0));
+        .round_script.set_object_field(0, "prematchperiodend", Value::Int(0));
     raise(world, Value::level(), START_TIMER_BEGINNING, Vec::new());
     true
 }
@@ -38,7 +37,7 @@ pub(crate) fn force_match_start(world: &mut World, tick: crate::Tick) -> bool {
 /// ends the grace period itself: `grace_period_ending`, `graceperiod_done`,
 /// and from then on a dead team ends the round.
 pub(crate) fn end_grace_period(world: &mut World) -> bool {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if runtime.fault.is_some() || runtime.program.is_none() {
         return false;
     }

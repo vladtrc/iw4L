@@ -66,7 +66,7 @@ pub(crate) fn entities(runtime: &RoundScript, models: &[EntityCollisionCapabilit
 }
 
 pub(crate) fn sight(
-    world: &mut bevy_ecs::prelude::World,
+    world: &mut crate::SimWorld,
     start: [f32; 3],
     end: [f32; 3],
     mask: u32,
@@ -86,7 +86,7 @@ pub(crate) fn sight(
 }
 
 pub(crate) fn capsule(
-    world: &mut bevy_ecs::prelude::World,
+    world: &mut crate::SimWorld,
     input: movement_iw4::GroundTraceInput,
     ignored: &[u64],
 ) -> trace_iw4::Trace {
@@ -97,12 +97,12 @@ pub(crate) fn capsule(
 /// A query in a read-only batch whose caller has already settled collision.
 /// No script, animation or entity writes may occur between settling and this call.
 pub(crate) fn capsule_settled(
-    world: &mut bevy_ecs::prelude::World,
+    world: &mut crate::SimWorld,
     input: movement_iw4::GroundTraceInput,
     ignored: &[u64],
 ) -> trace_iw4::Trace {
     let (owners, clients) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         (
             ignored
                 .iter()

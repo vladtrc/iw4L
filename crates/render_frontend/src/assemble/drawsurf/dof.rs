@@ -1,10 +1,6 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::ScopeApp;
-
 const AUTOFOCUS_CLIPMASK: u32 = 0x0080_6c31;
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct DepthOfField {
     pub view_model_start: f32,
     pub view_model_end: f32,
@@ -23,7 +19,7 @@ impl DepthOfField {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct DofDvars {
     pub enable: bool,
     pub tweak: bool,
@@ -50,7 +46,7 @@ impl Default for DofDvars {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct GlowDvars {
     pub enable: bool,
     pub use_tweaks: bool,
@@ -94,26 +90,12 @@ impl GlowDvars {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct DofFrame {
     pub dof: DepthOfField,
     pub bias: f32,
     pub scene_near: f32,
     pub view_model_near: f32,
-}
-
-pub fn register(app: &mut App) {
-    app.init_resource::<DofDvars>()
-        .init_resource::<GlowDvars>()
-        .init_resource::<DofFrame>()
-        .scoped::<DepthOfField>(frame::Timeline::Live)
-        .add_systems(
-            Update,
-            update_dof
-                .in_set(frame::InMatch)
-                .after(crate::prepare::scene::view_parms::stamp_prepared_scene_view)
-                .in_set(net::ClientSet::Present),
-        );
 }
 
 fn approach(current: f32, target: f32, max_change: f32, dt: f32) -> f32 {
@@ -127,25 +109,27 @@ fn approach(current: f32, target: f32, max_change: f32, dt: f32) -> f32 {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn update_dof(
-    view: Res<crate::prepare::scene::view_parms::PreparedSceneView>,
-    znear: Res<crate::prepare::scene::view_parms::RZnearDvar>,
-    dvars: Res<DofDvars>,
-    presented: Res<net::PresentedSnapshot>,
-    local: Res<net::LocalPresentClient>,
-    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
-    clock: Res<net::FrameClock>,
-    mut frame: ResMut<DofFrame>,
-    mut scene: ResMut<DepthOfField>,
-    collision: Res<net::ClientCollision>,
-    view_settings: (Res<frame::ViewSubject>, Res<frame::GameSettings>),
-    camera: Option<Res<render_anim::occupancy::view_kick::SessionViewKick>>,
+pub fn update_dof(
+    frame_state: &frame::FrameState,
+    assets: crate::RenderFrontendAssets<'_>,
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let (subject, settings) = view_settings;
+    let view = &scene_state.prepared_scene_view;
+    let znear = &scene_state.r_znear;
+    let dvars = &frontend.dof_dvars;
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let weapons = assets.weapons.map(|w| w.get());
+    let clock = &net.frame_clock;
+    let frame = &mut frontend.dof_frame;
+    let scene = &mut frontend.depth_of_field;
+    let collision = &net.client_collision;
+    let subject = &frame_state.view_subject;
+    let settings = frame_state.settings.get();
+    let camera = Some(&anim.session_view_kick);
     *frame = DofFrame::default();
     let Some(ps) = presented.player(local.0).filter(|_| view.ready) else {
         *scene = DepthOfField::default();
@@ -194,12 +178,11 @@ fn update_dof(
     scene.view_model_start = 0.0;
     scene.view_model_end = 0.0;
     if !crate::adapters::anim::third_person::presented_is_third_person(
-        &presented,
+        presented,
         local.0,
         subject.in_killcam(),
         settings.third_person,
     ) && let Some(range) = weapons
-        .as_ref()
         .and_then(|w| {
             w.snapshot_weapon(weapon_iw4::get_viewmodel_weapon_index(ps))
                 .ok()
@@ -210,7 +193,7 @@ fn update_dof(
         scene.view_model_start = range[0] * ads;
         scene.view_model_end = range[1] * ads;
     }
-    if let Some(distance) = camera.as_ref().and_then(|c| c.killcam_focus_distance) {
+    if let Some(distance) = camera.and_then(|c| c.killcam_focus_distance) {
         *scene = DepthOfField {
             near_start: 0.0,
             near_end: 100.0,

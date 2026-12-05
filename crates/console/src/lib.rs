@@ -55,8 +55,9 @@ pub use editor::ConsoleEditor;
 pub use feature_dispatch::{ConsoleTailRuntime, finish_exit, register_feature_commands};
 pub use game_folders::stored_game_folders;
 pub use plugin::{
-    ConsoleCommandQueue, ConsoleDispatch, ConsoleDispatchSet, ConsolePlugin, ConsoleSettings,
-    ConsoleState, feed_console_keyboard,
+    ConsoleCommandQueue, ConsoleDispatch, ConsolePlugin, ConsoleSettings, ConsoleState,
+    feed_console_keyboard, pre_update_gamepad, pre_update_input, update_dispatch_begin,
+    update_dispatch_menus_and_diag, update_dispatch_tail,
 };
 pub use registry::{ArgCompleter, CommandSpec, ConsoleRegistry, StaticCompleter};
 pub use startup::{startup_commands, strip_cmds_flag};

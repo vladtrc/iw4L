@@ -1,6 +1,4 @@
-use bevy_ecs::prelude::Resource;
-
-#[derive(Default, Resource)]
+#[derive(Default)]
 pub struct NativeClipboard(Option<arboard::Clipboard>);
 
 impl NativeClipboard {

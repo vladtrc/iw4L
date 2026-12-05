@@ -1,6 +1,5 @@
 use std::sync::Arc;
 
-use bevy_ecs::prelude::*;
 use glam::{Mat4, Vec3};
 
 use crate::anim::fpv::{
@@ -11,10 +10,10 @@ use crate::anim::fpv_prepared::FpvRigSet;
 use crate::anim::fpv_rig::{BorrowedAnimation, FpvHandPose, PreparedFpvRig};
 use assets::FpvMeshIndex;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FpvPresentCursor(pub FpvPresentState);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PendingFpvSpawn(pub Option<PendingFpvSpawnRequest>);
 
 #[derive(Clone, Debug)]
@@ -27,22 +26,22 @@ pub struct PendingFpvSpawnRequest {
     pub parent_weapon: u32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PendingFpvNotetracks {
     pub batch: Option<audio::ViewmodelNotetracks>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FpvHeldSettled {
     pub weapon: Option<u32>,
     pub visual_donor: Option<u32>,
     pub viewmodel: Option<String>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FpvHeldLife(pub Option<u32>);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FpvBoltTargets {
     pub pose: [Option<FpvBoltFrame>; 2],
     pub tracker_screen: Option<[Vec3; 3]>,
@@ -91,7 +90,7 @@ pub struct FpvPosedFrame {
     pub idle_sampled: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FpvPoseProduct {
     pub drawgun: Option<i32>,
     pub kind: FpvPoseKind,

@@ -1,17 +1,12 @@
-use frame::pose::LocalPose;
-use frame::ScopeApp;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 
 use crate::occupancy::dyn_ent::xmodel_phys_hull;
 use asset_world::ClipCollision;
 use net::FrameClock;
-use render_scene::DynEntModelEntity;
-use render_scene::WorldDynEntInstance;
+use render_scene::WorldDynEntId;
 
 const GRAVITY_Z: f32 = -800.0;
 
@@ -28,7 +23,7 @@ const GROUND_NZ: f32 = 0.7;
 const CONTACT_SLOP: f32 = 0.125;
 const SLEEP_MS: i32 = 200;
 
-#[derive(Resource, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct DynEntPhysClip(pub Option<Arc<ClipCollision>>);
 
 fn clip_for_world<'a>(
@@ -43,10 +38,10 @@ fn clip_for_world<'a>(
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct DynEntPhysWorld {
     last_time: Option<i32>,
-    bodies: HashMap<Entity, DynEntPhysBody>,
+    bodies: HashMap<WorldDynEntId, DynEntPhysBody>,
 }
 
 impl DynEntPhysWorld {
@@ -55,18 +50,18 @@ impl DynEntPhysWorld {
         self.last_time = None;
     }
 
-    pub fn is_awake(&self, entity: Entity) -> bool {
+    pub fn is_awake(&self, entity: WorldDynEntId) -> bool {
         self.bodies.contains_key(&entity)
     }
 
-    pub fn destroy_body(&mut self, entity: Entity) {
+    pub fn destroy_body(&mut self, entity: WorldDynEntId) {
         self.bodies.remove(&entity);
     }
 }
 
-#[derive(Clone, Copy, Debug, Message)]
+#[derive(Clone, Copy, Debug)]
 pub struct DynEntPhysImpulse {
-    pub entity: Entity,
+    pub entity: WorldDynEntId,
 
     pub impulse: Vec3,
 }
@@ -86,29 +81,28 @@ struct DynEntPhysBody {
     asleep_ms: i32,
 }
 
-pub(crate) fn register_dyn_ent_phys(app: &mut App) {
-    app.staged::<DynEntPhysClip>(frame::MatchScope::Live)
-        .staged::<DynEntPhysWorld>(frame::MatchScope::Live)
-        .scoped_message::<DynEntPhysImpulse>(frame::MatchScope::Live);
-}
-
 pub fn step_phys_world0(
-    mut world: ResMut<DynEntPhysWorld>,
-    clip: Res<DynEntPhysClip>,
-    atlas: Option<Res<super::killcam::AtlasClips>>,
-    clock: Option<Res<FrameClock>>,
-    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    mut impulses: MessageReader<DynEntPhysImpulse>,
-    mut instances: Query<
-        (Entity, &mut WorldDynEntInstance, &mut LocalPose),
-        With<DynEntModelEntity>,
-    >,
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
-    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
-    for impulse in impulses.read() {
-        let Ok((entity, inst, transform)) = instances.get(impulse.entity) else {
+    let world = &mut anim.dyn_ent_phys_world;
+    let clip = &anim.dyn_ent_phys_clip;
+    let atlas = anim.atlas_clips.as_ref();
+    let clock = Some(&net.frame_clock);
+    let catalog = assets.scene_models.map(|prepared| &prepared.0);
+    let instances = &mut scene.dyn_ents;
+    for impulse in anim
+        .dyn_ent_phys_impulses
+        .read(&mut anim.dyn_ent_impulses_cursor)
+    {
+        let Some(entry) = instances.get(impulse.entity) else {
             continue;
         };
+        let entity = entry.id;
+        let inst = &entry.instance;
+        let transform = &entry.pose;
         if inst.dead {
             continue;
         }
@@ -126,7 +120,7 @@ pub fn step_phys_world0(
         }
         let (mins, maxs) = xmodel_phys_hull(catalog, &inst.current_model);
         let physical_world = inst.world.index();
-        let phys_clip = clip_for_world(&clip, atlas.as_deref(), physical_world);
+        let phys_clip = clip_for_world(clip, atlas, physical_world);
         if let Some(body) = world.bodies.get_mut(&entity) {
             body.vel += Vec3::from_array(body.frame.vector_to_local(impulse.impulse.to_array()))
                 / preset.mass;
@@ -140,7 +134,6 @@ pub fn step_phys_world0(
             asset_core::world_frame::WorldFrame::IDENTITY
         } else {
             let Some(frame) = atlas
-                .as_ref()
                 .and_then(|atlas| atlas.flight.as_ref())
                 .and_then(|(atlas, _, _)| atlas.space.frame(inst.world).ok())
             else {
@@ -177,7 +170,6 @@ pub fn step_phys_world0(
     }
 
     let now = clock
-        .as_deref()
         .filter(|clock| clock.started())
         .map(FrameClock::time);
     let mut advanced_ms = 0;
@@ -198,7 +190,7 @@ pub fn step_phys_world0(
                     .clamp(1, remain);
                     let dt = step as f32 / 1000.0;
                     for body in world.bodies.values_mut() {
-                        integrate_in_world(body, &clip, atlas.as_deref(), dt);
+                        integrate_in_world(body, clip, atlas, dt);
                     }
                     remain -= step;
                     left -= 1;
@@ -222,14 +214,15 @@ pub fn step_phys_world0(
         }
     }
 
-    for (entity, mut inst, mut transform) in &mut instances {
-        let Some(body) = world.bodies.get(&entity) else {
+    for entry in instances.iter_mut() {
+        let Some(body) = world.bodies.get(&entry.id) else {
             continue;
         };
         let origin = Vec3::from_array(body.frame.point_to_scene(body.origin.to_array()));
-        transform.translation = origin;
-        inst.lighting_origin = origin.to_array();
-        inst.transform.translation = origin;
+        entry.pose.translation = origin;
+        entry.instance.lighting_origin = origin.to_array();
+        entry.instance.transform.translation = origin;
+        entry.dirty = true;
     }
 
     for entity in sleep {

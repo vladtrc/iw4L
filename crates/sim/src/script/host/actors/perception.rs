@@ -23,8 +23,7 @@ pub(crate) struct SentientInfo {
 
 pub(crate) fn perfect_spawn_info(world: &mut World, actor: u64, now: i32) -> Result<(), String> {
     let owners: Vec<_> = world
-        .resource::<RoundScript>()
-        .sentients
+        .round_script.sentients
         .keys()
         .copied()
         .collect();
@@ -34,8 +33,7 @@ pub(crate) fn perfect_spawn_info(world: &mut World, actor: u64, now: i32) -> Res
             return Err("sentient has no origin".into());
         };
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&actor)
             .ok_or("spawned actor was deleted")?
             .sentient_info
@@ -52,7 +50,7 @@ pub(crate) fn perfect_spawn_info(world: &mut World, actor: u64, now: i32) -> Res
 }
 
 pub(crate) fn share_spawn_info(world: &mut World, child: u64) {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let Some(team) = runtime.sentients.get(&child).map(|sentient| sentient.team) else {
         return;
     };
@@ -84,7 +82,7 @@ pub(crate) fn share_spawn_info(world: &mut World, child: u64) {
                 .map(|(&owner, info)| (owner, info.clone())),
         );
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let target = &mut runtime.actors.get_mut(&child).unwrap().sentient_info;
     for (owner, incoming) in copied {
         let current = target.entry(owner).or_default();

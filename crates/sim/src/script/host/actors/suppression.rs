@@ -169,7 +169,7 @@ struct Settings {
     radius: f32,
 }
 fn settings(world: &World) -> Settings {
-    let dvars = &world.resource::<crate::script::MatchScript>().dvars;
+    let dvars = &world.match_script.dvars;
     Settings {
         friendly: dvars.get("ai_friendlysuppression").is_none_or(|v| v != "0"),
         friendly_duration: dvars
@@ -183,8 +183,7 @@ fn settings(world: &World) -> Settings {
     }
 }
 fn now(world: &World) -> i32 {
-    world
-        .get_resource::<crate::step::StepRequest>()
+    world.step_request.as_ref()
         .map_or(0, |r| crate::level_time_ms(r.tick))
 }
 fn notify(runtime: &mut RoundScript, owner: u64, name: &'static str, args: Vec<Value>) {
@@ -221,7 +220,7 @@ fn corner(
             && (origin[0] - node.origin[0]).powi(2) + (origin[1] - node.origin[1]).powi(2) <= 4096.
     };
     {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         if let Some(index) = runtime.actors[&id].claimed_node
             && let Some(node) = runtime.path_nodes.at(index)
             && near(node)
@@ -232,8 +231,7 @@ fn corner(
     let index = super::super::sentients::nearest::query(world, id)?;
     Ok(index.and_then(|index| {
         world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .at(index)
             .filter(|node| near(node))
             .map(|node| (index, node.clone()))
@@ -247,7 +245,7 @@ pub(crate) fn bullet_line(
     end: V3,
     now: i32,
 ) -> Result<(), String> {
-    let Some(runtime) = world.get_resource::<RoundScript>() else {
+    let Some(runtime) = Some(&world.round_script) else {
         return Ok(());
     };
     if runtime.profile != asset_core::RuntimeProfile::Campaign {
@@ -281,7 +279,7 @@ pub(crate) fn bullet_line(
     ids.sort_unstable();
     for (_, id) in ids {
         let (origin, friendly, target_team, distance) = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let Some(target_team) = runtime.sentients.get(&id).map(|s| s.team) else {
                 continue;
             };
@@ -304,7 +302,7 @@ pub(crate) fn bullet_line(
                 sup.meter = (sup.meter + 0.15).min(1.);
             }
             notify(
-                &mut runtime,
+                runtime,
                 id,
                 "bulletwhizby",
                 vec![Value::Object(shooter), Value::Float(distance)],
@@ -324,8 +322,7 @@ pub(crate) fn bullet_line(
             };
             if (1..=3).contains(&target_team) {
                 world
-                    .resource_mut::<RoundScript>()
-                    .path_nodes
+                    .round_script.path_nodes
                     .mark_dangerous(index, target_team, now)?;
             }
             let mut v = [start[0] - end[0], start[1] - end[1]];
@@ -345,20 +342,20 @@ pub(crate) fn bullet_line(
                     + normal[1] * (node.origin[1] + normal[1] * 32.),
             ]
         };
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let sup = &mut runtime.actors.get_mut(&id).unwrap().suppression;
         sup.add(shooter, plane, now, friendly);
         if !friendly {
             if sup.ignore == 0 {
                 notify(
-                    &mut runtime,
+                    runtime,
                     id,
                     "suppression",
                     vec![Value::Object(shooter)],
                 );
             } else {
                 notify(
-                    &mut runtime,
+                    runtime,
                     id,
                     "bulletwhizby",
                     vec![Value::Object(shooter), Value::Float(distance)],
@@ -372,7 +369,7 @@ pub(crate) fn bullet_line(
 pub(crate) fn advance(world: &mut World, now: i32) {
     let _span = perf::span_handle!("actor_suppression", "iw4l.sim").enter();
     let duration = settings(world).friendly_duration;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let mut ended = Vec::new();
     for (&id, actor) in &mut runtime.actors {
         if actor.alive && actor.physics_initialized && actor.suppression.decay(now, duration) {
@@ -381,7 +378,7 @@ pub(crate) fn advance(world: &mut World, now: i32) {
     }
     ended.sort_unstable();
     for (_, id) in ended {
-        notify(&mut runtime, id, "suppression_end", vec![]);
+        notify(runtime, id, "suppression_end", vec![]);
     }
 }
 
@@ -407,7 +404,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "issuppressed", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
         Ok(Value::Int(i32::from(
-            world.resource::<RoundScript>().actors[&id]
+            world.round_script.actors[&id]
                 .suppression
                 .suppressed(),
         )))
@@ -418,7 +415,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             Ok(Value::Int(i32::from(
-                world.resource::<RoundScript>().actors[&id]
+                world.round_script.actors[&id]
                     .suppression
                     .move_suppressed(),
             )))
@@ -430,7 +427,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             Ok(Value::Int(i32::from(
-                world.resource::<RoundScript>().actors[&id]
+                world.round_script.actors[&id]
                     .suppression
                     .waiting(now(world)),
             )))

@@ -1,7 +1,6 @@
-use bevy_ecs::prelude::*;
 use lighting_iw4::{LIGHT_GRID_ATPOINT_EMPTY_PRIMARY, LightRegionHull, PrimaryLightCull};
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DynAtPointLookup {
     primary_light_cull: Vec<PrimaryLightCull>,
     sun_primary_light_count: u32,

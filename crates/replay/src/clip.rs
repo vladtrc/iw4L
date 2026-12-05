@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 
-use bevy_ecs::prelude::Resource;
 use net::AUTHORITY_MS;
 use sim::Snapshot;
 
@@ -30,7 +29,7 @@ struct ClipTick {
     compressed: Box<[u8]>,
 }
 
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct ClipRing {
     ticks: VecDeque<ClipTick>,
     bytes: usize,

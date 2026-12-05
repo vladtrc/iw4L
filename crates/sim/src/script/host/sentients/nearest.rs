@@ -1,5 +1,5 @@
-use crate::script::{RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::Value;
+use crate::SimWorld as World;
 
 type V3 = [f32; 3];
 
@@ -34,7 +34,7 @@ fn choose(
 
 fn select_at(world: &mut World, origin: V3) -> (Option<u16>, Option<u16>) {
     let mut candidates = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         runtime
             .path_nodes
             .nodes()
@@ -83,7 +83,7 @@ pub(crate) fn query_position(world: &mut World, origin: V3) -> Option<u16> {
 
 pub(crate) fn query(world: &mut World, id: u64) -> Result<Option<u16>, String> {
     let (origin, previous) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let sentient = runtime
             .sentients
             .get(&id)
@@ -99,9 +99,7 @@ pub(crate) fn query(world: &mut World, id: u64) -> Result<Option<u16>, String> {
     };
     let (selected, fallback) = select_at(world, origin);
     let sentient = world
-        .resource_mut::<RoundScript>()
-        .into_inner()
-        .sentients
+        .round_script.sentients
         .get_mut(&id)
         .unwrap();
     sentient.nearest_node_bad = selected.is_none();

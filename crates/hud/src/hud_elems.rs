@@ -1,10 +1,8 @@
 use frame::pose::WorldPose;
-use render_scene::camera_state::{Camera, Camera3d};
+use render_scene::camera_state::Camera;
 use std::collections::HashMap;
 
 use assets::PreparedLocalizedStrings;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use frame::UiPlaySound;
 use hud_iw4::{
@@ -15,14 +13,14 @@ use hud_iw4::{
     hud_elem_placement, hud_elem_screen_align, hudelem_font_ui_enum, hudelem_text_scale,
     lerp_hud_colors, replace_directive, ui_get_font_handle, unbound_directive,
 };
-use net::{CEntity, CEntityRuntime, FrameClock};
+use net::FrameClock;
 use sim::{ClientLifecycle, SnapshotMeta};
 
 use crate::chrome::text_width;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
 use crate::hudelem::resolve_hud_text;
-use crate::images::HudImageLoader;
+use crate::images::{HudGpuAccess, HudImageLoader};
 
 const WAYPOINT_ICON_SIZE: f32 = 24.0;
 const WAYPOINT_OFFSCREEN_PAD: f32 = 24.0;
@@ -141,17 +139,18 @@ fn elem_text(
 fn place_waypoint(
     elem: &HudElem,
     camera: (&Camera, &WorldPose),
-    entities: &Query<(&CEntity, &CEntityRuntime)>,
+    slots: &net::CEntitySlots,
     surface: &crate::surface::Hud2dSurface,
 ) -> Option<(Vec2, f32)> {
     let offset = Vec3::new(elem.x, elem.y, elem.z);
     let world = if elem.target_ent_num == playerstate_iw4::ENTITYNUM_NONE {
         offset
     } else {
-        let (_, runtime) = entities.iter().find(|(entity, runtime)| {
-            i32::from(entity.number()) == elem.target_ent_num && runtime.in_next_snap()
-        })?;
-        Vec3::from_array(runtime.origin) + offset
+        let entry = u16::try_from(elem.target_ent_num)
+            .ok()
+            .and_then(|number| slots.get_number(number))
+            .filter(|entry| entry.runtime.in_next_snap())?;
+        Vec3::from_array(entry.runtime.origin) + offset
     };
     let (camera, transform) = camera;
     let eye = transform.translation();
@@ -196,15 +195,14 @@ fn face_color(color: [u8; 4]) -> [f32; 4] {
     color.map(|c| f32::from(c) / 255.0)
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudElemDisplay<'w> {
-    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
-    strings: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
-    cg_clock: Res<'w, FrameClock>,
+    catalog: Option<&'w assets::FrontendContent>,
+    strings: Option<&'w assets::SessionPresentation>,
+    cg_clock: &'w FrameClock,
     hud_images: HudImageLoader<'w>,
-    pass: ResMut<'w, HudTessPass>,
-    sound_latch: ResMut<'w, crate::hudelem::HudElemSoundLatch>,
-    ui_sound: ResMut<'w, frame::UiQueue<UiPlaySound>>,
+    pass: &'w mut HudTessPass,
+    sound_latch: &'w mut crate::hudelem::HudElemSoundLatch,
+    ui_sound: &'w mut frame::UiQueue<UiPlaySound>,
 }
 
 impl HudElemDisplay<'_> {
@@ -215,11 +213,11 @@ impl HudElemDisplay<'_> {
 
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        input: Res<frame::HudInputView>,
-        presentation: net::LocalPresentation,
-        cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
-        entities: Query<(&CEntity, &CEntityRuntime)>,
+        surface: &crate::surface::Hud2dSurface,
+        input: &frame::HudInputView,
+        presentation: net::LocalPresentation<'_>,
+        cameras: &render_scene::ActiveSceneCamera,
+        entities: &net::CEntitySlots,
     ) {
         if !surface.is_ready() {
             self.hide();
@@ -252,12 +250,12 @@ impl HudElemDisplay<'_> {
             return;
         }
         elems.sort_by(|a, b| a.sort.total_cmp(&b.sort));
-        let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
+        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
             self.hide();
             return;
         };
-        let Some(strings) = self.strings.as_deref().map(|state| &state.strings) else {
+        let Some(strings) = self.strings.map(|state| &state.strings) else {
             diag::warn_once!(Ui, "no localized string table is loaded");
             self.hide();
             return;
@@ -311,10 +309,10 @@ impl HudElemDisplay<'_> {
                     continue;
                 }
                 let placed = if elem.elem_type == HE_TYPE_WAYPOINT {
-                    let Some(camera) = cameras.iter().find(|(c, _)| c.is_active) else {
+                    let Some(camera) = cameras.active_3d() else {
                         continue;
                     };
-                    let Some((at, size)) = place_waypoint(elem, camera, &entities, &surface) else {
+                    let Some((at, size)) = place_waypoint(elem, camera, entities, surface) else {
                         continue;
                     };
                     hud_iw4::HudElemPlacement {
@@ -485,12 +483,29 @@ impl HudElemDisplay<'_> {
 }
 
 pub(crate) fn update_hud_elems(
-    surface: Res<crate::surface::Hud2dSurface>,
-    input: Res<frame::HudInputView>,
-    presentation: net::LocalPresentation,
-    cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
-    entities: Query<(&CEntity, &CEntityRuntime)>,
-    mut display: HudElemDisplay,
+    frame: &mut frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    display.update(surface, input, presentation, cameras, entities);
+    let mut display = HudElemDisplay {
+        catalog: assets.frontend,
+        strings: assets.session,
+        cg_clock: &net.frame_clock,
+        hud_images: HudImageLoader {
+            cache: &mut hud.images,
+            gpu: HudGpuAccess::from_scene(scene),
+        },
+        pass: &mut hud.pass,
+        sound_latch: &mut hud.hudelem_sound_latch,
+        ui_sound: &mut frame.ui_play_sound,
+    };
+    display.update(
+        &hud.surface,
+        &frame.hud_input_view,
+        net.local_presentation(),
+        &scene.active_camera,
+        &net.centity_slots,
+    );
 }

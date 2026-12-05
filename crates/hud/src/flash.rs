@@ -1,16 +1,14 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::{AppScreen, LifeStarted};
+use frame::AppScreen;
 use hud_iw4::{is_flashbanged, shellshock_flash_blend};
 use net::FrameClock;
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate};
 use crate::gpu_list::PackedList;
-use crate::images::HudImageLoader;
+use crate::images::{HudGpuAccess, HudImageLoader};
 
 const FLASH_WHITE_IMAGE: &str = "white";
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct FlashWhiteoutLatch {
     pub(crate) saved: PackedList,
     pub(crate) packed: PackedList,
@@ -22,7 +20,7 @@ pub(crate) struct FlashWhiteoutLatch {
     life_sequence: u64,
 }
 
-#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum FlashGpuJob {
     #[default]
     Idle,
@@ -43,19 +41,19 @@ fn skip_rewrite(latch: &FlashWhiteoutLatch, alpha: (f32, f32), win_w: f32, win_h
         && latch.last_h == Some(win_h)
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct FlashOverlay<'w, 's> {
-    latch: ResMut<'w, FlashWhiteoutLatch>,
+pub(crate) struct FlashOverlay<'w> {
+    latch: &'w mut FlashWhiteoutLatch,
     hud_images: HudImageLoader<'w>,
-    job: ResMut<'w, FlashGpuJob>,
-    started: MessageReader<'w, 's, LifeStarted>,
-    gpu_frame: ResMut<'w, crate::gpu_list::HudTessGpuFrame>,
+    job: &'w mut FlashGpuJob,
+    started: &'w frame::EventJournal<frame::LifeStarted>,
+    started_cursor: &'w mut frame::JournalCursor,
+    gpu_frame: &'w mut crate::gpu_list::HudTessGpuFrame,
 }
 
-impl FlashOverlay<'_, '_> {
+impl FlashOverlay<'_> {
     fn begin_frame(&mut self, client: u32) {
         *self.job = FlashGpuJob::Idle;
-        for ev in self.started.read() {
+        for ev in self.started.read(self.started_cursor) {
             if ev.client == client {
                 self.latch.packed = PackedList::default();
                 self.latch.saved = PackedList::default();
@@ -184,21 +182,36 @@ impl FlashOverlay<'_, '_> {
 }
 
 pub(crate) fn update_flash_whiteout(
-    cg_clock: Res<FrameClock>,
-    screen: Res<AppScreen>,
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    mut overlay: FlashOverlay,
-    effects: Res<frame::ScreenEffectsView>,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
 ) {
+    let presentation = net.local_presentation();
+    let mut overlay = FlashOverlay {
+        latch: &mut hud.flash_latch,
+        hud_images: HudImageLoader {
+            cache: &mut hud.images,
+            gpu: HudGpuAccess::from_scene(scene),
+        },
+        job: &mut hud.flash_job,
+        started: &frame.life_started,
+        started_cursor: &mut hud.flash_life_cursor,
+        gpu_frame: &mut hud.gpu_frame,
+    };
     overlay.begin_frame(presentation.client_id().0);
-    if !matches!(*screen, AppScreen::InGame) {
+    if !matches!(frame.screen, AppScreen::InGame) {
         overlay.hide();
         return;
     }
-    if !surface.is_ready() {
+    if !hud.surface.is_ready() {
         overlay.hide();
         return;
     }
-    overlay.render(&surface, &presentation, &effects, &cg_clock);
+    overlay.render(
+        &hud.surface,
+        &presentation,
+        &frame.screen_effects_view,
+        &net.frame_clock,
+    );
 }

@@ -4,5 +4,8 @@ mod native_controls;
 mod navigation;
 mod project;
 
-pub use editor::{PreviewCaptureRuntime, TheaterPlugin, publish_editor_state, register_command};
+pub use editor::{
+    PreviewCaptureRuntime, TheaterPlugin, pre_update_attach_editor, publish_editor_state,
+    register_command, update_camera_step, update_diag, update_select_player, update_ui,
+};
 pub use project::{CameraKey, CameraMode, FilmInfo, Project, Segment, TimelineEvent};

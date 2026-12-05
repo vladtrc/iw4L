@@ -32,7 +32,7 @@ impl Corpses {
 
 pub(crate) fn handoff(world: &mut World, id: u64, now: i32) -> Result<(), String> {
     let free = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         (0..runtime.actor_corpses.count).find(|&slot| runtime.actor_corpses.slots[slot].is_none())
     };
     let slot = match free {
@@ -41,7 +41,7 @@ pub(crate) fn handoff(world: &mut World, id: u64, now: i32) -> Result<(), String
     };
     crate::script::runtime::raise(world, Value::Object(id), "death", vec![]);
     let (number, presence) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let origin = runtime.object_field(id, "origin");
         let angles = runtime.object_field(id, "angles");
         let fields: Vec<_> = [
@@ -143,7 +143,7 @@ fn reclaim_slot(world: &mut World) -> Result<usize, String> {
         return Err("corpse eviction requires a finite player view".into());
     }
     let entries = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         runtime.actor_corpses.slots[..runtime.actor_corpses.count].to_vec()
     };
     let mut selected = None;
@@ -165,35 +165,34 @@ fn reclaim_slot(world: &mut World) -> Result<usize, String> {
         }
     }
     let (slot, object, (category, distance)) = selected.ok_or("actor corpse pool is disabled")?;
-    let number = world.resource::<RoundScript>().entities[&object].number;
+    let number = world.round_script.entities[&object].number;
     perf::instant!("actor_corpse_evicted", "iw4l.sim", |ctx| {
         ctx.arg("entity", i64::from(number));
         ctx.arg("slot", slot as i64);
         ctx.arg("view_category", i64::from(category));
         ctx.arg("nearest_distance_squared", f64::from(distance));
     });
-    world.resource_mut::<RoundScript>().delete_entity(object);
+    world.round_script.delete_entity(object);
     Ok(slot)
 }
 
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_corpses", "iw4l.sim").enter();
     let requested = world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .get("ai_corpsecount")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(MAX_CORPSES)
         .min(MAX_CORPSES);
     let (count, entries) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         (
             runtime.actor_corpses.count,
             runtime.actor_corpses.slots.clone(),
         )
     };
     if requested != count {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         for corpse in entries
             .iter()
             .skip(requested)
@@ -211,8 +210,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         .filter(|corpse| corpse.remove_at != 0 && corpse.remove_at <= now)
     {
         let Value::Vector(at) = world
-            .resource_mut::<RoundScript>()
-            .object_field(corpse.object, "origin")
+            .round_script.object_field(corpse.object, "origin")
         else {
             return Err("corpse origin is not a vector".into());
         };
@@ -240,8 +238,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             let forward = math_iw4::angles_to_axis(angles)[0];
             if forward[0] * delta[0] + forward[1] * delta[1] > 0. {
                 let ignore = world
-                    .resource::<RoundScript>()
-                    .players
+                    .round_script.players
                     .get(&client)
                     .map(|slot| slot.object);
                 let hit = super::super::trace::sight(world, eye, at, 0x801, ignore.as_slice());
@@ -253,12 +250,10 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         }
         if removable {
             world
-                .resource_mut::<RoundScript>()
-                .delete_entity(corpse.object);
+                .round_script.delete_entity(corpse.object);
         } else {
             for entry in world
-                .resource_mut::<RoundScript>()
-                .actor_corpses
+                .round_script.actor_corpses
                 .slots
                 .iter_mut()
                 .flatten()
@@ -277,7 +272,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         if !args.is_empty() {
             return Err("clearallcorpses expects no arguments".into());
         }
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let objects: Vec<_> = runtime
             .actor_corpses
             .slots
@@ -292,8 +287,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Namespace::Function, "getcorpsearray", |world, _, _| {
         let values = world
-            .resource::<RoundScript>()
-            .actor_corpses
+            .round_script.actor_corpses
             .slots
             .iter()
             .flatten()
@@ -307,7 +301,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = super::super::natives::engine::entity_id(world, receiver)?;
             if !matches!(
-                world.resource::<RoundScript>().entities[&id].kind,
+                world.round_script.entities[&id].kind,
                 EntityKind::ActorCorpse { .. }
             ) {
                 return Err("SetCorpseRemoveTimer must be called on an actor corpse".into());
@@ -318,7 +312,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             }
             let deadline = (super::super::players::now_ms(world) as i32)
                 .wrapping_sub((seconds * -1000.).trunc() as i32);
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let corpse = runtime
                 .actor_corpses
                 .slots

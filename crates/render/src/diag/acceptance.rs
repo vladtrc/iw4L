@@ -2,18 +2,13 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::clock::Real;
-use frame::clock::prelude::*;
+use frame::FrameState;
 use frame::window::PresentMode;
-use net::ClientSet;
-use crate::NativeCaptureRequests;
+use render_frontend::RenderFrontendState;
+use render_scene::RenderSceneState;
 use serde::{Deserialize, Serialize};
 
-use render_frontend::prepare::scene::camera::SimCamera;
-use render_frontend::prepare::scene::cull::{DpvsFrameStats, apply_dpvs_cull};
-use render_frontend::prepare::scene::world::WorldScene;
+use crate::RenderState;
 
 pub const ACCEPTANCE_WIDTH: u32 = 1280;
 
@@ -132,7 +127,7 @@ pub struct AcceptanceSummary {
     pub process_allocations_end: u64,
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct AcceptanceRun {
     pub artifact_dir: PathBuf,
     pub map: String,
@@ -159,8 +154,8 @@ enum Phase {
     Failed,
 }
 
-#[derive(Resource, Default)]
-struct AcceptanceState {
+#[derive(Default)]
+pub(crate) struct AcceptanceState {
     phase: Phase,
     warm_seen: u32,
     samples: Vec<AcceptanceSample>,
@@ -169,37 +164,41 @@ struct AcceptanceState {
     fail_reason: Option<String>,
 }
 
-pub fn register_acceptance_systems(app: &mut App) {
-    if !app.world().contains_resource::<AcceptanceRun>() {
+pub fn update_acceptance(
+    frame: &FrameState,
+    scene: &mut RenderSceneState,
+    frontend: &RenderFrontendState,
+    render: &mut RenderState,
+) {
+    if render.acceptance_run.is_none() {
         return;
     }
-    app.init_resource::<AcceptanceState>().add_systems(
-        Update,
-        (
-            acceptance_prepare.in_set(frame::InMatch),
-            acceptance_sample
-                .in_set(frame::InMatch)
-                .after(apply_dpvs_cull),
-            acceptance_capture_and_exit,
-        )
-            .chain()
-            .in_set(ClientSet::Present),
-    );
+    if frame.in_match() {
+        acceptance_prepare(frame, scene, frontend, render);
+        acceptance_sample(frame, frontend, render);
+    }
+    acceptance_capture_and_exit(frame, render);
 }
 
 fn acceptance_prepare(
-    run: Res<AcceptanceRun>,
-    mut state: ResMut<AcceptanceState>,
-    has_world: Res<frame::LifecycleState>,
-    scene: Res<WorldScene>,
-    mut sim_cam: Option<ResMut<SimCamera>>,
+    frame: &FrameState,
+    scene_state: &mut RenderSceneState,
+    frontend: &RenderFrontendState,
+    render: &mut RenderState,
 ) {
+    let Some(run) = render.acceptance_run.as_ref() else {
+        return;
+    };
+    let state = &mut render.acceptance_state;
     if state.phase != Phase::WaitWorld {
         return;
     }
-    if !(has_world.scope == frame::MatchScope::Live) {
+    if !frame.in_match() {
         return;
     }
+    let Some(scene) = frontend.world_scene.as_ref() else {
+        return;
+    };
     if scene.intermission_view.is_none() {
         let reason = format!(
             "acceptance refused: map `{}` has no authored mp_global_intermission",
@@ -210,10 +209,8 @@ fn acceptance_prepare(
         state.phase = Phase::Failed;
         return;
     }
-    if let Some(cam) = sim_cam.as_mut() {
-        cam.freeze_fly = true;
-        cam.enabled = false;
-    }
+    scene_state.sim_camera.freeze_fly = true;
+    scene_state.sim_camera.enabled = false;
     let _ = std::fs::create_dir_all(&run.artifact_dir);
     diag::info!(
         World,
@@ -226,11 +223,14 @@ fn acceptance_prepare(
 }
 
 fn acceptance_sample(
-    mut state: ResMut<AcceptanceState>,
-    stats: Res<DpvsFrameStats>,
-    frame: Res<crate::diag::render_frame_diag::RenderFrameDiag>,
-    real: Res<Time<Real>>,
+    frame_state: &FrameState,
+    frontend: &RenderFrontendState,
+    render: &mut RenderState,
 ) {
+    let state = &mut render.acceptance_state;
+    let stats = &frontend.dpvs_frame_stats;
+    let frame = &render.render_frame_diag;
+    let real = &frame_state.time_real;
     match state.phase {
         Phase::Warm => {
             if stats.unculled_triangles == 0 && stats.triangles == 0 {
@@ -287,12 +287,13 @@ fn acceptance_sample(
     }
 }
 
-fn acceptance_capture_and_exit(
-    requests: Res<NativeCaptureRequests>,
-    run: Res<AcceptanceRun>,
-    mut state: ResMut<AcceptanceState>,
-    exit: Res<frame::ExitRequests>,
-) {
+fn acceptance_capture_and_exit(frame: &FrameState, render: &mut RenderState) {
+    let Some(run) = render.acceptance_run.as_ref() else {
+        return;
+    };
+    let requests = &render.capture_requests;
+    let state = &mut render.acceptance_state;
+    let exit = &frame.exit;
     if state.phase == Phase::Failed {
         if let Some(reason) = &state.fail_reason {
             let path = run.artifact_dir.join("FAILURE.txt");
@@ -306,7 +307,7 @@ fn acceptance_capture_and_exit(
         return;
     }
     if !state.capture_armed {
-        if let Err(e) = write_trace_and_summary(&run, &state.samples) {
+        if let Err(e) = write_trace_and_summary(run, &state.samples) {
             diag::error!(World, "acceptance: write ledger failed: {e}");
             state.fail_reason = Some(e);
             state.phase = Phase::Failed;

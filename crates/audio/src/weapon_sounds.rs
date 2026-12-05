@@ -2,155 +2,145 @@ use std::sync::Arc;
 
 use asset_game::WeaponSoundSlot;
 use assets::PreparedWeapons;
-use bevy_ecs::prelude::*;
 use entity_iw4::EntityEventKind;
+use frame::EventJournal;
 
 use crate::backend::AudioScope;
 use crate::sources::{SourceCue, SourceCueRequest};
 use crate::{AudioRuntime, SoundBank, WeaponSound};
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct WeaponSoundOutput<'w> {
-    weapons: Option<Res<'w, frame::FrameValue<PreparedWeapons>>>,
-    bank: Option<Res<'w, SoundBank>>,
-    sounds: MessageWriter<'w, WeaponSound>,
-}
-
-impl WeaponSoundOutput<'_> {
-    pub(crate) fn is_available(&self) -> bool {
-        self.bank.is_some() && self.weapons.is_some()
-    }
-
-    pub(crate) fn write_event(
-        &mut self,
-        sound: &net::EntityEventSound,
-        identity: &net::CEntity,
-        player_view: bool,
+pub(crate) fn write_event(
+    weapons: Option<&PreparedWeapons>,
+    bank: Option<&SoundBank>,
+    sounds: &mut EventJournal<WeaponSound>,
+    sound: &net::EntityEventSound,
+    identity: &net::CEntity,
+    player_view: bool,
+) {
+    let event = sound.event.event;
+    let weapon = if matches!(
+        event,
+        EntityEventKind::DETONATE
+            | EntityEventKind::ITEM_PICKUP
+            | EntityEventKind::AMMO_PICKUP
+            | EntityEventKind::PREP_OFFHAND
+            | EntityEventKind::USE_OFFHAND
     ) {
-        let event = sound.event.event;
-        let weapon = if matches!(
-            event,
-            EntityEventKind::DETONATE
-                | EntityEventKind::ITEM_PICKUP
-                | EntityEventKind::AMMO_PICKUP
-                | EntityEventKind::PREP_OFFHAND
-                | EntityEventKind::USE_OFFHAND
-        ) {
-            let Ok(weapon) = u32::try_from(sound.event.payload.event_parm) else {
-                return;
-            };
-            weapon
-        } else {
-            sound.event.payload.weapon
-        };
-        let Some(weapons) = self.weapons.as_deref() else {
-            diag::warn!(
-                Audio,
-                "audio: entity sound weapon is unavailable (typed gap)"
-            );
+        let Ok(weapon) = u32::try_from(sound.event.payload.event_parm) else {
             return;
         };
-        if weapons.registry().sounds_of(weapon).is_none() {
+        weapon
+    } else {
+        sound.event.payload.weapon
+    };
+    let Some(weapons) = weapons else {
+        diag::warn!(
+            Audio,
+            "audio: entity sound weapon is unavailable (typed gap)"
+        );
+        return;
+    };
+    if weapons.registry().sounds_of(weapon).is_none() {
+        diag::warn!(
+            Audio,
+            "audio: entity sound weapon is unavailable (typed gap)"
+        );
+        return;
+    }
+    let selected = bank
+        .ok_or_else(|| "sound bank is unavailable".to_owned())
+        .and_then(|bank| {
+            selected_alias(
+                weapons.registry(),
+                &bank.0,
+                weapon,
+                event,
+                player_view,
+                sound.event.payload.event_parm == 1,
+            )
+        });
+    let (namespace, alias) = match selected {
+        Ok(Some(selected)) => selected,
+        Ok(None) => return,
+        Err(error) => {
             diag::warn!(
                 Audio,
-                "audio: entity sound weapon is unavailable (typed gap)"
+                "audio: entity sound event {} refused: weapon={} player_view={player_view}: {error}",
+                event.0,
+                weapons.registry().name_of(weapon)
             );
             return;
         }
-        let selected = self
-            .bank
-            .as_deref()
-            .ok_or_else(|| "sound bank is unavailable".to_owned())
-            .and_then(|bank| {
-                selected_alias(
-                    weapons.registry(),
-                    &bank.0,
-                    weapon,
-                    event,
-                    player_view,
-                    sound.event.payload.event_parm == 1,
-                )
-            });
-        let (namespace, alias) = match selected {
-            Ok(Some(selected)) => selected,
-            Ok(None) => return,
-            Err(error) => {
-                diag::warn!(
-                    Audio,
-                    "audio: entity sound event {} refused: weapon={} player_view={player_view}: {error}",
-                    event.0,
-                    weapons.registry().name_of(weapon)
-                );
-                return;
-            }
-        };
-        self.sounds.write(WeaponSound {
-            event: Some(crate::AudioEvent::from_entity(
-                sound.entity,
-                &sound.event,
-                0,
-            )),
-            namespace,
-            alias: alias.to_owned(),
-            origin_inches: (!player_view
-                || matches!(
-                    event,
-                    EntityEventKind::MELEE_HIT | EntityEventKind::MELEE_MISS
-                ))
-            .then_some(sound.event.payload.origin),
-            snd_ent: Some(u32::from(identity.number())),
-        });
-    }
+    };
+    sounds.write(WeaponSound {
+        event: Some(crate::AudioEvent::from_entity(
+            sound.entity,
+            &sound.event,
+            0,
+        )),
+        namespace,
+        alias: alias.to_owned(),
+        origin_inches: (!player_view
+            || matches!(
+                event,
+                EntityEventKind::MELEE_HIT | EntityEventKind::MELEE_MISS
+            ))
+        .then_some(sound.event.payload.origin),
+        snd_ent: Some(u32::from(identity.number())),
+    });
+}
 
-    fn slot(
-        &self,
-        weapon: u32,
-        slots: [WeaponSoundSlot; 2],
-    ) -> Option<(asset_core::FamilyId, &str)> {
-        let weapons = self.weapons.as_ref()?.registry();
-        let bank = &self.bank.as_ref()?.0;
-        slots
-            .into_iter()
-            .find_map(|slot| weapons.weapon_sound_key(weapon, slot, bank))
-    }
+fn slot<'a>(
+    weapons: Option<&PreparedWeapons>,
+    bank: Option<&'a SoundBank>,
+    weapon: u32,
+    slots: [WeaponSoundSlot; 2],
+) -> Option<(asset_core::FamilyId, &'a str)> {
+    let weapons = weapons?.registry();
+    let bank = &bank?.0;
+    slots
+        .into_iter()
+        .find_map(|slot| weapons.weapon_sound_key(weapon, slot, bank))
+}
 
-    pub(crate) fn write_slots(
-        &mut self,
-        weapon: u32,
-        slots: [WeaponSoundSlot; 2],
-        origin_inches: Option<[f32; 3]>,
-        snd_ent: Option<u32>,
-    ) {
-        let Some((namespace, alias)) = self.slot(weapon, slots) else {
-            return;
-        };
-        let sound = WeaponSound {
-            event: None,
-            namespace,
-            alias: alias.to_owned(),
-            origin_inches,
-            snd_ent,
-        };
-        self.sounds.write(sound);
-    }
+pub(crate) fn write_slots(
+    weapons: Option<&PreparedWeapons>,
+    bank: Option<&SoundBank>,
+    sounds: &mut EventJournal<WeaponSound>,
+    weapon: u32,
+    slots: [WeaponSoundSlot; 2],
+    origin_inches: Option<[f32; 3]>,
+    snd_ent: Option<u32>,
+) {
+    let Some((namespace, alias)) = slot(weapons, bank, weapon, slots) else {
+        return;
+    };
+    sounds.write(WeaponSound {
+        event: None,
+        namespace,
+        alias: alias.to_owned(),
+        origin_inches,
+        snd_ent,
+    });
+}
 
-    pub(crate) fn source_cue(
-        &self,
-        runtime: &AudioRuntime,
-        weapon: u32,
-        slots: [WeaponSoundSlot; 2],
-        number: u32,
-    ) -> Option<Arc<SourceCue>> {
-        let (namespace, alias) = self.slot(weapon, slots)?;
-        runtime.source_cue(SourceCueRequest {
-            bank: self.bank.as_ref()?.0.clone(),
-            namespace,
-            alias: alias.into(),
-            emitter: Some(number),
-            scope: AudioScope::Match,
-            group: None,
-        })
-    }
+pub(crate) fn source_cue(
+    weapons: Option<&PreparedWeapons>,
+    bank: Option<&SoundBank>,
+    runtime: &AudioRuntime,
+    weapon: u32,
+    slots: [WeaponSoundSlot; 2],
+    number: u32,
+) -> Option<Arc<SourceCue>> {
+    let (namespace, alias) = slot(weapons, bank, weapon, slots)?;
+    runtime.source_cue(SourceCueRequest {
+        bank: bank?.0.clone(),
+        namespace,
+        alias: alias.into(),
+        emitter: Some(number),
+        scope: AudioScope::Match,
+        group: None,
+    })
 }
 
 fn selected_alias<'a>(

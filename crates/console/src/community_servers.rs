@@ -1,4 +1,3 @@
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 
 #[derive(bevy_ecs::system::SystemParam)]

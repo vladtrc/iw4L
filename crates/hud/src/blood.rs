@@ -1,5 +1,4 @@
-use bevy_ecs::prelude::*;
-use frame::{AppScreen, LifeStarted, UiDraw, ViewSubject};
+use frame::{AppScreen, ViewSubject};
 use hud_iw4::{
     HUD_BLOOD_OVERLAY_LERP_RATE_DEFAULT, blood_overlay_lerp, get_health_fraction,
     should_draw_blood_overlay,
@@ -10,10 +9,10 @@ use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellat
 use crate::gpu_list::{PackedList, pack_splatter_alt};
 use crate::images::{HudGpuAccess, HudImages, HudSampling};
 
-#[derive(Resource, Default, Clone, Debug)]
+#[derive(Default, Clone, Debug)]
 pub(crate) struct HudRootVisible(pub Option<i32>);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct BloodOverlayLatch {
     intensity: f32,
     subject: Option<ViewSubject>,
@@ -24,7 +23,7 @@ pub(crate) struct BloodOverlayLatch {
     last_h: Option<f32>,
 }
 
-#[derive(Resource, Default, Clone, Copy, PartialEq, Eq)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BloodGpuJob {
     #[default]
     Idle,
@@ -51,19 +50,19 @@ fn gpu_stretch_bits_unchanged(
         && latch.last_h == Some(win_h)
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct BloodOverlay<'w, 's> {
-    latch: ResMut<'w, BloodOverlayLatch>,
-    hud_images: ResMut<'w, HudImages>,
+pub(crate) struct BloodOverlay<'w> {
+    latch: &'w mut BloodOverlayLatch,
+    hud_images: &'w mut HudImages,
     gpu: HudGpuAccess<'w>,
-    job: ResMut<'w, BloodGpuJob>,
-    started: MessageReader<'w, 's, LifeStarted>,
+    job: &'w mut BloodGpuJob,
+    started: &'w frame::EventJournal<frame::LifeStarted>,
+    started_cursor: &'w mut frame::JournalCursor,
 }
 
-impl BloodOverlay<'_, '_> {
+impl BloodOverlay<'_> {
     fn begin_frame(&mut self, client: u32, view: ViewSubject, cg_clock: &FrameClock) {
         *self.job = BloodGpuJob::Idle;
-        for ev in self.started.read() {
+        for ev in self.started.read(self.started_cursor) {
             if ev.client == client {
                 self.latch.intensity = 0.0;
             }
@@ -178,16 +177,22 @@ impl BloodOverlay<'_, '_> {
 }
 
 pub(crate) fn update_blood_overlay(
-    cg_clock: Res<FrameClock>,
-    screen: Res<AppScreen>,
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    mut overlay: BloodOverlay,
-    view: Res<ViewSubject>,
-    ui_draw: Option<Res<UiDraw>>,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
 ) {
-    overlay.begin_frame(presentation.client_id().0, *view, &cg_clock);
-    let in_game = matches!(*screen, AppScreen::InGame);
+    let presentation = net.local_presentation();
+    let mut overlay = BloodOverlay {
+        latch: &mut hud.blood_latch,
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        job: &mut hud.blood_job,
+        started: &frame.life_started,
+        started_cursor: &mut hud.blood_life_cursor,
+    };
+    overlay.begin_frame(presentation.client_id().0, frame.view_subject, &net.frame_clock);
+    let in_game = matches!(frame.screen, AppScreen::InGame);
     let Some(ps) = presentation.player() else {
         overlay.reset_intensity();
 
@@ -195,7 +200,7 @@ pub(crate) fn update_blood_overlay(
         return;
     };
     let health_frac = get_health_fraction(ps.health, ps.max_health, ps.pm_type);
-    let in_killcam = view.in_killcam();
+    let in_killcam = frame.view_subject.in_killcam();
     let in_killcam_hud_gate = in_killcam && ps.kill_cam_entity != playerstate_iw4::ENTITYNUM_NONE;
 
     if !in_game {
@@ -205,15 +210,15 @@ pub(crate) fn update_blood_overlay(
         return;
     }
 
-    if !surface.is_ready() {
+    if !hud.surface.is_ready() {
         overlay.hide();
         return;
     }
-    let win_w = surface.width();
-    let win_h = surface.height();
+    let win_w = hud.surface.width();
+    let win_h = hud.surface.height();
 
     let blood_enabled = true;
-    let should_draw_hud = ui_draw.is_some_and(|d| d.0);
+    let should_draw_hud = frame.ui_draw.0;
     let should_draw = should_draw_blood_overlay(
         blood_enabled,
         should_draw_hud,
@@ -225,5 +230,5 @@ pub(crate) fn update_blood_overlay(
         return;
     }
 
-    overlay.render(health_frac, &cg_clock, win_w, win_h);
+    overlay.render(health_frac, &net.frame_clock, win_w, win_h);
 }

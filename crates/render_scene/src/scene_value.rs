@@ -1,6 +1,5 @@
-use bevy_ecs::prelude::Resource;
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SceneValue<T: Send + Sync + 'static>(pub T);
 
 impl<T: Send + Sync + 'static> SceneValue<T> {

@@ -1,12 +1,11 @@
 use super::super::args::{arg, int, kind, string};
 use super::player::player;
-use crate::LocalPlayerProfile;
 use crate::script::{Namespace::Method, NativeRegistry, Value};
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
     for name in ["updategamerprofile", "updategamerprofileall"] {
         registry.register(crate::script::Namespace::Function, name, |world, _, _| {
-            world.resource_mut::<LocalPlayerProfile>().request_save();
+            world.local_profile.request_save();
             Ok(Value::Undefined)
         });
     }
@@ -17,8 +16,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let number = int(args, 0)?;
         Ok(Value::Int(i32::from(
             world
-                .resource::<LocalPlayerProfile>()
-                .intel_is_found(number),
+                .local_profile.intel_is_found(number),
         )))
     });
     registry.register(Method, "setplayerintelfound", |world, receiver, args| {
@@ -27,8 +25,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let number = int(args, 0)?;
         world
-            .resource_mut::<LocalPlayerProfile>()
-            .set_intel_found(number);
+            .local_profile.set_intel_found(number);
         Ok(Value::Undefined)
     });
     registry.register(Method, "getplayersetting", |world, receiver, args| {
@@ -37,8 +34,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         if name.to_ascii_lowercase().starts_with("gameskill") {
             let key = format!("g_gameskill_player_{}", client + 1);
             return world
-                .resource::<crate::script::MatchScript>()
-                .dvars
+                .match_script.dvars
                 .get(&key)
                 .map(|value| Value::String(value.as_str().into()))
                 .ok_or_else(|| format!("missing player setting dvar {key}"));
@@ -54,8 +50,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }
             let name = string(args, 0)?;
             world
-                .resource::<LocalPlayerProfile>()
-                .get_int(&name)
+                .local_profile.get_int(&name)
                 .map(Value::Int)
                 .ok_or_else(|| format!("unknown local player profile field {name}"))
         },
@@ -72,8 +67,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }
             let name = string(args, 0)?;
             if world
-                .resource::<LocalPlayerProfile>()
-                .get_int(&name)
+                .local_profile.get_int(&name)
                 .is_none()
             {
                 return Err(format!("unknown local player profile field {name}"));
@@ -83,8 +77,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 other => return Err(format!("parameter 2 is {}, not an int", kind(other))),
             };
             world
-                .resource_mut::<LocalPlayerProfile>()
-                .set_int(&name, value);
+                .local_profile.set_int(&name, value);
             Ok(Value::Undefined)
         },
     );

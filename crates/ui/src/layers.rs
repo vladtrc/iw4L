@@ -1,1 +1,1 @@
-pub use frame::{UiCamera, UiDraw, UiLayer, UiLayers};
+pub use frame::{UiDraw, UiLayer, UiLayers};

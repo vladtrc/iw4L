@@ -1,4 +1,4 @@
-use bevy_ecs::prelude::World;
+use sim::SimWorld as World;
 use sim::ClientId;
 use sim::frame::FrameWorld;
 use sim::script::Namespace::{Function, Method};
@@ -6,7 +6,7 @@ use sim::script::host::args::{arg, float, int, kind, optional, string, vector};
 use sim::script::host::arrays::{array_values, new_array};
 use sim::script::host::entities::EntityKind;
 use sim::script::host::natives::iw4::atof;
-use sim::script::{NativeRegistry, RoundScript, StringTable, Value};
+use sim::script::{NativeRegistry, StringTable, Value};
 use sim::script_player;
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -73,9 +73,7 @@ const STATS_SLOT: usize = 13;
 
 fn t5(world: &mut World) -> &mut T5State {
     world
-        .resource_mut::<RoundScript>()
-        .into_inner()
-        .extensions
+        .round_script.extensions
         .state_mut::<T5State>()
 }
 
@@ -192,15 +190,14 @@ fn timeout(world: &World, args: &[Value], index: usize) -> Result<Option<i64>, S
 fn settle_influencers(world: &mut World) {
     let now = now_ms(world);
     let owners: Vec<(i32, u64)> = world
-        .resource::<RoundScript>()
-        .extensions
+        .round_script.extensions
         .state::<T5State>()
         .influencers
         .iter()
         .filter_map(|(id, i)| i.owner.map(|o| (*id, o)))
         .collect();
     for (id, owner) in owners {
-        let live = world.resource::<RoundScript>().live(&owner);
+        let live = world.round_script.live(&owner);
         let origin = live.then(|| origin_of(world, &Value::Object(owner)));
         let state = t5(world);
         match origin {
@@ -238,8 +235,7 @@ fn sorted_spawn_points(
         let yaw = vector_field(world, &point, "angles")[1].to_radians();
         let forward = [yaw.cos(), yaw.sin(), 0.0];
         let state = world
-            .resource::<RoundScript>()
-            .extensions
+            .round_script.extensions
             .state::<T5State>();
         let mut score: f32 = state
             .influencers
@@ -271,8 +267,7 @@ fn sorted_spawn_points(
 
 fn players_on(world: &mut World, team: &str, except: Option<u32>) -> Vec<u32> {
     let clients: Vec<(u32, u64)> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .iter()
         .filter(|(c, slot)| &*slot.sessionstate == "playing" && Some(**c) != except)
         .map(|(c, slot)| (*c, slot.object))
@@ -314,7 +309,7 @@ fn sight(world: &mut World, start: [f32; 3], end: [f32; 3]) -> bool {
 fn do_damage(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, String> {
     let amount = float(args, 0)? as i32;
     let origin = vector(args, 1)?;
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let target = match runtime.player_client_of(receiver) {
         Some(client) => sim::script::HitTarget::Player(ClientId(client)),
         None => match runtime.presence_of(receiver) {
@@ -351,8 +346,7 @@ fn do_damage(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Valu
         0
     };
     world
-        .resource_mut::<RoundScript>()
-        .hits
+        .round_script.hits
         .push(sim::script::ScriptHit {
             attacker_entity: None,
             piece: None,
@@ -384,7 +378,7 @@ fn stats_row(
     world: &World,
     reference: &str,
 ) -> Option<(Arc<BTreeMap<String, StringTable>>, usize)> {
-    let tables = world.resource::<RoundScript>().tables.clone();
+    let tables = world.round_script.tables.clone();
     let table = tables.get(&sim::script::host::entities::table_key(STATS_TABLE))?;
     let row = (0..table.rows).find(|&row| {
         table
@@ -562,13 +556,12 @@ fn visibility(
 ) -> Result<Value, String> {
     let id = sim::script::host::natives::engine::entity_id(world, receiver)?;
     let clients: Vec<u32> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .keys()
         .copied()
         .collect();
     let everyone = client_bits(world, clients);
-    let runtime = world.resource_mut::<RoundScript>().into_inner();
+    let runtime = &mut world.round_script;
     change(runtime.entities.get_mut(&id).unwrap(), everyone);
     Ok(Value::Undefined)
 }
@@ -622,8 +615,7 @@ fn register_script(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "isvehicle", |world, _, args| {
         let vehicle = world
-            .resource::<RoundScript>()
-            .entity(arg(args, 0)?)
+            .round_script.entity(arg(args, 0)?)
             .is_some_and(|(_, e)| e.kind == EntityKind::Vehicle);
         Ok(Value::Int(vehicle.into()))
     });
@@ -634,7 +626,7 @@ fn register_script(registry: &mut NativeRegistry) {
     registry.register(Function, "tablelookupcolumnforrow", |world, _, args| {
         let name = string(args, 0)?;
         let (row, column) = (int(args, 1)?, int(args, 2)?);
-        let tables = world.resource::<RoundScript>().tables.clone();
+        let tables = world.round_script.tables.clone();
         let cell = tables
             .get(&sim::script::host::entities::table_key(&name))
             .filter(|_| row >= 0 && column >= 0)
@@ -645,7 +637,7 @@ fn register_script(registry: &mut NativeRegistry) {
     registry.register(Function, "getdefaultclassslot", |world, _, args| {
         let class = string(args, 0)?.to_ascii_lowercase();
         let slot = string(args, 1)?;
-        let tables = world.resource::<RoundScript>().tables.clone();
+        let tables = world.round_script.tables.clone();
         let Some(table) = tables.get(&sim::script::host::entities::table_key(STATS_TABLE)) else {
             return Err(format!("{STATS_TABLE} is not loaded"));
         };
@@ -678,7 +670,7 @@ fn register_script(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getreffromitemindex", |world, _, args| {
         let index = int(args, 0)?.to_string();
-        let tables = world.resource::<RoundScript>().tables.clone();
+        let tables = world.round_script.tables.clone();
         let reference = tables
             .get(&sim::script::host::entities::table_key(STATS_TABLE))
             .and_then(|t| {
@@ -691,7 +683,7 @@ fn register_script(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getitemgroupfromitemindex", |world, _, args| {
         let index = int(args, 0)?.to_string();
-        let tables = world.resource::<RoundScript>().tables.clone();
+        let tables = world.round_script.tables.clone();
         let group = tables
             .get(&sim::script::host::entities::table_key(STATS_TABLE))
             .and_then(|t| {
@@ -704,7 +696,7 @@ fn register_script(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getattachmentindex", |world, _, args| {
         let name = string(args, 0)?;
-        let tables = world.resource::<RoundScript>().tables.clone();
+        let tables = world.round_script.tables.clone();
         let index = tables
             .get(&sim::script::host::entities::table_key(
                 "mp/attachmenttable.csv",
@@ -725,7 +717,7 @@ fn register_script(registry: &mut NativeRegistry) {
         if slot <= 0 {
             return Ok(Value::string("none"));
         }
-        let tables = world.resource::<RoundScript>().tables.clone();
+        let tables = world.round_script.tables.clone();
         let attachment = tables
             .get(&sim::script::host::entities::table_key(STATS_TABLE))
             .and_then(|t| {
@@ -897,8 +889,7 @@ fn register_script(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getdroppedweapons", |world, _, _| {
         let items: Vec<Value> = world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .iter()
             .filter(|(_, e)| matches!(e.kind, EntityKind::Item(_)))
             .map(|(id, _)| Value::Object(*id))
@@ -1009,7 +1000,7 @@ fn register_spawning(registry: &mut NativeRegistry) {
         let team = string(args, 2)?;
         let except = args
             .get(3)
-            .and_then(|p| world.resource::<RoundScript>().player_client_of(p));
+            .and_then(|p| world.round_script.player_client_of(p));
         let target = [origin[0], origin[1], origin[2] + 60.0];
         for client in players_on(world, &team, except) {
             if let Some(eye) = eye(world, client)
@@ -1173,8 +1164,7 @@ fn register_player(registry: &mut NativeRegistry) {
     registry.register(Method, "getperks", |world, receiver, _| {
         let client = player_id(world, receiver)?;
         let perks: Vec<Value> = world
-            .resource::<RoundScript>()
-            .players
+            .round_script.players
             .get(&client)
             .map(|slot| {
                 slot.perks
@@ -1362,7 +1352,7 @@ fn register_entity(registry: &mut NativeRegistry) {
         })
     });
     registry.register(Method, "islinkedto", |world, receiver, args| {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let parent = object_of(arg(args, 0)?);
         let linked = runtime
             .entity(receiver)
@@ -1375,7 +1365,7 @@ fn register_entity(registry: &mut NativeRegistry) {
         let number = FrameWorld::from_world(world)
             .player(id)
             .map_or(-1, |ps| ps.ground_entity_num);
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Ok(runtime
             .entities
             .iter()
@@ -1387,7 +1377,7 @@ fn register_entity(registry: &mut NativeRegistry) {
             registry.register(Method, $name, |world, receiver, args| {
                 let id = sim::script::host::natives::engine::entity_id(world, receiver)?;
                 let value = arg(args, 0)?.clone();
-                world.resource_mut::<RoundScript>().set_object_field(id, $field, value);
+                world.round_script.set_object_field(id, $field, value);
                 Ok(Value::Undefined)
             });
         )*};
@@ -1401,8 +1391,7 @@ fn register_entity(registry: &mut NativeRegistry) {
     registry.register(Method, "clearentityowner", |world, receiver, _| {
         let id = sim::script::host::natives::engine::entity_id(world, receiver)?;
         world
-            .resource_mut::<RoundScript>()
-            .set_object_field(id, "owner", Value::Undefined);
+            .round_script.set_object_field(id, "owner", Value::Undefined);
         Ok(Value::Undefined)
     });
     macro_rules! entity_accepts {
@@ -1463,7 +1452,7 @@ fn register_platform(registry: &mut NativeRegistry) {
     macro_rules! presented {
         ($($name:literal),* $(,)?) => {$(
             registry.register(Function, $name, |world, _, args| {
-                world.resource_mut::<RoundScript>().presented.insert($name, args.to_vec());
+                world.round_script.presented.insert($name, args.to_vec());
                 Ok(Value::Undefined)
             });
         )*};
@@ -1497,8 +1486,7 @@ fn register_platform(registry: &mut NativeRegistry) {
 
 fn presented_team_flag(world: &World, key: &str, team: &str) -> Value {
     match world
-        .resource::<RoundScript>()
-        .presented
+        .round_script.presented
         .get(key)
         .map(Vec::as_slice)
     {

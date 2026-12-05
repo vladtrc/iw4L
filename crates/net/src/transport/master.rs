@@ -6,9 +6,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::ScopeApp;
+use frame::FrameState;
 use master_protocol::{
     ALPN, AdmissionFailure, AdvertId, ContentFamilies, ControlFrame, ControlHello, ControlRequest,
     ControlResponse, EndpointRole, MAX_BOOTSTRAP_STREAM_BYTES, MAX_CONCURRENT_BOOTSTRAP,
@@ -427,7 +425,7 @@ enum MasterLaunchMode {
     Join(JoinConfig),
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct MasterLaunchIntent(MasterLaunchMode);
 
 impl MasterLaunchIntent {
@@ -525,7 +523,6 @@ pub struct MasterBrowserSnapshot {
     pub have: ContentFamilies,
 }
 
-#[derive(Resource)]
 pub struct MasterBrowser {
     state: Arc<Mutex<MasterBrowserSnapshot>>,
     refresh: Arc<AtomicU64>,
@@ -640,7 +637,7 @@ impl MasterBridgeCommand {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PendingMasterMenuAction(pub Option<MasterMenuAction>);
 
 fn parse_max_players() -> Result<u8> {
@@ -766,7 +763,6 @@ impl MasterBridgeState {
     }
 }
 
-#[derive(Resource)]
 pub struct MasterBridge {
     state: Arc<Mutex<MasterBridgeState>>,
     commands: Arc<Mutex<Vec<QueuedCommand>>>,
@@ -935,7 +931,7 @@ impl Drop for MasterBridge {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct MasterMatchStart(Option<MasterMatchOffer>);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -952,135 +948,100 @@ impl MasterMatchStart {
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub struct MasterMatchHandshake<'w> {
-    authority: Option<Res<'w, AuthorityWorld>>,
-    level: Option<Res<'w, crate::ClientLevel>>,
-    descriptor: Option<Res<'w, crate::MatchDescriptor>>,
+fn relay_hello(
+    authority: Option<&AuthorityWorld>,
+    level: &crate::ClientLevel,
+    descriptor: Option<&crate::MatchDescriptor>,
+) -> Option<HandshakeHello> {
+    let descriptor = descriptor?;
+    let fingerprint = authority
+        .filter(|authority| authority.0.has_world_clip())
+        .map(|authority| ContentFingerprint::from_world(&authority.0))
+        .or_else(|| {
+            level
+                .content
+                .has_world_clip()
+                .then_some(level.fingerprint)
+        })?;
+    let mut hello = handshake_for_match(Some(fingerprint), Some(descriptor))?;
+    hello.limits.max_packet_bytes = RELAY_PACKET_BYTES as u32;
+    Some(hello)
 }
 
-impl MasterMatchHandshake<'_> {
-    fn relay_hello(&self) -> Option<HandshakeHello> {
-        let descriptor = self.descriptor.as_deref()?;
-        let fingerprint = self
-            .authority
-            .as_ref()
-            .filter(|authority| authority.0.has_world_clip())
-            .map(|authority| ContentFingerprint::from_world(&authority.0))
-            .or_else(|| {
-                self.level
-                    .as_ref()
-                    .filter(|level| level.content.has_world_clip())
-                    .map(|level| level.fingerprint)
-            })?;
-        let mut hello = handshake_for_match(Some(fingerprint), Some(descriptor))?;
-        hello.limits.max_packet_bytes = RELAY_PACKET_BYTES as u32;
-        Some(hello)
-    }
-}
-
-#[derive(bevy_ecs::system::SystemParam)]
-pub struct MasterRelayChannels<'w, 's> {
-    udp_hub: Option<Res<'w, UdpAuthorityHub>>,
-    udp_link: Option<Res<'w, UdpClientLink>>,
-    commands: Commands<'w, 's>,
-}
-
-impl MasterRelayChannels<'_, '_> {
-    fn arm(
-        mut self,
-        settings: Res<frame::GameSettings>,
-        intent: Res<MasterLaunchIntent>,
-        role: Res<frame::RuntimeRole>,
-        content: MasterMatchHandshake,
-        bridge: Option<Res<MasterBridge>>,
-    ) {
-        if let Some(bridge) = bridge {
-            let Some(hello) = content.relay_hello() else {
-                return;
-            };
-            if self.udp_hub.is_none() && matches!(bridge.state(), MasterBridgeState::Hosting { .. })
-            {
-                let mut hub = UdpAuthorityHub::relay(hello, 1, bridge.mailbox());
-                hub.attach_bootstrap(Arc::clone(&bridge.bootstrap));
-                self.commands.insert_resource(hub);
-            }
-            if self.udp_link.is_none()
-                && matches!(
-                    bridge.state(),
-                    MasterBridgeState::Joining { .. } | MasterBridgeState::Joined { .. }
-                )
-            {
-                let mut link = UdpClientLink::relay(hello, bridge.mailbox());
-                link.attach_bootstrap(Arc::clone(&bridge.bootstrap));
-                diag::info!(
-                    Net,
-                    "master client relay mailbox — protocol={} offering map={:016x} weapons={:016x} classes={:016x}",
-                    crate::PROTOCOL_VERSION,
-                    hello.content.map,
-                    hello.content.weapons,
-                    hello.content.classes
-                );
-                self.commands.insert_resource(link);
-            }
+pub fn arm_master_bridge(frame: &FrameState, net: &mut crate::NetState) {
+    if let Some(bridge) = net.master_bridge.as_ref() {
+        let Some(hello) = relay_hello(
+            net.authority_world.as_ref(),
+            &net.client_level,
+            net.match_descriptor.as_ref(),
+        ) else {
             return;
+        };
+        if net.udp_authority_hub.is_none()
+            && matches!(bridge.state(), MasterBridgeState::Hosting { .. })
+        {
+            let mut hub = UdpAuthorityHub::relay(hello, 1, bridge.mailbox());
+            hub.attach_bootstrap(Arc::clone(&bridge.bootstrap));
+            net.udp_authority_hub = Some(hub);
         }
-        match &intent.0 {
-            MasterLaunchMode::Disabled | MasterLaunchMode::Browser(_) => {}
-            MasterLaunchMode::Host(config) => {
-                if *role != frame::RuntimeRole::Listen || self.udp_hub.is_some() {
-                    return;
-                }
-                let relay = spawn_host(config.clone(), settings.player_name.clone());
-                diag::info!(
-                    Net,
-                    "master public lobby arming for {}",
-                    config.target.address
-                );
-                self.commands.insert_resource(relay);
-            }
-            MasterLaunchMode::Join(config) => {
-                if *role != frame::RuntimeRole::Client || self.udp_link.is_some() {
-                    return;
-                }
-                let relay = spawn_join(config.clone(), settings.player_name.clone());
-                diag::info!(
-                    Net,
-                    "master joining lobby advert {} through {} ({}/{})",
-                    config.advert_id,
-                    config.target.address,
-                    config.map,
-                    config.mode
-                );
-                self.commands.insert_resource(relay);
-            }
-        }
-    }
-}
-
-pub fn arm_master_bridge(
-    settings: Res<frame::GameSettings>,
-    intent: Res<MasterLaunchIntent>,
-    role: Res<frame::RuntimeRole>,
-    content: MasterMatchHandshake,
-    bridge: Option<Res<MasterBridge>>,
-    channels: MasterRelayChannels,
-) {
-    channels.arm(settings, intent, role, content, bridge);
-}
-
-fn arm_master_browser(
-    intent: Res<MasterLaunchIntent>,
-    browser: Option<Res<MasterBrowser>>,
-    mut commands: Commands,
-) {
-    let MasterLaunchMode::Browser(browser_config) = &intent.0 else {
-        if browser.is_some() {
-            commands.remove_resource::<MasterBrowser>();
+        if net.udp_client_link.is_none()
+            && matches!(
+                bridge.state(),
+                MasterBridgeState::Joining { .. } | MasterBridgeState::Joined { .. }
+            )
+        {
+            let mut link = UdpClientLink::relay(hello, bridge.mailbox());
+            link.attach_bootstrap(Arc::clone(&bridge.bootstrap));
+            diag::info!(
+                Net,
+                "master client relay mailbox — protocol={} offering map={:016x} weapons={:016x} classes={:016x}",
+                crate::PROTOCOL_VERSION,
+                hello.content.map,
+                hello.content.weapons,
+                hello.content.classes
+            );
+            net.udp_client_link = Some(link);
         }
         return;
+    }
+    match &net.master_launch_intent.0 {
+        MasterLaunchMode::Disabled | MasterLaunchMode::Browser(_) => {}
+        MasterLaunchMode::Host(config) => {
+            if frame.role != frame::RuntimeRole::Listen || net.udp_authority_hub.is_some() {
+                return;
+            }
+            let relay = spawn_host(config.clone(), frame.settings.player_name.clone());
+            diag::info!(
+                Net,
+                "master public lobby arming for {}",
+                config.target.address
+            );
+            net.master_bridge = Some(relay);
+        }
+        MasterLaunchMode::Join(config) => {
+            if frame.role != frame::RuntimeRole::Client || net.udp_client_link.is_some() {
+                return;
+            }
+            let relay = spawn_join(config.clone(), frame.settings.player_name.clone());
+            diag::info!(
+                Net,
+                "master joining lobby advert {} through {} ({}/{})",
+                config.advert_id,
+                config.target.address,
+                config.map,
+                config.mode
+            );
+            net.master_bridge = Some(relay);
+        }
+    }
+}
+
+fn arm_master_browser(net: &mut crate::NetState) {
+    let MasterLaunchMode::Browser(browser_config) = &net.master_launch_intent.0 else {
+        net.master_browser = None;
+        return;
     };
-    if browser.is_some() {
+    if net.master_browser.is_some() {
         return;
     }
     let state = Arc::new(Mutex::new(MasterBrowserSnapshot {
@@ -1102,7 +1063,7 @@ fn arm_master_browser(
         .name("iw4l-master-browser".into())
         .spawn(move || browser_worker(target, worker_state, worker_refresh, worker_cancel))
         .expect("spawn master browser thread");
-    commands.insert_resource(MasterBrowser {
+    net.master_browser = Some(MasterBrowser {
         state,
         refresh,
         cancel,
@@ -1110,118 +1071,103 @@ fn arm_master_browser(
     });
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct MasterMenuTransition<'w, 's> {
-    pending: ResMut<'w, PendingMasterMenuAction>,
-    intent: ResMut<'w, MasterLaunchIntent>,
-    role: ResMut<'w, frame::RuntimeRole>,
-    commands: Commands<'w, 's>,
-}
-
-impl MasterMenuTransition<'_, '_> {
-    fn apply(
-        mut self,
-        dvars: Res<frame::UiMenuDvars>,
-        settings: Res<frame::GameSettings>,
-        browser: Option<Res<MasterBrowser>>,
-        bridge: Option<Res<MasterBridge>>,
-    ) {
-        let Some(action) = self.pending.0.take() else {
+fn apply_master_menu_action(frame: &mut FrameState, net: &mut crate::NetState) {
+    let Some(action) = net.pending_master_menu_action.0.take() else {
+        return;
+    };
+    match action {
+        MasterMenuAction::Refresh => {
+            if let Some(browser) = net.master_browser.as_ref() {
+                browser.refresh();
+            }
             return;
-        };
-        match action {
-            MasterMenuAction::Refresh => {
-                if let Some(browser) = browser {
-                    browser.refresh();
-                }
-                return;
-            }
-            MasterMenuAction::SetPassword { password } => {
-                if let Some(bridge) = bridge {
-                    bridge.send(MasterBridgeCommand::SetPassword { password });
-                }
-                return;
-            }
-            MasterMenuAction::UpdateLobby { map, mode } => {
-                if let Some(bridge) = bridge {
-                    if let Some(families) = bridge.state().families()
-                        && let Err(error) = families.require_map(&map)
-                    {
-                        diag::warn!(Net, "{error}");
-                        return;
-                    }
-                    bridge.send(MasterBridgeCommand::UpdateLobby { map, mode });
-                } else {
-                    diag::warn!(Net, "master lobby update requested without a live bridge");
-                }
-                return;
-            }
-            MasterMenuAction::StartMatch { map, mode } => {
-                if let Some(bridge) = bridge {
-                    if let Some(families) = bridge.state().families()
-                        && let Err(error) = families.require_map(&map)
-                    {
-                        diag::warn!(Net, "{error}");
-                        return;
-                    }
-                    bridge.send(MasterBridgeCommand::StartMatch { map, mode });
-                } else {
-                    diag::warn!(Net, "master lobby start requested without a live bridge");
-                }
-                return;
-            }
-            MasterMenuAction::VoteToSkip => {
-                if let Some(bridge) = bridge {
-                    bridge.send(MasterBridgeCommand::VoteToSkip);
-                } else {
-                    diag::warn!(Net, "master lobby vote requested without a live bridge");
-                }
-                return;
-            }
-            MasterMenuAction::LeaveLobby => {
-                if let Some(bridge) = bridge {
-                    bridge.leave();
-                    self.commands.remove_resource::<MasterBridge>();
-                }
-                self.commands.remove_resource::<UdpAuthorityHub>();
-                self.commands.remove_resource::<UdpClientLink>();
-                let browser = match &self.intent.0 {
-                    MasterLaunchMode::Browser(config) => Some(config.clone()),
-                    MasterLaunchMode::Host(config) => Some(BrowserConfig {
-                        target: config.target.clone(),
-                        have: config.have.clone(),
-                    }),
-                    MasterLaunchMode::Join(config) => Some(BrowserConfig {
-                        target: config.target.clone(),
-                        have: config.have.clone(),
-                    }),
-                    MasterLaunchMode::Disabled => None,
-                };
-                if let Some(browser) = browser {
-                    self.intent.0 = MasterLaunchMode::Browser(browser);
-                }
-                *self.role = frame::RuntimeRole::Listen;
-                return;
-            }
-            MasterMenuAction::Host { .. } | MasterMenuAction::Join { .. } => {}
         }
-        let MasterLaunchMode::Browser(browser) = &self.intent.0 else {
+        MasterMenuAction::SetPassword { password } => {
+            if let Some(bridge) = net.master_bridge.as_ref() {
+                bridge.send(MasterBridgeCommand::SetPassword { password });
+            }
             return;
-        };
-        let browser = browser.clone();
-        match action {
-            MasterMenuAction::Refresh
-            | MasterMenuAction::SetPassword { .. }
-            | MasterMenuAction::UpdateLobby { .. }
-            | MasterMenuAction::StartMatch { .. }
-            | MasterMenuAction::VoteToSkip
-            | MasterMenuAction::LeaveLobby => unreachable!(),
-            MasterMenuAction::Host {
-                map,
-                mode,
-                password,
-            } => {
-                let requires = match frame::AssetFamilies::from_inventory(&browser.have, &dvars)
+        }
+        MasterMenuAction::UpdateLobby { map, mode } => {
+            if let Some(bridge) = net.master_bridge.as_ref() {
+                if let Some(families) = bridge.state().families()
+                    && let Err(error) = families.require_map(&map)
+                {
+                    diag::warn!(Net, "{error}");
+                    return;
+                }
+                bridge.send(MasterBridgeCommand::UpdateLobby { map, mode });
+            } else {
+                diag::warn!(Net, "master lobby update requested without a live bridge");
+            }
+            return;
+        }
+        MasterMenuAction::StartMatch { map, mode } => {
+            if let Some(bridge) = net.master_bridge.as_ref() {
+                if let Some(families) = bridge.state().families()
+                    && let Err(error) = families.require_map(&map)
+                {
+                    diag::warn!(Net, "{error}");
+                    return;
+                }
+                bridge.send(MasterBridgeCommand::StartMatch { map, mode });
+            } else {
+                diag::warn!(Net, "master lobby start requested without a live bridge");
+            }
+            return;
+        }
+        MasterMenuAction::VoteToSkip => {
+            if let Some(bridge) = net.master_bridge.as_ref() {
+                bridge.send(MasterBridgeCommand::VoteToSkip);
+            } else {
+                diag::warn!(Net, "master lobby vote requested without a live bridge");
+            }
+            return;
+        }
+        MasterMenuAction::LeaveLobby => {
+            if let Some(bridge) = net.master_bridge.take() {
+                bridge.leave();
+            }
+            net.udp_authority_hub = None;
+            net.udp_client_link = None;
+            let browser = match &net.master_launch_intent.0 {
+                MasterLaunchMode::Browser(config) => Some(config.clone()),
+                MasterLaunchMode::Host(config) => Some(BrowserConfig {
+                    target: config.target.clone(),
+                    have: config.have.clone(),
+                }),
+                MasterLaunchMode::Join(config) => Some(BrowserConfig {
+                    target: config.target.clone(),
+                    have: config.have.clone(),
+                }),
+                MasterLaunchMode::Disabled => None,
+            };
+            if let Some(browser) = browser {
+                net.master_launch_intent.0 = MasterLaunchMode::Browser(browser);
+            }
+            frame.role = frame::RuntimeRole::Listen;
+            return;
+        }
+        MasterMenuAction::Host { .. } | MasterMenuAction::Join { .. } => {}
+    }
+    let MasterLaunchMode::Browser(browser) = &net.master_launch_intent.0 else {
+        return;
+    };
+    let browser = browser.clone();
+    match action {
+        MasterMenuAction::Refresh
+        | MasterMenuAction::SetPassword { .. }
+        | MasterMenuAction::UpdateLobby { .. }
+        | MasterMenuAction::StartMatch { .. }
+        | MasterMenuAction::VoteToSkip
+        | MasterMenuAction::LeaveLobby => unreachable!(),
+        MasterMenuAction::Host {
+            map,
+            mode,
+            password,
+        } => {
+            let requires =
+                match frame::AssetFamilies::from_inventory(&browser.have, &frame.ui_menu_dvars)
                     .and_then(|families| {
                         families.require_map(&map)?;
                         Ok(families.value.0)
@@ -1232,53 +1178,42 @@ impl MasterMenuTransition<'_, '_> {
                         return;
                     }
                 };
-                self.intent.0 = MasterLaunchMode::Host(HostConfig {
-                    password,
-                    auto_start_map: false,
-                    target: browser.target,
-                    name: settings.player_name.clone(),
-                    map,
-                    mode,
-                    max_players: match parse_max_players() {
-                        Ok(value) => value,
-                        Err(error) => {
-                            diag::warn!(Net, "master host settings: {error}");
-                            return;
-                        }
-                    },
-                    requires,
-                    have: browser.have,
-                });
-                *self.role = frame::RuntimeRole::Listen;
-            }
-            MasterMenuAction::Join {
+            net.master_launch_intent.0 = MasterLaunchMode::Host(HostConfig {
                 password,
+                auto_start_map: false,
+                target: browser.target,
+                name: frame.settings.player_name.clone(),
+                map,
+                mode,
+                max_players: match parse_max_players() {
+                    Ok(value) => value,
+                    Err(error) => {
+                        diag::warn!(Net, "master host settings: {error}");
+                        return;
+                    }
+                },
+                requires,
+                have: browser.have,
+            });
+            frame.role = frame::RuntimeRole::Listen;
+        }
+        MasterMenuAction::Join {
+            password,
+            advert_id,
+            map,
+            mode,
+        } => {
+            net.master_launch_intent.0 = MasterLaunchMode::Join(JoinConfig {
+                password,
+                target: browser.target,
                 advert_id,
                 map,
                 mode,
-            } => {
-                self.intent.0 = MasterLaunchMode::Join(JoinConfig {
-                    password,
-                    target: browser.target,
-                    advert_id,
-                    map,
-                    mode,
-                    have: browser.have,
-                });
-                *self.role = frame::RuntimeRole::Client;
-            }
+                have: browser.have,
+            });
+            frame.role = frame::RuntimeRole::Client;
         }
     }
-}
-
-fn apply_master_menu_action(
-    transition: MasterMenuTransition,
-    dvars: Res<frame::UiMenuDvars>,
-    settings: Res<frame::GameSettings>,
-    browser: Option<Res<MasterBrowser>>,
-    bridge: Option<Res<MasterBridge>>,
-) {
-    transition.apply(dvars, settings, browser, bridge);
 }
 
 fn browser_worker(
@@ -1524,20 +1459,16 @@ fn spawn_worker(role: &'static str, kind: SessionKind, player_name: String) -> M
     }
 }
 
-fn apply_master_lifecycle(
-    bridge: Option<Res<MasterBridge>>,
-    mut hub: Option<ResMut<UdpAuthorityHub>>,
-    mut authority: Option<ResMut<AuthorityWorld>>,
-    mut pending_notify: Option<ResMut<crate::PendingGameNotify>>,
-) {
-    let Some(bridge) = bridge else {
+fn apply_master_lifecycle(net: &mut crate::NetState) {
+    let Some(bridge) = net.master_bridge.as_ref() else {
         return;
     };
     let state = bridge.state();
-    if let Some(hub) = hub.as_mut()
+    if let Some(hub) = net.udp_authority_hub.as_mut()
         && matches!(state, MasterBridgeState::Hosting { .. })
     {
-        let occupied: Vec<_> = authority
+        let occupied: Vec<_> = net
+            .authority_world
             .as_ref()
             .map(|authority| {
                 authority
@@ -1553,26 +1484,26 @@ fn apply_master_lifecycle(
     for fact in bridge.drain_facts() {
         match fact {
             MasterLifecycleFact::MemberLeft { member_id } => {
-                let name = hub.as_ref().and_then(|hub| {
+                let name = net.udp_authority_hub.as_ref().and_then(|hub| {
                     let client = hub.client_of_member(member_id)?;
-                    let authority = authority.as_ref()?;
+                    let authority = net.authority_world.as_ref()?;
                     Some(crate::client_name_string(&authority.0, client))
                 });
-                if let Some(hub) = hub.as_mut()
+                if let Some(hub) = net.udp_authority_hub.as_mut()
                     && let Some(client) = hub.retire_member(member_id)
-                    && let Some(authority) = authority.as_mut()
+                    && let Some(authority) = net.authority_world.as_mut()
                 {
                     authority.0.retire_client(client);
                 }
-                if let (Some(name), Some(pending)) = (name, pending_notify.as_mut()) {
-                    pending.push_left(name);
+                if let Some(name) = name {
+                    net.pending_game_notify.push_left(name);
                 }
             }
             MasterLifecycleFact::AdmissionFailed { member_id, reason } => {
                 diag::warn!(Net, "admission failed for member {member_id}: {reason}");
-                if let Some(hub) = hub.as_mut()
+                if let Some(hub) = net.udp_authority_hub.as_mut()
                     && let Some(client) = hub.deny_member(member_id)
-                    && let Some(authority) = authority.as_mut()
+                    && let Some(authority) = net.authority_world.as_mut()
                 {
                     authority.0.retire_client(client);
                 }
@@ -1580,7 +1511,7 @@ fn apply_master_lifecycle(
             MasterLifecycleFact::SessionClosed { .. } => {}
         }
     }
-    if let Some(hub) = hub.as_mut() {
+    if let Some(hub) = net.udp_authority_hub.as_mut() {
         for admission in hub.take_committed_admissions() {
             let client = hub.client_of_member(admission.member_id);
             bridge.admit_enter(
@@ -1594,115 +1525,91 @@ fn apply_master_lifecycle(
     }
 }
 
-#[derive(Resource, Default)]
-struct ReportedAuthorityProgress(Option<(u64, frame::MatchKey, sim::Tick)>);
-
-#[derive(Resource, Default)]
-struct HostedWorldStart(Option<(u64, frame::MatchKey)>);
-
-pub fn register_master_bridge(app: &mut App) {
-    app.scoped::<ReportedAuthorityProgress>(frame::MatchScope::Live)
-        .scoped::<HostedWorldStart>(frame::MatchScope::Live)
-        .init_resource::<PendingMasterMenuAction>()
-        .add_systems(
-            PreUpdate,
-            population::poll_communities.in_set(crate::ClientSet::Load),
-        )
-        .add_systems(
-            PreUpdate,
-            (arm_master_browser, apply_master_menu_action)
-                .chain()
-                .in_set(crate::ClientSet::Load),
-        )
-        .add_systems(
-            PreUpdate,
-            (
-                arm_master_bridge,
-                open_hosted_epoch_when_world_is_live.in_set(frame::InMatch),
-                apply_master_lifecycle,
-            )
-                .chain()
-                .in_set(crate::ClientSet::Load),
-        )
-        .add_systems(
-            PreUpdate,
-            crate::signon::drive_match_boundary
-                .in_set(crate::ClientSet::Load)
-                .after(frame::SessionSwapApplied),
-        )
-        .add_systems(Update, observe_master_bridge.in_set(crate::ClientSet::Diag));
-    {
-        app.add_systems(
-            FixedUpdate,
-            refresh_relay_authority_hello.in_set(crate::AuthoritySet::Advance),
-        );
-        app.add_systems(
-            FixedUpdate,
-            report_committed_authority_progress
-                .in_set(frame::InMatch)
-                .after(crate::AuthoritySet::Snapshot),
-        );
+pub(crate) fn step_master_preupdate(frame: &mut FrameState, net: &mut crate::NetState) {
+    if !net.master_launch_intent.enabled() {
+        return;
     }
+    population::poll_communities(frame, net);
+    arm_master_browser(net);
+    apply_master_menu_action(frame, net);
+    arm_master_bridge(frame, net);
+    if frame.in_match() {
+        open_hosted_epoch_when_world_is_live(frame, net);
+    }
+    apply_master_lifecycle(net);
 }
 
-fn report_committed_authority_progress(
-    bridge: Option<Res<MasterBridge>>,
-    server_tick: Option<Res<crate::authority::runtime::ServerTick>>,
-    hold: Option<Res<crate::AuthorityLoadHold>>,
-    installed: Option<Res<frame::InstalledMatch>>,
-    mut reported: ResMut<ReportedAuthorityProgress>,
-) {
-    let Some(bridge) = bridge else {
+pub(crate) fn step_master_fixed_advance(net: &mut crate::NetState) {
+    if !net.master_launch_intent.enabled() {
+        return;
+    }
+    refresh_relay_authority_hello(net);
+}
+
+pub(crate) fn step_master_fixed_snapshot(frame: &FrameState, net: &mut crate::NetState) {
+    if !net.master_launch_intent.enabled() || !frame.in_match() {
+        return;
+    }
+    report_committed_authority_progress(frame, net);
+}
+
+pub(crate) fn step_master_diag(net: &mut crate::NetState) {
+    if !net.master_launch_intent.enabled() {
+        return;
+    }
+    observe_master_bridge(net);
+}
+
+fn report_committed_authority_progress(frame: &FrameState, net: &mut crate::NetState) {
+    let Some(bridge) = net.master_bridge.as_ref() else {
         return;
     };
-    if hold.is_some_and(|hold| hold.0) {
+    if net.authority_load_hold.0 {
         return;
     }
     let (Some(installed), Some(tick)) = (
-        installed,
-        server_tick
-            .as_ref()
-            .and_then(|tick| tick.0.as_ref())
-            .map(|tick| tick.snapshot.tick),
+        frame.installed_match.as_ref(),
+        net.server_tick.0.as_ref().map(|tick| tick.snapshot.tick),
     ) else {
         return;
     };
     let context = (bridge.incarnation(), installed.match_key);
-    if reported.0.is_some_and(|(incarnation, key, previous)| {
-        (incarnation, key) == context && tick.0 <= previous.0
-    }) {
+    if net
+        .reported_authority_progress
+        .is_some_and(|(incarnation, key, previous)| {
+            (incarnation, key) == context && tick.0 <= previous.0
+        })
+    {
         return;
     }
-    reported.0 = Some((context.0, context.1, tick));
+    net.reported_authority_progress = Some((context.0, context.1, tick));
     bridge.report_authority_progress();
 }
 
-fn open_hosted_epoch_when_world_is_live(
-    bridge: Option<Res<MasterBridge>>,
-    intent: Res<MasterLaunchIntent>,
-    admission: Res<crate::ClientAdmission>,
-    has_world: Option<Res<frame::LifecycleState>>,
-    hold: Option<Res<crate::AuthorityLoadHold>>,
-    mut sent: ResMut<HostedWorldStart>,
-) {
-    let Some(bridge) = bridge else {
+fn open_hosted_epoch_when_world_is_live(frame: &FrameState, net: &mut crate::NetState) {
+    let Some(bridge) = net.master_bridge.as_ref() else {
         return;
     };
-    let MasterLaunchMode::Host(config) = &intent.0 else {
+    let MasterLaunchMode::Host(config) = &net.master_launch_intent.0 else {
         return;
     };
     if !config.auto_start_map
-        || !has_world.is_some_and(|world| world.scope == frame::MatchScope::Live)
-        || hold.is_some_and(|hold| hold.0)
+        || frame.lifecycle.scope != frame::MatchScope::Live
+        || net.authority_load_hold.0
     {
         return;
     }
 
-    let Some(load) = admission.core.installed().filter(|load| load.is_none()) else {
+    let Some(load) = net
+        .client_admission
+        .core
+        .installed()
+        .filter(|load| load.is_none())
+    else {
         return;
     };
     let key = (bridge.incarnation(), load);
-    if sent.0 == Some(key) {
+    if net.hosted_world_start == Some(key) {
         return;
     }
     let MasterBridgeState::Hosting {
@@ -1712,16 +1619,11 @@ fn open_hosted_epoch_when_world_is_live(
         return;
     };
     bridge.start_hosted_match(config.map.clone(), config.mode.clone());
-    sent.0 = Some(key);
+    net.hosted_world_start = Some(key);
 }
 
-fn observe_master_bridge(
-    bridge: Option<Res<MasterBridge>>,
-    mut previous: Local<Option<MasterBridgeState>>,
-    mut seen_start: Local<Option<(AdvertId, u32)>>,
-    mut pending_start: ResMut<MasterMatchStart>,
-) {
-    let Some(bridge) = bridge else {
+fn observe_master_bridge(net: &mut crate::NetState) {
+    let Some(bridge) = net.master_bridge.as_ref() else {
         return;
     };
     for result in bridge.take_operation_results() {
@@ -1736,18 +1638,18 @@ fn observe_master_bridge(
     let identity = current.identity();
     if current.in_match()
         && observe_live_start(true, identity.epoch)
-        && seen_start.as_ref() != Some(&(identity.room_id, identity.epoch))
+        && net.master_seen_start.as_ref() != Some(&(identity.room_id, identity.epoch))
         && let (Some(map), Some(mode)) = (current.map(), current.mode())
     {
-        pending_start.0 = Some(MasterMatchOffer {
+        net.master_match_start.0 = Some(MasterMatchOffer {
             map: map.to_owned(),
             mode: mode.to_owned(),
             match_key: identity.match_key(),
             families: current.families().expect("live room asset families"),
         });
-        *seen_start = Some((identity.room_id, identity.epoch));
+        net.master_seen_start = Some((identity.room_id, identity.epoch));
     }
-    if previous.as_ref() == Some(&current) {
+    if net.master_previous_state.as_ref() == Some(&current) {
         return;
     }
     match &current {
@@ -1785,7 +1687,7 @@ fn observe_master_bridge(
             diag::warn!(Net, "master status file: {error}");
         }
     }
-    *previous = Some(current);
+    net.master_previous_state = Some(current);
 }
 
 fn host_transition_event(line: &str) -> &str {
@@ -3815,18 +3717,11 @@ fn handshake_for_match(
     Some(HandshakeHello::current(content))
 }
 
-fn refresh_relay_authority_hello(
-    hub: Option<ResMut<UdpAuthorityHub>>,
-    authority: Option<Res<AuthorityWorld>>,
-    descriptor: Option<Res<MatchDescriptor>>,
-) {
-    let Some(mut hub) = hub else {
+fn refresh_relay_authority_hello(net: &mut crate::NetState) {
+    let Some(descriptor) = net.match_descriptor.as_ref() else {
         return;
     };
-    let Some(descriptor) = descriptor.as_deref() else {
-        return;
-    };
-    let Some(authority) = authority else {
+    let Some(authority) = net.authority_world.as_ref() else {
         return;
     };
     let Some(hello) = handshake_for_match(
@@ -3836,6 +3731,9 @@ fn refresh_relay_authority_hello(
             .then(|| ContentFingerprint::from_world(&authority.0)),
         Some(descriptor),
     ) else {
+        return;
+    };
+    let Some(hub) = net.udp_authority_hub.as_mut() else {
         return;
     };
     let content = hello.content;

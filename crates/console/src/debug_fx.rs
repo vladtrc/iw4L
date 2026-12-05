@@ -1,8 +1,6 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use render_fx::FxDumpRequest;
 
-use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_debug_fx_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("fx_dump").is_none() {
@@ -14,11 +12,11 @@ pub(crate) fn register_debug_fx_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_debug_fx_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
-    mut dump: Option<ResMut<FxDumpRequest>>,
+    commands: &[ConsoleCommand],
+    console: &mut ConsoleState,
+    settings: &ConsoleSettings,
+    line: &mut ConsoleLine,
+    dump: &mut FxDumpRequest,
 ) {
     let capacity = settings.log_capacity;
     let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
@@ -27,18 +25,10 @@ pub(crate) fn route_debug_fx_commands(
         console.echo(msg, capacity);
     };
 
-    for cmd in events.read() {
+    for cmd in commands {
         if cmd.name != "fx_dump" {
             continue;
         }
-        let Some(dump) = dump.as_deref_mut() else {
-            echo(
-                "fx_dump: render FX dump request missing (no RenderPlugin)".into(),
-                &mut console,
-                &mut line,
-            );
-            continue;
-        };
         match cmd.args.as_slice() {
             [] => {}
             [radius] => match radius.parse::<f32>() {
@@ -46,14 +36,14 @@ pub(crate) fn route_debug_fx_commands(
                 _ => {
                     echo(
                         format!("usage: fx_dump [radius] (got `{radius}`)"),
-                        &mut console,
-                        &mut line,
+                        console,
+                        line,
                     );
                     continue;
                 }
             },
             _ => {
-                echo("usage: fx_dump [radius]".into(), &mut console, &mut line);
+                echo("usage: fx_dump [radius]".into(), console, line);
                 continue;
             }
         }
@@ -63,8 +53,8 @@ pub(crate) fn route_debug_fx_commands(
                 "fx_dump: queued radius={:.0} (next Effects tick)",
                 dump.radius
             ),
-            &mut console,
-            &mut line,
+            console,
+            line,
         );
     }
 }

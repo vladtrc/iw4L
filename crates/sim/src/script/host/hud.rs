@@ -1,8 +1,8 @@
 use super::args::{arg, float, int, optional, string};
 use super::entities::{EntityKind, HudAudience};
 use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 use hud_iw4::{
     HE_TYPE_CLOCK_DOWN, HE_TYPE_CLOCK_UP, HE_TYPE_MATERIAL, HE_TYPE_PLAYERNAME,
     HE_TYPE_TENTHS_TIMER_DOWN, HE_TYPE_TENTHS_TIMER_STATIC, HE_TYPE_TENTHS_TIMER_UP, HE_TYPE_TEXT,
@@ -86,8 +86,7 @@ const DEFAULTS: HudDefaultInitializers = &[
 ];
 
 fn now_ms(world: &World) -> i32 {
-    let tick = world
-        .get_resource::<crate::step::StepRequest>()
+    let tick = world.step_request.as_ref()
         .map_or(0, |r| r.tick.0);
     i32::try_from(u64::from(tick) * u64::from(crate::MATCH_TICK_MS)).unwrap_or(i32::MAX)
 }
@@ -112,17 +111,16 @@ pub(crate) fn new_hud_elem(world: &mut World, audience: HudAudience) -> Result<V
         HudAudience::Client(client) => (*client as i32, 0),
     };
     let id = world
-        .resource_mut::<RoundScript>()
-        .create_entity(EntityKind::HudElem, "hudelem")?;
+        .round_script.create_entity(EntityKind::HudElem, "hudelem")?;
     let Some(slot) = crate::hudelem::alloc_hud_elem(
         FrameWorld::from_world(world).hud_elem_slots_mut(),
         client_num,
         team,
     ) else {
-        world.resource_mut::<RoundScript>().delete_entity(id);
+        world.round_script.delete_entity(id);
         return Err("no free hud elems".into());
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     for (name, value) in DEFAULTS {
         runtime.set_object_field(id, name, value());
     }
@@ -132,15 +130,15 @@ pub(crate) fn new_hud_elem(world: &mut World, audience: HudAudience) -> Result<V
 }
 
 pub(crate) fn destroy(world: &mut World, id: u64) {
-    let slot = world.resource_mut::<RoundScript>().hud_slots.remove(&id);
+    let slot = world.round_script.hud_slots.remove(&id);
     if let Some(slot) = slot {
         crate::hudelem::free_hud_elem(FrameWorld::from_world(world).hud_elem_slots_mut(), slot);
     }
-    world.resource_mut::<RoundScript>().delete_entity(id);
+    world.round_script.delete_entity(id);
 }
 
 fn slot_of(world: &World, receiver: &Value) -> Result<(u64, usize), String> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     match runtime.entity(receiver) {
         Some((id, e)) if e.kind == EntityKind::HudElem => runtime
             .hud_slots
@@ -251,7 +249,7 @@ pub(crate) fn store_field(
     name: &str,
     value: &Value,
 ) -> Result<(), String> {
-    let Some(&slot) = world.resource::<RoundScript>().hud_slots.get(&id) else {
+    let Some(&slot) = world.round_script.hud_slots.get(&id) else {
         return Ok(());
     };
     let label = if name == "label" {
@@ -353,7 +351,7 @@ fn clock(world: &mut World, receiver: &Value, args: &[Value], kind: i32) -> Resu
 
 fn plain_text(world: &mut World, value: &Value) -> String {
     let player = match value {
-        Value::Object(id) => world.resource::<RoundScript>().player_client(*id),
+        Value::Object(id) => world.round_script.player_client(*id),
         _ => None,
     };
     let name = player.and_then(|client| super::players::load_field(world, client, "name"));
@@ -498,7 +496,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             s.elem = crate::hudelem::default_hud_elem();
             s.archived = 1;
         });
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         for (name, value) in DEFAULTS {
             runtime.set_object_field(id, name, value());
         }
@@ -592,7 +590,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "settargetent", |world, receiver, args| {
         let (_, slot) = slot_of(world, receiver)?;
-        let number = match world.resource::<RoundScript>().entity(arg(args, 0)?) {
+        let number = match world.round_script.entity(arg(args, 0)?) {
             Some((_, e)) if e.kind != EntityKind::HudElem && e.number >= 0 => e.number,
             _ => return Err("setTargetEnt needs an entity".into()),
         };
@@ -734,7 +732,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = super::natives::engine::entity_id(world, receiver)?;
             let visible = optional(args, 0, int)?.unwrap_or(1) != 0;
-            world.resource_mut::<RoundScript>().set_object_field(
+            world.round_script.set_object_field(
                 id,
                 "motion_tracker_visible",
                 Value::Int(visible.into()),

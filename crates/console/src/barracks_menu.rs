@@ -1,5 +1,4 @@
 use crate::{CommandSpec, ConsoleRegistry};
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::UiMenuDvars;
 use ui::barracks::{BarracksProfile, reward_rows};

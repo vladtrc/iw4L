@@ -1,9 +1,6 @@
 use frame::collections::HashSet;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
-use frame::clock::prelude::*;
 use dpvs_iw4::{
     AabbCullStats, AabbTreeCull, BspDrawSurfCensus, BspDrawSurfRun, CellClipPlanes, DpvsPlanes,
     DpvsVisData, GfxDrawSurf, VisBits, WalkScratch, add_aabb_tree_surfaces_in_frustum,
@@ -17,7 +14,7 @@ use crate::prepare::scene::world::{
     WorldScene,
 };
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DpvsFrameStats {
     pub eye_cell: Option<usize>,
 
@@ -108,22 +105,6 @@ fn single_cell_from_env() -> bool {
     )
 }
 
-#[derive(Component)]
-pub struct WorldMeshEntity;
-
-#[derive(Component)]
-#[require(frame::ScopedEntity<frame::MatchScope> = frame::ScopedEntity(frame::MatchScope::Live))]
-pub struct StaticModelEntity;
-
-#[derive(Component)]
-#[require(frame::ScopedEntity<frame::MatchScope> = frame::ScopedEntity(frame::MatchScope::Live))]
-pub struct ScriptModelEntity;
-
-pub use render_scene::DynEntModelEntity;
-
-#[derive(Component)]
-pub struct ScriptModelGameObject(pub String);
-
 /// The eye as each world of a projectile_flight atlas sees it: carried through the
 /// doors into the world whose slab holds the model. Outside an atlas every
 /// model sees the eye itself.
@@ -174,20 +155,31 @@ impl WorldEyes {
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct StaticModelCullView<'w> {
-    prepared: Res<'w, PreparedSceneView>,
-    lock_pvs: Res<'w, crate::prepare::scene::view_parms::RLockPvs>,
-    lod_ramp: Res<'w, crate::prepare::scene::smodel_geom_cache::LodRampDvar>,
+    prepared: &'w PreparedSceneView,
+    lock_pvs: &'w crate::prepare::scene::view_parms::RLockPvs,
+    lod_ramp: &'w crate::prepare::scene::smodel_geom_cache::LodRampDvar,
 }
 
-impl StaticModelCullView<'_> {
+impl<'w> StaticModelCullView<'w> {
+    pub(crate) fn new(
+        prepared: &'w PreparedSceneView,
+        lock_pvs: &'w crate::prepare::scene::view_parms::RLockPvs,
+        lod_ramp: &'w crate::prepare::scene::smodel_geom_cache::LodRampDvar,
+    ) -> Self {
+        Self {
+            prepared,
+            lock_pvs,
+            lod_ramp,
+        }
+    }
+
     pub(crate) fn eyes(&self, scene: &WorldScene) -> WorldEyes {
         WorldEyes::new(
             Some(scene),
             self.prepared
                 .ready
-                .then_some(self.lock_pvs.dpvs_eye(&self.prepared)),
+                .then_some(self.lock_pvs.dpvs_eye(self.prepared)),
         )
     }
 
@@ -419,25 +411,27 @@ impl PortalCullFrame<'_> {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub fn apply_dpvs_cull(
-    mut scene: ResMut<WorldScene>,
-    portal_controls: Res<render_scene::PortalRenderControls>,
-    time: Res<Time<Real>>,
-    active: Option<Res<net::GameActive>>,
-    time_strategy: Res<frame::clock::TimeUpdateStrategy>,
-    mut budget: Local<render_frame::portal_budget::PortalBudget>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    mut scratch: Local<PortalCullScratch>,
-    occlusion: Local<render_frame::portal_occlusion::PortalOcclusionHistory>,
-    mut stats: ResMut<DpvsFrameStats>,
-    mut published_vis: ResMut<render_scene::PublishedCellVis>,
-    prepared: Res<PreparedSceneView>,
-    lock_pvs: Res<crate::prepare::scene::view_parms::RLockPvs>,
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
+    let Some(scene) = frontend.world_scene.as_mut() else {
+        return;
+    };
+    let portal_controls = &scene_state.portal_controls;
+    let time = &frame.time_real;
+    let active = &net.game_active;
+    let time_strategy = &frame.time_strategy;
+    let budget = &mut frontend.dpvs_portal_budget;
+    let presented = &net.presented;
+    let scratch = &mut frontend.dpvs_portal_scratch;
+    let occlusion = &frontend.dpvs_portal_occlusion;
+    let stats = &mut frontend.dpvs_frame_stats;
+    let published_vis = &mut scene_state.published_cell_vis;
+    let prepared = &scene_state.prepared_scene_view;
+    let lock_pvs = &scene_state.r_lock_pvs;
     let _cull = perf::span!("cull", "iw4l.render");
     // Emit zeroes too: a frame without portals must not retain the previous
     // frame's plan counts in a trace viewer.
@@ -470,12 +464,12 @@ pub fn apply_dpvs_cull(
     let cull_ready = scene
         .cull
         .as_ref()
-        .is_some_and(|cull| cull.batch_count > 0 || !cull.static_model_entities.is_empty());
+        .is_some_and(|cull| cull.batch_count > 0 || !cull.static_model_present.is_empty());
     let effective_settings = budget.update(
         generation,
         time.delta_secs_f64(),
         matches!(*time_strategy, frame::clock::TimeUpdateStrategy::Automatic)
-            && active.as_ref().is_some_and(|active| active.get())
+            && active.get()
             && prepared.ready
             && portaled
             && cull_ready,
@@ -519,7 +513,7 @@ pub fn apply_dpvs_cull(
         aspect,
     };
     let mut portal_cull = PortalCullFrame {
-        scratch: &mut scratch,
+        scratch,
         cells: Vec::new(),
     };
     let mut portal_view = portal_description.map(|(pairs, count, surfaces)| {
@@ -543,8 +537,7 @@ pub fn apply_dpvs_cull(
             },
             effective_settings,
             presented
-                .as_ref()
-                .and_then(|p| p.snapshot())
+                .snapshot()
                 .map_or(&[], |s| {
                     s.meta.world_objects.portal_blocked_exits.as_slice()
                 }),
@@ -705,7 +698,7 @@ pub fn apply_dpvs_cull(
     cull.surface_vis.clear();
     cull.surface_vis.resize(surf_count, 0);
     cull.smodel_vis.clear();
-    cull.smodel_vis.resize(cull.static_model_entities.len(), 0);
+    cull.smodel_vis.resize(cull.static_model_present.len(), 0);
     cull.draws.items.clear();
     cull.draws.g0_surfs.clear();
     stats.g0_world_surfs.clear();
@@ -1274,26 +1267,39 @@ impl PortalCullFrame<'_> {
     }
 }
 
-pub(crate) fn log_script_model_gaps_once(
-    props: Query<&ScriptModelGameObject>,
-    mut done: Local<bool>,
+pub fn log_script_model_gaps_once(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    if *done || props.is_empty() {
+    let props = &scene_state.script_models;
+    let done = &mut frontend.logged_script_model_gaps;
+    if *done {
+        return;
+    }
+    let tagged: Vec<&str> = props
+        .iter()
+        .map(|entry| entry.instance.metadata.gameobject.as_str())
+        .filter(|name| !name.is_empty())
+        .collect();
+    if tagged.is_empty() {
         return;
     }
     *done = true;
-    let mut names: Vec<&str> = props.iter().map(|prop| prop.0.as_str()).collect();
+    let count = tagged.len();
+    let mut names = tagged;
     names.sort_unstable();
     names.dedup();
     diag::info!(
         World,
         "script_model gameobjects after _gameobjects::main: {} props kept, tags={:?}",
-        props.iter().count(),
+        count,
         names
     );
 }
 
-pub(crate) fn log_dpvs_stats_once(stats: Res<DpvsFrameStats>, mut done: Local<bool>) {
+pub fn log_dpvs_stats_once(frontend: &mut crate::RenderFrontendState) {
+    let stats = &frontend.dpvs_frame_stats;
+    let done = &mut frontend.logged_dpvs_stats;
     if *done || stats.unculled_triangles == 0 {
         return;
     }

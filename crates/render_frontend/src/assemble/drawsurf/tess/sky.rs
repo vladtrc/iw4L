@@ -1,12 +1,9 @@
 use super::smodel::{SmodelGpuPlan, SmodelPassMaterial, pack_smodel_meshes, runtime_maps};
 use super::xmodel::XModelSurfaceDraw;
-use crate::prepare::scene::{spawn::WorldSpawnJob, world::WorldScene};
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use render_frame::SourceRevisions;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct SkyModelDrawPlan {
     pub geometry: SmodelGpuPlan,
     pub draws: Vec<XModelSurfaceDraw>,
@@ -16,18 +13,14 @@ pub struct SkyModelDrawPlan {
     pub revisions: SourceRevisions,
 }
 
-pub fn build_sky_model_draw_plan(
-    mut commands: Commands,
-    scene: Option<Res<WorldScene>>,
-    job: Option<Res<WorldSpawnJob>>,
-    existing: Option<Res<SkyModelDrawPlan>>,
-) {
-    if existing.is_some() {
+pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
+    if frontend.sky_model_draw_plan.is_some() {
         return;
     }
-    let (Some(scene), Some(job)) = (scene, job) else {
+    let Some(scene) = frontend.world_scene.as_ref() else {
         return;
     };
+    let job = &frontend.world_spawn_job;
     if scene.sky_models.is_empty() {
         return;
     }
@@ -115,18 +108,12 @@ pub fn build_sky_model_draw_plan(
     );
     revisions.bump_surfaces();
     revisions.bump_draws();
-    commands.queue(move |world: &mut World| {
-        frame::scope::insert(
-            world,
-            SkyModelDrawPlan {
-                geometry,
-                draws,
-                worlds,
-                generation: 1,
-                revisions,
-            },
-            frame::MatchScope::Live,
-        );
+    frontend.sky_model_draw_plan = Some(SkyModelDrawPlan {
+        geometry,
+        draws,
+        worlds,
+        generation: 1,
+        revisions,
     });
 }
 

@@ -2,22 +2,21 @@ use render_scene::TextureHandle;
 use std::collections::HashMap;
 
 use asset_game::FxDefinitions;
-use bevy_ecs::prelude::*;
 use fx::FxSystemHost;
 use fx_iw4::FxPostLight;
 
 use crate::present::FxElemInfoCache;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PreparedFxCatalog(pub FxDefinitions);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PreparedFxModels(pub asset_game::FxModelCatalog);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PreparedFxElemInfos(pub FxElemInfoCache);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PreparedImpactFx {
     pub map: Option<asset_game::OwnedFxImpactTable>,
     pub families: Vec<asset_game::OwnedFxImpactTable>,
@@ -35,7 +34,7 @@ impl PreparedImpactFx {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FxWorldColorImages {
     pub motion_tracker: [Option<crate::drawsurf::tess::fx::FxPassMaterial>; 4],
     pub colors: HashMap<String, TextureHandle>,
@@ -46,7 +45,7 @@ pub struct FxWorldColorImages {
     pub mark_keys_by_asset: HashMap<usize, (u8, u16)>,
 }
 
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct FxDumpRequest {
     pub pending: bool,
     pub radius: f32,
@@ -61,7 +60,7 @@ impl Default for FxDumpRequest {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct FxMarkDvars {
     pub fx_marks: bool,
     pub fx_marks_smodels: bool,
@@ -83,7 +82,7 @@ impl Default for FxMarkDvars {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct LaserDvars {
     pub light: bool,
     pub range: f32,
@@ -104,13 +103,13 @@ impl Default for LaserDvars {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HostFxDlights {
     pub scene: Vec<lighting_iw4::GfxLightPack>,
     pub cap_full: u32,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct HostFxPostLights {
     pub queued: Vec<FxPostLight>,
     pub cap_full: u32,
@@ -136,12 +135,11 @@ pub struct PresentedVehicleFxRow {
     pub fx_spawn_def: Option<String>,
 }
 
-#[derive(Resource, Default, Debug)]
+#[derive(Default, Debug)]
 pub struct PresentedVehicleFx {
     pub by_id: HashMap<u32, PresentedVehicleFxRow>,
 }
 
-#[derive(Resource)]
 pub struct HostFxSystem(pub FxSystemHost);
 
 impl Default for HostFxSystem {
@@ -150,7 +148,7 @@ impl Default for HostFxSystem {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FxJournalCursor {
     pub logged: bool,
     pub impact_played: u32,
@@ -183,7 +181,7 @@ pub struct FxJournalCursor {
     pub skipped_not_emissive: u32,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct CombatFxDump {
     pub muzzle_gap: u32,
     pub muzzle_played: u32,
@@ -267,5 +265,5 @@ pub struct CombatFxDump {
     pub beam_miss_unprepared: u32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FxCameraOrigin(pub [f32; 3]);

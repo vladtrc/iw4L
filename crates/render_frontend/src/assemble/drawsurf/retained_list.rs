@@ -21,8 +21,6 @@ use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, SmodelPlacement, smodel_ca
 use super::tess::xmodel::{XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan};
 use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use common::world_surface_rank;
 use dpvs_iw4::{GfxDrawSurf, pack_xmodel_rigid_skinned_draw_surf};
@@ -30,7 +28,7 @@ use std::collections::HashSet;
 
 pub use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind, SmodelPretessRange};
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SunShadowCasterPlan {
     pub generation_id: super::MaterialGenerationId,
     pub items: Vec<RetainedDrawItem>,

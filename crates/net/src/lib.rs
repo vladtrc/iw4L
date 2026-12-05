@@ -12,6 +12,8 @@ pub mod policy;
 pub mod schedule;
 pub mod session_core;
 pub mod signon;
+pub mod state;
+pub use state::{DispatchedEntityEvents, NetState};
 pub mod svc_gamenotify;
 mod svc_objective;
 pub mod svc_playercard;
@@ -51,15 +53,15 @@ pub use client::presentation::centity_runtime::{
     remote_body_submits, remote_pose_sample,
 };
 pub use client::presentation::entities::{
-    CEntity, CEntityBirthCensus, CEntitySlots, CLIENT_ENTITY_SLOT_COUNT, register_client_entities,
-    sync_client_entities,
+    CEntity, CEntityBirthCensus, CEntityEntry, CEntityId, CEntityRetired, CEntitySlots,
+    CLIENT_ENTITY_SLOT_COUNT, PredictedProjectileEntry, sync_client_entities,
 };
 pub use client::presentation::entity_event_dispatch::{
     AppliedEntityEventWalk, DispatchedEntityEvent, EntityBulletHit, EntityEjectBrass,
     EntityEventCursor, EntityEventDomain, EntityEventSound, EntityExplosion, EntityGrenadeContact,
     EntityMeleeBlood, EntityMovementSound, EntityObituary, EntityPhysicsSphere, EntityPlayFx,
     EntityResetAds, EntityRumble, EntityWeaponFire, UnsupportedEntityEvents, WeaponFirePing,
-    WeaponFirePingBus, register_entity_event_dispatch,
+    WeaponFirePingBus,
 };
 pub use client::presentation::entity_event_registry::{
     EV_DISPATCH_REGISTRY, EntityEventDispatch, EntityEventRow, ev_dispatch_row,
@@ -82,16 +84,13 @@ pub use client::runtime::{
     ReliableControlEvent, RemoteProxyState, WeaponSelect, advance_cg_frame_clock,
     advance_cls_realtime, arm_listen_prediction, cycle_weapon_select, follow_held_weapon_select,
     listen_prediction_needs_content, predict_local_move, publish_presented, receive_ticks,
-    reconcile_prediction, register_client_runtime, register_listen_prediction_arm,
+    reconcile_prediction,
     sample_client_input, send_pending_commands,
 };
 pub use plugin::NetPlugin;
 pub use policy::seat::{
     ActiveKillcams, KillcamSession, SeatSample, apply_seat_to_snapshot, killcam_seconds_to_ms,
     sample_killcam_seat, snapshot_and_sample_for_viewer, snapshot_for_viewer,
-};
-pub use schedule::{
-    AuthoritySet, ClientSet, PresentedPublished, configure_authority_sets, configure_client_sets,
 };
 pub use session_core::{
     ClientMatchCore, FailStage, HostMatchApply, HostMatchCore, HostMatchEffect, HostMatchEvent,

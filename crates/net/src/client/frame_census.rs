@@ -1,12 +1,6 @@
 use std::time::Instant;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-
-use crate::schedule::ClientSet;
-use frame::ClientEdge;
-
-fn stamp_client_edge<const EDGE: u8>() {
+pub(crate) fn stamp_client_edge<const EDGE: u8>() {
     if EDGE > 2 {
         client_toc_span(EDGE as usize - 1).end();
     }
@@ -21,7 +15,7 @@ fn stamp_client_edge<const EDGE: u8>() {
     }
 }
 
-fn stamp_preupdate_edge<const EDGE: u8>() {
+pub(crate) fn stamp_preupdate_edge<const EDGE: u8>() {
     if EDGE == 0 {
         perf::span!("PreUpdate", "iw4l.sim", begin);
     }
@@ -52,30 +46,9 @@ fn client_toc_span(slot: usize) -> perf::Span {
     }
 }
 
-fn register_phase_census(app: &mut App) {
-    macro_rules! seams {
-        ($($edge:literal),* $(,)?) => {$(
-            app.add_systems(
-                Update,
-                stamp_client_edge::<$edge>.in_set(ClientEdge($edge)),
-            );
-        )*};
-    }
-    seams!(2, 3, 4, 5, 6, 7, 8, 9, 10);
-    app.add_systems(
-        PreUpdate,
-        (
-            stamp_preupdate_edge::<0>.in_set(ClientEdge(0)),
-            stamp_preupdate_edge::<1>.in_set(ClientEdge(1)),
-            stamp_preupdate_edge::<2>.in_set(ClientEdge(2)),
-            begin_update_census.before(ClientSet::Load),
-        ),
-    );
-}
-
 pub const HUD_STAGE_N: usize = 9;
 
-#[derive(Resource, Debug, Default, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct UpdatePhaseCensus {
     pub present_started: Option<Instant>,
 
@@ -103,11 +76,11 @@ pub struct UpdatePhaseCensus {
     pub publish_presented_ms: Option<f32>,
 }
 
-fn begin_update_census(mut census: ResMut<UpdatePhaseCensus>) {
+pub(crate) fn begin_update_census(census: &mut UpdatePhaseCensus) {
     *census = UpdatePhaseCensus::default();
 }
 
-fn begin_present_census(mut census: ResMut<UpdatePhaseCensus>) {
+pub(crate) fn begin_present_census(census: &mut UpdatePhaseCensus) {
     census.present_started = Some(Instant::now());
 }
 
@@ -138,7 +111,7 @@ fn begin_present_census(mut census: ResMut<UpdatePhaseCensus>) {
 /// `hud_stage_max_schedule_interval` is the largest of the nine gaps inside
 /// `hud_surfaces_schedule_interval`, not a phase beside it: adding it to the
 /// others would count that time twice.
-fn publish_present_census(census: Res<UpdatePhaseCensus>) {
+pub(crate) fn publish_present_census(census: &UpdatePhaseCensus) {
     if !perf::recording() {
         return;
     }
@@ -196,18 +169,5 @@ fn publish_present_census(census: Res<UpdatePhaseCensus>) {
     emit(
         perf::counter!("ui_hud_visibility", "iw4l.render", handle),
         census.hud_visibility_ms,
-    );
-}
-
-pub fn register_update_phase_census(app: &mut App) {
-    register_phase_census(app);
-    app.init_resource::<UpdatePhaseCensus>().add_systems(
-        Update,
-        (
-            begin_present_census.in_set(ClientSet::Send),
-            // After both phases it measures — `Ui` runs after `Present`, and
-            // `Diag` after `Ui` — and before the next frame's reset.
-            publish_present_census.in_set(ClientSet::Diag),
-        ),
     );
 }

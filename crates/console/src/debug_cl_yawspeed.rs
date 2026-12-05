@@ -1,8 +1,6 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use net::ClientActionInput;
 
-use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_cl_yawspeed_command(registry: &mut ConsoleRegistry) {
     if registry.resolve("cl_yawspeed").is_none() {
@@ -14,11 +12,11 @@ pub(crate) fn register_cl_yawspeed_command(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_cl_yawspeed_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
-    mut actions: ResMut<ClientActionInput>,
+    commands: &[ConsoleCommand],
+    console: &mut ConsoleState,
+    settings: &ConsoleSettings,
+    line: &mut ConsoleLine,
+    actions: &mut ClientActionInput,
 ) {
     let capacity = settings.log_capacity;
     let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
@@ -27,28 +25,28 @@ pub(crate) fn route_cl_yawspeed_commands(
         console.echo(msg, capacity);
     };
 
-    for cmd in events.read() {
+    for cmd in commands {
         if cmd.name != "cl_yawspeed" {
             continue;
         }
         match cmd.args.as_slice() {
             [] => echo(
                 format!("cl_yawspeed = {}", actions.cl_yawspeed),
-                &mut console,
-                &mut line,
+                console,
+                line,
             ),
             [arg] => match arg.parse::<f32>() {
                 Ok(v) if v.is_finite() => {
                     actions.cl_yawspeed = v;
                     echo(
                         format!("cl_yawspeed = {}", actions.cl_yawspeed),
-                        &mut console,
-                        &mut line,
+                        console,
+                        line,
                     );
                 }
-                _ => echo("usage: cl_yawspeed [deg/s]".into(), &mut console, &mut line),
+                _ => echo("usage: cl_yawspeed [deg/s]".into(), console, line),
             },
-            _ => echo("usage: cl_yawspeed [deg/s]".into(), &mut console, &mut line),
+            _ => echo("usage: cl_yawspeed [deg/s]".into(), console, line),
         }
     }
 }

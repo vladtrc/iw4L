@@ -449,9 +449,7 @@ fn create_grenade(
         cause,
     };
     if let Some(client) = owner.client()
-        && let Some(mut run) = world
-            .ecs()
-            .get_resource_mut::<crate::input_program::InputProgramRun>()
+        && let Some(run) = world.world().input_program_run.as_mut()
         && let Some(actor) = run.actor_mut(client)
     {
         actor.launches.push(projectile);
@@ -638,7 +636,7 @@ fn authored_flight_rules(
     {
         return None;
     }
-    let script = world.ecs_ref().get_resource::<crate::script::MatchScript>();
+    let script = Some(&world.world_ref().match_script);
     Some(
         crate::projectile_flight::ProjectileFlightRules::default()
             .with_dvars(|name| script?.dvars.get(name)?.trim().parse().ok()),
@@ -682,8 +680,9 @@ pub(crate) fn predict_trajectory(
         .min(projectile.detonate_at_ms.unwrap_or(i32::MAX));
     let flight_rules = authored_flight_rules(world, &projectile);
     let pending_think = world
-        .ecs_ref()
-        .get_resource::<crate::step::StepRequest>()
+        .world_ref()
+        .step_request
+        .as_ref()
         .is_some_and(|request| level_time_ms(request.tick) == now)
         && world
             .projectile_by_number(projectile.entnum)
@@ -1243,7 +1242,7 @@ pub(crate) fn think_projectile(world: &mut FrameWorld, tick: Tick, entnum: i32) 
         };
         if let Some(touch_end) = touch_end {
             crate::script::host::triggers::record_grenade_touch(
-                world.ecs(),
+                world.world(),
                 projectile,
                 start,
                 touch_end,
@@ -1818,7 +1817,7 @@ pub(crate) fn think_projectile(world: &mut FrameWorld, tick: Tick, entnum: i32) 
                 )
             };
             crate::script::host::triggers::damage_line(
-                world.ecs(),
+                world.world(),
                 info.origin,
                 info.origin,
                 facts.impact_damage.max(0),
@@ -1874,7 +1873,7 @@ pub(crate) fn think_projectile(world: &mut FrameWorld, tick: Tick, entnum: i32) 
     }
     for (source, mut hit) in std::mem::take(&mut entity_hits) {
         hit.means = crate::script_player::means(world, source, hit.weapon, 0, false);
-        crate::script::damage_entity(world.ecs(), &hit);
+        crate::script::damage_entity(world.world(), &hit);
     }
 
     for info in detonated {

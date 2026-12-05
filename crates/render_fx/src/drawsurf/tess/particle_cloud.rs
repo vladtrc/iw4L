@@ -1,8 +1,6 @@
 use render_scene::TextureHandle;
 use std::sync::Arc;
 
-use bevy_ecs::prelude::*;
-use glam::prelude::*;
 use fx_iw4::{
     FX_PARTICLE_CLOUD_FLAG_SPARK, FX_PARTICLE_CLOUD_GRID_X, FX_PARTICLE_CLOUD_GRID_Y,
     FX_PARTICLE_CLOUD_GRID_Z, FX_PARTICLE_CLOUD_INDICES_PER_CELL, FX_PARTICLE_CLOUD_TEMPLATE_CELLS,
@@ -25,7 +23,7 @@ pub struct FxParticleCloudDraw {
     pub clouds: [GfxParticleCloud; 3],
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct FxParticleCloudPlan {
     pub vertices: Arc<Vec<[u8; GFX_POS_TEX_VERTEX_STRIDE]>>,
     pub indices: Arc<Vec<u32>>,

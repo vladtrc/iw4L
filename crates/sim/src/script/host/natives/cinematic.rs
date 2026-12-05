@@ -1,7 +1,7 @@
 use crate::ScriptCinematic;
 use crate::script::host::args::string;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 
 fn play(world: &mut World, args: &[Value], looped: bool) -> Result<Value, String> {
     if args.len() != 1 {
@@ -17,11 +17,10 @@ fn play(world: &mut World, args: &[Value], looped: bool) -> Result<Value, String
         return Err("cinematic requires a video stem".into());
     }
     let fullscreen = world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .get("cg_cinematicfullscreen")
         .is_none_or(|v| v != "0");
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let plan = runtime
         .restart
         .as_ref()
@@ -40,7 +39,7 @@ fn play(world: &mut World, args: &[Value], looped: bool) -> Result<Value, String
 }
 
 pub(crate) fn acknowledge(world: &mut World, client: crate::ClientId, request_id: u64) -> bool {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if request_id == 0
         || runtime
             .restart
@@ -71,7 +70,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         if !args.is_empty() {
             return Err("stopcinematicingame expects no arguments".into());
         }
-        world.resource_mut::<RoundScript>().engine.cinematic = None;
+        world.round_script.engine.cinematic = None;
         Ok(Value::Undefined)
     });
     registry.register(Function, "iscinematicplaying", |world, _, args| {
@@ -80,8 +79,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         Ok(Value::Int(
             world
-                .resource::<RoundScript>()
-                .engine
+                .round_script.engine
                 .cinematic
                 .is_some()
                 .into(),

@@ -24,7 +24,7 @@ fn position(world: &mut World, id: u64) -> Result<Vec3, String> {
 }
 
 fn can_use(world: &mut World, id: u64, object: u64) -> Result<bool, String> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let actor = &runtime.actors[&id];
     let turret = &runtime.engine.turrets[&object];
     if active(runtime, id) == Some(object) {
@@ -68,8 +68,7 @@ fn attach(
     let local = axis.map(|direction| delta.dot(Vec3::from_array(direction)));
     let rotation = super::super::players::links::relative(math_iw4::angles_to_axis(angles), axis);
     world
-        .resource_mut::<RoundScript>()
-        .entities
+        .round_script.entities
         .get_mut(&id)
         .unwrap()
         .linked_to = Some(Link {
@@ -85,7 +84,7 @@ fn attach(
 
 fn release(world: &mut World, id: u64, object: u64) -> Result<(), String> {
     let parent = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let Some(turret) = runtime.engine.turrets.get_mut(&object) else {
             return Ok(());
         };
@@ -99,8 +98,7 @@ fn release(world: &mut World, id: u64, object: u64) -> Result<(), String> {
             .and_then(|entity| entity.linked_to.clone())
     };
     let linked = world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .get(&id)
         .and_then(|entity| entity.linked_to.as_ref())
         .is_some_and(|link| link.parent == object);
@@ -109,8 +107,7 @@ fn release(world: &mut World, id: u64, object: u64) -> Result<(), String> {
             attach(world, id, parent.parent, parent.tag)?;
         } else {
             world
-                .resource_mut::<RoundScript>()
-                .entities
+                .round_script.entities
                 .get_mut(&id)
                 .unwrap()
                 .linked_to = None;
@@ -124,8 +121,7 @@ pub(crate) fn stop(world: &mut World, id: u64) -> Result<(), String> {
     // Release by user as well as request: a failed/superseded request must not
     // leave the previous turret busy forever.
     let owned: Vec<_> = world
-        .resource::<RoundScript>()
-        .engine
+        .round_script.engine
         .turrets
         .iter()
         .filter_map(|(&object, turret)| (turret.active_user == Some(id)).then_some(object))
@@ -133,13 +129,12 @@ pub(crate) fn stop(world: &mut World, id: u64) -> Result<(), String> {
     for object in owned {
         release(world, id, object)?;
     }
-    if let Some(actor) = world.resource_mut::<RoundScript>().actors.get_mut(&id) {
+    if let Some(actor) = world.round_script.actors.get_mut(&id) {
         actor.turret.requested = None;
         actor.turret.placement = None;
     }
     if world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .get(&id)
         .is_some_and(|actor| actor.anim_script_kind == Some(scripted::ControlKind::Turret))
     {
@@ -203,13 +198,12 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let id = actor_id(world, receiver)?;
         let object = turrets::turret_of(world, arg(args, 0)?)?;
         let allowed = can_use(world, id, object)?;
-        let previous = world.resource::<RoundScript>().actors[&id].turret.requested;
+        let previous = world.round_script.actors[&id].turret.requested;
         if previous != allowed.then_some(object) {
             stop(world, id)?;
         }
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .turret
@@ -218,7 +212,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Namespace::Method, "getturret", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
-        Ok(active(world.resource::<RoundScript>(), id).map_or(Value::Undefined, Value::Object))
+        Ok(active(&world.round_script, id).map_or(Value::Undefined, Value::Object))
     });
     registry.register(Namespace::Method, "stopuseturret", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
@@ -229,15 +223,14 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, actor)| actor.turret.requested.map(|_| (actor.slot, id)))
         .collect();
     let mut ids = ids;
     ids.sort_unstable();
     for (_, id) in ids {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let Some(actor) = runtime.actors.get(&id) else {
             continue;
         };
@@ -263,7 +256,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             .is_some_and(|link| link.parent == object);
         let ignore_goals = runtime.engine.turrets[&object].ignore_goals;
         goals::update_one(world, id, now)?;
-        let goal = world.resource::<RoundScript>().actors[&id]
+        let goal = world.round_script.actors[&id]
             .goals
             .code
             .clone();
@@ -283,7 +276,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             continue;
         }
         let script = {
-            let weapon = world.resource::<RoundScript>().engine.turrets[&object].weapon;
+            let weapon = world.round_script.engine.turrets[&object].weapon;
             crate::frame::FrameWorld::from_world(world)
                 .content()
                 .turret_ai_script(weapon)
@@ -292,8 +285,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         };
         let callback = format!("animscripts/{script}::main");
         if world
-            .resource::<RoundScript>()
-            .program
+            .round_script.program
             .as_ref()
             .is_none_or(|program| !program.names.contains_key(&callback))
         {
@@ -307,7 +299,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         crate::script::runtime::deliver_external(world, i64::from(now));
         crate::script::runtime::run_current_threads(world, i64::from(now));
         scripted::finish_previous(world, id, i64::from(now))?;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         if runtime.actors.get(&id).is_none_or(|actor| {
             !actor.alive
                 || actor.turret.requested != Some(object)
@@ -324,7 +316,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         attach(world, id, object, None)?;
         grenades::cancel(world, id)?;
         {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let turret = runtime.engine.turrets.get_mut(&object).unwrap();
             turret.active_user = Some(id);
             let actor = runtime.actors.get_mut(&id).unwrap();
@@ -346,7 +338,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             i64::from(now),
         )
         .map_err(|error| error.to_string())?;
-        if let Some(actor) = world.resource_mut::<RoundScript>().actors.get_mut(&id)
+        if let Some(actor) = world.round_script.actors.get_mut(&id)
             && actor.anim_script_kind == Some(scripted::ControlKind::Turret)
         {
             actor.anim_script_thread = Some(serial);

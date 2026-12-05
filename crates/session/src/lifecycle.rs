@@ -1,21 +1,18 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::ScopeApp;
 use frame::{
-    AppScreen, ClassSelectHandoff, InstalledMatch, LaunchIdentity, MapLoadApproved, MapLoadFailed,
-    MatchKey, Retiring, RuntimeRole, TeardownReason,
+    AppScreen, ClassSelectHandoff, FrameState, MapLoadApproved, MatchKey, RuntimeRole,
+    TeardownReason,
 };
-use net::{AuthorityLoadHold, ClientSet, PresentedSnapshot};
+use net::{NetState, PresentedSnapshot};
 
-#[derive(Resource, Default, Debug)]
+#[derive(Default, Debug)]
 pub struct TeardownRequest(pub Option<TeardownReason>);
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct LiveWorldIdentity {
     pub match_key: MatchKey,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct SessionSwapRequest {
     pending: Option<PendingSessionSwap>,
     completed: Option<SessionSwapResult>,
@@ -217,32 +214,25 @@ impl SessionSwapRequest {
     }
 }
 
-fn release_match(
-    mut control: ResMut<crate::ScopeControl>,
-    mut screen: ResMut<AppScreen>,
-    mut handoff: ResMut<ClassSelectHandoff>,
-    mut identity: Option<ResMut<LaunchIdentity>>,
-    mut load_hold: Option<ResMut<AuthorityLoadHold>>,
-    bridge: Option<Res<net::MasterBridge>>,
-    mut retiring: ResMut<Retiring>,
+pub(crate) fn release_match(
+    frame: &mut FrameState,
+    net: &mut NetState,
+    session: &mut crate::SessionState,
 ) {
-    let Some(reason) = control.take_teardown() else {
+    let Some(reason) = session.scope_control.take_teardown() else {
         return;
     };
 
-    if let Some(bridge) = bridge.as_ref() {
+    if let Some(bridge) = net.master_bridge.as_ref() {
         bridge.set_installed_match(None);
     }
 
-    *screen = AppScreen::MainMenu;
-    *handoff = ClassSelectHandoff::default();
+    frame.screen = AppScreen::MainMenu;
+    frame.class_select_handoff = ClassSelectHandoff::default();
+    net.authority_load_hold.0 = true;
 
-    if let Some(hold) = load_hold.as_mut() {
-        hold.0 = true;
-    }
-
-    if let Some(identity) = identity.as_mut() {
-        identity.zone.clear();
+    if let Some(identity) = frame.launch_identity.as_mut() {
+        identity.get_mut().zone.clear();
     }
 
     perf::instant!("match_torn", "iw4l.sim", |ctx| {
@@ -253,44 +243,27 @@ fn release_match(
         "local_session_revoked",
         &format!(" reason={}", reason.label()),
     );
-    retiring.mark_teardown();
+    frame.retiring.mark_teardown();
 }
 
-fn stamp_loaded_zone(
-    installed: Option<Res<InstalledMatch>>,
-    mut identity: Option<ResMut<LaunchIdentity>>,
-) {
-    let Some(fact) = installed.filter(|fact| fact.is_added()) else {
+pub(crate) fn stamp_loaded_zone(frame: &mut FrameState, session: &mut crate::SessionState) {
+    let serial = frame.installed_match_serial;
+    if serial == session.last_stamped_installed_serial {
+        return;
+    }
+    let Some(zone) = frame.installed_match.as_ref().map(|fact| fact.zone.clone()) else {
         return;
     };
-    if let Some(identity) = identity.as_mut() {
-        identity.zone = fact.zone.clone();
+    session.last_stamped_installed_serial = serial;
+    if let Some(identity) = frame.launch_identity.as_mut() {
+        identity.get_mut().zone = zone;
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct SessionSwapDriver<'w> {
-    transition: ResMut<'w, SessionSwapRequest>,
-    scope: ResMut<'w, crate::ScopeControl>,
-    teardown: ResMut<'w, TeardownRequest>,
-}
-
-#[derive(bevy_ecs::system::SystemParam)]
-struct SessionSwapEffects<'w> {
-    role: Option<ResMut<'w, RuntimeRole>>,
-    identity: Option<ResMut<'w, LaunchIdentity>>,
-    approved: MessageWriter<'w, MapLoadApproved>,
-    leave: Option<ResMut<'w, net::PendingMasterMenuAction>>,
-}
-
-impl SessionSwapEffects<'_> {
-    fn stamp_role(&mut self, next: RuntimeRole) {
-        if let Some(role) = self.role.as_mut() {
-            **role = next;
-        }
-        if let Some(identity) = self.identity.as_mut() {
-            identity.role_label = format!("{next:?}");
-        }
+fn stamp_role(frame: &mut FrameState, next: RuntimeRole) {
+    frame.role = next;
+    if let Some(identity) = frame.launch_identity.as_mut() {
+        identity.get_mut().role_label = format!("{next:?}");
     }
 }
 
@@ -312,204 +285,185 @@ fn match_key_for_swap(bridge: Option<&net::MasterBridge>) -> MatchKey {
         })
 }
 
-impl SessionSwapEffects<'_> {
-    fn occupy(
-        &mut self,
-        pending: &mut PendingSessionSwap,
-        bridge: Option<&net::MasterBridge>,
-    ) -> Option<SessionSwapResult> {
-        match &pending.target {
-            SessionSwapTarget::Menu { leave_session } => {
-                self.stamp_role(RuntimeRole::Listen);
+fn occupy_swap(
+    frame: &mut FrameState,
+    net: &mut NetState,
+    pending: &mut PendingSessionSwap,
+) -> Option<SessionSwapResult> {
+    let bridge = net.master_bridge.as_ref();
+    match &pending.target {
+        SessionSwapTarget::Menu { leave_session } => {
+            stamp_role(frame, RuntimeRole::Listen);
 
-                if *leave_session
-                    && bridge.is_some()
-                    && let Some(action) = self.leave.as_mut()
-                    && action.0.is_none()
-                {
-                    action.0 = Some(net::MasterMenuAction::LeaveLobby);
-                }
-                Some(SessionSwapResult::Menu)
+            if *leave_session
+                && bridge.is_some()
+                && net.pending_master_menu_action.0.is_none()
+            {
+                net.pending_master_menu_action.0 = Some(net::MasterMenuAction::LeaveLobby);
             }
-            SessionSwapTarget::Zone { zone, profile, .. } => {
-                let keep_client = self
-                    .role
-                    .as_ref()
-                    .is_some_and(|role| **role == RuntimeRole::Client);
-                self.stamp_role(if keep_client {
+            Some(SessionSwapResult::Menu)
+        }
+        SessionSwapTarget::Zone { zone, profile, .. } => {
+            let keep_client = frame.role == RuntimeRole::Client;
+            stamp_role(
+                frame,
+                if keep_client {
                     RuntimeRole::Client
                 } else {
                     RuntimeRole::Listen
+                },
+            );
+            frame
+                .map_load_approved
+                .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
+                    match_key: match_key_for_swap(bridge),
+                    zone: zone.clone(),
+                    profile: *profile,
+                }));
+            pending.phase = SessionSwapPhase::WaitingForInstall;
+            None
+        }
+        SessionSwapTarget::Demo { zone, .. } => {
+            stamp_role(frame, RuntimeRole::Replay);
+            frame
+                .map_load_approved
+                .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
+                    match_key: match_key_for_swap(bridge),
+                    zone: zone.clone(),
+                    profile: None,
+                }));
+            pending.phase = SessionSwapPhase::WaitingForInstall;
+            None
+        }
+    }
+}
+
+pub(crate) fn run_session_swap(
+    frame: &mut FrameState,
+    net: &mut NetState,
+    session: &mut crate::SessionState,
+) {
+    let failure = frame
+        .map_load_failed
+        .read(&mut session.map_load_failed_cursor)
+        .last()
+        .filter(|_| session.session_swap_request.can_install())
+        .map(|fact| (fact.zone.clone(), fact.error.clone()));
+    let mut finish: Option<SessionSwapResult> = None;
+    if let Some((fact_zone, fact_error)) = failure {
+        session.scope_control.return_to_menu(None);
+        stamp_role(frame, RuntimeRole::Listen);
+        if let Some(identity) = frame.launch_identity.as_mut() {
+            identity.get_mut().zone.clear();
+        }
+        let error = fact_error.chars().take(420).collect::<String>();
+        let details = if fact_error.chars().count() > 420 {
+            format!("{error}…\nSee the log for details.")
+        } else {
+            error
+        };
+        frame.ui_menu_dvars.set(
+            "ui_map_error_reason",
+            format!("Could not load map '{}'.\n\n{details}", fact_zone),
+        );
+        frame.ui_menu_dvars.set("ui_map_error", "1");
+        diag::warn!(
+            Sim,
+            "session: map `{}` failed: {} — returned to menu",
+            fact_zone,
+            fact_error
+        );
+        finish = Some(SessionSwapResult::Failed {
+            zone: fact_zone,
+            error: fact_error,
+        });
+    } else if let Some(pending) = session.session_swap_request.pending.as_mut() {
+        let expected_teardown = teardown_reason_for(&pending.target);
+        let in_live = frame.lifecycle.scope == frame::MatchScope::Live;
+        let in_loading = frame.lifecycle.scope == frame::MatchScope::Loading;
+        // A leave can arrive after a match-end teardown was requested: a return to the menu
+        // finishes on whichever teardown comes, but it must still wait for one.
+        match pending.phase {
+            SessionSwapPhase::Requested if in_live => {
+                session.teardown_request.0 = Some(expected_teardown);
+                pending.phase = SessionSwapPhase::WaitingForTeardown;
+            }
+            SessionSwapPhase::Requested | SessionSwapPhase::WaitingForTeardown
+                if matches!(pending.phase, SessionSwapPhase::Requested) || !in_live =>
+            {
+                if matches!(pending.target, SessionSwapTarget::Menu { .. }) {
+                    session
+                        .scope_control
+                        .return_to_menu(Some(expected_teardown));
+                } else if !in_loading {
+                    session.scope_control.begin_load();
+                }
+                finish = occupy_swap(frame, net, pending);
+            }
+            SessionSwapPhase::WaitingForInstall
+                if matches!(pending.target, SessionSwapTarget::Menu { .. }) =>
+            {
+                session
+                    .scope_control
+                    .return_to_menu(Some(expected_teardown));
+                finish = occupy_swap(frame, net, pending);
+            }
+            SessionSwapPhase::WaitingForInstall
+                if let Some(fact) = frame.installed_match.as_ref().filter(|_| in_live) =>
+            {
+                finish = Some(SessionSwapResult::Installed {
+                    zone: fact.zone.clone(),
                 });
-                self.approved
-                    .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
-                        match_key: match_key_for_swap(bridge),
-                        zone: zone.clone(),
-                        profile: *profile,
-                    }));
-                pending.phase = SessionSwapPhase::WaitingForInstall;
-                None
             }
-            SessionSwapTarget::Demo { zone, .. } => {
-                self.stamp_role(RuntimeRole::Replay);
-                self.approved
-                    .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
-                        match_key: match_key_for_swap(bridge),
-                        zone: zone.clone(),
-                        profile: None,
-                    }));
-                pending.phase = SessionSwapPhase::WaitingForInstall;
-                None
-            }
+            _ => {}
         }
+    }
+    if let Some(completed) = finish {
+        let done_target = match &completed {
+            SessionSwapResult::Installed { zone } => format!("installed:{zone}"),
+            SessionSwapResult::Menu => "menu".into(),
+            SessionSwapResult::Failed { zone, .. } => format!("failed:{zone}"),
+        };
+        perf::instant!("swap", "iw4l.sim", |ctx| {
+            let (phase, target): (&str, &str) = ("done", &done_target);
+            ctx.arg("phase", phase);
+            ctx.arg("target", target);
+        });
+        session.session_swap_request.pending = None;
+        session.session_swap_request.checkpoint = None;
+        session.session_swap_request.completed = Some(completed);
     }
 }
 
-impl SessionSwapDriver<'_> {
-    fn advance(
-        mut self,
-        has_world: Option<Res<frame::LifecycleState>>,
-        mut effects: SessionSwapEffects,
-        mut failed: MessageReader<MapLoadFailed>,
-        mut dvars: ResMut<frame::UiMenuDvars>,
-        installed: Option<Res<InstalledMatch>>,
-        bridge: Option<Res<net::MasterBridge>>,
-    ) {
-        let failure = failed
-            .read()
-            .last()
-            .filter(|_| self.transition.can_install());
-        let mut finish: Option<SessionSwapResult> = None;
-        if let Some(fact) = failure {
-            self.scope.return_to_menu(None);
-            effects.stamp_role(RuntimeRole::Listen);
-            if let Some(identity) = effects.identity.as_mut() {
-                identity.zone.clear();
-            }
-            let error = fact.error.chars().take(420).collect::<String>();
-            let details = if fact.error.chars().count() > 420 {
-                format!("{error}…\nSee the log for details.")
-            } else {
-                error
-            };
-            dvars.set(
-                "ui_map_error_reason",
-                format!("Could not load map '{}'.\n\n{details}", fact.zone),
-            );
-            dvars.set("ui_map_error", "1");
-            diag::warn!(
-                Sim,
-                "session: map `{}` failed: {} — returned to menu",
-                fact.zone,
-                fact.error
-            );
-            finish = Some(SessionSwapResult::Failed {
-                zone: fact.zone.clone(),
-                error: fact.error.clone(),
-            });
-        } else if let Some(pending) = self.transition.pending.as_mut() {
-            let expected_teardown = teardown_reason_for(&pending.target);
-            // A leave can arrive after a match-end teardown was requested: a return to the menu
-            // finishes on whichever teardown comes, but it must still wait for one.
-            match pending.phase {
-                SessionSwapPhase::Requested
-                    if has_world
-                        .as_ref()
-                        .is_some_and(|world| world.scope == frame::MatchScope::Live) =>
-                {
-                    self.teardown.0 = Some(expected_teardown);
-                    pending.phase = SessionSwapPhase::WaitingForTeardown;
-                }
-                SessionSwapPhase::Requested | SessionSwapPhase::WaitingForTeardown
-                    if matches!(pending.phase, SessionSwapPhase::Requested)
-                        || !has_world
-                            .as_ref()
-                            .is_some_and(|world| world.scope == frame::MatchScope::Live) =>
-                {
-                    if matches!(pending.target, SessionSwapTarget::Menu { .. }) {
-                        self.scope.return_to_menu(Some(expected_teardown));
-                    } else if !has_world
-                        .as_ref()
-                        .is_some_and(|world| world.scope == frame::MatchScope::Loading)
-                    {
-                        self.scope.begin_load();
-                    }
-                    finish = effects.occupy(pending, bridge.as_deref());
-                }
-                SessionSwapPhase::WaitingForInstall
-                    if matches!(pending.target, SessionSwapTarget::Menu { .. }) =>
-                {
-                    self.scope.return_to_menu(Some(expected_teardown));
-                    finish = effects.occupy(pending, bridge.as_deref());
-                }
-                SessionSwapPhase::WaitingForInstall
-                    if let Some(fact) = installed.as_ref().filter(|_| {
-                        has_world
-                            .as_ref()
-                            .is_some_and(|scope| scope.scope == frame::MatchScope::Live)
-                    }) =>
-                {
-                    finish = Some(SessionSwapResult::Installed {
-                        zone: fact.zone.clone(),
-                    });
-                }
-                _ => {}
-            }
-        }
-        if let Some(completed) = finish {
-            let done_target = match &completed {
-                SessionSwapResult::Installed { zone } => format!("installed:{zone}"),
-                SessionSwapResult::Menu => "menu".into(),
-                SessionSwapResult::Failed { zone, .. } => format!("failed:{zone}"),
-            };
-            perf::instant!("swap", "iw4l.sim", |ctx| {
-                let (phase, target): (&str, &str) = ("done", &done_target);
-                ctx.arg("phase", phase);
-                ctx.arg("target", target);
-            });
-            self.transition.pending = None;
-            self.transition.checkpoint = None;
-            self.transition.completed = Some(completed);
-        }
-    }
-}
-
-fn run_session_swap(
-    driver: SessionSwapDriver,
-    has_world: Option<Res<frame::LifecycleState>>,
-    effects: SessionSwapEffects,
-    failed: MessageReader<MapLoadFailed>,
-    dvars: ResMut<frame::UiMenuDvars>,
-    installed: Option<Res<InstalledMatch>>,
-    bridge: Option<Res<net::MasterBridge>>,
-) {
-    driver.advance(has_world, effects, failed, dvars, installed, bridge);
-}
-
-fn run_exit_level(
-    mut called: MessageReader<frame::ExitLevelCalled>,
-    mut transition: ResMut<SessionSwapRequest>,
-) {
-    if called.read().next().is_none() {
+pub(crate) fn run_exit_level(frame: &FrameState, session: &mut crate::SessionState) {
+    if frame
+        .exit_level_called
+        .read(&mut session.exit_level_cursor)
+        .next()
+        .is_none()
+    {
         return;
     }
-    match transition.request_menu() {
+    match session.session_swap_request.request_menu() {
         Ok(()) => diag::info!(Sim, "session: exitLevel( false ) → lobby"),
         Err(err) => diag::info!(Sim, "session: exitLevel refused — {err}"),
     }
 }
 
-fn run_campaign_level(
-    mut called: MessageReader<frame::CampaignLevelCalled>,
-    mut transition: ResMut<SessionSwapRequest>,
-) {
-    let Some(frame::CampaignLevelCalled(level)) = called.read().last() else {
+pub(crate) fn run_campaign_level(frame: &FrameState, session: &mut crate::SessionState) {
+    let Some(frame::CampaignLevelCalled(level)) = frame
+        .campaign_level_called
+        .read(&mut session.campaign_level_cursor)
+        .last()
+    else {
         return;
     };
     let requested = if level.is_empty() {
-        transition.request_menu()
+        session.session_swap_request.request_menu()
     } else {
-        transition.request_campaign_zone(level.clone())
+        session
+            .session_swap_request
+            .request_campaign_zone(level.clone())
     };
     match requested {
         Ok(()) => diag::info!(Sim, "session: campaign → '{level}'"),
@@ -523,15 +477,10 @@ pub struct RetirementRuntime {
 }
 
 impl RetirementRuntime {
-    pub fn update(&mut self, world: &mut World) {
-        let reclaim_heap = world
-            .get_resource::<frame::LifecycleState>()
-            .is_some_and(|scope| scope.scope == frame::MatchScope::Absent);
-        let Some(mut requests) = world.get_resource_mut::<Retiring>() else {
-            return;
-        };
+    pub fn update(&mut self, frame: &mut FrameState) {
+        let reclaim_heap = frame.lifecycle.scope == frame::MatchScope::Absent;
         let retiring = &mut self.state;
-        retiring.accept(&mut requests);
+        retiring.accept(&mut frame.retiring);
 
         let (batch, teardown) = retiring.take_batch();
         if batch.is_empty() {
@@ -619,19 +568,16 @@ fn connection_notice(reason: &str) -> String {
     }
 }
 
-fn run_peer_lobby_return(
-    signon: Res<net::SignonState>,
-    bridge: Option<Res<net::MasterBridge>>,
-    mut transition: ResMut<SessionSwapRequest>,
-    mut dvars: ResMut<frame::UiMenuDvars>,
-    mut live: Local<bool>,
-    mut terminal_cleanup: Local<Option<u64>>,
+pub(crate) fn run_peer_lobby_return(
+    frame: &mut FrameState,
+    net: &NetState,
+    session: &mut crate::SessionState,
 ) {
-    if dvars.get("ui_password_pending") == Some("1") {
+    if frame.ui_menu_dvars.get("ui_password_pending") == Some("1") {
         return;
     }
-    let held = bridge.as_ref().map(|b| b.state());
-    if signon.phase.is_failed()
+    let held = net.master_bridge.as_ref().map(|b| b.state());
+    if net.signon.phase.is_failed()
         || matches!(
             held.as_ref(),
             Some(
@@ -641,14 +587,15 @@ fn run_peer_lobby_return(
             )
         )
     {
-        let incarnation = bridge
+        let incarnation = net
+            .master_bridge
             .as_ref()
             .map(|bridge| bridge.incarnation())
             .unwrap_or(0);
-        if *terminal_cleanup != Some(incarnation) {
-            match transition.request_menu() {
+        if session.peer_lobby_terminal_cleanup != Some(incarnation) {
+            match session.session_swap_request.request_menu() {
                 Ok(()) => {
-                    *terminal_cleanup = Some(incarnation);
+                    session.peer_lobby_terminal_cleanup = Some(incarnation);
                     // Keep the notice outside cgame: teardown clears SignonState
                     // and the menu stack before the frontend becomes interactive.
                     let reason = match held.as_ref() {
@@ -659,7 +606,7 @@ fn run_peer_lobby_return(
                             Some(net::SignonFailReason::SessionClosed(*reason).to_string())
                         }
                         Some(net::MasterBridgeState::Left { .. }) => None,
-                        _ => match &signon.phase {
+                        _ => match &net.signon.phase {
                             net::SignonPhase::Failed(net::SignonFailReason::Transport {
                                 source,
                                 ..
@@ -669,201 +616,160 @@ fn run_peer_lobby_return(
                         },
                     };
                     if let Some(reason) = reason {
-                        dvars.set("partyend_reason", connection_notice(&reason));
-                        dvars.set("ui_connection_error", "1");
+                        frame
+                            .ui_menu_dvars
+                            .set("partyend_reason", connection_notice(&reason));
+                        frame.ui_menu_dvars.set("ui_connection_error", "1");
                     }
                     diag::info!(Sim, "session: peer terminal → lobby");
                 }
                 Err(err) => diag::info!(Sim, "session: peer terminal lobby refused — {err}"),
             }
         }
-        *live = false;
+        session.peer_lobby_live = false;
         return;
     }
-    *terminal_cleanup = None;
+    session.peer_lobby_terminal_cleanup = None;
     let Some(in_match) = joined_in_match(held.as_ref()) else {
-        *live = false;
+        session.peer_lobby_live = false;
         return;
     };
-    if peer_should_leave_match(*live, in_match) {
-        match transition.request_menu() {
+    if peer_should_leave_match(session.peer_lobby_live, in_match) {
+        match session.session_swap_request.request_menu() {
             Ok(()) => diag::info!(Sim, "session: peer match ended → lobby"),
             Err(err) => diag::info!(Sim, "session: peer lobby return refused — {err}"),
         }
     }
-    *live = in_match;
+    session.peer_lobby_live = in_match;
 }
 
-fn run_udp_peer_lobby_return(
-    role: Res<RuntimeRole>,
-    presented: Option<Res<PresentedSnapshot>>,
-    bridge: Option<Res<net::MasterBridge>>,
-    has_world: Option<Res<frame::LifecycleState>>,
-    mut transition: ResMut<SessionSwapRequest>,
-    mut latched: Local<bool>,
+pub(crate) fn run_udp_peer_lobby_return(
+    frame: &FrameState,
+    net: &NetState,
+    session: &mut crate::SessionState,
 ) {
-    let master_joined = joined_in_match(bridge.as_ref().map(|b| b.state()).as_ref()).is_some();
-    let has_world = has_world.is_some_and(|h| h.scope == frame::MatchScope::Live);
-    if !udp_peer_exit_applies(*role, master_joined, has_world) {
-        *latched = false;
+    let master_joined = joined_in_match(net.master_bridge.as_ref().map(|b| b.state()).as_ref())
+        .is_some();
+    let has_world = frame.lifecycle.scope == frame::MatchScope::Live;
+    if !udp_peer_exit_applies(frame.role, master_joined, has_world) {
+        session.udp_peer_latched = false;
         return;
     }
-    let journal_has = journal_has_match_ended(presented.as_deref());
-    if udp_match_ended_rising(*latched, journal_has) {
-        match transition.request_menu() {
+    let journal_has = journal_has_match_ended(Some(&net.presented));
+    if udp_match_ended_rising(session.udp_peer_latched, journal_has) {
+        match session.session_swap_request.request_menu() {
             Ok(()) => diag::info!(Sim, "session: udp MatchEnded → lobby"),
             Err(err) => diag::info!(Sim, "session: udp lobby return refused — {err}"),
         }
     }
     if journal_has {
-        *latched = true;
+        session.udp_peer_latched = true;
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct MasterMatchFollower<'w, 's> {
-    commands: Commands<'w, 's>,
-    offers: ResMut<'w, net::MasterMatchStart>,
-    merged: Option<Res<'w, frame::FrameValue<assets::MergedMap>>>,
-    bridge: Option<Res<'w, net::MasterBridge>>,
-    swap: ResMut<'w, SessionSwapRequest>,
-    role: ResMut<'w, RuntimeRole>,
-    pending: Local<'s, Option<(net::MasterMatchOffer, bool)>>,
-}
-
-impl MasterMatchFollower<'_, '_> {
-    fn follow(
-        mut self,
-        identity: Res<LaunchIdentity>,
-        live: Option<Res<LiveWorldIdentity>>,
-        has_world: Res<frame::LifecycleState>,
-        load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
-        ready: Option<Res<crate::match_load::PreparedMatchReady>>,
-    ) {
-        if let Some(offer) = self.offers.take() {
-            *self.pending = Some((offer, false));
-        }
-        let Some((offer, retiring)) = self.pending.as_mut() else {
-            return;
-        };
-        let Some(bridge) = self.bridge else {
-            *self.pending = None;
-            return;
-        };
-        let state = bridge.state();
-        if !state.in_match() || state.identity().match_key() != offer.match_key {
-            *self.pending = None;
-            return;
-        }
-        let host = matches!(state, net::MasterBridgeState::Hosting { .. });
-        if (has_world.scope == frame::MatchScope::Live)
-            && live.as_ref().is_some_and(|live| {
-                live.match_key == offer.match_key
-                    || (host
-                        && live.match_key.is_none()
-                        && self
-                            .merged
-                            .as_ref()
-                            .map_or(identity.zone.as_str(), |merged| merged.recording_name())
-                            == offer.map)
-            })
-        {
-            *self.pending = None;
-            return;
-        }
-        let loading =
-            load.is_some_and(|load| load.busy() || load.request.is_some()) || ready.is_some();
-        if !*retiring
-            && ((has_world.scope == frame::MatchScope::Live)
-                || loading
-                || self.swap.pending.is_some())
-        {
-            if let Err(error) = self.swap.request_menu() {
-                diag::warn!(Net, "master match teardown refused: {error}");
-                return;
-            }
-            *retiring = true;
-            return;
-        }
-        if (has_world.scope == frame::MatchScope::Live) || loading || self.swap.pending.is_some() {
-            return;
-        }
-        let Some(mode) = sim::HostGameModeSelection::from_token(&offer.mode) else {
-            diag::warn!(Net, "master match mode refused: {}", offer.mode);
-            *self.pending = None;
-            return;
-        };
-        *self.role = if host {
-            RuntimeRole::Listen
-        } else {
-            RuntimeRole::Client
-        };
-        self.commands.insert_resource(mode);
-        self.commands.insert_resource(offer.families.clone());
-        match self.swap.request_zone(offer.map.clone()) {
-            Ok(()) => {
-                diag::info!(
-                    Net,
-                    "master match {}:{} -> session load {}",
-                    bridge.incarnation(),
-                    offer.match_key.match_epoch,
-                    offer.map
-                );
-                *self.pending = None;
-            }
-            Err(error) => diag::warn!(Net, "master match load refused: {error}"),
-        }
-    }
-}
-
-fn follow_master_match(
-    follower: MasterMatchFollower,
-    identity: Res<LaunchIdentity>,
-    live: Option<Res<LiveWorldIdentity>>,
-    has_world: Res<frame::LifecycleState>,
-    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
-    ready: Option<Res<crate::match_load::PreparedMatchReady>>,
+pub(crate) fn follow_master_match(
+    frame: &mut FrameState,
+    net: &mut NetState,
+    session: &mut crate::SessionState,
 ) {
-    follower.follow(identity, live, has_world, load, ready);
-}
-
-pub fn register_lifecycle(app: &mut App) {
-    app.init_resource::<TeardownRequest>()
-        .init_resource::<frame::UiMenuDvars>()
-        .init_resource::<SessionSwapRequest>()
-        .init_resource::<Retiring>()
-        .add_message::<MapLoadApproved>()
-        .scoped_message::<MapLoadFailed>(frame::MatchScope::Loading)
-        .configure_sets(PreUpdate, frame::SessionSwapApplied.in_set(ClientSet::Load))
-        .add_systems(
-            PreUpdate,
-            (
-                follow_master_match,
-                run_exit_level,
-                run_campaign_level,
-                run_peer_lobby_return,
-                run_udp_peer_lobby_return,
-                request_teardown,
-                run_session_swap,
-            )
-                .chain()
-                .in_set(frame::SessionSwapApplied),
-        )
-        .add_systems(
-            PreUpdate,
-            stamp_loaded_zone
-                .after(crate::apply_prepared_match)
-                .in_set(ClientSet::Load),
-        )
-        .on_scope_exit(frame::MatchScope::Live, |world| {
-            world
-                .run_system_cached(release_match)
-                .expect("lifecycle release_match");
-        });
-}
-
-fn request_teardown(mut request: ResMut<TeardownRequest>, mut scope: ResMut<crate::ScopeControl>) {
-    if let Some(reason) = request.0.take() {
-        scope.tear_down(reason);
+    if let Some(offer) = net.master_match_start.take() {
+        session.master_match_pending = Some((offer, false));
     }
+    let Some((offer, retiring)) = session.master_match_pending.as_mut() else {
+        return;
+    };
+    let Some(bridge) = net.master_bridge.as_ref() else {
+        session.master_match_pending = None;
+        return;
+    };
+    let state = bridge.state();
+    if !state.in_match() || state.identity().match_key() != offer.match_key {
+        session.master_match_pending = None;
+        return;
+    }
+    let host = matches!(state, net::MasterBridgeState::Hosting { .. });
+    let identity_zone = frame
+        .launch_identity
+        .as_ref()
+        .map_or("", |id| id.zone.as_str());
+    if frame.lifecycle.scope == frame::MatchScope::Live
+        && session.live_world_identity.as_ref().is_some_and(|live| {
+            live.match_key == offer.match_key
+                || (host
+                    && live.match_key.is_none()
+                    && session
+                        .merged_map
+                        .as_ref()
+                        .map_or(identity_zone, |merged| merged.recording_name())
+                        == offer.map)
+        })
+    {
+        session.master_match_pending = None;
+        return;
+    }
+    let loading = session.load_runtime.busy()
+        || session.load_runtime.request.is_some()
+        || session.prepared_match_ready.is_some();
+    if !*retiring
+        && (frame.lifecycle.scope == frame::MatchScope::Live
+            || loading
+            || session.session_swap_request.pending.is_some())
+    {
+        if let Err(error) = session.session_swap_request.request_menu() {
+            diag::warn!(Net, "master match teardown refused: {error}");
+            return;
+        }
+        *retiring = true;
+        return;
+    }
+    if frame.lifecycle.scope == frame::MatchScope::Live
+        || loading
+        || session.session_swap_request.pending.is_some()
+    {
+        return;
+    }
+    let Some(mode) = sim::HostGameModeSelection::from_token(&offer.mode) else {
+        diag::warn!(Net, "master match mode refused: {}", offer.mode);
+        session.master_match_pending = None;
+        return;
+    };
+    frame.role = if host {
+        RuntimeRole::Listen
+    } else {
+        RuntimeRole::Client
+    };
+    session.host_game_mode_selection = Some(mode);
+    frame.asset_families = Some(offer.families.clone());
+    match session.session_swap_request.request_zone(offer.map.clone()) {
+        Ok(()) => {
+            diag::info!(
+                Net,
+                "master match {}:{} -> session load {}",
+                bridge.incarnation(),
+                offer.match_key.match_epoch,
+                offer.map
+            );
+            session.master_match_pending = None;
+        }
+        Err(error) => diag::warn!(Net, "master match load refused: {error}"),
+    }
+}
+
+pub(crate) fn request_teardown(session: &mut crate::SessionState) {
+    if let Some(reason) = session.teardown_request.0.take() {
+        session.scope_control.tear_down(reason);
+    }
+}
+
+pub(crate) fn run_session_transitions(
+    frame: &mut FrameState,
+    net: &mut NetState,
+    session: &mut crate::SessionState,
+) {
+    run_exit_level(frame, session);
+    run_campaign_level(frame, session);
+    run_peer_lobby_return(frame, net, session);
+    run_udp_peer_lobby_return(frame, net, session);
+    request_teardown(session);
+    run_session_swap(frame, net, session);
 }

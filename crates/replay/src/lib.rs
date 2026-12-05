@@ -14,8 +14,9 @@ pub use file::{
     ZONE_FIELD_LEN, demo_path, demo_stem, sanitize_demo_name,
 };
 pub use plugin::{
-    PendingReplayArm, PlaybackControl, ReplayDiagnostics, ReplayPlayback, ReplayPlugin, ReplayPump,
-    ReplaySession,
+    PendingReplayArm, PlaybackControl, ReplayDiagnostics, ReplayPlayback, ReplaySession,
+    ReplayState, fixed_record_server_tick, pre_update_pump_playback,
+    pre_update_record_received_ticks, pre_update_sync_theater,
 };
 pub use session::{
     Keyframe, Playback, PlayedTick, Recording, SEEK_KEYFRAME_TICKS, SeekIndex, auto_demo_name,

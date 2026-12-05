@@ -118,7 +118,7 @@ impl Engine {
 }
 
 fn set_enabled(
-    world: &mut bevy_ecs::world::World,
+    world: &mut crate::SimWorld,
     receiver: &crate::script::Value,
     enabled: bool,
 ) -> Result<crate::script::Value, String> {

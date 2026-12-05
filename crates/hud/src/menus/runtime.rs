@@ -1,7 +1,4 @@
 use asset_game::{MenuCatalog, MenuDef, MenuEvent};
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use glam::prelude::*;
 
 use super::host::{MenuHost, MenuWorld};
 use super::script::{self, Command};

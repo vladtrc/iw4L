@@ -2,13 +2,10 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use assets::LoadingScreen;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::AppScreen;
-use crate::{NativeCaptureRequests, RgbaFrame};
+use frame::{AppScreen, FrameState};
+use render_frontend::RenderFrontendState;
 
-use render_frontend::prepare::scene::cull::DpvsFrameStats;
+use crate::{NativeCaptureRequests, RenderState, RgbaFrame};
 
 pub const CAPTURE_SETTLE_FRAMES: u32 = 30;
 
@@ -183,7 +180,7 @@ fn arm_write_drain_at_exit() {
 #[cfg(not(unix))]
 fn arm_write_drain_at_exit() {}
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct CaptureQueue {
     incoming: VecDeque<PendingCapture>,
     pending_paths: Vec<PathBuf>,
@@ -291,26 +288,25 @@ fn write_capture(path: &Path, frame: RgbaFrame) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn capture_readiness(world: &World) -> (CaptureFrameFacts, bool) {
-    let screen = world.get_resource::<AppScreen>();
-    let loading = world.get_resource::<frame::FrameValue<LoadingScreen>>();
-    let has_world = world.get_resource::<frame::LifecycleState>();
-    let stats = world.get_resource::<DpvsFrameStats>();
-    let working = world.get_resource::<crate::native_adapter::ColourWorkingSet>();
-    let submitted_batches = stats.as_ref().map(|s| s.submitted_batches).unwrap_or(0);
-    let g0_world = stats
-        .as_ref()
-        .map(|s| s.g0_world_surfs.len() as u32)
-        .unwrap_or(0);
+fn capture_readiness(
+    frame: &FrameState,
+    frontend: &RenderFrontendState,
+    render: &RenderState,
+    loading_overlay: bool,
+) -> (CaptureFrameFacts, bool) {
+    let stats = &frontend.dpvs_frame_stats;
+    let working = &render.colour_working_set;
+    let submitted_batches = stats.submitted_batches;
+    let g0_world = stats.g0_world_surfs.len() as u32;
     let facts = CaptureFrameFacts {
-        screen: screen.copied().unwrap_or(frame::AppScreen::MainMenu),
-        loading_overlay: loading.is_some(),
-        has_world: has_world.is_some_and(|w| w.scope == frame::MatchScope::Live),
+        screen: frame.screen,
+        loading_overlay,
+        has_world: frame.in_match(),
         submitted_batches,
         g0_world,
     };
-    let pipelines_ready = !facts.has_world
-        || working.is_some_and(|set| set.hits > 0 && set.pipeline_not_ready == 0);
+    let pipelines_ready =
+        !facts.has_world || (working.hits > 0 && working.pipeline_not_ready == 0);
     (facts, pipelines_ready)
 }
 
@@ -321,22 +317,27 @@ pub struct CaptureRuntime {
 }
 
 impl CaptureRuntime {
-    pub fn take(world: &World) -> Self {
+    pub fn new(enabled: bool) -> Self {
         Self {
-            enabled: world.contains_resource::<CaptureQueue>(),
+            enabled,
             ..Default::default()
         }
     }
 
-    pub fn update(&mut self, world: &mut World) {
+    pub fn update(
+        &mut self,
+        frame: &FrameState,
+        frontend: &RenderFrontendState,
+        render: &mut RenderState,
+        loading_overlay: bool,
+    ) {
         if !self.enabled {
             return;
         }
-        let requests = world.resource::<NativeCaptureRequests>().clone();
-        let (facts, pipelines_ready) = capture_readiness(world);
-        let mut queue = world.resource_mut::<CaptureQueue>();
+        let requests = render.capture_requests.clone();
+        let (facts, pipelines_ready) = capture_readiness(frame, frontend, render, loading_overlay);
         let state = &mut self.state;
-        state.accept(&mut queue);
+        state.accept(&mut render.capture_queue);
         state.settled_frames = if facts.content_up() && pipelines_ready {
             state.settled_frames.saturating_add(1)
         } else {
@@ -352,21 +353,20 @@ impl CaptureRuntime {
         } else {
             state.exit_when_drained && state.pending.is_empty() && state.writing == 0
         };
-        queue.publish(state);
+        render.capture_queue.publish(state);
         if exit {
-            world.resource::<frame::ExitRequests>().request(0);
+            frame.exit.request(0);
         }
     }
 
-    pub fn shutdown(&mut self, world: &mut World) {
+    pub fn shutdown(&mut self, render: &mut RenderState) {
         if !self.enabled {
             return;
         }
-        let mut queue = world.resource_mut::<CaptureQueue>();
-        self.state.accept(&mut queue);
+        self.state.accept(&mut render.capture_queue);
         self.state.collect_writes();
         report_unwritten_captures(&mut self.state);
-        queue.publish(&self.state);
+        render.capture_queue.publish(&self.state);
     }
 }
 

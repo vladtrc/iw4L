@@ -5,7 +5,6 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use tracing::warn;
 use session::LocalAccount;
@@ -68,7 +67,7 @@ pub(crate) fn save(
     account: Option<ResMut<LocalAccount>>,
     mut persistence: ResMut<AccountPersistence>,
     mut receipt: Option<ResMut<net::AccountSaveReceipt>>,
-    mut player_data: ResMut<sim::LocalPlayerData>,
+    mut player_data: ResMut<frame::FrameValue<sim::LocalPlayerData>>,
 ) {
     if !matches!(
         *role,
@@ -166,7 +165,7 @@ pub(crate) fn route_unlock_commands(
     ),
     mut persistence: ResMut<AccountPersistence>,
     mut receipt: Option<ResMut<net::AccountSaveReceipt>>,
-    mut player_data: ResMut<sim::LocalPlayerData>,
+    mut player_data: ResMut<frame::FrameValue<sim::LocalPlayerData>>,
 ) {
     let mut account = account;
     for command in commands.read().filter(|command| command.name == "unlock") {

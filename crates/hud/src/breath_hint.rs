@@ -1,18 +1,15 @@
 use std::collections::HashMap;
 
-use assets::PreparedWeapons;
-use bevy_ecs::prelude::*;
 use playerstate_iw4::{breath_hold_time_ms, weap_flags};
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImageLoader;
+use crate::images::{HudGpuAccess, HudImageLoader};
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct BreathHintRenderer<'w> {
-    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    catalog: Option<&'w assets::FrontendContent>,
     hud_images: HudImageLoader<'w>,
-    pass: ResMut<'w, HudTessPass>,
+    pass: &'w mut HudTessPass,
 }
 
 impl BreathHintRenderer<'_> {
@@ -25,10 +22,10 @@ impl BreathHintRenderer<'_> {
         surface: &crate::surface::Hud2dSurface,
         ps: &playerstate_iw4::PlayerState,
         input: &frame::HudInputView,
-        strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
+        strings: Option<&assets::SessionPresentation>,
         facts: Option<asset_game::WeaponHudFacts>,
     ) {
-        let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
+        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
             return;
         };
         let Some(item) = catalog
@@ -51,7 +48,6 @@ impl BreathHintRenderer<'_> {
             .map(String::as_str)
             .unwrap_or("UNBOUND");
         let template = strings
-            .as_deref()
             .map(|state| &state.strings)
             .and_then(|s| s.0.text("PLATFORM_HOLD_BREATH"));
         let mut text = if ps.weap_flags & weap_flags::HOLD_BREATH != 0 {
@@ -148,20 +144,27 @@ impl BreathHintRenderer<'_> {
 }
 
 pub(crate) fn update(
-    surface: Res<crate::surface::Hud2dSurface>,
-    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    presentation: net::LocalPresentation,
-    input: Res<frame::HudInputView>,
-    view: Option<Res<frame::ViewSubject>>,
-    mut renderer: BreathHintRenderer,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
+    let presentation = net.local_presentation();
+    let mut renderer = BreathHintRenderer {
+        catalog: assets.frontend,
+        hud_images: HudImageLoader {
+            cache: &mut hud.images,
+            gpu: HudGpuAccess::from_scene(scene),
+        },
+        pass: &mut hud.pass,
+    };
     renderer.hide();
-    if !surface.is_ready()
+    if !hud.surface.is_ready()
         || !crate::gameplay_hud_visible(&presentation)
-        || input.script_menu_open
-        || input.console_open
-        || view.as_ref().is_some_and(|v| v.in_killcam())
+        || frame.hud_input_view.script_menu_open
+        || frame.hud_input_view.console_open
+        || frame.view_subject.in_killcam()
     {
         return;
     }
@@ -172,7 +175,7 @@ pub(crate) fn update(
         .snapshot()
         .and_then(|s| s.turret_weapon(ps.viewlocked_ent_num))
         .unwrap_or_else(|| playerstate_iw4::get_viewmodel_weapon_index(ps));
-    let facts = weapons.as_ref().and_then(|w| {
+    let facts = assets.weapons.and_then(|w| {
         w.snapshot_weapon(weapon)
             .ok()
             .and_then(|weapon| weapon.hud_facts())
@@ -182,5 +185,11 @@ pub(crate) fn update(
     {
         return;
     }
-    renderer.render(&surface, ps, &input, strings, facts);
+    renderer.render(
+        &hud.surface,
+        ps,
+        &frame.hud_input_view,
+        assets.session,
+        facts,
+    );
 }

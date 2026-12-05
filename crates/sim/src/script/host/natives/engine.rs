@@ -1,14 +1,14 @@
 use super::super::args::{arg, float, int, kind, optional, string, vector};
 use super::super::arrays::new_array;
 use super::super::entities::{EntityKind, ScriptEntity};
-use super::super::mechanics::{Mechanics, Motion, MotionPath};
+use super::super::mechanics::{Motion, MotionPath};
 use super::iw4::precache;
 use super::math::distance_sq;
 use crate::bullet_collision::{
     MASK_PLAYER_SOLID, MASK_SHOT, PLAYER_MAXS, PLAYER_MINS, TraceOutcome,
 };
 use crate::script::{Arc, ArrayKey, Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 const ZERO: [f32; 3] = [0.0; 3];
 const MASK_SIGHT_FULL: u32 = 0x0280_d803;
@@ -17,13 +17,12 @@ const MASK_GROUND_POSITION: u32 = 0x0082_0015;
 const DEFAULT_GROUND_SEARCH_DEPTH: f32 = 1000.0;
 const MIN_GROUND_SEARCH_LIFT: f32 = 64.0;
 
-fn runtime(world: &mut World) -> bevy_ecs::world::Mut<'_, RoundScript> {
-    world.resource_mut::<RoundScript>()
+fn runtime(world: &mut World) -> &mut RoundScript {
+    &mut world.round_script
 }
 
 fn now_ms(world: &World) -> i64 {
-    world
-        .get_resource::<crate::step::StepRequest>()
+    world.step_request.as_ref()
         .map_or(0, |r| i64::from(r.tick.0) * i64::from(crate::MATCH_TICK_MS))
 }
 
@@ -54,7 +53,7 @@ fn describe(value: &Value) -> &'static str {
 }
 
 pub fn entity_id(world: &World, value: &Value) -> Result<u64, String> {
-    match world.resource::<RoundScript>().entity(value) {
+    match world.round_script.entity(value) {
         Some((id, e)) if e.kind != EntityKind::HudElem => Ok(id),
         Some(_) => Err("hud element is not an entity".into()),
         None => Err(format!("{} is not an entity", describe(value))),
@@ -80,7 +79,7 @@ fn vector_field(world: &mut World, id: u64, name: &str) -> [f32; 3] {
 
 pub(crate) fn origin_of(world: &mut World, value: &Value) -> Result<[f32; 3], String> {
     match value {
-        Value::Object(id) if world.resource::<RoundScript>().live(id) => {
+        Value::Object(id) if world.round_script.live(id) => {
             Ok(vector_field(world, *id, "origin"))
         }
         Value::Vector(v) => Ok(*v),
@@ -89,7 +88,7 @@ pub(crate) fn origin_of(world: &mut World, value: &Value) -> Result<[f32; 3], St
 }
 
 pub(crate) fn keyed_array(world: &mut World, pairs: Vec<(&str, Value)>) -> Result<Value, String> {
-    let mut runtime = runtime(world);
+    let runtime = runtime(world);
     let id = runtime.next_object;
     runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
     runtime.arrays.insert(
@@ -140,7 +139,7 @@ impl TraceIgnore {
 }
 
 pub(crate) fn trace_ignore(world: &World, value: Option<&Value>) -> TraceIgnore {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let Some(value) = value else {
         return TraceIgnore::default();
     };
@@ -194,7 +193,7 @@ pub(crate) fn collider_entity(
     collider: crate::bullet_collision::ColliderId,
 ) -> Value {
     use crate::bullet_collision::ColliderId;
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let found = match collider {
         ColliderId::World { .. } => None,
         ColliderId::Player { client, .. } => runtime.players.get(&client.0).map(|s| s.object),
@@ -313,7 +312,7 @@ fn matching_entities(
 ) -> Result<Vec<u64>, String> {
     let value = string(args, 0)?;
     let key = string(args, 1)?.to_ascii_lowercase();
-    let mut runtime = runtime(world);
+    let runtime = runtime(world);
     let field = runtime.symbol(&key);
     let runtime = &*runtime;
     Ok(runtime
@@ -347,8 +346,7 @@ fn array_values(world: &World, value: &Value) -> Result<Vec<Value>, String> {
         return Err(format!("{} is not an array", kind(value)));
     };
     Ok(world
-        .resource::<RoundScript>()
-        .arrays
+        .round_script.arrays
         .get(id)
         .ok_or("invalid array reference")?
         .values()
@@ -373,10 +371,10 @@ fn start_motion(
 ) -> Result<Value, String> {
     let start_ms = now_ms(world);
     let object = entity_id(world, receiver)?;
-    if field == "origin" && world.resource::<Mechanics>().sliding(object) {
+    if field == "origin" && world.mechanics.sliding(object) {
         return Err("stop slide movement before starting an origin move".into());
     }
-    world.resource_mut::<Mechanics>().start(
+    world.mechanics.start(
         object,
         Motion {
             field,
@@ -426,7 +424,7 @@ fn move_axis(
     }
     let duration = seconds_ms(time)?;
     let id = entity_id(world, receiver)?;
-    if world.resource::<RoundScript>().player_client(id).is_some() {
+    if world.round_script.player_client(id).is_some() {
         return Err("axis moves require a non-player entity".into());
     }
     let from = vector_field(world, id, "origin");
@@ -484,8 +482,7 @@ fn add_angle(
 
 fn name(world: &World, id: i32) -> Result<String, String> {
     world
-        .resource::<crate::script::MatchScript>()
-        .precached
+        .match_script.precached
         .iter()
         .find(|((kind, _), index)| *kind == "fx" && **index == id)
         .map(|((_, name), _)| name.clone())
@@ -531,7 +528,7 @@ fn fx_on_tag(
     let index = frame.effect_name_index(&name);
     match (number, bone.and_then(|bone| i32::try_from(bone).ok())) {
         (Some(number), Some(bone)) => {
-            let tick = world.resource::<crate::step::StepRequest>().tick;
+            let tick = world.step_request.as_ref().expect("step_request").tick;
             crate::frame::FrameWorld::from_world(world).push_entity_event(
                 tick,
                 crate::EventAudience::All,
@@ -564,7 +561,7 @@ fn world_event(
     origin: [f32; 3],
     direction: [f32; 3],
 ) {
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     crate::frame::FrameWorld::from_world(world).push_entity_event(
         tick,
         crate::EventAudience::All,
@@ -586,7 +583,7 @@ pub(crate) fn sound_to(
     number: i32,
     origin: [f32; 3],
 ) {
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     let mut frame = crate::frame::FrameWorld::from_world(world);
     let index = frame.sound_alias_index(alias);
     frame.push_entity_event(
@@ -695,8 +692,7 @@ fn bind_match_data(
         return Err("match data definition takes one schema name".into());
     }
     let name = string(args, 0)?.replace('\\', "/").to_ascii_lowercase();
-    let store = world
-        .get_resource::<crate::PersistentDataStore>()
+    let store = Some(&world.persistent_data)
         .ok_or("match data schema store is not installed")?;
     let schema = store
         .schemas()
@@ -704,8 +700,7 @@ fn bind_match_data(
         .cloned()
         .ok_or_else(|| format!("match data schema '{name}' is not installed"))?;
     world
-        .resource_mut::<crate::script::MatchScript>()
-        .match_data
+        .match_script.match_data
         .bind(scope, Arc::clone(&schema))?;
     let definition = &schema.definitions[0];
     diag::info!(
@@ -802,7 +797,7 @@ fn register_entities(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getentarray", |world, _, args| {
         let ids = if args.is_empty() {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             runtime
                 .entities
                 .iter()
@@ -826,7 +821,7 @@ fn register_entities(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "isspawner", |world, _, args| {
         let value = arg(args, 0)?;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let spawner = runtime.entity(value).is_some_and(|(id, entity)| {
             runtime.spawners.contains_key(&id) || entity.kind == EntityKind::VehicleSpawner
         });
@@ -841,7 +836,7 @@ fn register_entities(registry: &mut NativeRegistry) {
     registry.register(Function, "isplayer", |world, _, args| {
         let value = arg(args, 0)?;
         let player = matches!(value, Value::Object(id)
-            if world.resource::<RoundScript>().player_client(*id).is_some());
+            if world.round_script.player_client(*id).is_some());
         Ok(Value::Int(player.into()))
     });
     registry.register(Function, "isalive", |world, _, args| {
@@ -954,7 +949,7 @@ fn register_entities(registry: &mut NativeRegistry) {
         };
         let number =
             presence.and_then(|id| crate::frame::FrameWorld::from_world(world).gentity_number(id));
-        let mut runtime = runtime(world);
+        let runtime = runtime(world);
         runtime.set_object_field(id, "origin", Value::Vector(origin));
         runtime.set_object_field(id, "angles", Value::Vector(ZERO));
         runtime.set_object_field(id, "spawnflags", Value::Int(flags));
@@ -1013,7 +1008,7 @@ fn register_placement(registry: &mut NativeRegistry) {
             crate::frame::FrameWorld::from_world(world).set_origin(crate::ClientId(client), origin);
             return Ok(Value::Undefined);
         }
-        world.resource_mut::<Mechanics>().stop(id, "origin");
+        world.mechanics.stop(id, "origin");
         runtime(world).set_object_field(id, "origin", Value::Vector(origin));
         Ok(Value::Undefined)
     });
@@ -1055,8 +1050,7 @@ fn register_placement(registry: &mut NativeRegistry) {
                 return Err("SetHalfResParticles expects one integer".into());
             }
             world
-                .resource_mut::<RoundScript>()
-                .engine
+                .round_script.engine
                 .half_res_particles = int(args, 0)? != 0;
             Ok(Value::Undefined)
         },
@@ -1146,7 +1140,7 @@ fn register_placement(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "stoplookat", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.set_object_field(id, "lookattext", Value::Undefined);
         runtime.set_object_field(id, "lookatsubtext", Value::Undefined);
         Ok(Value::Undefined)
@@ -1171,25 +1165,25 @@ fn register_placement(registry: &mut NativeRegistry) {
                     .map_or(ZERO, |ps| ps.velocity),
             ));
         }
-        if let Some(actor) = world.resource::<RoundScript>().actors.get(&id) {
+        if let Some(actor) = world.round_script.actors.get(&id) {
             return Ok(Value::Vector(actor.motion.velocity));
         }
         let now = now_ms(world);
         Ok(Value::Vector(
-            world.resource::<Mechanics>().velocity(id, now),
+            world.mechanics.velocity(id, now),
         ))
     });
     registry.register(Method, "getentitynumber", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
         Ok(Value::Int(
-            world.resource::<RoundScript>().entities[&id].number,
+            world.round_script.entities[&id].number,
         ))
     });
 }
 
 fn set_aim_assist(world: &mut World, receiver: &Value, enabled: bool) -> Result<Value, String> {
     let id = entity_id(world, receiver)?;
-    let mut runtime = runtime(world);
+    let runtime = runtime(world);
     if runtime.profile != asset_core::RuntimeProfile::Campaign {
         return Err("aim assist: requires campaign entity contract".into());
     }
@@ -1263,7 +1257,7 @@ fn register_appearance(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = entity_id(world, receiver)?;
             let source = entity_id(world, arg(args, 0)?)?;
-            let mut runtime = runtime(world);
+            let runtime = runtime(world);
             let Some(brush) = runtime.entities[&source].brush else {
                 return Ok(Value::Undefined);
             };
@@ -1354,14 +1348,14 @@ fn register_appearance(registry: &mut NativeRegistry) {
     registry.register(Method, "getlightintensity", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
         Ok(Value::Float(
-            world.resource::<RoundScript>().entities[&id].light,
+            world.round_script.entities[&id].light,
         ))
     });
 }
 
 fn slide_object(world: &mut World, receiver: &Value) -> Result<u64, String> {
     let object = entity_id(world, receiver)?;
-    let entity = &world.resource::<RoundScript>().entities[&object];
+    let entity = &world.round_script.entities[&object];
     if !matches!(
         &*entity.classname,
         "script_model" | "script_brushmodel" | "script_origin" | "light"
@@ -1470,7 +1464,7 @@ fn register_motion(registry: &mut NativeRegistry) {
         {
             return Err("slide bounds must be finite".into());
         }
-        world.resource_mut::<Mechanics>().slide(
+        world.mechanics.slide(
             object,
             super::super::mechanics::Slide {
                 center,
@@ -1485,7 +1479,7 @@ fn register_motion(registry: &mut NativeRegistry) {
             return Err("StopMoveSlide expects no arguments".into());
         }
         let object = slide_object(world, receiver)?;
-        world.resource_mut::<Mechanics>().stop_slide(object);
+        world.mechanics.stop_slide(object);
         Ok(Value::Undefined)
     });
     registry.register(Method, "movex", |world, receiver, args| {
@@ -1499,7 +1493,7 @@ fn register_motion(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "islinked", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let parent = if let Some(client) = runtime.player_client_of(receiver) {
             runtime
                 .players
@@ -1676,7 +1670,7 @@ fn register_attachments(registry: &mut NativeRegistry) {
         let tag: Arc<str> = optional(args, 1, string)?.unwrap_or(String::new()).into();
         let id = entity_id(world, receiver)?;
         {
-            let mut runtime = runtime(world);
+            let runtime = runtime(world);
             let entity = runtime.entities.get_mut(&id).unwrap();
             if entity
                 .attachments
@@ -1699,7 +1693,7 @@ fn register_attachments(registry: &mut NativeRegistry) {
         };
         let id = entity_id(world, receiver)?;
         {
-            let mut runtime = runtime(world);
+            let runtime = runtime(world);
             let entity = runtime.entities.get_mut(&id).unwrap();
             let index = entity
                 .attachments
@@ -1720,7 +1714,7 @@ fn register_attachments(registry: &mut NativeRegistry) {
     registry.register(Method, "getattachsize", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
         Ok(Value::Int(
-            world.resource::<RoundScript>().entities[&id]
+            world.round_script.entities[&id]
                 .attachments
                 .len() as i32,
         ))
@@ -1728,7 +1722,7 @@ fn register_attachments(registry: &mut NativeRegistry) {
     registry.register(Method, "getattachmodelname", |world, receiver, args| {
         let index = int(args, 0)?;
         let id = entity_id(world, receiver)?;
-        let entity = &world.resource::<RoundScript>().entities[&id];
+        let entity = &world.round_script.entities[&id];
         let (model, _) = entity
             .attachments
             .get(index.max(0) as usize)
@@ -1738,7 +1732,7 @@ fn register_attachments(registry: &mut NativeRegistry) {
     registry.register(Method, "getattachtagname", |world, receiver, args| {
         let index = int(args, 0)?;
         let id = entity_id(world, receiver)?;
-        let entity = &world.resource::<RoundScript>().entities[&id];
+        let entity = &world.round_script.entities[&id];
         let (_, tag) = entity
             .attachments
             .get(index.max(0) as usize)
@@ -1981,7 +1975,7 @@ fn register_traces(registry: &mut NativeRegistry) {
             MASK_SIGHT_REDUCED
         };
         let ignored = args.get(3).and_then(|value| match value {
-            Value::Object(id) if world.resource::<RoundScript>().entities.contains_key(id) => {
+            Value::Object(id) if world.round_script.entities.contains_key(id) => {
                 Some(*id)
             }
             _ => None,
@@ -2131,8 +2125,7 @@ fn register_match(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getculldist", |world, _, _| {
         let dist = world
-            .resource::<crate::script::MatchScript>()
-            .dvars
+            .match_script.dvars
             .get("r_culldist")
             .and_then(|v| v.parse::<f32>().ok())
             .unwrap_or(0.0);
@@ -2195,7 +2188,7 @@ fn register_match(registry: &mut NativeRegistry) {
         let new_axis = math_iw4::matrix_multiply(axis_t2, axis_rel);
         let new_angles = math_iw4::axis_to_angles(new_axis);
 
-        let mut rt = runtime(world);
+        let rt = runtime(world);
         let id = rt.next_object;
         rt.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
         rt.objects.insert(id, std::collections::BTreeMap::new());
@@ -2204,7 +2197,7 @@ fn register_match(registry: &mut NativeRegistry) {
         Ok(Value::Object(id))
     });
     registry.register(Function, "gettimesincelastpaused", |world, _, _| {
-        let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+        let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
         Ok(Value::Int(now))
     });
     registry.register(Function, "setsunlight", |world, _, args| {
@@ -2303,8 +2296,7 @@ fn register_match(registry: &mut NativeRegistry) {
         let client_num = if !args.is_empty() {
             if let Ok(c_id) = entity_id(world, &args[0]) {
                 world
-                    .resource::<RoundScript>()
-                    .entities
+                    .round_script.entities
                     .get(&c_id)
                     .map_or(0, |e| e.number)
             } else {
@@ -2323,8 +2315,7 @@ fn register_match(registry: &mut NativeRegistry) {
             let client_num = if args.len() > 1 {
                 if let Ok(c_id) = entity_id(world, &args[1]) {
                     world
-                        .resource::<RoundScript>()
-                        .entities
+                        .round_script.entities
                         .get(&c_id)
                         .map_or(0, |e| e.number)
                 } else {
@@ -2404,7 +2395,7 @@ fn register_match(registry: &mut NativeRegistry) {
         });
     }
     registry.register(Function, "exitlevel", |world, _, _| {
-        let mut state = runtime(world);
+        let state = runtime(world);
         if std::mem::replace(&mut state.finished, true) {
             return Err("exitlevel already called".into());
         }
@@ -2425,26 +2416,22 @@ fn register_match(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "setmatchdata", |world, _, args| {
         world
-            .resource_mut::<crate::script::MatchScript>()
-            .match_data
+            .match_script.match_data
             .set(super::super::match_data::Scope::Match, args)
     });
     registry.register(Function, "getmatchdata", |world, _, args| {
         world
-            .resource_mut::<crate::script::MatchScript>()
-            .match_data
+            .match_script.match_data
             .get(super::super::match_data::Scope::Match, args)
     });
     registry.register(Function, "setclientmatchdata", |world, _, args| {
         world
-            .resource_mut::<crate::script::MatchScript>()
-            .match_data
+            .match_script.match_data
             .set(super::super::match_data::Scope::Client, args)
     });
     registry.register(Function, "getclientmatchdata", |world, _, args| {
         world
-            .resource_mut::<crate::script::MatchScript>()
-            .match_data
+            .match_script.match_data
             .get(super::super::match_data::Scope::Client, args)
     });
 }
@@ -2471,7 +2458,7 @@ fn register_level(registry: &mut NativeRegistry) {
         if reason.is_empty() || reason.len() > 256 || reason.chars().any(char::is_control) {
             return Err("Kick reason must be 1–256 bytes without control characters".into());
         }
-        let mut runtime = runtime(world);
+        let runtime = runtime(world);
         runtime.kicks.entry(client).or_insert(reason);
         runtime.disconnects.insert(client);
         Ok(Value::Undefined)
@@ -2526,8 +2513,8 @@ fn register_level(registry: &mut NativeRegistry) {
             }
             None => forward.any_orthonormal_vector(),
         };
-        let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
-        let mut runtime = runtime(world);
+        let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
+        let runtime = runtime(world);
         let id = runtime.create_entity(EntityKind::Fx, "fxentity")?;
         runtime.set_object_field(id, "origin", Value::Vector(origin));
         runtime.engine.effects.insert(
@@ -2558,8 +2545,8 @@ fn register_level(registry: &mut NativeRegistry) {
     registry.register(Function, "triggerfx", |world, _, args| {
         let id = entity_id(world, arg(args, 0)?)?;
         let delay = optional(args, 1, float)?.unwrap_or(0.0);
-        let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
-        let mut runtime = runtime(world);
+        let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
+        let runtime = runtime(world);
         let fx = runtime
             .engine
             .effects

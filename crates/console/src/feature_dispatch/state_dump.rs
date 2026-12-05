@@ -5,7 +5,6 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::LaunchIdentity;
 use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
@@ -15,37 +14,21 @@ use super::echo::ConsoleEcho;
 use super::hitvol::hitvol_report;
 
 #[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct SceneLifetimeDump<'w, 's> {
+pub(crate) struct SceneLifetimeDump<'w> {
     scope: Option<Res<'w, frame::ScopeRegistry>>,
-    remote_bodies: Query<'w, 's, &'static render_anim::anim::remote_body::RemoteBodyState>,
-    dynents: Query<
-        'w,
-        's,
-        (
-            &'static render_frontend::prepare::scene::world::WorldDynEntInstance,
-            &'static LocalPose,
-            &'static SceneVisibility,
-        ),
-    >,
+    remote_bodies: Option<Res<'w, render_anim::RemoteBodies>>,
+    dynents: Option<Res<'w, render_scene::WorldDynEntStore>>,
     dyn_plan: Option<Res<'w, render_anim::DynEntDrawPlan>>,
-    script_models: Query<
-        'w,
-        's,
-        (
-            &'static render_frontend::prepare::scene::world::WorldScriptModelInstance,
-            &'static LocalPose,
-            &'static SceneVisibility,
-        ),
-    >,
+    script_models: Option<Res<'w, render_scene::WorldScriptModelStore>>,
     script_plan: Option<Res<'w, render_anim::ScriptModelDrawPlan>>,
     smodel_lighting:
         Option<Res<'w, render_frontend::prepare::scene::smodel_lighting::WorldSmodelLighting>>,
-    entities: Query<'w, 's, &'static net::CEntity>,
+    slots: Option<Res<'w, net::CEntitySlots>>,
     fpv_gap: Option<Res<'w, render_anim::occupancy::fpv_present::FpvStatusGap>>,
     fpv_plan: Option<Res<'w, render_anim::draw::FpvDrawPlan>>,
 }
 
-impl SceneLifetimeDump<'_, '_> {
+impl SceneLifetimeDump<'_> {
     fn append_to(
         &self,
         audio: &mut String,
@@ -57,7 +40,7 @@ impl SceneLifetimeDump<'_, '_> {
         audio.push_str("\n[client_lifetimes]\n");
         audio.push_str(&format!(
             "centities_live = {}\n",
-            self.entities.iter().count()
+            self.slots.as_deref().map_or(0, net::CEntitySlots::len)
         ));
         if let Some(owners) = self.scope.as_ref() {
             audio.push_str(&format!(
@@ -79,20 +62,33 @@ impl SceneLifetimeDump<'_, '_> {
             }
             audio.push_str(&format!("scope_resources_live = {live_resources}\n"));
         }
-        let tree_bindings = self
+        let body_count = self
             .remote_bodies
-            .iter()
-            .filter(|state| state.has_tree())
-            .count();
-        let tree_storage = self.remote_bodies.iter().count()
+            .as_deref()
+            .map_or(0, |bodies| bodies.by_entity.len());
+        let tree_bindings = self.remote_bodies.as_deref().map_or(0, |bodies| {
+            bodies
+                .by_entity
+                .values()
+                .filter(|body| body.state.has_tree())
+                .count()
+        });
+        let tree_storage = body_count
             * std::mem::size_of::<Option<render_anim::anim::remote_body::PersistentRemoteTree>>();
         audio.push_str(&format!(
             "remote_tree_bindings = {tree_bindings}\nremote_tree_storage_bytes = {tree_storage}\n"
         ));
         audio.push_str("\n[dyn_ent_instances]\n");
-        let mut dynents: Vec<_> = self.dynents.iter().collect();
-        dynents.sort_by_key(|(inst, _, _)| inst.index);
-        for (inst, pose, visibility) in dynents {
+        let mut dynents: Vec<_> = self
+            .dynents
+            .as_deref()
+            .map(|store| store.iter().collect())
+            .unwrap_or_default();
+        dynents.sort_by_key(|entry| entry.instance.index);
+        for entry in dynents {
+            let inst = &entry.instance;
+            let pose = &entry.pose;
+            let visibility = &entry.visibility;
             audio.push_str(&format!("id={} model={:?} world={} origin={:?} lighting_origin={:?} visible={visibility:?} dead={}\n",
                 inst.index,inst.current_model.0,sim::world_graph::world_at(pose.translation.to_array()),pose.translation,inst.lighting_origin,inst.dead));
         }
@@ -109,14 +105,19 @@ impl SceneLifetimeDump<'_, '_> {
         }
         audio.push_str("\n[viewmodel]\n");
         audio.push_str("\n[script_model_instances]\n");
-        for (owner, pose, visibility) in &self.script_models {
-            audio.push_str(&format!(
-                "id={} entity={:?} model={:?} origin={:?} visible={visibility:?}\n",
-                owner.id.source_ordinal(),
-                owner.gentity_number,
-                owner.current_model.0,
-                pose.translation
-            ));
+        if let Some(script_models) = self.script_models.as_deref() {
+            for entry in script_models.iter() {
+                let owner = &entry.instance;
+                let pose = &entry.pose;
+                let visibility = &entry.visibility;
+                audio.push_str(&format!(
+                    "id={} entity={:?} model={:?} origin={:?} visible={visibility:?}\n",
+                    owner.id.source_ordinal(),
+                    owner.gentity_number,
+                    owner.current_model.0,
+                    pose.translation
+                ));
+            }
         }
         if let Some(plan) = self.script_plan.as_ref() {
             audio.push_str(&format!(

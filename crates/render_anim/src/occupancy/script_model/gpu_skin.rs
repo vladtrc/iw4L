@@ -32,8 +32,8 @@ pub(super) struct Pose {
     pub gaze_pose: Option<xmodel_runtime::ActorGazePose>,
 }
 
-#[derive(Resource, Default)]
-pub(super) struct Cache {
+#[derive(Default)]
+pub(crate) struct Cache {
     geometries: HashMap<Vec<ModelKey>, Arc<Geometry>>,
 }
 

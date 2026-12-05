@@ -1,205 +1,201 @@
-use frame::ScopeApp;
-use render_scene::camera_state::{Camera, Camera3d};
 use std::time::Instant;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::{AppScreen, LaunchIdentity, LaunchReport, LifeFrontPublished, LifeStarted, UiDraw};
-use net::{ClientSet, UpdatePhaseCensus};
+use frame::AppScreen;
 
-use crate::blood::{BloodGpuJob, BloodOverlayLatch, HudRootVisible, update_blood_overlay};
+use crate::blood::{BloodGpuJob, update_blood_overlay};
 use crate::compass::update_compass;
-use crate::flash::{FlashGpuJob, FlashWhiteoutLatch, update_flash_whiteout};
+use crate::flash::{FlashGpuJob, update_flash_whiteout};
 use crate::gpu_list::{self, HudTessPass};
 use crate::hud_elems::update_hud_elems;
-use crate::images::HudImages;
-use crate::iris::{IrisLetterboxFill, IrisSprites, update_iris};
+use crate::images::HudGpuAccess;
+use crate::iris::update_iris;
 use crate::killcam_skip::update_killcam_skip;
-use crate::killfeed::{KillfeedWindow, update_killfeed};
+use crate::killfeed::update_killfeed;
 use crate::mantle_hint::update_mantle_hint;
-use crate::playercard::{PlayerCardCache, UiLocalVars, update_playercard};
-use crate::reticle::{ReticleAdsLatch, ReticleSprites, update_reticle};
+use crate::playercard::update_playercard;
+use crate::reticle::update_reticle;
 use crate::scorebar::update_scorebar;
 use crate::scoreboard::update_scoreboard;
-use crate::splash::{PendingSplash, SplashSlots, update_splash};
+use crate::splash::update_splash;
+use crate::state::{HudAssets, HudState};
 use crate::targetmap::update_targetmap;
 use crate::weaponbar::update_weaponbar;
 
-pub struct HudPlugin;
-
-impl Plugin for HudPlugin {
-    fn build(&self, app: &mut App) {
-        app.on_scope_exit(frame::MatchScope::Live, |world| {
-            world
-                .run_system_cached(release_hud_publication)
-                .expect("lifecycle release_hud_publication");
-        });
-        crate::gpu_list::register(app);
-        let _ = crate::scorebar::milliseconds();
-        app.init_resource::<frame::HudDraw>()
-            .init_resource::<HudImages>()
-            .init_resource::<ReticleAdsLatch>()
-            .init_resource::<ReticleSprites>()
-            .init_resource::<IrisSprites>()
-            .init_resource::<IrisLetterboxFill>()
-            .init_resource::<BloodOverlayLatch>()
-            .scoped::<crate::damage_direction::DamageDirections>(frame::Timeline::Live)
-            .init_resource::<BloodGpuJob>()
-            .scoped::<FlashWhiteoutLatch>(frame::Timeline::Live)
-            .scoped::<FlashGpuJob>(frame::Timeline::Live)
-            .scoped::<PendingSplash>(frame::Timeline::Live)
-            .scoped::<SplashSlots>(frame::Timeline::Live)
-            .scoped::<KillfeedWindow>(frame::Timeline::Live)
-            .scoped::<PlayerCardCache>(frame::MatchScope::Live)
-            .scoped::<UiLocalVars>(frame::MatchScope::Live)
-            .init_resource::<crate::playercard::FrontendLocalVars>()
-            .init_resource::<HudRootVisible>()
-            .init_resource::<gpu_list::HudRasterCache>()
-            .scoped::<crate::compass::CompassPingLatch>(frame::Timeline::Live)
-            .init_resource::<crate::surface::Hud2dSurface>()
-            .init_resource::<HudPresentStamp>()
-            .init_resource::<HudStageStamp>()
-            .init_resource::<crate::expr_cache::MenuExprCache>()
-            .scoped::<crate::hudelem::HudElemSoundLatch>(frame::Timeline::Live)
-            .scoped::<crate::menus::ScriptMenus>(frame::MatchScope::Live)
-            .init_resource::<crate::menus::FrontendMenus>()
-            .add_message::<net::SvcCardSlotCmd>()
-            .add_message::<net::SvcOpenMenuCmd>();
-
-        frame::register_ui_contracts(app);
-        crate::overhead_names::register(app);
-        crate::campaign_objectives::register(app);
-        crate::campaign_controls::register(app);
-        app.add_message::<LifeStarted>()
-            .add_observer(crate::killfeed::obituary)
-            .add_systems(
-                Update,
-                (
-                    hud_stamp_open,
-                    sync_games_root,
-                    sync_map_zone_tree,
-                    sync_zone_atlases,
-                    warm_hud_images,
-                    sync_frontend_camera,
-                    hud_stamp_setup,
-                    ApplyDeferred,
-                    hud_stamp_deferred,
-                    sync_hud_visibility,
-                    hud_stamp_visibility,
-                )
-                    .chain()
-                    .in_set(ClientSet::Ui),
-            )
-            .add_systems(
-                Update,
-                (
-                    (
-                        (
-                            hud_surfaces_open,
-                            crate::surface::update_hud_surface,
-                            update_reticle.in_set(frame::InMatch),
-                            hud_stage_close::<0>,
-                            update_iris.in_set(frame::InMatch),
-                            hud_stage_close::<1>,
-                            update_blood_overlay.in_set(frame::InMatch),
-                            hud_stage_close::<2>,
-                            update_flash_whiteout
-                                .in_set(frame::InMatch)
-                                .after(frame::ScreenEffectsPublished),
-                            hud_stage_close::<3>,
-                            update_compass.in_set(frame::InMatch),
-                            hud_stage_close::<4>,
-                            update_playercard.in_set(frame::InMatch),
-                            update_weaponbar.in_set(frame::InMatch),
-                            hud_stage_close::<5>,
-                        )
-                            .chain(),
-                        (
-                            update_scorebar.in_set(frame::InMatch),
-                            update_splash.in_set(frame::InMatch),
-                            update_killfeed.in_set(frame::InMatch),
-                            update_scoreboard,
-                            update_killcam_skip,
-                            crate::emp_static::update.in_set(frame::InMatch),
-                            update_mantle_hint,
-                            crate::breath_hint::update.in_set(frame::InMatch),
-                            crate::use_hint::update.in_set(frame::InMatch),
-                            update_hud_elems.in_set(frame::InMatch),
-                            update_targetmap,
-                            crate::damage_direction::update.in_set(frame::InMatch),
-                            crate::menus::update_script_menus,
-                            crate::menus::sync_campaign_pause,
-                            crate::connection_notice::update.in_set(frame::InMatch),
-                            hud_stage_close::<7>,
-                        )
-                            .chain(),
-                    )
-                        .chain(),
-                    (hud_stage_close::<8>, hud_surfaces_close).chain(),
-                )
-                    .chain()
-                    .in_set(LifeFrontPublished),
-            )
-            .add_systems(
-                Update,
-                flush_hud_frame
-                    .after(hud_stage_close::<7>)
-                    .before(hud_stage_close::<8>)
-                    .in_set(LifeFrontPublished),
-            )
-            .add_systems(
-                Update,
-                hide_tess_when_hud_hidden
-                    .after(hud_surfaces_close)
-                    .in_set(LifeFrontPublished),
-            );
+pub fn update_surfaces_and_primary(
+    frame: &mut frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    hud: &mut HudState,
+    assets: HudAssets<'_>,
+) {
+    let live = frame.in_match();
+    hud_surfaces_open(hud);
+    crate::surface::update_hud_surface(frame.window.as_ref(), &mut hud.surface);
+    if live {
+        update_reticle(frame, scene, net, hud, assets);
     }
+    hud_stage_close::<0>(hud, &mut net.update_phase_census);
+    if live {
+        update_iris(scene, net, hud, assets);
+    }
+    hud_stage_close::<1>(hud, &mut net.update_phase_census);
+    if live {
+        update_blood_overlay(frame, scene, net, hud);
+    }
+    hud_stage_close::<2>(hud, &mut net.update_phase_census);
+    if live {
+        update_flash_whiteout(frame, scene, net, hud);
+    }
+    hud_stage_close::<3>(hud, &mut net.update_phase_census);
+    if live {
+        update_compass(frame, scene, net, hud, assets);
+    }
+    hud_stage_close::<4>(hud, &mut net.update_phase_census);
+    if live {
+        update_playercard(frame, scene, net, hud, assets);
+        update_weaponbar(frame, scene, net, hud, assets);
+    }
+    hud_stage_close::<5>(hud, &mut net.update_phase_census);
+    if live {
+        crate::campaign_controls::update(frame, scene, net, hud, assets);
+        crate::campaign_objectives::run_update(frame, scene, net, hud, assets);
+    }
+}
+
+pub fn update_secondary(
+    frame: &mut frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    hud: &mut HudState,
+    assets: HudAssets<'_>,
+) {
+    let live = frame.in_match();
+    if live {
+        update_scorebar(frame, scene, net, hud, assets);
+        update_splash(frame, scene, net, hud, assets);
+        update_killfeed(frame, scene, net, hud, assets);
+    }
+    update_scoreboard(frame, scene, net, hud, assets);
+    update_killcam_skip(frame, scene, net, hud, assets);
+    if live {
+        crate::emp_static::update(frame, scene, net, hud, assets);
+    }
+    update_mantle_hint(scene, net, hud, assets);
+    if live {
+        crate::breath_hint::update(frame, scene, net, hud, assets);
+        crate::use_hint::update(frame, scene, net, hud, assets);
+        update_hud_elems(frame, scene, net, hud, assets);
+    }
+    update_targetmap(frame, scene, net, hud, assets);
+    if live {
+        crate::damage_direction::update(frame, net, hud, assets);
+    }
+    crate::menus::update_script_menus(frame, scene, net, hud, assets);
+    crate::menus::sync_campaign_pause(frame, hud);
+}
+
+pub fn update_connection_notice(
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    hud: &mut HudState,
+    assets: HudAssets<'_>,
+) {
+    if frame.in_match() {
+        crate::connection_notice::update(scene, net, hud, assets);
+    }
+    hud_stage_close::<7>(hud, &mut net.update_phase_census);
+}
+
+pub fn update_overhead_and_flush(
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    hud: &mut HudState,
+    assets: HudAssets<'_>,
+) {
+    if frame.in_match() {
+        crate::overhead_names::update_overhead_names(frame, scene, net, hud, assets);
+    }
+    flush_hud_frame(frame, scene, hud);
+    hud_stage_close::<8>(hud, &mut net.update_phase_census);
+    hud_surfaces_close(hud, &mut net.update_phase_census);
+    hide_tess_when_hud_hidden(frame, hud);
+}
+
+pub fn update_ui_open(
+    frame: &frame::FrameState,
+    hud: &mut HudState,
+    assets: HudAssets<'_>,
+) {
+    hud_stamp_open(hud);
+    sync_games_root(frame, hud, assets);
+    sync_map_zone_tree(frame, hud);
+}
+
+pub fn update_ui_setup(
+    frame: &frame::FrameState,
+    scene: &mut render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    hud: &mut HudState,
+    assets: HudAssets<'_>,
+) {
+    sync_zone_atlases(frame, hud, assets);
+    warm_hud_images(scene, hud, assets);
+    sync_frontend_camera(frame, scene);
+    hud_stamp_setup(hud, &mut net.update_phase_census);
+}
+
+pub fn update_ui_visibility(
+    frame: &frame::FrameState,
+    net: &mut net::NetState,
+    hud: &mut HudState,
+) {
+    hud_stamp_deferred(hud, &mut net.update_phase_census);
+    sync_hud_visibility(frame, hud);
+    hud_stamp_visibility(hud, &mut net.update_phase_census);
 }
 
 fn hud_root_should_show(screen: AppScreen, ui_draw: bool) -> bool {
     matches!(screen, AppScreen::InGame | AppScreen::ClassSelect) && ui_draw
 }
 
-fn hide_tess_when_hud_hidden(
-    root: Res<HudRootVisible>,
-    screen: Res<AppScreen>,
-    mut frame: ResMut<crate::gpu_list::HudTessGpuFrame>,
-    mut rasters: ResMut<gpu_list::HudRasterCache>,
-) {
-    if root.0 == Some(1) || *screen == AppScreen::MainMenu {
+fn hide_tess_when_hud_hidden(frame: &frame::FrameState, hud: &mut HudState) {
+    if hud.root_visible.0 == Some(1) || frame.screen == AppScreen::MainMenu {
         return;
     }
-    frame.clear_geometry();
-    frame.visible = false;
+    hud.gpu_frame.clear_geometry();
+    hud.gpu_frame.visible = false;
 
-    rasters.mark_hidden();
+    hud.rasters.mark_hidden();
 }
 
 pub(crate) fn flush_hud_frame(
-    mut writer: gpu_list::HudTessWriter,
-    mut pass: ResMut<HudTessPass>,
-    mut rasters: ResMut<gpu_list::HudRasterCache>,
-    blood: Res<BloodOverlayLatch>,
-    blood_job: Res<BloodGpuJob>,
-    flash: Option<Res<FlashWhiteoutLatch>>,
-    flash_job: Option<Res<FlashGpuJob>>,
-    reticle: Res<ReticleSprites>,
-    iris: Res<IrisSprites>,
-    scope: Res<frame::LifecycleState>,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    hud: &mut HudState,
 ) {
     let _body = gpu_list::TessBody::open();
+    let mut writer = gpu_list::HudTessWriter {
+        surface: &hud.surface,
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        frame: &mut hud.gpu_frame,
+    };
     writer.begin_frame();
     if !writer.is_ready() {
         return;
     }
-    let in_match = scope.scope == frame::MatchScope::Live;
-    if in_match && let (Some(flash), Some(job)) = (flash, flash_job) {
-        writer.set_saved_screen_sequence(flash.save_sequence);
-        if *job == FlashGpuJob::Write && !flash.packed.is_empty() {
-            writer.append_packed(&flash.saved);
-            writer.append_packed(&flash.packed);
+    let in_match = frame.lifecycle.scope == frame::MatchScope::Live;
+    if in_match {
+        writer.set_saved_screen_sequence(hud.flash_latch.save_sequence);
+        if hud.flash_job == FlashGpuJob::Write && !hud.flash_latch.packed.is_empty() {
+            writer.append_packed(&hud.flash_latch.saved);
+            writer.append_packed(&hud.flash_latch.packed);
         }
     }
+    let pass = &mut hud.pass;
+    let rasters = &mut hud.rasters;
     writer.apply(
         std::mem::take(&mut pass.overhead_names),
         &mut rasters.overhead_names,
@@ -248,8 +244,8 @@ pub(crate) fn flush_hud_frame(
         &mut rasters.hud_elems_back,
     );
     writer.apply(std::mem::take(&mut pass.targetmap), &mut rasters.targetmap);
-    if matches!(*blood_job, BloodGpuJob::Show | BloodGpuJob::Write) {
-        writer.append_packed(&blood.packed);
+    if matches!(hud.blood_job, BloodGpuJob::Show | BloodGpuJob::Write) {
+        writer.append_packed(&hud.blood_latch.packed);
     }
     writer.apply(
         std::mem::take(&mut pass.damage_direction),
@@ -264,194 +260,148 @@ pub(crate) fn flush_hud_frame(
         &mut rasters.connection_notice,
     );
     if in_match {
-        writer.append_packed(&reticle.0);
-        writer.append_packed(&iris.0);
+        writer.append_packed(&hud.reticle_sprites.0);
+        writer.append_packed(&hud.iris_sprites.0);
     }
 }
 
-fn sync_games_root(
-    mut hud_images: ResMut<HudImages>,
-    identity: Option<Res<LaunchIdentity>>,
-    publication: Option<Res<frame::FrameValue<assets::ActiveUiImages>>>,
-) {
-    if let Some(publication) = publication {
-        hud_images.adopt_ui_images(&publication.0);
+fn sync_games_root(frame: &frame::FrameState, hud: &mut HudState, assets: HudAssets<'_>) {
+    if let Some(publication) = assets.ui_images {
+        hud.images.adopt_ui_images(&publication.0);
     }
-    let Some(identity) = identity else {
+    let Some(identity) = frame.launch_identity.as_deref() else {
         return;
     };
     if identity.games_root.as_os_str().is_empty() {
         return;
     }
-    hud_images.set_games_root(&identity.games_root);
+    hud.images.set_games_root(&identity.games_root);
 }
 
-fn sync_map_zone_tree(mut hud_images: ResMut<HudImages>, report: Option<Res<LaunchReport>>) {
-    let Some(report) = report else {
+fn sync_map_zone_tree(frame: &frame::FrameState, hud: &mut HudState) {
+    let Ok(zone_ff) = frame.launch_report.zone_ff.as_ref() else {
         return;
     };
-    let Ok(zone_ff) = report.zone_ff.as_ref() else {
-        return;
-    };
-    hud_images.adopt_map_zone(zone_ff);
+    hud.images.adopt_map_zone(zone_ff);
 }
 
-fn sync_zone_atlases(
-    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
-    campaign: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
-    profile: Option<Res<frame::MatchRuntimeProfile>>,
-    mut hud_images: ResMut<HudImages>,
-) {
-    let catalog = campaign
-        .as_deref()
+fn sync_zone_atlases(frame: &frame::FrameState, hud: &mut HudState, assets: HudAssets<'_>) {
+    let catalog = assets
+        .session
         .and_then(|state| state.campaign.as_ref())
         .map(|c| c.0.as_ref())
-        .or(catalog.as_deref().map(|content| &content.menus));
+        .or(assets.frontend.map(|content| &content.menus));
     match catalog {
-        Some(catalog) => hud_images.install_zone_catalog(
+        Some(catalog) => hud.images.install_zone_catalog(
             catalog,
-            profile
+            frame
+                .match_runtime_profile
                 .as_ref()
                 .map_or(Default::default(), |profile| profile.0),
         ),
-        None if hud_images.zone_installed() => hud_images.clear_zone_catalog(),
+        None if hud.images.zone_installed() => hud.images.clear_zone_catalog(),
         None => {}
     }
 }
 
 fn warm_hud_images(
-    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
-    campaign: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
-    compass: Option<Res<frame::FrameValue<assets::SessionCompass>>>,
-    mut hud_images: ResMut<HudImages>,
-    gpu: crate::images::HudGpuAccess,
+    scene: &render_scene::RenderSceneState,
+    hud: &mut HudState,
+    assets: HudAssets<'_>,
 ) {
-    let catalog = campaign
-        .as_deref()
+    let catalog = assets
+        .session
         .and_then(|state| state.campaign.as_ref())
         .map(|c| c.0.as_ref())
-        .or(catalog.as_deref().map(|content| &content.menus));
-    hud_images.warm_present_stems(&gpu, catalog, compass.as_ref().map(|c| &c.value));
+        .or(assets.frontend.map(|content| &content.menus));
+    let gpu = HudGpuAccess::from_scene(scene);
+    hud.images.warm_present_stems(&gpu, catalog, assets.compass);
 }
 
-#[derive(Component)]
-struct FrontendCamera;
-
 fn sync_frontend_camera(
-    mut commands: Commands,
-    screen: Res<AppScreen>,
-    scope: Res<frame::LifecycleState>,
-    cameras: Query<Entity, With<FrontendCamera>>,
+    frame: &frame::FrameState,
+    scene: &mut render_scene::RenderSceneState,
 ) {
-    if *screen == AppScreen::MainMenu && scope.scope == frame::MatchScope::Absent {
-        if cameras.is_empty() {
-            commands.spawn((
-                FrontendCamera,
-                Camera3d::default(),
-                frame::DisplayEncodedCamera,
-                Camera(render_scene::camera_state::CameraState {
+    if frame.screen == AppScreen::MainMenu && frame.lifecycle.scope == frame::MatchScope::Absent {
+        if scene.cameras.frontend.is_none() {
+            scene.cameras.frontend = Some(render_scene::OverlayCameraSlot::scene_3d(
+                render_scene::camera_state::CameraState {
                     order: -1,
                     ..Default::default()
-                }),
+                },
                 render_scene::NativeMsaa::Off,
-                frame::UiCamera,
+                true,
+                true,
             ));
         }
     } else {
-        for camera in &cameras {
-            commands.entity(camera).despawn();
-        }
+        scene.cameras.frontend = None;
     }
 }
 
-fn sync_hud_visibility(
-    screen: Res<AppScreen>,
-    ui_draw: Option<Res<UiDraw>>,
-    hud_draw: Res<frame::HudDraw>,
-    mut visible: ResMut<HudRootVisible>,
-) {
-    let ui_on = ui_draw.is_some_and(|d| d.0);
-    let show = hud_draw.0 && hud_root_should_show(*screen, ui_on);
-    visible.0 = Some(i32::from(show));
+fn sync_hud_visibility(frame: &frame::FrameState, hud: &mut HudState) {
+    let show = frame.hud_draw.0 && hud_root_should_show(frame.screen, frame.ui_draw.0);
+    hud.root_visible.0 = Some(i32::from(show));
 }
 
-#[derive(Resource, Default)]
-struct HudPresentStamp(Option<Instant>);
+#[derive(Default)]
+pub(crate) struct HudPresentStamp(Option<Instant>);
 
-fn hud_stamp_open(mut stamp: ResMut<HudPresentStamp>) {
-    stamp.0 = Some(Instant::now());
+fn hud_stamp_open(hud: &mut HudState) {
+    hud.present_stamp.0 = Some(Instant::now());
 }
 
-fn hud_stamp_setup(mut stamp: ResMut<HudPresentStamp>, mut census: ResMut<UpdatePhaseCensus>) {
+fn hud_stamp_setup(hud: &mut HudState, census: &mut net::UpdatePhaseCensus) {
     let now = Instant::now();
-    census.hud_root_setup_ms = stamp.0.map(|t| (now - t).as_secs_f32() * 1000.0);
-    stamp.0 = Some(now);
+    census.hud_root_setup_ms = hud
+        .present_stamp
+        .0
+        .map(|t| (now - t).as_secs_f32() * 1000.0);
+    hud.present_stamp.0 = Some(now);
 }
 
-fn hud_stamp_deferred(mut stamp: ResMut<HudPresentStamp>, mut census: ResMut<UpdatePhaseCensus>) {
+fn hud_stamp_deferred(hud: &mut HudState, census: &mut net::UpdatePhaseCensus) {
     let now = Instant::now();
-    census.present_apply_deferred_ms = stamp.0.map(|t| (now - t).as_secs_f32() * 1000.0);
-    stamp.0 = Some(now);
+    census.present_apply_deferred_ms = hud
+        .present_stamp
+        .0
+        .map(|t| (now - t).as_secs_f32() * 1000.0);
+    hud.present_stamp.0 = Some(now);
 }
 
-fn hud_stamp_visibility(stamp: Res<HudPresentStamp>, mut census: ResMut<UpdatePhaseCensus>) {
+fn hud_stamp_visibility(hud: &HudState, census: &mut net::UpdatePhaseCensus) {
     let now = Instant::now();
-    census.hud_visibility_ms = stamp.0.map(|t| (now - t).as_secs_f32() * 1000.0);
+    census.hud_visibility_ms = hud
+        .present_stamp
+        .0
+        .map(|t| (now - t).as_secs_f32() * 1000.0);
 }
 
-fn hud_surfaces_open(
-    mut stamp: ResMut<HudPresentStamp>,
-    mut split: ResMut<HudStageStamp>,
-    mut pass: ResMut<HudTessPass>,
-) {
+fn hud_surfaces_open(hud: &mut HudState) {
     let now = Instant::now();
-    stamp.0 = Some(now);
-    split.0 = Some(now);
-    *pass = HudTessPass::default();
+    hud.present_stamp.0 = Some(now);
+    hud.stage_stamp.0 = Some(now);
+    hud.pass = HudTessPass::default();
 }
 
-#[derive(Resource, Default)]
-struct HudStageStamp(Option<Instant>);
+#[derive(Default)]
+pub(crate) struct HudStageStamp(Option<Instant>);
 
-fn hud_stage_close<const N: usize>(
-    mut split: ResMut<HudStageStamp>,
-    mut census: ResMut<UpdatePhaseCensus>,
-) {
+fn hud_stage_close<const N: usize>(hud: &mut HudState, census: &mut net::UpdatePhaseCensus) {
     let now = Instant::now();
-    if let Some(t) = split.0 {
+    if let Some(t) = hud.stage_stamp.0 {
         census.hud_stage_ms[N] = Some((now - t).as_secs_f32() * 1000.0);
     }
-    split.0 = Some(now);
+    hud.stage_stamp.0 = Some(now);
 }
 
-fn hud_surfaces_close(stamp: Res<HudPresentStamp>, mut census: ResMut<UpdatePhaseCensus>) {
+fn hud_surfaces_close(hud: &HudState, census: &mut net::UpdatePhaseCensus) {
     let now = Instant::now();
-    census.hud_surfaces_ms = stamp.0.map(|t| (now - t).as_secs_f32() * 1000.0);
-    // Two different quantities, published side by side on purpose: the line
-    // above is the gap between two systems, and the tess bodies below ran
-    // inside part of it. Whatever else the executor put in that gap is the
-    // difference, and naming it is the point.
+    census.hud_surfaces_ms = hud
+        .present_stamp
+        .0
+        .map(|t| (now - t).as_secs_f32() * 1000.0);
     let (body_ms, jobs) = gpu_list::take_tess_body_cost();
     census.hud_tess_body_ms = Some(body_ms);
     census.hud_tess_jobs = Some(jobs);
-}
-
-fn release_hud_publication(
-    mut rasters: ResMut<gpu_list::HudRasterCache>,
-    mut frame: ResMut<crate::gpu_list::HudTessGpuFrame>,
-    mut blood: ResMut<BloodGpuJob>,
-    flash: Option<ResMut<FlashGpuJob>>,
-    mut reticle: ResMut<ReticleSprites>,
-    mut iris: ResMut<IrisSprites>,
-    mut iris_fill: ResMut<IrisLetterboxFill>,
-) {
-    *reticle = Default::default();
-    *iris = Default::default();
-    *iris_fill = Default::default();
-    rasters.mark_hidden();
-    *frame = Default::default();
-    *blood = BloodGpuJob::Hide;
-    if let Some(mut flash) = flash {
-        *flash = FlashGpuJob::Hide;
-    }
 }

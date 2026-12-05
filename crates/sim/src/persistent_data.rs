@@ -1,5 +1,4 @@
 use crate::ClientId;
-use bevy_ecs::prelude::Resource;
 use std::{collections::BTreeMap, sync::Arc};
 use structured_data_iw4::{Definition, DefinitionSet, Key, Value};
 
@@ -50,7 +49,7 @@ struct AccountRecord {
     temporary: bool,
     skills: crate::SkillRatings,
 }
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PersistentDataStore {
     schemas: BTreeMap<String, Arc<DefinitionSet>>,
     accounts: BTreeMap<AccountId, AccountRecord>,

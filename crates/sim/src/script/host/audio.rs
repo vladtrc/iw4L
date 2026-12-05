@@ -1,12 +1,12 @@
 pub(crate) mod waits;
 
 use super::args::{float, int, optional, string};
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 
 fn change(world: &mut World, args: &[Value], stop: bool, ac130: bool) -> Result<Value, String> {
     let sp_ambient =
-        !ac130 && world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign;
+        !ac130 && world.round_script.profile == asset_core::RuntimeProfile::Campaign;
     if if stop {
         args.len() > 1
     } else {
@@ -37,8 +37,7 @@ fn change(world: &mut World, args: &[Value], stop: bool, ac130: bool) -> Result<
     if !duration.is_finite() || duration < 0.0 || f64::from(duration) > f64::from(i32::MAX) {
         return Err("ambient fade time must be finite, nonnegative and fit the level clock".into());
     }
-    let now = world
-        .get_resource::<crate::step::StepRequest>()
+    let now = world.step_request.as_ref()
         .map_or(0, |request| crate::level_time_ms(request.tick));
     let end = now
         .checked_add(duration as i32)
@@ -49,7 +48,7 @@ fn change(world: &mut World, args: &[Value], stop: bool, ac130: bool) -> Result<
         end_ms: end,
         rate_percent,
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if ac130 {
         runtime.engine.ac130_ambient = Some(plan);
     } else {
@@ -112,12 +111,12 @@ fn stop_entity_sounds(
     channel: Option<u8>,
 ) -> Result<Value, String> {
     let id = super::natives::engine::entity_id(world, receiver)?;
-    let number = world.resource::<RoundScript>().entities[&id].number;
+    let number = world.round_script.entities[&id].number;
     let origin = match super::players::entity_field(world, id, "origin") {
         Value::Vector(origin) => origin,
         _ => [0.0; 3],
     };
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     crate::frame::FrameWorld::from_world(world).push_entity_event(
         tick,
         crate::EventAudience::All,
@@ -163,8 +162,7 @@ fn channel_volumes(
     } else {
         let name = string(args, 1)?.to_ascii_lowercase();
         let precached = world
-            .resource::<crate::script::MatchScript>()
-            .precached
+            .match_script.precached
             .keys()
             .any(|(kind, item)| *kind == "shellshock" && item.eq_ignore_ascii_case(&name));
         let volumes = if precached {
@@ -342,7 +340,7 @@ fn eq(world: &mut World, receiver: &Value, args: &[Value], operation: u8) -> Res
 
 fn entity_eq(world: &mut World, receiver: &Value, disabled: bool) -> Result<Value, String> {
     let id = super::natives::engine::entity_id(world, receiver)?;
-    let client = world.resource::<RoundScript>().player_client(id);
+    let client = world.round_script.player_client(id);
     if let Some(client) = client {
         let mut frame = crate::frame::FrameWorld::from_world(world);
         let ps = frame
@@ -355,8 +353,7 @@ fn entity_eq(world: &mut World, receiver: &Value, disabled: bool) -> Result<Valu
         }
     } else {
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&id)
             .unwrap()
             .eq_disabled = disabled;
@@ -365,7 +362,7 @@ fn entity_eq(world: &mut World, receiver: &Value, disabled: bool) -> Result<Valu
 }
 
 pub(crate) fn eq_disabled_entities(world: &World) -> Vec<u16> {
-    let Some(runtime) = world.get_resource::<RoundScript>() else {
+    let Some(runtime) = Some(&world.round_script) else {
         return Vec::new();
     };
     runtime
@@ -420,7 +417,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = super::natives::engine::entity_id(world, receiver)?;
             Ok(Value::Int(i32::from(
-                world.resource::<RoundScript>().entities[&id]
+                world.round_script.entities[&id]
                     .sound_wait
                     .is_some(),
             )))

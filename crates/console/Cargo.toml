@@ -7,7 +7,6 @@ description = "Our console: input, parsing, execution, cvar storage, coverage re
 
 [dependencies]
 glam.workspace = true
-bevy_app.workspace = true
 bevy_ecs.workspace = true
 tracing.workspace = true
 arboard = { version = "3.6.1", default-features = false }

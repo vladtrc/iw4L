@@ -1,7 +1,7 @@
 use super::{args::arg, natives::engine::entity_id};
 use crate::frame::FrameWorld;
-use crate::script::{MatchScript, Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Event {
@@ -108,8 +108,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let owner = entity_id(world, receiver)?;
             let event = Event::parse(arg(args, 0)?)?;
             world
-                .resource_mut::<RoundScript>()
-                .ai_event_listeners
+                .round_script.ai_event_listeners
                 .add(owner, event)?;
             Ok(Value::Undefined)
         },
@@ -121,8 +120,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let owner = entity_id(world, receiver)?;
             let event = args.first().map(Event::parse).transpose()?;
             world
-                .resource_mut::<RoundScript>()
-                .ai_event_listeners
+                .round_script.ai_event_listeners
                 .remove(owner, event);
             Ok(Value::Undefined)
         },
@@ -130,7 +128,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 }
 
 fn recipients(world: &World, event: Event, source: Option<u64>, teams: u32) -> Vec<u64> {
-    let Some(runtime) = world.get_resource::<RoundScript>() else {
+    let Some(runtime) = Some(&world.round_script) else {
         return vec![];
     };
     if runtime.profile != asset_core::RuntimeProfile::Campaign || !runtime.started {
@@ -155,7 +153,7 @@ fn recipients(world: &World, event: Event, source: Option<u64>, teams: u32) -> V
 
 fn radius(world: &mut World, event: Event, owner: u64, source: Option<u64>) -> f32 {
     let busy = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime
             .actors
             .get(&owner)
@@ -166,8 +164,7 @@ fn radius(world: &mut World, event: Event, owner: u64, source: Option<u64>) -> f
     let (suffix, normal, occupied) = event.distance();
     let key = format!("ai_{}eventdist{suffix}", if busy { "busy" } else { "" });
     world
-        .resource::<MatchScript>()
-        .dvars
+        .match_script.dvars
         .get(&key)
         .and_then(|v| v.parse().ok())
         .unwrap_or(if busy { occupied } else { normal })
@@ -181,7 +178,7 @@ fn origin(world: &mut World, owner: u64) -> Option<[f32; 3]> {
 }
 
 fn notify(world: &mut World, event: Event, owner: u64, source: Option<u64>, at: [f32; 3]) {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.ai_event_listeners.deliveries += 1;
     runtime.pending_notifies.push((
         Value::Object(owner),
@@ -232,7 +229,7 @@ fn line(world: &mut World, event: Event, source: u64, start: [f32; 3], end: [f32
         };
         let at: [f32; 3] = std::array::from_fn(|i| start[i] + fraction * delta[i]);
         let (number, player) = {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             (
                 runtime.entities[&owner].number,
                 runtime.player_client(owner),
@@ -277,8 +274,7 @@ pub(crate) fn bullet(
     silenced: bool,
     initial: bool,
 ) {
-    let Some(team) = world
-        .get_resource::<RoundScript>()
+    let Some(team) = Some(&world.round_script)
         .and_then(|r| r.sentients.get(&shooter))
         .map(|s| s.team)
     else {
@@ -306,8 +302,7 @@ pub(crate) fn bullet(
         start
     };
     let friendly = world
-        .resource::<MatchScript>()
-        .dvars
+        .match_script.dvars
         .get("ai_friendlysuppression")
         .is_none_or(|v| v != "0");
     line(
@@ -328,7 +323,7 @@ pub(super) fn missile(
     grenade: bool,
 ) {
     let due = if grenade {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let last = runtime
             .ai_event_listeners
             .grenade_ping_times
@@ -363,7 +358,7 @@ pub(super) fn missile(
 
 pub(crate) fn new_enemy(world: &mut World, source: u64, target: u64, now: i32) {
     let (team, information, source_is_actor, receivers) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         if runtime.profile != asset_core::RuntimeProfile::Campaign
             || !runtime.started
             || !runtime.can_receive_call(&source)
@@ -439,7 +434,7 @@ pub(crate) fn new_enemy(world: &mut World, source: u64, target: u64, now: i32) {
         {
             continue;
         }
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let current = runtime
             .actors
             .get_mut(&listener)

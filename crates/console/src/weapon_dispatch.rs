@@ -4,7 +4,6 @@ use std::sync::{Arc, RwLock};
 
 use asset_game::{LoadoutRules, WeaponSelection};
 use assets::PreparedWeapons;
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use net::{ClientActionInbox, LocalPresentClient, PresentedSnapshot};
 use sim::{ClientAction, ClientLifecycle};

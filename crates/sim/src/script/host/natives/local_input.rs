@@ -7,8 +7,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "getcommandfromkey",
         |world, _, args| {
             let key = string(args, 0)?;
-            let bindings = world
-                .get_resource::<crate::LocalKeyBindings>()
+            let bindings = Some(&world.local_key_bindings)
                 .ok_or("local key bindings unavailable")?;
             Ok(Value::string(bindings.command_for_key(&key)))
         },
@@ -18,8 +17,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "getkeybinding",
         |world, _, args| {
             let command = string(args, 0)?;
-            let bindings = world
-                .get_resource::<crate::LocalKeyBindings>()
+            let bindings = Some(&world.local_key_bindings)
                 .ok_or("local key bindings unavailable")?;
             let keys = bindings.keys_for_command(&command);
             let first = keys.first().map_or_else(
@@ -35,8 +33,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 unreachable!()
             };
             world
-                .resource_mut::<crate::script::RoundScript>()
-                .arrays
+                .round_script.arrays
                 .get_mut(&id)
                 .unwrap()
                 .extend([

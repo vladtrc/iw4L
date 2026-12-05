@@ -1,9 +1,5 @@
 use std::hash::{Hash, Hasher};
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use glam::prelude::*;
-
 use crate::draw2d::{DRAW2D_QUAD_INDICES, Draw2dQuad};
 use crate::images::{HudGpuAccess, HudImages};
 use gpu_core::texture::TextureHandle;
@@ -133,11 +129,6 @@ fn fingerprint_quads(prepared: &[Prepared]) -> u64 {
     h.finish()
 }
 
-pub fn register(app: &mut App) {
-    app.init_resource::<HudTessPass>()
-        .init_resource::<HudTessGpuFrame>();
-}
-
 #[derive(Default)]
 pub enum TessJob {
     #[default]
@@ -146,7 +137,7 @@ pub enum TessJob {
     Quads(Vec<Draw2dQuad>),
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct HudTessPass {
     pub campaign_objectives: TessJob,
     pub campaign_controls: TessJob,
@@ -172,7 +163,7 @@ pub struct HudTessPass {
 }
 
 /// Retained native draw lists, explicitly owned by the HUD runtime.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct HudRasterCache {
     pub campaign_objectives: GpuListLatch,
     pub campaign_controls: GpuListLatch,
@@ -238,12 +229,11 @@ pub fn take_tess_body_cost() -> (f32, u32) {
     (ns as f32 / 1e6, jobs)
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudTessWriter<'w> {
-    surface: Res<'w, crate::surface::Hud2dSurface>,
-    hud_images: ResMut<'w, HudImages>,
-    gpu: HudGpuAccess<'w>,
-    frame: ResMut<'w, HudTessGpuFrame>,
+    pub(crate) surface: &'w crate::surface::Hud2dSurface,
+    pub(crate) hud_images: &'w mut HudImages,
+    pub(crate) gpu: HudGpuAccess<'w>,
+    pub(crate) frame: &'w mut HudTessGpuFrame,
 }
 
 impl HudTessWriter<'_> {

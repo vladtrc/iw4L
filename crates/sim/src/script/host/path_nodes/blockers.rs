@@ -1,5 +1,5 @@
 use super::*;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 pub(super) fn install(runtime: &mut RoundScript) {
     let entities: Vec<_> = runtime
@@ -20,12 +20,11 @@ pub(super) fn install(runtime: &mut RoundScript) {
 fn validate(world: &World, receiver: &Value, action: &str) -> Result<u64, String> {
     let id = super::super::natives::engine::entity_id(world, receiver)?;
     if !world
-        .resource::<RoundScript>()
-        .path_nodes
+        .round_script.path_nodes
         .blockers
         .contains_key(&id)
     {
-        let classname = &world.resource::<RoundScript>().entities[&id].classname;
+        let classname = &world.round_script.entities[&id].classname;
         return Err(if classname.as_ref() == "script_brushmodel" {
             format!("script_brushmodel must have DYNAMICPATH set to {action} paths")
         } else {
@@ -89,8 +88,7 @@ impl PathNodes {
 
 pub(crate) fn initialize(world: &mut World) -> Result<(), String> {
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .path_nodes
+        .round_script.path_nodes
         .blockers
         .keys()
         .copied()
@@ -103,7 +101,7 @@ pub(crate) fn initialize(world: &mut World) -> Result<(), String> {
 
 fn disconnect(world: &mut World, id: u64) -> Result<(), String> {
     let (brush, model, origin, angles, solid, contents, nodes) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.path_nodes.connect(id);
         let entity = runtime
             .entities
@@ -203,7 +201,7 @@ fn disconnect(world: &mut World, id: u64) -> Result<(), String> {
         }
         blocked
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     for (from, to) in blocked {
         runtime.path_nodes.disconnect_link(id, from, to)?;
     }
@@ -213,7 +211,7 @@ fn disconnect(world: &mut World, id: u64) -> Result<(), String> {
 pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "connectpaths", |world, receiver, _| {
         let id = validate(world, receiver, "connect")?;
-        world.resource_mut::<RoundScript>().path_nodes.connect(id);
+        world.round_script.path_nodes.connect(id);
         Ok(Value::Undefined)
     });
     registry.register(

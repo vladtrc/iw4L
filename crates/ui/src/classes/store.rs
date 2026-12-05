@@ -1,11 +1,9 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-
+use crate::UiState;
 use crate::classes::setup::ClassSlotState;
-use frame::{HostClassLoadouts, HostClassSlot};
+use frame::{FrameState, HostClassSlot};
 use sim::match_state::PERSONAL_CLASS_SLOTS;
 
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct SessionClassStore {
     pub slots: Vec<ClassSlotState>,
 
@@ -171,19 +169,24 @@ impl From<&ClassSlotState> for HostClassSlot {
     }
 }
 
-pub(crate) fn sync_host_class_loadouts(
-    store: Res<SessionClassStore>,
-    mut host: ResMut<HostClassLoadouts>,
-) {
-    if !store.is_changed() {
+pub(crate) fn sync_host_class_loadouts(frame: &mut FrameState, ui: &mut UiState) {
+    let rev = ui.class_store.rev();
+    if rev == ui.last_host_class_store_rev {
         return;
     }
-    host.slots = store.slots.iter().map(HostClassSlot::from).collect();
+    ui.last_host_class_store_rev = rev;
+    frame.host_class_loadouts.slots = ui
+        .class_store
+        .get()
+        .slots
+        .iter()
+        .map(HostClassSlot::from)
+        .collect();
 }
 
 const CLASS_FILE_HEADER: &str = "iw4l-classes 1";
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ClassStoreFile {
     path: Option<std::path::PathBuf>,
     loaded: bool,
@@ -291,50 +294,47 @@ fn decode_slots(text: &str) -> Option<Vec<ClassSlotState>> {
     (!slots.is_empty()).then_some(slots)
 }
 
-pub(crate) fn load_class_store(
-    identity: Option<Res<frame::LaunchIdentity>>,
-    mut file: ResMut<ClassStoreFile>,
-    mut store: ResMut<SessionClassStore>,
-    catalog: Res<crate::ClassLoadoutCatalog>,
-) {
-    if file.loaded {
+pub(crate) fn load_class_store(frame: &FrameState, ui: &mut UiState) {
+    if ui.class_store_file.loaded {
         return;
     }
-    let Some(identity) = identity else {
+    let Some(identity) = frame.launch_identity.as_ref().map(|v| v.get()) else {
         return;
     };
     if identity.artifacts.as_os_str().is_empty() {
         return;
     }
-    let Some(registry) = catalog.resolver.0.as_deref() else {
+    let Some(registry) = ui.class_catalog.get().resolver.0.clone() else {
         return;
     };
     let path = identity.artifacts.join("profile").join("classes.txt");
-    file.loaded = true;
+    ui.class_store_file.loaded = true;
     let generate = || {
         let seed = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |elapsed| elapsed.as_nanos() as u64);
-        SessionClassStore::from_showcase(seed, registry)
+        SessionClassStore::from_showcase(seed, &registry)
     };
     match std::fs::read_to_string(&path) {
         Ok(text) => match decode_slots(&text) {
             Some(slots) => {
                 diag::info!(Ui, "classes: {} read from {}", slots.len(), path.display());
-                file.written = Some(encode_slots(&slots));
-                store.slots = slots;
+                ui.class_store_file.written = Some(encode_slots(&slots));
+                let catalog = ui.class_catalog.get();
+                let mut next = ui.class_store.get().clone();
+                next.slots = slots;
                 let mut defaults = generate().slots;
-                let start = store.slots.len();
-                store
-                    .slots
+                let start = next.slots.len();
+                next.slots
                     .extend(defaults.drain(start.min(defaults.len())..));
-                for slot in &mut store.slots {
+                for slot in &mut next.slots {
                     slot.lock_reason = catalog.validate_class(slot).err();
                 }
-                store.selected = store.selected.min(store.slots.len().saturating_sub(1));
+                next.selected = next.selected.min(next.slots.len().saturating_sub(1));
+                ui.class_store.set(next);
             }
             None => {
-                *store = generate();
+                ui.class_store.set(generate());
                 diag::warn!(
                     Ui,
                     "classes: {} is not a class file this build reads; file preserved",
@@ -346,13 +346,13 @@ pub(crate) fn load_class_store(
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             let generated = generate();
             if generated.slots.is_empty() {
-                file.loaded = false;
+                ui.class_store_file.loaded = false;
                 return;
             }
-            *store = generated;
+            ui.class_store.set(generated);
         }
         Err(error) => {
-            *store = generate();
+            ui.class_store.set(generate());
             diag::warn!(
                 Ui,
                 "classes: cannot read {}: {error}; file preserved",
@@ -361,7 +361,7 @@ pub(crate) fn load_class_store(
             return;
         }
     }
-    file.path = Some(path);
+    ui.class_store_file.path = Some(path);
 }
 
 fn write_class_file(path: &std::path::Path, contents: &str) -> std::io::Result<()> {
@@ -384,30 +384,35 @@ fn write_class_file(path: &std::path::Path, contents: &str) -> std::io::Result<(
     result
 }
 
-pub(crate) fn save_class_store(
-    store: Res<SessionClassStore>,
-    catalog: Res<crate::ClassLoadoutCatalog>,
-    mut file: ResMut<ClassStoreFile>,
-) {
-    if !file.loaded
-        || store.slots.is_empty()
-        || file
+pub(crate) fn save_class_store(ui: &mut UiState) {
+    let store_rev = ui.class_store.rev();
+    let store_changed = store_rev != ui.last_saved_class_store_rev;
+    if !ui.class_store_file.loaded
+        || ui.class_store.get().slots.is_empty()
+        || ui
+            .class_store_file
             .retry_at
             .is_some_and(|at| std::time::Instant::now() < at)
     {
         return;
     }
-    if !store.is_changed() && file.retry_at.is_none() && file.written.is_some() {
+    if !store_changed
+        && ui.class_store_file.retry_at.is_none()
+        && ui.class_store_file.written.is_some()
+    {
         return;
     }
-    let Some(path) = file.path.clone() else {
+    let Some(path) = ui.class_store_file.path.clone() else {
         return;
     };
+    let store = ui.class_store.get();
+    let catalog = ui.class_catalog.get();
     let contents = encode_slots(&store.slots);
-    if file.written.as_ref() == Some(&contents) {
+    if ui.class_store_file.written.as_ref() == Some(&contents) {
+        ui.last_saved_class_store_rev = store_rev;
         return;
     }
-    let saved = file.written.as_deref().and_then(decode_slots);
+    let saved = ui.class_store_file.written.as_deref().and_then(decode_slots);
     for (index, slot) in store.slots.iter().enumerate() {
         if let Err(reason) = catalog.validate_class(slot) {
             let unchanged = saved
@@ -415,7 +420,8 @@ pub(crate) fn save_class_store(
                 .and_then(|slots| slots.get(index))
                 .is_some_and(|old| HostClassSlot::from(old) == HostClassSlot::from(slot));
             if !unchanged {
-                file.retry_at = None;
+                ui.class_store_file.retry_at = None;
+                ui.last_saved_class_store_rev = store_rev;
                 diag::warn!(Ui, "classes: not saved: {reason}");
                 return;
             }
@@ -423,15 +429,17 @@ pub(crate) fn save_class_store(
     }
     match write_class_file(&path, &contents) {
         Ok(()) => {
-            file.written = Some(contents);
-            file.retry_at = None;
+            ui.class_store_file.written = Some(contents);
+            ui.class_store_file.retry_at = None;
+            ui.last_saved_class_store_rev = store_rev;
         }
         Err(error) => {
             diag::warn!(Ui, "classes: cannot write {}: {error}", path.display());
-            file.retry_at = Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
+            ui.class_store_file.retry_at =
+                Some(std::time::Instant::now() + std::time::Duration::from_secs(5));
         }
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct EquippedClass(pub Option<usize>);

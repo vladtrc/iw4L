@@ -1,22 +1,21 @@
-use bevy_ecs::prelude::*;
 use playerstate_iw4::other_flags;
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate};
-use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImageLoader;
+use crate::gpu_list::TessJob;
+use crate::images::{HudGpuAccess, HudImageLoader};
 
 const EMP_STATIC_VIS: &str = "op 16 op 138 op 1";
 
 pub(crate) fn update(
-    surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
-    presentation: net::LocalPresentation,
-    view: Option<Res<frame::ViewSubject>>,
-    mut pass: ResMut<HudTessPass>,
-    mut hud_images: HudImageLoader,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    pass.emp_static = TessJob::Hide;
-    if !surface.is_ready() || view.as_ref().is_some_and(|v| v.in_killcam()) {
+    hud.pass.emp_static = TessJob::Hide;
+    let presentation = net.local_presentation();
+    if !hud.surface.is_ready() || frame.view_subject.in_killcam() {
         return;
     }
     if !presentation
@@ -25,8 +24,8 @@ pub(crate) fn update(
     {
         return;
     }
-    let Some(item) = catalog
-        .as_deref()
+    let Some(item) = assets
+        .frontend
         .map(|content| &content.menus)
         .and_then(|catalog| {
             catalog
@@ -38,7 +37,7 @@ pub(crate) fn update(
     else {
         return;
     };
-    let rect = surface.apply_rect(
+    let rect = hud.surface.apply_rect(
         item.rect.x,
         item.rect.y,
         item.rect.w,
@@ -46,6 +45,10 @@ pub(crate) fn update(
         i32::from(item.rect.horz_align),
         i32::from(item.rect.vert_align),
     );
+    let mut hud_images = HudImageLoader {
+        cache: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+    };
     if hud_images
         .load(crate::images::HUD_CHROME_NAMESPACE, &item.background)
         .is_none()
@@ -72,6 +75,6 @@ pub(crate) fn update(
     };
     let (quads, _) = tessellate(&list);
     if !quads.is_empty() {
-        pass.emp_static = TessJob::Quads(quads);
+        hud.pass.emp_static = TessJob::Quads(quads);
     }
 }

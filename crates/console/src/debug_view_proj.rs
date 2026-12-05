@@ -1,11 +1,6 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
-use render_frontend::prepare::scene::view_parms::{
-    PreparedSceneView, RLockPvs, RSubwindowDvar, RZnearDepthhackDvar, RZnearDvar,
-};
+use render_scene::RenderSceneState;
 
-use crate::{ConsoleRegistry};
+use crate::{ConsoleCommand, ConsoleRegistry};
 
 pub(crate) fn register_view_proj_commands(registry: &mut ConsoleRegistry) {
     for (name, usage) in [
@@ -53,31 +48,20 @@ pub(crate) fn register_view_proj_commands(registry: &mut ConsoleRegistry) {
     }
 }
 
-#[derive(SystemParam)]
-pub(crate) struct ViewProjectionControls<'w> {
-    znear: ResMut<'w, RZnearDvar>,
-    lock_pvs: ResMut<'w, RLockPvs>,
-    depthhack: ResMut<'w, RZnearDepthhackDvar>,
-    subwindow: ResMut<'w, RSubwindowDvar>,
-    portals: ResMut<'w, render_frontend::prepare::scene::view_parms::PortalRenderControls>,
-}
-
 pub(crate) fn route_view_proj_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut output: crate::feature_dispatch::ConsoleEcho,
-    controls: ViewProjectionControls,
-    prepared: Res<PreparedSceneView>,
+    commands: &[ConsoleCommand],
+    output: &mut crate::feature_dispatch::ConsoleEcho<'_>,
+    scene: &mut RenderSceneState,
 ) {
-    let ViewProjectionControls {
-        mut znear,
-        mut lock_pvs,
-        mut depthhack,
-        mut subwindow,
-        mut portals,
-    } = controls;
+    let znear = &mut scene.r_znear;
+    let lock_pvs = &mut scene.r_lock_pvs;
+    let depthhack = &mut scene.r_znear_depthhack;
+    let subwindow = &mut scene.r_subwindow;
+    let portals = &mut scene.portal_controls;
+    let prepared = &scene.prepared_scene_view;
     let mut echo = |msg: String| output.write(msg);
 
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
             "r_portalOnly" => {
                 match cmd.args.as_slice() {

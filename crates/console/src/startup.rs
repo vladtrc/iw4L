@@ -33,7 +33,7 @@ fn startup_commands_from(args: impl Iterator<Item = String>, env: Option<String>
 #[derive(bevy_ecs::prelude::Resource)]
 pub(crate) struct StdinCommands(std::sync::Mutex<std::sync::mpsc::Receiver<String>>);
 
-pub(crate) fn install_stdin(app: &mut bevy_app::prelude::App) {
+pub(crate) fn install_stdin(world: &mut bevy_ecs::prelude::World) {
     if std::env::var("IW4L_CONSOLE_STDIN").as_deref() != Ok("1") {
         return;
     }
@@ -47,7 +47,7 @@ pub(crate) fn install_stdin(app: &mut bevy_app::prelude::App) {
             }
         }
     });
-    app.insert_resource(StdinCommands(std::sync::Mutex::new(receiver)));
+    world.insert_resource(StdinCommands(std::sync::Mutex::new(receiver)));
 }
 
 pub(crate) fn drain_stdin(

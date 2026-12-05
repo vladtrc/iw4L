@@ -70,15 +70,13 @@ pub(super) fn owns_placement(actor: &Actor) -> bool {
 }
 
 fn now(world: &World) -> i64 {
-    world
-        .get_resource::<crate::step::StepRequest>()
+    world.step_request.as_ref()
         .map_or(0, |r| i64::from(crate::level_time_ms(r.tick)))
 }
 
 pub(crate) fn kill_anim_script(world: &mut World, id: u64) {
     let thread = world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .and_then(|actor| {
             if let Some(kind) = actor.anim_script_kind.take() {
@@ -96,7 +94,7 @@ pub(crate) fn enter(world: &mut World, id: u64, args: &[Value]) -> Result<Value,
     super::turret::stop(world, id)?;
     super::grenades::cancel(world, id)?;
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let actor = runtime
             .actors
             .get_mut(&id)
@@ -131,8 +129,7 @@ fn function(world: &World, args: &[Value], index: usize) -> Result<u32, String> 
         return Err(format!("parameter {index} must be a script function"));
     };
     if world
-        .resource::<RoundScript>()
-        .program
+        .round_script.program
         .as_ref()
         .is_none_or(|program| *function as usize >= program.functions.len())
     {
@@ -143,7 +140,7 @@ fn function(world: &World, args: &[Value], index: usize) -> Result<u32, String> 
 
 fn run_function(world: &mut World, id: u64, function: u32, now: i64) -> Result<u64, String> {
     let name = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let program = runtime
             .program
             .as_ref()
@@ -160,8 +157,7 @@ fn run_function(world: &mut World, id: u64, function: u32, now: i64) -> Result<u
 
 pub(super) fn finish_previous(world: &mut World, id: u64, now: i64) -> Result<(), String> {
     let Some((previous, species, custom)) = world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .map(|actor| {
             (
@@ -187,8 +183,7 @@ pub(super) fn finish_previous(world: &mut World, id: u64, now: i64) -> Result<()
         };
         let entry = format!("{module}::end_script");
         let exists = world
-            .resource::<RoundScript>()
-            .program
+            .round_script.program
             .as_ref()
             .is_some_and(|program| program.names.contains_key(&entry));
         if exists {
@@ -204,7 +199,7 @@ fn custom(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, 
     super::turret::stop(world, id)?;
     super::grenades::cancel(world, id)?;
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let actor = runtime.actors.get_mut(&id).unwrap();
         actor.goals.arrival_time = 0;
         actor.goals.arrival_duration = 0;
@@ -221,8 +216,7 @@ fn custom(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, 
     };
     kill_anim_script(world, id);
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .custom_anim = Some((main, end));
@@ -231,8 +225,7 @@ fn custom(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, 
 
 fn current(world: &World, id: u64, kind: ControlKind) -> bool {
     world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .get(&id)
         .is_some_and(|actor| {
             actor
@@ -243,7 +236,7 @@ fn current(world: &World, id: u64, kind: ControlKind) -> bool {
 }
 
 pub(crate) fn pop(world: &mut World, id: u64) {
-    if let Some(actor) = world.resource_mut::<RoundScript>().actors.get_mut(&id) {
+    if let Some(actor) = world.round_script.actors.get_mut(&id) {
         actor.scripted_control = None;
     }
     kill_anim_script(world, id);
@@ -252,14 +245,13 @@ pub(crate) fn pop(world: &mut World, id: u64) {
 pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_scripted", "iw4l.sim").enter();
     let actors: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, actor)| actor.scripted_control.as_ref().map(|_| id))
         .collect();
     for id in actors {
         let (start, kind, species, alive) = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let Some(actor) = runtime.actors.get_mut(&id) else {
                 continue;
             };
@@ -305,8 +297,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
                 continue;
             }
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .orientation
@@ -321,13 +312,12 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
                 Species::Civilian => "animscripts/civilian/civilian_scripted::main",
             };
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .anim_script_kind = Some(kind);
             let serial = if kind == ControlKind::Custom {
-                let (main, _) = world.resource::<RoundScript>().actors[&id]
+                let (main, _) = world.round_script.actors[&id]
                     .custom_anim
                     .ok_or("custom animation has no script function")?;
                 super::super::animations::stop_actor_motion(world, id);
@@ -342,7 +332,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
                 )
                 .map_err(|e| e.to_string())?
             };
-            if let Some(actor) = world.resource_mut::<RoundScript>().actors.get_mut(&id) {
+            if let Some(actor) = world.round_script.actors.get_mut(&id) {
                 actor.anim_script_thread = Some(serial);
             } else {
                 continue;
@@ -351,7 +341,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
         if !current(world, id, kind) {
             continue;
         }
-        let thread = world.resource::<RoundScript>().actors[&id].anim_script_thread;
+        let thread = world.round_script.actors[&id].anim_script_thread;
         let running =
             thread.is_some_and(|serial| crate::script::runtime::engine_thread_alive(world, serial));
         if !running
@@ -375,7 +365,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             Ok(Value::Int(i32::from(
-                world.resource::<RoundScript>().actors[&id]
+                world.round_script.actors[&id]
                     .scripted_control
                     .is_some(),
             )))

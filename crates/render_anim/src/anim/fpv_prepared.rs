@@ -8,8 +8,6 @@ use asset_game::{WEAPON_ANIM_SLOTS, WeaponAnimations, WeaponFpvFacts};
 use asset_material::TS_COLOR_MAP;
 use asset_model::FpvMeshCatalog;
 use assets::{AssetEdge, FpvMeshIndex, PreparedWeapons};
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use render_material::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
 use render_scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
@@ -76,7 +74,7 @@ struct FpvPreparationJob {
     refused: Vec<String>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PreparedFpv {
     job: Option<FpvPreparationJob>,
     table: Option<(FpvPreparationOwner, Arc<FpvWeaponTable>)>,
@@ -967,17 +965,16 @@ fn refused_table(
     table
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub struct PrepareFpvInputs<'w> {
-    viewer: net::LocalPresentation<'w>,
-    weapons: Option<Res<'w, frame::FrameValue<PreparedWeapons>>>,
-    models: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
-    tess: Res<'w, TessMaterials>,
-    lighting: Option<Res<'w, WorldModelLightingAtlas>>,
-    load: Option<Res<'w, frame::FrameValue<assets::LoadRuntime>>>,
+    pub viewer: net::LocalPresentation<'w>,
+    pub weapons: Option<&'w PreparedWeapons>,
+    pub models: Option<&'w assets::PreparedModelContent>,
+    pub tess: &'w TessMaterials,
+    pub lighting: Option<&'w WorldModelLightingAtlas>,
+    pub load: Option<&'w assets::LoadRuntime>,
 }
 
-pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<PreparedFpv>) {
+pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs<'_>, prepared: &mut PreparedFpv) {
     let PrepareFpvInputs {
         viewer,
         weapons,
@@ -988,8 +985,8 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
     } = inputs;
     let (Some(weapons), Some(fpv_meshes), Some(xanims)) = (
         weapons,
-        models.as_deref().map(|state| &state.fpv_meshes),
-        models.as_deref().map(|state| &state.animations),
+        models.map(|state| &state.fpv_meshes),
+        models.map(|state| &state.animations),
     ) else {
         if prepared.table.is_some() || prepared.job.is_some() {
             prepared.clear();
@@ -1014,7 +1011,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         weapons: Arc::clone(weapons.registry()),
         meshes: Arc::clone(&fpv_meshes.0),
         clips: Arc::clone(&xanims.0),
-        atlas: lighting.as_ref().map(|atlas| atlas.image.clone()),
+        atlas: lighting.map(|atlas| atlas.image.clone()),
     };
     if prepared.job.is_none()
         && prepared
@@ -1029,8 +1026,6 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         .as_ref()
         .is_none_or(|job| !job.owner.same(&owner));
     if restart {
-        // A camera cut may select another actor’s cosmetics. Keep the current
-        // draw table usable until the replacement for the same assets is ready.
         let previous = prepared
             .table
             .take()
@@ -1060,7 +1055,6 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
             return;
         }
         let progress = load
-            .as_deref()
             .and_then(|state| state.process.as_ref())
             .filter(|process| !process.is_complete())
             .map(|process| {
@@ -1070,7 +1064,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
             });
         prepared.job = Some(FpvPreparationJob::new(owner, &fpv_meshes.0, progress));
     }
-    let Some(lighting) = lighting.as_deref() else {
+    let Some(lighting) = lighting else {
         return;
     };
     let deadline = std::time::Instant::now() + PREPARE_FRAME_BUDGET;
@@ -1078,7 +1072,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         let Some(job) = prepared.job.as_mut() else {
             return;
         };
-        job.advance(deadline, &fpv_meshes.0, &xanims.0, &tess, lighting);
+        job.advance(deadline, &fpv_meshes.0, &xanims.0, tess, lighting);
         job.stage == FpvPreparationStage::Done
     };
     if done && let Some(job) = prepared.job.take() {

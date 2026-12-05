@@ -1,4 +1,3 @@
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use frame::clock::prelude::*;
@@ -14,16 +13,8 @@ struct Navigation {
     repeat: Option<(IVec2, f32)>,
 }
 
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) struct TheaterNavigation;
-
-pub(crate) fn register(app: &mut App) {
-    app.add_systems(
-        Update,
-        navigate
-            .in_set(frame::ClientSet::Ui)
-            .in_set(TheaterNavigation),
-    );
+pub(crate) fn run_navigate(world: &mut World) {
+    world.run_system_cached(navigate).unwrap();
 }
 
 #[derive(bevy_ecs::system::SystemParam)]

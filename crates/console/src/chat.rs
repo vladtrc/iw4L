@@ -1,5 +1,4 @@
 use crate::{BindButton, ConsoleSettings, ConsoleState, KeyBinds};
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use frame::clock::prelude::*;
@@ -32,12 +31,13 @@ impl ChatState {
     }
 }
 
-pub(crate) fn install(app: &mut App) {
-    app.scoped::<ChatState>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            (commands, display).chain().in_set(net::ClientSet::Diag),
-        );
+pub(crate) fn install(world: &mut World) {
+    world.scoped::<ChatState>(frame::MatchScope::Live);
+}
+
+pub(crate) fn run_chat_commands_and_display(world: &mut World) {
+    world.run_system_cached(commands).unwrap();
+    world.run_system_cached(display).unwrap();
 }
 
 #[derive(SystemParam)]

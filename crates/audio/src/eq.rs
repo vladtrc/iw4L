@@ -1,6 +1,6 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::ScopeApp;
+use frame::FrameState;
+use net::NetState;
+use crate::AudioState;
 use std::sync::{
     Mutex,
     atomic::{AtomicU64, Ordering},
@@ -286,8 +286,8 @@ impl VoiceEq {
     }
 }
 
-#[derive(Resource, Default)]
-struct ScriptEq {
+#[derive(Default)]
+pub(crate) struct ScriptEq {
     target: EqTarget,
     pending: std::collections::VecDeque<sim::ScriptAudioCommand>,
 }
@@ -391,19 +391,15 @@ impl ScriptEq {
     }
 }
 
-fn update_eq(
-    mut mix: ResMut<ScriptEq>,
-    mut events: MessageReader<net::SvcScriptAudio>,
-    local: Option<Res<net::LocalPresentClient>>,
-    (bank, namespace): (
-        Option<Res<crate::SoundBank>>,
-        Option<Res<crate::ambient::SoundBankNamespace>>,
-    ),
-    runtime: Res<crate::AudioRuntime>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    dvars: Option<Res<frame::UiMenuDvars>>,
-) {
-    for event in events.read() {
+pub(crate) fn update_eq(frame: &FrameState, net: &NetState, audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    let mix = &mut audio.script_eq;
+    for event in net
+        .svc_script_audio
+        .read(&mut audio.svc_script_audio_eq_cursor)
+    {
         if matches!(
             event.0,
             sim::ScriptAudioCommand::EqBands { .. }
@@ -414,31 +410,32 @@ fn update_eq(
             mix.pending.push_back(event.0.clone());
         }
     }
-    let Some(local) = local else { return };
-    let setting = presented
-        .as_ref()
-        .and_then(|view| view.snapshot())
-        .and_then(|snapshot| snapshot.meta.script_dvars(local.0).string("snd_enableEq"))
-        .or_else(|| dvars.as_ref().and_then(|dvars| dvars.get("snd_enableEq")));
+    let local = net.local_present_client.0;
+    let setting = net
+        .presented
+        .snapshot()
+        .and_then(|snapshot| snapshot.meta.script_dvars(local).string("snd_enableEq"))
+        .or_else(|| frame.ui_menu_dvars.get("snd_enableEq"));
     let old = mix.target;
     mix.target.set_entity_bypass(
-        presented
-            .as_ref()
-            .and_then(|view| view.snapshot())
-            .map_or(&[], |snapshot| {
-                snapshot.meta.eq_disabled_entities.as_slice()
-            }),
+        net.presented
+            .snapshot()
+            .map_or(&[], |snapshot| snapshot.meta.eq_disabled_entities.as_slice()),
     );
     mix.target.enabled = setting
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v| v.is_finite())
         .is_none_or(|v| v != 0.0);
     while let Some(command) = mix.pending.front() {
-        if command.target() != Some(local.0) || !command.valid() {
+        if command.target() != Some(local) || !command.valid() {
             mix.pending.pop_front();
             continue;
         }
-        let Some((bank, namespace)) = bank.as_ref().zip(namespace.as_ref()) else {
+        let Some((bank, namespace)) = audio
+            .sound_bank
+            .as_ref()
+            .zip(audio.sound_bank_namespace.as_ref())
+        else {
             break;
         };
         let Some(channels) = bank.0.channels_in(namespace.namespace) else {
@@ -450,13 +447,4 @@ fn update_eq(
     if mix.target != old {
         runtime.set_eq(&mix.target);
     }
-}
-
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<ScriptEq>(frame::MatchScope::Live).add_systems(
-        Update,
-        update_eq
-            .in_set(frame::InMatch)
-            .in_set(net::ClientSet::Effects),
-    );
 }

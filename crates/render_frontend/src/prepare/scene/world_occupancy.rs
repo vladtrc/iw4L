@@ -1,6 +1,4 @@
 use frame::pose::LocalPose;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use render_scene::NativeMsaa;
 use render_scene::TextureHandle;
@@ -8,8 +6,8 @@ use render_scene::camera_state::SceneVisibility;
 use render_scene::camera_state::{Camera3d, PerspectiveProjection, Projection};
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
-use crate::prepare::scene::camera::{FlyCamera, FpvLens, transform_from_iw_view};
-use crate::prepare::scene::world::{SMODEL_LIGHTING_MAX_CLIENT_VIEWS, WorldScene};
+use crate::prepare::scene::camera::{FlyCamera, transform_from_iw_view};
+use crate::prepare::scene::world::SMODEL_LIGHTING_MAX_CLIENT_VIEWS;
 use hud_iw4::{CG_FOV_DEFAULT, horizontal_to_vertical_fov_deg};
 
 pub(crate) const CAMERA_NEAR_INCHES: f32 = 2.0;
@@ -19,14 +17,21 @@ pub(crate) fn camera_far_inches(radius: f32) -> f32 {
 }
 
 pub fn place(
-    commands: &mut Commands,
-    scene: &mut WorldScene,
-    device: &render_scene::NativeDevice,
-    queue: &render_scene::NativeQueue,
+    frame: &mut frame::FrameState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
     exact_material_handles: Vec<Option<TextureHandle>>,
     reflection_probe_handles: Vec<Option<TextureHandle>>,
     lightmap_handles: Vec<Option<RuntimeLightmapHandles>>,
 ) {
+    let Some(scene) = frontend.world_scene.as_mut() else {
+        return;
+    };
+    let Some(gpu) = scene_state.gpu.as_ref() else {
+        return;
+    };
+    let device = &gpu.device;
+    let queue = &gpu.queue;
     let _batches = std::mem::take(&mut scene.batches);
 
     let static_model_instances = std::mem::take(&mut scene.static_model_instances);
@@ -74,7 +79,7 @@ pub fn place(
             )
         });
 
-        let mut entities = vec![None; slot_count];
+        let mut present = vec![false; slot_count];
         let mut cull_dists = vec![0; slot_count];
         let mut unresolved_slots = 0usize;
         let mut lit_slots = 0usize;
@@ -111,25 +116,16 @@ pub fn place(
                 crate::prepare::scene::smodel_lighting::slot_is_lit_candidate(l, index, wants_atlas)
             });
 
-            let parent = commands
-                .spawn((
-                    instance.transform,
-                    SceneVisibility::Hidden,
-                    crate::prepare::scene::cull::StaticModelEntity,
-                ))
-                .id();
-
             if lit {
                 let Some(lighting) = smodel_lighting.as_mut() else {
                     unresolved_slots += 1;
-                    commands.entity(parent).despawn();
                     continue;
                 };
-                lighting.parents[index] = Some(parent);
+                lighting.lit_slots[index] = true;
                 lit_slots += 1;
             }
 
-            entities[index] = Some(parent);
+            present[index] = true;
             cull_dists[index] = instance.cull_dist;
         }
 
@@ -155,12 +151,7 @@ pub fn place(
                 sample_without_technique,
                 technique_without_sample,
             );
-            {
-                let value = lighting;
-                commands.queue(move |world: &mut World| {
-                    frame::scope::insert(world, value, frame::MatchScope::Live);
-                });
-            };
+            frontend.world_smodel_lighting = Some(lighting);
         } else if !scene.smodel_lighting_samples.is_empty() {
             let dims = lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS);
             diag::info!(
@@ -172,13 +163,9 @@ pub fn place(
             );
         }
 
-        {
-            let value =
-                crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache::new(slot_count);
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
+        frontend.world_static_model_cache = Some(
+            crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache::new(slot_count),
+        );
 
         diag::info!(
             World,
@@ -187,7 +174,7 @@ pub fn place(
             unresolved_slots,
         );
         if let Some(cull) = scene.cull.as_mut() {
-            cull.static_model_entities = entities;
+            cull.static_model_present = present;
             cull.static_model_cull_dists = cull_dists;
             cull.smodel_vis.resize(slot_count, 0);
         }
@@ -198,6 +185,7 @@ pub fn place(
     let mut script_ready = 0usize;
     let mut script_unavailable = 0usize;
     let mut script_gameobject_tagged = 0usize;
+    let mut script_model_store = render_scene::WorldScriptModelStore::default();
     for instance in script_model_instances {
         match map_xmodel_scene_assets.get(&instance.current_model) {
             Some(asset_world::MapXModelSceneAsset::Captured { .. }) => script_ready += 1,
@@ -210,20 +198,9 @@ pub fn place(
             script_gameobject_tagged += 1;
         }
         let transform = instance.transform;
-        let gameobject = instance.metadata.gameobject.clone();
-        let visibility = SceneVisibility::Visible;
-        let mut entity = commands.spawn((
-            transform,
-            visibility,
-            crate::prepare::scene::cull::ScriptModelEntity,
-            instance,
-        ));
-        if !gameobject.is_empty() {
-            entity.insert(crate::prepare::scene::cull::ScriptModelGameObject(
-                gameobject,
-            ));
-        }
+        script_model_store.push(instance, transform, SceneVisibility::Visible, None);
     }
+    scene_state.script_models = script_model_store;
     diag::info!(
         World,
         "script models: ready={} unavailable={} gameobject-tagged={} script_smodel_placements=0",
@@ -234,6 +211,7 @@ pub fn place(
 
     let mut dyn_ready = 0usize;
     let mut dyn_unavailable = 0usize;
+    let mut dyn_ent_store = render_scene::WorldDynEntStore::default();
     for instance in dyn_ent_instances {
         match map_xmodel_scene_assets.get(&instance.current_model) {
             Some(asset_world::MapXModelSceneAsset::Captured { .. }) => dyn_ready += 1,
@@ -242,13 +220,9 @@ pub fn place(
             }
         }
         let transform = instance.transform;
-        commands.spawn((
-            transform,
-            SceneVisibility::Visible,
-            crate::prepare::scene::cull::DynEntModelEntity,
-            instance,
-        ));
+        dyn_ent_store.push(instance, transform, SceneVisibility::Visible);
     }
+    scene_state.dyn_ents = dyn_ent_store;
     diag::info!(
         World,
         "dynents: spawned_ready={} catalog_miss={} brushes_undrawn={}",
@@ -257,47 +231,29 @@ pub fn place(
         dyn_ent_brush_n,
     );
 
-    {
-        let value = frame::FrameValue::wrap(assets::PreparedSceneModels(map_xmodel_scene_assets));
-        commands.queue(move |world: &mut World| {
-            frame::scope::insert(world, value, frame::MatchScope::Live);
-        });
-    };
+    frontend.prepared_scene_models = Some(frame::Tracked::new(assets::PreparedSceneModels(
+        map_xmodel_scene_assets,
+    )));
     if let Some(atlas) = model_lighting_atlas {
         let cache =
             crate::prepare::scene::model_lighting_cache::WorldModelLightingCache::new(atlas.dims);
 
         scene.model_lighting_image = Some(atlas.image.clone());
         scene.model_lighting_dims = Some(atlas.dims);
-        {
-            let value = crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
-                scene.runtime_material_catalog.generation_id(),
-                exact_material_handles,
-                scene.exact_material_names.clone(),
-                reflection_probe_handles,
-                lightmap_handles,
-                Some(atlas.image.clone()),
-            );
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
+        frontend.runtime_image_handles = Some(crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+            scene.runtime_material_catalog.generation_id(),
+            exact_material_handles,
+            scene.exact_material_names.clone(),
+            reflection_probe_handles,
+            lightmap_handles,
+            Some(atlas.image.clone()),
+        ));
         diag::info!(
             World,
             "drawsurf typed image registry: model_lighting=READY code_texture=3 sampler=0xe2 volume=D3"
         );
-        {
-            let value = cache;
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
-        {
-            let value = atlas;
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
+        frontend.world_model_lighting_cache = Some(cache);
+        scene_state.model_lighting_atlas = Some(atlas);
     }
 
     let transform = if let Some(view) = scene.intermission_view {
@@ -319,35 +275,35 @@ pub fn place(
     let near = CAMERA_NEAR_INCHES;
     let far = camera_far_inches(scene.radius);
 
-    let host_id = commands
-        .spawn((
-            transform,
-            FlyCamera {
-                yaw,
-                pitch,
-                speed: if scene.intermission_view.is_some() {
-                    320.0
-                } else {
-                    scene.radius * 0.25
-                },
+    let mut cam = render_scene::MatchSceneCamera {
+        host_pose: transform,
+        fly: FlyCamera {
+            yaw,
+            pitch,
+            speed: if scene.intermission_view.is_some() {
+                320.0
+            } else {
+                scene.radius * 0.25
             },
-            audio::AmbientListener,
-            SceneVisibility::Visible,
-        ))
-        .id();
-    let lens = commands.spawn((
-        FpvLens,
-        Camera3d::default(),
-        frame::DisplayEncodedCamera,
-        NativeMsaa::Off,
-        LocalPose::IDENTITY,
-        Projection(render_scene::camera_state::ProjectionState::Perspective(PerspectiveProjection {
-            fov: horizontal_to_vertical_fov_deg(CG_FOV_DEFAULT).to_radians(),
-            near,
-            far,
-            ..Default::default()
-        })),
-    ));
-    let lens_id = lens.id();
-    commands.entity(host_id).add_child(lens_id);
+        },
+        world: render_scene::CameraWorld::default(),
+        lens_pose: LocalPose::IDENTITY,
+        lens_world_pose: frame::pose::WorldPose::IDENTITY,
+        camera: render_scene::camera_state::Camera::default(),
+        camera3d: Camera3d::default(),
+        projection: Projection(render_scene::camera_state::ProjectionState::Perspective(
+            PerspectiveProjection {
+                fov: horizontal_to_vertical_fov_deg(CG_FOV_DEFAULT).to_radians(),
+                near,
+                far,
+                ..Default::default()
+            },
+        )),
+        msaa: NativeMsaa::Off,
+        display_encoded: true,
+    };
+    cam.recompute_world_pose();
+    let listener_pose = cam.host_pose;
+    scene_state.active_camera = render_scene::ActiveSceneCamera(Some(cam));
+    frame.audio_listener_pose = frame::AudioListenerPose(Some(listener_pose));
 }

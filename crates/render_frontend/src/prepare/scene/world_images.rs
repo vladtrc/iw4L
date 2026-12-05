@@ -4,7 +4,6 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use asset_material::TextureData;
-use bevy_ecs::prelude::*;
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 
@@ -158,7 +157,7 @@ fn lightmap_page_bytes(page: &super::world::WorldLightmap) -> u64 {
 
 /// GPU images of the common set, by variant, for as long as the common profile
 /// stays the same. A new profile drops them all (`use_profile`).
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ResidentGpuImages {
     profile_id: u64,
     by_variant: std::collections::HashMap<asset_material::ImageVariantId, TextureHandle>,

@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::*;
 use sim::ClientId;
 
 use crate::transport::wire::{WireError, WireReader, WireWriter};
@@ -40,7 +39,7 @@ struct PendingRow {
     kind: PendingKind,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct PendingPlayerCard {
     rows: Vec<PendingRow>,
 
@@ -137,13 +136,13 @@ impl PendingPlayerCard {
     }
 }
 
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SvcCardSlotCmd {
     pub client: u32,
     pub slot: i32,
 }
 
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SvcOpenMenuCmd {
     pub cs_index: i32,
 }
@@ -188,7 +187,7 @@ pub fn decode_svc_open_menus(input: &mut WireReader<'_>) -> Result<Vec<SvcOpenMe
     Ok(commands)
 }
 
-#[derive(Message, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SvcHudSplash {
     pub key: String,
     pub slot: i32,

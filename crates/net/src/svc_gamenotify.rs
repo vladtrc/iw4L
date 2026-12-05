@@ -1,5 +1,3 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use sim::ClientId;
 
 use crate::transport::wire::{WireError, WireReader, WireWriter};
@@ -12,7 +10,7 @@ pub const SVC_PRINT: u8 = 0x66;
 
 pub const SVC_PRINT_BOLD: u8 = 0x67;
 
-#[derive(Message, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SvcGameNotify {
     pub id: u32,
 
@@ -23,7 +21,7 @@ pub struct SvcGameNotify {
     pub key: String,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct PendingGameNotify {
     next_id: u32,
     rows: Vec<(Option<ClientId>, SvcGameNotify)>,

@@ -10,17 +10,16 @@ use ui::native_ui::{
 };
 
 use async_task::Task;
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use tracing::warn;
 use glam::prelude::*;
 use frame::clock::prelude::*;
 use frame::input::{InputFrame, KeyCode, MouseButton};
-use frame::{AppScreen, ClientSet, RuntimeRole};
+use frame::{AppScreen, RuntimeRole};
 use futures_lite::future;
 use net::{LocalPresentClient, PresentedSnapshot};
-use render_scene::{CameraView, FlyCamera, SimCamera};
-use replay::{Playback, PlaybackControl, ReplayPlayback, ReplayPump};
+use render_scene::{ActiveSceneCamera, CameraView, SimCamera};
+use replay::{Playback, PlaybackControl, ReplayPlayback};
 
 use crate::browser::Browser;
 use crate::project::{CameraKey, CameraMode, FilmInfo, Project, Segment, inspect};
@@ -135,38 +134,11 @@ impl Default for TheaterState {
 
 pub struct TheaterPlugin;
 
-impl Plugin for TheaterPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<TheaterState>()
-            .init_resource::<EditorView>()
-            .add_systems(
-                PreUpdate,
-                attach_editor.in_set(ClientSet::Receive).after(ReplayPump),
-            )
-            .add_systems(
-                Update,
-                (route_commands, hotkeys, apply_actions, seek_cover)
-                    .chain()
-                    .in_set(ClientSet::Diag)
-                    .after(console::ConsoleDispatchSet),
-            )
-            .add_systems(Update, select_player.in_set(ClientSet::Input))
-            .add_systems(
-                Update,
-                update_camera
-                    .after(frame::PresentedPublished)
-                    .before(render_anim::occupancy::view_kick::sync_camera_from_presented)
-                    .before(render_scene::GfxSceneAdd)
-                    .in_set(ClientSet::Present)
-                    .in_set(frame::InMatch)
-                    .run_if(resource_exists::<ReplayPlayback>),
-            )
-            .add_systems(
-                Update,
-                draw_editor
-                    .in_set(ClientSet::Ui)
-                    .after(crate::navigation::TheaterNavigation),
-            )
+impl TheaterPlugin {
+    pub fn init(world: &mut World) {
+        world
+            .init_app::<TheaterState>()
+            .init_app::<EditorView>()
             .on_scope_enter(
                 frame::MatchScope::Absent,
                 frame::ScopeEnterPhase::Derive,
@@ -176,9 +148,36 @@ impl Plugin for TheaterPlugin {
                         .expect("lifecycle release_editor");
                 },
             );
-        crate::browser::register(app);
-        crate::navigation::register(app);
+        crate::browser::register(world);
     }
+}
+
+pub fn pre_update_attach_editor(world: &mut World) {
+    world.run_system_cached(attach_editor).unwrap();
+}
+
+pub fn update_select_player(world: &mut World) {
+    world.run_system_cached(select_player).unwrap();
+}
+
+pub fn update_camera_step(world: &mut World) {
+    if frame::in_match(world) && world.contains_resource::<ReplayPlayback>() {
+        world.run_system_cached(update_camera).unwrap();
+    }
+}
+
+pub fn update_ui(world: &mut World) {
+    crate::navigation::run_navigate(world);
+    crate::browser::run_browser_actions_and_scan(world);
+    world.run_system_cached(draw_editor).unwrap();
+    crate::browser::run_draw_browser(world);
+}
+
+pub fn update_diag(world: &mut World) {
+    world.run_system_cached(route_commands).unwrap();
+    world.run_system_cached(hotkeys).unwrap();
+    world.run_system_cached(apply_actions).unwrap();
+    world.run_system_cached(seek_cover).unwrap();
 }
 
 fn release_editor(
@@ -433,7 +432,7 @@ fn apply_actions(
     mut swap: ResMut<session::SessionSwapRequest>,
     identity: Option<Res<frame::LaunchIdentity>>,
     mut browser: ResMut<Browser>,
-    camera: Query<(&LocalPose, &render_scene::CameraWorld), With<FlyCamera>>,
+    camera: Option<Res<ActiveSceneCamera>>,
     presented: Option<Res<PresentedSnapshot>>,
     view: Option<Res<render_anim::occupancy::view_kick::SessionViewKick>>,
 ) {
@@ -531,14 +530,14 @@ fn apply_actions(
                         .as_ref()
                         .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.camera_mode = mode;
-                    state.free = camera.iter().next().map(|(pose, _)| *pose);
+                    state.free = camera.as_deref().and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::Perspective => {
                     state.fov = view
                         .as_ref()
                         .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.camera_mode = state.project.camera_mode.next();
-                    state.free = camera.iter().next().map(|(pose, _)| *pose);
+                    state.free = camera.as_deref().and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::Player(next) => {
                     let players = &state.info.players;
@@ -590,7 +589,11 @@ fn apply_actions(
                     }
                 }
                 EditorAction::CameraKey => {
-                    let (transform, world) = camera.iter().next().ok_or("camera unavailable")?;
+                    let cam = camera
+                        .as_deref()
+                        .and_then(ActiveSceneCamera::get)
+                        .ok_or("camera unavailable")?;
+                    let (transform, world) = (&cam.host_pose, &cam.world);
                     let fov = view
                         .as_ref()
                         .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
@@ -611,7 +614,7 @@ fn apply_actions(
                 EditorAction::Attach(entnum) => {
                     state.project.attached_entity = Some(entnum);
                     state.project.camera_mode = CameraMode::Attached;
-                    state.free = camera.iter().next().map(|(pose, _)| *pose);
+                    state.free = camera.as_deref().and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::Highlights => {
                     let events = state.info.events.clone();
@@ -726,7 +729,7 @@ fn apply_actions(
                         .map_or(0, |i| (i + 1) % targets.len());
                     state.project.attached_entity = Some(targets[next]);
                     state.project.camera_mode = CameraMode::Attached;
-                    state.free = camera.iter().next().map(|(pose, _)| *pose);
+                    state.free = camera.as_deref().and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::DeleteCamera => state.project.cameras.retain(|c| c.frame != frame),
                 EditorAction::EditCamera(key_frame) => {
@@ -750,7 +753,11 @@ fn apply_actions(
                     seek(&mut state, key_frame, control)?;
                 }
                 EditorAction::UpdateCamera(key_frame) => {
-                    let (pose, world) = camera.iter().next().ok_or("camera unavailable")?;
+                    let cam = camera
+                        .as_deref()
+                        .and_then(ActiveSceneCamera::get)
+                        .ok_or("camera unavailable")?;
+                    let (pose, world) = (&cam.host_pose, &cam.world);
                     let fov = view
                         .as_ref()
                         .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
@@ -949,11 +956,11 @@ fn select_player(
 }
 
 #[derive(bevy_ecs::system::SystemParam)]
-struct EditorCameraInput<'w, 's> {
+struct EditorCameraInput<'w> {
     frame: Res<'w, InputFrame>,
     time: Res<'w, Time>,
     console: Res<'w, console::ConsoleState>,
-    world_camera: Query<'w, 's, &'static LocalPose, With<FlyCamera>>,
+    world_camera: Option<Res<'w, ActiveSceneCamera>>,
 }
 
 #[expect(
@@ -991,7 +998,11 @@ fn update_camera(
         presented.set_first_person_camera();
         return;
     }
-    let Some(current) = input.world_camera.iter().next().copied() else {
+    let Some(current) = input
+        .world_camera
+        .as_deref()
+        .and_then(ActiveSceneCamera::host_pose)
+    else {
         return;
     };
     let transform = match mode {

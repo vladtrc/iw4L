@@ -8,8 +8,6 @@ description = "Draws what hud_iw4 computes / Snapshot presents."
 [dependencies]
 render_contracts.workspace = true
 glam.workspace = true
-bevy_app.workspace = true
-bevy_ecs.workspace = true
 render_scene.workspace = true
 gpu_core.workspace = true
 resvg = { version = "0.48.1", default-features = false }

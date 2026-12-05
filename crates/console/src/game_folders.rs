@@ -3,7 +3,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use asset_core::{FamilyId, game_folder_families, game_folder_family};
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use tracing::warn;
 

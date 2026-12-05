@@ -7,7 +7,7 @@ use crate::script::Namespace::{Function, Method};
 use crate::script::runtime::raise;
 use crate::script::{Arc, NativeRegistry, RoundScript, Value};
 use crate::world::ClientId;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use glam::Vec3;
 
 mod operator;
@@ -128,7 +128,7 @@ impl Turret {
 }
 
 pub(super) fn turret_of(world: &World, receiver: &Value) -> Result<u64, String> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     match runtime.entity(receiver) {
         Some((object, _)) if runtime.engine.turrets.contains_key(&object) => Ok(object),
         _ => Err("receiver is not a turret".into()),
@@ -143,8 +143,7 @@ fn edit(
     let object = turret_of(world, receiver)?;
     change(
         world
-            .resource_mut::<RoundScript>()
-            .engine
+            .round_script.engine
             .turrets
             .get_mut(&object)
             .unwrap(),
@@ -170,8 +169,7 @@ pub(crate) fn muzzle(world: &mut World, object: u64) -> [f32; 3] {
 pub(crate) fn ignore_self(world: &World, object: u64) -> TraceIgnore {
     TraceIgnore {
         model: world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .get(&object)
             .and_then(|e| e.presence),
         ..Default::default()
@@ -191,7 +189,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Function, "spawnturret", spawn::dynamic);
     registry.register(Function, "canspawnturret", |world, _, _| {
         Ok(Value::Int(i32::from(
-            world.resource::<RoundScript>().engine.turrets.len() < MAX_TURRETS,
+            world.round_script.engine.turrets.len() < MAX_TURRETS,
         )))
     });
 
@@ -208,7 +206,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "getmode", |world, receiver, _| {
         let object = turret_of(world, receiver)?;
         Ok(Value::String(
-            world.resource::<RoundScript>().engine.turrets[&object]
+            world.round_script.engine.turrets[&object]
                 .mode
                 .clone()
                 .into(),
@@ -237,7 +235,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let object = turret_of(world, arg(args, 0)?)?;
         Ok(Value::Int(
-            world.resource::<RoundScript>().engine.turrets[&object]
+            world.round_script.engine.turrets[&object]
                 .active_user
                 .is_some()
                 .into(),
@@ -250,7 +248,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "getturrettarget", |world, receiver, _| {
         let object = turret_of(world, receiver)?;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Ok(runtime.engine.turrets[&object]
             .target
             .filter(|t| runtime.live(t))
@@ -258,12 +256,12 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "getturretowner", |world, receiver, _| {
         let object = turret_of(world, receiver)?;
-        Ok(world.resource::<RoundScript>().engine.turrets[&object]
+        Ok(world.round_script.engine.turrets[&object]
             .active_user
             .map_or(Value::Undefined, Value::Object))
     });
     registry.register(Method, "isfiringturret", |world, receiver, _| {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Ok(Value::Int(
             runtime
                 .entity(receiver)
@@ -284,7 +282,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "setsentryowner", |world, receiver, args| {
         let object = turret_of(world, receiver)?;
         if !matches!(
-            &*world.resource::<RoundScript>().engine.turrets[&object].mode,
+            &*world.round_script.engine.turrets[&object].mode,
             "sentry" | "sentry_offline"
         ) {
             return Err("SetSentryOwner requires a sentry turret".into());
@@ -319,7 +317,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "maketurretsolid", |world, receiver, _| {
         let object = turret_of(world, receiver)?;
-        let contents = world.resource::<RoundScript>().entities[&object].contents as u32
+        let contents = world.round_script.entities[&object].contents as u32
             | crate::bullet_collision::CONTENTS_SOLID;
         spawn::set_body(
             world,
@@ -434,7 +432,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 }
 
 fn aim_point(world: &mut World, object: u64, offset: [f32; 3]) -> Option<Vec3> {
-    if !world.resource::<RoundScript>().live(&object) {
+    if !world.round_script.live(&object) {
         return None;
     }
     let origin = field_vector(world, object, "origin");
@@ -482,10 +480,9 @@ fn within_arcs(turret: &Turret, base: [f32; 3], dir: Vec3) -> bool {
 }
 
 pub(super) fn actor_can_engage(world: &mut World, actor: u64, object: u64) -> Result<bool, String> {
-    let turret = world.resource::<RoundScript>().engine.turrets[&object].clone();
+    let turret = world.round_script.engine.turrets[&object].clone();
     let target = world
-        .resource::<RoundScript>()
-        .sentients
+        .round_script.sentients
         .get(&actor)
         .and_then(|state| state.target);
     let Some(target) = target else {
@@ -506,7 +503,7 @@ pub(super) fn actor_can_engage(world: &mut World, actor: u64, object: u64) -> Re
     if delta.length_squared() > turret.max_range * turret.max_range {
         return Ok(true);
     }
-    let visible_to_actor = world.resource::<RoundScript>().actors[&actor]
+    let visible_to_actor = world.round_script.actors[&actor]
         .sentient_info
         .get(&target)
         .is_some_and(|info| info.visible);
@@ -526,7 +523,7 @@ pub(super) fn actor_should_detach(
     actor: u64,
     object: u64,
 ) -> Result<bool, String> {
-    let turret = &world.resource::<RoundScript>().engine.turrets[&object];
+    let turret = &world.round_script.engine.turrets[&object];
     if !turret.can_ai_detach || !matches!(&*turret.mode, "sentry" | "auto_ai" | "auto_nonai") {
         return Ok(false);
     }
@@ -542,8 +539,7 @@ fn acquire(world: &mut World, object: u64, turret: &Turret, from: [f32; 3]) -> O
     }
     let base = field_vector(world, object, "angles");
     let range = match world
-        .resource_mut::<RoundScript>()
-        .object_field(object, "maxrange")
+        .round_script.object_field(object, "maxrange")
     {
         Value::Float(value) => value,
         Value::Int(value) => value as f32,
@@ -555,7 +551,7 @@ fn acquire(world: &mut World, object: u64, turret: &Turret, from: [f32; 3]) -> O
     }
     let range = if range > 0. { range } else { f32::MAX };
     let ignore = ignore_self(world, object);
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let candidates: std::collections::BTreeSet<u64> = runtime
         .players
         .values()
@@ -595,26 +591,23 @@ fn acquire(world: &mut World, object: u64, turret: &Turret, from: [f32; 3]) -> O
 pub(crate) fn advance(world: &mut World) {
     let now = super::players::now_ms(world) as i32;
     let objects: Vec<u64> = world
-        .resource::<RoundScript>()
-        .engine
+        .round_script.engine
         .turrets
         .keys()
         .copied()
         .collect();
     for object in objects {
         if !world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .contains_key(&object)
         {
             world
-                .resource_mut::<RoundScript>()
-                .engine
+                .round_script.engine
                 .turrets
                 .remove(&object);
             continue;
         }
-        let mut turret = world.resource::<RoundScript>().engine.turrets[&object].clone();
+        let mut turret = world.round_script.engine.turrets[&object].clone();
         if operator::advance(world, object, &mut turret, now) {
             continue;
         }
@@ -637,7 +630,7 @@ pub(crate) fn advance(world: &mut World) {
             && (now - turret.last_seen_at) as f32 <= turret.suppression_seconds * 1000.
             && let Some(target) = turret
                 .target
-                .filter(|target| world.resource::<RoundScript>().live(target))
+                .filter(|target| world.round_script.live(target))
             && let Some(point) = turret.last_seen_point
         {
             let health = super::players::entity_field(world, target, "health");
@@ -715,8 +708,7 @@ pub(crate) fn advance(world: &mut World) {
         let raise_on_target = turret.on_target && !was_on_target;
         let raise_state = turret.firing != was_firing;
         world
-            .resource_mut::<RoundScript>()
-            .engine
+            .round_script.engine
             .turrets
             .insert(object, turret);
         if raise_on_target {
@@ -746,7 +738,7 @@ fn attack_credit(
 }
 
 fn shoot(world: &mut World, object: u64) -> Result<(), String> {
-    let turret = world.resource::<RoundScript>().engine.turrets[&object].clone();
+    let turret = world.round_script.engine.turrets[&object].clone();
     let now = super::players::now_ms(world) as i32;
     if !turret.fire_enabled
         || turret.carried
@@ -761,7 +753,7 @@ fn shoot(world: &mut World, object: u64) -> Result<(), String> {
         .fire_time_ms
         .max(1);
     let from = muzzle(world, object);
-    let (attacker, attacker_entity) = attack_credit(world.resource::<RoundScript>(), &turret);
+    let (attacker, attacker_entity) = attack_credit(&world.round_script, &turret);
     // Script-controlled manual fire can have a player owner; autonomous sentries
     // use the AI cone even when their kill credit belongs to a player.
     let player_controlled = attacker.is_some() && &*turret.mode == "manual" && turret.manual_firing;
@@ -781,8 +773,8 @@ fn shoot(world: &mut World, object: u64) -> Result<(), String> {
         attacker,
         attacker_entity,
     )?;
-    let number = world.resource::<RoundScript>().entities[&object].number;
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let number = world.round_script.entities[&object].number;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     FrameWorld::from_world(world).push_entity_event(
         tick,
         crate::EventAudience::All,
@@ -797,8 +789,7 @@ fn shoot(world: &mut World, object: u64) -> Result<(), String> {
         },
     );
     if let Some(turret) = world
-        .resource_mut::<RoundScript>()
-        .engine
+        .round_script.engine
         .turrets
         .get_mut(&object)
     {
@@ -823,8 +814,7 @@ pub(crate) fn fire_bullet(
     let end = (Vec3::from_array(from) + Vec3::from_array(dir) * range).to_array();
     let mut ignore = ignore_self(world, object);
     if world
-        .resource::<RoundScript>()
-        .engine
+        .round_script.engine
         .turrets
         .get(&object)
         .is_some_and(|t| t.active_user.is_some())
@@ -835,7 +825,7 @@ pub(crate) fn fire_bullet(
     if let TraceOutcome::Invalid { reason } = outcome {
         return Err(format!("bullet trace is unavailable: {reason:?}"));
     }
-    if attacker_entity.is_some() && world.resource::<RoundScript>().actors.contains_key(&object) {
+    if attacker_entity.is_some() && world.round_script.actors.contains_key(&object) {
         let reached = match &outcome {
             TraceOutcome::Hit { end, .. }
             | TraceOutcome::Miss { end }
@@ -881,7 +871,7 @@ pub(crate) fn fire_bullet(
             _ => return Ok(()),
         },
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let number = runtime.entities[&object].number;
     let other_entity_num = match collider {
         ColliderId::Player { client, .. } => client.0 as i32,
@@ -901,7 +891,7 @@ pub(crate) fn fire_bullet(
     } else {
         trace_iw4::surface_type_from_flags(surface_flags) as u8
     };
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     let mut frame = FrameWorld::from_world(world);
     let correlation = frame.alloc_shot_id().0;
     let payload = crate::EntityEventPayload {
@@ -936,7 +926,7 @@ pub(crate) fn fire_bullet(
             flesh_flags: 0,
         });
     }
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let target = match collider {
         ColliderId::Player { client, .. } => crate::script::HitTarget::Player(client),
         ColliderId::World { .. } => return Ok(()),
@@ -950,8 +940,7 @@ pub(crate) fn fire_bullet(
     };
     let inflictor = runtime.entities.get(&object).and_then(|e| e.presence);
     world
-        .resource_mut::<RoundScript>()
-        .hits
+        .round_script.hits
         .push(crate::script::ScriptHit {
             piece: None,
             target,

@@ -665,13 +665,13 @@ pub(crate) fn phase_trace(
                 ((bullet_damage_at_distance(&facts, dist) as f32) * segment.damage_mult) as i32;
             if !exit {
                 let shooter =
-                    crate::script::host::players::player_object(world.ecs(), em.attacker.0);
+                    crate::script::host::players::player_object(world.world(), em.attacker.0);
                 if fire_weapon_kind(facts.weap_type, facts.weap_class)
                     == Some(FireWeaponKind::Bullet)
                     && let crate::script::Value::Object(shooter) = shooter
                 {
                     crate::script::host::ai_events::bullet(
-                        world.ecs(),
+                        world.world(),
                         shooter,
                         segment.start,
                         segment.end,
@@ -683,7 +683,7 @@ pub(crate) fn phase_trace(
                     == Some(FireWeaponKind::Bullet)
                     && let crate::script::Value::Object(shooter) = shooter
                     && let Err(message) = crate::script::host::actors::suppression::bullet_line(
-                        world.ecs(),
+                        world.world(),
                         shooter,
                         segment.start,
                         segment.end,
@@ -691,9 +691,8 @@ pub(crate) fn phase_trace(
                     )
                 {
                     world
-                        .ecs()
-                        .resource_mut::<crate::script::RoundScript>()
-                        .fault = Some(crate::script::Fault::at(
+                        .world()
+                        .round_script.fault = Some(crate::script::Fault::at(
                         &crate::script::Location {
                             module: "<engine>".into(),
                             function: "actor suppression".into(),
@@ -711,7 +710,7 @@ pub(crate) fn phase_trace(
                     false,
                 );
                 crate::script::host::triggers::damage_line(
-                    world.ecs(),
+                    world.world(),
                     segment.start,
                     segment.end,
                     scaled,
@@ -890,7 +889,7 @@ pub(crate) fn phase_trace(
                             false,
                         );
                         crate::script::damage_entity(
-                            world.ecs(),
+                            world.world(),
                             &crate::script::EntityHit {
                                 target,
                                 amount: scaled,
@@ -1022,7 +1021,7 @@ fn fire_weapon_melee(
             && let Some(segment) = segments.first()
         {
             crate::script::host::triggers::damage_line(
-                world.ecs(),
+                world.world(),
                 origin,
                 segment.end,
                 facts.melee_damage,
@@ -1063,15 +1062,13 @@ fn fire_weapon_melee(
             ColliderId::EntityBody { owner }
             | ColliderId::EntityDObjBone { owner, .. }
             | ColliderId::EntityLinkedBrush { owner, .. },
-        ) => world
-            .ecs_ref()
-            .get_resource::<crate::script::RoundScript>()
-            .is_some_and(|runtime| {
-                owner
-                    .script_model()
-                    .and_then(|id| runtime.presented_by(id))
-                    .is_some_and(|object| runtime.actors.contains_key(&object))
-            }),
+        ) => {
+            let runtime = &world.world_ref().round_script;
+            owner
+                .script_model()
+                .and_then(|id| runtime.presented_by(id))
+                .is_some_and(|object| runtime.actors.contains_key(&object))
+        }
         _ => false,
     };
     let (kind, other) = match segment.collider {
@@ -1178,7 +1175,7 @@ fn fire_weapon_melee(
             });
             if !handled && let Some(target) = owner.script_model() {
                 crate::script::damage_entity(
-                    world.ecs(),
+                    world.world(),
                     &crate::script::EntityHit {
                         target,
                         amount,

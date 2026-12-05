@@ -1,8 +1,7 @@
-use bevy_ecs::prelude::*;
 
 use crate::ServerTime;
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct FrameClock {
     time: i32,
 
@@ -24,7 +23,7 @@ pub struct FrameClock {
     extrapolated: bool,
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GameActive(pub bool);
 
 impl GameActive {
@@ -37,7 +36,7 @@ impl GameActive {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GameJoinCensus {
     pub level_ms: Option<i32>,
 

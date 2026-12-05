@@ -1,5 +1,4 @@
 use frame::pose::LocalPose;
-use bevy_ecs::prelude::*;
 use glam::{Mat3, Quat, Vec3};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,22 +23,17 @@ pub fn place_simulation_pose(
     }
 }
 
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct CameraWorld(pub usize);
 
-#[derive(Component)]
-pub struct FpvLens;
-
-#[derive(Component)]
-#[require(CameraWorld)]
-#[require(frame::ScopedEntity<frame::MatchScope> = frame::ScopedEntity(frame::MatchScope::Live))]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct FlyCamera {
     pub yaw: f32,
     pub pitch: f32,
     pub speed: f32,
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SimCamera {
     pub enabled: bool,
 

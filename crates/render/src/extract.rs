@@ -1,21 +1,20 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bevy_ecs::prelude::*;
-use render_frontend::assemble::drawsurf::tess::fx::FxCodeMeshPlan;
-use render_frontend::assemble::drawsurf::tess::glass::GfxGlassMeshPlan;
-use render_frontend::assemble::drawsurf::tess::mark::GfxMarkMeshPlan;
-use render_frontend::assemble::drawsurf::tess::particle_cloud::FxParticleCloudPlan;
+use frame::FrameState;
+use render_frontend::RenderFrontendState;
 use render_frontend::assemble::drawsurf::tess::smodel::SmodelGpuPlan;
 use render_frontend::assemble::drawsurf::tess::world::WorldDrawGpuPlan;
 use render_frontend::assemble::drawsurf::tess::xmodel::XModelDrawPlan;
+use render_fx::RenderFxState;
 use render_gpu::diag::render_frame_diag::ExtractColourStats;
-use crate::native_adapter::{PublishedRenderFrame as PublishedResource, SamplerTable as SamplerResource};
-use render_frontend::prepare::scene::world_gpu::GpuSubmitDemand;
 use render_gpu::{
     ExtractedRenderFrameProducts, ExtractedRuntimeImageHandles, InstalledRenderWorld,
     PublishedRenderFrame,
 };
+use render_scene::RenderSceneState;
+
+use crate::RenderState;
 
 type OverlayWorldSharesOutput = (
     Arc<Vec<render_frame::WorldVertex>>,
@@ -110,18 +109,26 @@ fn smodel_colour_extract_counts(plan: Option<&SmodelGpuPlan>) -> (usize, usize) 
     }
 }
 
-pub fn extract_exact_colour(main: &World, render: &mut render_gpu::NativeRenderShared) {
+pub fn extract_exact_colour(
+    render_state: &RenderState,
+    render: &mut render_gpu::NativeRenderShared,
+) {
     let slot = render.stages.clone();
-    let sealed = main.get_resource::<PublishedResource>();
+    let sealed = &render_state.published_render_frame;
     let started = Instant::now();
-    render.focus_submit.emit(&render.frame.frame_products, None, None, render_gpu::FocusedOwnerSubmitReport { terminal: "render_not_scheduled", prepared_surfaces: 0, prepared_passes: 0, drawn_passes: 0 });
-    if let Some(sealed) = sealed {
-        render.installed_world = sealed.world().clone();
-        render.frame = sealed.value().clone();
-    } else {
-        render.installed_world = Default::default();
-        render.frame = Default::default();
-    }
+    render.focus_submit.emit(
+        &render.frame.frame_products,
+        None,
+        None,
+        render_gpu::FocusedOwnerSubmitReport {
+            terminal: "render_not_scheduled",
+            prepared_surfaces: 0,
+            prepared_passes: 0,
+            drawn_passes: 0,
+        },
+    );
+    render.installed_world = sealed.world().clone();
+    render.frame = sealed.clone();
     if let Some(slot) = slot {
         slot.stamp_extract_products(started.elapsed().as_secs_f32() * 1000.0, 1, 0);
         slot.stamp_extract_colour(ExtractColourStats {
@@ -146,84 +153,85 @@ pub struct RenderProductRuntime {
 }
 
 impl RenderProductRuntime {
-    pub fn take(world: &World) -> Self {
+    pub fn new(enabled: bool) -> Self {
         Self {
-            enabled: world.contains_resource::<PublishedResource>(),
+            enabled,
             ..Default::default()
         }
     }
 
-    pub fn update(&mut self, world: &mut World, boundaries: frame::render_runtime::ScopeBoundaries) {
+    pub fn update(
+        &mut self,
+        frame: &FrameState,
+        scene: &RenderSceneState,
+        frontend: &RenderFrontendState,
+        fx: &RenderFxState,
+        render: &mut RenderState,
+        boundaries: frame::render_runtime::ScopeBoundaries,
+    ) {
         if !self.enabled {
             return;
         }
-        let live = world
-            .get_resource::<frame::LifecycleState>()
-            .is_some_and(|state| state.scope == frame::MatchScope::Live);
+        let live = frame.in_match();
         if boundaries.live_scope || self.live != live {
             clear_colour(&mut self.installed, &mut self.frame);
         }
         if live {
-            seal_render_frame(world, &mut self.installed, &mut self.frame);
+            seal_render_frame(
+                frame,
+                scene,
+                frontend,
+                fx,
+                render,
+                &mut self.installed,
+                &mut self.frame,
+            );
         }
         if live || self.live || boundaries.live_scope {
-            **world.resource_mut::<PublishedResource>() = self.frame.clone();
+            render.published_render_frame = self.frame.clone();
         }
         self.live = live;
     }
 }
 
 fn seal_render_frame(
-    main: &World,
+    frame: &FrameState,
+    scene: &RenderSceneState,
+    frontend: &RenderFrontendState,
+    fx_state: &RenderFxState,
+    render_state: &RenderState,
     existing_world: &mut InstalledRenderWorld,
     existing_frame: &mut PublishedRenderFrame,
 ) {
-    let material = (
-        main.get_resource::<render_frontend::assemble::drawsurf::MaterialGeneration>(),
-        main.get_resource::<render_frontend::assemble::drawsurf::MaterialFrameInputs>(),
-        main.get_resource::<render_frontend::assemble::drawsurf::FrameAssemblyInputs>(),
-        main.get_resource::<render_frontend::assemble::drawsurf::RenderFrameProducts>(),
-        main.resource::<render_scene::SkinFailure>(),
-    );
-    let world = main.get_resource::<WorldDrawGpuPlan>();
-    let smodel = main.get_resource::<SmodelGpuPlan>();
-    let smc = main.get_resource::<render_frontend::prepare::scene::smodel_geom_cache::WorldStaticModelCache>();
-    let static_identity = (
-        main.get_resource::<render_frontend::assemble::drawsurf::StaticDrawLane>(),
-        main.get_resource::<frame::WorldProducts>(),
-    );
-    let xmodel = main.get_resource::<XModelDrawPlan>();
-    let fx = main.get_resource::<FxCodeMeshPlan>();
-    let particle_cloud = main.get_resource::<FxParticleCloudPlan>();
-    let mark_mesh = main.get_resource::<GfxMarkMeshPlan>();
-    let glass_mesh = main.get_resource::<GfxGlassMeshPlan>();
-    let samplers = main.get_resource::<SamplerResource>();
-    let images = main.get_resource::<render_frontend::assemble::drawsurf::RuntimeImageHandles>();
-    let spawn_job = main.get_resource::<GpuSubmitDemand>();
-    let sun = (
-        main.get_resource::<render_frontend::assemble::drawsurf::MapSunEffects>(),
-        main.get_resource::<render_frontend::assemble::drawsurf::SunEffectsFrameInput>(),
-    );
-    let (retained, world_products) = static_identity;
-    let world_products = world_products
+    let runtime = &frontend.material_generation;
+    let mat_frame = &frontend.material_frame_inputs;
+    let assembly = Some(&frontend.frame_assembly_inputs);
+    let products = &frontend.render_frame_products;
+    let skin_failure = &scene.skin_failure;
+    let world = frontend.world_draw_gpu_plan.as_ref();
+    let smodel = frontend.smodel_gpu_plan.as_ref();
+    let smc = frontend.world_static_model_cache.as_ref();
+    let retained = Some(&frontend.static_draw_lane);
+    let world_products = frame
+        .world_products
+        .as_ref()
         .map(|products| products.value)
         .unwrap_or(frame::WorldProductsValue(None));
-    let (runtime, mat_frame, assembly, products, skin_failure) = material;
-    let Some(runtime) = runtime.as_ref() else {
-        clear_colour(existing_world, existing_frame);
-        return;
-    };
-    let Some(mat_frame) = mat_frame.as_ref() else {
-        clear_colour(existing_world, existing_frame);
-        return;
-    };
+    let xmodel = Some(&frontend.xmodel_draw_plan);
+    let fx = Some(&fx_state.code_mesh_plan);
+    let particle_cloud = Some(&fx_state.particle_cloud_plan);
+    let mark_mesh = Some(&fx_state.mark_mesh_plan);
+    let glass_mesh = Some(&frontend.glass_mesh_plan);
+    let samplers = render_state.sampler_table.as_ref();
+    let images = frontend.runtime_image_handles.as_ref();
+    let spawn_job = Some(&frontend.gpu_submit_demand);
+    let sun = (
+        Some(&frontend.map_sun_effects),
+        Some(&frontend.sun_effects_frame_input),
+    );
     let generation = runtime.catalog.generation_id();
-    let Some(products) = products.as_ref() else {
-        clear_colour(existing_world, existing_frame);
-        return;
-    };
     let snapshot = products.published();
-    let coherent = frame_submission_matches(assembly.as_deref(), &snapshot, generation);
+    let coherent = frame_submission_matches(assembly, &snapshot, generation);
     if !coherent {
         clear_colour(existing_world, existing_frame);
         return;
@@ -586,7 +594,7 @@ fn seal_render_frame(
         smc_index_baked: Arc::new(smc_index_baked),
         smodel_pretess_indices,
         smodel_index_layout_revision,
-        sampler_table: samplers.as_ref().map(|table| table.value().clone()),
+        sampler_table: samplers.cloned(),
         image_handles,
         sorted_material_names: Arc::new(if skip_ports {
             Vec::new()
@@ -712,10 +720,12 @@ fn frame_submission_matches(
     })
 }
 
-pub fn extract_image_handles(main: &World, render: &mut render_gpu::NativeRenderShared) {
+pub fn extract_image_handles(
+    frontend: &RenderFrontendState,
+    render: &mut render_gpu::NativeRenderShared,
+) {
     let slot = render.stages.clone();
-    let handles = main.get_resource::<render_frontend::assemble::drawsurf::RuntimeImageHandles>();
-    let Some(handles) = handles else {
+    let Some(handles) = frontend.runtime_image_handles.as_ref() else {
         render.image_handles = ExtractedRuntimeImageHandles::default();
         return;
     };
@@ -728,17 +738,20 @@ pub fn extract_image_handles(main: &World, render: &mut render_gpu::NativeRender
     }
 }
 
-pub fn extract_postfx(main: &World, render: &mut render_gpu::NativeRenderShared) {
+pub fn extract_postfx(
+    frontend: &RenderFrontendState,
+    render_state: &RenderState,
+    render: &mut render_gpu::NativeRenderShared,
+) {
     let extracted = &mut render.postfx;
-    let runtime = main.get_resource::<render_frontend::assemble::drawsurf::MaterialGeneration>();
-    let samplers = main.get_resource::<SamplerResource>();
-    let film = main.resource::<render_frontend::assemble::drawsurf::FilmVisionView>();
-    let glow_dvars = main.resource::<render_frontend::assemble::drawsurf::dof::GlowDvars>();
-    let draw_method = main.resource::<render_frontend::assemble::drawsurf::ColourDrawMethod>();
+    let runtime = Some(&frontend.material_generation);
+    let samplers = render_state.sampler_table.as_ref();
+    let film = &frontend.film_vision_view;
+    let glow_dvars = &frontend.glow_dvars;
+    let draw_method = &frontend.colour_draw_method;
     use render_frontend::assemble::drawsurf::postfx_plan::RuntimePostFxResources;
-    let frame = main.resource::<render_frontend::assemble::drawsurf::dof::DofFrame>();
-    let water =
-        main.resource::<render_frontend::assemble::drawsurf::water_sheeting::WaterSheetingView>();
+    let frame = &frontend.dof_frame;
+    let water = &frontend.water_sheeting_view;
     let films = runtime.as_ref().and_then(|r| match &r.postfx {
         RuntimePostFxResources::Ready(films) => Some(films),
         _ => None,
@@ -820,21 +833,21 @@ pub fn extract_postfx(main: &World, render: &mut render_gpu::NativeRenderShared)
     extracted.depth_sampler = samplers.as_ref().and_then(|s| s.decode(0x61).ok());
 }
 
-pub fn extract_geometry(main: &World, render: &mut render_gpu::NativeRenderShared) {
+pub fn extract_geometry(
+    frontend: &RenderFrontendState,
+    render: &mut render_gpu::NativeRenderShared,
+) {
     let slot = render.stages.clone();
     let existing = Some(&mut render.diagnostic);
-    let world = main.get_resource::<WorldDrawGpuPlan>();
-    let smodel = main.get_resource::<SmodelGpuPlan>();
-    let xmodel = main.get_resource::<XModelDrawPlan>();
-    let runtime = main.get_resource::<render_frontend::assemble::drawsurf::MaterialGeneration>();
-    let dpvs = main.get_resource::<render_frontend::prepare::scene::cull::DpvsFrameStats>();
-    let spawn_job = main.get_resource::<GpuSubmitDemand>();
+    let world = frontend.world_draw_gpu_plan.as_ref();
+    let smodel = frontend.smodel_gpu_plan.as_ref();
+    let xmodel = Some(&frontend.xmodel_draw_plan);
+    let runtime = &frontend.material_generation;
+    let dpvs = Some(&frontend.dpvs_frame_stats);
+    let spawn_job = Some(&frontend.gpu_submit_demand);
     if !render_gpu::geometry_diagnostic_enabled() {
         return;
     }
-    let Some(runtime) = runtime.as_ref() else {
-        return;
-    };
     let started = Instant::now();
     let g0_world_surfs = dpvs
         .as_ref()
@@ -859,7 +872,7 @@ pub fn extract_geometry(main: &World, render: &mut render_gpu::NativeRenderShare
                 && extracted.smodel_indices.len() == smodel_i
         });
     if skip_world_smodel {
-        let Some(mut existing) = existing else {
+        let Some(existing) = existing else {
             if let Some(slot) = slot {
                 slot.stamp_extract_diag(started.elapsed().as_secs_f32() * 1000.0);
             }

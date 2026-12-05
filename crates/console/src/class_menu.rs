@@ -1,5 +1,4 @@
 use asset_core::FamilyId;
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::{UiMenuDvars, UiMenuRequest};
 use ui::classes::display::{category_label, class_name, label, localized, preview_image};
@@ -240,7 +239,7 @@ pub(crate) struct ClassEditor<'w, 's> {
     state: Local<'s, ClassMenuState>,
     store: ResMut<'w, SessionClassStore>,
     catalog: Res<'w, ClassLoadoutCatalog>,
-    player_data: Res<'w, sim::LocalPlayerData>,
+    player_data: Res<'w, frame::FrameValue<sim::LocalPlayerData>>,
     dvars: ResMut<'w, UiMenuDvars>,
 }
 

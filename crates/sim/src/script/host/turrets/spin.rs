@@ -76,7 +76,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "getbarrelspinrate", |world, receiver, _| {
         let object = turret_of(world, receiver)?;
         Ok(Value::Float(
-            world.resource::<RoundScript>().engine.turrets[&object]
+            world.round_script.engine.turrets[&object]
                 .spin
                 .rate,
         ))
@@ -92,7 +92,7 @@ fn stop(world: &mut World, receiver: &Value, _: &[Value]) -> Result<Value, Strin
 fn command(world: &mut World, receiver: &Value, requested: bool) -> Result<Value, String> {
     let object = turret_of(world, receiver)?;
     let now = super::super::players::now_ms(world);
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let turret = runtime.engine.turrets.get_mut(&object).unwrap();
     turret
         .spin

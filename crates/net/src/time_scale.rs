@@ -1,42 +1,34 @@
-use bevy_ecs::prelude::*;
+use frame::FrameState;
 use frame::clock::ClockRuntime;
-use frame::RuntimeRole;
 
-use crate::client::runtime::LastAdoptedSnapshot;
-use crate::{AuthorityClock, AuthorityWorld, FrameClock, GameActive};
+use crate::NetState;
 
-pub fn apply_time_scale(world: &World, clocks: &mut ClockRuntime) {
-    let Some(role) = world.get_resource::<RuntimeRole>() else {
-        return;
-    };
-    let paused = world.contains_resource::<frame::GamePaused>();
+pub fn apply_time_scale(frame: &FrameState, net: &NetState, clocks: &mut ClockRuntime) {
+    let paused = frame.game_paused;
     match (paused, clocks.scaled.is_paused()) {
         (true, false) => clocks.scaled.pause(),
         (false, true) => clocks.scaled.unpause(),
         _ => {}
     }
-    let authority = world.get_resource::<AuthorityWorld>();
-    let authority_clock = world.get_resource::<AuthorityClock>();
-    let adopted = world.get_resource::<LastAdoptedSnapshot>();
-    let clock = world.get_resource::<FrameClock>();
-    let active = world.get_resource::<GameActive>();
-    let (plan, game_ms) = if role.runs_authority() {
+    let (plan, game_ms) = if frame.role.runs_authority() {
         (
-            authority.as_ref().and_then(|world| world.0.slow_motion()),
-            authority_clock
+            net.authority_world
                 .as_ref()
-                .map_or(0.0, |clock| f64::from(clock.time_ms))
+                .and_then(|world| world.0.slow_motion()),
+            f64::from(net.authority_clock.time_ms)
                 + clocks.fixed.overstep().as_secs_f64() * 1000.0,
         )
     } else {
-        let snapshot = adopted
-            .as_ref()
-            .and_then(|a| a.next().or(a.snap.as_deref()))
-            .filter(|_| active.as_ref().is_none_or(|active| active.0));
-        let game_ms = clock.as_ref().filter(|clock| clock.started()).map_or_else(
-            || snapshot.map_or(0.0, |s| f64::from(s.tick.0) * f64::from(sim::MATCH_TICK_MS)),
-            |clock| f64::from(clock.time()),
-        );
+        let snapshot = net
+            .last_adopted
+            .next()
+            .or(net.last_adopted.snap.as_deref())
+            .filter(|_| net.game_active.0);
+        let game_ms = if net.frame_clock.started() {
+            f64::from(net.frame_clock.time())
+        } else {
+            snapshot.map_or(0.0, |s| f64::from(s.tick.0) * f64::from(sim::MATCH_TICK_MS))
+        };
         (
             snapshot.and_then(|s| s.meta.objectives.slow_motion),
             game_ms,

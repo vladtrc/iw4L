@@ -2,7 +2,6 @@ use input_iw4::{ClientInput, command_id_lookup, command_name, key_event};
 
 use std::collections::HashMap;
 
-use bevy_ecs::prelude::Resource;
 use frame::controller::{Gamepad, GamepadButton};
 use frame::input::{Buttons, KeyCode, MouseButton, MouseScrollUnit};
 
@@ -312,7 +311,7 @@ impl<'a> BindInputs<'a> {
     }
 }
 
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct KeyBinds {
     map: HashMap<BindButton, u32>,
 }

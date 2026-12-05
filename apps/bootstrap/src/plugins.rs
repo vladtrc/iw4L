@@ -1,5 +1,4 @@
 use audio::AudioPlugin;
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bots::BotsPlugin;
 use console::ConsolePlugin;
@@ -12,11 +11,21 @@ use replay::ReplayPlugin;
 use session::SessionPlugin;
 use ui::UiPlugin;
 
-pub fn add_runtime_plugins(app: &mut App) {
-    add_runtime_plugins_with_role(app, RuntimeRole::Listen);
+#[derive(Resource, Default, Clone, Copy)]
+pub(crate) struct RuntimeConfig {
+    pub pipelined_rendering: bool,
+    pub has_runtime: bool,
+    pub has_shell_common: bool,
 }
 
-pub fn add_runtime_plugins_with_role(app: &mut App, role: RuntimeRole) {
+#[derive(Resource)]
+pub(crate) struct CustomUpdateTick(pub Box<dyn FnMut(&mut World) + Send + Sync>);
+
+pub fn add_runtime_plugins(world: &mut World) {
+    add_runtime_plugins_with_role(world, RuntimeRole::Listen);
+}
+
+pub fn add_runtime_plugins_with_role(world: &mut World, role: RuntimeRole) {
     let net = match role {
         RuntimeRole::Listen => NetPlugin::listen(),
         RuntimeRole::Dedicated => NetPlugin::dedicated(),
@@ -26,35 +35,42 @@ pub fn add_runtime_plugins_with_role(app: &mut App, role: RuntimeRole) {
     let (audio_runtime, audio_worker) = audio::AudioRuntime::start(
         role != RuntimeRole::Dedicated && !audio::AudioSilent::active(),
     );
-    app.insert_resource(audio_runtime).insert_resource(audio_worker);
-    app.add_plugins(UiPlugin)
-        .add_plugins(ConsolePlugin)
-        .add_plugins(net)
-        .add_plugins((BotsPlugin, HudPlugin))
-        .add_plugins(AudioPlugin)
-        .add_plugins(ReplayPlugin)
-        .add_plugins(theater::TheaterPlugin)
-        .add_plugins(RenderPlugin)
-        .add_plugins(SessionPlugin);
+    world.insert_resource(audio_runtime);
+    world.insert_resource(audio_worker);
+    UiPlugin::init(world);
+    ConsolePlugin::init(world);
+    net.init(world);
+    BotsPlugin::init(world);
+    HudPlugin::init(world);
+    AudioPlugin::init(world);
+    ReplayPlugin::init(world);
+    theater::TheaterPlugin::init(world);
+    RenderPlugin::init(world);
+    SessionPlugin::init(world);
+    world.init_resource::<RuntimeConfig>();
+    world.resource_mut::<RuntimeConfig>().has_runtime = true;
 }
 
-pub(crate) fn registration_app() -> App {
-    let mut app = App::empty();
-    app.init_resource::<frame::ExitRequests>();
-    app
+pub(crate) fn registration_world() -> World {
+    let mut world = World::new();
+    world.init_resource::<frame::ExitRequests>();
+    world.init_resource::<RuntimeConfig>();
+    world
 }
 
-pub fn assemble_listen_app() -> App {
-    let mut app = App::new();
-    app.add_plugins(default_plugins_with_quiet_log(WindowPlugin {
-        primary_window: None,
-        ..Default::default()
-    }));
-    add_runtime_plugins(&mut app);
-    app
+pub fn assemble_listen_world() -> World {
+    let mut world = registration_world();
+    init_default_runtime(
+        &mut world,
+        WindowPlugin {
+            primary_window: None,
+        },
+    );
+    add_runtime_plugins(&mut world);
+    world
 }
 
-pub fn default_plugins_with_quiet_log(mut window: WindowPlugin) -> bevy_app::PluginGroupBuilder {
+pub fn init_default_runtime(world: &mut World, mut window: WindowPlugin) {
     if let Some(primary) = window.primary_window.as_mut() {
         primary.desired_maximum_frame_latency = core::num::NonZeroU32::new(frame_latency());
     }
@@ -77,38 +93,13 @@ pub fn default_plugins_with_quiet_log(mut window: WindowPlugin) -> bevy_app::Plu
         gpu.info.name,
         gpu.info.backend
     );
-    initialize_scheduler_workers();
-    let plugins = RuntimePlugins.build().add(window).add(NativeGpuOwner(gpu));
-    if pipelined_rendering() {
-        plugins.add(crate::native_render_worker::NativeRenderWorkerPlugin)
-    } else {
-        plugins
-    }
-}
-
-fn initialize_scheduler_workers() {
-    // Keep the remaining schedule executor's thread budget stable while
-    // native pools own all asynchronous asset and diagnostic work.
-    let total = std::thread::available_parallelism().map_or(1, |n| n.get());
-    let reserved = ((total as f32 * 0.25).round() as usize).clamp(1, 4);
-    let threads = total.saturating_sub(reserved.saturating_mul(2)).max(1);
-    bevy_tasks::ComputeTaskPool::get_or_init(|| {
-        bevy_tasks::TaskPoolBuilder::new()
-            .num_threads(threads)
-            .thread_name("schedule worker".into())
-            .build()
-    });
-}
-
-struct RuntimePlugins;
-
-impl PluginGroup for RuntimePlugins {
-    fn build(self) -> bevy_app::PluginGroupBuilder {
-        bevy_app::PluginGroupBuilder::start::<Self>()
-            .add(bevy_app::PanicHandlerPlugin)
-            .add(NativeLogging)
-            .add(frame::clock_bridge::NativeClockPlugin)
-    }
+    init_logging(world);
+    frame::clock_bridge::init_clock(world);
+    window.init(world);
+    let gpu_owner = NativeGpuOwner(gpu);
+    gpu_owner.init(world);
+    world.init_resource::<RuntimeConfig>();
+    world.resource_mut::<RuntimeConfig>().pipelined_rendering = pipelined_rendering();
 }
 
 /// One application-owned generation keeps native GPU resources alive across
@@ -116,13 +107,13 @@ impl PluginGroup for RuntimePlugins {
 #[derive(Resource, Clone)]
 pub(crate) struct NativeGpuOwner(pub std::sync::Arc<gpu_core::device::GpuRuntime>);
 
-impl Plugin for NativeGpuOwner {
-    fn build(&self, app: &mut App) {
-        frame::render_runtime::register_native_render_world(app.world_mut());
-        render_scene::register_native_projection(app.world_mut());
-        app.insert_resource(self.clone());
-        render_scene::publish_native_gpu(app.world_mut(), &self.0);
-        if let Some(render) = frame::render_runtime::NativeRenderRegistration::get(app.world_mut()) {
+impl NativeGpuOwner {
+    fn init(&self, world: &mut World) {
+        frame::render_runtime::register_native_render_world(world);
+        render_scene::register_native_projection(world);
+        world.insert_resource(self.clone());
+        render_scene::publish_native_gpu(world, &self.0);
+        if let Some(render) = frame::render_runtime::NativeRenderRegistration::get(world) {
             render.set_gpu(render_scene::NativeGpuHandles::from(self.0.as_ref()));
         }
     }
@@ -142,21 +133,6 @@ fn pipelined_rendering() -> bool {
 
 const FRAME_LATENCY_ENV: &str = "IW4L_FRAME_LATENCY";
 
-/// How many frames the surface is asked to let the CPU run ahead of the GPU.
-///
-/// wgpu calls this a hint and the backend is free to clamp it: on Vulkan it is
-/// bound to the number of swapchain images, so a run that asked for two did
-/// not necessarily get two, and only a measurement says which. One is the
-/// default because it is what the runtime shipped, except on macOS: there a
-/// latency of one leaves a single free drawable, so the render thread waits for
-/// the display before every frame and pipelined rendering gains nothing. The
-/// variable exists so the other arm needs no rebuild, and the manifest records
-/// the number that was asked for — never the number the driver granted, which
-/// this process cannot read back.
-///
-/// The value is a count, not a switch: anything unparseable or zero is the
-/// default, and says so rather than silently picking an arm. Read once, so the
-/// window and the manifest cannot disagree and the complaint is made once.
 pub(crate) fn frame_latency() -> u32 {
     const DEFAULT: u32 = if cfg!(target_os = "macos") { 2 } else { 1 };
     static FRAMES: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -178,38 +154,33 @@ pub(crate) fn frame_latency() -> u32 {
     })
 }
 
-// Registration is temporary; logging itself is independent of the app scheduler.
-struct NativeLogging;
+fn init_logging(_world: &mut World) {
+    use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
-impl Plugin for NativeLogging {
-    fn build(&self, _app: &mut App) {
-        use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
-
-        let defaults = EnvFilter::new("warn,iw4l=info");
-        let filter = std::env::var("RUST_LOG")
-            .ok()
-            .and_then(|value| {
-                value.split(',').filter(|s| !s.is_empty()).try_fold(
-                    defaults.clone(),
-                    |filter, directive| directive.parse().ok().map(|d| filter.add_directive(d)),
-                )
-            })
-            .unwrap_or(defaults);
-        let subscriber = tracing_subscriber::registry()
-            .with(filter)
-            .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
-        #[cfg(feature = "bevy-trace")]
-        let (subscriber, guard) = {
-            let mut builder = tracing_chrome::ChromeLayerBuilder::new();
-            if let Ok(path) = std::env::var("TRACE_CHROME") {
-                builder = builder.file(path);
-            }
-            let (layer, guard) = builder.build();
-            (subscriber.with(layer), guard)
-        };
-        if subscriber.try_init().is_ok() {
-            #[cfg(feature = "bevy-trace")]
-            _app.insert_non_send(guard);
+    let defaults = EnvFilter::new("warn,iw4l=info");
+    let filter = std::env::var("RUST_LOG")
+        .ok()
+        .and_then(|value| {
+            value.split(',').filter(|s| !s.is_empty()).try_fold(
+                defaults.clone(),
+                |filter, directive| directive.parse().ok().map(|d| filter.add_directive(d)),
+            )
+        })
+        .unwrap_or(defaults);
+    let subscriber = tracing_subscriber::registry()
+        .with(filter)
+        .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
+    #[cfg(feature = "bevy-trace")]
+    let (subscriber, guard) = {
+        let mut builder = tracing_chrome::ChromeLayerBuilder::new();
+        if let Ok(path) = std::env::var("TRACE_CHROME") {
+            builder = builder.file(path);
         }
+        let (layer, guard) = builder.build();
+        (subscriber.with(layer), guard)
+    };
+    if subscriber.try_init().is_ok() {
+        #[cfg(feature = "bevy-trace")]
+        _world.insert_non_send_resource(guard);
     }
 }

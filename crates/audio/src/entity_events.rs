@@ -2,39 +2,40 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use assets::PreparedWeapons;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use entity_iw4::{EntityEventKind, LOCAL_SOUND_ENTITY};
-use net::{CEntity, LocalPresentClient};
+use frame::EventJournal;
+use net::NetState;
 
 use crate::{
-    Footstep, LandSound, PlayAlias, SoundBank, StepGait, WeaponSound, ent_from_number,
+    AudioState, Footstep, LandSound, PlayAlias, SoundBank, StepGait, WeaponSound, ent_from_number,
     footstep_aliases, gear_alias, gear_rattle_alias, land_aliases,
 };
 
-fn entity_event_sound(
-    sound: On<net::EntityEventSound>,
-    identities: Query<&CEntity>,
-    local: Res<LocalPresentClient>,
-    mut weapon_audio: crate::weapon_sounds::WeaponSoundOutput,
-    adopted: Option<Res<net::LastAdoptedSnapshot>>,
-    mut play: MessageWriter<crate::AliasCommand>,
+pub(crate) fn entity_event_sound(
+    net: &NetState,
+    audio: &mut AudioState,
+    weapons: Option<&PreparedWeapons>,
+    sound: net::EntityEventSound,
 ) {
     let event = sound.event.event;
     if event == EntityEventKind::STOPSOUNDS {
         if let Some(snd_ent) = ent_from_number(sound.event.payload.number) {
             match sound.event.payload.event_parm {
                 0 => {
-                    play.write(crate::AliasCommand::StopEntity { snd_ent });
+                    audio
+                        .alias_commands
+                        .write(crate::AliasCommand::StopEntity { snd_ent });
                 }
                 value @ 1..=64 => {
-                    play.write(crate::AliasCommand::StopEntityChannel {
-                        snd_ent,
-                        channel: asset_audio::ChannelKey {
-                            namespace: asset_core::FamilyId::IW4,
-                            id: (value - 1) as u32,
-                        },
-                    });
+                    audio
+                        .alias_commands
+                        .write(crate::AliasCommand::StopEntityChannel {
+                            snd_ent,
+                            channel: asset_audio::ChannelKey {
+                                namespace: asset_core::FamilyId::IW4,
+                                id: (value - 1) as u32,
+                            },
+                        });
                 }
                 _ => {}
             }
@@ -52,48 +53,52 @@ fn entity_event_sound(
                 &sound.event,
                 0,
             )),
-            adopted.as_deref(),
-            &mut play,
+            Some(&net.last_adopted),
+            &mut audio.alias_commands,
         );
         return;
     }
+    let local = net.local_present_client.0;
     if event == EntityEventKind::MISSILE_REMOTE_BOOST {
-        let linked = adopted.as_deref().and_then(|snapshot| {
-            snapshot
-                .next()
-                .or(snapshot.snap.as_deref())?
-                .meta
-                .for_client(local.0)?
-                .remote_missile
-        });
+        let linked = net
+            .last_adopted
+            .next()
+            .or(net.last_adopted.snap.as_deref())
+            .and_then(|snapshot| snapshot.meta.for_client(local)?.remote_missile);
         if linked.is_some_and(|link| {
             link.entnum == sound.event.payload.number
                 && link.projectile.0 == sound.event.payload.correlation
                 && link.unlink_at_ms.is_none()
         }) {
-            play.write(crate::AliasCommand::Play(PlayAlias {
-                event: Some(crate::AudioEvent::from_entity(
-                    sound.entity,
-                    &sound.event,
-                    0,
-                )),
-                namespace: asset_core::FamilyId::IW4,
-                alias: "trophy_explode".into(),
-                fallback: None,
-                origin_inches: None,
-                snd_ent: None,
-            }));
+            audio
+                .alias_commands
+                .write(crate::AliasCommand::Play(PlayAlias {
+                    event: Some(crate::AudioEvent::from_entity(
+                        sound.entity,
+                        &sound.event,
+                        0,
+                    )),
+                    namespace: asset_core::FamilyId::IW4,
+                    alias: "trophy_explode".into(),
+                    fallback: None,
+                    origin_inches: None,
+                    snd_ent: None,
+                }));
         }
         return;
     }
-    let Ok(identity) = identities.get(sound.entity) else {
+    let Some(identity) = net
+        .centity_slots
+        .get_id(sound.entity)
+        .map(|entry| entry.identity)
+    else {
         diag::warn!(
             Audio,
             "audio: entity sound has no CEntity identity (typed gap)"
         );
         return;
     };
-    let player_view = identity.client() == Some(local.0);
+    let player_view = identity.client() == Some(local);
     if !matches!(
         event,
         EntityEventKind::ITEM_PICKUP
@@ -123,14 +128,21 @@ fn entity_event_sound(
         );
         return;
     }
-    weapon_audio.write_event(&sound, identity, player_view);
+    crate::weapon_sounds::write_event(
+        weapons,
+        audio.sound_bank.as_ref(),
+        &mut audio.weapon_sounds,
+        &sound,
+        &identity,
+        player_view,
+    );
 }
 
 fn play_cs_sound_alias(
     payload: &net::DispatchedEntityEvent,
     event: Option<crate::AudioEvent>,
     adopted: Option<&net::LastAdoptedSnapshot>,
-    play: &mut MessageWriter<crate::AliasCommand>,
+    play: &mut EventJournal<crate::AliasCommand>,
 ) {
     let index = u8::try_from(payload.payload.event_parm).unwrap_or(0);
     let Some(alias) = adopted.and_then(|snap| snap.sound_alias_name(index).map(str::to_owned))
@@ -171,35 +183,36 @@ fn play_cs_sound_alias(
     });
 }
 
-fn movement_sound(
-    sound: On<net::EntityMovementSound>,
-    identities: Query<&CEntity>,
-    presentation: net::LocalPresentation,
-    mut footsteps: MessageWriter<Footstep>,
-    mut gear: MessageWriter<WeaponSound>,
-    mut play: MessageWriter<crate::AliasCommand>,
-    mut land: MessageWriter<LandSound>,
+pub(crate) fn movement_sound(
+    net: &NetState,
+    audio: &mut AudioState,
+    sound: net::EntityMovementSound,
 ) {
-    let Ok(identity) = identities.get(sound.entity) else {
+    let Some(identity) = net
+        .centity_slots
+        .get_id(sound.entity)
+        .map(|entry| entry.identity)
+    else {
         diag::warn!(
             Audio,
             "audio: movement sound has no CEntity identity (typed gap)"
         );
         return;
     };
-    let player_view = identity.client() == Some(presentation.local.0);
+    let local = net.local_present_client.0;
+    let player_view = identity.client() == Some(local);
     let quieter = identity
         .client()
-        .and_then(|id| presentation.presented.player(id))
+        .and_then(|id| net.presented.player(id))
         .is_some_and(|ps| (ps.perks[0] & playerstate_iw4::PERK_QUIETER) != 0);
-    let selective_hearing = presentation
+    let selective_hearing = net
         .presented
-        .player(presentation.local.0)
+        .player(local)
         .is_some_and(|ps| ps.perks[0] & playerstate_iw4::PERK_SELECTIVEHEARING != 0);
-    let allied = presentation.presented.snapshot().is_some_and(|snapshot| {
+    let allied = net.presented.snapshot().is_some_and(|snapshot| {
         let listener = snapshot
             .meta
-            .for_client(presentation.local.0)
+            .for_client(local)
             .map(|meta| meta.client_state_team);
         let emitter = identity
             .client()
@@ -218,7 +231,7 @@ fn movement_sound(
     if let Some(index) = sound.event.event.landing_surface_index() {
         let surface_flags = (index as u32) << 20;
         let (alias, fallback) = land_aliases(surface_flags, player_view, quieter);
-        land.write(LandSound {
+        audio.land_sounds.write(LandSound {
             sound: crate::messages::SurfaceSound {
                 volume_scale,
                 event: Some(crate::AudioEvent::from_entity(
@@ -243,18 +256,20 @@ fn movement_sound(
         EntityEventKind::MANTLE => {
             let alias = gear_alias(player_view).to_owned();
             let fallback = player_view.then(|| gear_alias(false).to_owned());
-            play.write(crate::AliasCommand::Play(PlayAlias {
-                event: Some(crate::AudioEvent::from_entity(
-                    sound.entity,
-                    &sound.event,
-                    0,
-                )),
-                namespace: asset_core::FamilyId::IW4,
-                alias,
-                fallback,
-                origin_inches,
-                snd_ent: Some(u32::from(identity.number())),
-            }));
+            audio
+                .alias_commands
+                .write(crate::AliasCommand::Play(PlayAlias {
+                    event: Some(crate::AudioEvent::from_entity(
+                        sound.entity,
+                        &sound.event,
+                        0,
+                    )),
+                    namespace: asset_core::FamilyId::IW4,
+                    alias,
+                    fallback,
+                    origin_inches,
+                    snd_ent: Some(u32::from(identity.number())),
+                }));
             return;
         }
         _ => unreachable!("EntityMovementSound must carry a movement event"),
@@ -269,7 +284,7 @@ fn movement_sound(
     };
     let surface_flags = u32::from(sound.event.payload.surf_type) << 20;
     let (alias, fallback) = footstep_aliases(gait, surface_flags, player_view, quieter);
-    footsteps.write(Footstep {
+    audio.footsteps.write(Footstep {
         sound: crate::messages::SurfaceSound {
             volume_scale,
             event: Some(crate::AudioEvent::from_entity(
@@ -283,7 +298,7 @@ fn movement_sound(
             snd_ent: Some(u32::from(identity.number())),
         },
     });
-    gear.write(WeaponSound {
+    audio.weapon_sounds.write(WeaponSound {
         event: Some(crate::AudioEvent::from_entity(
             sound.entity,
             &sound.event,
@@ -294,12 +309,6 @@ fn movement_sound(
         origin_inches,
         snd_ent: Some(u32::from(identity.number())),
     });
-}
-
-pub(crate) fn register_entity_event_audio(app: &mut App) {
-    app.add_observer(entity_event_sound)
-        .add_observer(movement_sound)
-        .add_observer(grenade_contact);
 }
 
 #[derive(Clone, Debug)]
@@ -355,7 +364,7 @@ fn bind_direct_rumbles(
     direct_actions
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct NotetrackSoundTable {
     owner: Option<(
         Arc<asset_audio::SoundCatalog>,
@@ -459,44 +468,40 @@ impl NotetrackSoundTable {
     }
 }
 
-pub(crate) fn bind_notetrack_sounds(
-    bank: Option<Res<SoundBank>>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    mut table: ResMut<NotetrackSoundTable>,
-) {
-    let (Some(bank), Some(weapons)) = (bank, weapons) else {
-        if table.owner.is_some() {
-            *table = NotetrackSoundTable::default();
+pub(crate) fn bind_notetrack_sounds(audio: &mut AudioState, weapons: Option<&PreparedWeapons>) {
+    let (Some(bank), Some(weapons)) = (audio.sound_bank.as_ref(), weapons) else {
+        if audio.notetrack_sound_table.owner.is_some() {
+            audio.notetrack_sound_table = NotetrackSoundTable::default();
         }
         return;
     };
-    if table.owns(&bank.0, weapons.registry()) {
+    if audio.notetrack_sound_table.owns(&bank.0, weapons.registry()) {
         return;
     }
-    *table = NotetrackSoundTable::bind(&bank.0, weapons.registry());
+    audio.notetrack_sound_table = NotetrackSoundTable::bind(&bank.0, weapons.registry());
 }
 
 pub(crate) fn play_viewmodel_notetrack_messages(
-    mut notes: MessageReader<crate::ViewmodelNotetracks>,
-    presentation: net::LocalPresentation,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    bank: Option<Res<SoundBank>>,
-    mut table: ResMut<NotetrackSoundTable>,
-    mut output: MessageWriter<crate::BoundWeaponSound>,
-    mut rumbles: MessageWriter<crate::rumble::PlayRumble>,
+    net: &NetState,
+    audio: &mut AudioState,
+    weapons: Option<&PreparedWeapons>,
 ) {
     static KILLCAM_GAIN: std::sync::OnceLock<f32> = std::sync::OnceLock::new();
-    let bound_bank = bank
-        .as_deref()
-        .zip(weapons.as_deref())
-        .filter(|(bank, weapons)| table.owns(&bank.0, weapons.registry()))
+    let bound_bank = audio
+        .sound_bank
+        .as_ref()
+        .zip(weapons)
+        .filter(|(bank, weapons)| audio.notetrack_sound_table.owns(&bank.0, weapons.registry()))
         .map(|(bank, _)| Arc::clone(&bank.0));
-    for batch in notes.read() {
-        let viewer = presentation.local.0;
+    let viewer = net.local_present_client.0;
+    for batch in audio
+        .viewmodel_notetracks
+        .read(&mut audio.viewmodel_notetrack_cursor)
+    {
         if batch.client != viewer {
             continue;
         }
-        let Some(snapshot) = presentation.snapshot() else {
+        let Some(snapshot) = net.presented.snapshot() else {
             continue;
         };
         let Some(meta) = snapshot.meta.for_client(viewer) else {
@@ -529,9 +534,9 @@ pub(crate) fn play_viewmodel_notetrack_messages(
                 batch.weapon,
                 record,
                 bound_bank.as_deref(),
-                &mut table,
-                &mut output,
-                &mut rumbles,
+                &mut audio.notetrack_sound_table,
+                &mut audio.bound_weapon_sounds,
+                &mut audio.play_rumbles,
                 volume_scale,
             );
         }
@@ -543,8 +548,8 @@ fn apply_viewmodel_notetrack(
     record: &crate::ViewmodelNotetrack,
     bank: Option<&asset_audio::SoundCatalog>,
     table: &mut NotetrackSoundTable,
-    output: &mut MessageWriter<crate::BoundWeaponSound>,
-    rumbles: &mut MessageWriter<crate::rumble::PlayRumble>,
+    output: &mut EventJournal<crate::BoundWeaponSound>,
+    rumbles: &mut EventJournal<crate::rumble::PlayRumble>,
     volume_scale: f32,
 ) {
     let note = record.name.as_str();
@@ -624,16 +629,15 @@ fn apply_viewmodel_notetrack(
     }
 }
 
-fn grenade_contact(
-    contact: On<net::EntityGrenadeContact>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    bank: Option<Res<SoundBank>>,
-    mut output: MessageWriter<WeaponSound>,
+pub(crate) fn grenade_contact(
+    audio: &mut AudioState,
+    weapons: Option<&PreparedWeapons>,
+    contact: net::EntityGrenadeContact,
 ) {
     let payload = &contact.event.payload;
     let surf = usize::from(payload.surf_type);
-    let Some((namespace, alias)) = weapons.as_deref().and_then(|weapons| {
-        let bank = bank.as_deref()?;
+    let Some((namespace, alias)) = weapons.and_then(|weapons| {
+        let bank = audio.sound_bank.as_ref()?;
         let alias = weapons
             .registry()
             .bounce_sound_alias(payload.weapon, surf, &bank.0)?;
@@ -649,7 +653,7 @@ fn grenade_contact(
         );
         return;
     };
-    output.write(WeaponSound {
+    audio.weapon_sounds.write(WeaponSound {
         event: Some(crate::AudioEvent::from_entity(
             contact.entity,
             &contact.event,

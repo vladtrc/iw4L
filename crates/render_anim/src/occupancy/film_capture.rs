@@ -1,10 +1,7 @@
-use frame::pose::LocalPose;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use net::{LocalPresentClient, PresentedSnapshot};
 use render_frame::skinning::PackedSkinJob;
 use render_scene::camera_state::Projection;
-use render_scene::{FlyCamera, FpvLens, SmodelPassMaterial};
+use render_scene::{ActiveSceneCamera, SmodelPassMaterial};
 use serde_json::{Value, json};
 use std::{
     collections::HashSet,
@@ -162,51 +159,57 @@ impl PacketWriter<'_> {
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct CaptureScene<'w> {
-    presented: Option<Res<'w, PresentedSnapshot>>,
-    local: Option<Res<'w, LocalPresentClient>>,
-    fpv: Option<Res<'w, crate::FpvDrawPlan>>,
-    bodies: Option<Res<'w, crate::RemoteBodyDrawPlan>>,
-    items: Option<Res<'w, crate::ItemDrawPlan>>,
-    scripted: Option<Res<'w, crate::ScriptModelDrawPlan>>,
-    missiles: Option<Res<'w, crate::MissileDrawPlan>>,
-    tess: Option<Res<'w, render_scene::TessMaterials>>,
-    view: Option<Res<'w, render_scene::PreparedSceneView>>,
+    presented: &'w PresentedSnapshot,
+    local: &'w LocalPresentClient,
+    fpv: &'w crate::FpvDrawPlan,
+    bodies: &'w crate::RemoteBodyDrawPlan,
+    items: &'w crate::ItemDrawPlan,
+    scripted: &'w crate::ScriptModelDrawPlan,
+    missiles: &'w crate::MissileDrawPlan,
+    tess: &'w render_scene::TessMaterials,
+    view: &'w render_scene::PreparedSceneView,
 }
 
 pub(super) fn capture(
-    scene: CaptureScene,
-    cameras: Query<(&LocalPose, Option<&Projection>), With<FlyCamera>>,
-    lenses: Query<&Projection, With<FpvLens>>,
-    output: Query<&crate::FilmOutputFrame, Added<crate::FilmOutputFrame>>,
-    mut state: Local<State>,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
 ) {
     let Some(dir) = std::env::var_os("IW4L_FILM_CAPTURE").map(PathBuf::from) else {
         return;
     };
-    let CaptureScene {
-        presented,
-        local,
-        fpv,
-        bodies,
-        items,
-        scripted,
-        missiles,
-        tess,
-        view,
-    } = scene;
-    let (Some(p), Some(local), Some(fpv), Ok((cam, proj))) =
-        (presented, local, fpv, cameras.single())
-    else {
+    let capture_scene = CaptureScene {
+        presented: &net.presented,
+        local: &net.local_present_client,
+        fpv: &anim.fpv_draw_plan,
+        bodies: &anim.remote_body_draw_plan,
+        items: &anim.item_draw_plan,
+        scripted: &anim.script_model_draw_plan,
+        missiles: &anim.missile_draw_plan,
+        tess: &scene.tess_materials,
+        view: &scene.prepared_scene_view,
+    };
+    let Some(scene_cam) = ActiveSceneCamera::get(&scene.active_camera) else {
         return;
     };
-    let Some(tess) = tess else { return };
+    let p = capture_scene.presented;
+    let local = capture_scene.local;
+    let fpv = capture_scene.fpv;
+    let bodies = Some(capture_scene.bodies);
+    let items = Some(capture_scene.items);
+    let scripted = Some(capture_scene.scripted);
+    let missiles = Some(capture_scene.missiles);
+    let tess = capture_scene.tess;
+    let view = Some(capture_scene.view);
+    let cam = &scene_cam.host_pose;
+    let proj = Some(&scene_cam.projection);
     let Some(tick) = p.tick().map(|t| t.0) else {
         return;
     };
     let Some(ps) = p.player(local.0) else { return };
-    let film = output.iter().next();
+    let film = anim.pending_film_output.0.take();
+    let state = &mut anim.film_capture_state;
     if dir.join(".pause").exists()
         || (film.is_none() && state.tick == Some(tick) && !dir.join(".sample").is_file())
     {
@@ -221,10 +224,10 @@ pub(super) fn capture(
         Some(Projection(render_scene::camera_state::ProjectionState::Perspective(a))) => Some(a.fov),
         _ => None,
     };
-    let mut doc = json!({"tick":tick,"cmdtime":ps.command_time,"weapon":ps.weapon,"weapAnim":ps.weap_anim,"weaponstate":ps.weaponstate_primary,"origin":ps.origin,"angles":ps.viewangles,"camera":view.as_ref().filter(|v|v.ready).map(|v|v.view_from_world.inverse()).unwrap_or_else(||cam.to_matrix()).to_cols_array_2d(),"world":view.as_ref().map(|v|v.physical_world),"projection":view.as_ref().filter(|v|v.ready).map(|v|v.fov).or_else(||fov(proj)),"fpv_projection":fov(lenses.iter().next()),"fpv_visible":fpv.visible,"fpv_placement":fpv.world_from_local.to_cols_array_2d()});
+    let mut doc = json!({"tick":tick,"cmdtime":ps.command_time,"weapon":ps.weapon,"weapAnim":ps.weap_anim,"weaponstate":ps.weaponstate_primary,"origin":ps.origin,"angles":ps.viewangles,"camera":view.as_ref().filter(|v|v.ready).map(|v|v.view_from_world.inverse()).unwrap_or_else(||cam.to_matrix()).to_cols_array_2d(),"world":view.as_ref().map(|v|v.physical_world),"projection":view.as_ref().filter(|v|v.ready).map(|v|v.fov).or_else(||fov(proj)),"fpv_projection":fov(Some(&scene_cam.projection)),"fpv_visible":fpv.visible,"fpv_placement":fpv.world_from_local.to_cols_array_2d()});
     let mut writer = PacketWriter {
         dir: &dir,
-        tess: &tess,
+        tess,
         seen: &mut state.seen,
     };
     if fpv.visible {

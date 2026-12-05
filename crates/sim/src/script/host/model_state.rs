@@ -2,7 +2,7 @@ use super::args::{int, string};
 use super::entities::EntityKind;
 use crate::frame::FrameWorld;
 use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 pub(crate) mod player_appearance;
 pub(crate) mod player_models;
@@ -50,7 +50,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "dontinterpolate",
         |world, receiver, _| {
             let object = super::natives::engine::entity_id(world, receiver)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             if !runtime.can_receive_call(&object) {
                 return Err("DontInterpolate receiver is no longer live".into());
             }
@@ -86,7 +86,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     .state
                     .e_flags ^= playerstate_iw4::eflags::TELEPORT;
             } else {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 let entity = runtime.entities.get_mut(&object).unwrap();
                 entity.interpolation_toggle = !entity.interpolation_toggle;
             }
@@ -102,7 +102,7 @@ pub(crate) fn publish(world: &World, snapshot: &mut crate::Snapshot) {
     super::actors::gaze::publish(world, snapshot);
     visibility::publish(world, snapshot);
     player_appearance::publish(world, snapshot);
-    let Some(runtime) = world.get_resource::<RoundScript>() else {
+    let Some(runtime) = Some(&world.round_script) else {
         return;
     };
     let mut numbers = std::collections::BTreeSet::new();

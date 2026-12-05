@@ -32,6 +32,7 @@ mod reticle;
 mod scorebar;
 mod scoreboard;
 mod splash;
+mod state;
 mod surface;
 mod targetmap;
 mod weapon_name;
@@ -47,12 +48,16 @@ pub use gpu_list::{
 pub use hudelem::HudElemSoundLatch;
 pub use menus::{MenuState, ScriptMenus};
 pub use overhead_names::{
-    OverheadNameState, OverheadPosedHead, OverheadPosedModelFrame,
-    OverheadPosedPlayerFramePublished,
+    OverheadNameState, OverheadNameStates, OverheadPosedHead, OverheadPosedModelFrame,
 };
-pub use plugin::HudPlugin;
+pub use killfeed::on_entity_obituary;
+pub use plugin::{
+    update_connection_notice, update_overhead_and_flush, update_secondary,
+    update_surfaces_and_primary, update_ui_open, update_ui_setup, update_ui_visibility,
+};
 pub use presentation_scale::{PresentationScale, ScaleClass, VIRTUAL_HEIGHT};
 pub use splash::PendingSplash;
+pub use state::{HudAssets, HudState};
 pub use surface::Hud2dSurface;
 
 mod use_hint;

@@ -11,7 +11,6 @@ use ui::native_ui::{
 };
 
 use async_task::Task;
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use frame::{AppScreen, LaunchIdentity};
@@ -61,14 +60,17 @@ pub(crate) enum BrowserButton {
     Unavailable,
 }
 
-pub(crate) fn register(app: &mut App) {
-    app.init_resource::<Browser>().add_systems(
-        Update,
-        (browser_actions, scan_library, draw_browser)
-            .chain()
-            .in_set(frame::ClientSet::Ui)
-            .after(crate::navigation::TheaterNavigation),
-    );
+pub(crate) fn register(world: &mut World) {
+    world.init_resource::<Browser>();
+}
+
+pub(crate) fn run_browser_actions_and_scan(world: &mut World) {
+    world.run_system_cached(browser_actions).unwrap();
+    world.run_system_cached(scan_library).unwrap();
+}
+
+pub(crate) fn run_draw_browser(world: &mut World) {
+    world.run_system_cached(draw_browser).unwrap();
 }
 
 fn preview_bytes(path: &Path) -> Option<Vec<u8>> {

@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::Resource;
 use sim::{ClientId, Snapshot};
 
 use crate::client::predict::CmdSeq;
@@ -7,7 +6,7 @@ use crate::transport::frame::{
     Frame, FrameTail, LoopbackTransport, Transport, TransportError, frame_from_acked_tick,
 };
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ListenLoopback {
     transport: LoopbackTransport,
     encoder: SnapshotEncoder,

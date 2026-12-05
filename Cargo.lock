@@ -441,8 +441,6 @@ dependencies = [
  "asset_transport",
  "assets",
  "async-task",
- "bevy_app",
- "bevy_ecs",
  "cpal",
  "diag",
  "entity_iw4",
@@ -550,37 +548,6 @@ name = "bcdec_rs"
 version = "0.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f09c37bc0e9f0924b7dae9988265ef3c76c88538f41a3b06caf4bed07cee5226"
-
-[[package]]
-name = "bevy_app"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a2489da2972d57cccd19060d7faa44c4c4cfb296a657c84ee6ab8bde2b1c0115"
-dependencies = [
- "bevy_derive",
- "bevy_ecs",
- "bevy_platform",
- "bevy_reflect",
- "bevy_tasks",
- "bevy_utils",
- "ctrlc",
- "downcast-rs 2.0.2",
- "log",
- "thiserror 2.0.19",
- "tracing",
- "variadics_please",
-]
-
-[[package]]
-name = "bevy_derive"
-version = "0.20.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "fd59e9e600d792e60df17b4d52719b28c288bf047884ac89ad29d9c7a6592d2c"
-dependencies = [
- "bevy_macro_utils",
- "quote",
- "syn 2.0.119",
-]
 
 [[package]]
 name = "bevy_ecs"
@@ -861,9 +828,7 @@ dependencies = [
  "assets",
  "async-task",
  "audio",
- "bevy_app",
  "bevy_ecs",
- "bevy_tasks",
  "bots",
  "console",
  "ctrlc",
@@ -886,7 +851,9 @@ dependencies = [
  "net",
  "perf",
  "render",
+ "render_anim",
  "render_frontend",
+ "render_fx",
  "render_gpu",
  "render_scene",
  "replay",
@@ -910,8 +877,6 @@ dependencies = [
  "asset_transport",
  "assets",
  "async-task",
- "bevy_app",
- "bevy_ecs",
  "diag",
  "entity_iw4",
  "frame",
@@ -1114,7 +1079,6 @@ dependencies = [
  "asset_world",
  "assets",
  "audio",
- "bevy_app",
  "bevy_ecs",
  "bink",
  "bots",
@@ -1907,7 +1871,6 @@ version = "0.1.0"
 dependencies = [
  "asset_core",
  "asset_world",
- "bevy_ecs",
  "diag",
  "entity_iw4",
  "glam",
@@ -2196,8 +2159,6 @@ name = "frame"
 version = "0.1.0"
 dependencies = [
  "asset_core",
- "bevy_app",
- "bevy_ecs",
  "glam",
  "gpu_core",
  "master_protocol",
@@ -2619,8 +2580,6 @@ dependencies = [
  "asset_material",
  "asset_transport",
  "assets",
- "bevy_app",
- "bevy_ecs",
  "diag",
  "entity_iw4",
  "fastfile_iw4",
@@ -3385,8 +3344,6 @@ name = "net"
 version = "0.1.0"
 dependencies = [
  "anim_iw4",
- "bevy_app",
- "bevy_ecs",
  "community",
  "diag",
  "entity_iw4",
@@ -4333,8 +4290,6 @@ name = "render"
 version = "0.1.0"
 dependencies = [
  "assets",
- "bevy_app",
- "bevy_ecs",
  "diag",
  "frame",
  "fx",
@@ -4371,8 +4326,6 @@ dependencies = [
  "asset_world",
  "assets",
  "audio",
- "bevy_app",
- "bevy_ecs",
  "bytemuck",
  "diag",
  "dpvs_iw4",
@@ -4457,8 +4410,6 @@ dependencies = [
  "assets",
  "async-task",
  "audio",
- "bevy_app",
- "bevy_ecs",
  "bytemuck",
  "d3d9_sm3",
  "d3d9_state",
@@ -4503,8 +4454,6 @@ dependencies = [
  "asset_world",
  "assets",
  "audio",
- "bevy_app",
- "bevy_ecs",
  "diag",
  "entity_iw4",
  "frame",
@@ -4574,7 +4523,6 @@ dependencies = [
  "asset_model",
  "asset_world",
  "assets",
- "bevy_ecs",
  "diag",
  "dpvs_iw4",
  "frame",
@@ -4602,8 +4550,6 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 name = "replay"
 version = "0.1.0"
 dependencies = [
- "bevy_app",
- "bevy_ecs",
  "diag",
  "frame",
  "getrandom 0.3.4",
@@ -5068,8 +5014,6 @@ dependencies = [
  "assets",
  "async-task",
  "audio",
- "bevy_app",
- "bevy_ecs",
  "clipmap_iw4",
  "diag",
  "frame",
@@ -5132,7 +5076,6 @@ version = "0.1.0"
 dependencies = [
  "anim_iw4",
  "asset_core",
- "bevy_ecs",
  "clipmap_iw4",
  "diag",
  "entity_iw4",
@@ -5489,7 +5432,6 @@ version = "0.1.0"
 dependencies = [
  "assets",
  "async-task",
- "bevy_app",
  "bevy_ecs",
  "console",
  "frame",
@@ -5887,8 +5829,6 @@ dependencies = [
  "asset_transport",
  "assets",
  "async-task",
- "bevy_app",
- "bevy_ecs",
  "community",
  "diag",
  "frame",

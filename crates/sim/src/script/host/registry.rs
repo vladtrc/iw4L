@@ -1,12 +1,12 @@
-use bevy_ecs::prelude::{Resource, World};
+use crate::SimWorld as World;
 use std::collections::BTreeMap;
 
 use crate::script::host::natives;
-use crate::script::{Namespace, RoundScript, Value};
+use crate::script::{Namespace, Value};
 
 pub type Native = fn(&mut World, &Value, &[Value]) -> Result<Value, String>;
 
-#[derive(Resource, Clone)]
+#[derive(Clone)]
 pub struct NativeRegistry(BTreeMap<Namespace, BTreeMap<String, Native>>);
 impl Default for NativeRegistry {
     fn default() -> Self {
@@ -18,7 +18,7 @@ impl Default for NativeRegistry {
             let defined = match &args[0] {
                 Value::Undefined => false,
                 Value::Object(id) => {
-                    let runtime = world.resource::<RoundScript>();
+                    let runtime = &world.round_script;
                     runtime.script_is_defined(id)
                 }
                 _ => true,
@@ -29,8 +29,7 @@ impl Default for NativeRegistry {
             if !args.is_empty() {
                 return Err("gettime expects no arguments".into());
             }
-            let tick = world
-                .get_resource::<crate::step::StepRequest>()
+            let tick = world.step_request.as_ref()
                 .map_or(crate::Tick(0), |request| request.tick);
             let ms = u64::from(tick.0) * u64::from(crate::MATCH_TICK_MS);
             i32::try_from(ms)
@@ -41,7 +40,7 @@ impl Default for NativeRegistry {
             if !args.is_empty() {
                 return Err("spawnstruct expects no arguments".into());
             }
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let id = runtime.next_object;
             runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
             runtime.objects.insert(id, BTreeMap::new());
@@ -126,7 +125,7 @@ pub(crate) fn unavailable(
     name: &'static str,
     reason: &str,
 ) -> Result<Value, String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let calls = runtime.unsupported.entry(name).or_default();
     *calls = calls.saturating_add(1);
     Err(format!("unavailable: {reason}"))

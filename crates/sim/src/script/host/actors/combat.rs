@@ -20,15 +20,13 @@ pub(crate) struct SightAccuracy {
 fn update_player_sight_accuracy(world: &mut World, id: u64) -> Result<(), String> {
     let target = targeting::enemy(world, id).filter(|target| {
         world
-            .resource::<RoundScript>()
-            .player_client(*target)
+            .round_script.player_client(*target)
             .is_some()
     });
     let sampled = if let Some(target) = target {
         let (eye, _) = perception::eye(world, target)?;
         let client = world
-            .resource::<RoundScript>()
-            .player_client(target)
+            .round_script.player_client(target)
             .unwrap();
         let origin = FrameWorld::from_world(world)
             .player(crate::ClientId(client))
@@ -61,15 +59,14 @@ fn update_player_sight_accuracy(world: &mut World, id: u64) -> Result<(), String
         None
     };
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .sight_accuracy = sampled;
     Ok(())
 }
 fn sight_spread(world: &World, id: u64, spread: f32) -> f32 {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let Some(sample) = runtime.actors[&id]
         .sight_accuracy
         .as_ref()
@@ -88,7 +85,7 @@ fn sight_spread(world: &World, id: u64, spread: f32) -> f32 {
 // A standing actor can fight without holding a cover node. Movement and
 // scripted arrival owners keep control; authored combat scripts decide how to fire.
 pub(super) fn stationary_behavior(world: &mut World, id: u64) -> Option<scripted::ControlKind> {
-    let actor = &world.resource::<RoundScript>().actors[&id];
+    let actor = &world.round_script.actors[&id];
     if actor.species != Species::Human
         || actor.arrival.active()
         || actor.reacquire.active()
@@ -97,7 +94,7 @@ pub(super) fn stationary_behavior(world: &mut World, id: u64) -> Option<scripted
         return None;
     }
     let target = targeting::enemy(world, id)?;
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if !runtime.sentients.contains_key(&target)
         || runtime
             .actors
@@ -132,8 +129,7 @@ pub(super) fn muzzle(world: &mut World, id: u64) -> Option<([f32; 3], [[f32; 3];
 
 pub(super) fn weapon(world: &mut World, id: u64) -> Option<u32> {
     let Value::String(name) = world
-        .resource_mut::<RoundScript>()
-        .object_field(id, "weapon")
+        .round_script.object_field(id, "weapon")
     else {
         return None;
     };
@@ -151,7 +147,7 @@ fn clear_shot(world: &mut World, id: u64, from: [f32; 3], to: [f32; 3]) -> Resul
         return Err("shoot check positions must be finite".into());
     }
     let now = super::super::players::now_ms(world) as i32;
-    if let Some(fog) = world.resource::<RoundScript>().engine.fog {
+    if let Some(fog) = world.round_script.engine.fog {
         let fog = fog.sample(now);
         // Our optical model stops target acquisition at one percent
         // transmittance. Partially opaque fog never creates a hard cutoff.
@@ -174,7 +170,7 @@ fn clear_shot(world: &mut World, id: u64, from: [f32; 3], to: [f32; 3]) -> Resul
             let Value::Object(hit) = collider_entity(world, collider) else {
                 return Ok(false);
             };
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             if runtime.object_field(id, "enemy") == Value::Object(hit) {
                 return Ok(true);
             }
@@ -215,7 +211,7 @@ fn node_sight_points(node: &asset_core::PathNode, eye_height: f32) -> Vec<[f32; 
 }
 fn can_attack_enemy_node(world: &mut World, id: u64) -> Result<bool, String> {
     let Some(target) = targeting::enemy(world, id)
-        .filter(|t| world.resource::<RoundScript>().sentients.contains_key(t))
+        .filter(|t| world.round_script.sentients.contains_key(t))
     else {
         return Ok(false);
     };
@@ -232,7 +228,7 @@ fn can_attack_enemy_node(world: &mut World, id: u64) -> Result<bool, String> {
         return Ok(true);
     }
     let (from_node, to_node) = {
-        let nodes = &world.resource::<RoundScript>().path_nodes;
+        let nodes = &world.round_script.path_nodes;
         (
             nodes.at(from).ok_or("invalid source path node")?.clone(),
             nodes.at(to).ok_or("invalid enemy path node")?.clone(),
@@ -293,7 +289,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "shootblank", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
         let now = super::super::players::now_ms(world);
-        if world.resource::<RoundScript>().actors[&id].last_attack_ms == Some(now) {
+        if world.round_script.actors[&id].last_attack_ms == Some(now) {
             return Ok(Value::Undefined);
         }
         let weapon = weapon(world, id).ok_or("actor has no registered weapon")?;
@@ -364,13 +360,13 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let interval = i64::from(optional(args, 0, int)?.unwrap_or(250));
             let now = super::super::players::now_ms(world);
             let target = {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 match runtime.object_field(id, "enemy") {
                     Value::Object(target) if runtime.live(&target) => target,
                     _ => return Err("canshootenemy requires a current enemy".into()),
                 }
             };
-            if let Some(cache) = &world.resource::<RoundScript>().actors[&id].shot_check
+            if let Some(cache) = &world.round_script.actors[&id].shot_check
                 && cache.target == target
                 && now >= cache.time
                 && now - cache.time <= interval
@@ -383,8 +379,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let to = point(world, target)?;
             let result = clear_shot(world, id, from, to)?;
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .shot_check = Some(ShotCheck {
@@ -398,7 +393,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 }
 
 fn crowded_spread(world: &World, id: u64, spread: f32) -> f32 {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if runtime.actors[&id].no_attacker_accuracy_mod {
         return spread;
     }
@@ -434,7 +429,7 @@ fn shoot(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
     let id = actor_id(world, receiver)?;
     let (accuracy, explicit) = shoot_parameters(args)?;
     let now = super::super::players::now_ms(world);
-    if world.resource::<RoundScript>().actors[&id].last_attack_ms == Some(now) {
+    if world.round_script.actors[&id].last_attack_ms == Some(now) {
         return Ok(Value::Undefined);
     }
     let weapon = weapon(world, id).ok_or("actor has no registered weapon")?;
@@ -451,10 +446,9 @@ fn shoot(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         Some(point) => Some(point),
         None => {
             let enemy = world
-                .resource_mut::<RoundScript>()
-                .object_field(id, "enemy");
+                .round_script.object_field(id, "enemy");
             match enemy {
-                Value::Object(enemy) if world.resource::<RoundScript>().live(&enemy) => {
+                Value::Object(enemy) if world.round_script.live(&enemy) => {
                     Some(point(world, enemy)?)
                 }
                 _ => None,
@@ -477,7 +471,7 @@ fn shoot(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         spread
     };
     let presence = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let entity = &runtime.entities[&id];
         entity.presence.ok_or("actor has no physical presence")?
     };
@@ -506,7 +500,7 @@ fn shoot(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         }
     }
     finish_shot(world, id, weapon, from, aim.to_array(), now);
-    let team = world.resource::<RoundScript>().sentients[&id].team;
+    let team = world.round_script.sentients[&id].team;
     super::super::ai_events::point(
         world,
         super::super::ai_events::Event::GunshotTeammate,
@@ -537,11 +531,11 @@ fn finish_shot(
     now: i64,
 ) {
     let number = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.actors.get_mut(&id).unwrap().last_attack_ms = Some(now);
         runtime.entities[&id].number
     };
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     FrameWorld::from_world(world).push_entity_event(
         tick,
         crate::EventAudience::All,

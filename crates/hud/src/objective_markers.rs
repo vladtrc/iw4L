@@ -4,7 +4,6 @@ use std::collections::HashMap;
 
 use asset_game::MenuCatalog;
 use assets::PreparedLocalizedStrings;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 
 use crate::chrome::text_width;

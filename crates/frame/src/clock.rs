@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::Resource;
 pub use runtime_contracts::clock::Time as TimeValue;
 pub use runtime_contracts::clock::{ClockRuntime, Fixed, Real, Timer, TimerMode, Virtual};
 pub type Time<T = ()> = crate::FrameValue<TimeValue<T>>;
@@ -9,7 +8,7 @@ impl Time<Fixed> {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub enum TimeUpdateStrategy {
     #[default]
     Automatic,

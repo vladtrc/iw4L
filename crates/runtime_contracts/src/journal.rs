@@ -1,11 +1,12 @@
 //! A host-aged stream with independent consumer positions.
 use std::collections::VecDeque;
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default)]
 pub struct JournalCursor {
     next: u64,
 }
 
+#[derive(Debug)]
 pub struct EventJournal<T> {
     entries: VecDeque<T>,
     first: u64,
@@ -27,6 +28,20 @@ impl<T> EventJournal<T> {
         self.entries.push_back(event);
     }
 
+    pub fn write_batch(&mut self, events: impl IntoIterator<Item = T>) {
+        self.entries.extend(events);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn clear(&mut self) {
+        self.first = self.first.saturating_add(self.entries.len() as u64);
+        self.boundary = self.first;
+        self.entries.clear();
+    }
+
     pub fn advance(&mut self) {
         let expired = (self.boundary - self.first) as usize;
         self.entries.drain(..expired);
@@ -41,5 +56,11 @@ impl<T> EventJournal<T> {
             .iter()
             .skip(offset)
             .inspect(move |_| cursor.next += 1)
+    }
+
+    pub fn drain_all(&mut self) -> impl Iterator<Item = T> + '_ {
+        self.first = self.first.saturating_add(self.entries.len() as u64);
+        self.boundary = self.first;
+        self.entries.drain(..)
     }
 }

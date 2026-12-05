@@ -76,7 +76,7 @@ pub(crate) fn begin(
 ) -> Result<(), String> {
     let now = super::super::players::now_ms(world) as i32;
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         if runtime.actors[&id].death.is_some() {
             return Ok(());
         }
@@ -129,13 +129,12 @@ pub(crate) fn begin(
     super::grenades::release(world, id)?;
     scripted::kill_anim_script(world, id);
     super::super::animations::stop_actor_motion(world, id);
-    let team = world.resource::<RoundScript>().sentients[&id].team;
+    let team = world.round_script.sentients[&id].team;
     if (1..=3).contains(&team)
         && let Some(node) = super::super::sentients::nearest::query(world, id)?
     {
         world
-            .resource_mut::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .mark_connected_dangerous(node, team, now)?;
     }
     Ok(())
@@ -143,7 +142,7 @@ pub(crate) fn begin(
 
 fn cleanup(world: &mut World, id: u64) -> Result<(), String> {
     let (team, origin) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let team = runtime.sentients[&id].team;
         let Value::Vector(origin) = runtime.object_field(id, "origin") else {
             return Err("actor origin is not a vector".into());
@@ -157,9 +156,9 @@ fn cleanup(world: &mut World, id: u64) -> Result<(), String> {
         origin,
         1 << team,
     );
-    let mut runtime = world.resource_mut::<RoundScript>();
-    suppression::dissociate(&mut runtime, id);
-    targeting::dissociate(&mut runtime, id);
+    let runtime = &mut world.round_script;
+    suppression::dissociate(runtime, id);
+    targeting::dissociate(runtime, id);
     let actor = runtime.actors.get_mut(&id).unwrap();
     actor.navigation = Default::default();
     actor.death.as_mut().unwrap().cleaned = true;
@@ -172,15 +171,14 @@ fn cleanup(world: &mut World, id: u64) -> Result<(), String> {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_death", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, actor)| actor.death.as_ref().map(|_| (actor.slot, id)))
         .collect();
     let mut ids = ids;
     ids.sort_unstable();
     for (_, id) in ids {
-        let death = world.resource::<RoundScript>().actors[&id]
+        let death = world.round_script.actors[&id]
             .death
             .clone()
             .unwrap();
@@ -189,7 +187,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             crate::script::runtime::run_current_threads(world, i64::from(now));
             scripted::finish_previous(world, id, i64::from(now))?;
             let species = {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 let Some(actor) = runtime.actors.get_mut(&id) else {
                     continue;
                 };
@@ -213,7 +211,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
                 i64::from(now),
             )
             .map_err(|e| e.to_string())?;
-            if let Some(actor) = world.resource_mut::<RoundScript>().actors.get_mut(&id) {
+            if let Some(actor) = world.round_script.actors.get_mut(&id) {
                 actor.anim_script_thread = Some(serial);
             }
             continue;
@@ -222,7 +220,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             cleanup(world, id)?;
         }
         if now.wrapping_sub(death.started_at) >= 500 && !death.corpse_contents {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             runtime.entities.get_mut(&id).unwrap().contents = 0x04002000;
             runtime
                 .actors
@@ -233,10 +231,10 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
                 .unwrap()
                 .corpse_contents = true;
         }
-        let thread = world.resource::<RoundScript>().actors[&id].anim_script_thread;
+        let thread = world.round_script.actors[&id].anim_script_thread;
         if !thread.is_some_and(|serial| crate::script::runtime::engine_thread_alive(world, serial))
         {
-            if !world.resource::<RoundScript>().actors[&id]
+            if !world.round_script.actors[&id]
                 .death
                 .as_ref()
                 .unwrap()

@@ -6,8 +6,6 @@ license.workspace = true
 description = "Host-only bot controllers: sensor observations into UserCmd."
 
 [dependencies]
-bevy_app.workspace = true
-bevy_ecs.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true
 asset_core.workspace = true

@@ -1,4 +1,4 @@
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 use super::{args::string, entities::EntityKind, natives::engine::entity_id};
 use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
@@ -12,7 +12,7 @@ fn initialize(runtime: &mut RoundScript, id: u64) {
 fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, String> {
     let parent = entity_id(world, receiver)?;
     let (module, classname, fields, origin) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let module = runtime
             .spawners
             .get(&parent)
@@ -37,13 +37,11 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         copied.push((field, crate::script::runtime::copy_value(world, value)?));
     }
     let child = world
-        .resource_mut::<RoundScript>()
-        .create_entity(EntityKind::Drone, &classname)?;
+        .round_script.create_entity(EntityKind::Drone, &classname)?;
     let result = (|| -> Result<(), String> {
         let presence = super::presence::spawn_presence(world, origin)?;
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&child)
             .unwrap()
             .presence = Some(presence);
@@ -51,7 +49,7 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             .gentity_number(presence)
             .ok_or("new drone has no entity number")?;
         let errors = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             runtime.objects.insert(child, copied.into_iter().collect());
             runtime.set_object_field(child, "activator", Value::Undefined);
             runtime.set_object_field(child, "targetname", targetname);
@@ -63,11 +61,10 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             let entity = runtime.entities.get_mut(&child).unwrap();
             entity.presence = Some(presence);
             entity.number = number;
-            initialize(&mut runtime, child);
+            initialize(runtime, child);
             runtime.errors.clone()
         };
-        let now = world
-            .get_resource::<crate::step::StepRequest>()
+        let now = world.step_request.as_ref()
             .map_or(0, |request| i64::from(crate::level_time_ms(request.tick)));
         crate::script::runtime::run_now(
             world,
@@ -78,7 +75,7 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         )
         .map_err(|error| error.to_string())?;
         let origin = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             if let Some(((site, message), _)) = runtime
                 .errors
                 .iter()
@@ -101,7 +98,7 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             }
         };
         if let Some(at) = super::actors::spatial::floor_position(world, origin, None)? {
-            world.resource_mut::<RoundScript>().set_object_field(
+            world.round_script.set_object_field(
                 child,
                 "origin",
                 Value::Vector(at),
@@ -110,15 +107,13 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         Ok(())
     })();
     if let Err(error) = result {
-        world.resource_mut::<RoundScript>().delete_entity(child);
+        world.round_script.delete_entity(child);
         return Err(error);
     }
-    let now = world
-        .get_resource::<crate::step::StepRequest>()
+    let now = world.step_request.as_ref()
         .map_or(0, |request| crate::level_time_ms(request.tick));
     if let Some(spawner) = world
-        .resource_mut::<RoundScript>()
-        .spawners
+        .round_script.spawners
         .get_mut(&parent)
     {
         spawner.last_spawn_time = now;
@@ -130,10 +125,10 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "spawndrone", spawn);
     registry.register(Namespace::Method, "makefakeai", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
-        if world.resource::<RoundScript>().entities[&id].kind != EntityKind::Drone {
+        if world.round_script.entities[&id].kind != EntityKind::Drone {
             return Err("makefakeai requires a drone script mover".into());
         }
-        initialize(&mut world.resource_mut::<RoundScript>(), id);
+        initialize(&mut &mut world.round_script, id);
         super::presence::settle_collision(world);
         Ok(Value::Undefined)
     });

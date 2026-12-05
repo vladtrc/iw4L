@@ -1,10 +1,8 @@
-use render_scene::camera_state::{Camera3d, Projection};
+use render_scene::camera_state::Projection;
 use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};
 use assets::{BoundWeapons, PreparedWeapons, SessionCompass};
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use hud_iw4::{
     ExprError, ExprHost, LowAmmoWarningQuery, Operand, PERKS_INFO_HD_MENU, SCREEN_BLEND_BLURRED,
@@ -28,7 +26,7 @@ use crate::chrome::{
 };
 use crate::draw2d::{Draw2dOp, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImages;
+use crate::images::{HudGpuAccess, HudImages};
 use crate::playercard::UiLocalVars;
 use crate::scorebar::milliseconds;
 use crate::weapon_name::localized_weapon_name;
@@ -566,16 +564,15 @@ pub(crate) struct HudPlayerVis {
     pub game_ended: bool,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudPlayerVisInput<'w> {
-    input: Option<Res<'w, frame::HudInputView>>,
-    weapons: Option<Res<'w, frame::FrameValue<PreparedWeapons>>>,
-    cg_clock: Res<'w, FrameClock>,
+    pub(crate) input: Option<&'w frame::HudInputView>,
+    pub(crate) weapons: Option<&'w PreparedWeapons>,
+    pub(crate) cg_clock: &'w FrameClock,
 }
 
 impl HudPlayerVisInput<'_> {
     pub(crate) fn read(&self, presented: &PresentedSnapshot, local: sim::ClientId) -> HudPlayerVis {
-        let ui_active = self.input.as_ref().is_some_and(|i| i.script_menu_open);
+        let ui_active = self.input.is_some_and(|i| i.script_menu_open);
         let Some(ps) = presented.player(local) else {
             return HudPlayerVis {
                 ui_active,
@@ -583,7 +580,7 @@ impl HudPlayerVisInput<'_> {
             };
         };
         let snapshot = presented.snapshot();
-        let bound = self.weapons.as_deref().map(|weapons| weapons.bound());
+        let bound = self.weapons.map(|weapons| weapons.bound());
         let weapons = bound.as_ref();
         HudPlayerVis {
             ui_active,
@@ -662,24 +659,22 @@ fn ammo_hud_hidden(ps: &PlayerState) -> bool {
     (ps.e_flags & EFLAGS_HIDE_AMMO_HUD) != 0 || (ps.weap_flags & WEAPFLAGS_HIDE_AMMO_HUD) != 0
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct WeaponbarInput<'w, 's> {
-    settings: Res<'w, frame::GameSettings>,
-    select: Res<'w, WeaponSelect>,
-    input: Option<Res<'w, frame::HudInputView>>,
-    cameras: Query<'w, 's, &'static Projection, With<Camera3d>>,
+pub(crate) struct WeaponbarInput<'w> {
+    settings: &'w frame::GameSettings,
+    select: &'w WeaponSelect,
+    input: Option<&'w frame::HudInputView>,
+    cameras: &'w render_scene::ActiveSceneCamera,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct WeaponHudDisplay<'w> {
-    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
-    strings: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
-    compass: Option<Res<'w, frame::FrameValue<SessionCompass>>>,
-    cg_clock: Res<'w, FrameClock>,
-    hud_images: ResMut<'w, HudImages>,
-    gpu: crate::images::HudGpuAccess<'w>,
-    pass: ResMut<'w, HudTessPass>,
-    exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
+    catalog: Option<&'w assets::FrontendContent>,
+    strings: Option<&'w assets::SessionPresentation>,
+    compass: Option<&'w SessionCompass>,
+    cg_clock: &'w FrameClock,
+    hud_images: &'w mut HudImages,
+    gpu: HudGpuAccess<'w>,
+    pass: &'w mut HudTessPass,
+    exprs: &'w mut crate::expr_cache::MenuExprCache,
 }
 
 impl WeaponHudDisplay<'_> {
@@ -689,14 +684,14 @@ impl WeaponHudDisplay<'_> {
 
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-        local_vars: Res<UiLocalVars>,
-        presentation: net::LocalPresentation,
-        view: Option<Res<frame::ViewSubject>>,
-        client_input: WeaponbarInput,
+        surface: &crate::surface::Hud2dSurface,
+        weapons: Option<&PreparedWeapons>,
+        local_vars: &UiLocalVars,
+        presentation: net::LocalPresentation<'_>,
+        view: Option<&frame::ViewSubject>,
+        client_input: WeaponbarInput<'_>,
     ) {
-        let weapons = weapons.as_deref().map(|weapons| weapons.bound());
+        let weapons = weapons.map(|weapons| weapons.bound());
         if !surface.is_ready() {
             return;
         }
@@ -704,7 +699,7 @@ impl WeaponHudDisplay<'_> {
             self.hide();
             return;
         };
-        let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
+        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
             let perks_live = local_vars.int("ui_show_perks") != 0;
             if perks_live {
                 diag::warn_once!(Ui, "MenuCatalog is not loaded; perks_info_hd cannot run");
@@ -730,7 +725,7 @@ impl WeaponHudDisplay<'_> {
         let name = localized_weapon_name(
             selected_weapon_index(ps, client_input.select.index),
             weapons.as_ref(),
-            self.strings.as_deref().map(|state| &state.strings),
+            self.strings.map(|state| &state.strings),
         );
         let hide_ammo = ammo_hud_hidden(ps)
             || presentation.snapshot().is_some_and(|snapshot| {
@@ -751,14 +746,14 @@ impl WeaponHudDisplay<'_> {
         let mut host = WeaponbarExprHost {
             weapons: weapons.as_ref(),
             ps: Some(ps),
-            input: client_input.input.as_deref(),
+            input: client_input.input,
             ms: milliseconds() as i32,
             cg_time: self.cg_clock.time(),
             fov: client_input.settings.fov,
             shock_screen_type: presentation
                 .shellshock()
                 .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type),
-            in_killcam: view.as_deref().is_some_and(|v| v.in_killcam()),
+            in_killcam: view.is_some_and(|v| v.in_killcam()),
             missilecam: meta.is_some_and(|m| m.remote_missile.is_some()),
             game_ended: presentation.snapshot().is_some_and(|s| {
                 matches!(
@@ -771,7 +766,7 @@ impl WeaponHudDisplay<'_> {
                 .snapshot()
                 .map(|s| s.meta.script_dvars(presentation.client_id()))
                 .unwrap_or_else(sim::ScriptDvars::default),
-            local_vars: &local_vars,
+            local_vars,
             catalog: Some(catalog),
             menu: None,
             perk_slots: ps.perk_slots,
@@ -785,8 +780,8 @@ impl WeaponHudDisplay<'_> {
                             weapons,
                             meta,
                             self.cg_clock.time(),
-                            client_input.cameras.iter().next(),
-                            &surface,
+                            client_input.cameras.projection(),
+                            surface,
                         )
                     })
                     .unwrap_or_else(hud_iw4::WeaponLockView::default),
@@ -831,17 +826,13 @@ impl WeaponHudDisplay<'_> {
             let frame = crate::chrome::ChromeMenuPainter::new(
                 menu,
                 &host,
-                &surface,
+                surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self
-                        .strings
-                        .as_deref()
-                        .map(|state| &state.strings)
-                        .map(|s| &s.0),
+                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
                 },
                 ChromeMenuAnim::IDENTITY,
-                &mut self.exprs,
+                self.exprs,
             )
             .paint(
                 MenuVisOnError::HideAll,
@@ -881,17 +872,13 @@ impl WeaponHudDisplay<'_> {
             let frame = crate::chrome::ChromeMenuPainter::new(
                 menu,
                 &host,
-                &surface,
+                surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self
-                        .strings
-                        .as_deref()
-                        .map(|state| &state.strings)
-                        .map(|s| &s.0),
+                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
                 },
                 ChromeMenuAnim::IDENTITY,
-                &mut self.exprs,
+                self.exprs,
             )
             .paint(
                 MenuVisOnError::HideAll,
@@ -924,17 +911,13 @@ impl WeaponHudDisplay<'_> {
             let frame = crate::chrome::ChromeMenuPainter::new(
                 menu,
                 &host,
-                &surface,
+                surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self
-                        .strings
-                        .as_deref()
-                        .map(|state| &state.strings)
-                        .map(|s| &s.0),
+                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
                 },
                 ChromeMenuAnim::IDENTITY,
-                &mut self.exprs,
+                self.exprs,
             )
             .paint(
                 MenuVisOnError::HideAll,
@@ -1022,20 +1005,38 @@ impl WeaponHudDisplay<'_> {
 }
 
 pub(crate) fn update_weaponbar(
-    surface: Res<crate::surface::Hud2dSurface>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    local_vars: Res<UiLocalVars>,
-    presentation: net::LocalPresentation,
-    view: Option<Res<frame::ViewSubject>>,
-    client_input: WeaponbarInput,
-    mut display: WeaponHudDisplay,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
+    let local_vars = hud
+        .ui_local_vars
+        .as_ref()
+        .unwrap_or(&hud.frontend_local_vars.0);
+    let client_input = WeaponbarInput {
+        settings: &frame.settings,
+        select: &net.weapon_select,
+        input: Some(&frame.hud_input_view),
+        cameras: &scene.active_camera,
+    };
+    let mut display = WeaponHudDisplay {
+        catalog: assets.frontend,
+        strings: assets.session,
+        compass: assets.compass,
+        cg_clock: &net.frame_clock,
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        pass: &mut hud.pass,
+        exprs: &mut hud.expr_cache,
+    };
     display.update(
-        surface,
-        weapons,
+        &hud.surface,
+        assets.weapons,
         local_vars,
-        presentation,
-        view,
+        net.local_presentation(),
+        Some(&frame.view_subject),
         client_input,
     );
 }

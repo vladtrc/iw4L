@@ -1,12 +1,8 @@
 use frame::pose::LocalPose;
-use frame::ScopeApp;
 use render_scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
 use std::time::Instant;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
 use glam::prelude::*;
 use entity_iw4::EntityEventKind;
 
@@ -14,11 +10,11 @@ use crate::adapters::anim::dyn_ent::xmodel_radius;
 use crate::adapters::anim::dyn_ent_phys::{DynEntPhysImpulse, DynEntPhysWorld};
 use crate::adapters::fx::present::{FxElemInfoCache, play_named_oriented_in_world};
 use crate::adapters::fx::world_mark::FrontendFxScene;
-use crate::prepare::scene::cull::DynEntModelEntity;
 use crate::prepare::scene::world::{WorldDynEntInstance, WorldScene};
-use assets::{BoundWeapons, PreparedWeapons};
-use net::{ClientPredictionState, EntityEventSound, EntityExplosion, EntityPhysicsSphere};
+use assets::BoundWeapons;
+use net::{EntityEventSound, EntityExplosion, EntityPhysicsSphere};
 use render_fx::{EntityMarks, HostFxSystem, PreparedFxCatalog};
+use render_scene::{WorldDynEntId, WorldDynEntStore};
 
 type WakeCellBoundsOutput = Option<((i32, i32, i32), (i32, i32, i32))>;
 
@@ -39,13 +35,13 @@ const PLAYER_MAXS: Vec3 = Vec3::new(15.0, 15.0, 70.0);
 
 const PLAYER_WAKE_SPEED: f32 = 12.0;
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct DynEntWakeBroadphase {
     entries: Vec<DynEntWakeEntry>,
     cells: HashMap<(i32, i32, i32), Vec<usize>>,
     marks: Vec<u32>,
     candidate_indices: Vec<usize>,
-    candidates: Vec<Entity>,
+    candidates: Vec<WorldDynEntId>,
     generation: u32,
     built: bool,
     pub entry_n: u32,
@@ -59,7 +55,7 @@ pub struct DynEntWakeBroadphase {
 
 #[derive(Clone, Copy, Debug)]
 struct DynEntWakeEntry {
-    entity: Entity,
+    entity: WorldDynEntId,
     center: Vec3,
     radius: f32,
 }
@@ -129,7 +125,7 @@ impl DynEntWakeBroadphase {
         self.cell_n = self.cells.len() as u32;
     }
 
-    fn query_aabb(&mut self, mins: Vec3, maxs: Vec3) -> Option<&[Entity]> {
+    fn query_aabb(&mut self, mins: Vec3, maxs: Vec3) -> Option<&[WorldDynEntId]> {
         self.query_n = self.query_n.saturating_add(1);
         self.full_scan_n = self.full_scan_n.saturating_add(self.entries.len() as u32);
         let Some((lo, hi)) = wake_cell_bounds(mins, maxs) else {
@@ -176,29 +172,33 @@ impl DynEntWakeBroadphase {
         Some(&self.candidates)
     }
 
-    fn segment_candidates(&mut self, start: Vec3, end: Vec3) -> Option<&[Entity]> {
+    fn segment_candidates(&mut self, start: Vec3, end: Vec3) -> Option<&[WorldDynEntId]> {
         self.query_aabb(start.min(end), start.max(end))
     }
 
-    fn sphere_candidates(&mut self, center: Vec3, radius: f32) -> Option<&[Entity]> {
+    fn sphere_candidates(&mut self, center: Vec3, radius: f32) -> Option<&[WorldDynEntId]> {
         let extent = Vec3::splat(radius.max(0.0));
         self.query_aabb(center - extent, center + extent)
     }
 }
 
 pub(crate) fn rebuild_dyn_ent_wake_broadphase(
-    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
-    mut broadphase: ResMut<DynEntWakeBroadphase>,
+    scene: &render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
-    broadphase.rebuild(instances.iter().map(|(entity, inst, transform)| {
-        let radius = can_wake(inst)
-            .map(|_| xmodel_radius(catalog, &inst.current_model).max(1.0))
+    let catalog = frontend
+        .prepared_scene_models
+        .as_ref()
+        .map(|prepared| &prepared.0);
+    let instances = &scene.dyn_ents;
+    let broadphase = &mut frontend.dyn_ent_wake_broadphase;
+    broadphase.rebuild(instances.iter().map(|entry| {
+        let radius = can_wake(&entry.instance)
+            .map(|_| xmodel_radius(catalog, &entry.instance.current_model).max(1.0))
             .unwrap_or(0.0);
         DynEntWakeEntry {
-            entity,
-            center: transform.translation,
+            entity: entry.id,
+            center: entry.pose.translation,
             radius,
         }
     }));
@@ -403,10 +403,11 @@ struct DynEntBlast {
 }
 
 struct DynEntTarget<'a> {
-    entity: Entity,
+    entity: WorldDynEntId,
     inst: &'a mut WorldDynEntInstance,
     transform: &'a LocalPose,
     visibility: &'a mut SceneVisibility,
+    dirty: &'a mut bool,
 }
 
 impl DynEntTarget<'_> {
@@ -426,6 +427,7 @@ impl DynEntTarget<'_> {
         inst.dead = true;
         inst.health = 0;
         *visibility = SceneVisibility::Hidden;
+        *self.dirty = true;
         phys.destroy_body(entity);
         let Some(name) = inst.destroy_fx.as_deref() else {
             return;
@@ -453,7 +455,7 @@ impl DynEntTarget<'_> {
     fn apply_radius_hit(
         &mut self,
         blast: &DynEntBlast,
-        impulses: &mut MessageWriter<DynEntPhysImpulse>,
+        impulses: &mut frame::EventJournal<DynEntPhysImpulse>,
     ) -> bool {
         let entity = self.entity;
         let inst = &mut *self.inst;
@@ -501,44 +503,24 @@ impl DynEntTarget<'_> {
     }
 }
 
-#[derive(SystemParam)]
-pub(crate) struct DynEntDamageTargets<'w, 's> {
-    instances: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static mut WorldDynEntInstance,
-            &'static LocalPose,
-            &'static mut SceneVisibility,
-        ),
-        With<DynEntModelEntity>,
-    >,
-    impulses: MessageWriter<'w, DynEntPhysImpulse>,
-    phys: ResMut<'w, DynEntPhysWorld>,
-    host: Option<ResMut<'w, HostFxSystem>>,
-    fx: Option<Res<'w, PreparedFxCatalog>>,
-    scene: Option<Res<'w, WorldScene>>,
-    entity_marks: Res<'w, EntityMarks>,
-}
-
-pub(crate) fn on_entity_explosion(
-    explosion: On<EntityExplosion>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    mut broadphase: ResMut<DynEntWakeBroadphase>,
-    targets: DynEntDamageTargets,
+pub fn on_entity_explosion(
+    explosion: &EntityExplosion,
+    scene: &mut render_scene::RenderSceneState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let DynEntDamageTargets {
-        mut instances,
-        mut impulses,
-        mut phys,
-        mut host,
-        fx,
-        scene,
-        entity_marks,
-    } = targets;
+    let instances = &mut scene.dyn_ents;
+    let impulses = &mut anim.dyn_ent_phys_impulses;
+    let phys = &mut anim.dyn_ent_phys_world;
+    let host = &mut fx.host_fx_system;
+    let fx_cat = fx.prepared_catalog.as_ref();
+    let world_scene = frontend.world_scene.as_ref();
+    let marks = &fx.entity_marks;
+    let broadphase = &mut frontend.dyn_ent_wake_broadphase;
 
-    let weapons = weapons.as_deref().map(|weapons| weapons.bound());
+    let weapons = assets.weapons.map(|weapons| weapons.bound());
     let payload = explosion.event.payload;
     let Some((inner, outer)) = weapon_radii(weapons.as_ref(), payload.weapon) else {
         return;
@@ -556,25 +538,19 @@ pub(crate) fn on_entity_explosion(
     } else {
         Vec3::from_array(payload.direction)
     };
-    let mut host = host.as_deref_mut();
-    let fx = fx.as_deref();
-    let scene = scene.as_deref();
-    let marks = entity_marks.as_ref();
     let started = Instant::now();
     if let Some(candidates) = broadphase.sphere_candidates(origin, outer) {
         for &entity in candidates {
-            let Ok((entity, mut inst, transform, mut visibility)) = instances.get_mut(entity)
-            else {
+            let Some(entry) = instances.get_mut(entity) else {
                 continue;
             };
             let mut target = DynEntTarget {
-                entity,
-                inst: &mut inst,
-                transform,
-                visibility: &mut visibility,
+                entity: entry.id,
+                inst: &mut entry.instance,
+                transform: &entry.pose,
+                visibility: &mut entry.visibility,
+                dirty: &mut entry.dirty,
             };
-            let phys = phys.as_mut();
-            let host = host.as_deref_mut();
             if target.apply_radius_hit(
                 &DynEntBlast {
                     origin,
@@ -585,21 +561,20 @@ pub(crate) fn on_entity_explosion(
                     inner_damage,
                     outer_damage,
                 },
-                &mut impulses,
+                impulses,
             ) {
-                target.kill(phys, host, fx, scene, marks);
+                target.kill(phys, Some(host), fx_cat, world_scene, marks);
             }
         }
     } else {
-        for (entity, mut inst, transform, mut visibility) in &mut instances {
+        for entry in instances.iter_mut() {
             let mut target = DynEntTarget {
-                entity,
-                inst: &mut inst,
-                transform,
-                visibility: &mut visibility,
+                entity: entry.id,
+                inst: &mut entry.instance,
+                transform: &entry.pose,
+                visibility: &mut entry.visibility,
+                dirty: &mut entry.dirty,
             };
-            let phys = phys.as_mut();
-            let host = host.as_deref_mut();
             if target.apply_radius_hit(
                 &DynEntBlast {
                     origin,
@@ -610,9 +585,9 @@ pub(crate) fn on_entity_explosion(
                     inner_damage,
                     outer_damage,
                 },
-                &mut impulses,
+                impulses,
             ) {
-                target.kill(phys, host, fx, scene, marks);
+                target.kill(phys, Some(host), fx_cat, world_scene, marks);
             }
         }
     }
@@ -620,7 +595,7 @@ pub(crate) fn on_entity_explosion(
 }
 
 struct DynEntSegmentHit {
-    entity: Entity,
+    entity: WorldDynEntId,
     pose: Vec3,
     bullet_scale: f32,
 }
@@ -630,23 +605,17 @@ fn closest_segment_hit(
     end: Vec3,
     catalog: Option<&asset_world::MapXModelSceneCatalog>,
     broadphase: &mut DynEntWakeBroadphase,
-    instances: &Query<
-        (
-            Entity,
-            &mut WorldDynEntInstance,
-            &LocalPose,
-            &mut SceneVisibility,
-        ),
-        With<DynEntModelEntity>,
-    >,
+    instances: &WorldDynEntStore,
 ) -> Option<DynEntSegmentHit> {
-    let mut best: Option<(f32, Entity, Vec3, f32)> = None;
+    let mut best: Option<(f32, WorldDynEntId, Vec3, f32)> = None;
     let started = Instant::now();
     if let Some(candidates) = broadphase.segment_candidates(start, end) {
         for &entity in candidates {
-            let Ok((entity, inst, transform, _)) = instances.get(entity) else {
+            let Some(entry) = instances.get(entity) else {
                 continue;
             };
+            let inst = &entry.instance;
+            let transform = &entry.pose;
             let Some(preset) = can_wake(inst) else {
                 continue;
             };
@@ -659,7 +628,10 @@ fn closest_segment_hit(
             }
         }
     } else {
-        for (entity, inst, transform, _) in instances {
+        for entry in instances.iter() {
+            let entity = entry.id;
+            let inst = &entry.instance;
+            let transform = &entry.pose;
             let Some(preset) = can_wake(inst) else {
                 continue;
             };
@@ -686,16 +658,8 @@ impl DynEntSegmentHit {
         start: Vec3,
         end: Vec3,
         damage: i32,
-        instances: &'a mut Query<
-            (
-                Entity,
-                &mut WorldDynEntInstance,
-                &LocalPose,
-                &mut SceneVisibility,
-            ),
-            With<DynEntModelEntity>,
-        >,
-        impulses: &mut MessageWriter<DynEntPhysImpulse>,
+        instances: &'a mut WorldDynEntStore,
+        impulses: &mut frame::EventJournal<DynEntPhysImpulse>,
     ) -> Option<DynEntTarget<'a>> {
         let Self {
             entity,
@@ -710,18 +674,17 @@ impl DynEntSegmentHit {
         if let Some(impulse) = bullet_impulse(dir, bullet_scale) {
             impulses.write(DynEntPhysImpulse { entity, impulse });
         }
-        let Ok((_, mut inst, transform, visibility)) = instances.get_mut(entity) else {
-            return None;
-        };
-        if !is_destroyable(inst.ty) {
+        let entry = instances.get_mut(entity)?;
+        if !is_destroyable(entry.instance.ty) {
             return None;
         }
-        if apply_health(&mut inst.health, damage) {
+        if apply_health(&mut entry.instance.health, damage) {
             Some(DynEntTarget {
                 entity,
-                inst: inst.into_inner(),
-                transform,
-                visibility: visibility.into_inner(),
+                inst: &mut entry.instance,
+                transform: &entry.pose,
+                visibility: &mut entry.visibility,
+                dirty: &mut entry.dirty,
             })
         } else {
             None
@@ -730,45 +693,43 @@ impl DynEntSegmentHit {
 }
 
 pub(crate) fn hit_dyn_ents_from_pellets(
-    mut hits: MessageReader<net::AcceptedImpact>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    mut broadphase: ResMut<DynEntWakeBroadphase>,
-    targets: DynEntDamageTargets,
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let DynEntDamageTargets {
-        mut instances,
-        mut impulses,
-        mut phys,
-        mut host,
-        fx,
-        scene,
-        entity_marks,
-    } = targets;
-
-    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
-    let fx = fx.as_deref();
-    let scene = scene.as_deref();
-    let marks = entity_marks.as_ref();
-    for hit in hits.read() {
+    let instances = &mut scene.dyn_ents;
+    let impulses = &mut anim.dyn_ent_phys_impulses;
+    let phys = &mut anim.dyn_ent_phys_world;
+    let host = &mut fx.host_fx_system;
+    let fx_cat = fx.prepared_catalog.as_ref();
+    let world_scene = frontend.world_scene.as_ref();
+    let marks = &fx.entity_marks;
+    let catalog = frontend
+        .prepared_scene_models
+        .as_ref()
+        .map(|prepared| &prepared.0);
+    let broadphase = &mut frontend.dyn_ent_wake_broadphase;
+    for hit in net
+        .accepted_impacts
+        .read(&mut frontend.dyn_ent_impacts_cursor)
+    {
         let direct = closest_segment_hit(
             Vec3::from_array(hit.record.start),
             Vec3::from_array(hit.record.end),
             catalog,
-            &mut broadphase,
-            &instances,
+            broadphase,
+            instances,
         );
-        let weapons = weapons.as_deref().map(|weapons| weapons.bound());
+        let weapons = assets.weapons.map(|weapons| weapons.bound());
         if let Some(direct) = direct {
             let start = Vec3::from_array(hit.record.start);
             let end = Vec3::from_array(hit.record.end);
             let damage = weapon_hit_damage(weapons.as_ref(), hit.record.weapon);
-            let phys = phys.as_mut();
-            let host = host.as_deref_mut();
-            if let Some(mut target) =
-                direct.apply(start, end, damage, &mut instances, &mut impulses)
-            {
-                target.kill(phys, host, fx, scene, marks);
+            if let Some(mut target) = direct.apply(start, end, damage, instances, impulses) {
+                target.kill(phys, Some(host), fx_cat, world_scene, marks);
             }
         }
         let Some((inner, outer)) = weapon_radii(weapons.as_ref(), hit.record.weapon) else {
@@ -780,18 +741,16 @@ pub(crate) fn hit_dyn_ents_from_pellets(
         let started = Instant::now();
         if let Some(candidates) = broadphase.sphere_candidates(origin, outer) {
             for &entity in candidates {
-                let Ok((entity, mut inst, transform, mut visibility)) = instances.get_mut(entity)
-                else {
+                let Some(entry) = instances.get_mut(entity) else {
                     continue;
                 };
                 let mut target = DynEntTarget {
-                    entity,
-                    inst: &mut inst,
-                    transform,
-                    visibility: &mut visibility,
+                    entity: entry.id,
+                    inst: &mut entry.instance,
+                    transform: &entry.pose,
+                    visibility: &mut entry.visibility,
+                    dirty: &mut entry.dirty,
                 };
-                let phys = phys.as_mut();
-                let host = host.as_deref_mut();
                 if target.apply_radius_hit(
                     &DynEntBlast {
                         origin,
@@ -802,21 +761,20 @@ pub(crate) fn hit_dyn_ents_from_pellets(
                         inner_damage,
                         outer_damage,
                     },
-                    &mut impulses,
+                    impulses,
                 ) {
-                    target.kill(phys, host, fx, scene, marks);
+                    target.kill(phys, Some(host), fx_cat, world_scene, marks);
                 }
             }
         } else {
-            for (entity, mut inst, transform, mut visibility) in &mut instances {
+            for entry in instances.iter_mut() {
                 let mut target = DynEntTarget {
-                    entity,
-                    inst: &mut inst,
-                    transform,
-                    visibility: &mut visibility,
+                    entity: entry.id,
+                    inst: &mut entry.instance,
+                    transform: &entry.pose,
+                    visibility: &mut entry.visibility,
+                    dirty: &mut entry.dirty,
                 };
-                let phys = phys.as_mut();
-                let host = host.as_deref_mut();
                 if target.apply_radius_hit(
                     &DynEntBlast {
                         origin,
@@ -827,9 +785,9 @@ pub(crate) fn hit_dyn_ents_from_pellets(
                         inner_damage,
                         outer_damage,
                     },
-                    &mut impulses,
+                    impulses,
                 ) {
-                    target.kill(phys, host, fx, scene, marks);
+                    target.kill(phys, Some(host), fx_cat, world_scene, marks);
                 }
             }
         }
@@ -837,53 +795,50 @@ pub(crate) fn hit_dyn_ents_from_pellets(
     }
 }
 
-pub(crate) fn on_entity_event_sound(
-    sound: On<EntityEventSound>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    mut broadphase: ResMut<DynEntWakeBroadphase>,
-    targets: DynEntDamageTargets,
+pub fn on_entity_event_sound(
+    sound: &EntityEventSound,
+    scene: &mut render_scene::RenderSceneState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let DynEntDamageTargets {
-        mut instances,
-        mut impulses,
-        mut phys,
-        mut host,
-        fx,
-        scene,
-        entity_marks,
-    } = targets;
-
     if sound.event.event != EntityEventKind::MELEE_HIT {
         return;
     }
-    let weapons = weapons.as_deref().map(|weapons| weapons.bound());
+    let instances = &mut scene.dyn_ents;
+    let impulses = &mut anim.dyn_ent_phys_impulses;
+    let phys = &mut anim.dyn_ent_phys_world;
+    let host = &mut fx.host_fx_system;
+    let fx_cat = fx.prepared_catalog.as_ref();
+    let world_scene = frontend.world_scene.as_ref();
+    let marks = &fx.entity_marks;
+    let catalog = frontend
+        .prepared_scene_models
+        .as_ref()
+        .map(|prepared| &prepared.0);
+    let broadphase = &mut frontend.dyn_ent_wake_broadphase;
+
+    let weapons = assets.weapons.map(|weapons| weapons.bound());
     let payload = sound.event.payload;
     let start = Vec3::from_array(payload.origin2);
     let end = Vec3::from_array(payload.origin);
-    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
-    let host = host.as_deref_mut();
-    let fx = fx.as_deref();
-    let scene = scene.as_deref();
-    let marks = entity_marks.as_ref();
-    let Some(direct) = closest_segment_hit(start, end, catalog, &mut broadphase, &instances) else {
+    let Some(direct) = closest_segment_hit(start, end, catalog, broadphase, instances) else {
         return;
     };
     let damage = weapon_hit_damage(weapons.as_ref(), payload.weapon);
-    let phys = phys.as_mut();
-    if let Some(mut target) = direct.apply(start, end, damage, &mut instances, &mut impulses) {
-        target.kill(phys, host, fx, scene, marks);
+    if let Some(mut target) = direct.apply(start, end, damage, instances, impulses) {
+        target.kill(phys, Some(host), fx_cat, world_scene, marks);
     }
 }
 
 pub(crate) fn wake_player_overlap(
-    prediction: Option<Res<ClientPredictionState>>,
-    world: Res<DynEntPhysWorld>,
-    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
-    mut impulses: MessageWriter<DynEntPhysImpulse>,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut render_anim::RenderAnimState,
+    frontend: &crate::RenderFrontendState,
 ) {
-    let Some(ps) = prediction.as_ref().and_then(|p| p.0.predicted_local()) else {
+    let Some(ps) = net.client_prediction.0.predicted_local() else {
         return;
     };
     let vel = Vec3::from_array(ps.velocity);
@@ -893,8 +848,16 @@ pub(crate) fn wake_player_overlap(
     let origin = Vec3::from_array(ps.origin);
     let mins = origin + PLAYER_MINS;
     let maxs = origin + PLAYER_MAXS;
-    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
-    for (entity, inst, transform) in &instances {
+    let catalog = frontend
+        .prepared_scene_models
+        .as_ref()
+        .map(|prepared| &prepared.0);
+    let world = &anim.dyn_ent_phys_world;
+    let impulses = &mut anim.dyn_ent_phys_impulses;
+    for entry in scene.dyn_ents.iter() {
+        let entity = entry.id;
+        let inst = &entry.instance;
+        let transform = &entry.pose;
         if inst.ty != asset_world::DynEntType::Clutter || world.is_awake(entity) {
             continue;
         }
@@ -912,10 +875,10 @@ pub(crate) fn wake_player_overlap(
     }
 }
 
-fn on_physics_sphere(
-    sphere: On<EntityPhysicsSphere>,
-    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
-    mut impulses: MessageWriter<DynEntPhysImpulse>,
+pub fn on_physics_sphere(
+    sphere: &EntityPhysicsSphere,
+    scene: &render_scene::RenderSceneState,
+    anim: &mut render_anim::RenderAnimState,
 ) {
     if !sphere.origin.iter().all(|v| v.is_finite())
         || !sphere.outer_radius.is_finite()
@@ -927,7 +890,10 @@ fn on_physics_sphere(
         return;
     }
     let origin = Vec3::from_array(sphere.origin);
-    for (entity, inst, transform) in &instances {
+    for entry in scene.dyn_ents.iter() {
+        let entity = entry.id;
+        let inst = &entry.instance;
+        let transform = &entry.pose;
         let Some(preset) = can_wake(inst) else {
             continue;
         };
@@ -944,44 +910,45 @@ fn on_physics_sphere(
             false,
             GRENADE_EXPLODE_DVARS,
         ) {
-            impulses.write(DynEntPhysImpulse { entity, impulse });
+            anim.dyn_ent_phys_impulses
+                .write(DynEntPhysImpulse { entity, impulse });
         }
     }
 }
 
-#[derive(Resource, Default)]
-struct DynEntPresentationCheckpoint {
-    initial: HashMap<Entity, (WorldDynEntInstance, LocalPose, SceneVisibility)>,
+#[derive(Default)]
+pub(crate) struct DynEntPresentationCheckpoint {
+    initial: HashMap<WorldDynEntId, (WorldDynEntInstance, LocalPose, SceneVisibility)>,
 }
 
 fn reconstruct_dyn_ent_presentation(
-    mut reset: MessageReader<net::ImpactReconstruction>,
-    mut checkpoint: ResMut<DynEntPresentationCheckpoint>,
-    mut instances: Query<
-        (
-            Entity,
-            &mut WorldDynEntInstance,
-            &mut LocalPose,
-            &mut SceneVisibility,
-        ),
-        With<DynEntModelEntity>,
-    >,
-    mut physics: ResMut<DynEntPhysWorld>,
-    mut impulses: ResMut<Messages<DynEntPhysImpulse>>,
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut render_anim::RenderAnimState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let reset = reset.read().count() != 0;
+    let reset = net
+        .impact_reconstruction
+        .read(&mut frontend.dyn_ent_reconstruct_cursor)
+        .count()
+        != 0;
+    let checkpoint = &mut frontend.dyn_ent_presentation_checkpoint;
+    let instances = &mut scene.dyn_ents;
+    let physics = &mut anim.dyn_ent_phys_world;
+    let impulses = &mut anim.dyn_ent_phys_impulses;
     checkpoint
         .initial
-        .retain(|entity, _| instances.contains(*entity));
-    for (entity, mut instance, mut transform, mut visibility) in &mut instances {
+        .retain(|entity, _| instances.get(*entity).is_some());
+    for entry in instances.iter_mut() {
         let initial = checkpoint
             .initial
-            .entry(entity)
-            .or_insert_with(|| (instance.clone(), *transform, *visibility));
+            .entry(entry.id)
+            .or_insert_with(|| (entry.instance.clone(), entry.pose, entry.visibility));
         if reset {
-            *instance = initial.0.clone();
-            *transform = initial.1;
-            *visibility = initial.2;
+            entry.instance = initial.0.clone();
+            entry.pose = initial.1;
+            entry.visibility = initial.2;
+            entry.dirty = true;
         }
     }
     if reset {
@@ -990,37 +957,32 @@ fn reconstruct_dyn_ent_presentation(
     }
 }
 
-pub fn register_dyn_ent_wake(app: &mut App) {
-    app.scoped::<DynEntWakeBroadphase>(frame::MatchScope::Live)
-        .scoped::<DynEntPresentationCheckpoint>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            reconstruct_dyn_ent_presentation
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Present)
-                .before(rebuild_dyn_ent_wake_broadphase),
-        )
-        .add_observer(on_entity_explosion)
-        .add_observer(on_physics_sphere)
-        .add_observer(on_entity_event_sound)
-        .add_systems(
-            Update,
-            rebuild_dyn_ent_wake_broadphase
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Present)
-                .before(hit_dyn_ents_from_pellets),
-        )
-        .add_systems(
-            Update,
-            hit_dyn_ents_from_pellets
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Present),
-        )
-        .add_systems(
-            Update,
-            wake_player_overlap
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Present)
-                .before(render_anim::occupancy::dyn_ent_phys::step_phys_world0),
-        );
+pub(crate) fn run_wake_player_overlap(
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut render_anim::RenderAnimState,
+    frontend: &crate::RenderFrontendState,
+) {
+    wake_player_overlap(scene, net, anim, frontend);
+}
+
+pub(crate) fn run_reconstruct_dyn_ent_presentation(
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut render_anim::RenderAnimState,
+    frontend: &mut crate::RenderFrontendState,
+) {
+    reconstruct_dyn_ent_presentation(scene, net, anim, frontend);
+}
+
+pub(crate) fn run_broadphase_and_pellets(
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
+) {
+    rebuild_dyn_ent_wake_broadphase(scene, frontend);
+    hit_dyn_ents_from_pellets(scene, net, anim, fx, frontend, assets);
 }

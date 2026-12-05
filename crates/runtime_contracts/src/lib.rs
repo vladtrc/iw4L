@@ -21,7 +21,7 @@ impl Default for ExitRequests {
 
 impl ExitRequests {
     pub fn request(&self, code: u8) {
-        self.0.fetch_update(
+        self.0.try_update(
             std::sync::atomic::Ordering::AcqRel,
             std::sync::atomic::Ordering::Acquire,
             |current| (current <= 0 || code != 0).then_some(i32::from(code)),

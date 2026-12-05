@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::Resource;
 use playerstate_iw4::UserCmd;
 use sim::ClientAction;
 
@@ -43,7 +42,7 @@ impl ContentFingerprint {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Resource)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MatchDescriptor {
     pub map: u64,
     pub weapons: u64,

@@ -1,7 +1,7 @@
 use super as actors;
 use super::super::{args, triggers};
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 use glam::{Vec2, Vec3};
 
 #[derive(Clone, Debug, Default)]
@@ -43,7 +43,7 @@ fn mask(args: &[Value]) -> Result<u8, String> {
 }
 fn prune(world: &mut World) {
     let at = now(world);
-    let mut r = world.resource_mut::<RoundScript>();
+    let r = &mut world.round_script;
     let entries = std::mem::take(&mut r.bad_places.zones);
     let entries = entries
         .into_iter()
@@ -172,12 +172,12 @@ fn active(world: &World, z: &Zone, team: u8) -> bool {
     z.expires.is_none_or(|end| now(world) < end)
         && (team < 8 && z.teams & (1 << team) != 0)
         && match z.shape {
-            Shape::Brush(id) => world.resource::<RoundScript>().can_receive_call(&id),
+            Shape::Brush(id) => world.round_script.can_receive_call(&id),
             _ => true,
         }
 }
 pub(crate) fn contains(world: &mut World, id: u64, at: [f32; 3]) -> Result<bool, String> {
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     let Some(t) = r.sentients.get(&id).map(|s| team(s.team)) else {
         return Ok(false);
     };
@@ -190,7 +190,7 @@ pub(crate) fn contains(world: &mut World, id: u64, at: [f32; 3]) -> Result<bool,
     Ok(false)
 }
 pub(crate) fn allows_segment(world: &mut World, id: u64, a: [f32; 3], b: [f32; 3]) -> bool {
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     let Some(t) = r.sentients.get(&id).map(|s| team(s.team)) else {
         return true;
     };
@@ -241,7 +241,7 @@ fn install(
         None
     };
     prune(world);
-    let mut r = world.resource_mut::<RoundScript>();
+    let r = &mut world.round_script;
     let zones = &mut r.bad_places.zones;
     let previous = (!name.is_empty())
         .then(|| zones.iter().position(|z| z.name == name))
@@ -345,8 +345,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         if name.is_empty() {
             return Err("BadPlace_Delete requires a nonempty name".into());
         }
-        w.resource_mut::<RoundScript>()
-            .bad_places
+        w.round_script.bad_places
             .zones
             .retain(|z| z.name != name);
         Ok(Value::Undefined)
@@ -372,14 +371,13 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_bad_places", "iw4l.sim").enter();
     prune(world);
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .keys()
         .copied()
         .collect();
     for id in ids {
         let eligible = {
-            let r = world.resource::<RoundScript>();
+            let r = &world.round_script;
             let a = &r.actors[&id];
             a.alive
                 && !a.delayed_death
@@ -394,24 +392,21 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
         if !eligible {
             release(
                 world
-                    .resource_mut::<RoundScript>()
-                    .actors
+                    .round_script.actors
                     .get_mut(&id)
                     .unwrap(),
             );
             continue;
         }
         let Value::Vector(at) = world
-            .resource_mut::<RoundScript>()
-            .object_field(id, "origin")
+            .round_script.object_field(id, "origin")
         else {
             return Err("badplace actor has no origin".into());
         };
         if !contains(world, id, at)? {
             if release(
                 world
-                    .resource_mut::<RoundScript>()
-                    .actors
+                    .round_script.actors
                     .get_mut(&id)
                     .unwrap(),
             ) {
@@ -419,7 +414,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
             }
             continue;
         }
-        let a = &world.resource::<RoundScript>().actors[&id];
+        let a = &world.round_script.actors[&id];
         if let Some(goal) = a.badplace_escape.clone() {
             let path = a.navigation.clone();
             if !contains(world, id, goal.position)?
@@ -429,8 +424,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
             }
         }
         let mut candidates: Vec<_> = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .nodes()
             .iter()
             .enumerate()
@@ -448,7 +442,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
         let mut searched = false;
         let mut search = None;
         for (_, node, position) in candidates {
-            if !actors::cover::claimable(world.resource::<RoundScript>(), id, node) {
+            if !actors::cover::claimable(&world.round_script, id, node) {
                 continue;
             }
             if contains(world, id, position)? {
@@ -482,7 +476,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
         }
         if let Some((goal, route)) = found {
             {
-                let mut r = world.resource_mut::<RoundScript>();
+                let r = &mut world.round_script;
                 let a = r.actors.get_mut(&id).unwrap();
                 actors::arrival::clear(a);
                 actors::reacquire::clear(a, false);
@@ -500,8 +494,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
         } else {
             release(
                 world
-                    .resource_mut::<RoundScript>()
-                    .actors
+                    .round_script.actors
                     .get_mut(&id)
                     .unwrap(),
             );

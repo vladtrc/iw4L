@@ -1,8 +1,6 @@
 use render_scene::TextureHandle;
 use std::sync::Arc;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use gpu_core::wgpu::Face;
 
 use crate::assemble::drawsurf::{
@@ -34,7 +32,7 @@ pub struct WorldPassMaterial {
 
 pub use render_frame::WorldVertexRefusal;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct WorldDrawGpuPlan {
     pub packed_vertices: asset_world::WorldVertexPayload,
 
@@ -268,19 +266,15 @@ impl WorldDrawGpuPlan {
     }
 }
 
-pub(crate) fn build_world_draw_gpu_plan(
-    mut scene: Option<ResMut<WorldScene>>,
-    job: Res<crate::prepare::scene::spawn::WorldSpawnJob>,
-    existing: Option<Res<WorldDrawGpuPlan>>,
-    mut commands: Commands,
-) {
+pub fn build_world_draw_gpu_plan(frontend: &mut crate::RenderFrontendState) {
+    let job = &frontend.world_spawn_job;
     if job.phase != crate::prepare::scene::spawn::WorldSpawnPhase::WorldTess {
         return;
     }
-    if existing.is_some() {
+    if frontend.world_draw_gpu_plan.is_some() {
         return;
     }
-    let Some(scene) = scene.as_mut() else {
+    let Some(scene) = frontend.world_scene.as_mut() else {
         return;
     };
     let (exact, lightmaps, probes) = job.tess_image_handles();
@@ -331,6 +325,5 @@ pub(crate) fn build_world_draw_gpu_plan(
         scene.retained_lightmap_uvs.len(),
         scene.retained_normals.len(),
     );
-    commands
-        .queue(move |world: &mut World| frame::scope::insert(world, plan, frame::MatchScope::Live));
+    frontend.world_draw_gpu_plan = Some(plan);
 }

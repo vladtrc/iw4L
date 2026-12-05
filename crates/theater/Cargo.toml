@@ -7,7 +7,6 @@ description = "Local film editing, timeline navigation and camera tracks."
 
 [dependencies]
 glam.workspace = true
-bevy_app.workspace = true
 bevy_ecs.workspace = true
 tracing.workspace = true
 gpu_core.workspace = true

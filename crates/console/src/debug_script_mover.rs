@@ -1,9 +1,7 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use net::{ClientActionInbox, LocalPresentClient};
+use net::NetState;
 use sim::ClientAction;
 
-use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_debug_script_mover_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("rotatevelocity").is_none() {
@@ -14,13 +12,11 @@ pub(crate) fn register_debug_script_mover_commands(registry: &mut ConsoleRegistr
 }
 
 pub(crate) fn route_debug_script_mover_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
-    local: Res<LocalPresentClient>,
-    authority: Option<Res<net::AuthorityWorld>>,
-    mut inbox: Option<ResMut<ClientActionInbox>>,
+    commands: &[ConsoleCommand],
+    console: &mut ConsoleState,
+    settings: &ConsoleSettings,
+    line: &mut ConsoleLine,
+    net: &mut NetState,
 ) {
     let capacity = settings.log_capacity;
     let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
@@ -29,16 +25,12 @@ pub(crate) fn route_debug_script_mover_commands(
         console.echo(msg, capacity);
     };
 
-    for cmd in events.read() {
+    for cmd in commands {
         if cmd.name != "rotatevelocity" {
             continue;
         }
         if cmd.args.len() != 1 {
-            echo(
-                "usage: rotatevelocity <deg_per_sec>".into(),
-                &mut console,
-                &mut line,
-            );
+            echo("usage: rotatevelocity <deg_per_sec>".into(), console, line);
             continue;
         }
         let speed = match cmd.args[0].parse::<f32>() {
@@ -46,39 +38,31 @@ pub(crate) fn route_debug_script_mover_commands(
             _ => {
                 echo(
                     format!("rotatevelocity: not a finite number `{}`", cmd.args[0]),
-                    &mut console,
-                    &mut line,
+                    console,
+                    line,
                 );
                 continue;
             }
         };
-        if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-            echo(
-                "rotatevelocity: cheats are off".into(),
-                &mut console,
-                &mut line,
-            );
+        if net
+            .authority_world
+            .as_ref()
+            .is_some_and(|a| !a.0.cheats_enabled())
+        {
+            echo("rotatevelocity: cheats are off".into(), console, line);
             continue;
         }
-        let Some(inbox) = inbox.as_deref_mut() else {
-            echo(
-                "rotatevelocity: no action inbox (not a listen host)".into(),
-                &mut console,
-                &mut line,
-            );
-            continue;
-        };
-        if let Err(error) = inbox.push(
-            local.0,
+        if let Err(error) = net.action_inbox.push(
+            net.local_present_client.0,
             ClientAction::BeginScriptMoverRotateVelocity { speed },
         ) {
-            echo(format!("rotatevelocity: {error}"), &mut console, &mut line);
+            echo(format!("rotatevelocity: {error}"), console, line);
             continue;
         }
         echo(
             format!("rotatevelocity: queued speed={speed} (supplied, not randomfloatrange)"),
-            &mut console,
-            &mut line,
+            console,
+            line,
         );
     }
 }

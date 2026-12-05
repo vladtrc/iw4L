@@ -2,9 +2,9 @@ use super::args::{float, int, optional, string, vector};
 use super::natives::player::player;
 use crate::frame::FrameWorld;
 use crate::script::Namespace::{Function, Method};
-use crate::script::{Arc, NativeRegistry, RoundScript, Value};
+use crate::script::{Arc, NativeRegistry, Value};
 use crate::world::ClientId;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use playerstate_iw4::{PlayerState, buttons, weap_flags};
 
 mod pof {
@@ -204,7 +204,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         if !duration.is_finite() || duration < 0.0 || duration > i32::MAX as f32 {
             return Err(format!("invalid stun duration {seconds}"));
         }
-        let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+        let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
         if let Some(ps) = FrameWorld::from_world(world).player_mut(ClientId(client)) {
             ps.stun_time = now.wrapping_add(duration as i32);
         }
@@ -309,8 +309,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let upper_left = [float(args, 1)?, float(args, 2)?];
         let lower_right = [float(args, 3)?, float(args, 4)?];
         let north_yaw = world
-            .resource::<RoundScript>()
-            .engine
+            .round_script.engine
             .worldspawn
             .get("northyaw")
             .and_then(|yaw| yaw.trim().parse::<f32>().ok())
@@ -319,7 +318,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             hud_iw4::compass_map_bounds_from_minimap_corners(upper_left, lower_right, north_yaw)
                 .ok_or("setminimap: the corners enclose no area")?;
         let (upper_left, north, size) = (bounds.upper_left, bounds.north, bounds.world_size);
-        world.resource_mut::<RoundScript>().engine.minimap = Some(MiniMap {
+        world.round_script.engine.minimap = Some(MiniMap {
             upper_left,
             north,
             size,
@@ -353,7 +352,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 }
 
 fn now_ms(world: &World) -> i32 {
-    crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick)
+    crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick)
 }
 
 pub(crate) fn sync_script_locks(world: &mut World) {
@@ -395,13 +394,12 @@ pub(crate) fn select_location(
     }
     let pressed = cmd.buttons & !old_buttons;
     let receiver = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .get(&client)
         .map(|slot| Value::Object(slot.object));
     if let Some(receiver) = receiver {
         if pressed & buttons::LOCATION_SELECT != 0 {
-            let map = world.resource::<RoundScript>().engine.minimap;
+            let map = world.round_script.engine.minimap;
             let loc = |byte: u8| (f32::from(byte as i8) + 128.0) / 255.0;
             let location = map.map_or([0.0; 3], |map| {
                 let x = loc(cmd.selected_location[0]) * map.size[0];
@@ -455,8 +453,7 @@ pub(crate) fn command_buttons(command: &str) -> u32 {
 fn raise_commands(world: &mut World, client: u32, fired: impl Fn(&str) -> bool) {
     let Some((receiver, notifies)) =
         world
-            .resource::<RoundScript>()
-            .players
+            .round_script.players
             .get(&client)
             .map(|slot| {
                 let notifies: Vec<Arc<str>> = slot

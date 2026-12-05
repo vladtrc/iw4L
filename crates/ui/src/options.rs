@@ -1,9 +1,11 @@
-use bevy_ecs::prelude::*;
-use frame::window::PresentMode;
-use frame::window::WindowRuntime;
 use std::collections::BTreeMap;
 
-#[derive(Resource, Clone, Debug, Default)]
+use frame::FrameState;
+use frame::window::PresentMode;
+
+use crate::UiState;
+
+#[derive(Clone, Debug, Default)]
 pub struct BindingView {
     pub chords: BTreeMap<u32, String>,
     pub listening: Option<u32>,
@@ -19,7 +21,6 @@ impl BindingView {
     }
 }
 
-#[derive(Resource)]
 pub struct PresentModeOverride(pub PresentMode);
 
 #[derive(Default)]
@@ -28,14 +29,11 @@ pub struct WindowControlRuntime {
 }
 
 impl WindowControlRuntime {
-    pub fn apply(&mut self, world: &mut World) {
-        let Some(settings) = world.get_resource::<frame::GameSettings>() else {
-            return;
-        };
+    pub fn apply(&mut self, frame: &mut FrameState, ui: &UiState) {
+        let settings = frame.settings.get();
         let (resolution, fullscreen, vsync) =
             (settings.resolution, settings.fullscreen, settings.vsync);
-        let present_override = world.get_resource::<PresentModeOverride>();
-        let present_mode = present_override.map_or_else(
+        let present_mode = ui.present_mode_override.as_ref().map_or_else(
             || {
                 if vsync {
                     PresentMode::AutoVsync
@@ -49,7 +47,7 @@ impl WindowControlRuntime {
         if self.applied.as_ref() == Some(&display) {
             return;
         }
-        let Some(mut runtime) = world.get_resource_mut::<WindowRuntime>() else {
+        let Some(runtime) = frame.window.as_mut() else {
             return;
         };
         let window = &mut runtime.window;

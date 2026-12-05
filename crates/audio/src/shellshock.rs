@@ -1,13 +1,13 @@
 use asset_core::FamilyId;
-use bevy_ecs::prelude::*;
-use frame::{AppScreen, LifeEnded};
+use frame::{AppScreen, FrameState};
 use hud_iw4::shellshock_remaining_ms;
-use net::{FrameClock, LocalPresentClient, PresentedSnapshot};
+use net::NetState;
 
+use crate::AudioState;
 use crate::sources::{DesiredSource, SourceCueRequest, SourceKey};
-use crate::{PlayAlias, SND_ENT_LOCAL, playback::SoundBank};
+use crate::{PlayAlias, SND_ENT_LOCAL};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ShellshockSources {
     pub source: Option<DesiredSource>,
     context: Option<(u32, u32)>,
@@ -15,119 +15,114 @@ pub(crate) struct ShellshockSources {
     was_active: bool,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct ShellshockPlayer<'w> {
-    bank: Option<Res<'w, SoundBank>>,
-    runtime: Res<'w, crate::AudioRuntime>,
-    sources: ResMut<'w, ShellshockSources>,
-    play: MessageWriter<'w, crate::AliasCommand>,
-}
-
-impl ShellshockPlayer<'_> {
-    fn update(
-        &mut self,
-        died: &mut MessageReader<LifeEnded>,
-        screen: Option<Res<AppScreen>>,
-        cg_clock: Option<Res<FrameClock>>,
-        presented: Option<Res<PresentedSnapshot>>,
-        local: Option<Res<LocalPresentClient>>,
-    ) {
-        let local_id = local.as_ref().map(|l| l.0.0);
-        let life = local.as_ref().and_then(|local| {
-            presented
-                .as_ref()?
-                .snapshot()?
-                .meta
-                .for_client(local.0)
-                .map(|meta| meta.life_sequence.0)
-        });
-        let died = died
-            .read()
-            .any(|ev| local_id == Some(ev.client) && life == Some(ev.life));
-        if !screen.is_some_and(|s| matches!(*s, AppScreen::InGame)) {
-            self.sources.source = None;
-            self.sources.context = None;
-            self.sources.was_active = false;
-            return;
-        }
-        let (Some(cg_clock), Some(presented), Some(local)) = (cg_clock, presented, local) else {
-            self.sources.source = None;
-            self.sources.context = None;
-            self.sources.was_active = false;
-            return;
-        };
-        let context = (local.0.0, life.unwrap_or(0));
-        if self.sources.context != Some(context) {
-            self.sources.source = None;
-            self.sources.was_active = false;
-            self.sources.context = Some(context);
-        }
-        let alive = presented.alive_player(local.0).is_some();
-        let remaining = presented
-            .player(local.0)
-            .map(|ps| {
-                shellshock_remaining_ms(cg_clock.time(), ps.shellshock_time, ps.shellshock_duration)
-            })
-            .unwrap_or(0);
-        let Some(parms) = presented
-            .shellshock(local.0)
-            .map(|shock| shock.sound.clone())
-        else {
-            self.sources.source = None;
-            self.sources.was_active = false;
-            return;
-        };
-        let want = remaining > 0 && parms.affect && alive && !died;
-        if want {
-            let same = self
-                .sources
-                .source
-                .as_ref()
-                .is_some_and(|source| source.cue.alias == parms.loop_alias);
-            if !same {
-                self.sources.source = None;
-                if let Some(bank) = self.bank.as_ref()
-                    && let Some(cue) = self.runtime.source_cue(SourceCueRequest {
-                        bank: bank.0.clone(),
-                        namespace: FamilyId::IW4,
-                        alias: parms.loop_alias.clone(),
-                        emitter: Some(local.0.0),
+pub(crate) fn update_shellshock_tinnitus(
+    frame: &FrameState,
+    net: &NetState,
+    audio: &mut AudioState,
+) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    let runs_client = frame.role.runs_client();
+    let local_id = runs_client.then_some(net.local_present_client.0.0);
+    let life = runs_client.then_some(net.local_present_client.0).and_then(|local| {
+        net.presented
+            .snapshot()?
+            .meta
+            .for_client(local)
+            .map(|meta| meta.life_sequence.0)
+    });
+    let died = frame
+        .life_ended
+        .read(&mut audio.life_ended_shellshock_cursor)
+        .any(|ev| local_id == Some(ev.client) && life == Some(ev.life));
+    if !matches!(frame.screen, AppScreen::InGame) || !runs_client {
+        audio.shellshock_sources.source = None;
+        audio.shellshock_sources.context = None;
+        audio.shellshock_sources.was_active = false;
+        return;
+    }
+    let local = net.local_present_client.0;
+    let context = (local.0, life.unwrap_or(0));
+    if audio.shellshock_sources.context != Some(context) {
+        audio.shellshock_sources.source = None;
+        audio.shellshock_sources.was_active = false;
+        audio.shellshock_sources.context = Some(context);
+    }
+    let alive = net.presented.alive_player(local).is_some();
+    let remaining = net
+        .presented
+        .player(local)
+        .map(|ps| {
+            shellshock_remaining_ms(
+                net.frame_clock.time(),
+                ps.shellshock_time,
+                ps.shellshock_duration,
+            )
+        })
+        .unwrap_or(0);
+    let Some(parms) = net
+        .presented
+        .shellshock(local)
+        .map(|shock| shock.sound.clone())
+    else {
+        audio.shellshock_sources.source = None;
+        audio.shellshock_sources.was_active = false;
+        return;
+    };
+    let want = remaining > 0 && parms.affect && alive && !died;
+    if want {
+        let same = audio
+            .shellshock_sources
+            .source
+            .as_ref()
+            .is_some_and(|source| source.cue.alias == parms.loop_alias);
+        if !same {
+            audio.shellshock_sources.source = None;
+            if let Some(bank) = audio.sound_bank.as_ref()
+                && let Some(cue) = runtime.source_cue(SourceCueRequest {
+                    bank: bank.0.clone(),
+                    namespace: FamilyId::IW4,
+                    alias: parms.loop_alias.clone(),
+                    emitter: Some(local.0),
+                    scope: crate::backend::AudioScope::Match,
+                    group: None,
+                })
+            {
+                audio.shellshock_sources.next_version = audio
+                    .shellshock_sources
+                    .next_version
+                    .checked_add(1)
+                    .expect("source version exhausted");
+                audio.shellshock_sources.source = Some(DesiredSource {
+                    key: SourceKey {
                         scope: crate::backend::AudioScope::Match,
-                        group: None,
-                    })
-                {
-                    self.sources.next_version = self
-                        .sources
-                        .next_version
-                        .checked_add(1)
-                        .expect("source version exhausted");
-                    self.sources.source = Some(DesiredSource {
-                        key: SourceKey {
-                            scope: crate::backend::AudioScope::Match,
-                            object: u64::from(local.0.0),
-                            slot: 5,
-                        },
-                        version: self.sources.next_version,
-                        cue,
-                        origin_inches: None,
-                        start_frame: self.runtime.audio_frame(),
-                        gain: 1.0,
-                        rate: 1.0,
-                        audible: true,
-                    });
-                }
+                        object: u64::from(local.0),
+                        slot: 5,
+                    },
+                    version: audio.shellshock_sources.next_version,
+                    cue,
+                    origin_inches: None,
+                    start_frame: runtime.audio_frame(),
+                    gain: 1.0,
+                    rate: 1.0,
+                    audible: true,
+                });
             }
-            self.sources.was_active = true;
-            return;
         }
-        if self.sources.was_active {
-            self.sources.source = None;
-            let alias = if died || !alive {
-                &parms.abort_alias
-            } else {
-                &parms.end_alias
-            };
-            self.play.write(crate::AliasCommand::Play(PlayAlias {
+        audio.shellshock_sources.was_active = true;
+        return;
+    }
+    if audio.shellshock_sources.was_active {
+        audio.shellshock_sources.source = None;
+        let alias = if died || !alive {
+            &parms.abort_alias
+        } else {
+            &parms.end_alias
+        };
+        audio
+            .alias_commands
+            .write(crate::AliasCommand::Play(PlayAlias {
                 event: None,
                 namespace: FamilyId::IW4,
                 alias: alias.to_owned(),
@@ -135,18 +130,6 @@ impl ShellshockPlayer<'_> {
                 origin_inches: None,
                 snd_ent: Some(SND_ENT_LOCAL),
             }));
-        }
-        self.sources.was_active = false;
     }
-}
-
-pub(crate) fn update_shellshock_tinnitus(
-    mut died: MessageReader<LifeEnded>,
-    screen: Option<Res<AppScreen>>,
-    cg_clock: Option<Res<FrameClock>>,
-    presented: Option<Res<PresentedSnapshot>>,
-    local: Option<Res<LocalPresentClient>>,
-    mut player: ShellshockPlayer,
-) {
-    player.update(&mut died, screen, cg_clock, presented, local);
+    audio.shellshock_sources.was_active = false;
 }

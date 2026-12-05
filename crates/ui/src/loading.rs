@@ -1,15 +1,15 @@
-use frame::window::WindowRuntime;
+use frame::FrameState;
 use gpu_core::colour::Rgba;
-use render_scene::camera_state::{Camera, Camera2d, ClearColorConfig};
-use render_scene::{NativeDevice, NativeQueue};
+use render_scene::camera_state::ClearColorConfig;
+use render_scene::{OverlayCameraSlot, RenderSceneState, SceneCameras};
 use std::time::Duration;
 
 use async_task::Task;
-use bevy_ecs::prelude::*;
 use futures_lite::future;
 
+use crate::UiState;
 use crate::native_ui::{
-    NativeUi, NativeUiFont, TextureHandle,
+    TextureHandle,
     canvas::{Canvas, text_width},
 };
 use gpu_core::texture::{NativeTexture, TextureUpload};
@@ -21,53 +21,34 @@ pub use assets::{LoadingPreviewSource, LoadingScreen};
 
 use crate::load_table::{RowState, format_elapsed, project, total_elapsed};
 
-#[derive(Component)]
-pub(crate) struct LoadingRoot;
-
-#[derive(Component)]
-pub(crate) struct LoadingOverlayTitle(String, u64);
-
-#[derive(Component)]
-pub(crate) struct LoadingCamera;
-
-#[derive(Component)]
-pub(crate) struct OverlayUiCamera;
-
-fn spawn_overlay_ui_camera(commands: &mut Commands) {
-    commands.spawn((
-        Camera2d,
-        Camera(render_scene::camera_state::CameraState {
-            order: 200,
-
-            clear_color: ClearColorConfig::Custom(Rgba::TRANSPARENT),
-            ..Default::default()
-        }),
-        crate::UiCamera,
-        OverlayUiCamera,
-    ));
+fn ensure_overlay_ui_camera(cameras: &mut SceneCameras) {
+    if cameras.overlay_ui.is_none() {
+        cameras.overlay_ui = Some(OverlayCameraSlot::overlay_2d(
+            render_scene::camera_state::CameraState {
+                order: 200,
+                clear_color: ClearColorConfig::Custom(Rgba::TRANSPARENT),
+                ..Default::default()
+            },
+            true,
+        ));
+    }
 }
 
 pub(crate) fn dismiss_loading_overlay(
-    commands: &mut Commands,
-    chrome: impl IntoIterator<Item = Entity>,
-    overlay_cams: impl IntoIterator<Item = Entity>,
+    session: &mut session::SessionState,
+    ui: &mut UiState,
+    cameras: &mut SceneCameras,
     spawn_console_camera: bool,
 ) {
-    for entity in chrome {
-        commands.entity(entity).try_despawn();
+    cameras.loading_overlay = None;
+    cameras.loading = None;
+    if spawn_console_camera {
+        ensure_overlay_ui_camera(cameras);
+    } else {
+        cameras.overlay_ui = None;
     }
-    let mut overlay_n = 0usize;
-    for entity in overlay_cams {
-        overlay_n += 1;
-        if !spawn_console_camera {
-            commands.entity(entity).try_despawn();
-        }
-    }
-    commands.remove_resource::<frame::FrameValue<LoadingScreen>>();
-    commands.remove_resource::<frame::FrameValue<LoadingPreviewSource>>();
-    if spawn_console_camera && overlay_n == 0 {
-        spawn_overlay_ui_camera(commands);
-    }
+    session.loading_screen = None;
+    ui.loading_preview_source = None;
 }
 
 struct LoadingPreviewTask {
@@ -130,65 +111,54 @@ pub struct LoadingRuntime {
 }
 
 impl LoadingRuntime {
-    pub fn prepare(&mut self, world: &mut World) {
-        if !world.contains_resource::<NativeUi>() {
-            return;
-        }
-        let Some(screen) = world.get_resource::<frame::FrameValue<LoadingScreen>>() else {
+    pub fn prepare(
+        &mut self,
+        scene: &mut RenderSceneState,
+        session: &session::SessionState,
+        ui: &UiState,
+    ) {
+        let Some(screen) = session.loading_screen.as_ref() else {
             self.task = None;
             return;
         };
         let title = screen.title().to_owned();
         let mode = screen.mode_label().to_owned();
         let progress = screen.progress.clone();
-        let publication = world
-            .get_resource::<frame::FrameValue<assets::ActiveUiImages>>()
+        let publication = session
+            .active_ui_images
+            .as_ref()
             .map(|publication| publication.0.clone());
         let publication_id = publication.as_ref().map_or(0, |p| p.id());
-        let mut existing =
-            world.query_filtered::<(Entity, Option<&LoadingOverlayTitle>), With<LoadingRoot>>();
-        let mut cameras = world.query_filtered::<Entity, With<LoadingCamera>>();
-        let mut overlays = world.query_filtered::<Entity, With<OverlayUiCamera>>();
-        if existing.iter(world).any(|(_, owner)| {
-            owner.is_some_and(|owner| owner.0 == title && owner.1 == publication_id)
-        }) && overlays.iter(world).next().is_none()
+        let cameras = &mut scene.cameras;
+        if cameras
+            .loading_overlay
+            .as_ref()
+            .is_some_and(|(t, id)| *t == title && *id == publication_id)
+            && cameras.overlay_ui.is_none()
         {
             return;
         }
-        if existing.iter(world).next().is_none() {
+        if cameras.loading_overlay.is_none() {
             self.task = None;
         }
-        let stale: Vec<_> = existing
-            .iter(world)
-            .map(|(entity, _)| entity)
-            .chain(cameras.iter(world))
-            .chain(overlays.iter(world))
-            .collect();
         self.canvas = LoadingCanvasState::default();
-        for entity in stale {
-            world.despawn(entity);
-        }
-        world.spawn((
-            Camera2d,
-            Camera(render_scene::camera_state::CameraState {
+        cameras.overlay_ui = None;
+        cameras.loading = Some(OverlayCameraSlot::overlay_2d(
+            render_scene::camera_state::CameraState {
                 order: 100,
                 clear_color: ClearColorConfig::Custom(LOADING_CLEAR),
                 ..Default::default()
-            }),
-            crate::UiCamera,
-            LoadingCamera,
+            },
+            true,
         ));
-        world.spawn((
-            LoadingRoot,
-            LoadingOverlayTitle(title.clone(), publication_id),
-        ));
+        cameras.loading_overlay = Some((title.clone(), publication_id));
         diag::info!(
             Ui,
             "loading: screen spawned (title=`{}`, mode=`{}`)",
             title,
             mode
         );
-        if let Some(source) = world.get_resource::<frame::FrameValue<LoadingPreviewSource>>()
+        if let Some(source) = ui.loading_preview_source.as_ref()
             && let Some(publication) = publication
         {
             let same = self.task.as_ref().is_some_and(|task| {
@@ -200,13 +170,16 @@ impl LoadingRuntime {
         }
     }
 
-    pub fn update(&mut self, world: &mut World) {
-        if !world.contains_resource::<NativeUi>() {
-            return;
-        }
-        self.prepare(world);
-        self.poll(world);
-        self.draw(world);
+    pub fn update(
+        &mut self,
+        frame: &FrameState,
+        scene: &mut RenderSceneState,
+        session: &mut session::SessionState,
+        ui: &mut UiState,
+    ) {
+        self.prepare(scene, session, ui);
+        self.poll(scene, session, ui);
+        self.draw(frame, scene, session, ui);
     }
 }
 
@@ -297,7 +270,12 @@ fn bilinear(pixels: &[u8], width: u32, height: u32, x: f64, y: f64) -> [u8; 4] {
 }
 
 impl LoadingRuntime {
-    fn poll(&mut self, world: &mut World) {
+    fn poll(
+        &mut self,
+        scene: &RenderSceneState,
+        session: &mut session::SessionState,
+        ui: &UiState,
+    ) {
         let Some(task) = self.task.as_mut() else {
             return;
         };
@@ -306,25 +284,25 @@ impl LoadingRuntime {
         };
         let identity = task.identity.clone();
         self.task = None;
-        let Some(source) = world.get_resource::<frame::FrameValue<LoadingPreviewSource>>() else {
+        let Some(source) = ui.loading_preview_source.as_ref() else {
             return;
         };
         if !identity.matches(source)
-            || world
-                .get_resource::<frame::FrameValue<assets::ActiveUiImages>>()
+            || session
+                .active_ui_images
+                .as_ref()
                 .is_none_or(|publication| publication.0.id() != identity.publication_id)
         {
             return;
         }
-        if !world.contains_resource::<frame::FrameValue<LoadingScreen>>() {
+        if session.loading_screen.is_none() {
             return;
         }
-        let mut roots = world.query_filtered::<Entity, With<LoadingRoot>>();
-        let root = roots.single(world);
-        let device = world.get_resource::<NativeDevice>();
-        let queue = world.get_resource::<NativeQueue>();
-        match (decoded, root) {
-            (Some((width, height, pixels)), Ok(_)) => {
+        let has_root = scene.cameras.loading_overlay.is_some();
+        let device = scene.device();
+        let queue = scene.queue();
+        match (decoded, has_root) {
+            (Some((width, height, pixels)), true) => {
                 let (Some(device), Some(queue)) = (device, queue) else {
                     return;
                 };
@@ -359,15 +337,15 @@ impl LoadingRuntime {
                         retain_cpu: false,
                     },
                 ));
-                world
-                    .resource_mut::<frame::FrameValue<LoadingScreen>>()
-                    .mark_preview_ready();
+                if let Some(screen) = session.loading_screen.as_mut() {
+                    screen.mark_preview_ready();
+                }
                 diag::info!(Ui, "loading: map preview ready ({width}x{height})");
             }
             (None, _) => {
                 diag::info!(Ui, "loading: no map preview in IWD (keeping solid color)");
             }
-            (_, Err(_)) => {}
+            (_, false) => {}
         }
     }
 }
@@ -420,44 +398,41 @@ impl LoadingCanvasState {
 }
 
 impl LoadingRuntime {
-    fn draw(&mut self, world: &mut World) {
-        let Some(mut screen) = world.get_resource_mut::<frame::FrameValue<LoadingScreen>>() else {
-            world
-                .resource_mut::<NativeUi>()
+    fn draw(
+        &mut self,
+        frame: &FrameState,
+        scene: &mut RenderSceneState,
+        session: &mut session::SessionState,
+        ui: &mut UiState,
+    ) {
+        let Some(screen) = session.loading_screen.as_mut() else {
+            ui.native_ui
                 .set(crate::native_ui::UiCanvasSlot::Loading, None);
             self.canvas = LoadingCanvasState::default();
             return;
         };
         screen.tick_elapsed();
         if screen.is_complete() {
-            world
-                .resource_mut::<NativeUi>()
+            ui.native_ui
                 .set(crate::native_ui::UiCanvasSlot::Loading, None);
             self.canvas = LoadingCanvasState::default();
             self.task = None;
-            let mut roots =
-                world.query_filtered::<Entity, Or<(With<LoadingRoot>, With<LoadingCamera>)>>();
-            let chrome: Vec<_> = roots.iter(world).collect();
-            let mut commands = world.commands();
-            dismiss_loading_overlay(&mut commands, chrome, std::iter::empty(), true);
-            world.flush();
+            scene.cameras.loading_overlay = None;
+            scene.cameras.loading = None;
+            ensure_overlay_ui_camera(&mut scene.cameras);
+            session.loading_screen = None;
+            ui.loading_preview_source = None;
             diag::info!(Ui, "loading: screen dismissed");
             return;
         }
-        let screen = world.resource::<frame::FrameValue<LoadingScreen>>();
-        let load = world.get_resource::<frame::FrameValue<assets::LoadRuntime>>();
-        self.canvas
-            .refresh(screen, load.and_then(|state| state.process.as_ref()));
-        let Some(window) = world
-            .get_resource::<WindowRuntime>()
-            .map(|runtime| &runtime.window)
-        else {
-            world
-                .resource_mut::<NativeUi>()
+        let screen = session.loading_screen.as_ref().expect("loading screen");
+        self.canvas.refresh(screen, session.load_runtime.process.as_ref());
+        let Some(window) = frame.window.as_ref().map(|runtime| &runtime.window) else {
+            ui.native_ui
                 .set(crate::native_ui::UiCanvasSlot::Loading, None);
             return;
         };
-        let font = world.resource::<NativeUiFont>();
+        let font = &ui.font;
         let (w, h) = (window.width(), window.height());
         let mut canvas = Canvas::new(w, h);
         canvas.rect([0., 0., w, h], rgba(LOADING_CLEAR));
@@ -541,7 +516,7 @@ impl LoadingRuntime {
             );
             shadow(&mut canvas, unit_x + 6., y, STATUS_FONT_PX, *color, unit);
         }
-        world.resource_mut::<NativeUi>().set(
+        ui.native_ui.set(
             crate::native_ui::UiCanvasSlot::Loading,
             Some(Arc::new(canvas)),
         );

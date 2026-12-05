@@ -2,8 +2,8 @@ use crate::ProjectileId;
 use crate::bullet_collision::{CONTENTS_SKY, ColliderId, MASK_BULLET_WORLD, TraceOutcome};
 use crate::frame::FrameWorld;
 use crate::match_state::ClientLifecycle;
+use crate::carrier::SimWorld;
 use crate::world::{ClientId, Tick};
-use bevy_ecs::prelude::{Resource, World};
 
 const PITCH_RANGE: [f32; 2] = [1.0, 87.0];
 const PITCH_RATE: f32 = 15.0;
@@ -16,11 +16,11 @@ const SKY_CEILING_MIN_NORMAL_Z: f32 = 0.7;
 
 // The mark is kept for the missile's whole flight. The pilot's control link is
 // dropped when the pilot dies, and the missile must still pass the sky ceiling then.
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct RemoteMissiles(Vec<ProjectileId>);
 
-pub(crate) fn mark_remote(world: &mut World, id: ProjectileId) {
-    let mut marked = world.get_resource_or_insert_with(RemoteMissiles::default);
+pub(crate) fn mark_remote(world: &mut SimWorld, id: ProjectileId) {
+    let marked = world.remote_missiles.get_or_insert_with(RemoteMissiles::default);
     if !marked.0.contains(&id) {
         marked.0.push(id);
     }
@@ -28,13 +28,14 @@ pub(crate) fn mark_remote(world: &mut World, id: ProjectileId) {
 
 pub(crate) fn is_remote(world: &FrameWorld, id: ProjectileId) -> bool {
     world
-        .ecs_ref()
-        .get_resource::<RemoteMissiles>()
+        .world_ref()
+        .remote_missiles
+        .as_ref()
         .is_some_and(|marked| marked.0.contains(&id))
 }
 
 fn forget_gone_missiles(world: &mut FrameWorld) {
-    let marked = match world.ecs().get_resource::<RemoteMissiles>() {
+    let marked = match world.world_ref().remote_missiles.as_ref() {
         Some(marked) if !marked.0.is_empty() => marked.0.clone(),
         _ => return,
     };
@@ -45,7 +46,12 @@ fn forget_gone_missiles(world: &mut FrameWorld) {
         }
     });
     if flying.len() != marked.len() {
-        world.ecs().resource_mut::<RemoteMissiles>().0 = flying;
+        world
+            .world()
+            .remote_missiles
+            .as_mut()
+            .expect("remote missiles")
+            .0 = flying;
     }
 }
 

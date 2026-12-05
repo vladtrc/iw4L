@@ -2,7 +2,6 @@ use std::sync::Arc;
 
 use asset_world::{ClipCollision, ClipSweepHit};
 use assets::PreparedWeapons;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use entity_iw4::{EntityState, Trajectory, evaluate_trajectory};
 use net::PresentedSnapshot;
@@ -10,7 +9,7 @@ use playerstate_iw4::{ENTITYNUM_NONE, KillCamMode};
 use render_scene::WorldCameraPose;
 use sim::ClientId;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct KillcamCamera {
     entity: Option<i32>,
     generation: Option<u32>,
@@ -59,7 +58,7 @@ fn look_angles(direction: Vec3) -> [f32; 3] {
 /// The projectile_flight atlas the match runs on (a merged map): the clip of each
 /// world but the match's own (world 0, `None`), by world, and the doors
 /// between them. The killcam camera follows its entity through the doors.
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct AtlasClips {
     pub clips: Vec<Option<Arc<ClipCollision>>>,
     pub doors: Vec<render_frame::PortalPair>,

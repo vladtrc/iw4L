@@ -1,4 +1,3 @@
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use frame::{UiMenuDvars, UiMenuRequest, UiPartyState};
@@ -128,7 +127,7 @@ pub(crate) fn route(
     settings: Res<frame::GameSettings>,
     frontend: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
     mut services: LobbyServices,
-    mut cheats: Option<ResMut<sim::HostCheats>>,
+    mut cheats: Option<ResMut<frame::FrameValue<sim::HostCheats>>>,
     mut state: Local<FrontendState>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
 ) {
@@ -154,7 +153,7 @@ pub(crate) fn route(
     }
     if returned_from_world {
         commands.remove_resource::<frame::HostMatchRules>();
-        commands.remove_resource::<sim::HostGameModeSelection>();
+        commands.remove_resource::<frame::FrameValue<sim::HostGameModeSelection>>();
         if match_ended
             && party.in_lobby
             && party.is_host
@@ -405,7 +404,7 @@ pub(crate) fn route(
                         transition
                             .request_zone(map.clone())
                             .map_err(|error| error.to_string())?;
-                        commands.insert_resource(mode);
+                        commands.insert_resource(frame::FrameValue::wrap(mode));
                         echo.write(format!("menu: starting {map} {}", mode.token()));
                     }
                 }

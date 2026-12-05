@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) fn active(world: &World) -> bool {
-    world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign
+    world.round_script.profile == asset_core::RuntimeProfile::Campaign
 }
 
 fn require_campaign(world: &World) -> Result<(), String> {
@@ -111,7 +111,7 @@ pub(super) fn add(world: &mut World, args: &[Value]) -> Result<Value, String> {
         .transpose()?;
     let icon = (args.len() > 4).then(|| icon_value(args, 4)).transpose()?;
     {
-        let mut row = objective(world, index);
+        let row = objective(world, index);
         row.state = state;
         if let Some(text) = &text {
             row.campaign.text.clone_from(text);
@@ -160,7 +160,7 @@ pub(super) fn position(
         return Err("illegal objective position index".into());
     }
     let position = position_value(args, if additional { 2 } else { 1 })?;
-    let mut row = objective(world, index);
+    let row = objective(world, index);
     row.campaign.positions[slot as usize] = Some(position);
     if !additional {
         row.entity = None;
@@ -182,7 +182,7 @@ pub(super) fn on_entity(world: &mut World, args: &[Value]) -> Result<Value, Stri
         return Err("objective offset must be finite".into());
     }
     let offset = offset.map(|v| format!("{v:.2}").parse().unwrap_or(0.));
-    let mut row = objective(world, index);
+    let row = objective(world, index);
     row.entity = Some(target);
     row.campaign.offset = offset;
     Ok(Value::Undefined)
@@ -193,7 +193,7 @@ fn set_string(world: &mut World, args: &[Value], message: bool) -> Result<Value,
     let index = index(args)?;
     let text = construct(&args[1..], 1023)?;
     let state = {
-        let mut row = objective(world, index);
+        let row = objective(world, index);
         row.campaign.text.clone_from(&text);
         row.state
     };
@@ -221,8 +221,7 @@ fn current(
             objective(world, index).state = ObjectiveState::Current;
         } else if !additional
             && let Some(row) = world
-                .resource_mut::<RoundScript>()
-                .engine
+                .round_script.engine
                 .objectives
                 .get_mut(&index)
             && row.state == ObjectiveState::Current
@@ -283,7 +282,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Function, "objective_ring", |world, _, args| {
         require_campaign(world)?;
         let index = index(args)?;
-        let mut row = objective(world, index);
+        let row = objective(world, index);
         row.campaign.ring = !row.campaign.ring;
         Ok(Value::Undefined)
     });

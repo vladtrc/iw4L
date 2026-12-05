@@ -1,5 +1,3 @@
-use bevy_ecs::prelude::DetectChangesMut;
-
 pub use super::sun_shadow_clip::{
     SunShadowClipInput, SunShadowFrustumRays, sun_shadow_clip_planes, sun_shadow_frustum_rays,
 };
@@ -582,22 +580,24 @@ pub fn sun_shadow_frame_for_view(
     )
 }
 
-pub(crate) fn publish_sun_shadow_frame(
-    dir_light: Option<bevy_ecs::prelude::Res<crate::prepare::scene::world::MapDirPrimaryLight>>,
-    prepared: bevy_ecs::prelude::Res<crate::prepare::scene::view_parms::PreparedSceneView>,
-    scene: Option<bevy_ecs::prelude::Res<crate::prepare::scene::world::WorldScene>>,
-    shadows: bevy_ecs::prelude::Res<render_scene::SmEnableDvar>,
-    sun_shadows: bevy_ecs::prelude::Res<render_scene::SmSunEnableDvar>,
-    mut published: bevy_ecs::prelude::ResMut<render_scene::PreparedSunShadowFrame>,
-    mut previous_world: bevy_ecs::prelude::Local<Option<usize>>,
+pub fn publish_sun_shadow_frame(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
+    let dir_light = frontend.map_dir_primary_light.as_ref();
+    let prepared = &scene_state.prepared_scene_view;
+    let scene = frontend.world_scene.as_ref();
+    let shadows = &scene_state.sm_enable;
+    let sun_shadows = &scene_state.sm_sun_enable;
+    let published = &mut scene_state.prepared_sun_shadow_frame;
+    let previous_world = &mut frontend.sun_shadow_previous_world;
     let enabled = prepared.ready
         && shadows.enabled.unwrap_or(lighting_iw4::SM_ENABLE_DEFAULT)
         && sun_shadows
             .enabled
             .unwrap_or(lighting_iw4::SM_SUN_ENABLE_DEFAULT);
     let next = if enabled {
-        scene.as_deref().and_then(|scene| {
+        scene.and_then(|scene| {
             let world = prepared
                 .physical_world
                 .min(scene.portal_worlds.saturating_sub(1));
@@ -608,7 +608,7 @@ pub(crate) fn publish_sun_shadow_frame(
                 .flatten()
                 .or_else(|| (world == 0).then_some(scene.world_bounds).flatten())?;
             let direction = if world == 0 {
-                dir_light.as_deref().map(|light| light.direction)
+                dir_light.map(|light| light.direction)
             } else {
                 scene
                     .cull
@@ -631,7 +631,7 @@ pub(crate) fn publish_sun_shadow_frame(
             }
             Some(sun_shadow_frame_for_view(
                 direction,
-                &prepared,
+                prepared,
                 bounds,
                 scene.sun_sample_size_near,
             ))
@@ -639,5 +639,8 @@ pub(crate) fn publish_sun_shadow_frame(
     } else {
         None
     };
-    published.set_if_neq(render_scene::PreparedSunShadowFrame(next));
+    let candidate = render_scene::PreparedSunShadowFrame(next);
+    if *published != candidate {
+        *published = candidate;
+    }
 }

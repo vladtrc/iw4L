@@ -2,7 +2,6 @@ use std::collections::HashSet;
 
 use asset_core::{AssetKey, AssetKind};
 use asset_game::WeaponRegistry;
-use bevy_ecs::prelude::Resource;
 
 pub const SESSION_MANIFEST_SCHEME: u32 = 3;
 
@@ -48,7 +47,7 @@ pub struct SessionWeaponManifestRow {
     pub presentation: ManifestFact<u64>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Resource)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionContentManifest {
     pub scheme: u32,
     pub ruleset: RuntimeRuleset,

@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::*;
 pub use runtime_contracts::session::*;
 pub use runtime_contracts::session::{
     ClassSelectHandoff as ClassSelectHandoffValue, HudInputView as HudInputViewValue,
@@ -66,7 +65,7 @@ impl AppScreen {
     };
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ViewSubject(pub ViewSubjectValue);
 impl std::ops::Deref for ViewSubject {
     type Target = ViewSubjectValue;
@@ -79,7 +78,7 @@ impl ViewSubject {
     pub const None: Self = Self(ViewSubjectValue::None);
 }
 
-#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HostClassLoadouts {
     pub slots: Vec<HostClassSlot>,
 }
@@ -111,11 +110,8 @@ impl Default for HostClassLoadouts {
     }
 }
 
-#[derive(Component)]
-pub struct UiCamera;
-
-#[derive(Component, Clone)]
-pub struct DisplayEncodedCamera;
+#[derive(Clone, Copy, Debug, Default)]
+pub struct AudioListenerPose(pub Option<crate::pose::LocalPose>);
 
 pub type Headless = crate::FrameValue<runtime_contracts::session::Headless>;
 #[allow(non_upper_case_globals)]

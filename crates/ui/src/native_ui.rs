@@ -1,21 +1,20 @@
-//! Explicit canvas rendering, with a temporary frame storage adapter.
-use render_scene::camera_state::{Camera, RenderTarget};
+//! Explicit canvas rendering on top of the native render layer.
 use std::sync::Arc;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::render_runtime::{
-    NativeFrameLayer, NativeLayerFrame, NativeLayerTransfer, NativeRenderRegistration, native_view_id,
-};
+use frame::FrameState;
+use frame::render_runtime::{NativeFrameLayer, NativeLayerFrame, NativeViewId};
 use gpu_core::canvas::Canvas;
 use render_contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
+use render_scene::RenderSceneState;
+use render_scene::camera_state::{Camera, RenderTarget};
+
+use crate::UiState;
 
 pub use gpu_core::canvas;
 pub use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
 
 pub const FONT_BYTES: &[u8] = include_bytes!("../assets/OpenMono-Regular.ttf");
 
-#[derive(Resource)]
 pub struct NativeUiFont(pub ab_glyph::FontArc);
 
 impl Default for NativeUiFont {
@@ -40,8 +39,15 @@ pub enum UiCanvasSlot {
 
 impl UiCanvasSlot {
     const ALL: [Self; 9] = [
-        Self::Chat, Self::Gap, Self::Loading, Self::TheaterBrowser, Self::TheaterSeek,
-        Self::Theater, Self::Video, Self::Diagnostics, Self::Console,
+        Self::Chat,
+        Self::Gap,
+        Self::Loading,
+        Self::TheaterBrowser,
+        Self::TheaterSeek,
+        Self::Theater,
+        Self::Video,
+        Self::Diagnostics,
+        Self::Console,
     ];
 
     fn group(self) -> crate::UiLayer {
@@ -54,7 +60,7 @@ impl UiCanvasSlot {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct NativeUi {
     commands: CanvasCommands<9>,
 }
@@ -69,39 +75,51 @@ impl NativeUi {
     }
 }
 
-struct NativeUiLayer(NativeCanvasLayer<9>);
+pub struct NativeUiLayer(NativeCanvasLayer<9>);
 
-impl NativeLayerTransfer for NativeUiLayer {
-    fn transfer(&mut self, main: &mut World) {
-        let mut cameras = main.query::<(Entity, &Camera, Has<frame::UiCamera>)>();
-        let target = cameras
-            .iter(main)
-            .filter_map(|(entity, camera, marked)| {
-                let render = native_view_id(entity);
-                (camera.is_active && matches!(camera.target, RenderTarget::Window))
-                    .then_some((entity, camera, marked, render))
-            })
-            .max_by_key(|(entity, camera, marked, _)| (*marked, camera.order, entity.to_bits()))
-            .map(|(_, _, _, render)| render);
-        let screen = main.get_resource::<frame::AppScreen>().copied().unwrap_or(frame::AppScreen::MainMenu);
-        let ui_draw = main.get_resource::<frame::UiDraw>().copied().unwrap_or_default().0;
-        let visible = crate::screen::layers_for_screen(screen, ui_draw, main.contains_resource::<frame::FrameValue<assets::LoadingScreen>>());
-        self.0.set_view(target, UiCanvasSlot::ALL.map(|slot| visible.contains(&slot.group())));
-        main.resource_mut::<NativeUi>().commands.transfer(&mut self.0);
+impl NativeUiLayer {
+    pub fn new(font: ab_glyph::FontArc) -> Self {
+        Self(NativeCanvasLayer::new(font))
+    }
+
+    pub fn transfer(
+        &mut self,
+        frame: &FrameState,
+        scene: &RenderSceneState,
+        ui: &mut UiState,
+        has_loading_screen: bool,
+    ) {
+        let mut best: Option<(bool, isize, u64, NativeViewId)> = None;
+        let mut consider = |id: NativeViewId, camera: &Camera, marked: bool| {
+            if camera.is_active && matches!(camera.target, RenderTarget::Window) {
+                let key = (marked, camera.order, id.0, id);
+                if best.is_none_or(|prev| (prev.0, prev.1, prev.2) < (key.0, key.1, key.2)) {
+                    best = Some(key);
+                }
+            }
+        };
+        if let Some(cam) = scene.active_camera.get() {
+            consider(render_scene::VIEW_ID_SCENE, &cam.camera, false);
+        }
+        for (id, slot) in scene.cameras.overlay_slots() {
+            if let Some(slot) = slot {
+                consider(id, &slot.camera, slot.ui_camera);
+            }
+        }
+        let target = best.map(|(_, _, _, id)| id);
+        let visible = crate::screen::layers_for_screen(
+            frame.screen,
+            frame.ui_draw.0,
+            has_loading_screen,
+        );
+        self.0
+            .set_view(target, UiCanvasSlot::ALL.map(|slot| visible.contains(&slot.group())));
+        ui.native_ui.commands.transfer(&mut self.0);
     }
 }
 
 impl NativeFrameLayer for NativeUiLayer {
     fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<gpu_core::wgpu::CommandEncoder> {
         self.0.record(frame)
-    }
-}
-
-pub(crate) fn register(app: &mut App) {
-    app.init_resource::<NativeUi>()
-        .init_resource::<NativeUiFont>();
-    let font = app.world().resource::<NativeUiFont>().0.clone();
-    if let Some(render) = NativeRenderRegistration::get(app.world_mut()) {
-        render.set_ui_layer(NativeUiLayer(NativeCanvasLayer::new(font)));
     }
 }

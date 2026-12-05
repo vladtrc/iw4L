@@ -85,15 +85,14 @@ pub(super) fn set_running(actor: &mut Actor, value: i32) -> Result<(), String> {
 }
 fn origin(world: &mut World, id: u64) -> Result<[f32; 3], String> {
     match world
-        .resource_mut::<RoundScript>()
-        .object_field(id, "origin")
+        .round_script.object_field(id, "origin")
     {
         Value::Vector(at) if at.into_iter().all(f32::is_finite) => Ok(at),
         _ => Err("arrival requires a finite actor origin".into()),
     }
 }
 fn available(world: &World, id: u64) -> bool {
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     let a = &r.actors[&id];
     r.can_receive_call(&id)
         && a.alive
@@ -135,18 +134,18 @@ fn run_to(world: &mut World, id: u64, at: [f32; 3]) -> Result<(), String> {
     }
     let now = super::super::players::now_ms(world) as i32;
     goals::update_one(world, id, now)?;
-    let changed = world.resource::<RoundScript>().actors[&id]
+    let changed = world.round_script.actors[&id]
         .arrival
         .run_to
         .as_ref()
         .is_none_or(|run| run.goal.position != at);
-    if world.resource::<RoundScript>().actors[&id]
+    if world.round_script.actors[&id]
         .arrival
         .run_to
         .as_ref()
         .is_some_and(|run| {
             run.goal.position == at
-                && run.context == Context::of(&world.resource::<RoundScript>().actors[&id])
+                && run.context == Context::of(&world.round_script.actors[&id])
         })
     {
         return Ok(());
@@ -159,7 +158,7 @@ fn run_to(world: &mut World, id: u64, at: [f32; 3]) -> Result<(), String> {
     };
     let route = navigation::supported_plan(world, id, from, &goal, false);
     {
-        let mut r = world.resource_mut::<RoundScript>();
+        let r = &mut world.round_script;
         let a = r.actors.get_mut(&id).unwrap();
         clear(a);
         reacquire::clear(a, false);
@@ -186,7 +185,7 @@ fn start(world: &mut World, id: u64, at: [f32; 3], yaw: f32) -> Result<(), Strin
     if !available(world, id) {
         return Ok(());
     }
-    let actor = &world.resource::<RoundScript>().actors[&id];
+    let actor = &world.round_script.actors[&id];
     if actor
         .initial_state
         .as_ref()
@@ -198,8 +197,7 @@ fn start(world: &mut World, id: u64, at: [f32; 3], yaw: f32) -> Result<(), Strin
         return Err("cover arrival requires a supported human arrival animscript".into());
     }
     let supported = world
-        .resource::<RoundScript>()
-        .program
+        .round_script.program
         .as_ref()
         .is_some_and(|p| p.names.contains_key("animscripts/cover_arrival::main"));
     if !supported {
@@ -207,7 +205,7 @@ fn start(world: &mut World, id: u64, at: [f32; 3], yaw: f32) -> Result<(), Strin
     }
     goals::update_one(world, id, super::super::players::now_ms(world) as i32)?;
     let from = origin(world, id)?;
-    let mut r = world.resource_mut::<RoundScript>();
+    let r = &mut world.round_script;
     let a = r.actors.get_mut(&id).unwrap();
     clear(a);
     reacquire::clear(a, false);
@@ -288,8 +286,7 @@ pub(super) fn accepted(actor: &mut Actor, from: [f32; 3], to: [f32; 3]) {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_arrival", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, a)| a.arrival.active().then_some(id))
         .collect();
@@ -297,15 +294,15 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     for id in ids {
         goals::update_one(world, id, now)?;
         let (context, transition, run) = {
-            let a = &world.resource::<RoundScript>().actors[&id];
+            let a = &world.round_script.actors[&id];
             (
                 Context::of(a),
                 a.arrival.transition.clone(),
                 a.arrival.run_to.clone(),
             )
         };
-        let actor = &world.resource::<RoundScript>().actors[&id];
-        let retiring = !world.resource::<RoundScript>().can_receive_call(&id)
+        let actor = &world.round_script.actors[&id];
+        let retiring = !world.round_script.can_receive_call(&id)
             || actor.death.is_some()
             || actor.delayed_death;
         if retiring
@@ -315,8 +312,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         {
             clear(
                 world
-                    .resource_mut::<RoundScript>()
-                    .actors
+                    .round_script.actors
                     .get_mut(&id)
                     .unwrap(),
             );
@@ -324,13 +320,12 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         }
         if let Some(transition) = transition {
             if let Some(serial) = transition.thread {
-                let current = world.resource::<RoundScript>().actors[&id].anim_script_kind
+                let current = world.round_script.actors[&id].anim_script_kind
                     == Some(scripted::ControlKind::CoverArrival);
                 if !current || !crate::script::runtime::engine_thread_alive(world, serial) {
                     clear(
                         world
-                            .resource_mut::<RoundScript>()
-                            .actors
+                            .round_script.actors
                             .get_mut(&id)
                             .unwrap(),
                     );
@@ -348,20 +343,19 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             if goals::contains(world, &run.goal, at)? {
                 clear(
                     world
-                        .resource_mut::<RoundScript>()
-                        .actors
+                        .round_script.actors
                         .get_mut(&id)
                         .unwrap(),
                 );
                 crate::script::runtime::raise(world, Value::Object(id), "runto_arrived", vec![]);
                 arrived = true;
             } else {
-                let path = world.resource::<RoundScript>().actors[&id]
+                let path = world.round_script.actors[&id]
                     .navigation
                     .clone();
                 if !navigation::route_supported(world, id, &path, at, false) {
                     let route = navigation::supported_plan(world, id, at, &run.goal, false);
-                    let mut runtime = world.resource_mut::<RoundScript>();
+                    let runtime = &mut world.round_script;
                     let actor = runtime.actors.get_mut(&id).unwrap();
                     actor.navigation = Default::default();
                     if let Some(route) = route {
@@ -384,7 +378,7 @@ fn exit_follows_path(world: &mut World, id: u64, exit: [f32; 3]) -> Result<bool,
     if !exit.into_iter().all(f32::is_finite) {
         return Err("cover exit position must be finite".into());
     }
-    let a = &world.resource::<RoundScript>().actors[&id];
+    let a = &world.round_script.actors[&id];
     if !available(world, id) || a.cover.previous_node().is_none() || a.navigation.point().is_none()
     {
         return Ok(false);

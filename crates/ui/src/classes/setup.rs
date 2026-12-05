@@ -1,6 +1,3 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-
 use asset_game::{CacItemPresentation, prepare_cac_preview};
 
 pub const NO_PERK: &str = "specialty_null";
@@ -84,7 +81,7 @@ impl ClassEditRow {
     }
 }
 
-#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClassLoadoutCatalog {
     pub revision: u64,
     pub primary: Vec<frame::CacWeaponOffer>,

@@ -2,8 +2,6 @@ use render_scene::TextureHandle;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use render_material::RuntimeMaterialCatalog;
 use render_scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
@@ -16,9 +14,11 @@ struct ModelMaterialsOwner {
     weapons: Option<u64>,
     scene_models: bool,
     projectiles: bool,
+    scene_models_rev: Option<u64>,
+    models_rev: Option<u64>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PreparedModelMaterials {
     owner: Option<ModelMaterialsOwner>,
     by_key: HashMap<asset_core::MaterialKey, SmodelPassMaterial>,
@@ -159,19 +159,18 @@ fn present_keys<'a>(
         .filter_map(|(key, _)| key.as_ref())
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub struct ModelMaterialAdmission<'w> {
-    tess: Res<'w, TessMaterials>,
-    atlas: Option<Res<'w, WorldModelLightingAtlas>>,
-    prepared: ResMut<'w, PreparedModelMaterials>,
+    pub tess: &'w TessMaterials,
+    pub atlas: Option<&'w WorldModelLightingAtlas>,
+    pub prepared: &'w mut PreparedModelMaterials,
 }
 
 impl ModelMaterialAdmission<'_> {
     fn prepare(
-        mut self,
-        models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
-        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
-        scene_models: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
+        self,
+        models: Option<&frame::Tracked<assets::PreparedModelContent>>,
+        weapons: Option<&frame::Tracked<assets::PreparedWeapons>>,
+        scene_models: Option<&frame::Tracked<assets::PreparedSceneModels>>,
     ) {
         if self.tess.material_images.is_empty() {
             if self.prepared.owner.is_some() {
@@ -179,18 +178,14 @@ impl ModelMaterialAdmission<'_> {
             }
             return;
         }
-        let atlas_id = self.atlas.as_ref().map(|atlas| atlas.image.clone());
+        let atlas_id = self.atlas.map(|atlas| atlas.image.clone());
         let world_id = models
-            .as_deref()
             .map(|state| &state.world_weapons)
             .map(|world| world.0.identity());
-        let weapons_revision = weapons
-            .as_ref()
-            .map(|weapons| weapons.registry().revision());
-        let bodies_catalog = models
-            .as_deref()
-            .map(|state| &state.bodies)
-            .map(|bodies| &bodies.0);
+        let weapons_revision = weapons.map(|weapons| weapons.registry().revision());
+        let bodies_catalog = models.map(|state| &state.bodies).map(|bodies| &bodies.0);
+        let scene_models_rev = scene_models.map(frame::Tracked::rev);
+        let models_rev = models.map(frame::Tracked::rev);
         if self.prepared.owner.as_ref().is_some_and(|owner| {
             Arc::ptr_eq(&owner.catalog, self.tess.catalog())
                 && Arc::ptr_eq(&owner.images, &self.tess.material_images)
@@ -199,16 +194,14 @@ impl ModelMaterialAdmission<'_> {
                 && owner.weapons == weapons_revision
                 && owner.scene_models == scene_models.is_some()
                 && owner.projectiles == models.is_some()
+                && owner.scene_models_rev == scene_models_rev
+                && owner.models_rev == models_rev
                 && match (&owner.bodies, bodies_catalog) {
                     (Some(previous), Some(current)) => Arc::ptr_eq(previous, current),
                     (None, None) => true,
                     _ => false,
                 }
-        }) && !scene_models
-            .as_ref()
-            .is_some_and(|models| models.is_changed())
-            && !models.as_ref().is_some_and(|meshes| meshes.is_changed())
-        {
+        }) {
             return;
         }
         let owner = ModelMaterialsOwner {
@@ -220,11 +213,13 @@ impl ModelMaterialAdmission<'_> {
             weapons: weapons_revision,
             scene_models: scene_models.is_some(),
             projectiles: models.is_some(),
+            scene_models_rev,
+            models_rev,
         };
         let (Some(atlas), Some(bodies), Some(world)) = (
             self.atlas,
-            models.as_deref().map(|state| &state.bodies),
-            models.as_deref().map(|state| &state.world_weapons),
+            models.map(|state| &state.bodies),
+            models.map(|state| &state.world_weapons),
         ) else {
             diag::info!(
                 World,
@@ -243,7 +238,7 @@ impl ModelMaterialAdmission<'_> {
             if let Some(entry) = bodies.0.get(name) {
                 admit_keys(
                     present_keys(&entry.material_keys, &entry.material_edges),
-                    &atlas,
+                    atlas,
                     self.tess.catalog(),
                     &mut by_key,
                     &mut refused,
@@ -254,14 +249,14 @@ impl ModelMaterialAdmission<'_> {
             if let Some(entry) = world.0.get_at(index) {
                 admit_keys(
                     present_keys(&entry.material_keys, &entry.material_edges),
-                    &atlas,
+                    atlas,
                     self.tess.catalog(),
                     &mut by_key,
                     &mut refused,
                 );
             }
         }
-        if let Some(weapons) = weapons.as_deref() {
+        if let Some(weapons) = weapons {
             for id in 1..=weapons.registry().len() as u32 {
                 for appearance in weapons.registry().appearances_of(id) {
                     let Some(camo) = appearance.material_camouflage() else {
@@ -275,8 +270,8 @@ impl ModelMaterialAdmission<'_> {
                             continue;
                         };
                         if let Some(material) = scene_lit_pass_material(
-                            &atlas,
-                            &self.tess,
+                            atlas,
+                            self.tess,
                             assets::MaterialIndex::from_order(usize::from(authored.asset_id.0)),
                         ) {
                             by_key.insert(key.clone(), material);
@@ -287,7 +282,7 @@ impl ModelMaterialAdmission<'_> {
         }
         let mut by_authored = HashMap::new();
         let mut scene_dobjs = HashMap::new();
-        if let Some(scene_models) = scene_models.as_deref().map(|prepared| &prepared.0) {
+        if let Some(scene_models) = scene_models.map(|prepared| &prepared.0) {
             for (key, asset) in scene_models.iter() {
                 let skel = match asset {
                     asset_world::MapXModelSceneAsset::Captured { skel, .. } => skel,
@@ -300,7 +295,7 @@ impl ModelMaterialAdmission<'_> {
                     if by_authored.contains_key(&authored) {
                         continue;
                     }
-                    if let Some(material) = scene_lit_pass_material(&atlas, &self.tess, authored) {
+                    if let Some(material) = scene_lit_pass_material(atlas, self.tess, authored) {
                         by_authored.insert(authored, material);
                     }
                 }
@@ -313,7 +308,7 @@ impl ModelMaterialAdmission<'_> {
         }
         let mut projectile_materials = HashMap::new();
         let mut projectile_dobjs = HashMap::new();
-        if let Some(projectiles) = models.as_deref().map(|state| &state.projectiles) {
+        if let Some(projectiles) = models.map(|state| &state.projectiles) {
             for index in 0..projectiles.0.len() {
                 let Some(entry) = projectiles.0.get_at(index) else {
                     continue;
@@ -329,7 +324,7 @@ impl ModelMaterialAdmission<'_> {
                         continue;
                     }
                     if let Some(material) = crate::authored_lit_xmodel_pass_material(
-                        &atlas,
+                        atlas,
                         self.tess.catalog(),
                         self.tess.material_images.as_ref(),
                         authored,
@@ -384,10 +379,10 @@ impl ModelMaterialAdmission<'_> {
 }
 
 pub fn prepare_model_materials(
-    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
-    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
-    scene_models: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    admission: ModelMaterialAdmission,
+    models: Option<&frame::Tracked<assets::PreparedModelContent>>,
+    weapons: Option<&frame::Tracked<assets::PreparedWeapons>>,
+    scene_models: Option<&frame::Tracked<assets::PreparedSceneModels>>,
+    admission: ModelMaterialAdmission<'_>,
 ) {
     admission.prepare(models, weapons, scene_models);
 }

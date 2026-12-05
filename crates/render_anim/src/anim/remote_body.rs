@@ -5,8 +5,6 @@ pub use xmodel_runtime::{ClientAnimSample, overlay_legs_clip};
 use xmodel_runtime::{apply_player_anim_goals, apply_player_anim_rates};
 
 use anim_iw4::{DOBJ_RADIUS_PARENT_ROOT, PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 
 use crate::anim::xmodel_pose::PosedSmodelSurface;
@@ -245,7 +243,7 @@ pub fn radii(
     )
 }
 
-#[derive(Component, Default)]
+#[derive(Default)]
 pub struct RemoteBodyState {
     pub(crate) tree: Option<PersistentRemoteTree>,
     pub(crate) skin: RemoteSkinCache,
@@ -257,7 +255,7 @@ impl RemoteBodyState {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct RemoteGeometryRevision(pub u64);
 
 #[derive(Default)]
@@ -312,7 +310,7 @@ pub struct RemoteBodySkinnedItem {
     pub radius_parents: Vec<u8>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct RemoteBodySkinnedQueue {
     items: Vec<RemoteBodySkinnedItem>,
 }
@@ -415,7 +413,7 @@ pub fn push_cached_surfaces(
 }
 
 pub(crate) struct AssembledRemoteBody {
-    pub(crate) entity: Entity,
+    pub(crate) entity: net::CEntityId,
     pub(crate) number: u32,
     pub(crate) transform: LocalPose,
     pub(crate) geom: CpuBodyGeom,

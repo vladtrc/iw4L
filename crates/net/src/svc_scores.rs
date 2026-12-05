@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::*;
 use gamemode_iw4::{PARSE_SCORES_CAP, ParsedScores, parse_scores};
 use sim::{ClientId, ClientSnapshotMeta, Snapshot};
 
@@ -8,13 +7,13 @@ pub const SVC_SCORES: u8 = b'b';
 
 pub const SCORES_REQUEST_MS: i32 = 2000;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct Scoreboard {
     pub cmd: Option<String>,
     pub parsed: ParsedScores,
 }
 
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct PendingScoreboard {
     last_sent_ms: i32,
     last_broadcast_ms: i32,

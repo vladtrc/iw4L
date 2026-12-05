@@ -1,13 +1,10 @@
 use std::collections::HashMap;
 
 use asset_core::FamilyId;
-use bevy_ecs::prelude::*;
-use net::PresentedSnapshot;
+use net::NetState;
 
-use crate::ambient::SoundBankNamespace;
+use crate::AudioState;
 use crate::backend::AudioScope;
-use crate::playback::SoundBank;
-use crate::runtime::AudioRuntime;
 use crate::sources::{DesiredSource, SourceKey};
 
 struct PresentedLoop {
@@ -17,24 +14,26 @@ struct PresentedLoop {
     source: DesiredSource,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct DestructibleSources {
     next_version: u64,
     live: HashMap<u32, PresentedLoop>,
     pub desired: Vec<DesiredSource>,
 }
 
-pub(crate) fn update(
-    presented: Res<PresentedSnapshot>,
-    bank: Option<Res<SoundBank>>,
-    namespace: Option<Res<SoundBankNamespace>>,
-    runtime: Res<AudioRuntime>,
-    mut sources: ResMut<DestructibleSources>,
-) {
-    let Some(snapshot) = presented.snapshot() else {
+pub(crate) fn update(net: &NetState, audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
         return;
     };
-    let ns = namespace.map_or(FamilyId::IW4, |map| map.namespace);
+    let Some(snapshot) = net.presented.snapshot() else {
+        return;
+    };
+    let ns = audio
+        .sound_bank_namespace
+        .as_ref()
+        .map_or(FamilyId::IW4, |map| map.namespace);
+    let bank = audio.sound_bank.as_ref();
+    let sources = &mut audio.destructible_sources;
     let mut speaking: Vec<_> = snapshot
         .meta
         .world_objects
@@ -69,7 +68,7 @@ pub(crate) fn update(
         });
         if changed {
             sources.live.remove(&owner);
-            let Some(bank) = &bank else {
+            let Some(bank) = bank else {
                 continue;
             };
             let Some(cue) = runtime.source_cue(crate::sources::SourceCueRequest {

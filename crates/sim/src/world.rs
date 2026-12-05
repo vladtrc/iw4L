@@ -13,7 +13,6 @@ use events::{EventJournal, PresentationQueue};
 pub use events::{PendingLocalSound, PendingPlayerCardEvent, PendingPlayerCardKind, PendingPrint};
 
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
-use bevy_ecs::prelude::Component;
 use playerstate_iw4::{AnimPair, PlayerState};
 
 use crate::bullet_collision::{
@@ -110,7 +109,7 @@ pub struct HitvolDumpRow {
     pub dobj_models: Option<i64>,
 }
 
-#[derive(Component, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct SimState {
     content: Arc<SimContent>,
     clients: Vec<(ClientId, ClientMatchState)>,

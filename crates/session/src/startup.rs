@@ -1,9 +1,7 @@
-use bevy_ecs::prelude::*;
-
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct StartupCommands {
     pub lines: Vec<String>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PendingConsoleLines(pub Vec<String>);

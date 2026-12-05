@@ -18,7 +18,7 @@ fn preview(
     duration: i32,
     bounce: bool,
 ) -> Option<[f32; 3]> {
-    let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+    let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
     let motion = motion(origin, velocity, now);
     let frame = FrameWorld::from_world(world);
     // A read-only hypothetical flight. No ID/entity is allocated or inserted.
@@ -78,8 +78,7 @@ pub(super) fn solve(
     }
     super::super::super::presence::settle_collision(world);
     let maximum_speed = world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .get("ai_maxgrenadethrowspeed")
         .and_then(|value| value.parse::<f64>().ok())
         .unwrap_or_else(|| {

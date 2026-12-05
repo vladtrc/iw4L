@@ -18,16 +18,16 @@ mod rumble;
 mod shellshock;
 mod space;
 mod start;
+mod state;
 mod weapon_sounds;
+pub use state::AudioState;
 
 pub use aliases::{
     StepGait, footstep_aliases, gear_alias, gear_rattle_alias, land_aliases, quiet_surface_alias,
     select_cg_fire_alias, select_fire_alias, step_prefix, surface_alias_candidates,
     world_surface_alias,
 };
-pub use ambient::{
-    MapAmbientBooted, SoundIwd, prepared_match_audio_key, stage_prepared_match_audio,
-};
+pub use ambient::{MapAmbientBooted, SoundIwd};
 pub use clip_store::{ClipPath, ClipPathCost, ClipPrepCost, ClipStore, clip_prep_cost};
 pub use frontend::{FrontendAudio, FrontendAudioRuntime};
 pub use match_set::{AudioReady, AudioSilent};
@@ -36,9 +36,13 @@ pub use messages::{
     SurfaceSound, ViewmodelNotetrack, ViewmodelNotetracks, WeaponSound, ent_from_number,
 };
 pub use playback::{
-    AmbientListener, MissingAliasGaps, SoundBank, world_oneshot_channel_gains, world_oneshot_pan,
+    MissingAliasGaps, SoundBank, world_oneshot_channel_gains, world_oneshot_pan,
 };
-pub use plugin::AudioPlugin;
+pub use plugin::{
+    AudioPlugin, on_centity_retired, on_entity_event_sound, on_entity_grenade_contact,
+    on_entity_movement_sound, on_entity_rumble, pre_update_match_audio, pre_update_sound_bank,
+    update_effects, update_eq, update_predict_audio,
+};
 pub use space::{distance_inches, transform_inches};
 pub use start::{
     SoundClass, StartDecision, StartDecisions, StartFailure, StartOutcome, SuppressReason,

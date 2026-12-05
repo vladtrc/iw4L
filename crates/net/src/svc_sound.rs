@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::*;
 use sim::ClientId;
 
 use crate::transport::wire::{WireError, WireReader, WireWriter};
@@ -47,7 +46,7 @@ struct PendingAlias {
     alias: String,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct PendingSvcSounds {
     queued: Vec<PendingAlias>,
     indexed: Vec<(ClientId, SvcSound)>,
@@ -135,7 +134,7 @@ impl PendingSvcSounds {
     }
 }
 
-#[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SvcLocalSound {
     pub stop: bool,
     pub index: u8,

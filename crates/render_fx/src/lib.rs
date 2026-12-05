@@ -6,9 +6,9 @@ pub mod fire_weapon_fx;
 pub mod host;
 pub mod model_append;
 pub mod model_draw;
-mod plugin;
 pub mod present;
 pub mod product;
+mod state;
 pub mod system;
 pub mod tracer;
 
@@ -23,15 +23,16 @@ pub use host::{
     PresentedVehicleFxRow,
 };
 pub use model_append::{append_fx_model_asset, fx_model_packed_mismatch};
-pub use model_draw::{FxModelAssetDraw, FxModelDrawPlan, XMODEL_OBJECT_ID_FX_BASE};
-pub use plugin::RenderFxPlugin;
+pub use model_draw::{
+    FxModelAssetDraw, FxModelDrawPlan, FxModelStaging, PreparedFxModelGeometry,
+    XMODEL_OBJECT_ID_FX_BASE,
+};
 pub use product::{
     FxFrameOutcome, FxGeneratedFrame, FxUnavailableCause, clear_fx_owned_plans,
     publish_empty_fx_owned_plans,
 };
+pub use state::RenderFxState;
 pub use tracer::{
     PreparedTracers, QueuedBeam, TracerDrawGate, TracerPellet, TracerSegment, TracerSpawnSkip,
     TracerWorld, tick_tracer_beams,
 };
-
-pub use model_draw::{FxModelStaging, PreparedFxModelGeometry};

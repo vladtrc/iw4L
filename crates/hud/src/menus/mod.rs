@@ -9,22 +9,25 @@ use runtime::Runner;
 use state::OpenMenu;
 pub use state::ScriptMenus;
 
-#[derive(bevy_ecs::prelude::Resource, Default)]
+#[derive(Default)]
 pub struct FrontendMenus {
     menus: ScriptMenus,
     restore_lobby: bool,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
+#[derive(Clone, Copy)]
 pub struct MenuState<'w> {
-    scoped: Option<bevy_ecs::prelude::Res<'w, ScriptMenus>>,
-    frontend: Option<bevy_ecs::prelude::Res<'w, FrontendMenus>>,
+    scoped: Option<&'w ScriptMenus>,
+    frontend: Option<&'w FrontendMenus>,
 }
-impl MenuState<'_> {
+impl<'w> MenuState<'w> {
+    pub(crate) fn new(scoped: Option<&'w ScriptMenus>, frontend: Option<&'w FrontendMenus>) -> Self {
+        Self { scoped, frontend }
+    }
+
     pub fn as_ref(&self) -> Option<&ScriptMenus> {
         self.scoped
-            .as_deref()
-            .or_else(|| self.frontend.as_deref().map(|menus| &menus.menus))
+            .or_else(|| self.frontend.map(|menus| &menus.menus))
     }
     pub fn as_deref(&self) -> Option<&ScriptMenus> {
         self.as_ref()
@@ -46,8 +49,6 @@ impl MenuState<'_> {
 use std::collections::HashMap;
 
 use asset_game::MenuDef;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use frame::{AppScreen, RuntimeRole, UiExecCommand, UiMenuKey, UiMenuRequest, UiPlaySound};
 use net::{ClientActionInbox, ClientActionInput};
 
@@ -75,23 +76,14 @@ fn frontend_root(runner: &Runner<'_, '_>) -> &'static str {
     }
 }
 
-pub(crate) fn sync_campaign_pause(
-    menus: MenuState,
-    profile: Option<Res<frame::MatchRuntimeProfile>>,
-    paused: Option<Res<frame::GamePaused>>,
-    mut commands: Commands,
-) {
-    let open = profile.is_some_and(|profile| profile.0 == asset_core::RuntimeProfile::Campaign)
+pub(crate) fn sync_campaign_pause(frame: &mut frame::FrameState, hud: &crate::HudState) {
+    let menus = hud.menu_state();
+    let open = frame
+        .match_runtime_profile
+        .as_ref()
+        .is_some_and(|profile| profile.0 == asset_core::RuntimeProfile::Campaign)
         && menus.is_some_and(|menus| menus.is_open(CAMPAIGN_PAUSE_MENU));
-    match (open, paused.is_some()) {
-        (true, false) => {
-            commands.insert_resource(frame::GamePaused);
-        }
-        (false, true) => {
-            commands.remove_resource::<frame::GamePaused>();
-        }
-        _ => {}
-    }
+    frame.game_paused = open;
 }
 
 const SCOREBOARD_MENU: &str = "scoreboard";
@@ -191,22 +183,21 @@ fn class_unavailable<'a>(
     dvars.get(&key).filter(|reason| !reason.is_empty())
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MenuInputs<'w> {
-    input: Res<'w, InputFrame>,
-    overlay: Res<'w, frame::UiOverlayInput>,
-    events: Res<'w, frame::input::InputEvents>,
-    windows: Option<Res<'w, WindowRuntime>>,
-    hud_input: Option<ResMut<'w, frame::HudInputView>>,
-    screen: Res<'w, AppScreen>,
-    actions: Option<Res<'w, ClientActionInput>>,
-    requests: ResMut<'w, frame::UiQueue<UiMenuRequest>>,
-    classes: Option<Res<'w, frame::HostClassLoadouts>>,
-    weapons: Option<Res<'w, frame::FrameValue<assets::PreparedWeapons>>>,
-    compass: Option<Res<'w, frame::FrameValue<assets::SessionCompass>>>,
-    party: Res<'w, frame::UiPartyState>,
-    frontend_strings: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
-    player_data: Option<Res<'w, sim::LocalPlayerData>>,
+    input: &'w InputFrame,
+    overlay: &'w frame::UiOverlayInput,
+    events: &'w frame::input::InputEvents,
+    windows: Option<&'w WindowRuntime>,
+    hud_input: Option<&'w mut frame::HudInputView>,
+    screen: &'w AppScreen,
+    actions: Option<&'w ClientActionInput>,
+    requests: &'w mut frame::UiQueue<UiMenuRequest>,
+    classes: Option<&'w frame::HostClassLoadouts>,
+    weapons: Option<&'w assets::PreparedWeapons>,
+    compass: Option<&'w assets::SessionCompass>,
+    party: &'w frame::UiPartyState,
+    frontend_strings: Option<&'w assets::FrontendContent>,
+    player_data: Option<&'w sim::LocalPlayerData>,
 }
 
 #[derive(Default)]
@@ -224,48 +215,45 @@ struct Pressed {
     text: Vec<String>,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MenuOutputs<'w> {
-    binds: ResMut<'w, frame::UiQueue<frame::UiBindRequest>>,
-    sounds: ResMut<'w, frame::UiQueue<UiPlaySound>>,
-    music: ResMut<'w, frame::UiQueue<frame::UiPlayMusic>>,
-    stop_music: ResMut<'w, frame::UiQueue<frame::UiStopMusic>>,
-    exec: ResMut<'w, frame::UiQueue<UiExecCommand>>,
-    inbox: Option<ResMut<'w, ClientActionInbox>>,
+    binds: &'w mut frame::UiQueue<frame::UiBindRequest>,
+    sounds: &'w mut frame::UiQueue<UiPlaySound>,
+    music: &'w mut frame::UiQueue<frame::UiPlayMusic>,
+    stop_music: &'w mut frame::UiQueue<frame::UiStopMusic>,
+    exec: &'w mut frame::UiQueue<UiExecCommand>,
+    inbox: Option<&'w mut ClientActionInbox>,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct ScriptMenuRuntime<'w, 's> {
-    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
-    session: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
-    transitions: Res<'w, frame::LifecycleEvents>,
-    transition_cursor: Local<'s, frame::TransitionCursor>,
-    menu_states: (Option<ResMut<'w, ScriptMenus>>, ResMut<'w, FrontendMenus>),
+pub(crate) struct ScriptMenuRuntime<'w> {
+    catalog: Option<&'w assets::FrontendContent>,
+    session: Option<&'w assets::SessionPresentation>,
+    transitions: &'w frame::LifecycleEvents,
+    transition_cursor: &'w mut frame::TransitionCursor,
+    menu_states: (Option<&'w mut ScriptMenus>, &'w mut FrontendMenus),
     local_states: (
-        Option<ResMut<'w, UiLocalVars>>,
-        ResMut<'w, crate::playercard::FrontendLocalVars>,
+        Option<&'w mut UiLocalVars>,
+        &'w mut crate::playercard::FrontendLocalVars,
     ),
-    exprs: ResMut<'w, MenuExprCache>,
-    dvars: ResMut<'w, frame::UiMenuDvars>,
-    binding: ResMut<'w, frame::UiBindingCapture>,
+    exprs: &'w mut MenuExprCache,
+    dvars: &'w mut frame::UiMenuDvars,
+    binding: &'w mut frame::UiBindingCapture,
     out: MenuOutputs<'w>,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScriptMenuCanvas<'w> {
-    hud_images: ResMut<'w, HudImages>,
+    hud_images: &'w mut HudImages,
     gpu: HudGpuAccess<'w>,
-    pass: ResMut<'w, HudTessPass>,
+    pass: &'w mut HudTessPass,
 }
 
-impl ScriptMenuRuntime<'_, '_> {
+impl ScriptMenuRuntime<'_> {
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        presentation: net::LocalPresentation,
-        role: Option<Res<RuntimeRole>>,
-        mut input: MenuInputs,
-        canvas: &mut ScriptMenuCanvas,
+        surface: &crate::surface::Hud2dSurface,
+        presentation: net::LocalPresentation<'_>,
+        role: Option<&RuntimeRole>,
+        mut input: MenuInputs<'_>,
+        canvas: &mut ScriptMenuCanvas<'_>,
     ) {
         let requests: Vec<UiMenuRequest> = input.requests.read().collect();
         let FrontendMenus {
@@ -287,7 +275,8 @@ impl ScriptMenuRuntime<'_, '_> {
             .unwrap_or(&mut self.local_states.1.0);
         canvas.hide();
         if self
-            .transitions.scope
+            .transitions
+            .scope
             .read(&mut self.transition_cursor)
             .any(|event| event.exited == Some(frame::MatchScope::Live))
         {
@@ -296,12 +285,11 @@ impl ScriptMenuRuntime<'_, '_> {
         }
         let catalog = if matches!(*input.screen, AppScreen::InGame | AppScreen::ClassSelect) {
             self.session
-                .as_deref()
                 .and_then(|state| state.campaign.as_ref())
                 .map(|catalog| catalog.0.as_ref())
-                .or(self.catalog.as_deref().map(|content| &content.menus))
+                .or(self.catalog.map(|content| &content.menus))
         } else {
-            self.catalog.as_deref().map(|content| &content.menus)
+            self.catalog.map(|content| &content.menus)
         };
         let Some(catalog) = catalog else {
             return;
@@ -334,22 +322,16 @@ impl ScriptMenuRuntime<'_, '_> {
             self.out.stop_music.write(frame::UiStopMusic);
         }
         let localize = if in_game {
-            self.session
-                .as_deref()
-                .map(|state| &state.strings)
-                .map(|s| &s.0)
+            self.session.map(|state| &state.strings).map(|s| &s.0)
         } else {
-            input
-                .frontend_strings
-                .as_deref()
-                .map(|content| &content.strings)
+            input.frontend_strings.map(|content| &content.strings)
         };
         let world = MenuWorld {
-            player_data: input.player_data.as_deref(),
+            player_data: input.player_data,
             ms: crate::scorebar::milliseconds() as i32,
             in_game,
             campaign: snapshot.is_some_and(|snapshot| snapshot.meta.objectives.campaign_mode),
-            party: &input.party,
+            party: input.party,
             dvars: snapshot
                 .filter(|_| in_game)
                 .map(|s| s.meta.script_dvars(presentation.client_id())),
@@ -364,20 +346,15 @@ impl ScriptMenuRuntime<'_, '_> {
                 let now_ms = s.tick.0.saturating_mul(sim::MATCH_TICK_MS) as i32;
                 s.meta.objectives.time_left_ms(now_ms).div_euclid(1000)
             }),
-            teams: self
-                .session
-                .as_deref()
-                .map(|state| &state.teams)
-                .map(|t| &t.0),
+            teams: self.session.map(|state| &state.teams).map(|t| &t.0),
             scores_open: in_game
                 && (snapshot.is_some_and(|s| {
                     crate::scoreboard::recorded_hold(s, presentation.client_id())
                 }) || input
                     .actions
-                    .as_ref()
                     .is_some_and(|a| a.client.kb.scores.active)),
-            classes: input.classes.as_deref(),
-            weapons: input.weapons.as_ref().map(|w| w.registry().as_ref()),
+            classes: input.classes,
+            weapons: input.weapons.map(|w| w.registry().as_ref()),
             emp_jammed: in_game
                 && presentation.player().is_some_and(|ps| {
                     ps.other_flags & playerstate_iw4::other_flags::EMP_JAMMED != 0
@@ -536,7 +513,7 @@ impl ScriptMenuRuntime<'_, '_> {
                     && crate::scoreboard::displayed(world.scores_open, s, presentation.client_id())
             })
             .and_then(|_| catalog.get(SCOREBOARD_MENU));
-        canvas.paint(&surface, &mut runner, input.compass.as_ref().map(|c| &c.value), scoreboard);
+        canvas.paint(surface, &mut runner, input.compass, scoreboard);
     }
 }
 
@@ -813,14 +790,63 @@ impl ScriptMenuCanvas<'_> {
 }
 
 pub(crate) fn update_script_menus(
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    role: Option<Res<RuntimeRole>>,
-    input: MenuInputs,
-    mut runtime: ScriptMenuRuntime,
-    mut canvas: ScriptMenuCanvas,
+    frame: &mut frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    runtime.update(surface, presentation, role, input, &mut canvas);
+    let presentation = net::LocalPresentation {
+        presented: &net.presented,
+        local: &net.local_present_client,
+    };
+    let input = MenuInputs {
+        input: &frame.input_frame,
+        overlay: &frame.ui_overlay_input,
+        events: &frame.input_events,
+        windows: frame.window.as_ref(),
+        hud_input: Some(&mut frame.hud_input_view),
+        screen: &frame.screen,
+        actions: Some(&net.action_input),
+        requests: &mut frame.ui_menu_request,
+        classes: Some(&frame.host_class_loadouts),
+        weapons: assets.weapons,
+        compass: assets.compass,
+        party: &frame.ui_party_state,
+        frontend_strings: assets.frontend,
+        player_data: assets.player_data,
+    };
+    let mut runtime = ScriptMenuRuntime {
+        catalog: assets.frontend,
+        session: assets.session,
+        transitions: &frame.lifecycle_events,
+        transition_cursor: &mut hud.menus_transition_cursor,
+        menu_states: (hud.script_menus.as_mut(), &mut hud.frontend_menus),
+        local_states: (hud.ui_local_vars.as_mut(), &mut hud.frontend_local_vars),
+        exprs: &mut hud.expr_cache,
+        dvars: &mut frame.ui_menu_dvars,
+        binding: &mut frame.ui_binding_capture,
+        out: MenuOutputs {
+            binds: &mut frame.ui_bind_requests,
+            sounds: &mut frame.ui_play_sound,
+            music: &mut frame.ui_play_music,
+            stop_music: &mut frame.ui_stop_music,
+            exec: &mut frame.ui_exec_command,
+            inbox: Some(&mut net.action_inbox),
+        },
+    };
+    let mut canvas = ScriptMenuCanvas {
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        pass: &mut hud.pass,
+    };
+    runtime.update(
+        &hud.surface,
+        presentation,
+        Some(&frame.role),
+        input,
+        &mut canvas,
+    );
 }
 
 fn handle_input(

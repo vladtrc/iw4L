@@ -1,6 +1,5 @@
-use bevy_ecs::prelude::*;
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ClientRealtime {
     realtime: i32,
 

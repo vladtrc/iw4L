@@ -1,9 +1,7 @@
-use bevy_app::First;
 use bevy_ecs::{
     change_detection::Tick,
-    message::{MessageRegistry, MessageUpdateSystems, ShouldUpdateMessages},
+    message::{MessageRegistry, ShouldUpdateMessages},
     prelude::*,
-    schedule::ScheduleCleanupPolicy,
 };
 
 #[derive(Default)]
@@ -12,16 +10,7 @@ pub(crate) struct NativeMessageRuntime {
 }
 
 impl NativeMessageRuntime {
-    pub fn take(world: &mut World) -> Self {
-        let _ = world.try_schedule_scope(First, |world, schedule| {
-            schedule
-                .remove_systems_in_set(
-                    MessageUpdateSystems,
-                    world,
-                    ScheduleCleanupPolicy::RemoveSetAndSystems,
-                )
-                .expect("native message boundary");
-        });
+    pub fn take(_world: &mut World) -> Self {
         Self::default()
     }
 

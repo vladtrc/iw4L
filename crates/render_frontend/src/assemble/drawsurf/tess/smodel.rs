@@ -1,8 +1,6 @@
 use render_scene::TextureHandle;
 use std::sync::Arc;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 
 use crate::prepare::scene::world::WorldStaticModelMesh;
@@ -67,8 +65,6 @@ pub struct SmodelPlacement {
 
     pub packed_lighting: Option<[u8; 4]>,
 
-    pub entity: Entity,
-
     pub world_from_local: Mat4,
 
     pub origin: [f32; 3],
@@ -76,7 +72,7 @@ pub struct SmodelPlacement {
     pub scale: f32,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SmodelGpuPlan {
     pub packed_vertices: asset_world::PackedVertexPayload,
 
@@ -499,12 +495,8 @@ fn register_shadow_only_material(
     true
 }
 
-pub(crate) fn build_smodel_gpu_plan(
-    mut scene: Option<ResMut<crate::prepare::scene::world::WorldScene>>,
-    job: Res<crate::prepare::scene::spawn::WorldSpawnJob>,
-    existing: Option<Res<SmodelGpuPlan>>,
-    mut commands: Commands,
-) {
+pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
+    let job = &frontend.world_spawn_job;
     if !matches!(
         job.phase,
         crate::prepare::scene::spawn::WorldSpawnPhase::Gpu
@@ -512,10 +504,10 @@ pub(crate) fn build_smodel_gpu_plan(
     ) {
         return;
     }
-    if existing.is_some() {
+    if frontend.smodel_gpu_plan.is_some() {
         return;
     }
-    let Some(scene) = scene.as_mut() else {
+    let Some(scene) = frontend.world_scene.as_mut() else {
         return;
     };
     if scene.static_model_meshes.is_empty() {
@@ -525,7 +517,7 @@ pub(crate) fn build_smodel_gpu_plan(
     if !scene
         .cull
         .as_ref()
-        .is_some_and(|cull| cull.static_model_entities.len() == slot_count)
+        .is_some_and(|cull| cull.static_model_present.len() == slot_count)
     {
         return;
     }
@@ -617,13 +609,14 @@ pub(crate) fn build_smodel_gpu_plan(
         if let Some(mesh) = slot_mesh[index] {
             instance.mesh = mesh;
         }
-        let Some(parent) = scene
+        if !scene
             .cull
             .as_ref()
-            .and_then(|cull| cull.static_model_entities.get(index).copied().flatten())
-        else {
+            .and_then(|cull| cull.static_model_present.get(index).copied())
+            .unwrap_or(false)
+        {
             continue;
-        };
+        }
         let Some(authored_row) = mesh_authored.get(instance.mesh) else {
             continue;
         };
@@ -747,7 +740,6 @@ pub(crate) fn build_smodel_gpu_plan(
             flags: instance.flags,
             lighting_slot: Some(index),
             packed_lighting: None,
-            entity: parent,
             world_from_local: instance.transform.to_matrix(),
             origin: instance.origin,
             axis: instance.axis,
@@ -806,6 +798,5 @@ pub(crate) fn build_smodel_gpu_plan(
         plan.materials.len(),
     );
     plan.publish_extract_shares();
-    commands
-        .queue(move |world: &mut World| frame::scope::insert(world, plan, frame::MatchScope::Live));
+    frontend.smodel_gpu_plan = Some(plan);
 }

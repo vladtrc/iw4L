@@ -1,5 +1,4 @@
 use crate::TextureHandle;
-use bevy_ecs::prelude::*;
 use glam::Vec3;
 use render_material::RuntimeMaterialCatalog;
 use std::{collections::BTreeMap, sync::Arc};
@@ -222,7 +221,7 @@ pub fn runtime_maps(
     }
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct LodRampSkinnedDvar {
     pub scale_mid: Option<f32>,
     pub bias_mid: Option<f32>,

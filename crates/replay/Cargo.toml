@@ -6,8 +6,6 @@ license.workspace = true
 description = "Recording and playback of the same frames that go over the wire; theater mode."
 
 [dependencies]
-bevy_app.workspace = true
-bevy_ecs.workspace = true
 diag.workspace = true
 frame.workspace = true
 net.workspace = true

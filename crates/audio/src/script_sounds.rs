@@ -1,10 +1,10 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::ScopeApp;
+use frame::FrameState;
+use net::NetState;
 
+use crate::AudioState;
 use crate::cue::CueHandle;
 use crate::cue_execution::CueTrigger;
-use crate::playback::TrackedCuePlayback;
+use crate::playback::trigger_tracked_cue;
 
 struct TrackedSound {
     request_id: u64,
@@ -12,60 +12,53 @@ struct TrackedSound {
     voice: CueHandle,
 }
 
-#[derive(Resource, Default)]
-struct ScriptSounds {
+#[derive(Default)]
+pub(crate) struct ScriptSounds {
     pending: Vec<sim::ScriptAudioCommand>,
     voices: Vec<TrackedSound>,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct SoundPlayback<'w> {
-    ready: Res<'w, crate::AudioReady>,
-    loading: Option<Res<'w, frame::FrameValue<assets::LoadingScreen>>>,
-    bank: Option<Res<'w, crate::SoundBank>>,
-    cues: TrackedCuePlayback<'w>,
-}
-
-fn update(
-    mut events: MessageReader<net::SvcScriptAudio>,
-    mut sounds: ResMut<ScriptSounds>,
-    mut player: SoundPlayback,
-    role: Res<frame::RuntimeRole>,
-    local: Res<net::LocalPresentClient>,
-    mut actions: Option<ResMut<net::ClientActionInbox>>,
+pub(crate) fn update(
+    frame: &FrameState,
+    net: &mut NetState,
+    audio: &mut AudioState,
+    loading: Option<&assets::LoadingScreen>,
 ) {
-    for event in events.read() {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    for event in net
+        .svc_script_audio
+        .read(&mut audio.svc_script_audio_sounds_cursor)
+    {
         if let sim::ScriptAudioCommand::EntitySound { .. } = &event.0 {
-            sounds.pending.push(event.0.clone());
+            audio.script_sounds.pending.push(event.0.clone());
         }
     }
-    sounds.voices.retain(|sound| {
+    let local = net.local_present_client.0;
+    audio.script_sounds.voices.retain(|sound| {
         if sound.voice.primary_active() {
             return true;
         }
-        if *role == frame::RuntimeRole::Replay || local.0 != sound.completion_client {
+        if frame.role == frame::RuntimeRole::Replay || local != sound.completion_client {
             return false;
         }
-        // A full reliable queue must not lose a completion and strand GSC.
-        let Some(actions) = actions.as_mut() else {
-            return true;
-        };
-        actions
+        net.action_inbox
             .push(
-                local.0,
+                local,
                 sim::ClientAction::SoundDone {
                     request_id: sound.request_id,
                 },
             )
             .is_err()
     });
-    if !player.ready.0.is_ready() || player.loading.as_ref().is_some_and(|s| !s.is_complete()) {
+    if !audio.ready.0.is_ready() || loading.is_some_and(|s| !s.is_complete()) {
         return;
     }
-    let Some(bank) = player.bank.as_ref() else {
+    let Some(bank) = audio.sound_bank.as_ref() else {
         return;
     };
-    for command in std::mem::take(&mut sounds.pending) {
+    for command in std::mem::take(&mut audio.script_sounds.pending) {
         let sim::ScriptAudioCommand::EntitySound {
             entity,
             request_id,
@@ -78,35 +71,28 @@ fn update(
             continue;
         };
         let (namespace, alias) = crate::aliases::namespace_alias(&alias);
-        let voice = player.cues.trigger(CueTrigger {
-            force_master: master,
-            event: None,
-            bank: bank.0.clone(),
-            namespace,
-            alias: alias.into(),
-            bound: None,
-            origin_inches: Some(origin),
-            emitter: Some(u32::from(entity)),
-            class: crate::SoundClass::World,
-            pitch_scale: 1.0,
-            volume_scale: 1.0,
-            fallbacks: Vec::new(),
-        });
-        sounds.voices.push(TrackedSound {
+        let voice = trigger_tracked_cue(
+            runtime,
+            &mut audio.cue_feedback,
+            CueTrigger {
+                force_master: master,
+                event: None,
+                bank: bank.0.clone(),
+                namespace,
+                alias: alias.into(),
+                bound: None,
+                origin_inches: Some(origin),
+                emitter: Some(u32::from(entity)),
+                class: crate::SoundClass::World,
+                pitch_scale: 1.0,
+                volume_scale: 1.0,
+                fallbacks: Vec::new(),
+            },
+        );
+        audio.script_sounds.voices.push(TrackedSound {
             request_id,
             completion_client,
             voice,
         });
     }
-}
-
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<ScriptSounds>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            update
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Effects)
-                .run_if(frame::scope::in_scope(frame::Timeline::Live)),
-        );
 }

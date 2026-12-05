@@ -8,7 +8,6 @@ use asset_core::FamilyId;
 use asset_game::{BloodOverlayAssets, HUD_CHROME_MENUS, MenuCatalog};
 use asset_material::{TS_2D, TS_COLOR_MAP};
 use assets::{NamespaceTrees, SessionCompass};
-use bevy_ecs::prelude::*;
 use gamemode_iw4::DAMAGE_FEEDBACK_SHADER;
 use gpu_core::wgpu::{Extent3d, TextureDimension, TextureFormat};
 use hud_iw4::{COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_RADAR_LINE_IMAGE};
@@ -111,7 +110,7 @@ fn blood_material_binding(
     })
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct HudImages {
     ui_images: asset_material::UiImagePublication,
     games_root: PathBuf,
@@ -136,13 +135,22 @@ pub struct HudImages {
 }
 
 /// Device and queue access for the native HUD texture publication.
-#[derive(bevy_ecs::system::SystemParam)]
+#[derive(Clone, Copy)]
 pub struct HudGpuAccess<'w> {
-    device: Res<'w, NativeDevice>,
-    queue: Res<'w, NativeQueue>,
+    gpu: Option<(&'w NativeDevice, &'w NativeQueue)>,
 }
 
-impl HudGpuAccess<'_> {
+impl<'w> HudGpuAccess<'w> {
+    pub fn from_scene(scene: &'w render_scene::RenderSceneState) -> Self {
+        Self {
+            gpu: scene.gpu.as_ref().map(|g| (&g.device, &g.queue)),
+        }
+    }
+
+    pub(crate) fn device(&self) -> Option<&NativeDevice> {
+        self.gpu.map(|(device, _)| device)
+    }
+
     pub(crate) fn upload(
         &self,
         width: u32,
@@ -150,7 +158,8 @@ impl HudGpuAccess<'_> {
         rgba: Vec<u8>,
         sampling: HudSampling,
         sampler: Option<u8>,
-    ) -> TextureHandle {
+    ) -> Option<TextureHandle> {
+        let (device, queue) = self.gpu?;
         let data = asset_material::TextureData::new(
             Extent3d {
                 width,
@@ -162,9 +171,9 @@ impl HudGpuAccess<'_> {
             sampling.texture_format(),
             false,
         );
-        NativeTexture::upload(
-            self.device.wgpu_device(),
-            &self.queue,
+        Some(NativeTexture::upload(
+            device.wgpu_device(),
+            queue,
             TextureUpload {
                 descriptor: data.texture_descriptor,
                 data: data.data,
@@ -173,14 +182,13 @@ impl HudGpuAccess<'_> {
                 sampler: sampler.map(|state| asset_material::sampler_from_iw4(state, 1, false)),
                 retain_cpu: false,
             },
-        )
+        ))
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudImageLoader<'w> {
-    cache: ResMut<'w, HudImages>,
-    gpu: HudGpuAccess<'w>,
+    pub(crate) cache: &'w mut HudImages,
+    pub(crate) gpu: HudGpuAccess<'w>,
 }
 
 impl HudImageLoader<'_> {
@@ -444,9 +452,10 @@ impl HudImages {
             return None;
         }
         if let Some(cached) = self.native_images.get(&key)
-            && cached
-                .as_ref()
-                .is_none_or(|image| image.belongs_to(gpu.device.wgpu_device()))
+            && cached.as_ref().is_none_or(|image| {
+                gpu.device()
+                    .is_some_and(|dev| image.belongs_to(dev.wgpu_device()))
+            })
         {
             return cached.clone();
         }
@@ -463,7 +472,8 @@ impl HudImages {
         } else {
             self.decode_iwd_rgba(ns, name)
         };
-        let uploaded = decoded.map(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
+        let uploaded =
+            decoded.and_then(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
         self.native_images.insert(key, uploaded.clone());
         uploaded
     }

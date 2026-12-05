@@ -39,15 +39,14 @@ pub(crate) fn facing(actor: &Actor) -> Option<f32> {
 
 pub(crate) fn cancel(world: &mut World, actor: u64) -> Result<(), String> {
     let response = world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&actor)
         .and_then(|actor| actor.grenade_response.take());
     let Some(response) = response else {
         return Ok(());
     };
     held::release(world, actor)?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let state = runtime.actors.get_mut(&actor).unwrap();
     if matches!(
         state.anim_script_kind,
@@ -62,7 +61,7 @@ pub(crate) fn cancel(world: &mut World, actor: u64) -> Result<(), String> {
 }
 
 fn return_time(world: &World, actor: u64) -> Option<i32> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let animator = runtime.animators.get(&actor)?;
     animator
         .data
@@ -87,8 +86,7 @@ fn return_time(world: &World, actor: u64) -> Option<i32> {
 
 fn script_available(world: &World, name: &str) -> bool {
     world
-        .resource::<RoundScript>()
-        .program
+        .round_script.program
         .as_ref()
         .is_some_and(|program| program.names.contains_key(name))
 }
@@ -143,7 +141,7 @@ fn enter(
     phase: Phase,
     goal: Option<goals::Goal>,
 ) {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let state = runtime.actors.get_mut(&actor).unwrap();
     let previous_mode = state
         .grenade_response
@@ -166,7 +164,7 @@ fn throwing(world: &mut World, actor: u64, response: &Response) -> Result<bool, 
     let Phase::Throw { thread } = response.phase else {
         return Ok(false);
     };
-    let state = &world.resource::<RoundScript>().actors[&actor];
+    let state = &world.round_script.actors[&actor];
     let current = (state.anim_script_kind == Some(scripted::ControlKind::GrenadeReturn))
         .then_some(state.anim_script_thread)
         .flatten();
@@ -175,8 +173,7 @@ fn throwing(world: &mut World, actor: u64, response: &Response) -> Result<bool, 
             cancel(world, actor)?;
         } else {
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&actor)
                 .unwrap()
                 .grenade_response
@@ -193,14 +190,13 @@ fn throwing(world: &mut World, actor: u64, response: &Response) -> Result<bool, 
 pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_grenades", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .keys()
         .copied()
         .collect();
     for actor in ids {
         let (eligible, contact, response) = {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let state = &runtime.actors[&actor];
             (
                 state.alive
@@ -258,8 +254,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
             continue;
         }
         let already_reserved = world
-            .resource::<RoundScript>()
-            .actors
+            .round_script.actors
             .iter()
             .any(|(&id, state)| {
                 id != actor
@@ -302,7 +297,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
                             Phase::Throw { thread: None },
                             None,
                         );
-                        let mut runtime = world.resource_mut::<RoundScript>();
+                        let runtime = &mut world.round_script;
                         let state = runtime.actors.get_mut(&actor).unwrap();
                         state.grenade_response.as_mut().unwrap().facing = Some(
                             (projectile_origin[1] - at[1])

@@ -11,7 +11,6 @@ mod source;
 mod value;
 pub(crate) mod vm;
 
-pub(crate) use bevy_ecs::prelude::Resource;
 pub(crate) use std::collections::{BTreeMap, VecDeque};
 pub(crate) use std::sync::Arc;
 

@@ -1,8 +1,6 @@
 use frame::pose::LocalPose;
 use std::collections::BTreeSet;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use dpvs_iw4::{
     AabbNodeView, Bounds, CPlane, CellPortalGraph, PortalView, SurfRange, bounds_from_origin_axis,
@@ -11,7 +9,7 @@ use dpvs_iw4::{
 
 pub use render_scene::WorldCameraPose;
 
-#[derive(Clone, Copy, Debug, Resource)]
+#[derive(Clone, Copy, Debug)]
 pub struct MapDirPrimaryLight {
     pub light_type: u8,
     pub direction: [f32; 3],
@@ -154,7 +152,7 @@ pub struct WorldCull {
 
     pub draws: WorldDrawItems,
 
-    pub static_model_entities: Vec<Option<Entity>>,
+    pub static_model_present: Vec<bool>,
     pub static_model_cull_dists: Vec<u16>,
 
     pub smodel_vis: Vec<u8>,
@@ -212,7 +210,7 @@ pub struct WorldSmodelLightingSample {
 
 pub const SMODEL_LIGHTING_MAX_CLIENT_VIEWS: u32 = 1;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct WorldScene {
     pub space: asset_core::world_frame::SceneSpace,
     pub readiness: frame::WorldReadiness,
@@ -983,7 +981,7 @@ impl WorldScene {
             batch_lightmapped,
             surface_vis: Vec::new(),
             draws: WorldDrawItems::default(),
-            static_model_entities: Vec::new(),
+            static_model_present: Vec::new(),
             static_model_cull_dists: Vec::new(),
             smodel_vis: Vec::new(),
             cell_vis: Vec::new(),

@@ -2,7 +2,6 @@ use super::*;
 use frame::AppScreen;
 use tokio::sync::watch;
 
-#[derive(Resource)]
 pub struct CommunityPlayerCounts {
     counts: Arc<Mutex<Vec<Option<u32>>>>,
     presence: watch::Sender<Presence>,
@@ -33,22 +32,17 @@ impl Presence {
     }
 }
 
-pub(super) fn poll_communities(
-    mut commands: Commands,
-    counts: Option<Res<CommunityPlayerCounts>>,
-    bridge: Option<Res<MasterBridge>>,
-    screen: Option<Res<AppScreen>>,
-) {
+pub(super) fn poll_communities(frame: &frame::FrameState, net: &mut crate::NetState) {
     let presence = Presence {
-        menu: screen.is_none_or(|screen| *screen == AppScreen::MainMenu),
-        online: bridge.as_ref().is_none_or(|bridge| {
+        menu: frame.screen == AppScreen::MainMenu,
+        online: net.master_bridge.as_ref().is_none_or(|bridge| {
             !matches!(
                 bridge.state(),
                 MasterBridgeState::Hosting { .. } | MasterBridgeState::Joined { .. }
             )
         }),
     };
-    if let Some(counts) = counts {
+    if let Some(counts) = net.community_player_counts.as_ref() {
         counts
             .presence
             .send_if_modified(|current| std::mem::replace(current, presence) != presence);
@@ -102,7 +96,7 @@ pub(super) fn poll_communities(
             })
             .expect("spawn community population worker");
     }
-    commands.insert_resource(counts);
+    net.community_player_counts = Some(counts);
 }
 
 async fn watch_community(

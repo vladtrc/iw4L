@@ -358,7 +358,7 @@ const REGISTRATIONS: &[Registration] = &[
 ];
 
 pub(crate) fn install(world: &mut World) {
-    let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+    let runtime = &mut world.match_script;
     for registration in REGISTRATIONS {
         let pending = runtime.latched_dvars.remove(registration.name);
         let value = pending
@@ -426,8 +426,7 @@ pub(super) fn set(world: &mut World, args: &[Value]) -> Result<Value, String> {
         .find(|row| row.name == name)
         .filter(|_| {
             world
-                .resource::<crate::script::MatchScript>()
-                .dvars
+                .match_script.dvars
                 .contains_key(&name)
         })
         .ok_or_else(|| format!("SetSavedDvar(): The dvar \"{name}\" does not exist"))?;
@@ -440,22 +439,20 @@ pub(super) fn set(world: &mut World, args: &[Value]) -> Result<Value, String> {
 }
 
 pub(crate) fn movement_speed(world: &World) -> Option<i32> {
-    if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return None;
     }
     world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .get("g_speed")?
         .parse()
         .ok()
 }
 
 pub(crate) fn sprint_unlimited(world: &World) -> bool {
-    world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign
+    world.round_script.profile == asset_core::RuntimeProfile::Campaign
         && world
-            .resource::<crate::script::MatchScript>()
-            .dvars
+            .match_script.dvars
             .get("player_sprintunlimited")
             .is_some_and(|value| value == "1")
 }

@@ -1,8 +1,6 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use render_frontend::prepare::scene::smodel_geom_cache::{LodRampDvar, LodRampSkinnedDvar};
 
-use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_lod_ramp_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("r_lodScaleRigid").is_none() {
@@ -32,13 +30,13 @@ pub(crate) fn register_lod_ramp_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_lod_ramp_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
-    mut ramps: (ResMut<LodRampDvar>, ResMut<LodRampSkinnedDvar>),
+    commands: &[ConsoleCommand],
+    console: &mut ConsoleState,
+    settings: &ConsoleSettings,
+    line: &mut ConsoleLine,
+    ramp: &mut LodRampDvar,
+    skinned: &mut LodRampSkinnedDvar,
 ) {
-    let (ramp, skinned) = &mut ramps;
     let capacity = settings.log_capacity;
     let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
         diag::info!(Console, "{msg}");
@@ -66,87 +64,55 @@ pub(crate) fn route_lod_ramp_commands(
         )
     };
 
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
             "r_lodScaleRigid" => match cmd.args.as_slice() {
-                [] => echo(show_rigid(ramp), &mut console, &mut line),
+                [] => echo(show_rigid(ramp), console, line),
                 [arg] => match arg.parse::<f32>() {
                     Ok(v) if v.is_finite() => {
                         ramp.scale_mid = Some(v);
                         ramp.profiles.set_scale(v);
-                        echo(show_rigid(ramp), &mut console, &mut line);
+                        echo(show_rigid(ramp), console, line);
                     }
-                    _ => echo(
-                        "usage: r_lodScaleRigid [float]".into(),
-                        &mut console,
-                        &mut line,
-                    ),
+                    _ => echo("usage: r_lodScaleRigid [float]".into(), console, line),
                 },
-                _ => echo(
-                    "usage: r_lodScaleRigid [float]".into(),
-                    &mut console,
-                    &mut line,
-                ),
+                _ => echo("usage: r_lodScaleRigid [float]".into(), console, line),
             },
             "r_lodBiasRigid" => match cmd.args.as_slice() {
-                [] => echo(show_rigid(ramp), &mut console, &mut line),
+                [] => echo(show_rigid(ramp), console, line),
                 [arg] => match arg.parse::<f32>() {
                     Ok(v) if v.is_finite() => {
                         ramp.bias_mid = Some(v);
                         ramp.profiles.set_bias(v);
-                        echo(show_rigid(ramp), &mut console, &mut line);
+                        echo(show_rigid(ramp), console, line);
                     }
-                    _ => echo(
-                        "usage: r_lodBiasRigid [float]".into(),
-                        &mut console,
-                        &mut line,
-                    ),
+                    _ => echo("usage: r_lodBiasRigid [float]".into(), console, line),
                 },
-                _ => echo(
-                    "usage: r_lodBiasRigid [float]".into(),
-                    &mut console,
-                    &mut line,
-                ),
+                _ => echo("usage: r_lodBiasRigid [float]".into(), console, line),
             },
             "r_lodScaleSkinned" => match cmd.args.as_slice() {
-                [] => echo(show_skinned(skinned), &mut console, &mut line),
+                [] => echo(show_skinned(skinned), console, line),
                 [arg] => match arg.parse::<f32>() {
                     Ok(v) if v.is_finite() => {
                         skinned.scale_mid = Some(v);
                         skinned.profiles.set_scale(v);
-                        echo(show_skinned(skinned), &mut console, &mut line);
+                        echo(show_skinned(skinned), console, line);
                     }
-                    _ => echo(
-                        "usage: r_lodScaleSkinned [float]".into(),
-                        &mut console,
-                        &mut line,
-                    ),
+                    _ => echo("usage: r_lodScaleSkinned [float]".into(), console, line),
                 },
-                _ => echo(
-                    "usage: r_lodScaleSkinned [float]".into(),
-                    &mut console,
-                    &mut line,
-                ),
+                _ => echo("usage: r_lodScaleSkinned [float]".into(), console, line),
             },
             "r_lodBiasSkinned" => match cmd.args.as_slice() {
-                [] => echo(show_skinned(skinned), &mut console, &mut line),
+                [] => echo(show_skinned(skinned), console, line),
                 [arg] => match arg.parse::<f32>() {
                     Ok(v) if v.is_finite() => {
                         skinned.bias_mid = Some(v);
                         skinned.profiles.set_bias(v);
-                        echo(show_skinned(skinned), &mut console, &mut line);
+                        echo(show_skinned(skinned), console, line);
                     }
-                    _ => echo(
-                        "usage: r_lodBiasSkinned [float]".into(),
-                        &mut console,
-                        &mut line,
-                    ),
+                    _ => echo("usage: r_lodBiasSkinned [float]".into(), console, line),
                 },
-                _ => echo(
-                    "usage: r_lodBiasSkinned [float]".into(),
-                    &mut console,
-                    &mut line,
-                ),
+                _ => echo("usage: r_lodBiasSkinned [float]".into(), console, line),
             },
             _ => {}
         }

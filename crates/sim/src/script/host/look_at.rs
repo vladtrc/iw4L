@@ -2,8 +2,8 @@ use super::args::{arg, kind, string};
 use super::natives::engine::entity_id;
 use crate::bullet_collision::{BulletTraceQuery, ColliderId, TraceOutcome};
 use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(
@@ -19,7 +19,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "setvehiclelookattext",
         |world, receiver, args| {
             let id = entity_id(world, receiver)?;
-            if world.resource::<RoundScript>().entities[&id].kind
+            if world.round_script.entities[&id].kind
                 != super::entities::EntityKind::Vehicle
             {
                 return Err("receiver is not a vehicle".into());
@@ -51,7 +51,7 @@ fn set_text(
     } else {
         None
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let entity = runtime.entities.get_mut(&id).unwrap();
     entity.look_at_name = Some(name.into());
     if let Some(description) = description {
@@ -61,12 +61,11 @@ fn set_text(
 }
 
 pub(crate) fn update(world: &mut World) {
-    if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return;
     }
     let name_distance = world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .get("g_friendlynamedist")
         .and_then(|v| v.parse::<f32>().ok())
         .unwrap_or(15000.0);
@@ -115,7 +114,7 @@ fn select(
         | ColliderId::EntityLinkedBrush { owner, .. } => owner.script_model()?,
         _ => return None,
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let (&id, entity) = runtime
         .entities
         .iter()

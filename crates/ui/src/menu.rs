@@ -1,12 +1,6 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::ClientSet;
+use crate::classes::store::{load_class_store, save_class_store, sync_host_class_loadouts};
 
-use crate::classes::store::{
-    ClassStoreFile, load_class_store, save_class_store, sync_host_class_loadouts,
-};
-
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct MenuMapList(pub Vec<asset_transport::MapPack>);
 
 impl MenuMapList {
@@ -28,33 +22,16 @@ impl MenuMapList {
     }
 }
 
-pub(crate) struct MenuPlugin;
-
-impl Plugin for MenuPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<MenuMapList>()
-            .init_resource::<crate::CommunityServers>()
-            .init_resource::<crate::barracks::BarracksProfile>()
-            .init_resource::<crate::ClassLoadoutCatalog>()
-            .init_resource::<frame::GameSettings>()
-            .init_resource::<crate::BindingView>()
-            .init_resource::<crate::SessionClassStore>()
-            .init_resource::<ClassStoreFile>()
-            .init_resource::<frame::HostClassLoadouts>()
-            .init_resource::<frame::FrameValue<assets::FrontendContent>>()
-            .add_systems(
-                Update,
-                (
-                    load_class_store,
-                    crate::barracks::load_profile,
-                    crate::barracks::save_profile,
-                    sync_host_class_loadouts,
-                    save_class_store,
-                )
-                    .chain()
-                    .in_set(ClientSet::Ui),
-            );
-    }
+pub(crate) fn run_menu_stores(
+    frame: &mut frame::FrameState,
+    session: &session::SessionState,
+    ui: &mut crate::UiState,
+) {
+    load_class_store(frame, ui);
+    crate::barracks::load_profile(frame, session, ui);
+    crate::barracks::save_profile(session, ui);
+    sync_host_class_loadouts(frame, ui);
+    save_class_store(ui);
 }
 
 pub fn install_frontend_menus(catalog: &mut asset_game::MenuCatalog) -> Result<(), String> {

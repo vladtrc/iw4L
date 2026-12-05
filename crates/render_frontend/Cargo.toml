@@ -7,8 +7,6 @@ description = "R_* construction: pack drawsurf lists, worker-cmd ring, GfxScene 
 
 [dependencies]
 glam.workspace = true
-bevy_app.workspace = true
-bevy_ecs.workspace = true
 gpu_core.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true

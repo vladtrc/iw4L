@@ -1,55 +1,66 @@
-use bevy_ecs::prelude::*;
-use frame::pose::WorldPose;
-use frame::render_runtime::native_view_id;
-use frame::window::WindowRuntime;
+use frame::FrameState;
+use frame::pose::WorldPoseValue;
 use render_contracts::native_camera::{FrameCamera, NativeFrameViews};
 use render_contracts::{NativeSceneCamera, ViewKind};
-use render_scene::NativeMsaa;
-use render_scene::camera_state::{Camera, Camera2d, Camera3d};
+use render_scene::{RenderSceneState, VIEW_ID_SCENE};
 
-pub fn extract_native_cameras(main: &mut World, views: &mut NativeFrameViews) {
-    let mut cameras = main.query::<(
-        Entity,
-        &Camera,
-        &WorldPose,
-        Option<&Camera3d>,
-        Has<Camera2d>,
-        Option<&NativeMsaa>,
-        Has<frame::DisplayEncodedCamera>,
-    )>();
-    let primary = main
-        .get_resource::<WindowRuntime>()
-        .map(|runtime| runtime.id);
+pub fn extract_native_cameras(
+    frame: &FrameState,
+    scene: &RenderSceneState,
+    views: &mut NativeFrameViews,
+) {
+    let primary = frame.window.as_ref().map(|runtime| runtime.id);
     views.clear();
-    for (entity, camera, transform, scene, overlay, msaa, encoded) in cameras.iter(main) {
-        let kind = if scene.is_some() {
-            ViewKind::Scene
-        } else if overlay {
-            ViewKind::Overlay
-        } else {
+    if let Some(cam) = scene.active_camera.get()
+        && let Some((native_camera, native_view)) = render_contracts::prepare_camera_submission(
+            &cam.camera,
+            cam.lens_world_pose.0,
+            ViewKind::Scene,
+            primary,
+            cam.display_encoded,
+        )
+    {
+        views.insert(
+            VIEW_ID_SCENE,
+            FrameCamera {
+                camera: native_camera,
+                view: native_view,
+                msaa: cam.msaa.0,
+                scene: Some(NativeSceneCamera {
+                    depth_clear: cam.camera3d.depth_clear,
+                }),
+                target: None,
+                depth: None,
+            },
+        );
+    }
+    for (id, slot) in scene.cameras.overlay_slots() {
+        let Some(slot) = slot else {
             continue;
         };
+        let kind = if slot.camera3d.is_some() {
+            ViewKind::Scene
+        } else {
+            ViewKind::Overlay
+        };
         let Some((native_camera, native_view)) = render_contracts::prepare_camera_submission(
-            camera,
-            transform.0,
+            &slot.camera,
+            WorldPoseValue::IDENTITY,
             kind,
             primary,
-            encoded,
+            slot.display_encoded,
         ) else {
             continue;
         };
-        let id = native_view_id(entity);
-        let scene = scene.map(|scene| NativeSceneCamera {
-            depth_clear: scene.depth_clear,
-        });
-        let msaa = msaa.copied().unwrap_or_default().0;
         views.insert(
             id,
             FrameCamera {
                 camera: native_camera,
                 view: native_view,
-                msaa,
-                scene,
+                msaa: slot.msaa.0,
+                scene: slot.camera3d.map(|scene| NativeSceneCamera {
+                    depth_clear: scene.depth_clear,
+                }),
                 target: None,
                 depth: None,
             },

@@ -1,33 +1,26 @@
-use frame::pose::WorldPose;
 use frame::pose::LocalPose;
 use render_scene::camera_state::SceneVisibility;
-use render_scene::camera_state::{Camera, Projection};
 mod gaze;
-mod gpu_skin;
-use frame::ScopeApp;
+pub(crate) mod gpu_skin;
 use std::collections::{HashMap, HashSet};
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
 use glam::prelude::*;
 
-use crate::anim::scene_submission::{AnimDObjSceneModel, AnimDObjSceneSubmission, AnimSceneSubmit};
+use crate::anim::scene_submission::{AnimDObjSceneModel, AnimDObjSceneSubmission};
 use crate::anim::xmodel_pose::{
     PosedModelSurface, lod_local_surface, skin_model_filtered, stream_lod_surface_rigid,
 };
 use crate::occupancy::dyn_ent::{fpv_frustum_planes, sphere_behind_frustum};
 use crate::{
-    ScriptModelDrawPlan, ScriptModelOwnerDraw, append_script_model_asset,
-    finish_script_model_draw_plan, retain_script_model_assets,
+    ScriptModelOwnerDraw, append_script_model_asset, finish_script_model_draw_plan,
+    retain_script_model_assets,
 };
 use render_frame::RenderFocusFrame;
-use render_scene::FpvLens;
-use render_scene::HostGfxScene;
-use render_scene::WorldModelLightingAtlas;
 use render_scene::{LodRampArgs, XModelColourRefusal, XModelSurfaceDraw, smodel_camera_lod};
-use render_scene::{ModelLightingOwner, ModelLightingRequest, ModelLightingRequests};
-use render_scene::{TessMaterials, WorldPresentFacts, WorldScriptModelInstance};
+use render_scene::{ModelLightingOwner, ModelLightingRequest};
+use render_scene::{
+    WorldScriptModelHandle, WorldScriptModelInstance, WorldScriptModelStore,
+};
 
 type CollectPresentedModelsOutput<'a> = Option<(
     Vec<(
@@ -37,8 +30,8 @@ type CollectPresentedModelsOutput<'a> = Option<(
     Vec<&'a asset_model::ModelSkel>,
 )>;
 
-#[derive(Resource, Default)]
-struct ScriptModelDobjs {
+#[derive(Default)]
+pub(crate) struct ScriptModelDobjs {
     by_id: HashMap<u32, PersistentScriptDobj>,
     mover_pose: HashMap<u32, ScriptMoverCentitySample>,
 }
@@ -50,11 +43,6 @@ struct PersistentScriptDobj {
 }
 
 const SPAWNED_PRESENCE: std::ops::Range<u32> = 0x4000_0000..0x8000_0000;
-
-#[derive(Component)]
-struct SpawnedSceneModel {
-    source: u32,
-}
 
 #[derive(Clone, Copy, Debug)]
 struct ScriptMoverCentitySample {
@@ -92,33 +80,32 @@ fn scene_quat_from_mover_sample(sample: Option<&ScriptMoverCentitySample>) -> Op
     Some(sample.quat)
 }
 
-#[derive(SystemParam)]
-struct ScriptModelPoseLocals<'w, 's> {
-    live_assets: Local<'s, Vec<usize>>,
-    gpu_cache: ResMut<'w, gpu_skin::Cache>,
-    live_ids: Local<'s, std::collections::HashSet<u32>>,
-    keep: Local<'s, Vec<bool>>,
-    remap: Local<'s, Vec<Option<usize>>>,
-    lod_skinned: Res<'w, render_scene::LodRampSkinnedDvar>,
-    gfx_scene: Res<'w, HostGfxScene>,
-    sun_casters: Res<'w, render_scene::PreparedSunShadowFrame>,
-    cell_vis: Res<'w, render_scene::PublishedCellVis>,
-    native_cells: Res<'w, render_scene::WorldDpvsCells>,
+#[derive(Default)]
+pub(crate) struct ScriptModelPoseLocals {
+    live_assets: Vec<usize>,
+    live_ids: HashSet<u32>,
+    keep: Vec<bool>,
+    remap: Vec<Option<usize>>,
+    last_assets_rev: Option<u64>,
 }
 
-#[derive(SystemParam)]
-struct ScriptModelTessLocals<'w, 's> {
-    last_material_generation: Local<'s, Option<render_material::MaterialGenerationId>>,
-    last_unbound_materials: Local<'s, usize>,
-    model_materials: Res<'w, crate::anim::model_materials::PreparedModelMaterials>,
-    live_plan: Local<'s, Vec<usize>>,
-    product_to_plan: Local<'s, Vec<usize>>,
-    keep: Local<'s, Vec<bool>>,
-    remap: Local<'s, Vec<Option<usize>>>,
+#[derive(Default)]
+pub(crate) struct ScriptModelTessLocals {
+    last_assets_rev: Option<u64>,
+    last_atlas: Option<render_scene::TextureHandle>,
+    last_tess_rev: Option<u64>,
+    last_material_generation: Option<render_material::MaterialGenerationId>,
+    last_unbound_materials: usize,
+    live_plan: Vec<usize>,
+    product_to_plan: Vec<usize>,
+    keep: Vec<bool>,
+    remap: Vec<Option<usize>>,
+    draws: Vec<XModelSurfaceDraw>,
+    owners: Vec<ScriptModelOwnerDraw>,
 }
 
 struct ScriptOwnerRow {
-    entity: Entity,
+    entity: WorldScriptModelHandle,
     asset_index: usize,
     focused_owner_id: Option<u32>,
     model: asset_world::MapXModelAssetKey,
@@ -132,8 +119,8 @@ struct ScriptOwnerRow {
     caster_bound: render_scene::XModelCasterBound,
 }
 
-#[derive(Resource, Default)]
-struct ScriptModelPoseProduct {
+#[derive(Default)]
+pub(crate) struct ScriptModelPoseProduct {
     assets: Vec<ScriptPosedAsset>,
     rows: Vec<ScriptOwnerRow>,
     producer_unavailable: bool,
@@ -217,13 +204,7 @@ fn script_scene_slot(scene: &render_scene::GfxScene, entnum: u32) -> ScriptScene
     }
 }
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ScriptModelDrawSet;
-
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ScriptModelSkinSet;
-
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct RenderFocus {
     pub frame: Option<RenderFocusFrame>,
 }
@@ -248,13 +229,13 @@ enum RenderFocusSelector {
     ScriptModel(u32),
 }
 
-#[derive(Resource, Debug, Default)]
-struct RenderFocusSelect {
+#[derive(Debug, Default)]
+pub(crate) struct RenderFocusSelect {
     selector: Option<RenderFocusSelector>,
 }
 
 impl RenderFocusSelect {
-    fn from_env() -> Result<Self, String> {
+    pub(crate) fn from_env() -> Result<Self, String> {
         let raw = match std::env::var(PERF_FOCUS_ENV) {
             Ok(raw) => raw,
             Err(std::env::VarError::NotPresent) => return Ok(Self::default()),
@@ -291,64 +272,41 @@ impl RenderFocusSelect {
     }
 }
 
-pub fn register_script_model_systems(app: &mut App) {
-    let select = RenderFocusSelect::from_env()
-        .unwrap_or_else(|error| panic!("focused render observation refused: {error}"));
-    app.insert_resource(select)
-        .scoped::<RenderFocus>(frame::MatchScope::Live)
-        .scoped::<ScriptModelDrawPlan>(frame::MatchScope::Live)
-        .scoped::<ScriptModelDobjs>(frame::MatchScope::Live)
-        .scoped::<crate::anim::dobj_pose::ScriptModelDObjFrame>(frame::MatchScope::Live)
-        .scoped::<crate::anim::dobj_pose::ScriptModelBoltDemand>(frame::MatchScope::Live)
-        .scoped::<ScriptModelPoseProduct>(frame::MatchScope::Live)
-        .scoped::<gpu_skin::Cache>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            ((
-                sync_spawned_scene_models,
-                apply_presented_script_model_dobjs,
-                apply_script_mover_centity_pose.in_set(frame::InMatch),
-                occupy_script_model_scene_ents.in_set(frame::InMatch),
-            )
-                .chain()
-                .in_set(frame::RenderSet::Anim)
-                .before(frame::WorkerCmdSet::DynamicModels)
-                .in_set(ScriptModelDrawSet)
-                .in_set(render_scene::GfxSceneAdd)
-                .in_set(AnimSceneSubmit))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            ((
-                publish_script_model_dobjs.in_set(frame::InMatch),
-                gaze::update.in_set(frame::InMatch),
-                publish_script_model_bolt_poses
-                    .in_set(frame::InMatch)
-                    .after(crate::anim::dobj_pose::begin_dobj_pose_frame),
-                pose_script_models.in_set(frame::InMatch),
-                commit_script_model_draw_plan.in_set(frame::InMatch),
-            )
-                .chain()
-                .after(occupy_script_model_scene_ents)
-                .after(frame::WorkerCmdSet::SceneVisibility)
-                .in_set(ScriptModelSkinSet)
-                .in_set(frame::WorkerCmdSet::ModelPose))
-            .in_set(frame::InMatch),
-        );
+pub(crate) fn run_script_model_occupy(
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
+) {
+    sync_spawned_scene_models(scene, net);
+    apply_presented_script_model_dobjs(scene, net);
+    apply_script_mover_centity_pose(scene, net, anim);
+    occupy_script_model_scene_ents(scene, net, anim, assets);
+}
+
+pub(crate) fn run_script_model_pose_and_commit(
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
+) {
+    publish_script_model_dobjs(scene, anim, assets);
+    gaze::update(scene, net, anim, assets);
+    publish_script_model_bolt_poses(scene, anim, assets);
+    pose_script_models(scene, net, anim, assets);
+    commit_script_model_draw_plan(scene, anim, assets);
 }
 
 fn sync_spawned_scene_models(
-    mut commands: Commands,
-    level: Option<Res<net::ClientLevel>>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    mut existing: Query<(Entity, &SpawnedSceneModel, &mut WorldScriptModelInstance)>,
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
 ) {
     let _perf_scope = perf::span!("present_script_model_spawn", "iw4l.render");
-    let Some(snapshot) = presented.as_ref().and_then(|p| p.snapshot()) else {
-        for (entity, _, _) in &mut existing {
-            commands.entity(entity).despawn();
-        }
+    let level = Some(&net.client_level);
+    let presented = Some(&net.presented);
+    let store = &mut scene.script_models;
+    let Some(snapshot) = presented.and_then(|p| p.snapshot()) else {
+        store.retain(|entry| entry.spawned_source.is_none());
         return;
     };
     let movers: std::collections::HashMap<u32, &sim::ScriptMoverGentity> = snapshot
@@ -358,15 +316,21 @@ fn sync_spawned_scene_models(
         .filter(|m| SPAWNED_PRESENCE.contains(&m.id.to_wire()))
         .map(|m| (m.id.to_wire(), m))
         .collect();
-    for (entity, marker, mut owner) in &mut existing {
-        match movers.get(&marker.source) {
-            Some(mover) => owner.gentity_number = u16::try_from(mover.state.number).ok(),
-            None => commands.entity(entity).despawn(),
+    store.retain(|entry| {
+        let Some(source) = entry.spawned_source else {
+            return true;
+        };
+        match movers.get(&source) {
+            Some(mover) => {
+                entry.instance.gentity_number = u16::try_from(mover.state.number).ok();
+                true
+            }
+            None => false,
         }
-    }
-    let known: std::collections::HashSet<u32> = existing
+    });
+    let known: std::collections::HashSet<u32> = store
         .iter()
-        .map(|(_, marker, _)| marker.source)
+        .filter_map(|entry| entry.spawned_source)
         .collect();
     for (owner, state) in &snapshot.meta.entity_dobjs {
         let Some(id) = owner.script_model() else {
@@ -383,7 +347,7 @@ fn sync_spawned_scene_models(
             continue;
         };
         let origin = mover.state.tr_base;
-        let Some(matrix) = level.as_ref().and_then(|level| {
+        let Some(matrix) = level.and_then(|level| {
             level
                 .content
                 .simulation_model_transform(origin, mover.state.apos_tr_base)
@@ -391,15 +355,9 @@ fn sync_spawned_scene_models(
             continue;
         };
         let transform = LocalPose::from_matrix(matrix);
-        commands.spawn((
-            SpawnedSceneModel { source },
-            transform,
-            SceneVisibility::Hidden,
+        store.push(
             WorldScriptModelInstance {
-                world: if level
-                    .as_ref()
-                    .is_some_and(|level| level.content.atlas().is_some())
-                {
+                world: if level.is_some_and(|level| level.content.atlas().is_some()) {
                     asset_core::world_frame::SimPoint::from_slab(origin).world()
                 } else {
                     asset_core::atlas::WorldId(0)
@@ -413,16 +371,21 @@ fn sync_spawned_scene_models(
                 metadata: asset_world::ScriptModelMetadata::default(),
                 gentity_number: u16::try_from(mover.state.number).ok(),
             },
-        ));
+            transform,
+            SceneVisibility::Hidden,
+            Some(source),
+        );
     }
 }
 
 fn apply_presented_script_model_dobjs(
-    presented: Option<Res<net::PresentedSnapshot>>,
-    mut owners: Query<(&mut WorldScriptModelInstance, &mut SceneVisibility)>,
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
 ) {
     let _perf_scope = perf::span!("present_script_model_state", "iw4l.render");
-    let Some(snapshot) = presented.as_ref().and_then(|value| value.snapshot()) else {
+    let presented = Some(&net.presented);
+    let owners = &mut scene.script_models;
+    let Some(snapshot) = presented.and_then(|value| value.snapshot()) else {
         return;
     };
     let mut by_owner: std::collections::BTreeMap<
@@ -439,7 +402,9 @@ fn apply_presented_script_model_dobjs(
         .filter(|mover| mover.state.e_flags & entity_iw4::CG_SCRIPT_MOVER_NODRAW != 0)
         .map(|mover| mover.id)
         .collect();
-    for (mut owner, mut visibility) in &mut owners {
+    for entry in owners.iter_mut() {
+        let owner = &mut entry.instance;
+        let visibility = &mut entry.visibility;
         if owner
             .authority_owner
             .and_then(|owner| owner.script_model())
@@ -479,54 +444,43 @@ fn sample_script_mover_pose(
 }
 
 fn apply_script_mover_centity_pose(
-    slots: Option<Res<net::CEntitySlots>>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    runtimes: Query<&net::CEntityRuntime>,
-    mut owners: Query<(
-        &mut WorldScriptModelInstance,
-        &mut LocalPose,
-        &mut SceneVisibility,
-    )>,
-    mut persist: ResMut<ScriptModelDobjs>,
-    cg_clock: Option<Res<net::FrameClock>>,
-    level: Option<Res<net::ClientLevel>>,
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
 ) {
+    let slots = &net.centity_slots;
+    let presented = &net.presented;
+    let owners = &mut scene.script_models;
+    let persist = &mut anim.script_model_dobjs;
+    let cg_clock = Some(&net.frame_clock);
+    let level = Some(&net.client_level);
     persist.mover_pose.clear();
-    let Some(slots) = slots else {
-        return;
-    };
-    let Some(presented) = presented.as_ref() else {
-        return;
-    };
     let Some(snapshot) = presented.snapshot() else {
         return;
     };
     let at_time = cg_clock
-        .as_ref()
         .filter(|clock| clock.started())
         .map(|clock| clock.time())
         .unwrap_or_else(|| sim::level_time_ms(snapshot.tick));
     let at_time = presented.entity_pose_time_ms(at_time);
-    for (mut owner, mut transform, mut visibility) in &mut owners {
+    for entry in owners.iter_mut() {
+        let owner = &mut entry.instance;
+        let transform = &mut entry.pose;
+        let visibility = &mut entry.visibility;
         let mapent = owner.id.source_ordinal();
         let Some(number) = owner.gentity_number else {
             continue;
         };
-        let Some(entity) = slots.entity_for_number(number) else {
+        let Some(slot) = slots.get_number(number) else {
             persist
                 .mover_pose
                 .insert(mapent, ScriptMoverCentitySample::skip("no_slot"));
             continue;
         };
-        let Ok(runtime) = runtimes.get(entity) else {
-            persist
-                .mover_pose
-                .insert(mapent, ScriptMoverCentitySample::skip("no_runtime"));
-            continue;
-        };
+        let runtime = &slot.runtime;
         let (origin, angles) = sample_script_mover_pose(runtime, at_time);
 
-        let Some(pose) = level.as_ref().and_then(|level| {
+        let Some(pose) = level.and_then(|level| {
             owner.apply_simulation_pose(&level.content, origin, angles, transform.scale)
         }) else {
             persist
@@ -564,36 +518,39 @@ fn is_weapon_camera_vehicle(
 }
 
 fn occupy_script_model_scene_ents(
-    (assets, persist): (
-        Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-        Res<ScriptModelDobjs>,
-    ),
-    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
-    owners: Query<(&WorldScriptModelInstance, &LocalPose, &SceneVisibility)>,
-    mut scene_submissions: MessageWriter<AnimDObjSceneSubmission>,
-    lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
-    presentation: net::LocalPresentation,
-    mut undrawable: Local<std::collections::HashSet<String>>,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
     let _perf_scope = perf::span!("present_script_scene_ents", "iw4l.render");
-    let Some(assets) = assets else {
+    let Some(scene_models) = assets.scene_models else {
         return;
     };
+    let persist = &anim.script_model_dobjs;
+    let cameras = &scene.active_camera;
+    let owners = &scene.script_models;
+    let scene_submissions = &mut anim.scene_submissions;
+    let lod_skinned = &scene.lod_ramp_skinned_dvar;
+    let presentation = net.local_presentation();
+    let undrawable = &mut anim.script_model_undrawable;
     let eye = cameras
-        .single()
-        .ok()
+        .fpv_view()
         .map(|(xf, _, _)| xf.translation().to_array());
     let skinned_ramp = lod_skinned.args();
-    for (owner, transform, visibility) in &owners {
-        if is_weapon_camera_vehicle(owner, &presentation.presented, presentation.local.0) {
+    for entry in owners.iter() {
+        let owner = &entry.instance;
+        let transform = &entry.pose;
+        let visibility = &entry.visibility;
+        if is_weapon_camera_vehicle(owner, presentation.presented, presentation.local.0) {
             continue;
         }
         if *visibility == SceneVisibility::Hidden {
             continue;
         }
-        let Some(skels) = presented_skel_arcs(&assets.0, &owner.dobj_state) else {
+        let Some(skels) = presented_skel_arcs(&scene_models.0, &owner.dobj_state) else {
             for descriptor in &owner.dobj_state.composition.models {
-                let why = match assets.0.get_name(&descriptor.model) {
+                let why = match scene_models.0.get_name(&descriptor.model) {
                     None => "not in the scene catalog",
                     Some(asset_world::MapXModelSceneAsset::Unavailable { reason }) => reason,
                     Some(asset_world::MapXModelSceneAsset::Captured { skel, .. })
@@ -667,53 +624,45 @@ fn occupy_script_model_scene_ents(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn pose_script_models(
-    assets: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    atpoint: Res<render_scene::DynAtPointLookup>,
-    facts: Res<WorldPresentFacts>,
-    xanims: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
-    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
-    owners: Query<(
-        Entity,
-        &WorldScriptModelInstance,
-        &LocalPose,
-        &SceneVisibility,
-    )>,
-    mut persist: ResMut<ScriptModelDobjs>,
-    prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
-    mut product: ResMut<ScriptModelPoseProduct>,
-    select: Res<RenderFocusSelect>,
-    mut focus: ResMut<RenderFocus>,
-    locals: ScriptModelPoseLocals,
-    presented: Res<net::PresentedSnapshot>,
-    local: Res<net::LocalPresentClient>,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
     let _perf_scope = perf::span!("present_script_model_pose", "iw4l.render");
+    let atlas = scene.model_lighting_atlas.as_ref();
+    let atpoint = &scene.dyn_atpoint_lookup;
+    let facts = &scene.world_present_facts;
+    let xanims = assets.models.map(|t| &**t);
+    let cameras = &scene.active_camera;
+    let owners = &scene.script_models;
+    let persist = &mut anim.script_model_dobjs;
+    let prepared = &anim.prepared_model_materials;
+    let product = &mut anim.script_model_pose_product;
+    let select = &anim.render_focus_select;
+    let focus = &mut anim.render_focus;
+    let locals = &mut anim.script_model_pose_locals;
+    let gpu_cache = &mut anim.script_model_gpu_skin_cache;
+    let lod_skinned = &scene.lod_ramp_skinned_dvar;
+    let gfx_scene = &scene.host_gfx_scene;
+    let sun_casters = &scene.prepared_sun_shadow_frame;
+    let cell_vis = &scene.published_cell_vis;
+    let native_cells = &scene.world_dpvs_cells;
+    let presented = &net.presented;
+    let local = &net.local_present_client;
     let focus_id = select.script_model_id();
     if let Some(id) = focus_id {
         focus.begin_frame(id);
     }
     product.clear_frame();
-    let ScriptModelPoseLocals {
-        mut live_assets,
-        mut gpu_cache,
-        mut live_ids,
-        mut keep,
-        mut remap,
-        lod_skinned,
-        gfx_scene,
-        sun_casters,
-        cell_vis,
-        native_cells,
-    } = locals;
+    let live_assets = &mut locals.live_assets;
+    let live_ids = &mut locals.live_ids;
+    let keep = &mut locals.keep;
+    let remap = &mut locals.remap;
     live_assets.clear();
     live_ids.clear();
-    let producer_ready = assets.is_some() && atlas.is_some() && facts.spawned;
+    let producer_ready = assets.scene_models.is_some() && atlas.is_some() && facts.spawned;
     if !producer_ready {
         if let Some(id) = focus_id {
             focus.frame = Some(RenderFocusFrame::unresolved(id, "producer_unavailable"));
@@ -723,21 +672,26 @@ fn pose_script_models(
         persist.by_id.clear();
         return;
     }
-    let Some(assets) = assets else {
+    let Some(scene_models) = assets.scene_models else {
         return;
     };
-    if assets.is_changed() {
+    let assets_rev = Some(scene_models.rev());
+    if locals.last_assets_rev != assets_rev {
+        locals.last_assets_rev = assets_rev;
         product.assets.clear();
         gpu_cache.clear();
     }
-    let planes = fpv_frustum_planes(&cameras);
+    let planes = fpv_frustum_planes(cameras);
     let eye = cameras
-        .single()
-        .ok()
+        .fpv_view()
         .map(|(xf, _, _)| xf.translation().to_array());
     let skinned_ramp = lod_skinned.args();
-    for (entity, owner, transform, visibility) in &owners {
-        if is_weapon_camera_vehicle(owner, &presented, local.0) {
+    for entry in owners.iter() {
+        let entity = entry.id;
+        let owner = &entry.instance;
+        let transform = &entry.pose;
+        let visibility = &entry.visibility;
+        if is_weapon_camera_vehicle(owner, presented, local.0) {
             continue;
         }
         let owner_id = owner
@@ -768,7 +722,7 @@ fn pose_script_models(
             }
             continue;
         }
-        let Some(skels) = presented_skels(&assets.0, &owner.dobj_state) else {
+        let Some(skels) = presented_skels(&scene_models.0, &owner.dobj_state) else {
             if let Some(id) = focused_owner_id {
                 focus.refuse(id, &owner.current_model.0, "skeleton_unavailable");
             }
@@ -805,7 +759,7 @@ fn pose_script_models(
             continue;
         }
 
-        let eye = crate::occupancy::dyn_ent::portal_lod_eye(&cell_vis, world, origin, eye);
+        let eye = crate::occupancy::dyn_ent::portal_lod_eye(cell_vis, world, origin, eye);
         if lod_culled(&skels, origin, eye, &skinned_ramp) {
             if let Some(id) = focused_owner_id {
                 focus.refuse(id, &owner.current_model.0, "lod_culled");
@@ -824,11 +778,11 @@ fn pose_script_models(
 
         let asset_index = if let Some(id) = owner_id {
             if compose_or_reuse_script_dobj(
-                &mut persist,
+                persist,
                 id,
-                &assets.0,
+                &scene_models.0,
                 &owner.dobj_state,
-                &prepared,
+                prepared,
             )
             .is_none()
             {
@@ -838,7 +792,6 @@ fn pose_script_models(
             live_ids.insert(id);
             let Ok(request) = owner.dobj_state.resolve_request(|name| {
                 xanims
-                    .as_deref()
                     .map(|state| &state.animations)?
                     .0
                     .clip(asset_core::FamilyId::IW4, name)
@@ -861,8 +814,8 @@ fn pose_script_models(
                 .map(|model| model.model.as_str())
                 .collect();
             let Some(gpu) = gpu_skin::pose(
-                &mut gpu_cache,
-                &assets.0,
+                gpu_cache,
+                &scene_models.0,
                 &skels,
                 &keys,
                 &slot_dobj.dobj,
@@ -885,8 +838,8 @@ fn pose_script_models(
                 index
             } else {
                 append_or_overwrite_script_pose(
-                    &mut product,
-                    &live_assets,
+                    product,
+                    live_assets,
                     owner.current_model.clone(),
                     owner.dobj_state.clone(),
                     camera_lods.clone(),
@@ -920,8 +873,10 @@ fn pose_script_models(
             };
             index
         };
-        let box_half =
-            crate::script_model_lighting_box_half(&assets.0, &owner.dobj_state.composition.models);
+        let box_half = crate::script_model_lighting_box_half(
+            &scene_models.0,
+            &owner.dobj_state.composition.models,
+        );
         product.rows.push(ScriptOwnerRow {
             entity,
             asset_index,
@@ -951,7 +906,7 @@ fn pose_script_models(
         .retain(|id, slot| live_ids.contains(id) || slot.gaze.is_some());
     keep.clear();
     keep.resize(product.assets.len(), false);
-    for &index in &live_assets {
+    for &index in live_assets.iter() {
         if let Some(slot) = keep.get_mut(index) {
             *slot = true;
         }
@@ -982,33 +937,27 @@ fn pose_script_models(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn commit_script_model_draw_plan(
-    assets: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    tess: Option<Res<TessMaterials>>,
-    facts: Res<WorldPresentFacts>,
-    mut plan: ResMut<ScriptModelDrawPlan>,
-    product: Res<ScriptModelPoseProduct>,
-    mut focus: ResMut<RenderFocus>,
-    mut lighting_requests: ResMut<ModelLightingRequests>,
-    locals: ScriptModelTessLocals,
-    mut draws: Local<Vec<XModelSurfaceDraw>>,
-    mut owners: Local<Vec<ScriptModelOwnerDraw>>,
+    scene: &mut render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
     let _perf_scope = perf::span!("present_script_model_commit", "iw4l.render");
-    let ScriptModelTessLocals {
-        mut last_material_generation,
-        mut last_unbound_materials,
-        model_materials,
-        mut live_plan,
-        mut product_to_plan,
-        mut keep,
-        mut remap,
-    } = locals;
+    let atlas = scene.model_lighting_atlas.as_ref();
+    let facts = &scene.world_present_facts;
+    let plan = &mut anim.script_model_draw_plan;
+    let product = &anim.script_model_pose_product;
+    let focus = &mut anim.render_focus;
+    let model_materials = &anim.prepared_model_materials;
+    let locals = &mut anim.script_model_tess_locals;
+    let last_material_generation = &mut locals.last_material_generation;
+    let last_unbound_materials = &mut locals.last_unbound_materials;
+    let live_plan = &mut locals.live_plan;
+    let product_to_plan = &mut locals.product_to_plan;
+    let keep = &mut locals.keep;
+    let remap = &mut locals.remap;
+    let draws = &mut locals.draws;
+    let owners = &mut locals.owners;
     plan.skin_jobs.clear();
     if product.producer_unavailable {
         plan.publish_no_rows();
@@ -1018,16 +967,26 @@ fn commit_script_model_draw_plan(
         plan.publish_no_rows();
         return;
     }
-    let (Some(assets), Some(atlas), Some(tess)) = (assets, atlas, tess) else {
+    let (Some(scene_models), Some(atlas)) = (assets.scene_models, atlas) else {
         plan.publish_no_rows();
         return;
     };
+    let assets_rev = Some(scene_models.rev());
+    let atlas_id = Some(atlas.image.clone());
+    let tess_rev = Some(scene.tess_materials.rev());
+    let assets_changed = locals.last_assets_rev != assets_rev;
+    let atlas_changed = locals.last_atlas != atlas_id;
+    let tess_changed = locals.last_tess_rev != tess_rev;
+    locals.last_assets_rev = assets_rev;
+    locals.last_atlas = atlas_id;
+    locals.last_tess_rev = tess_rev;
+    let tess = &*scene.tess_materials;
 
     let material_generation = tess.catalog().generation_id();
 
-    let catalog_reset = assets.is_changed()
-        || atlas.is_changed()
-        || tess.is_changed()
+    let catalog_reset = assets_changed
+        || atlas_changed
+        || tess_changed
         || *last_material_generation != Some(material_generation);
     if catalog_reset {
         plan.reset_geometry();
@@ -1065,7 +1024,7 @@ fn commit_script_model_draw_plan(
                 })
                 .collect::<Vec<_>>();
             let index = append_script_model_asset(
-                &mut plan,
+                plan,
                 posed.key.clone(),
                 posed.dobj_state.clone(),
                 posed.camera_lods.clone(),
@@ -1088,13 +1047,13 @@ fn commit_script_model_draw_plan(
                 "script model surfaces without a bound material: {} (first {});              MapXModelSceneCatalog resolved={}",
                 product.surface_material_unbound,
                 product.surface_material_first.as_deref().unwrap_or("-"),
-                u8::from(assets.0.materials_resolved()),
+                u8::from(scene_models.0.materials_resolved()),
             );
         }
     }
     keep.clear();
     keep.resize(plan.assets.len(), false);
-    for &index in &live_plan {
+    for &index in live_plan.iter() {
         if let Some(slot) = keep.get_mut(index) {
             *slot = true;
         }
@@ -1108,8 +1067,8 @@ fn commit_script_model_draw_plan(
             next_index += 1;
         }
     }
-    retain_script_model_assets(&mut plan, &keep);
-    finish_script_model_draw_plan(&mut plan);
+    retain_script_model_assets(plan, keep);
+    finish_script_model_draw_plan(plan);
     let mut published_skin = vec![false; plan.assets.len()];
     for (product_index, posed) in product.assets.iter().enumerate() {
         let Some(index) = remap.get(product_to_plan[product_index]).copied().flatten() else {
@@ -1136,6 +1095,7 @@ fn commit_script_model_draw_plan(
         }
     }
 
+    let lighting_requests = &mut scene.model_lighting_requests;
     for row in &product.rows {
         let Some(&plan_index) = product_to_plan.get(row.asset_index) else {
             if let Some(id) = row.focused_owner_id {
@@ -1201,7 +1161,7 @@ fn commit_script_model_draw_plan(
             });
         }
     }
-    plan.publish_frame_rows(&mut draws, &mut owners);
+    plan.publish_frame_rows(draws, owners);
 }
 
 fn append_or_overwrite_script_pose(
@@ -1500,17 +1460,22 @@ fn lod_culled(
 }
 
 fn publish_script_model_bolt_poses(
-    owners: Query<(&WorldScriptModelInstance, &LocalPose)>,
-    persist: Res<ScriptModelDobjs>,
-    xanims: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
-    mut demand: ResMut<crate::anim::dobj_pose::ScriptModelBoltDemand>,
-    mut dobj_poses: ResMut<crate::anim::dobj_pose::HostDObjPoseFrame>,
+    scene: &render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let owners = &scene.script_models;
+    let persist = &anim.script_model_dobjs;
+    let xanims = assets.models.map(|t| &**t);
+    let demand = &mut anim.script_model_bolt_demand;
+    let dobj_poses = &mut anim.host_dobj_pose_frame;
     if demand.is_empty() {
         return;
     }
     let mut live = HashSet::new();
-    for (owner, transform) in &owners {
+    for entry in owners.iter() {
+        let owner = &entry.instance;
+        let transform = &entry.pose;
         let Some(entnum) = owner.gentity_number.filter(|n| demand.contains(*n)) else {
             continue;
         };
@@ -1524,7 +1489,6 @@ fn publish_script_model_bolt_poses(
         };
         let Ok(request) = owner.dobj_state.resolve_request(|name| {
             xanims
-                .as_deref()
                 .map(|state| &state.animations)?
                 .0
                 .clip(asset_core::FamilyId::IW4, name)
@@ -1547,18 +1511,22 @@ fn publish_script_model_bolt_poses(
 }
 
 fn publish_script_model_dobjs(
-    assets: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
-    facts: Res<WorldPresentFacts>,
-    owners: Query<(&WorldScriptModelInstance, &SceneVisibility)>,
-    mut persist: ResMut<ScriptModelDobjs>,
-    prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
-    mut frame: ResMut<crate::anim::dobj_pose::ScriptModelDObjFrame>,
+    scene: &render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let facts = &scene.world_present_facts;
+    let owners = &scene.script_models;
+    let persist = &mut anim.script_model_dobjs;
+    let prepared = &anim.prepared_model_materials;
+    let frame = &mut anim.script_model_dobj_frame;
     frame.clear();
-    let Some(assets) = assets.filter(|_| facts.spawned) else {
+    let Some(scene_models) = assets.scene_models.filter(|_| facts.spawned) else {
         return;
     };
-    for (owner, visibility) in &owners {
+    for entry in owners.iter() {
+        let owner = &entry.instance;
+        let visibility = &entry.visibility;
         if *visibility == SceneVisibility::Hidden {
             continue;
         }
@@ -1568,13 +1536,13 @@ fn publish_script_model_dobjs(
         ) else {
             continue;
         };
-        if collect_presented_models(&assets.0, &owner.dobj_state).is_some()
+        if collect_presented_models(&scene_models.0, &owner.dobj_state).is_some()
             && compose_or_reuse_script_dobj(
-                &mut persist,
+                persist,
                 id.to_wire(),
-                &assets.0,
+                &scene_models.0,
                 &owner.dobj_state,
-                &prepared,
+                prepared,
             )
             .is_some()
         {

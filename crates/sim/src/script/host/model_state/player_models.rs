@@ -1,6 +1,6 @@
 use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -57,7 +57,7 @@ pub(crate) fn current(world: &mut World, client: u32) -> Result<PlayerWeaponMode
 
 fn query(world: &mut World, receiver: &Value, knife: bool) -> Result<Value, String> {
     let client = super::super::natives::player::player(world, receiver)?;
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let slot = runtime
         .players
         .get(&client)
@@ -85,8 +85,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 
 pub(crate) fn sync(world: &mut World) {
     let players: Vec<_> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .iter()
         .map(|(&client, slot)| (client, slot.object))
         .collect();
@@ -95,7 +94,7 @@ pub(crate) fn sync(world: &mut World) {
             continue;
         };
         {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let Some(slot) = runtime.players.get_mut(&client) else {
                 continue;
             };

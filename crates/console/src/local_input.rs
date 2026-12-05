@@ -33,15 +33,15 @@ pub(crate) fn snapshot(binds: &KeyBinds) -> sim::LocalKeyBindings {
 
 pub(crate) fn sync(
     binds: Res<KeyBinds>,
-    mut bindings: ResMut<sim::LocalKeyBindings>,
+    mut bindings: ResMut<frame::FrameValue<sim::LocalKeyBindings>>,
     authority: Option<ResMut<net::AuthorityWorld>>,
 ) {
     if !binds.is_changed() {
         return;
     }
     let current = snapshot(&binds);
-    if *bindings != current {
-        *bindings = current.clone();
+    if bindings.value != current {
+        bindings.value = current.clone();
     }
     if let Some(mut authority) = authority {
         authority.0.set_local_key_bindings(current);

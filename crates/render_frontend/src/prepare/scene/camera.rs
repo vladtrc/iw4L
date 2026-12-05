@@ -1,39 +1,38 @@
-use frame::pose::LocalPose;
-pub use render_scene::{FlyCamera, FpvLens, SimCamera, WorldCameraPose, transform_from_iw_view};
+pub use render_scene::{
+    ActiveSceneCamera, FlyCamera, SimCamera, WorldCameraPose, transform_from_iw_view,
+};
 
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
-use frame::clock::prelude::*;
-use frame::input::{InputFrame, KeyCode};
+use frame::input::KeyCode;
 
-pub(crate) fn fly_camera(
-    time: Res<Time>,
-    input: Res<InputFrame>,
-    sim_cam: Option<Res<SimCamera>>,
-    level: Option<Res<net::ClientLevel>>,
-    mut q: Query<(
-        &mut LocalPose,
-        &mut FlyCamera,
-        &mut render_scene::CameraWorld,
-    )>,
+pub fn fly_camera(
+    frame: &mut frame::FrameState,
+    net: &net::NetState,
+    scene: &mut render_scene::RenderSceneState,
 ) {
-    let (sim_driven, freeze_fly) = sim_cam
-        .as_ref()
-        .map(|c| (c.enabled, c.freeze_fly))
-        .unwrap_or((false, false));
+    let time = &frame.time;
+    let input = &frame.input_frame;
+    let sim_cam = &scene.sim_camera;
+    let level = &net.client_level;
+    let scene_cam = &mut scene.active_camera;
+    let listener = &mut frame.audio_listener_pose;
+    let (sim_driven, freeze_fly) = (sim_cam.enabled, sim_cam.freeze_fly);
     if sim_driven || freeze_fly {
         return;
     }
     // A portal-atlas point names its slab; a shared-scene point does not.
     let slab_owned = !matches!(
         level
-            .as_deref()
-            .and_then(|level| level.content.atlas())
+            .content
+            .atlas()
             .map(|atlas| &atlas.space),
         Some(asset_core::world_frame::SceneSpace::Shared(_))
     );
     let dt = time.delta_secs();
-    for (mut transform, mut cam, mut camera_world) in &mut q {
+    if let Some(entry) = scene_cam.get_mut() {
+        let transform = &mut entry.host_pose;
+        let cam = &mut entry.fly;
+        let camera_world = &mut entry.world;
         let look = 1.6 * dt;
         let mut yaw_delta = 0.0;
         let mut pitch_delta = 0.0;
@@ -62,7 +61,7 @@ pub(crate) fn fly_camera(
         }
 
         if sim_driven {
-            continue;
+            return;
         }
 
         let mut movement = Vec3::ZERO;
@@ -108,5 +107,7 @@ pub(crate) fn fly_camera(
                 .world_at(transform.translation.to_array())
                 .index();
         }
+        entry.recompute_world_pose();
+        listener.0 = Some(entry.host_pose);
     }
 }

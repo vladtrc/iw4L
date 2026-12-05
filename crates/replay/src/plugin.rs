@@ -1,17 +1,10 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::clock::prelude::*;
-use frame::ScopeApp;
-use frame::{RuntimeRole, SessionSwapApplied};
-use net::{
-    AUTHORITY_MS, AuthorityClock, AuthorityLoadHold, AuthoritySet, ClientClock, ClientSet,
-    ReceivedTick, ReceivedTicks, ServerTick, ServerTime, authority_should_tick,
-};
+use frame::{FrameState, RuntimeRole};
+use net::{AUTHORITY_MS, NetState, ReceivedTick, ServerTime};
 
 use crate::clip::ClipRing;
 use crate::session::{Playback, Recording};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PendingReplayArm {
     pub playback: Option<Playback>,
     pub quit_on_end: bool,
@@ -19,16 +12,13 @@ pub struct PendingReplayArm {
     pub in_place: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ReplaySession(pub Option<Recording>);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ReplayDiagnostics {
     pub line: Option<String>,
 }
-
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct ReplayPump;
 
 #[derive(Clone, Copy, Debug)]
 pub struct PlaybackControl {
@@ -49,7 +39,6 @@ impl Default for PlaybackControl {
     }
 }
 
-#[derive(Resource)]
 pub struct ReplayPlayback {
     playback: Playback,
     pub control: PlaybackControl,
@@ -116,108 +105,82 @@ impl ReplayPlayback {
     }
 }
 
-pub struct ReplayPlugin;
+#[derive(Default)]
+pub struct ReplayState {
+    pub session: ReplaySession,
+    pub diagnostics: ReplayDiagnostics,
+    pub pending_arm: PendingReplayArm,
+    pub clip_ring: ClipRing,
+    pub playback: Option<ReplayPlayback>,
+}
 
-impl Plugin for ReplayPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<ReplaySession>()
-            .init_resource::<ReplayDiagnostics>()
-            .init_resource::<PendingReplayArm>()
-            .scoped::<ClipRing>(frame::MatchScope::Live)
-            .on_scope_enter(
-                frame::MatchScope::Absent,
-                frame::ScopeEnterPhase::Derive,
-                cancel_pending_playback,
-            );
-        let role = app.world().get_resource::<RuntimeRole>().copied();
-        if role.is_some_and(|role| role.runs_authority() || role == RuntimeRole::Replay) {
-            app.add_systems(
-                FixedUpdate,
-                record_server_tick
-                    .in_set(frame::InMatch)
-                    .in_set(AuthoritySet::Fanout)
-                    .run_if(authority_should_tick),
-            );
+impl ReplayState {
+    pub fn enter_absent_scope(&mut self, frame: &FrameState) {
+        if frame
+            .lifecycle_events
+            .scope
+            .latest()
+            .is_some_and(|transition| {
+                transition.exited.is_some()
+                    && transition.entered == Some(frame::MatchScope::Absent)
+            })
+        {
+            self.pending_arm = PendingReplayArm::default();
         }
-        app.add_systems(
-            PreUpdate,
-            (
-                record_received_ticks
-                    .in_set(frame::InMatch)
-                    .after(ClientSet::Receive)
-                    .before(ClientSet::Reconcile),
-                sync_theater_occupancy
-                    .in_set(frame::InMatch)
-                    .in_set(ClientSet::Load)
-                    .after(SessionSwapApplied),
-                pump_playback
-                    .in_set(ReplayPump)
-                    .in_set(frame::InMatch)
-                    .in_set(ClientSet::Load)
-                    .run_if(resource_exists::<ReplayPlayback>)
-                    .after(sync_theater_occupancy),
-            ),
-        );
+    }
+
+    pub fn exit_match_scope(&mut self, retiring: &mut frame::Retiring) {
+        retiring.hand_over(std::mem::take(&mut self.clip_ring));
+        if let Some(playback) = self.playback.take() {
+            retiring.hand_over(playback);
+        }
     }
 }
 
-fn cancel_pending_playback(world: &mut World) {
-    if world.resource::<frame::LifecycleEvents>().scope.latest().is_some_and(|transition| {
-        transition.exited.is_some() && transition.entered == Some(frame::MatchScope::Absent)
-    }) {
-        *world.resource_mut::<PendingReplayArm>() = Default::default();
-    }
-}
-
-fn sync_theater_occupancy(
-    mut commands: Commands,
-    mut pending: ResMut<PendingReplayArm>,
-    role: Res<RuntimeRole>,
-    transition: Option<Res<session::SessionSwapRequest>>,
+pub fn pre_update_sync_theater(
+    frame: &mut FrameState,
+    session: &session::SessionState,
+    replay: &mut ReplayState,
 ) {
-    // Last still commits the old Live scope; a pending swap must not arm into it.
-    if transition
-        .as_ref()
-        .is_some_and(|transition| transition.is_pending())
-    {
+    if !frame.in_match() {
         return;
     }
-    if *role != RuntimeRole::Replay {
+    if session.session_swap_request.is_pending() {
         return;
     }
-    if pending.playback.is_none() {
+    if frame.role != RuntimeRole::Replay {
+        return;
+    }
+    if replay.pending_arm.playback.is_none() {
         return;
     }
     // The new playback is armed only after the timeline restart has retired
     // the old ticks; arming in the same frame would feed its first snapshot
     // into state that is about to be dropped.
-    if pending.in_place {
-        pending.in_place = false;
-        commands.queue(|world: &mut World| {
-            world
-                .resource_mut::<frame::LifecycleRequests>()
-                .request_timeline(frame::Timeline::Live);
-        });
+    if replay.pending_arm.in_place {
+        replay.pending_arm.in_place = false;
+        frame
+            .lifecycle_requests
+            .request_timeline(frame::Timeline::Live);
         return;
     }
-    let Some(playback) = pending.playback.take() else {
+    let Some(playback) = replay.pending_arm.playback.take() else {
         return;
     };
-    pending.in_place = false;
-    let quit_on_end = pending.quit_on_end;
+    replay.pending_arm.in_place = false;
+    let quit_on_end = replay.pending_arm.quit_on_end;
     let mut playback = ReplayPlayback::new(playback).with_quit_on_end(quit_on_end);
-    playback.control = pending
+    playback.control = replay
+        .pending_arm
         .control
         .take()
         .unwrap_or_else(PlaybackControl::default);
-    commands.queue(move |world: &mut World| {
-        frame::scope::insert(world, playback, frame::MatchScope::Live);
-    });
+    replay.playback = Some(playback);
     perf::instant!("theater", "iw4l.sim", |ctx| {
         let (present, quit_on_end, runs_authority): (i64, Option<i64>, Option<i64>) = (
             1,
             Some(i64::from(quit_on_end)),
-            Some(i64::from(role.runs_authority())),
+            Some(i64::from(frame.role.runs_authority())),
         );
         ctx.arg("present", present);
         ctx.arg("quit_on_end", quit_on_end);
@@ -225,78 +188,21 @@ fn sync_theater_occupancy(
     });
 }
 
-fn record_received_ticks(
-    received: Res<ReceivedTicks>,
-    role: Res<RuntimeRole>,
-    mut ring: ResMut<ClipRing>,
-    mut session: ResMut<ReplaySession>,
-    mut diag: ResMut<ReplayDiagnostics>,
+pub fn pre_update_pump_playback(
+    frame: &FrameState,
+    net: &mut NetState,
+    replay: &mut ReplayState,
 ) {
-    if *role == RuntimeRole::Dedicated {
+    if !frame.in_match() {
         return;
     }
-    for tick in &received.0 {
-        if let Err(error) = ring.push_frame(&tick.snapshot, &tick.frame) {
-            diag::warn!(Net, "clip: failed to retain tick: {error}");
-        }
-        if *role != RuntimeRole::Replay {
-            record_snapshot(&mut session, &tick.snapshot, Some(&tick.frame), &mut diag);
-        }
-    }
-}
-
-fn record_server_tick(
-    mut session: ResMut<ReplaySession>,
-    mut ring: ResMut<ClipRing>,
-    server_tick: Res<ServerTick>,
-    role: Res<RuntimeRole>,
-    mut diag: ResMut<ReplayDiagnostics>,
-) {
-    let Some(tick) = server_tick.0.as_ref() else {
+    let Some(session) = replay.playback.as_mut() else {
         return;
     };
-    if *role != RuntimeRole::Dedicated {
-        return;
-    }
-    if let Err(error) = ring.push(&tick.snapshot) {
-        diag::warn!(Net, "clip: failed to retain tick: {error}");
-    }
-    record_snapshot(&mut session, &tick.snapshot, None, &mut diag);
-}
-
-fn record_snapshot(
-    session: &mut ReplaySession,
-    snapshot: &sim::Snapshot,
-    frame: Option<&net::Frame>,
-    diag: &mut ReplayDiagnostics,
-) {
-    let Some(recording) = session.0.as_mut() else {
-        return;
-    };
-    let result = match frame {
-        Some(frame) => recording.record_frame(snapshot, frame),
-        None => recording.record(snapshot),
-    };
-    if let Err(error) = result {
-        let line = format!("record: write failed, recording stopped: {error}");
-        diag::info!(Net, "{line}");
-        diag.line = Some(line);
-        session.0 = None;
-    }
-}
-
-fn pump_playback(
-    mut session: ResMut<ReplayPlayback>,
-    mut received: ResMut<ReceivedTicks>,
-    mut clock: Option<ResMut<AuthorityClock>>,
-    mut client_clock: ResMut<ClientClock>,
-    hold: Option<Res<AuthorityLoadHold>>,
-    time: Res<Time>,
-) {
     if session.ended {
         return;
     }
-    if hold.is_none_or(|h| h.0) {
+    if net.authority_load_hold.0 {
         return;
     }
     let slot = AUTHORITY_MS as f32;
@@ -305,7 +211,7 @@ fn pump_playback(
     }
     let rate = session.control.rate;
     if !session.control.paused && rate.is_finite() && (0.05..=16.0).contains(&rate) {
-        session.acc_ms += time.delta_secs() * 1000.0 * rate;
+        session.acc_ms += frame.time.delta_secs() * 1000.0 * rate;
     }
     let mut budget = 256;
     while budget > 0
@@ -329,16 +235,14 @@ fn pump_playback(
         match session.playback.next_tick() {
             Ok(Some(played)) => {
                 session.presented_once = true;
-                if let Some(clock) = clock.as_mut() {
-                    clock.tick = played.snapshot.tick.0;
-                    clock.time_ms = ServerTime::from_tick(played.snapshot.tick).ms();
-                }
+                net.authority_clock.tick = played.snapshot.tick.0;
+                net.authority_clock.time_ms = ServerTime::from_tick(played.snapshot.tick).ms();
                 // What this frame is about to present. Two runs of the same
                 // clip at different frame rates land on different frame
                 // indices, so wall time cannot pair their frames and the demo
                 // state can.
                 perf::frames::set_replay_tick(u64::from(played.snapshot.tick.0));
-                received.0.push_back(ReceivedTick {
+                net.received_ticks.0.push_back(ReceivedTick {
                     snapshot: played.snapshot,
                     frame: played.frame,
                 });
@@ -370,9 +274,81 @@ fn pump_playback(
         session.acc_ms = 0.0;
     }
     session.paused_last_pump = session.control.paused;
-    client_clock.accumulator_ms = if session.control.paused || session.ended {
+    net.client_clock.accumulator_ms = if session.control.paused || session.ended {
         slot
     } else {
         session.acc_ms.min(slot)
     };
+}
+
+pub fn pre_update_record_received_ticks(
+    frame: &FrameState,
+    net: &NetState,
+    replay: &mut ReplayState,
+) {
+    if !frame.in_match() || frame.role == RuntimeRole::Dedicated {
+        return;
+    }
+    for tick in &net.received_ticks.0 {
+        if let Err(error) = replay.clip_ring.push_frame(&tick.snapshot, &tick.frame) {
+            diag::warn!(Net, "clip: failed to retain tick: {error}");
+        }
+        if frame.role != RuntimeRole::Replay {
+            record_snapshot(
+                &mut replay.session,
+                &tick.snapshot,
+                Some(&tick.frame),
+                &mut replay.diagnostics,
+            );
+        }
+    }
+}
+
+pub fn fixed_record_server_tick(
+    frame: &FrameState,
+    net: &NetState,
+    replay: &mut ReplayState,
+) {
+    if !(frame.role.runs_authority() || frame.role == RuntimeRole::Replay)
+        || !frame.in_match()
+        || !net::authority_should_tick(frame, net)
+    {
+        return;
+    }
+    let Some(tick) = net.server_tick.0.as_ref() else {
+        return;
+    };
+    if frame.role != RuntimeRole::Dedicated {
+        return;
+    }
+    if let Err(error) = replay.clip_ring.push(&tick.snapshot) {
+        diag::warn!(Net, "clip: failed to retain tick: {error}");
+    }
+    record_snapshot(
+        &mut replay.session,
+        &tick.snapshot,
+        None,
+        &mut replay.diagnostics,
+    );
+}
+
+fn record_snapshot(
+    session: &mut ReplaySession,
+    snapshot: &sim::Snapshot,
+    frame: Option<&net::Frame>,
+    diag: &mut ReplayDiagnostics,
+) {
+    let Some(recording) = session.0.as_mut() else {
+        return;
+    };
+    let result = match frame {
+        Some(frame) => recording.record_frame(snapshot, frame),
+        None => recording.record(snapshot),
+    };
+    if let Err(error) = result {
+        let line = format!("record: write failed, recording stopped: {error}");
+        diag::info!(Net, "{line}");
+        diag.line = Some(line);
+        session.0 = None;
+    }
 }

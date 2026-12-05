@@ -30,7 +30,7 @@ fn trace(
         },
         &[id],
     );
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let object = (hit.hit_type == trace_iw4::HITTYPE_ENTITY)
         .then(|| {
             runtime
@@ -167,7 +167,7 @@ fn may_move(
     let check_drop_height = args.len() <= offset + 1 || int(args, offset + 1)? != 0;
     let ignore_actors = args.len() > offset + 2 && int(args, offset + 2)? != 0;
     let (start, mask) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         if runtime.entities[&id].linked_to.is_some() {
             return Ok(Value::Int(0));
         }
@@ -197,12 +197,10 @@ fn may_move(
         &mut |a, b, bounds, mask| trace(world, id, a, b, bounds, mask),
     );
     if result {
-        let now = world
-            .get_resource::<crate::step::StepRequest>()
+        let now = world.step_request.as_ref()
             .map_or(0, |r| crate::level_time_ms(r.tick));
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .last_may_move_time = now;

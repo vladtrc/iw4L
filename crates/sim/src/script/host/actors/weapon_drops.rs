@@ -20,7 +20,7 @@ pub(crate) struct Pending {
 
 fn sample(world: &mut World, owner: u64, tag: Option<&str>) -> Result<WeaponDropMotion, String> {
     let (origin, angles, presence) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let Value::Vector(origin) = runtime.object_field(owner, "origin") else {
             return Err("weapon source origin is unavailable".into());
         };
@@ -89,7 +89,7 @@ fn sample(world: &mut World, owner: u64, tag: Option<&str>) -> Result<WeaponDrop
 
 fn release(world: &mut World, drop: &Pending, motion: WeaponDropMotion) -> Result<(), String> {
     let (ammo, alternate) = super::super::weapons::items::drop_ammo(world, drop.weapon)?;
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     let number = crate::item::launch_script_weapon(
         &mut FrameWorld::from_world(world),
         tick,
@@ -106,8 +106,7 @@ fn release(world: &mut World, drop: &Pending, motion: WeaponDropMotion) -> Resul
         }
     };
     if world
-        .resource::<RoundScript>()
-        .can_receive_call(&drop.owner)
+        .round_script.can_receive_call(&drop.owner)
     {
         crate::script::runtime::raise(
             world,
@@ -121,8 +120,7 @@ fn release(world: &mut World, drop: &Pending, motion: WeaponDropMotion) -> Resul
 
 fn advance_one(world: &mut World, drop: &mut Pending, now: i64) -> Result<bool, String> {
     if !world
-        .resource::<RoundScript>()
-        .can_receive_call(&drop.owner)
+        .round_script.can_receive_call(&drop.owner)
     {
         // Deletion must not swallow an already requested drop. Use the last
         // actual sampled pose, rather than inventing a replacement source.
@@ -159,7 +157,7 @@ fn advance_one(world: &mut World, drop: &mut Pending, now: i64) -> Result<bool, 
 }
 
 pub(crate) fn advance(world: &mut World, now: i64) -> Result<(), String> {
-    let pending = std::mem::take(&mut world.resource_mut::<RoundScript>().weapon_drops);
+    let pending = std::mem::take(&mut world.round_script.weapon_drops);
     let mut pending = pending.into_iter();
     let mut waiting = Vec::new();
     while let Some(mut drop) = pending.next() {
@@ -170,16 +168,14 @@ pub(crate) fn advance(world: &mut World, now: i64) -> Result<(), String> {
                 waiting.push(drop);
                 waiting.extend(pending);
                 world
-                    .resource_mut::<RoundScript>()
-                    .weapon_drops
+                    .round_script.weapon_drops
                     .extend(waiting);
                 return Err(message);
             }
         }
     }
     world
-        .resource_mut::<RoundScript>()
-        .weapon_drops
+        .round_script.weapon_drops
         .extend(waiting);
     Ok(())
 }
@@ -222,7 +218,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let now = super::super::players::now_ms(world);
         let drop = Pending {
             owner,
-            number: world.resource::<RoundScript>().entities[&owner].number,
+            number: world.round_script.entities[&owner].number,
             weapon,
             tag,
             motion,
@@ -230,13 +226,12 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             sampled: false,
         };
         let count = world
-            .resource::<RoundScript>()
-            .weapon_drops
+            .round_script.weapon_drops
             .iter()
             .filter(|drop| drop.owner == owner)
             .count();
         if tag.is_some() && count < SAMPLED_DROPS_PER_ACTOR {
-            world.resource_mut::<RoundScript>().weapon_drops.push(drop);
+            world.round_script.weapon_drops.push(drop);
         } else {
             let mut motion = motion;
             let center = sample(world, owner, None)?.origin;

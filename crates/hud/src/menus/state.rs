@@ -1,5 +1,3 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use frame::AppScreen;
 
@@ -29,7 +27,7 @@ pub(crate) struct EditState {
     pub(crate) max_chars: usize,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ScriptMenus {
     pub(crate) stack: Vec<OpenMenu>,
     pub(crate) applied_serial: u32,

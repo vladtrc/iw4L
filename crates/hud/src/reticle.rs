@@ -1,6 +1,4 @@
-use assets::PreparedWeapons;
-use bevy_ecs::prelude::*;
-use frame::{LifeStarted, ViewSubject};
+use frame::ViewSubject;
 use hud_iw4::{
     CG_CROSSHAIR_ALPHA_DEFAULT, CG_CROSSHAIR_ALPHA_MIN_DEFAULT, HipCrosshairGate,
     SCREEN_BLEND_BLURRED, WeaponAdsCrosshairFacts, WeaponReticleFacts, calc_reticle_alpha,
@@ -8,9 +6,9 @@ use hud_iw4::{
     reticle_draw_size,
 };
 use movement_iw4::mantle::is_weapon_inactive;
-use net::{FrameClock, ViewweaponAim};
+use net::ViewweaponAim;
 use playerstate_iw4::{KillCamMode, ThirdPersonViewInputs, is_third_person_view};
-use render_scene::camera_state::{Camera3d, Projection};
+use render_scene::camera_state::Projection;
 use weapon_iw4::{
     SpreadOverrideState, WeaponSpreadFacts, get_spread_for_weapon, get_viewmodel_weapon_index,
     perk_weap_spread_multiplier, should_apply_view_org_bob,
@@ -29,29 +27,29 @@ pub(crate) enum ReticleQuad {
     Center,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ReticleAdsLatch {
     last_frac: f32,
     pub(crate) position_to_ads: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ReticleSprites(pub PackedList);
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct ReticleRenderer<'w, 's> {
-    hud_images: ResMut<'w, HudImages>,
+pub(crate) struct ReticleRenderer<'w> {
+    hud_images: &'w mut HudImages,
     gpu: HudGpuAccess<'w>,
-    ads_latch: ResMut<'w, ReticleAdsLatch>,
-    sprites: ResMut<'w, ReticleSprites>,
-    cameras: Query<'w, 's, &'static Projection, With<Camera3d>>,
-    started: MessageReader<'w, 's, LifeStarted>,
-    view: Res<'w, ViewSubject>,
+    ads_latch: &'w mut ReticleAdsLatch,
+    sprites: &'w mut ReticleSprites,
+    cameras: &'w render_scene::ActiveSceneCamera,
+    started: &'w frame::EventJournal<frame::LifeStarted>,
+    started_cursor: &'w mut frame::JournalCursor,
+    view: &'w ViewSubject,
 }
 
-impl ReticleRenderer<'_, '_> {
+impl ReticleRenderer<'_> {
     fn begin_frame(&mut self, client: u32) {
-        for ev in self.started.read() {
+        for ev in self.started.read(self.started_cursor) {
             if ev.client == client {
                 *self.ads_latch = ReticleAdsLatch::default();
             }
@@ -111,8 +109,10 @@ impl ReticleRenderer<'_, '_> {
             return;
         };
 
-        let Some(tan_half) = self.cameras.iter().find_map(|p| match p {
-            Projection(render_scene::camera_state::ProjectionState::Perspective(persp)) => Some((persp.fov * 0.5).tan()),
+        let Some(tan_half) = self.cameras.projection().and_then(|p| match p {
+            Projection(render_scene::camera_state::ProjectionState::Perspective(persp)) => {
+                Some((persp.fov * 0.5).tan())
+            }
             _ => None,
         }) else {
             self.hide();
@@ -253,16 +253,25 @@ impl ReticleRenderer<'_, '_> {
 }
 
 pub(crate) fn update_reticle(
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    mut renderer: ReticleRenderer,
-    aim: Res<ViewweaponAim>,
-    settings: Res<frame::GameSettings>,
-    cg_clock: Res<FrameClock>,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
+    let presentation = net.local_presentation();
+    let mut renderer = ReticleRenderer {
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        ads_latch: &mut hud.reticle_ads_latch,
+        sprites: &mut hud.reticle_sprites,
+        cameras: &scene.active_camera,
+        started: &frame.life_started,
+        started_cursor: &mut hud.reticle_life_cursor,
+        view: &frame.view_subject,
+    };
     renderer.begin_frame(presentation.client_id().0);
-    if !surface.is_ready() {
+    if !hud.surface.is_ready() {
         renderer.hide();
         return;
     }
@@ -278,7 +287,7 @@ pub(crate) fn update_reticle(
     renderer.track_ads(ps.f_weapon_pos_frac);
 
     let viewmodel_index = get_viewmodel_weapon_index(ps);
-    let Some(weapons) = weapons.as_ref() else {
+    let Some(weapons) = assets.weapons else {
         diag::warn_once!(Ui, "no weapon catalog is loaded");
         renderer.hide();
         return;
@@ -297,14 +306,14 @@ pub(crate) fn update_reticle(
     };
 
     let mantle_inactive = is_weapon_inactive(ps, true);
-    let rendering_third_person = renderer.rendering_third_person(&presentation, &settings, ps);
+    let rendering_third_person = renderer.rendering_third_person(&presentation, &frame.settings, ps);
     let gate = HipCrosshairGate {
         rendering_third_person,
         e_flags: ps.e_flags,
         other_flags: ps.other_flags,
         viewmodel_weapon_index: viewmodel_index as i32,
         flashbanged: is_flashbanged(
-            cg_clock.time(),
+            net.frame_clock.time(),
             ps.shellshock_time,
             ps.shellshock_duration,
             presentation
@@ -343,8 +352,8 @@ pub(crate) fn update_reticle(
     }
 
     renderer.render(
-        &surface,
-        &aim,
+        &hud.surface,
+        &net.viewweapon_aim,
         ps,
         &facts,
         weapons.registry(),

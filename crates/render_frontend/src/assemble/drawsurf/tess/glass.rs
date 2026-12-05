@@ -1,12 +1,8 @@
-use frame::pose::WorldPose;
 use render_scene::TextureHandle;
-use render_scene::camera_state::{Camera, Projection};
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_PACKED_VERTEX;
-use bevy_ecs::prelude::*;
-use glam::prelude::*;
 use fx_iw4::{
     FX_GLASS_SHARD_LIFETIME_MSEC, FX_GLASS_SHARD_VERT_MAX, FX_GLASS_STATE_FLAG_DAMAGED,
     glass_decode_geo, glass_def_color_rgba, glass_emit_slab, glass_piece_verts, glass_place_origin,
@@ -23,12 +19,9 @@ use entity_iw4::{
 use super::fx::FxPassMaterial;
 use crate::adapters::anim::dyn_ent::{fpv_frustum_planes, sphere_behind_frustum};
 use crate::assemble::drawsurf::material_runtime::RuntimeMaterialCatalog;
-use crate::prepare::scene::camera::FpvLens;
 use crate::prepare::scene::model_lighting_cache::{
-    ModelLightingOwner, ModelLightingRequest, ModelLightingRequests, ResolvedModelLighting,
-    ResolvedModelLightingTable, WorldModelLightingCache,
+    ModelLightingOwner, ModelLightingRequest, ResolvedModelLighting,
 };
-use crate::prepare::scene::world::WorldScene;
 use render_frame::PackedVertexRefusal;
 
 pub(crate) const GLASS_FRUSTUM_LIGHT_RADIUS: f32 = 64.0;
@@ -74,7 +67,7 @@ pub struct GlassLightingRuntime {
     pub probe_sample: Option<u8>,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct GfxGlassMeshPlan {
     pub vertices: Arc<Vec<[u8; GFX_PACKED_VERTEX]>>,
     pub indices: Arc<Vec<u32>>,
@@ -106,7 +99,7 @@ pub struct GfxGlassMeshPlan {
     pub bounds_share: Option<Arc<Vec<[f32; 4]>>>,
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct GlassTable {
     pub rows: Vec<ClientGlassPiece>,
 }
@@ -522,42 +515,39 @@ fn glass_needs_rebuild(rows: &[GlassSnapRow], table: &GlassTable) -> bool {
     })
 }
 
-pub(crate) fn apply_glass_host(
-    presented: Option<Res<net::PresentedSnapshot>>,
-    adopted: Option<Res<net::LastAdoptedSnapshot>>,
-    local: Option<Res<net::LocalPresentClient>>,
-    scene: Option<Res<crate::prepare::scene::world::WorldScene>>,
-    mut table: ResMut<GlassTable>,
-    mut fx_host: Option<ResMut<render_fx::HostFxSystem>>,
+pub fn apply_glass_host(
+    net: &net::NetState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let Some(scene) = scene else {
+    let Some(scene) = frontend.world_scene.as_ref() else {
         return;
     };
     let Some(glass) = scene.fx_glass.as_ref() else {
         return;
     };
-    let snap = presented_world_objects(presented.as_deref(), adopted.as_deref());
+    let table = &mut frontend.glass_table;
+    let fx_host = &mut fx.host_fx_system;
+    let snap = presented_world_objects(Some(&net.presented), Some(&net.last_adopted));
     let rows = glass_snapshot_rows(snap);
-    let msec_now = fx_host.as_ref().map(|h| h.0.msec_now).unwrap_or(0);
+    let msec_now = fx_host.0.msec_now;
     let as_of_ms = snap.map(|s| s.meta.world_objects.as_of_ms).unwrap_or(0);
     let now = glass_presentation_now(
         msec_now,
         as_of_ms,
-        glass_viewer_is_archived(snap, local.map(|c| c.0)),
+        glass_viewer_is_archived(snap, Some(net.local_present_client.0)),
     );
-    let rebuilt = glass_needs_rebuild(&rows, &table);
+    let rebuilt = glass_needs_rebuild(&rows, table);
     if rebuilt {
         table.reset();
-        if let Some(host) = fx_host.as_mut() {
-            host.0.glass.reset(fx::FxGlassInitTables {
-                piece_limit: glass.piece_limit as u32,
-                geo_data_limit: glass.geo_data_limit as u32,
-                init_states: &glass.init_piece_states,
-                init_geo: &glass.init_geo_data,
-                defs: &glass.defs,
-            });
-            host.0.glass.moved = true;
-        }
+        fx_host.0.glass.reset(fx::FxGlassInitTables {
+            piece_limit: glass.piece_limit as u32,
+            geo_data_limit: glass.geo_data_limit as u32,
+            init_states: &glass.init_piece_states,
+            init_geo: &glass.init_geo_data,
+            defs: &glass.defs,
+        });
+        fx_host.0.glass.moved = true;
     }
     for snap in &rows {
         let Some(row) = table.rows.get_mut(snap.id as usize) else {
@@ -579,83 +569,73 @@ pub(crate) fn apply_glass_host(
             });
         match glass_apply_state(row, pane) {
             GlassApplyAction::Delete => {
-                if let Some(host) = fx_host.as_mut() {
-                    host.0.marks.hide_glass_marks(i as u16);
-                    host.0.glass.free_pane(i as u32);
-                    host.0.glass.moved = true;
-                }
+                fx_host.0.marks.hide_glass_marks(i as u16);
+                fx_host.0.glass.free_pane(i as u32);
+                fx_host.0.glass.moved = true;
             }
             GlassApplyAction::Weaken => {
-                if let Some(host) = fx_host.as_mut() {
-                    host.0.glass.damage(i as u32);
-                }
+                fx_host.0.glass.damage(i as u32);
             }
             GlassApplyAction::Shatter {
                 hit,
                 dir,
                 weakened_first,
             } => {
-                if let Some(host) = fx_host.as_mut() {
-                    let last_change = snap.map(|s| s.last_change).unwrap_or(0);
-                    let late = last_change != 0
-                        && now.saturating_sub(last_change) > FX_GLASS_SHARD_LIFETIME_MSEC;
-                    let seed = snap.map(|s| s.deterministic_seed).filter(|s| *s != 0);
-                    let cause = snap.map(|s| s.cause.as_u8()).unwrap_or(0);
-                    let play_oneshot = glass_shatter_play_oneshot(late, rebuilt);
-                    let revision = snap.map(|s| s.revision).unwrap_or(0);
-                    if weakened_first {
-                        host.0.glass.damage(i as u32);
-                    }
-                    host.0.glass.shatter_caused(
-                        i as u32,
-                        fx::GlassImpact {
-                            position: hit,
-                            direction: dir,
-                        },
-                        seed,
-                        fx::GlassBreakPresentation {
-                            launch_airborne: !late,
-                            play_oneshot,
-                        },
-                        cause,
-                        revision,
-                    );
-                    host.0.marks.hide_glass_marks(i as u16);
-                    host.0.glass.moved = true;
+                let last_change = snap.map(|s| s.last_change).unwrap_or(0);
+                let late = last_change != 0
+                    && now.saturating_sub(last_change) > FX_GLASS_SHARD_LIFETIME_MSEC;
+                let seed = snap.map(|s| s.deterministic_seed).filter(|s| *s != 0);
+                let cause = snap.map(|s| s.cause.as_u8()).unwrap_or(0);
+                let play_oneshot = glass_shatter_play_oneshot(late, rebuilt);
+                let revision = snap.map(|s| s.revision).unwrap_or(0);
+                if weakened_first {
+                    fx_host.0.glass.damage(i as u32);
                 }
+                fx_host.0.glass.shatter_caused(
+                    i as u32,
+                    fx::GlassImpact {
+                        position: hit,
+                        direction: dir,
+                    },
+                    seed,
+                    fx::GlassBreakPresentation {
+                        launch_airborne: !late,
+                        play_oneshot,
+                    },
+                    cause,
+                    revision,
+                );
+                fx_host.0.marks.hide_glass_marks(i as u16);
+                fx_host.0.glass.moved = true;
             }
             _ => {}
         }
     }
 }
 
-pub(crate) fn apply_cg_glass_tess(
-    scene: Option<Res<crate::prepare::scene::world::WorldScene>>,
-    colors: Option<Res<render_fx::FxWorldColorImages>>,
-    world_plan: Option<Res<super::world::WorldDrawGpuPlan>>,
-    mut plan: ResMut<GfxGlassMeshPlan>,
-    table: Res<GlassTable>,
-    mut fx_host: Option<ResMut<render_fx::HostFxSystem>>,
+pub fn apply_cg_glass_tess(
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let Some(scene) = scene else {
+    let Some(scene) = frontend.world_scene.as_ref() else {
         return;
     };
+    let colors = &fx.world_color_images.colors_by_asset;
+    let world_plan = frontend.world_draw_gpu_plan.as_ref();
+    let plan = &mut frontend.glass_mesh_plan;
+    let table = &frontend.glass_table;
+    let fx_host = &mut fx.host_fx_system;
     if !plan.built {
         if world_plan.is_none() {
             return;
         }
-        let empty = std::collections::HashMap::new();
-        let colors = colors
-            .as_ref()
-            .map(|imgs| &imgs.colors_by_asset)
-            .unwrap_or(&empty);
         match scene.fx_glass.as_ref() {
             Some(glass) => plan.build_intact(
                 glass,
                 &scene.runtime_material_catalog,
                 colors,
                 &[],
-                fx_host.as_deref().map(|h| &h.0.glass),
+                Some(&fx_host.0.glass),
             ),
             None => {
                 plan.built = true;
@@ -684,45 +664,39 @@ pub(crate) fn apply_cg_glass_tess(
         return;
     };
     let applied = table.applied_pairs();
-    let glass_moved = fx_host.as_ref().is_some_and(|h| h.0.glass.moved);
+    let glass_moved = fx_host.0.glass.moved;
     if applied == plan.applied && !glass_moved {
         return;
     }
-    let empty = std::collections::HashMap::new();
-    let colors = colors
-        .as_ref()
-        .map(|imgs| &imgs.colors_by_asset)
-        .unwrap_or(&empty);
     plan.build_intact(
         glass,
         &scene.runtime_material_catalog,
         colors,
         &applied,
-        fx_host.as_deref().map(|h| &h.0.glass),
+        Some(&fx_host.0.glass),
     );
-    if let Some(host) = fx_host.as_mut() {
-        host.0.glass.moved = false;
-    }
+    fx_host.0.glass.moved = false;
 }
 
-pub(crate) fn enqueue_glass_model_lighting(
-    cache: Option<Res<WorldModelLightingCache>>,
-    scene: Option<Res<WorldScene>>,
-    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
-    mut requests: ResMut<ModelLightingRequests>,
-    mut plan: ResMut<GfxGlassMeshPlan>,
+pub fn enqueue_glass_model_lighting(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
+    let plan = &mut frontend.glass_mesh_plan;
     if !plan.built {
         return;
     }
     let attempted = plan.draws.len() as u32;
     plan.lighting_runtime = None;
-    let Some(cache) = cache else {
-        stamp_glass_lighting_failed(&mut plan, attempted);
+    let Some(cache) = frontend.world_model_lighting_cache.as_ref() else {
+        stamp_glass_lighting_failed(plan, attempted);
         return;
     };
+    let scene = frontend.world_scene.as_ref();
+    let cameras = &scene_state.active_camera;
+    let requests = &mut scene_state.model_lighting_requests;
     let box_half = lighting_iw4::lighting_query_box_half(1.0);
-    let planes = fpv_frustum_planes(&cameras);
+    let planes = fpv_frustum_planes(cameras);
     for draw in plan.draws.iter_mut() {
         let owner = ModelLightingOwner::Glass(draw.piece);
         draw.lighting_prev = u32::from(cache.handle_for(owner));
@@ -734,7 +708,6 @@ pub(crate) fn enqueue_glass_model_lighting(
             continue;
         }
         let lookup_fallback = scene
-            .as_ref()
             .map(|s| s.dyn_atpoint_lookup_fallback(draw.origin, Some(box_half)))
             .unwrap_or(lighting_iw4::LIGHT_GRID_ATPOINT_EMPTY_PRIMARY);
         draw.pending_lighting = Some(requests.request(ModelLightingRequest {
@@ -747,10 +720,12 @@ pub(crate) fn enqueue_glass_model_lighting(
     }
 }
 
-pub(crate) fn apply_glass_model_lighting(
-    resolved: Res<ResolvedModelLightingTable>,
-    mut plan: ResMut<GfxGlassMeshPlan>,
+pub fn apply_glass_model_lighting(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
+    let resolved = &scene_state.resolved_model_lighting;
+    let plan = &mut frontend.glass_mesh_plan;
     if !plan.built || plan.lighting_runtime.is_some() {
         return;
     }

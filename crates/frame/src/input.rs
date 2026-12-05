@@ -1,5 +1,3 @@
-use bevy_app::App;
-use bevy_ecs::prelude::*;
 pub use runtime_contracts::input::*;
 
 pub use runtime_contracts::input::{
@@ -11,21 +9,10 @@ pub type InputFrame = crate::FrameValue<InputFrameValue>;
 pub type InputEvents = crate::FrameValue<runtime_contracts::input::InputEvents>;
 pub type KeyResetRequest = crate::FrameValue<runtime_contracts::input::KeyResetRequest>;
 
-pub(crate) fn register(app: &mut App) {
-    app.init_resource::<InputFrame>()
-        .init_resource::<InputEvents>()
-        .init_resource::<KeyResetRequest>()
-        .init_resource::<crate::controller::Gamepads>()
-        .init_resource::<crate::controller::RumbleQueue>();
-}
-
-pub fn publish_input(world: &mut World, runtime: &mut InputRuntime) {
-    if !world.contains_resource::<InputFrame>() {
-        return;
-    }
-    if std::mem::take(&mut world.resource_mut::<KeyResetRequest>().value.0) {
+pub fn publish_input(frame: &mut crate::FrameState, runtime: &mut InputRuntime) {
+    if std::mem::take(&mut frame.key_reset.value.0) {
         runtime.reset_physical_keys();
     }
-    let next = runtime.advance(&mut world.resource_mut::<InputEvents>().value);
-    world.resource_mut::<InputFrame>().value = next.clone();
+    let next = runtime.advance(&mut frame.input_events.value);
+    frame.input_frame.value = next.clone();
 }

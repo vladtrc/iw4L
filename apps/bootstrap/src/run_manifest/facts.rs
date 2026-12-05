@@ -1,11 +1,8 @@
 use frame::window::WindowRuntime;
-use render_scene::camera_state::Camera;
-use render_scene::{NativeAdapterInfo, NativeDevice};
+use render_scene::{ActiveSceneCamera, NativeAdapterInfo, NativeDevice, SceneCameras};
 use std::sync::OnceLock;
 
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_tasks::ComputeTaskPool;
 
 use crate::run_manifest::manifest::{AdapterFacts, RuntimeFacts, WindowFacts};
 
@@ -19,9 +16,11 @@ pub(crate) fn workload(zone: &str, demo: Option<&str>, role: &str) {
 
 static PIPELINED: OnceLock<bool> = OnceLock::new();
 
-pub(crate) fn scheduling(app: &App) {
-    let _ = PIPELINED
-        .set(app.is_plugin_added::<crate::native_render_worker::NativeRenderWorkerPlugin>());
+pub(crate) fn scheduling(world: &World) {
+    let pipelined = world
+        .get_resource::<crate::plugins::RuntimeConfig>()
+        .is_some_and(|c| c.pipelined_rendering);
+    let _ = PIPELINED.set(pipelined);
 }
 
 pub(crate) fn snapshot() -> RuntimeFacts {
@@ -39,11 +38,28 @@ pub(crate) fn snapshot() -> RuntimeFacts {
     facts
 }
 
+fn all_cameras(world: &World) -> Vec<&render_scene::camera_state::Camera> {
+    let mut out = Vec::new();
+    if let Some(active) = world.get_resource::<ActiveSceneCamera>()
+        && let Some(cam) = active.get()
+    {
+        out.push(&cam.camera);
+    }
+    if let Some(cameras) = world.get_resource::<SceneCameras>() {
+        for (_, slot) in cameras.overlay_slots() {
+            if let Some(slot) = slot {
+                out.push(&slot.camera);
+            }
+        }
+    }
+    out
+}
+
 pub(crate) fn collect(world: &mut World) {
     if FACTS.get().is_some() {
         return;
     }
-    let mut cameras = world.query::<&Camera>();
+    let cameras = all_cameras(world);
     let adapter = world.get_resource::<NativeAdapterInfo>();
     let device = world.get_resource::<NativeDevice>();
     let windows = world.get_resource::<WindowRuntime>();
@@ -72,12 +88,12 @@ pub(crate) fn collect(world: &mut World) {
                 scale: f64::from(window.resolution.scale_factor()),
             }),
         render_target: cameras
-            .iter(world)
+            .iter()
             .filter_map(|camera| camera.physical_target_size())
             .map(|size| (size.x, size.y))
             .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height)),
         view_extent: cameras
-            .iter(world)
+            .iter()
             .filter_map(|camera| camera.physical_viewport_size())
             .map(|size| (size.x, size.y))
             .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height)),
@@ -98,11 +114,11 @@ pub(crate) fn announce(done: &mut bool, world: &mut World) {
     if *done {
         return;
     }
-    let mut cameras = world.query::<&Camera>();
+    let cameras = all_cameras(world);
     let adapter = world.get_resource::<NativeAdapterInfo>();
     let windows = world.get_resource::<WindowRuntime>();
     let Some(target) = cameras
-        .iter(world)
+        .iter()
         .filter_map(|camera| camera.physical_target_size())
         .max_by_key(|size| u64::from(size.x) * u64::from(size.y))
     else {
@@ -132,9 +148,6 @@ pub(crate) fn announce(done: &mut bool, world: &mut World) {
 
 fn pools() -> Vec<(String, usize)> {
     let mut out = Vec::new();
-    if let Some(pool) = ComputeTaskPool::try_get() {
-        out.push(("bevy_compute".to_owned(), pool.thread_num()));
-    }
     if let Some(threads) = frame::workers::compute_threads() {
         out.push(("compute".to_owned(), threads));
     }

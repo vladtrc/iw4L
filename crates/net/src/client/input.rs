@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::Resource;
 use input_iw4::{
     ANGLE2SHORT, AdjustAnglesInput, CL_YAWSPEED_DEFAULT, ClientInput, CreateCmdInput, KbuttonSet,
     adjust_angles, axis_to_move, create_cmd, mouse_move_angles, sample_move,
@@ -18,12 +17,12 @@ pub fn key_frame_msec(delta_secs: f32) -> u32 {
     ms.clamp(1, KEY_FRAME_MSEC_MAX as i32) as u32
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct LookState {
     pub angles: [i32; 3],
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct ClientActionInput {
     pub client: ClientInput,
     pub(crate) stance_life: Option<u32>,

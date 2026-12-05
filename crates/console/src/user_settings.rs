@@ -1,6 +1,5 @@
 use std::{fs, path::PathBuf};
 
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::input::{InputFrame, KeyCode};
 use tracing::warn;

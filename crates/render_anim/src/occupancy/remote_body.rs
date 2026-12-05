@@ -1,4 +1,3 @@
-use frame::pose::WorldPose;
 use frame::pose::LocalPose;
 use crate::anim::remote_body::{
     AdvancedRemoteTree, AssembledRemoteBody, CpuBodyGeom, CpuSurfMeta, PendingGunSkin,
@@ -9,7 +8,7 @@ use crate::anim::remote_body::{
     remote_player_controller, select_remote_lods, select_remote_models, skin_after_pose,
     skin_slot_need, skip_frozen_corpse_dobj, take_unique_geom, validate_remote_tracks,
 };
-use crate::anim::scene_submission::{AnimDObjSceneSkels, AnimDObjSceneSubmission, AnimSceneSubmit};
+use crate::anim::scene_submission::AnimDObjSceneSubmission;
 use crate::anim::world_weapon::PreparedItemCompositions;
 use crate::anim::xmodel_pose::{build_skin_layout, stream_lod_surface_rigid};
 use crate::lighting_box_half;
@@ -21,36 +20,22 @@ use crate::{
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use asset_model::ModelSkel;
 use assets::{PreparedBodies, PreparedWeapons, PreparedWorldWeapons};
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use bevy_ecs::query::QueryData;
 use glam::prelude::*;
-use frame::clock::prelude::*;
 use entity_iw4::{ET_PLAYER, ET_PLAYER_CORPSE};
-use frame::ScopeApp;
-use frame::{ModelLightingSeated, ViewSubject, WorkerCmdSet};
+use frame::ViewSubject;
 use net::{
-    CEntity, CEntityRuntime, ClientSet, FrameClock, PlayerDrawGate, PresentedPublished,
-    remote_body_submits, remote_pose_sample,
+    CEntity, CEntityRuntime, PlayerDrawGate, remote_body_submits, remote_pose_sample,
 };
-use render_scene::HostGfxScene;
-use render_scene::WorldModelLightingAtlas;
-use render_scene::WorldScriptModelInstance;
-use render_scene::camera_state::Camera3d;
-use render_scene::camera_state::SceneVisibility;
-use render_scene::{FlyCamera, FpvLens};
 use render_scene::{LodRampArgs, smodel_camera_lod};
 use render_scene::{
-    ModelLightingOwner, ModelLightingRequest, ModelLightingRequests, ResolvedModelLighting,
-    ResolvedModelLightingTable,
+    ModelLightingOwner, ModelLightingRequest, ResolvedModelLighting,
 };
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-#[derive(Component, Debug, Clone, Copy)]
-#[require(RemoteFxBolts, RemoteBodyState)]
+#[derive(Debug, Clone, Copy)]
 pub struct RemotePlayer {
     pub ffa_team: Option<u8>,
 
@@ -78,7 +63,7 @@ fn drawn_shield(
     }
 }
 
-#[derive(Component, Default)]
+#[derive(Default)]
 pub struct RemoteFxBolts {
     pub flash: Option<fx::FxBoltTarget>,
 
@@ -89,8 +74,20 @@ pub struct RemoteFxBolts {
     pub laser: Option<fx::FxBoltTarget>,
 }
 
-#[derive(Resource, Default)]
-struct RemoteBodyLightingBinds {
+pub struct RemoteBodyEntry {
+    pub remote: RemotePlayer,
+    pub pose: LocalPose,
+    pub state: RemoteBodyState,
+    pub bolts: RemoteFxBolts,
+}
+
+#[derive(Default)]
+pub struct RemoteBodies {
+    pub by_entity: HashMap<net::CEntityId, RemoteBodyEntry>,
+}
+
+#[derive(Default)]
+pub(crate) struct RemoteBodyLightingBinds {
     by_client: HashMap<u32, ModelLightingRequest>,
 }
 
@@ -103,8 +100,8 @@ struct BodySkinShapeKey {
     lod: u8,
 }
 
-#[derive(Resource, Default)]
-struct BodySkinShapes {
+#[derive(Default)]
+pub(crate) struct BodySkinShapes {
     bodies: Option<Arc<asset_model::BodyMeshCatalog>>,
     weapons: Option<Arc<asset_model::WorldWeaponCatalog>>,
     shapes:
@@ -165,147 +162,110 @@ impl BodySkinShapes {
     }
 }
 
-pub fn register_remote_body_systems(app: &mut App) {
-    app.add_observer(retire_remote_body);
-    app.scoped::<RemoteBodyDrawPlan>(frame::MatchScope::Live)
-        .scoped::<RemoteGeometryRevision>(frame::MatchScope::Live)
-        .scoped::<RemoteBodySkinnedQueue>(frame::MatchScope::Live)
-        .scoped::<RemoteBodyLightingBinds>(frame::MatchScope::Live)
-        .scoped::<BodySkinShapes>(frame::MatchScope::Live)
-        .scoped::<PreparedRemoteKits>(frame::MatchScope::Live)
-        .add_systems(
-            PreUpdate,
-            (reset_remote_kits
-                .in_set(frame::InMatch)
-                .in_set(ClientSet::Load))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            (prepare_remote_kits
-                .in_set(frame::InMatch)
-                .after(sync_remote_bodies)
-                .before(occupy_remote_scene_ents)
-                .before(pose_remote_bodies)
-                .in_set(render_scene::GfxSceneAdd))
-            .in_set(frame::InMatch),
-        )
-        .scoped::<crate::anim::dobj_pose::HostDObjPoseFrame>(frame::MatchScope::Live)
-        .scoped::<crate::anim::dobj_pose::PosedPlayerFrame>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            (sync_remote_bodies
-                .after(PresentedPublished)
-                .before(occupy_remote_scene_ents)
-                .in_set(render_scene::GfxSceneAdd))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            (occupy_remote_scene_ents
-                .in_set(frame::InMatch)
-                .after(sync_remote_bodies)
-                .after(PresentedPublished)
-                .after(crate::occupancy::fpv_present::occupy_fpv_scene)
-                .in_set(render_scene::GfxSceneAdd)
-                .in_set(AnimSceneSubmit))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            ((
-                copy_corpse_animation
-                    .after(sync_remote_bodies)
-                    .before(pose_remote_bodies),
-                begin_remote_body_tess
-                    .after(sync_remote_bodies)
-                    .before(pose_remote_bodies),
-                pose_remote_bodies
-                    .in_set(frame::InMatch)
-                    .after(sync_remote_bodies)
-                    .after(begin_remote_body_tess)
-                    .after(crate::anim::dobj_pose::begin_dobj_pose_frame)
-                    .after(WorkerCmdSet::WorldVisibility)
-                    .after(WorkerCmdSet::SceneVisibility),
-            )
-                .after(PresentedPublished)
-                .in_set(WorkerCmdSet::ModelPose))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            (crate::anim::dobj_pose::begin_dobj_pose_frame
-                .in_set(frame::InMatch)
-                .after(PresentedPublished)
-                .in_set(ClientSet::Present))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            (enqueue_remote_body_lighting
-                .in_set(frame::InMatch)
-                .after(WorkerCmdSet::ModelPose)
-                .after(crate::occupancy::script_model::ScriptModelSkinSet)
-                .before(WorkerCmdSet::DynamicModels)
-                .after(PresentedPublished)
-                .in_set(ClientSet::Present))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            ((
-                submit_remote_bodies
-                    .in_set(frame::InMatch)
-                    .after(ModelLightingSeated),
-                finish_body_draw_plan
-                    .in_set(frame::InMatch)
-                    .after(submit_remote_bodies),
-            )
-                .in_set(ClientSet::Present))
-            .in_set(frame::InMatch),
-        );
+pub(crate) fn run_reset_remote_kits(
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
+) {
+    reset_remote_kits(anim, assets);
+}
+
+pub(crate) fn run_sync_and_prepare_remote(
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
+) {
+    sync_remote_bodies(frame, net, anim, assets);
+    prepare_remote_kits(net, anim, assets);
+}
+
+pub(crate) fn run_occupy_remote_scene_ents(
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
+) {
+    occupy_remote_scene_ents(frame, scene, net, anim, assets);
+}
+
+pub(crate) fn run_begin_remote_body_tess() {
+    begin_remote_body_tess();
+}
+
+pub(crate) fn run_pose_remote_bodies(
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
+) {
+    pose_remote_bodies(frame, scene, net, anim, assets);
+}
+
+pub(crate) fn run_enqueue_remote_body_lighting(
+    scene: &mut render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+) {
+    enqueue_remote_body_lighting(scene, anim);
+}
+
+pub(crate) fn run_submit_and_finish_bodies(
+    scene: &render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+) {
+    submit_remote_bodies(scene, anim);
+    finish_body_draw_plan(&mut anim.remote_body_draw_plan);
 }
 
 fn reset_remote_kits(
-    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    mut kits: ResMut<PreparedRemoteKits>,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let kits = &mut anim.prepared_remote_kits;
     let (Some(bodies), Some(weapons), Some(world)) = (
-        models.as_deref().map(|state| &state.bodies),
-        weapons,
-        models.as_deref().map(|state| &state.world_weapons),
+        assets.models.map(|state| &state.bodies),
+        assets.weapons.map(|t| &**t),
+        assets.models.map(|state| &state.world_weapons),
     ) else {
         kits.clear();
         return;
     };
-    kits.reset_for(&bodies, &weapons, &world);
+    kits.reset_for(bodies, weapons, world);
 }
 
 fn prepare_remote_kits(
-    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    mut compositions: ResMut<PreparedItemCompositions>,
-    mut kits: ResMut<PreparedRemoteKits>,
-    remotes: Query<(&CEntity, &CEntityRuntime, &RemotePlayer)>,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let compositions = &mut anim.prepared_item_compositions;
+    let kits = &mut anim.prepared_remote_kits;
+    let slots = &net.centity_slots;
+    let remote_bodies = &anim.remote_bodies;
     let (Some(bodies), Some(soldiers), Some(weapons), Some(world)) = (
-        models.as_deref().map(|state| &state.bodies),
-        models
-            .as_deref()
+        assets.models.map(|state| &state.bodies),
+        assets
+            .models
             .map(|state| &state.animations)
             .map(assets::PreparedXAnims::soldiers),
-        weapons,
-        models.as_deref().map(|state| &state.world_weapons),
+        assets.weapons.map(|t| &**t),
+        assets.models.map(|state| &state.world_weapons),
     ) else {
         kits.clear();
         compositions.clear();
         return;
     };
-    let mut batch = kits.prepare_batch(&bodies, &weapons, &world);
-    compositions.reset_for(&weapons, &world);
+    let mut batch = kits.prepare_batch(bodies, weapons, world);
+    compositions.reset_for(weapons, world);
     let owner = weapons.bound();
-    for (identity, runtime, remote) in &remotes {
+    for (id, body) in &remote_bodies.by_entity {
+        let Some(entry) = slots.get_id(*id) else {
+            continue;
+        };
+        let identity = &entry.identity;
+        let runtime = &entry.runtime;
+        let remote = &body.remote;
         let axis = asset_model::kit_assignment_is_axis(remote.client_state_team, remote.ffa_team);
         let sample = remote_pose_sample(runtime);
         let Some(weapon) = owner.row(sample.weapon) else {
@@ -322,13 +282,13 @@ fn prepare_remote_kits(
             continue;
         };
         for camo in [0, sample.weapon_model] {
-            batch.prepare(soldier, &mut compositions, weapon.handle(), camo);
+            batch.prepare(soldier, compositions, weapon.handle(), camo);
         }
     }
 }
 
-pub fn finish_body_draw_plan(mut plan: ResMut<RemoteBodyDrawPlan>) {
-    finish_remote_body_draw_plan(&mut plan);
+pub fn finish_body_draw_plan(plan: &mut RemoteBodyDrawPlan) {
+    finish_remote_body_draw_plan(plan);
 }
 
 fn begin_remote_body_tess() {}
@@ -361,59 +321,55 @@ fn remote_body_draw_gate(
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn occupy_remote_scene_ents(
-    mut scene_skels: ResMut<AnimDObjSceneSkels>,
-    mut scene_submissions: MessageWriter<AnimDObjSceneSubmission>,
-    lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
-    cell_vis: Res<render_scene::PublishedCellVis>,
-    cameras: Query<&WorldPose, With<Camera3d>>,
-    presentation: net::LocalPresentation,
-    subject: Option<Res<ViewSubject>>,
-    settings: Res<frame::GameSettings>,
-    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    prepared_kits: Res<PreparedRemoteKits>,
-    compositions: Res<PreparedItemCompositions>,
-    remotes: Query<
-        (&CEntity, &CEntityRuntime, &LocalPose),
-        (
-            Without<WorldScriptModelInstance>,
-            Without<FpvLens>,
-            Without<FlyCamera>,
-        ),
-    >,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let scene_skels = &mut anim.anim_dobj_scene_skels;
+    let scene_submissions = &mut anim.scene_submissions;
+    let lod_skinned = &scene.lod_ramp_skinned_dvar;
+    let cell_vis = &scene.published_cell_vis;
+    let cameras = &scene.active_camera;
+    let presentation = net.local_presentation();
+    let subject = Some(&frame.view_subject);
+    let settings = &frame.settings;
+    let models = assets.models.map(|t| &**t);
+    let weapons = assets.weapons.map(|t| &**t);
+    let prepared_kits = &anim.prepared_remote_kits;
+    let compositions = &anim.prepared_item_compositions;
+    let slots = &net.centity_slots;
+    let remote_bodies = &anim.remote_bodies;
     let Some(soldiers) = models
-        .as_deref()
         .map(|state| &state.animations)
         .map(assets::PreparedXAnims::soldiers)
     else {
         return;
     };
-    let Some(bodies) = models.as_deref().map(|state| &state.bodies) else {
+    let Some(bodies) = models.map(|state| &state.bodies) else {
         return;
     };
-    if let Some(world) = models.as_deref().map(|state| &state.world_weapons) {
+    if let Some(world) = models.map(|state| &state.world_weapons) {
         scene_skels.seed(bodies, world);
     }
-    let live_kits = match (
-        weapons.as_ref().map(|w| &w.value),
-        models.as_deref().map(|state| &state.world_weapons),
-    ) {
+    let live_kits = match (weapons, models.map(|state| &state.world_weapons)) {
         (Some(weapons), Some(world)) if prepared_kits.owned_by(bodies, weapons, world) => {
-            Some((&*prepared_kits, world))
+            Some((prepared_kits, world))
         }
         _ => None,
     };
-    let eye = cameras.single().ok().map(|xf| xf.translation());
-    let gate = remote_body_draw_gate(&presentation, subject.as_deref(), &settings);
+    let eye = cameras.get().map(|cam| cam.lens_world_pose.translation());
+    let gate = remote_body_draw_gate(&presentation, subject, settings);
     let presented = &presentation.presented;
-    for (identity, runtime, transform) in &remotes {
+    for (id, body) in &remote_bodies.by_entity {
+        let Some(entry) = slots.get_id(*id) else {
+            continue;
+        };
+        let identity = &entry.identity;
+        let runtime = &entry.runtime;
+        let transform = &body.pose;
         if !remote_body_submits(identity.number(), runtime, gate) {
             continue;
         }
@@ -467,14 +423,13 @@ fn occupy_remote_scene_ents(
             None => {
                 let Some((models, radius)) = occupy_remote_kit_dobj(
                     soldier,
-                    weapons.as_ref().map(|w| &w.value),
-                    models.as_deref().map(|state| &state.world_weapons),
+                    weapons,
+                    models.map(|state| &state.world_weapons),
                     held,
                     true,
                     shield,
                     weapons
-                        .as_deref()
-                        .zip(models.as_deref().map(|state| &state.world_weapons))
+                        .zip(models.map(|state| &state.world_weapons))
                         .and_then(|(w, c)| compositions.get(w, c, held, 0)),
                 ) else {
                     continue;
@@ -494,7 +449,7 @@ fn occupy_remote_scene_ents(
 
         let ramp = lod_skinned.args();
         let eye = crate::occupancy::dyn_ent::portal_lod_eye(
-            &cell_vis,
+            cell_vis,
             sim::world_graph::world_at(remote_pose_sample(runtime).rate_origin),
             origin,
             eye.map(|eye| eye.to_array()),
@@ -531,55 +486,47 @@ fn occupy_remote_scene_ents(
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct RemoteBodyResources<'w> {
-    models: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
-    level: Option<Res<'w, net::ClientLevel>>,
-}
-
 fn sync_remote_bodies(
-    mut commands: Commands,
-    presentation: net::LocalPresentation,
-    subject: Option<Res<ViewSubject>>,
-    settings: Res<frame::GameSettings>,
-    resources: RemoteBodyResources,
-    existing: Query<(Entity, &CEntity, &CEntityRuntime, Option<&RemotePlayer>)>,
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
-    let RemoteBodyResources { models, level } = resources;
+    let presentation = net.local_presentation();
+    let subject = Some(&frame.view_subject);
+    let settings = &frame.settings;
+    let models = assets.models.map(|t| &**t);
+    let level = Some(&net.client_level);
+    let slots = &net.centity_slots;
+    let remote_bodies = &mut anim.remote_bodies;
+    remote_bodies.by_entity.retain(|id, _| slots.contains_id(*id));
     let space = level
-        .as_deref()
         .and_then(|level| level.content.atlas())
         .map(|atlas| &atlas.space);
-    let Some(bodies) = models.as_deref().map(|state| &state.bodies) else {
+    let Some(bodies) = models.map(|state| &state.bodies) else {
         return;
     };
 
     let Some(soldiers) = models
-        .as_deref()
         .map(|state| &state.animations)
         .map(assets::PreparedXAnims::soldiers)
     else {
         return;
     };
 
-    let gate = remote_body_draw_gate(&presentation, subject.as_deref(), &settings);
+    let gate = remote_body_draw_gate(&presentation, subject, settings);
     let presented = &presentation.presented;
 
-    for (entity, identity, runtime, remote) in &existing {
+    for entry in slots.iter_entries() {
+        let entity = entry.id;
+        let identity = &entry.identity;
+        let runtime = &entry.runtime;
         let Some(client) = identity.client() else {
-            if remote.is_some() {
-                commands
-                    .entity(entity)
-                    .remove::<(RemotePlayer, RemoteFxBolts, RemoteBodyState)>();
-            }
+            remote_bodies.by_entity.remove(&entity);
             continue;
         };
         if !remote_body_submits(identity.number(), runtime, gate) {
-            if remote.is_some() {
-                commands
-                    .entity(entity)
-                    .remove::<(RemotePlayer, RemoteFxBolts, RemoteBodyState)>();
-            }
+            remote_bodies.by_entity.remove(&entity);
             continue;
         }
         let meta = presented
@@ -606,28 +553,16 @@ fn sync_remote_bodies(
             asset_model::kit_assignment_is_axis(client_state_team, ffa_team),
             sim::world_graph::world_at(remote_pose_sample(runtime).rate_origin),
         ) else {
-            if remote.is_some() {
-                commands
-                    .entity(entity)
-                    .remove::<(RemotePlayer, RemoteFxBolts, RemoteBodyState)>();
-            }
+            remote_bodies.by_entity.remove(&entity);
             continue;
         };
         if !soldier.owns_bodies(&bodies.0) {
-            if remote.is_some() {
-                commands
-                    .entity(entity)
-                    .remove::<(RemotePlayer, RemoteFxBolts, RemoteBodyState)>();
-            }
+            remote_bodies.by_entity.remove(&entity);
             continue;
         };
         let body_entry = soldier.body();
         if body_entry.skel.positions.is_empty() || body_entry.skel.bones.is_empty() {
-            if remote.is_some() {
-                commands
-                    .entity(entity)
-                    .remove::<(RemotePlayer, RemoteFxBolts, RemoteBodyState)>();
-            }
+            remote_bodies.by_entity.remove(&entity);
             continue;
         }
 
@@ -646,16 +581,39 @@ fn sync_remote_bodies(
                 .snapshot()
                 .and_then(|snap| drawn_shield(snap, identity.number(), client)),
         };
-        if remote.is_some() {
-            commands.entity(entity).insert((pose, marker));
+        if let Some(existing) = remote_bodies.by_entity.get_mut(&entity) {
+            existing.pose = pose;
+            existing.remote = marker;
         } else {
-            attach_remote_root(&mut commands, entity, pose, marker);
+            let mut state = RemoteBodyState::default();
+            if runtime.next_state.e_type == ET_PLAYER_CORPSE
+                && let Some(victim) = u16::try_from(runtime.next_state.client_num)
+                    .ok()
+                    .and_then(|number| slots.entity_for_number(number))
+                && let Some(mut tree) = remote_bodies
+                    .by_entity
+                    .get(&victim)
+                    .and_then(|entry| entry.state.tree.clone())
+            {
+                tree.dobj = None;
+                tree.reuse_key = None;
+                state.tree = Some(tree);
+            }
+            remote_bodies.by_entity.insert(
+                entity,
+                RemoteBodyEntry {
+                    remote: marker,
+                    pose,
+                    state,
+                    bolts: RemoteFxBolts::default(),
+                },
+            );
         }
     }
 }
 
 struct PendingBodySkin<'a> {
-    entity: Entity,
+    entity: net::CEntityId,
     number: u32,
     transform: LocalPose,
     matrices: Vec<Mat4>,
@@ -675,16 +633,14 @@ struct PendingBodySkin<'a> {
     dest: CpuBodyGeom,
 }
 
-#[derive(QueryData)]
-#[query_data(mutable)]
-struct RemoteBodyRoot {
-    entity: Entity,
-    identity: &'static CEntity,
-    runtime: &'static CEntityRuntime,
-    transform: &'static LocalPose,
-    bolts: &'static mut RemoteFxBolts,
-    remote: &'static RemotePlayer,
-    state: &'static mut RemoteBodyState,
+struct RemoteBodyRootItem<'a> {
+    entity: net::CEntityId,
+    identity: &'a CEntity,
+    runtime: &'a CEntityRuntime,
+    transform: &'a LocalPose,
+    bolts: &'a mut RemoteFxBolts,
+    remote: &'a RemotePlayer,
+    state: &'a mut RemoteBodyState,
 }
 
 struct RemotePoseFrame<'a> {
@@ -731,52 +687,54 @@ fn remote_body_scene_slot(scene: &render_scene::GfxScene, number: u32) -> Remote
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn pose_remote_bodies(
-    time: Res<Time>,
-    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    prepared_kits: Res<PreparedRemoteKits>,
-    compositions: Res<PreparedItemCompositions>,
-    mut geometry_revision: ResMut<RemoteGeometryRevision>,
-    mut skin_shapes: ResMut<BodySkinShapes>,
-    mut submit: ResMut<RemoteBodySkinnedQueue>,
-    dpvs: (
-        Query<&WorldPose, With<render_scene::FpvLens>>,
-        Res<render_scene::LodRampSkinnedDvar>,
-        ResMut<crate::anim::dobj_pose::HostDObjPoseFrame>,
-        ResMut<crate::anim::dobj_pose::PosedPlayerFrame>,
-        Res<HostGfxScene>,
-        Option<Res<FrameClock>>,
-        Res<render_scene::PublishedCellVis>,
-    ),
-    mut roots: Query<
-        RemoteBodyRoot,
-        (
-            With<RemotePlayer>,
-            Without<WorldScriptModelInstance>,
-            Without<render_scene::FpvLens>,
-            Without<render_scene::FlyCamera>,
-        ),
-    >,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
     let _perf_scope = perf::span!("present_remote_body_pose", "iw4l.render");
-    let (cameras, lod_skinned, mut dobj_poses, mut posed_players, gfx, cg_clock, cell_vis) = dpvs;
+    let time = &frame.time;
+    let models = assets.models.map(|t| &**t);
+    let weapons = assets.weapons.map(|t| &**t);
+    let prepared_kits = &anim.prepared_remote_kits;
+    let compositions = &anim.prepared_item_compositions;
+    let geometry_revision = &mut anim.remote_geometry_revision;
+    let skin_shapes = &mut anim.body_skin_shapes;
+    let submit = &mut anim.remote_body_skinned_queue;
+    let cameras = &scene.active_camera;
+    let lod_skinned = &scene.lod_ramp_skinned_dvar;
+    let dobj_poses = &mut anim.host_dobj_pose_frame;
+    let posed_players = &mut anim.posed_player_frame;
+    let gfx = &scene.host_gfx_scene;
+    let cg_clock = Some(&net.frame_clock);
+    let cell_vis = &scene.published_cell_vis;
+    let slots = &net.centity_slots;
+    let remote_bodies = &mut anim.remote_bodies;
     submit.clear();
-    for mut root in &mut roots {
-        *root.bolts = RemoteFxBolts::default();
+    for body in remote_bodies.by_entity.values_mut() {
+        body.bolts = RemoteFxBolts::default();
     }
-    let legs_written = remote_legs_written(roots.iter().map(|root| root.runtime));
+    let legs_written = remote_legs_written(
+        remote_bodies
+            .by_entity
+            .keys()
+            .filter_map(|id| slots.get_id(*id).map(|e| &e.runtime)),
+    );
     let sources = models
-        .as_deref()
         .map(|state| &state.animations)
         .map(assets::PreparedXAnims::sources);
     let leaves_bound = sources
-        .map(|sources| remote_written_leaves_bound(roots.iter().map(|root| root.runtime), sources))
+        .map(|sources| {
+            remote_written_leaves_bound(
+                remote_bodies
+                    .by_entity
+                    .keys()
+                    .filter_map(|id| slots.get_id(*id).map(|e| &e.runtime)),
+                sources,
+            )
+        })
         .unwrap_or(false);
 
     let source_cause = match sources {
@@ -837,7 +795,6 @@ fn pose_remote_bodies(
         return;
     };
     let Some(soldiers) = models
-        .as_deref()
         .map(|state| &state.animations)
         .map(assets::PreparedXAnims::soldiers)
     else {
@@ -848,7 +805,7 @@ fn pose_remote_bodies(
         );
         return;
     };
-    let Some(bodies) = models.as_deref().map(|state| &state.bodies) else {
+    let Some(bodies) = models.map(|state| &state.bodies) else {
         diag::warn_once!(
             World,
             "XAnimCalc failed: {reason}",
@@ -857,7 +814,7 @@ fn pose_remote_bodies(
         return;
     };
 
-    let eye = cameras.single().ok().map(|xf| xf.translation());
+    let eye = cameras.get().map(|cam| cam.lens_world_pose.translation());
     let skinned_ramp = lod_skinned.args();
     let mut posed_bodies = 0usize;
     let mut scene_hidden_bodies = 0usize;
@@ -866,34 +823,42 @@ fn pose_remote_bodies(
         soldiers,
         tree,
         bodies,
-        weapons: weapons.as_ref().map(|w| &w.value),
-        world_weapons: models.as_deref().map(|state| &state.world_weapons),
-        kits: match (
-            weapons.as_ref().map(|w| &w.value),
-            models.as_deref().map(|state| &state.world_weapons),
-        ) {
+        weapons,
+        world_weapons: models.map(|state| &state.world_weapons),
+        kits: match (weapons, models.map(|state| &state.world_weapons)) {
             (Some(weapons), Some(world)) if prepared_kits.owned_by(bodies, weapons, world) => {
-                Some(&*prepared_kits)
+                Some(prepared_kits)
             }
             _ => None,
         },
-        compositions: &compositions,
+        compositions,
         dt: cg_clock
-            .as_ref()
             .map(|clock| clock.frametime_secs())
             .unwrap_or_else(|| time.delta_secs()),
         eye,
-        cell_vis: &cell_vis,
+        cell_vis,
         ramp: skinned_ramp,
-        geometry_revision: &mut geometry_revision,
-        submit: &mut submit,
-        dobj_poses: &mut dobj_poses,
-        posed_players: &mut posed_players,
+        geometry_revision,
+        submit,
+        dobj_poses,
+        posed_players,
         scene: &gfx.scene,
         pending: Vec::new(),
         world_gun_gap: None,
     };
-    for root in &mut roots {
+    for (&entity, body) in &mut remote_bodies.by_entity {
+        let Some(entry) = slots.get_id(entity) else {
+            continue;
+        };
+        let root = RemoteBodyRootItem {
+            entity,
+            identity: &entry.identity,
+            runtime: &entry.runtime,
+            transform: &body.pose,
+            bolts: &mut body.bolts,
+            remote: &body.remote,
+            state: &mut body.state,
+        };
         let posed = pose_frame.pose_one_remote(root);
         match posed {
             Ok(PoseOneOutcome::Posed) => posed_bodies += 1,
@@ -930,14 +895,14 @@ fn pose_remote_bodies(
         return;
     }
 
-    skin_shapes.prepare(bodies, models.as_deref().map(|state| &state.world_weapons));
+    skin_shapes.prepare(bodies, models.map(|state| &state.world_weapons));
     let _skin_model = perf::span!("skin_model", "iw4l.render");
     let workers = skin_blend_worker_count(pose_frame.pending.len());
     let pending = std::mem::take(&mut pose_frame.pending);
-    let assembled = assemble_meshes_parallel(pending, workers, &skin_shapes);
+    let assembled = assemble_meshes_parallel(pending, workers, skin_shapes);
     for assembled in assembled {
         if let Ok(assembled) = assembled
-            && let Ok(mut root) = roots.get_mut(assembled.entity)
+            && let Some(root) = remote_bodies.by_entity.get_mut(&assembled.entity)
         {
             assembled.commit(
                 pose_frame.submit,
@@ -959,7 +924,7 @@ enum PoseOneOutcome {
 impl<'a> RemotePoseFrame<'a> {
     fn pose_one_remote(
         &mut self,
-        mut root: RemoteBodyRootItem<'_, '_>,
+        root: RemoteBodyRootItem<'_>,
     ) -> Result<PoseOneOutcome, String> {
         let bolts = &mut *root.bolts;
         let state = &mut *root.state;
@@ -1582,11 +1547,13 @@ fn assemble_meshes(
 }
 
 fn enqueue_remote_body_lighting(
-    submit: ResMut<RemoteBodySkinnedQueue>,
-    mut binds: ResMut<RemoteBodyLightingBinds>,
-    atpoint: Res<render_scene::DynAtPointLookup>,
-    mut lighting_requests: ResMut<ModelLightingRequests>,
+    scene: &mut render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
 ) {
+    let submit = &anim.remote_body_skinned_queue;
+    let binds = &mut anim.remote_body_lighting_binds;
+    let atpoint = &scene.dyn_atpoint_lookup;
+    let lighting_requests = &mut scene.model_lighting_requests;
     binds.by_client.clear();
     if submit.is_empty() {
         return;
@@ -1608,148 +1575,151 @@ fn enqueue_remote_body_lighting(
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct RemoteBodyPublisher<'w, 's> {
-    plan: ResMut<'w, RemoteBodyDrawPlan>,
-    last_catalog: Local<'s, Option<Arc<render_material::RuntimeMaterialCatalog>>>,
-}
+fn submit_remote_bodies(
+    scene: &render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+) {
+    let plan = &mut anim.remote_body_draw_plan;
+    let last_catalog = &mut anim.remote_body_last_catalog;
+    let submit = &mut anim.remote_body_skinned_queue;
+    let binds = &mut anim.remote_body_lighting_binds;
+    let resolved = &scene.resolved_model_lighting;
+    let atlas = scene.model_lighting_atlas.as_ref();
+    let tess = &*scene.tess_materials;
+    let model_materials = &anim.prepared_model_materials;
 
-impl RemoteBodyPublisher<'_, '_> {
-    fn publish(
-        mut self,
-        mut submit: ResMut<RemoteBodySkinnedQueue>,
-        mut binds: ResMut<RemoteBodyLightingBinds>,
-        resolved: Res<ResolvedModelLightingTable>,
-        atlas: Option<Res<WorldModelLightingAtlas>>,
-        tess: Option<Res<render_scene::TessMaterials>>,
-        model_materials: Res<crate::anim::model_materials::PreparedModelMaterials>,
-    ) {
-        let items = submit.take();
-        let binds = std::mem::take(&mut binds.by_client);
-        if items.is_empty() {
-            if self.plan.decoded_n != 0 || self.plan.last_packed_id.is_some() {
-                self.plan.clear_geometry();
-            }
-            *self.last_catalog = None;
-            return;
+    let items = submit.take();
+    let binds = std::mem::take(&mut binds.by_client);
+    if items.is_empty() {
+        if plan.decoded_n != 0 || plan.last_packed_id.is_some() {
+            plan.clear_geometry();
         }
-        if atlas.is_none() {
-            self.plan.clear_geometry();
-            *self.last_catalog = None;
-            {
-                perf::instant!("lighting_fail", "iw4l.render");
-                diag::warn_once!(World, "remote body lighting alloc failed");
-            };
-            return;
-        }
-        let Some(tess) = tess else {
-            self.plan.clear_geometry();
-            *self.last_catalog = None;
-            {
-                perf::instant!("lighting_fail", "iw4l.render");
-                diag::warn_once!(World, "remote body lighting alloc failed");
-            };
-            return;
-        };
-        if !self
-            .last_catalog
-            .as_ref()
-            .is_some_and(|old| Arc::ptr_eq(old, tess.catalog()))
+        *last_catalog = None;
+        return;
+    }
+    if atlas.is_none() {
+        plan.clear_geometry();
+        *last_catalog = None;
         {
-            self.plan.clear_geometry();
-            *self.last_catalog = Some(Arc::clone(tess.catalog()));
+            perf::instant!("lighting_fail", "iw4l.render");
+            diag::warn_once!(World, "remote body lighting alloc failed");
+        };
+        return;
+    }
+    if !last_catalog
+        .as_ref()
+        .is_some_and(|old| Arc::ptr_eq(old, tess.catalog()))
+    {
+        plan.clear_geometry();
+        *last_catalog = Some(Arc::clone(tess.catalog()));
+    }
+
+    let mut last_cause = None;
+    let mut seated = Vec::with_capacity(items.len());
+    for item in items {
+        let seated_light = binds
+            .get(&item.client)
+            .and_then(|request| resolved.get(request.owner));
+        let Some((handle, scene_light, probe)) = (match seated_light {
+            Some(ResolvedModelLighting::Seated {
+                handle,
+                scene_light_index,
+                reflection_probe_index,
+                ..
+            }) => Some((handle, scene_light_index, reflection_probe_index)),
+            Some(ResolvedModelLighting::Failed) | None => {
+                last_cause = Some(Cow::Borrowed("remote body lighting alloc failed"));
+                None
+            }
+        }) else {
+            continue;
+        };
+        seated.push((item, handle, scene_light, probe));
+    }
+    if seated.is_empty() {
+        if plan.decoded_n != 0 || plan.last_packed_id.is_some() {
+            plan.clear_geometry();
+        }
+        *last_catalog = None;
+        diag::warn_once!(
+            World,
+            "{}",
+            last_cause.unwrap_or(Cow::Borrowed("remote body submit missing"))
+        );
+        return;
+    }
+
+    let packed_id = seated_packed_id(&seated);
+    let draw_id = seated_draw_id(&seated);
+    if plan.last_packed_id == Some(packed_id)
+        && seated_clients_match(plan, &seated)
+        && refresh_remote_body_bones(plan, &seated)
+    {
+        if plan.last_draw_id != Some(draw_id) {
+            refresh_remote_body_draws(plan, &seated);
+            plan.revisions.bump_draws();
+            plan.revision = plan.revision.wrapping_add(1);
+            plan.last_draw_id = Some(draw_id);
         }
 
-        let mut last_cause = None;
-        let mut seated = Vec::with_capacity(items.len());
-        for item in items {
-            let seated_light = binds
-                .get(&item.client)
-                .and_then(|request| resolved.get(request.owner));
-            let Some((handle, scene_light, probe)) = (match seated_light {
-                Some(ResolvedModelLighting::Seated {
-                    handle,
-                    scene_light_index,
-                    reflection_probe_index,
-                    ..
-                }) => Some((handle, scene_light_index, reflection_probe_index)),
-                Some(ResolvedModelLighting::Failed) | None => {
-                    last_cause = Some(Cow::Borrowed("remote body lighting alloc failed"));
-                    None
-                }
-            }) else {
+        return;
+    }
+
+    plan.clear_geometry();
+    let vert_n: usize = seated
+        .iter()
+        .map(|(item, _, _, _)| item.geom.decoded_n)
+        .sum();
+    let idx_n: usize = seated
+        .iter()
+        .map(|(item, _, _, _)| item.geom.indices.len())
+        .sum();
+    plan.indices.reserve(idx_n);
+    let mut session = take_body_packed_session(plan);
+    session.reserve_packed(vert_n);
+    let mut mat_by_key: HashMap<asset_core::MaterialKey, u32> = HashMap::new();
+    let mut submitted_verts = 0usize;
+    let mut any_missing_material = false;
+    for (item, handle, scene_light, probe) in seated {
+        let before = plan.decoded_n;
+        let appended = append_remote_body_cpu_blob(
+            plan,
+            &mut session,
+            &item.geom.packed,
+            &item.geom.indices,
+            item.geom.decoded_n,
+        );
+        if let Some((vertex_base, _)) = appended {
+            for job in &item.geom.skin_jobs {
+                let mut job = job.clone();
+                job.destination = vertex_base
+                    .checked_add(job.destination)
+                    .expect("body skin destination fits u32");
+                plan.skin_jobs.push(job);
+            }
+        }
+        let index_base = appended.map(|(_, index_base)| index_base);
+        for surface in item.geom.surfaces.iter() {
+            let Some(key) = surface.material.as_ref() else {
+                any_missing_material = true;
+                last_cause = Some({
+                    let name: String = String::new();
+                    Cow::<'static, str>::Owned(if name.is_empty() {
+                        "remote body material missing: authored name not retained at capture"
+                            .to_owned()
+                    } else {
+                        format!("remote body material missing: `{name}` not in global catalog")
+                    })
+                });
                 continue;
             };
-            seated.push((item, handle, scene_light, probe));
-        }
-        if seated.is_empty() {
-            if self.plan.decoded_n != 0 || self.plan.last_packed_id.is_some() {
-                self.plan.clear_geometry();
-            }
-            *self.last_catalog = None;
-            diag::warn_once!(
-                World,
-                "{}",
-                last_cause.unwrap_or(Cow::Borrowed("remote body submit missing"))
-            );
-            return;
-        }
-
-        let packed_id = seated_packed_id(&seated);
-        let draw_id = seated_draw_id(&seated);
-        if self.plan.last_packed_id == Some(packed_id)
-            && seated_clients_match(&self.plan, &seated)
-            && refresh_remote_body_bones(&mut self.plan, &seated)
-        {
-            if self.plan.last_draw_id != Some(draw_id) {
-                refresh_remote_body_draws(&mut self.plan, &seated);
-                self.plan.revisions.bump_draws();
-                self.plan.revision = self.plan.revision.wrapping_add(1);
-                self.plan.last_draw_id = Some(draw_id);
-            }
-
-            return;
-        }
-
-        self.plan.clear_geometry();
-        let vert_n: usize = seated
-            .iter()
-            .map(|(item, _, _, _)| item.geom.decoded_n)
-            .sum();
-        let idx_n: usize = seated
-            .iter()
-            .map(|(item, _, _, _)| item.geom.indices.len())
-            .sum();
-        self.plan.indices.reserve(idx_n);
-        let mut session = take_body_packed_session(&mut self.plan);
-        session.reserve_packed(vert_n);
-        let mut mat_by_key: HashMap<asset_core::MaterialKey, u32> = HashMap::new();
-        let mut submitted_verts = 0usize;
-        let mut any_missing_material = false;
-        for (item, handle, scene_light, probe) in seated {
-            let before = self.plan.decoded_n;
-            let appended = append_remote_body_cpu_blob(
-                &mut self.plan,
-                &mut session,
-                &item.geom.packed,
-                &item.geom.indices,
-                item.geom.decoded_n,
-            );
-            if let Some((vertex_base, _)) = appended {
-                for job in &item.geom.skin_jobs {
-                    let mut job = job.clone();
-                    job.destination = vertex_base
-                        .checked_add(job.destination)
-                        .expect("body skin destination fits u32");
-                    self.plan.skin_jobs.push(job);
-                }
-            }
-            let index_base = appended.map(|(_, index_base)| index_base);
-            for surface in item.geom.surfaces.iter() {
-                let Some(key) = surface.material.as_ref() else {
+            let mat_idx = if let Some(&idx) = mat_by_key.get(key) {
+                idx
+            } else {
+                let Some(material) = model_materials.material(tess.catalog(), key).cloned() else {
                     any_missing_material = true;
                     last_cause = Some({
-                        let name: String = String::new();
+                        let name: String = format!("{}:{}", key.namespace.as_str(), key.name);
                         Cow::<'static, str>::Owned(if name.is_empty() {
                             "remote body material missing: authored name not retained at capture"
                                 .to_owned()
@@ -1759,85 +1729,49 @@ impl RemoteBodyPublisher<'_, '_> {
                     });
                     continue;
                 };
-                let mat_idx = if let Some(&idx) = mat_by_key.get(key) {
-                    idx
-                } else {
-                    let Some(material) = model_materials.material(tess.catalog(), key).cloned()
-                    else {
-                        any_missing_material = true;
-                        last_cause = Some({
-                            let name: String = format!("{}:{}", key.namespace.as_str(), key.name);
-                            Cow::<'static, str>::Owned(if name.is_empty() {
-                                "remote body material missing: authored name not retained at capture"
-                                    .to_owned()
-                            } else {
-                                format!(
-                                    "remote body material missing: `{name}` not in global catalog"
-                                )
-                            })
-                        });
-                        continue;
-                    };
-                    let idx = self.plan.materials.len() as u32;
-                    self.plan.materials.push(material);
-                    mat_by_key.insert(key.clone(), idx);
-                    idx
-                };
-                if let Some(index_base) = index_base {
-                    push_remote_body_cpu_draw(
-                        &mut self.plan,
-                        (
-                            index_base.saturating_add(surface.index_start),
-                            surface.index_count,
-                        ),
-                        &item,
-                        handle,
-                        scene_light,
-                        probe,
-                        mat_idx,
-                    );
-                }
-            }
-            if self.plan.decoded_n > before {
-                submitted_verts += self.plan.decoded_n - before;
+                let idx = plan.materials.len() as u32;
+                plan.materials.push(material);
+                mat_by_key.insert(key.clone(), idx);
+                idx
+            };
+            if let Some(index_base) = index_base {
+                push_remote_body_cpu_draw(
+                    plan,
+                    (
+                        index_base.saturating_add(surface.index_start),
+                        surface.index_count,
+                    ),
+                    &item,
+                    handle,
+                    scene_light,
+                    probe,
+                    mat_idx,
+                );
             }
         }
-        install_body_packed_session(&mut self.plan, session);
-        if submitted_verts > 0 && !any_missing_material {
-            self.plan.revisions.bump_surfaces();
-            self.plan.revisions.bump_draws();
-            let topology = topology_fingerprint(
-                &self.plan.indices,
-                &self.plan.surface_ranges,
-                self.plan.decoded_n,
-            );
-            if self.plan.revisions.topology != topology {
-                self.plan.revisions.topology = topology;
-            }
-            self.plan.revision = self.plan.revision.wrapping_add(1);
-            self.plan.last_packed_id = Some(packed_id);
-            self.plan.last_draw_id = Some(draw_id);
-
-            return;
+        if plan.decoded_n > before {
+            submitted_verts += plan.decoded_n - before;
         }
-        diag::warn_once!(
-            World,
-            "{}",
-            last_cause.unwrap_or(Cow::Borrowed("remote body submit missing"))
-        );
     }
-}
+    install_body_packed_session(plan, session);
+    if submitted_verts > 0 && !any_missing_material {
+        plan.revisions.bump_surfaces();
+        plan.revisions.bump_draws();
+        let topology = topology_fingerprint(&plan.indices, &plan.surface_ranges, plan.decoded_n);
+        if plan.revisions.topology != topology {
+            plan.revisions.topology = topology;
+        }
+        plan.revision = plan.revision.wrapping_add(1);
+        plan.last_packed_id = Some(packed_id);
+        plan.last_draw_id = Some(draw_id);
 
-fn submit_remote_bodies(
-    publisher: RemoteBodyPublisher,
-    submit: ResMut<RemoteBodySkinnedQueue>,
-    binds: ResMut<RemoteBodyLightingBinds>,
-    resolved: Res<ResolvedModelLightingTable>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    tess: Option<Res<render_scene::TessMaterials>>,
-    model_materials: Res<crate::anim::model_materials::PreparedModelMaterials>,
-) {
-    publisher.publish(submit, binds, resolved, atlas, tess, model_materials);
+        return;
+    }
+    diag::warn_once!(
+        World,
+        "{}",
+        last_cause.unwrap_or(Cow::Borrowed("remote body submit missing"))
+    );
 }
 
 fn refresh_remote_body_bones(
@@ -1967,56 +1901,8 @@ fn remote_written_leaves_bound<'a>(
     any
 }
 
-fn attach_remote_root(
-    commands: &mut Commands,
-    entity: Entity,
-    transform: LocalPose,
-    remote: RemotePlayer,
-) {
-    commands
-        .entity(entity)
-        .insert((remote, transform, SceneVisibility::default()));
-}
-
-fn retire_remote_body(
-    event: On<Remove<CEntity>>,
-    identities: Query<&CEntity>,
-    lighting: Option<ResMut<RemoteBodyLightingBinds>>,
-) {
-    let Ok(identity) = identities.get(event.entity) else {
-        return;
-    };
-    let number = u32::from(identity.number());
-    if let Some(mut lighting) = lighting {
-        lighting.by_client.remove(&number);
-    }
-}
-
-fn copy_corpse_animation(
-    mut commands: Commands,
-    added: Query<(Entity, &CEntityRuntime), Added<RemotePlayer>>,
-    states: Query<&RemoteBodyState>,
-    slots: Res<net::CEntitySlots>,
-) {
-    for (entity, runtime) in &added {
-        if runtime.next_state.e_type != ET_PLAYER_CORPSE {
-            continue;
-        }
-        let Some(victim) = u16::try_from(runtime.next_state.client_num)
-            .ok()
-            .and_then(|number| slots.entity_for_number(number))
-        else {
-            continue;
-        };
-        let Some(mut tree) = states.get(victim).ok().and_then(|state| state.tree.clone()) else {
-            continue;
-        };
-        tree.dobj = None;
-        tree.reuse_key = None;
-        commands.queue(move |world: &mut World| {
-            if let Some(mut state) = world.get_mut::<RemoteBodyState>(entity) {
-                state.tree = Some(tree);
-            }
-        });
-    }
+pub fn on_centity_retired(anim: &mut crate::RenderAnimState, event: &net::CEntityRetired) {
+    let number = u32::from(event.number);
+    anim.remote_body_lighting_binds.by_client.remove(&number);
+    anim.remote_bodies.by_entity.remove(&event.id);
 }

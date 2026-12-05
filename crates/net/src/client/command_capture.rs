@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 
-use bevy_ecs::prelude::Resource;
 use playerstate_iw4::UserCmd;
 use sim::{ClientId, ShotSampleProvenance};
 
@@ -18,7 +17,7 @@ pub struct CapturedCommand {
     pub shot_sample: ShotSampleProvenance,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct LocalCommandCapture {
     client: Option<ClientId>,
     commands: VecDeque<CapturedCommand>,

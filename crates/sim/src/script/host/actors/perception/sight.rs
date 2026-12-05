@@ -97,7 +97,7 @@ fn origin(world: &mut World, id: u64) -> Result<[f32; 3], String> {
 }
 
 pub(in super::super) fn eye(world: &mut World, id: u64) -> Result<([f32; 3], [f32; 3]), String> {
-    if world.resource::<RoundScript>().player_client(id).is_none() {
+    if world.round_script.player_client(id).is_none() {
         super::super::super::presence::settle_collision(world);
     }
     eye_settled(world, id)
@@ -107,7 +107,7 @@ pub(in super::super) fn eye_settled(
     world: &mut World,
     id: u64,
 ) -> Result<([f32; 3], [f32; 3]), String> {
-    let client = world.resource::<RoundScript>().player_client(id);
+    let client = world.round_script.player_client(id);
     if let Some(client) = client {
         let ps = FrameWorld::from_world(world)
             .player(crate::ClientId(client))
@@ -130,12 +130,12 @@ pub(in super::super) fn eye_settled(
         ));
     }
     let mut at = origin(world, id)?;
-    if let Some(actor) = world.resource::<RoundScript>().actors.get(&id) {
+    if let Some(actor) = world.round_script.actors.get(&id) {
         at[2] += 64.;
         let look = actor.motion.look_angles;
         return Ok((at, math_iw4::angles_to_axis([look[0], look[1], 0.])[0]));
     }
-    let number = world.resource::<RoundScript>().entities[&id].number;
+    let number = world.round_script.entities[&id].number;
     if let Some(mover) = FrameWorld::from_world(world).script_mover_by_number(number) {
         for (v, mid) in at.iter_mut().zip(mover.box_mid) {
             *v += mid;
@@ -158,7 +158,7 @@ fn vehicle_target(
             .then_some(at)
             .ok_or_else(|| "sight vehicle eye tag has non-finite coordinates".into());
     }
-    let entity = &world.resource::<RoundScript>().entities[&target];
+    let entity = &world.round_script.entities[&target];
     let number = entity.number;
     let presence = entity.presence.ok_or("sight vehicle has no model owner")?;
     let frame = FrameWorld::from_world(world);
@@ -235,7 +235,7 @@ fn face_target(from: [f32; 3], center: [f32; 3], half: [f32; 3], axis: [[f32; 3]
 }
 
 fn fov(world: &mut World, id: u64, target: u64, now: i32) -> (f32, bool) {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let enemy = runtime.object_field(id, "enemy");
     let favorite = runtime.object_field(id, "favoriteenemy");
     let actor = &runtime.actors[&id];
@@ -278,7 +278,7 @@ fn update_cache(
     now: i32,
 ) -> Result<(), String> {
     let at = origin(world, target)?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let target_is_enemy = runtime.object_field(id, "enemy") == Value::Object(target);
     let info = runtime
         .actors
@@ -330,7 +330,7 @@ fn can_see_internal(
 ) -> Result<bool, String> {
     let now = super::super::super::players::now_ms(world) as i32;
     let (is_sentient, reciprocal) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         if runtime.sentients.contains_key(&target)
             && let Some(info) = runtime.actors[&id].sentient_info.get(&target)
             && info
@@ -344,7 +344,7 @@ fn can_see_internal(
             runtime.actors.contains_key(&target),
         )
     };
-    let vehicle = world.resource::<RoundScript>().entities[&target].kind
+    let vehicle = world.round_script.entities[&target].kind
         == super::super::super::entities::EntityKind::Vehicle;
     if eyes.is_none() {
         super::super::super::presence::settle_collision(world);
@@ -376,7 +376,7 @@ fn can_see_internal(
         }
     };
     let maximum = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let source_limit = runtime.actors[&id].sight.max_distance_sq;
         runtime.sentients.get(&target).map_or(source_limit, |s| {
             source_limit.min(s.max_visible_dist * s.max_visible_dist)
@@ -385,12 +385,11 @@ fn can_see_internal(
     let (cosine, _) = fov(world, id, target, now);
     let mut visible = in_range(from, to, forward, cosine, maximum);
     if visible {
-        let ignore_close = world.resource::<RoundScript>().actors[&id]
+        let ignore_close = world.round_script.actors[&id]
             .sight
             .ignore_close_foliage;
         let distance = world
-            .resource::<crate::script::MatchScript>()
-            .dvars
+            .match_script.dvars
             .get("ai_foliageseethroughdist")
             .and_then(|v| v.parse::<f32>().ok())
             .unwrap_or(128.);
@@ -437,7 +436,7 @@ fn can_see_internal(
     }
     if visible && reciprocal {
         let (cosine, skip_check) = fov(world, target, id, now);
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let maximum = runtime.actors[&target]
             .sight
             .max_distance_sq
@@ -455,7 +454,7 @@ pub(in super::super) fn register(registry: &mut NativeRegistry) {
         let latency = if args.len() > 1 {
             super::super::super::args::int(args, 1)?
         } else {
-            world.resource::<RoundScript>().actors[&id]
+            world.round_script.actors[&id]
                 .sight
                 .latency
                 .max(250)

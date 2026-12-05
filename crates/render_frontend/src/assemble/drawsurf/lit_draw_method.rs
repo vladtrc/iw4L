@@ -1,17 +1,17 @@
 use super::setup::TechType;
 
-#[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct MapPrimaryLightTypes {
     pub types: Vec<u8>,
 }
 
-#[derive(bevy_ecs::prelude::Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct DrawMethodDfog(pub bool);
 
-#[derive(bevy_ecs::prelude::Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SunShadowMapPresent(pub bool);
 
-#[derive(bevy_ecs::prelude::Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SunShadowUnmatchedLights(pub [u64; 4]);
 
 impl SunShadowUnmatchedLights {
@@ -41,7 +41,7 @@ impl SunShadowReceivers {
     }
 }
 
-#[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SpotShadowMapLights(pub Vec<u8>);
 
 pub fn with_scene_light_index(packed: u64, scene_light_index: u8) -> u64 {

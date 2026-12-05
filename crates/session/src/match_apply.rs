@@ -2,21 +2,18 @@ mod animation_trees;
 use asset_game::WeaponRegistry;
 use asset_world::{ClipCollision, SpawnPoint};
 use assets::{
-    LoadingScreen, MatchType10SoundHints, PreparedDestructibleDeath, PreparedFpvMeshes,
-    PreparedWeapons, PreparedXAnims,
+    MatchType10SoundHints, PreparedDestructibleDeath, PreparedFpvMeshes, PreparedWeapons,
+    PreparedXAnims,
 };
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
 use glam::prelude::*;
 use frame::{
-    CacWeaponOffer, ClassSelectHandoff, HostClassLoadouts, InstalledMatch, LaunchIdentity,
-    LaunchReport, WorldProducts,
+    CacWeaponOffer, ClassSelectHandoff, FrameState, HostClassLoadouts, LaunchIdentity,
+    WorldProducts,
 };
-use net::{AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientSet};
+use net::{AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, NetState};
 
 use crate::SessionContentManifest;
-use crate::match_load::PreparedMatchReady;
+use crate::state::StagedMatchInstall;
 use crate::weapon_content;
 use render_frontend::adapters::anim::dyn_ent::{DynEntPhysClip, DynEntPhysWorld};
 use render_frontend::prepare::scene::camera::SimCamera;
@@ -26,7 +23,6 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::loadout::{AuthoritativeClassProjection, ClassRow, project_class};
-use crate::startup::{PendingConsoleLines, StartupCommands};
 
 fn log_world_report(report: &[String]) {
     if report.is_empty() {
@@ -39,780 +35,632 @@ fn log_world_report(report: &[String]) {
     }
 }
 
-#[derive(SystemParam)]
-pub struct PreparedMatchSource<'w, 's> {
-    ready: ResMut<'w, PreparedMatchReady>,
-    audio: Option<Res<'w, audio::LoadingAudio>>,
-    audio_candidate: Option<Res<'w, audio::PreparedMatchAudio>>,
-    audio_silent: Option<Res<'w, audio::AudioSilent>>,
-    swap: Res<'w, crate::SessionSwapRequest>,
-    bridge: Option<Res<'w, net::MasterBridge>>,
-    intent: Option<Res<'w, net::MasterLaunchIntent>>,
-    loading: Option<ResMut<'w, frame::FrameValue<LoadingScreen>>>,
-    load: Option<Res<'w, frame::FrameValue<assets::LoadRuntime>>>,
-    host_classes: Option<Res<'w, HostClassLoadouts>>,
-    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
-    identity: Option<Res<'w, LaunchIdentity>>,
-    merged: Option<Res<'w, frame::FrameValue<assets::MergedMap>>>,
-    install_stage: Local<'s, Option<asset_transport::StageHandle>>,
+fn release_startup(session: &mut crate::SessionState) {
+    session
+        .pending_console_lines
+        .0
+        .append(&mut session.startup_commands.lines);
 }
 
-#[derive(SystemParam)]
-pub struct MatchInstallConsole<'w> {
-    startup: ResMut<'w, StartupCommands>,
-    pending: ResMut<'w, PendingConsoleLines>,
-}
-
-impl MatchInstallConsole<'_> {
-    fn release_startup(&mut self) {
-        self.pending.0.append(&mut self.startup.lines);
-    }
-}
-
-#[derive(SystemParam)]
-pub struct MatchInstallAuthority<'w> {
-    input_gate: Res<'w, AuthorityInputGate>,
-    cheats: Option<Res<'w, sim::HostCheats>>,
-    profile: Option<Res<'w, sim::LocalPlayerProfile>>,
-    bindings: Option<Res<'w, sim::LocalKeyBindings>>,
-    previous: Option<Res<'w, AuthorityWorld>>,
-    account: Option<Res<'w, crate::LocalAccount>>,
-    local: Option<Res<'w, net::LocalPresentClient>>,
-}
-
-#[derive(SystemParam)]
-pub struct MatchInstallPresentation<'w> {
-    probe: Option<ResMut<'w, LaunchReport>>,
-    camera: Res<'w, SimCamera>,
-    player_data: Res<'w, sim::LocalPlayerData>,
-}
-
-#[derive(SystemParam)]
-pub struct MatchInstallPolicy<'w> {
-    role: Res<'w, frame::RuntimeRole>,
-    mode_selection: Option<Res<'w, sim::HostGameModeSelection>>,
-    rules: Option<Res<'w, frame::HostMatchRules>>,
-}
-
-impl MatchInstallPolicy<'_> {
-    fn preflight(
-        &self,
-        prepared: assets::PreparedMatch,
-        zone: &str,
-        merged: Option<&assets::MergedMap>,
-        catalog: Option<&asset_game::MenuCatalog>,
-        identity: Option<&LaunchIdentity>,
-        campaign_dvars: &[(String, String)],
-    ) -> Result<MatchInstallPlan, InstallRefusal> {
-        // A merged map's own dvars (`"dvars"` in its recipe) go over the host's.
-        let rules = merged
-            .map(|merged| merged_rules(self.rules.as_deref(), merged))
-            .or_else(|| self.rules.as_deref().cloned());
-        let mut overrides = campaign_dvars.to_vec();
-        overrides.extend(script_dvar_overrides());
-        preflight_match_install(
-            prepared,
-            MatchPreflight {
-                zone,
-                mode_selection: self.mode_selection.as_deref(),
-                scene_ffa: merged.is_some_and(|map| map.scene().multiplayer.is_some()),
-                rules: rules.as_ref(),
-                catalog,
-                identity,
-                role: *self.role,
-                headless_campaign: false,
-                overrides: &overrides,
-            },
-        )
-    }
-}
-
-impl PreparedMatchSource<'_, '_> {
-    fn install(
-        mut self,
-        mut commands: Commands,
-        mut console: MatchInstallConsole,
-        authority: MatchInstallAuthority,
-        presentation: MatchInstallPresentation,
-        policy: MatchInstallPolicy,
-        mut failed: MessageWriter<frame::MapLoadFailed>,
-    ) {
-        let MatchInstallAuthority {
-            input_gate,
-            cheats,
-            profile,
-            bindings,
-            previous,
-            account,
-            local,
-        } = authority;
-        let allow_debug_actions = cheats.is_some_and(|cheats| cheats.0);
-        let MatchInstallPresentation {
-            mut probe,
-            camera: sim_cam,
-            player_data,
-        } = presentation;
-        let stale_key = !self.ready.match_key.is_none()
-            && self.bridge.as_ref().is_none_or(|bridge| {
-                let state = bridge.state();
-                !state.in_match() || state.identity().match_key() != self.ready.match_key
-            });
-        if !self.swap.can_install() || stale_key {
-            diag::info!(
-                World,
-                "match install: discarded stale load {:?} ({})",
-                self.ready.match_key,
-                self.ready.zone
-            );
-            if let Some(stage) = self.install_stage.take() {
-                stage.cancel();
-            }
-            commands.remove_resource::<PreparedMatchReady>();
-            return;
-        }
-        if self.ready.match_key.is_none()
-            && self.intent.as_ref().is_some_and(|intent| intent.is_join())
-        {
-            return;
-        }
-        if policy.role.runs_client()
-            && self
-                .audio
+fn preflight_from_state(
+    frame: &FrameState,
+    session: &crate::SessionState,
+    prepared: assets::PreparedMatch,
+    zone: &str,
+) -> Result<MatchInstallPlan, InstallRefusal> {
+    let merged = session.merged_map.as_ref();
+    let rules = merged
+        .map(|merged| merged_rules(frame.host_match_rules.as_ref(), merged))
+        .or_else(|| frame.host_match_rules.clone());
+    let mut overrides = session.session_swap_request.campaign_dvars().to_vec();
+    overrides.extend(script_dvar_overrides());
+    preflight_match_install(
+        prepared,
+        MatchPreflight {
+            zone,
+            mode_selection: session.host_game_mode_selection.as_ref(),
+            scene_ffa: merged.is_some_and(|map| map.scene().multiplayer.is_some()),
+            rules: rules.as_ref(),
+            catalog: session
+                .frontend_content
                 .as_ref()
-                .is_none_or(|audio| !audio.owns(self.ready.match_key))
-        {
-            return;
-        }
-        match self.audio.as_ref().map(|audio| audio.status()) {
-            Some(audio::LoadingAudioStatus::Ready) => {
-                if policy.role.runs_client()
-                    && self.audio_silent.is_none()
-                    && self
-                        .audio_candidate
-                        .as_ref()
-                        .is_none_or(|candidate| candidate.match_key != self.ready.match_key)
-                {
-                    return;
-                }
-            }
-            Some(audio::LoadingAudioStatus::Failed(error)) => {
-                failed.write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
-                    match_key: self.ready.match_key,
-                    zone: self.ready.zone.clone(),
-                    error: error.clone(),
-                }));
-                commands.remove_resource::<PreparedMatchReady>();
-                return;
-            }
-            _ => return,
-        }
-        // The stage opens a frame before the work so the row is already up when
-        // the main thread stops answering — the yield is the point, not an
-        // accident of where the handle was created.
-        let live_load = self
-            .load
-            .as_deref()
-            .and_then(|state| state.process.as_ref())
-            .filter(|process| !process.is_complete())
-            .map(|process| &process.progress);
-        if live_load.is_some() && self.install_stage.is_none() {
-            if let Some(progress) = live_load {
-                *self.install_stage = Some(progress.begin(asset_transport::StageId::Install, None));
-            }
-            diag::info!(
-                World,
-                "match install: yield one frame so the overlay can name the main-thread hitch"
-            );
-            return;
-        }
-        let install_stage = self.install_stage.take();
-        let install_started = std::time::Instant::now();
-
-        let match_key = self.ready.match_key;
-        let zone = std::mem::take(&mut self.ready.zone);
-        let Some(mut prepared) = self.ready.prepared.take() else {
-            return;
-        };
-        commands.remove_resource::<PreparedMatchReady>();
-        let prepared_atlas = self.ready.atlas.take();
-
-        let world_report = std::mem::take(&mut prepared.report);
-        log_world_report(&world_report);
-        let map_shocks: Vec<(String, String)> = prepared
-            .scripts
-            .shocks()
-            .map(|(name, text)| (name.to_owned(), text.to_owned()))
-            .collect();
-
-        let plan = match policy.preflight(
-            prepared,
-            &zone,
-            self.merged.as_ref().map(|m| &m.value),
-            self.catalog.as_deref().map(|content| &content.menus),
-            self.identity.as_deref(),
-            self.swap.campaign_dvars(),
-        ) {
-            Ok(plan) => plan,
-            Err(refusal) => {
-                diag::warn!(World, "match install refused: {}", refusal.error);
-                if let Some(probe) = probe.as_deref_mut() {
-                    probe.world_report = world_report;
-                }
-                if let Some(stage) = install_stage {
-                    stage.fail();
-                }
-                if let Some(loading) = self.loading.as_deref_mut() {
-                    loading.fail(refusal.error.clone());
-                }
-                failed.write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
-                    match_key,
-                    zone,
-                    error: refusal.error,
-                }));
-                console.release_startup();
-                return;
-            }
-        };
-        let prepared_install = (|| -> Result<bevy_ecs::world::CommandQueue, InstallRefusal> {
-            let mut install = bevy_ecs::world::CommandQueue::default();
-            install.push(audio::stage_prepared_match_audio);
-            let MatchInstallPlan {
-                campaign_hud,
-                ui_images,
-                capabilities,
-                scripts,
-                script_level,
-                script_entries,
-                script_dvars,
-                account_defaults,
-                script_sound_aliases,
-                script_sound_channels,
-                objective_weapons,
-                kind,
-                gametype,
-                scene: loaded_scene,
-                weapons,
-                killstreaks,
-                fpv_meshes,
-                bodies,
-                world_weapons,
-                projectile_meshes,
-                xanims,
-                mut prepared_map,
-                strings,
-                clip,
-                pen_table,
-                pen_table_loaded,
-                lochit_table,
-                tracers,
-                fx_catalog,
-                type10,
-                fx_models,
-                impact_fx,
-                mut authority_models,
-                model_spawns,
-            } = plan;
-            let spawn_count = prepared_map.spawns.len();
-            let runtime_profile = script_level.profile;
-            stage_resource(&mut install, frame::MatchRuntimeProfile(runtime_profile));
-
-            if runtime_profile == asset_core::RuntimeProfile::Multiplayer {
-                let mut local_player_data = player_data.clone();
-                let definitions =
-                    script_level
-                        .schemas
-                        .get("mp/playerdata.def")
-                        .ok_or_else(|| {
-                            InstallRefusal::new("Local progression: player data schema is missing")
-                        })?;
-                let ranks = weapons
-                    .registry()
-                    .rank_progression()
-                    .map_err(|error| InstallRefusal::new(format!("Local progression: {error}")))?;
-                local_player_data
-                    .install(
-                        definitions,
-                        ranks,
-                        account
-                            .as_ref()
-                            .and_then(|account| account.snapshot.as_ref()),
-                    )
-                    .map_err(|error| {
-                        InstallRefusal::new(format!("Local progression: {error:?}"))
-                    })?;
-                local_player_data.install_unlock_data(
-                    account_defaults.clone(),
-                    script_level
-                        .tables
-                        .get("mp/allchallengestable.csv")
-                        .cloned(),
-                );
-                for name in ["mp/ranktable.csv", "mp/rankicontable.csv"] {
-                    if let Some(table) = script_level.tables.get(name) {
-                        local_player_data.install_rank_table(name, table.clone());
-                    }
-                }
-                diag::info!(
-                    Sim,
-                    "local progression prepared before admission: rank={}",
-                    local_player_data
-                        .progression
-                        .as_ref()
-                        .expect("installed progression")
-                        .rank
-                );
-                let rank_tables = [
-                    weapons.registry().shared_rank_table(),
-                    weapons.registry().shared_rank_icons(),
-                ]
-                .map(|table| table.expect("validated rank presentation").clone());
-                install.push(move |world: &mut World| {
-                    world
-                        .resource_mut::<crate::scope_control::InstallAnnouncement>()
-                        .0
-                        .push(move |world: &mut World| {
-                            if let Some(mut catalog) =
-                                world.get_resource_mut::<frame::FrameValue<assets::FrontendContent>>()
-                            {
-                                for table in rank_tables {
-                                    catalog.menus.insert_string_table(table);
-                                }
-                            }
-                            world.insert_resource(local_player_data);
-                        });
-                });
-            }
-
-            let facts = std::mem::take(&mut prepared_map.facts);
-            let airstrike_height = facts.airstrike_height;
-            stage_resource(&mut install, crate::scope_control::MatchUiImages(ui_images));
-            stage_resource(
-                &mut install,
-                frame::FrameValue::wrap(assets::SessionCompass {
-                    namespace: prepared_map.namespace,
-                    worlds: prepared_atlas
-                        .as_ref()
-                        .map(|a| a.compasses.clone())
-                        .unwrap_or_else(std::collections::BTreeMap::new),
-                    corners: facts.minimap_corners,
-                    north_yaw: facts.north_yaw,
-                    declaration: facts.compass,
-                }),
-            );
-            stage_resource(
-                &mut install,
-                audio::SessionMapScriptSound(facts.script_sound),
-            );
-            stage_resource(
-                &mut install,
-                frame::FrameValue::wrap(assets::SessionPresentation {
-                    strings: assets::PreparedLocalizedStrings(strings),
-                    campaign: campaign_hud,
-                    teams: assets::SessionTeamSettings(facts.team_settings),
-                }),
-            );
-            stage_resource(&mut install, fx_catalog);
-            stage_resource(&mut install, frame::FrameValue::wrap(type10));
-            stage_resource(&mut install, fx_models);
-            stage_resource(&mut install, impact_fx);
-            stage_resource(&mut install, tracers);
-
-            let mut scene = loaded_scene;
-            scene.readiness = frame::WorldReadiness::new(frame::ReadinessState::Pending);
-            let mut sim_cam = *sim_cam;
-            let mut input_gate = *input_gate;
-            let (mut content, sim_weapons) =
-                prepare_simulation_content(SimulationContentSources {
-                    profile: runtime_profile,
-                    weapons: &weapons,
-                    world_weapons: &world_weapons,
-                    lochit_table,
-                    objective_weapons,
-                    pen_table,
-                    pen_table_loaded,
-                    prepared_map: &prepared_map,
-                    script_sound_aliases,
-                    script_sound_channels,
-                    script_fx: capabilities.script_fx.clone(),
-                    soldiers: xanims.soldiers(),
-                    player_anim_sources: xanims.sources(),
-                    xanims: &xanims,
-                })?;
-            let mut sim = sim::SimWorld::new();
-            if policy.role.runs_authority()
-                && let Some(previous) = previous.as_ref()
-            {
-                sim.set_persistent_data(previous.0.persistent_data().for_new_match());
-            }
-            if *policy.role == frame::RuntimeRole::Listen {
-                let profile = previous
-                    .as_ref()
-                    .map(|authority| authority.0.local_player_profile())
-                    .or_else(|| profile.as_deref().copied())
-                    .unwrap_or(sim::LocalPlayerProfile::default());
-                sim.set_local_player_profile(profile);
-                if let Some(bindings) = bindings.as_deref() {
-                    sim.set_local_key_bindings(bindings.clone());
-                }
-            }
-            install_team_voice_prefixes(
-                &mut content,
-                self.catalog.as_deref().map(|content| &content.menus),
-                self.identity.as_deref(),
-                &zone,
-            );
-            let (atlas, atlas_clips) = prepared_atlas
-                .map(|prepared| (prepared.atlas, prepared.clips))
-                .unzip();
-            content.set_atlas(atlas);
-            stage_resource(
-                &mut install,
-                atlas_clips
-                    .unwrap_or_else(render_frontend::adapters::anim::killcam::AtlasClips::default),
-            );
-            install_shocks(
-                &mut content,
-                self.catalog.as_deref().map(|content| &content.menus),
-                &map_shocks,
-            );
-            let mut primary = Vec::new();
-            let mut secondary = Vec::new();
-            let mut lethal = Vec::new();
-            let mut tactical = Vec::new();
-            let mut excluded = Vec::new();
-            let families = weapons.registry().weapon_families();
-            for family in families.offered() {
-                let offer = CacWeaponOffer {
-                    key: family.key.asset_key(),
-                    item_group: Some(family.item_group.clone()),
-                    attachments: family
-                        .attachments
-                        .iter()
-                        .map(|choice| choice.name.clone())
-                        .collect(),
-                };
-                match family.slot {
-                    asset_game::FamilySlot::Primary => primary.push(offer),
-                    asset_game::FamilySlot::Secondary => secondary.push(offer),
-                    asset_game::FamilySlot::Lethal => lethal.push(offer),
-                    asset_game::FamilySlot::Tactical => tactical.push(offer),
-                    asset_game::FamilySlot::Other => {}
-                }
-            }
-            excluded.extend(families.excluded().iter().cloned());
-            stage_resource(
-                &mut install,
-                frame::FrameValue::wrap(assets::PreparedModelContent {
-                    bodies,
-                    fpv_meshes,
-                    world_weapons,
-                    projectiles: projectile_meshes,
-                    animations: xanims,
-                }),
-            );
-            input_gate.local_cmds_enabled = false;
-
-            stage_resource(&mut install, DynEntPhysWorld::default());
-            stage_resource(&mut install, DynEntPhysClip(clip.clone()));
-            let brush_movers = std::mem::take(&mut authority_models.brush_movers);
-            let intermission_view = scene.intermission_view.map(|view| sim::AuthoredSpawnPoint {
-                classname: gamemode_iw4::playerlogic::MP_GLOBAL_INTERMISSION.to_owned(),
-                origin: view.origin,
-                angles: view.angles,
-                script_linkto: String::new(),
-                script_destructable_area: String::new(),
-            });
-            let players = MatchPlayerBootstrap {
-                weapons: weapons.registry(),
-                sim_weapons: &sim_weapons,
-                host_classes: self.host_classes.as_deref(),
-            };
-            let clip = install_match_collision(
-                &mut sim,
-                content,
-                clip,
-                authority_models,
-                players.weapons,
-                players.sim_weapons,
-            )?;
-            let (sim_gap, lock_reasons) = players.bootstrap(
-                &mut sim,
-                MatchMapBootstrap {
-                    clip,
-                    intermission_view,
-                    airstrike_height,
-                    spawns: &prepared_map.spawns,
-                },
-                (&mut sim_cam, &mut input_gate),
-                kind,
-                allow_debug_actions,
-                runtime_profile,
-            )?;
-            let mut script_level = script_level;
-            if runtime_profile == asset_core::RuntimeProfile::Campaign {
-                script_level.campaign_player = Some(
-                    local
-                        .as_ref()
-                        .ok_or_else(|| {
-                            InstallRefusal::new("Campaign requires its local player seat")
-                        })?
-                        .0,
-                );
-            }
-            let script_facts =
-                script_install_facts(&zone, gametype, &scripts, script_entries.len());
-            if *policy.role == frame::RuntimeRole::Listen {
-                sim.register_local_presentation_dvars(local.as_ref().map(|local| local.0));
-            }
-            sim.install_gsc_program(
-                scripts,
-                sim::script::NativeRegistry::default(),
-                script_level,
-            )
-            .map_err(|e| script_refusal(&zone, gametype, "install", &e))?;
-            if runtime_profile == asset_core::RuntimeProfile::Multiplayer
-                && *policy.role == frame::RuntimeRole::Listen
-                && let (Some(account), Some(local)) = (account.as_ref(), local.as_ref())
-            {
-                account
-                    .bind_or_initialize(
-                        sim.persistent_data_mut(),
-                        local.0,
-                        account_defaults.as_ref(),
-                    )
-                    .map_err(|error| {
-                        InstallRefusal::new(format!("local account binding: {error:?}"))
-                    })?;
-            }
-            for (name, value) in &script_dvars {
-                sim.set_gsc_dvar(name, value);
-            }
-            stage_resource(&mut install, net::ArchiveBudget::from_dvars(&script_dvars));
-            if self.swap.campaign_checkpoint().is_none() {
-                for entry in script_entries {
-                    sim.start_gsc(&entry, sim::script::Value::level(), Vec::new())
-                        .map_err(|e| script_refusal(&zone, gametype, "entry", &e))?;
-                }
-            }
-            let load_hold = AuthorityLoadHold(true);
-            sim.world_objects_mut()
-                .set_map_round_epoch(match_key.match_epoch);
-            spawn_script_model_movers(&mut sim, &model_spawns)?;
-            for (id, cmodel, origin, angles) in brush_movers {
-                sim.spawn_brush_mover(id, cmodel, origin, angles)
-                    .map_err(|error| {
-                        InstallRefusal::new(format!(
-                            "brush model entity allocation refused: {error:?}"
-                        ))
-                    })?;
-            }
-            if let Some(checkpoint) = self.swap.campaign_checkpoint() {
-                let tick = sim
-                    .install_campaign_checkpoint_load(checkpoint)
-                    .map_err(|error| {
-                        InstallRefusal::new(format!("Campaign checkpoint load: {error}"))
-                    })?;
-                diag::info!(Sim, "campaign checkpoint: installing saved tick {}", tick.0);
-                install.push(move |world: &mut World| {
-                    world
-                        .resource_mut::<crate::scope_control::InstallAnnouncement>()
-                        .0
-                        .push(move |world: &mut World| {
-                            world.insert_resource(net::AuthorityClock {
-                                tick: tick.0,
-                                time_ms: net::ServerTime::from_tick(tick).ms(),
-                            });
-                        });
-                });
-            }
-            stamp_script_mover_numbers(&mut scene, &sim);
-            if !model_spawns.is_empty() {
-                diag::info!(
-                    World,
-                    "script_model spawn: {} ET_SCRIPTMOVER from {}",
-                    sim.script_mover_count(),
-                    sim::gentity_spawn_base()
-                );
-            }
-
-            let class_handoff = ClassSelectHandoff::wrap(frame::ClassSelectHandoffValue {
-                pending: !scene.batches.is_empty(),
-                primary,
-                secondary,
-                lethal,
-                tactical,
-                excluded,
-                lock_reasons,
-            });
-
-            let manifest = SessionContentManifest::build(
-                &prepared_map,
-                weapons.registry(),
-                &sim_weapons,
-                sim.content_digest(),
-            )
-            .map_err(|error| InstallRefusal::new(format!("Invalid content manifest: {error:?}")))?;
-            stage_resource(&mut install, frame::FrameValue::wrap(weapons));
-            stage_resource(&mut install, frame::FrameValue::wrap(killstreaks));
-
-            let components = sim.content_components();
-            diag::info!(
-                Sim,
-                "session manifest: ruleset=iw4 map={:?} weapons={} digest={:016x} \
-             gameplay={:016x} c_map={:016x} c_models={:016x} c_weapons={:016x} c_classes={:016x}",
-                manifest.map,
-                manifest.weapons.len(),
-                manifest.digest,
-                sim.content_digest(),
-                components.map,
-                components.models,
-                components.weapons,
-                components.classes
-            );
-            match manifest.match_descriptor(components) {
-                Some(descriptor) => {
-                    diag::info!(
-                        Sim,
-                        "match descriptor: map={:016x} weapons={:016x} classes={:016x}",
-                        descriptor.map,
-                        descriptor.weapons,
-                        descriptor.classes
-                    );
-                    stage_resource(&mut install, descriptor);
-                }
-                None => return Err(InstallRefusal::new("Required match descriptor is missing")),
-            }
-            stage_resource(&mut install, manifest);
-
-            diag::info!(
-                World,
-                "match preparation: {:.1}ms on the main thread (scene handoff, sim boot, catalogs)",
-                install_started.elapsed().as_secs_f32() * 1000.0
-            );
-            if policy.role.runs_client() {
-                let client = local.as_ref().map_or(sim::ClientId(0), |local| local.0);
-                let mut state = net::ClientPrediction::new(client);
-                state.arm();
-                stage_resource(&mut install, net::ClientLevel::from_world(&sim));
-                stage_resource(&mut install, net::ClientCollision(sim.collision_scene()));
-                stage_resource(&mut install, net::ClientPredictionState(state));
-            }
-            if policy.role.runs_authority() || *policy.role == frame::RuntimeRole::Replay {
-                stage_resource(&mut install, AuthorityWorld(sim));
-            }
-            sim_cam.freeze_fly = true;
-            stage_resource(&mut install, WorldProducts::from_walk(scene.products_id));
-            stage_resource(&mut install, scene);
-            install.push(move |world: &mut World| {
-                world
-                    .resource_mut::<crate::scope_control::InstallAnnouncement>()
-                    .0
-                    .push(move |world: &mut World| {
-                        world.insert_resource(sim_cam);
-                    });
-            });
-            install.push(move |world: &mut World| {
-                world
-                    .resource_mut::<crate::scope_control::InstallAnnouncement>()
-                    .0
-                    .push(move |world: &mut World| {
-                        world.insert_resource(input_gate);
-                    });
-            });
-            install.push(move |world: &mut World| {
-                world
-                    .resource_mut::<crate::scope_control::InstallAnnouncement>()
-                    .0
-                    .push(move |world: &mut World| {
-                        world.insert_resource(load_hold);
-                    });
-            });
-            install.push(move |world: &mut World| {
-                world
-                    .resource_mut::<crate::scope_control::InstallAnnouncement>()
-                    .0
-                    .push(move |world: &mut World| {
-                        world.insert_resource(class_handoff);
-                    });
-            });
-            stage_resource(&mut install, crate::LiveWorldIdentity { match_key });
-            let installed_zone = zone.clone();
-            install.push(move |world: &mut World| {
-                world.resource_mut::<crate::scope_control::InstallAnnouncement>().0.push(move |world: &mut World| {
-                if let Some(mut probe) = world.get_resource_mut::<LaunchReport>() {
-                    probe.sim_gap = sim_gap.into();
-                    probe.world_report = world_report;
-                }
-                diag::script_boundary("installed", &script_facts);
-                if runtime_profile == asset_core::RuntimeProfile::Campaign {
-                    diag::info!(Sim, "campaign: {installed_zone} — world and initial player installed; local presentation waits for admission");
-                } else {
-                    diag::info!(Sim, "match: {} ({}) — world installed ({} dm spawn points); class select waits for admission", kind.display_name(), kind.token(), spawn_count);
-                }
-                perf::instant!("match_installed", "iw4l.sim", |ctx| { let (zone, has_world,): (&str, i64,) = (&installed_zone, 1,);
-    ctx.arg("zone", zone);
-            ctx.arg("has_world", has_world);
-    });
-                frame::scope::insert(world, InstalledMatch::wrap(frame::InstalledMatchValue {
-                    match_key,
-                    zone: installed_zone,
-                    spawn_count,
-                }), frame::MatchScope::Live);
-                });
-            });
-
-            Ok(install)
-        })();
-        match prepared_install {
-            Ok(install) => {
-                commands.queue(move |world: &mut World| {
-                    let accepts = world.resource::<crate::SessionSwapRequest>().can_install();
-                    let same_match = match_key.is_none()
-                        || world
-                            .get_resource::<net::MasterBridge>()
-                            .is_some_and(|bridge| {
-                                bridge.state().in_match()
-                                    && bridge.state().identity().match_key() == match_key
-                            });
-                    if accepts && same_match {
-                        world
-                            .resource_mut::<crate::ScopeControl>()
-                            .install(match_key, install);
-                    }
-                });
-                if let Some(stage) = install_stage {
-                    stage.done();
-                }
-            }
-            Err(refusal) => {
-                diag::warn!(World, "match install refused: {}", refusal.error);
-                if let Some(stage) = install_stage {
-                    stage.fail();
-                }
-                if let Some(loading) = self.loading.as_deref_mut() {
-                    loading.fail(refusal.error.clone());
-                }
-                failed.write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
-                    match_key,
-                    zone,
-                    error: refusal.error,
-                }));
-            }
-        }
-        console.release_startup();
-    }
+                .map(|content| &content.menus),
+            identity: frame.launch_identity.as_ref().map(|id| id.get()),
+            role: frame.role,
+            headless_campaign: false,
+            overrides: &overrides,
+        },
+    )
 }
 
 pub fn apply_prepared_match(
-    commands: Commands,
-    source: PreparedMatchSource,
-    console: MatchInstallConsole,
-    authority: MatchInstallAuthority,
-    presentation: MatchInstallPresentation,
-    policy: MatchInstallPolicy,
-    failed: MessageWriter<frame::MapLoadFailed>,
+    frame: &mut FrameState,
+    net: &NetState,
+    audio: &audio::AudioState,
+    sim_cam: &SimCamera,
+    session: &mut crate::SessionState,
 ) {
-    source.install(commands, console, authority, presentation, policy, failed);
+    let Some(ready_key) = session.prepared_match_ready.as_ref().map(|r| r.match_key) else {
+        return;
+    };
+    let stale_key = !ready_key.is_none()
+        && net.master_bridge.as_ref().is_none_or(|bridge| {
+            let state = bridge.state();
+            !state.in_match() || state.identity().match_key() != ready_key
+        });
+    if !session.session_swap_request.can_install() || stale_key {
+        let ready = session.prepared_match_ready.take().expect("ready");
+        diag::info!(
+            World,
+            "match install: discarded stale load {:?} ({})",
+            ready.match_key,
+            ready.zone
+        );
+        if let Some(stage) = session.install_stage.take() {
+            stage.cancel();
+        }
+        frame.retiring.hand_over(ready);
+        return;
+    }
+    if ready_key.is_none() && net.master_launch_intent.is_join() {
+        return;
+    }
+    if frame.role.runs_client() && !audio.loading_audio.owns(ready_key) {
+        return;
+    }
+    match audio.loading_audio.status() {
+        audio::LoadingAudioStatus::Ready => {
+            if frame.role.runs_client()
+                && !audio.silent
+                && audio
+                    .prepared_match_audio
+                    .as_ref()
+                    .is_none_or(|candidate| candidate.match_key != ready_key)
+            {
+                return;
+            }
+        }
+        audio::LoadingAudioStatus::Failed(error) => {
+            let ready = session.prepared_match_ready.take().expect("ready");
+            frame
+                .map_load_failed
+                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
+                    match_key: ready.match_key,
+                    zone: ready.zone.clone(),
+                    error: error.clone(),
+                }));
+            frame.retiring.hand_over(ready);
+            return;
+        }
+        _ => return,
+    }
+    // The stage opens a frame before the work so the row is already up when
+    // the main thread stops answering — the yield is the point, not an
+    // accident of where the handle was created.
+    let live_load = session
+        .load_runtime
+        .process
+        .as_ref()
+        .filter(|process| !process.is_complete())
+        .map(|process| &process.progress);
+    if live_load.is_some() && session.install_stage.is_none() {
+        if let Some(progress) = live_load {
+            session.install_stage = Some(progress.begin(asset_transport::StageId::Install, None));
+        }
+        diag::info!(
+            World,
+            "match install: yield one frame so the overlay can name the main-thread hitch"
+        );
+        return;
+    }
+    let install_stage = session.install_stage.take();
+    let install_started = std::time::Instant::now();
+
+    let Some(mut ready) = session.prepared_match_ready.take() else {
+        return;
+    };
+    let match_key = ready.match_key;
+    let zone = std::mem::take(&mut ready.zone);
+    let Some(mut prepared) = ready.prepared.take() else {
+        return;
+    };
+    let prepared_atlas = ready.atlas.take();
+
+    let world_report = std::mem::take(&mut prepared.report);
+    log_world_report(&world_report);
+    let map_shocks: Vec<(String, String)> = prepared
+        .scripts
+        .shocks()
+        .map(|(name, text)| (name.to_owned(), text.to_owned()))
+        .collect();
+
+    let plan = match preflight_from_state(frame, session, prepared, &zone) {
+        Ok(plan) => plan,
+        Err(refusal) => {
+            diag::warn!(World, "match install refused: {}", refusal.error);
+            frame.launch_report.get_mut().world_report = world_report;
+            if let Some(stage) = install_stage {
+                stage.fail();
+            }
+            if let Some(loading) = session.loading_screen.as_mut() {
+                loading.fail(refusal.error.clone());
+            }
+            frame
+                .map_load_failed
+                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
+                    match_key,
+                    zone,
+                    error: refusal.error,
+                }));
+            release_startup(session);
+            return;
+        }
+    };
+
+    let allow_debug_actions = session.host_cheats.0;
+    let local_seat = net.local_present_client.0;
+    let prepared_install = (|| -> Result<StagedMatchInstall, InstallRefusal> {
+        let MatchInstallPlan {
+            campaign_hud,
+            ui_images,
+            capabilities,
+            scripts,
+            script_level,
+            script_entries,
+            script_dvars,
+            account_defaults,
+            script_sound_aliases,
+            script_sound_channels,
+            objective_weapons,
+            kind,
+            gametype,
+            scene: loaded_scene,
+            weapons,
+            killstreaks,
+            fpv_meshes,
+            bodies,
+            world_weapons,
+            projectile_meshes,
+            xanims,
+            mut prepared_map,
+            strings,
+            clip,
+            pen_table,
+            pen_table_loaded,
+            lochit_table,
+            tracers,
+            fx_catalog,
+            type10,
+            fx_models,
+            impact_fx,
+            mut authority_models,
+            model_spawns,
+        } = plan;
+        let spawn_count = prepared_map.spawns.len();
+        let runtime_profile = script_level.profile;
+
+        let mp_progression = if runtime_profile == asset_core::RuntimeProfile::Multiplayer {
+            let mut local_player_data = session.local_player_data.get().clone();
+            let definitions = script_level
+                .schemas
+                .get("mp/playerdata.def")
+                .ok_or_else(|| {
+                    InstallRefusal::new("Local progression: player data schema is missing")
+                })?;
+            let ranks = weapons
+                .registry()
+                .rank_progression()
+                .map_err(|error| InstallRefusal::new(format!("Local progression: {error}")))?;
+            local_player_data
+                .install(
+                    definitions,
+                    ranks,
+                    net.local_account
+                        .as_ref()
+                        .and_then(|account| account.snapshot.as_ref()),
+                )
+                .map_err(|error| InstallRefusal::new(format!("Local progression: {error:?}")))?;
+            local_player_data.install_unlock_data(
+                account_defaults.clone(),
+                script_level
+                    .tables
+                    .get("mp/allchallengestable.csv")
+                    .cloned(),
+            );
+            for name in ["mp/ranktable.csv", "mp/rankicontable.csv"] {
+                if let Some(table) = script_level.tables.get(name) {
+                    local_player_data.install_rank_table(name, table.clone());
+                }
+            }
+            diag::info!(
+                Sim,
+                "local progression prepared before admission: rank={}",
+                local_player_data
+                    .progression
+                    .as_ref()
+                    .expect("installed progression")
+                    .rank
+            );
+            let rank_tables = [
+                weapons.registry().shared_rank_table(),
+                weapons.registry().shared_rank_icons(),
+            ]
+            .map(|table| table.expect("validated rank presentation").clone());
+            Some((local_player_data, rank_tables))
+        } else {
+            None
+        };
+
+        let facts = std::mem::take(&mut prepared_map.facts);
+        let airstrike_height = facts.airstrike_height;
+        let compass = assets::SessionCompass {
+            namespace: prepared_map.namespace,
+            worlds: prepared_atlas
+                .as_ref()
+                .map(|a| a.compasses.clone())
+                .unwrap_or_else(std::collections::BTreeMap::new),
+            corners: facts.minimap_corners,
+            north_yaw: facts.north_yaw,
+            declaration: facts.compass,
+        };
+        let script_sound = audio::SessionMapScriptSound(facts.script_sound);
+        let presentation = assets::SessionPresentation {
+            strings: assets::PreparedLocalizedStrings(strings),
+            campaign: campaign_hud,
+            teams: assets::SessionTeamSettings(facts.team_settings),
+        };
+
+        let mut scene = loaded_scene;
+        scene.readiness = frame::WorldReadiness::new(frame::ReadinessState::Pending);
+        let mut sim_cam = *sim_cam;
+        let mut input_gate = net.authority_input_gate;
+        let (mut content, sim_weapons) =
+            prepare_simulation_content(SimulationContentSources {
+                profile: runtime_profile,
+                weapons: &weapons,
+                world_weapons: &world_weapons,
+                lochit_table,
+                objective_weapons,
+                pen_table,
+                pen_table_loaded,
+                prepared_map: &prepared_map,
+                script_sound_aliases,
+                script_sound_channels,
+                script_fx: capabilities.script_fx.clone(),
+                soldiers: xanims.soldiers(),
+                player_anim_sources: xanims.sources(),
+                xanims: &xanims,
+            })?;
+        let mut sim = sim::SimWorld::new();
+        if frame.role.runs_authority()
+            && let Some(previous) = net.authority_world.as_ref()
+        {
+            sim.set_persistent_data(previous.0.persistent_data().for_new_match());
+        }
+        if frame.role == frame::RuntimeRole::Listen {
+            let profile = net
+                .authority_world
+                .as_ref()
+                .map(|authority| authority.0.local_player_profile())
+                .unwrap_or(session.local_player_profile);
+            sim.set_local_player_profile(profile);
+            if let Some(bindings) = session.local_key_bindings.as_ref() {
+                sim.set_local_key_bindings(bindings.clone());
+            }
+        }
+        install_team_voice_prefixes(
+            &mut content,
+            session
+                .frontend_content
+                .as_ref()
+                .map(|content| &content.menus),
+            frame.launch_identity.as_ref().map(|id| id.get()),
+            &zone,
+        );
+        let (atlas, atlas_clips) = prepared_atlas
+            .map(|prepared| (prepared.atlas, prepared.clips))
+            .unzip();
+        content.set_atlas(atlas);
+        let atlas_clips = atlas_clips
+            .unwrap_or_else(render_frontend::adapters::anim::killcam::AtlasClips::default);
+        install_shocks(
+            &mut content,
+            session
+                .frontend_content
+                .as_ref()
+                .map(|content| &content.menus),
+            &map_shocks,
+        );
+        let mut primary = Vec::new();
+        let mut secondary = Vec::new();
+        let mut lethal = Vec::new();
+        let mut tactical = Vec::new();
+        let mut excluded = Vec::new();
+        let families = weapons.registry().weapon_families();
+        for family in families.offered() {
+            let offer = CacWeaponOffer {
+                key: family.key.asset_key(),
+                item_group: Some(family.item_group.clone()),
+                attachments: family
+                    .attachments
+                    .iter()
+                    .map(|choice| choice.name.clone())
+                    .collect(),
+            };
+            match family.slot {
+                asset_game::FamilySlot::Primary => primary.push(offer),
+                asset_game::FamilySlot::Secondary => secondary.push(offer),
+                asset_game::FamilySlot::Lethal => lethal.push(offer),
+                asset_game::FamilySlot::Tactical => tactical.push(offer),
+                asset_game::FamilySlot::Other => {}
+            }
+        }
+        excluded.extend(families.excluded().iter().cloned());
+        let model_content = assets::PreparedModelContent {
+            bodies,
+            fpv_meshes,
+            world_weapons,
+            projectiles: projectile_meshes,
+            animations: xanims,
+        };
+        input_gate.local_cmds_enabled = false;
+
+        let dyn_ent_phys_world = DynEntPhysWorld::default();
+        let dyn_ent_phys_clip = DynEntPhysClip(clip.clone());
+        let brush_movers = std::mem::take(&mut authority_models.brush_movers);
+        let intermission_view = scene.intermission_view.map(|view| sim::AuthoredSpawnPoint {
+            classname: gamemode_iw4::playerlogic::MP_GLOBAL_INTERMISSION.to_owned(),
+            origin: view.origin,
+            angles: view.angles,
+            script_linkto: String::new(),
+            script_destructable_area: String::new(),
+        });
+        let players = MatchPlayerBootstrap {
+            weapons: weapons.registry(),
+            sim_weapons: &sim_weapons,
+            host_classes: Some(&frame.host_class_loadouts),
+        };
+        let clip = install_match_collision(
+            &mut sim,
+            content,
+            clip,
+            authority_models,
+            players.weapons,
+            players.sim_weapons,
+        )?;
+        let (sim_gap, lock_reasons) = players.bootstrap(
+            &mut sim,
+            MatchMapBootstrap {
+                clip,
+                intermission_view,
+                airstrike_height,
+                spawns: &prepared_map.spawns,
+            },
+            (&mut sim_cam, &mut input_gate),
+            kind,
+            allow_debug_actions,
+            runtime_profile,
+        )?;
+        let mut script_level = script_level;
+        if runtime_profile == asset_core::RuntimeProfile::Campaign {
+            script_level.campaign_player = Some(local_seat);
+        }
+        let script_facts =
+            script_install_facts(&zone, gametype, &scripts, script_entries.len());
+        if frame.role == frame::RuntimeRole::Listen {
+            sim.register_local_presentation_dvars(Some(local_seat));
+        }
+        sim.install_gsc_program(
+            scripts,
+            sim::script::NativeRegistry::default(),
+            script_level,
+        )
+        .map_err(|e| script_refusal(&zone, gametype, "install", &e))?;
+        if runtime_profile == asset_core::RuntimeProfile::Multiplayer
+            && frame.role == frame::RuntimeRole::Listen
+            && let Some(account) = net.local_account.as_ref()
+        {
+            account
+                .bind_or_initialize(
+                    sim.persistent_data_mut(),
+                    local_seat,
+                    account_defaults.as_ref(),
+                )
+                .map_err(|error| {
+                    InstallRefusal::new(format!("local account binding: {error:?}"))
+                })?;
+        }
+        for (name, value) in &script_dvars {
+            sim.set_gsc_dvar(name, value);
+        }
+        let archive_budget = net::ArchiveBudget::from_dvars(&script_dvars);
+        if session.session_swap_request.campaign_checkpoint().is_none() {
+            for entry in script_entries {
+                sim.start_gsc(&entry, sim::script::Value::level(), Vec::new())
+                    .map_err(|e| script_refusal(&zone, gametype, "entry", &e))?;
+            }
+        }
+        let load_hold = AuthorityLoadHold(true);
+        sim.world_objects_mut()
+            .set_map_round_epoch(match_key.match_epoch);
+        spawn_script_model_movers(&mut sim, &model_spawns)?;
+        for (id, cmodel, origin, angles) in brush_movers {
+            sim.spawn_brush_mover(id, cmodel, origin, angles)
+                .map_err(|error| {
+                    InstallRefusal::new(format!(
+                        "brush model entity allocation refused: {error:?}"
+                    ))
+                })?;
+        }
+        let checkpoint_clock = if let Some(checkpoint) =
+            session.session_swap_request.campaign_checkpoint()
+        {
+            let tick = sim
+                .install_campaign_checkpoint_load(checkpoint)
+                .map_err(|error| {
+                    InstallRefusal::new(format!("Campaign checkpoint load: {error}"))
+                })?;
+            diag::info!(Sim, "campaign checkpoint: installing saved tick {}", tick.0);
+            Some(net::AuthorityClock {
+                tick: tick.0,
+                time_ms: net::ServerTime::from_tick(tick).ms(),
+            })
+        } else {
+            None
+        };
+        stamp_script_mover_numbers(&mut scene, &sim);
+        if !model_spawns.is_empty() {
+            diag::info!(
+                World,
+                "script_model spawn: {} ET_SCRIPTMOVER from {}",
+                sim.script_mover_count(),
+                sim::gentity_spawn_base()
+            );
+        }
+
+        let class_handoff = ClassSelectHandoff::wrap(frame::ClassSelectHandoffValue {
+            pending: !scene.batches.is_empty(),
+            primary,
+            secondary,
+            lethal,
+            tactical,
+            excluded,
+            lock_reasons,
+        });
+
+        let manifest = SessionContentManifest::build(
+            &prepared_map,
+            weapons.registry(),
+            &sim_weapons,
+            sim.content_digest(),
+        )
+        .map_err(|error| InstallRefusal::new(format!("Invalid content manifest: {error:?}")))?;
+
+        let components = sim.content_components();
+        diag::info!(
+            Sim,
+            "session manifest: ruleset=iw4 map={:?} weapons={} digest={:016x} \
+             gameplay={:016x} c_map={:016x} c_models={:016x} c_weapons={:016x} c_classes={:016x}",
+            manifest.map,
+            manifest.weapons.len(),
+            manifest.digest,
+            sim.content_digest(),
+            components.map,
+            components.models,
+            components.weapons,
+            components.classes
+        );
+        let match_descriptor = match manifest.match_descriptor(components) {
+            Some(descriptor) => {
+                diag::info!(
+                    Sim,
+                    "match descriptor: map={:016x} weapons={:016x} classes={:016x}",
+                    descriptor.map,
+                    descriptor.weapons,
+                    descriptor.classes
+                );
+                descriptor
+            }
+            None => return Err(InstallRefusal::new("Required match descriptor is missing")),
+        };
+
+        diag::info!(
+            World,
+            "match preparation: {:.1}ms on the main thread (scene handoff, sim boot, catalogs)",
+            install_started.elapsed().as_secs_f32() * 1000.0
+        );
+        let (client_level, client_collision, client_prediction) = if frame.role.runs_client() {
+            let mut state = net::ClientPrediction::new(local_seat);
+            state.arm();
+            (
+                Some(net::ClientLevel::from_world(&sim)),
+                Some(net::ClientCollision(sim.collision_scene())),
+                Some(net::ClientPredictionState(state)),
+            )
+        } else {
+            (None, None, None)
+        };
+        let authority_world =
+            if frame.role.runs_authority() || frame.role == frame::RuntimeRole::Replay {
+                Some(AuthorityWorld(sim))
+            } else {
+                None
+            };
+        sim_cam.freeze_fly = true;
+        let world_products = WorldProducts::from_walk(scene.products_id);
+
+        Ok(StagedMatchInstall {
+            match_key,
+            zone: zone.clone(),
+            spawn_count,
+            runtime_profile,
+            sim_gap: sim_gap.to_string(),
+            world_report,
+            script_facts,
+            kind,
+            world_products: Some(world_products),
+            world_scene: Some(scene),
+            fx_catalog: Some(fx_catalog),
+            fx_models: Some(fx_models),
+            impact_fx: Some(impact_fx),
+            tracers: Some(tracers),
+            ui_images,
+            compass,
+            script_sound,
+            presentation,
+            type10,
+            atlas_clips,
+            model_content,
+            dyn_ent_phys_world,
+            dyn_ent_phys_clip,
+            archive_budget,
+            weapons,
+            killstreaks,
+            match_descriptor,
+            manifest,
+            client_level,
+            client_collision,
+            client_prediction,
+            authority_world,
+            sim_cam,
+            input_gate,
+            load_hold,
+            class_handoff,
+            mp_progression,
+            checkpoint_clock,
+        })
+    })();
+    match prepared_install {
+        Ok(install) => {
+            if crate::scope_control::accepts_install(session, net, match_key) {
+                session
+                    .scope_control
+                    .install(match_key, Box::new(install));
+            } else {
+                frame.retiring.hand_over(install);
+            }
+            if let Some(stage) = install_stage {
+                stage.done();
+            }
+        }
+        Err(refusal) => {
+            diag::warn!(World, "match install refused: {}", refusal.error);
+            if let Some(stage) = install_stage {
+                stage.fail();
+            }
+            if let Some(loading) = session.loading_screen.as_mut() {
+                loading.fail(refusal.error.clone());
+            }
+            frame
+                .map_load_failed
+                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
+                    match_key,
+                    zone,
+                    error: refusal.error,
+                }));
+        }
+    }
+    release_startup(session);
 }
 
 /// Everything the install publishes, assembled while a refusal is still free.
@@ -2374,25 +2222,6 @@ fn install_team_voice_prefixes(
         (!allies.is_empty()).then(|| allies.to_owned()),
         (!axis.is_empty()).then(|| axis.to_owned()),
     );
-}
-
-pub fn register_match_apply_systems(app: &mut App) {
-    app.init_resource::<StartupCommands>()
-        .init_resource::<PendingConsoleLines>()
-        .init_resource::<HostClassLoadouts>()
-        .add_systems(
-            PreUpdate,
-            apply_prepared_match
-                .after(frame::SessionSwapApplied)
-                .run_if(resource_exists::<PreparedMatchReady>)
-                .in_set(ClientSet::Load),
-        );
-}
-
-fn stage_resource<T: Resource>(queue: &mut bevy_ecs::world::CommandQueue, resource: T) {
-    queue.push(move |world: &mut World| {
-        frame::scope::stage(world, resource);
-    });
 }
 
 pub struct PreparedSimulation {

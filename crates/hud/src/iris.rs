@@ -1,5 +1,3 @@
-use assets::PreparedWeapons;
-use bevy_ecs::prelude::*;
 use hud_iw4::{WeaponAdsOverlayFacts, draw_ads_overlay_layout, draw_weap_reticle};
 use net::ViewweaponAim;
 use weapon_iw4::get_viewmodel_weapon_index;
@@ -7,16 +5,15 @@ use weapon_iw4::get_viewmodel_weapon_index;
 use crate::gpu_list::{PackedList, sprite_uv};
 use crate::images::{HudGpuAccess, HudImages, HudSampling};
 use crate::presentation_scale::{PresentationScale, ScaleClass};
-use crate::reticle::ReticleAdsLatch;
 use gpu_core::texture::TextureHandle;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct IrisLetterboxFill {
     source: Option<TextureHandle>,
     handle: Option<TextureHandle>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct IrisSprites(pub PackedList);
 
 pub(crate) fn overlay_frame_texel(width: u32, height: u32, rgba: &[u8]) -> Option<[u8; 4]> {
@@ -44,12 +41,11 @@ pub(crate) fn overlay_frame_texel(width: u32, height: u32, rgba: &[u8]) -> Optio
     opaque
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct IrisOverlay<'w> {
-    hud_images: ResMut<'w, HudImages>,
+    hud_images: &'w mut HudImages,
     gpu: HudGpuAccess<'w>,
-    fill: ResMut<'w, IrisLetterboxFill>,
-    sprites: ResMut<'w, IrisSprites>,
+    fill: &'w mut IrisLetterboxFill,
+    sprites: &'w mut IrisSprites,
 }
 
 impl IrisOverlay<'_> {
@@ -167,13 +163,19 @@ impl IrisOverlay<'_> {
 }
 
 pub(crate) fn update_iris(
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    ads_latch: Res<ReticleAdsLatch>,
-    mut iris: IrisOverlay,
-    aim: Res<ViewweaponAim>,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
+    let presentation = net.local_presentation();
+    let ads_position_to_ads = hud.reticle_ads_latch.position_to_ads;
+    let mut iris = IrisOverlay {
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        fill: &mut hud.iris_letterbox_fill,
+        sprites: &mut hud.iris_sprites,
+    };
     if !crate::gameplay_hud_visible(&presentation) {
         iris.hide();
         return;
@@ -194,7 +196,7 @@ pub(crate) fn update_iris(
                 .find(|&(source, _)| source == held)
         })
         .map_or_else(|| assets::viewmodel_scope_donor(held), |(_, donor)| donor);
-    let Some(weapons) = weapons.as_ref() else {
+    let Some(weapons) = assets.weapons else {
         iris.hide();
         return;
     };
@@ -225,14 +227,14 @@ pub(crate) fn update_iris(
         ads_overlay_height: facts.ads_overlay_height,
         ..WeaponAdsOverlayFacts::default()
     };
-    if !surface.is_ready() {
+    if !hud.surface.is_ready() {
         iris.hide();
         return;
     }
     let frame = draw_weap_reticle(
         ps.f_weapon_pos_frac,
-        ads_latch.position_to_ads,
-        surface.height(),
+        ads_position_to_ads,
+        hud.surface.height(),
         ps.other_flags,
         &weap,
     );
@@ -271,8 +273,8 @@ pub(crate) fn update_iris(
         .component_namespace_of(viewmodel_index, asset_game::WeaponComponent::OverlayImage)
         .unwrap_or(crate::images::HUD_CHROME_NAMESPACE);
     iris.render(
-        &surface,
-        &aim,
+        &hud.surface,
+        &net.viewweapon_aim,
         &facts,
         frame.overlay_alpha,
         weapon_ns,
@@ -297,7 +299,7 @@ fn fill_for_overlay(
     fill.handle = None;
     let (width, height, data) = data?;
     let rgba = overlay_frame_texel(*width, *height, data)?;
-    let handle = gpu.upload(1, 1, rgba.to_vec(), HudSampling::Data, None);
+    let handle = gpu.upload(1, 1, rgba.to_vec(), HudSampling::Data, None)?;
     fill.handle = Some(handle.clone());
     Some(SampledFill { handle })
 }

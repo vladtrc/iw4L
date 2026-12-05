@@ -99,7 +99,7 @@ impl ColourShadowRecorder<'_> {
 
 impl ColourPassRecorder<'_> {
     fn record(
-        mut self,
+        self,
         view: &FrameCamera,
         source: ColourFrameSource,
         bindings: ColourPassBindings,

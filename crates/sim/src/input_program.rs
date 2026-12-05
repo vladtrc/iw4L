@@ -1,5 +1,4 @@
 //! Exclusive authority input tapes. Samples are complete commands, never render-frame deltas.
-use bevy_ecs::prelude::Resource;
 use playerstate_iw4::{PlayerState, UserCmd};
 use sha2::{Digest, Sha256};
 
@@ -33,7 +32,7 @@ pub struct InputStreakState {
     pub owned: Vec<String>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct PendingInputStreaks(
     pub std::collections::BTreeMap<ClientId, InputStreakPreparation>,
 );
@@ -134,7 +133,7 @@ pub(crate) struct InputActorState<'a> {
 
 /// Ownership lasts until match teardown, including after completion or failure.
 /// This prevents a render-frame command from silently becoming part of a take.
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct InputProgramRun {
     pub program: InputProgram,
     pub digest: [u8; 32],

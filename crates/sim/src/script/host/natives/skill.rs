@@ -16,7 +16,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             if group < 0 {
                 return Err("ranking group must be nonnegative".into());
             }
-            let mut runtime = world.resource_mut::<crate::script::RoundScript>();
+            let runtime = &mut world.round_script;
             if !runtime.ranks_sent {
                 runtime.team_ranks.insert(client, (group, score));
             }
@@ -28,7 +28,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             return Err("sendranks takes no arguments".into());
         }
         super::player::check_data_write(world)?;
-        let runtime = world.resource::<crate::script::RoundScript>();
+        let runtime = &world.round_script;
         if runtime.ranks_sent {
             return Ok(Value::Undefined);
         }
@@ -37,10 +37,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             .game_mode_kind()
             .token();
         let count = world
-            .resource_mut::<crate::PersistentDataStore>()
-            .submit_ranks(mode, &ranks)
+            .persistent_data.submit_ranks(mode, &ranks)
             .map_err(|error| format!("skill rating: {error:?}"))?;
-        let mut runtime = world.resource_mut::<crate::script::RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.team_ranks.clear();
         runtime.ranks_sent = true;
         diag::info!(
@@ -61,8 +60,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let mode = string(args, 2)?;
         let score = float(args, 3)?;
         world
-            .resource_mut::<crate::PersistentDataStore>()
-            .update_skill(first, second, &mode, score)
+            .persistent_data.update_skill(first, second, &mode, score)
             .map_err(|error| format!("skill rating: {error:?}"))?;
         Ok(Value::Undefined)
     });

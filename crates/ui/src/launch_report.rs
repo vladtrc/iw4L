@@ -1,23 +1,14 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::{LaunchIdentity, LaunchReport};
+use frame::FrameState;
 
-use crate::classes::store::SessionClassStore;
-use crate::gap_hud::GapHud;
+use crate::UiState;
 
-pub fn publish_gap_hud(
-    identity: Option<Res<LaunchIdentity>>,
-    report: Option<Res<LaunchReport>>,
-    class_store: Res<SessionClassStore>,
-    equipped: Option<Res<crate::classes::store::EquippedClass>>,
-    mut hud: ResMut<GapHud>,
-) {
-    let Some(identity) = identity else {
+pub fn publish_gap_hud(frame: &FrameState, ui: &mut UiState) {
+    let Some(identity_tracked) = frame.launch_identity.as_ref() else {
         return;
     };
-    let Some(report) = report else {
-        return;
-    };
+    let identity = identity_tracked.get();
+    let report = frame.launch_report.get();
+    let class_store = ui.class_store.get();
 
     let mut body = vec![
         format!("role: {}", identity.role_label),
@@ -32,8 +23,9 @@ pub fn publish_gap_hud(
             sim::FFA.time_limit_ms
         ),
     ];
-    if let Some(slot) = equipped
-        .and_then(|equipped| equipped.0)
+    if let Some(slot) = ui
+        .equipped_class
+        .0
         .and_then(|index| class_store.slots.get(index))
     {
         body.push(format!("equipped class: {}", slot.name));
@@ -84,17 +76,17 @@ pub fn publish_gap_hud(
     body.push("WASD move, arrows look, escape / close window to quit".into());
 
     let title = format!("iw4l — {}", identity.zone);
-    let report_changed = report.is_changed();
-    let identity_changed = identity.is_changed();
-    let class_changed = class_store.is_changed();
-    if hud.title == title
-        && hud.body == body
-        && !report_changed
-        && !identity_changed
-        && !class_changed
-    {
+    let revs = (
+        frame.launch_report.rev(),
+        identity_tracked.rev(),
+        ui.class_store.rev(),
+    );
+    let unchanged = ui.last_gap_publish_revs == Some(revs);
+    ui.last_gap_publish_revs = Some(revs);
+    if ui.gap_hud.get().title == title && ui.gap_hud.get().body == body && unchanged {
         return;
     }
+    let hud = ui.gap_hud.get_mut();
     hud.title = title;
     hud.body = body;
 }

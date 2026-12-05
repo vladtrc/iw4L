@@ -4,7 +4,7 @@ use crate::bullet_collision::{AuthorityDObjState, EntityCollisionCapabilities};
 use crate::frame::FrameWorld;
 use crate::gentity::ScriptMoverGentity;
 use crate::script::{Arc, BTreeMap, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 type SpeakingModels = Vec<(ScriptModelId, Arc<str>, [f32; 3], Option<u32>)>;
 
@@ -79,7 +79,7 @@ pub(crate) fn initialize_map_models(world: &mut World) {
             ))
         })
         .collect();
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let objects: Vec<_> = runtime
         .entities
         .iter()
@@ -92,7 +92,7 @@ pub(crate) fn initialize_map_models(world: &mut World) {
 }
 
 pub(crate) fn spawn_presence(world: &mut World, origin: [f32; 3]) -> Result<ScriptModelId, String> {
-    let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+    let runtime = &mut world.match_script;
     let serial = runtime.next_spawned_presence;
     runtime.next_spawned_presence = serial
         .checked_add(1)
@@ -443,7 +443,7 @@ pub(crate) fn settle_collision(world: &mut World) {
     drop(anim_span);
     let revision = FrameWorld::from_world(world).collision_revision();
     let (changes, turrets, symbols) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.collision_settlement.checks += 1;
         let symbols = [
             runtime.symbol("origin"),
@@ -458,7 +458,7 @@ pub(crate) fn settle_collision(world: &mut World) {
             && runtime.collision_settlement.turrets == turrets
         {
             runtime.collision_settlement.reused += 1;
-            acknowledge_sources(&mut runtime, symbols, false);
+            acknowledge_sources(runtime, symbols, false);
             return;
         }
         (changes, turrets, symbols)
@@ -570,7 +570,7 @@ pub(crate) fn settle_collision(world: &mut World) {
         }
     }
     let revision = frame.collision_revision();
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if incremental {
         let cache = &mut runtime.collision_settlement;
         for input in inputs {
@@ -588,7 +588,7 @@ pub(crate) fn settle_collision(world: &mut World) {
             .collision_settlement
             .capture(inputs, turrets, revision);
     }
-    acknowledge_sources(&mut runtime, symbols, !incremental);
+    acknowledge_sources(runtime, symbols, !incremental);
 }
 
 fn acknowledge_sources(runtime: &mut RoundScript, symbols: [u32; 3], refreshed: bool) {
@@ -627,12 +627,12 @@ fn acknowledge_sources(runtime: &mut RoundScript, symbols: [u32; 3], refreshed: 
 pub(crate) fn sync_presence(world: &mut World) {
     let _span = perf::span_handle!("script_presence_sync", "iw4l.sim").enter();
     super::model_state::player_appearance::sync_all(world);
-    let request = world.resource::<crate::step::StepRequest>();
+    let request = world.step_request.as_ref().expect("step_request");
     let tick = request.tick;
     let now = crate::level_time_ms(tick);
     settle_collision(world);
     {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         perf::counter!(
             "script_collision_checks",
             "iw4l.sim",
@@ -652,7 +652,7 @@ pub(crate) fn sync_presence(world: &mut World) {
     super::triggers::dispatch_triggers(world);
     super::actors::suppression::advance(world, now);
     if let Err(message) = super::actors::targeting::advance(world, now) {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor target selection".into(),
@@ -666,7 +666,7 @@ pub(crate) fn sync_presence(world: &mut World) {
     if let Err(message) = super::actors::death::advance(world, now)
         .and_then(|()| super::actors::corpses::advance(world, now))
     {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor death".into(),
@@ -678,7 +678,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::scripted::think(world, now) {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor scripted animation".into(),
@@ -698,7 +698,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         .and_then(|()| super::actors::grenades::think(world, now))
         .and_then(|()| super::actors::animation::think(world, now))
     {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor animation".into(),
@@ -710,7 +710,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::orientation::advance(world) {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor orientation".into(),
@@ -722,7 +722,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::physics::advance(world) {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor physics".into(),
@@ -734,7 +734,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::turret::pose::advance(world) {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor turret pose".into(),
@@ -748,7 +748,7 @@ pub(crate) fn sync_presence(world: &mut World) {
     settle_collision(world);
     present(world, now);
     if let Err(message) = super::actors::prone::advance(world, now) {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor prone update".into(),
@@ -760,7 +760,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::goals::advance(world, now) {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor goal update".into(),
@@ -775,7 +775,7 @@ pub(crate) fn sync_presence(world: &mut World) {
     if let Err(message) = super::actors::grenades::advance(world, now)
         .and_then(|()| super::actors::weapon_drops::advance(world, i64::from(now)))
     {
-        world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+        world.round_script.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor weapon drop".into(),
@@ -791,7 +791,7 @@ pub(crate) fn sync_presence(world: &mut World) {
 }
 
 fn publish_killcam_cameras(world: &mut World) {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let cameras: Vec<_> = runtime
         .entities
         .iter()
@@ -817,14 +817,14 @@ fn publish_killcam_cameras(world: &mut World) {
 
 fn present(world: &mut World, now: i32) {
     let _span = perf::span_handle!("script_presence_present", "iw4l.sim").enter();
-    let retired = std::mem::take(&mut world.resource_mut::<RoundScript>().retired_presence);
+    let retired = std::mem::take(&mut world.round_script.retired_presence);
     let wanted = collect_wanted(world, None, None);
     if retired.is_empty() && wanted.is_empty() {
         return;
     }
     let mut frame = FrameWorld::from_world(world);
     let movers: BTreeMap<ScriptModelId, ScriptMoverGentity> =
-        crate::frame::collect_script_movers(frame.ecs())
+        crate::frame::collect_script_movers(frame.world())
             .into_iter()
             .map(|mover| (mover.id, mover))
             .collect();
@@ -845,9 +845,8 @@ fn present(world: &mut World, now: i32) {
             continue;
         };
         let first = frame
-            .ecs()
-            .resource::<RoundScript>()
-            .shown
+            .world()
+            .round_script.shown
             .get(&want.object)
             .cloned();
         let number = first.is_none().then_some(mover.state.number);
@@ -926,7 +925,7 @@ fn present(world: &mut World, now: i32) {
             },
         ));
     }
-    let movers = crate::frame::collect_script_movers(frame.ecs());
+    let movers = crate::frame::collect_script_movers(frame.world());
     let content = frame.content();
     crate::presence::follow_movers(
         frame.entity_collision_capabilities_mut(),
@@ -934,7 +933,7 @@ fn present(world: &mut World, now: i32) {
         now,
         &content,
     );
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     for (object, number, shown) in updates {
         let Some(entity) = runtime.entities.get_mut(&object) else {
             continue;
@@ -952,8 +951,7 @@ fn with_tag_dobj<T>(
     read: impl FnOnce(&AuthorityDObjState) -> Option<T>,
 ) -> Option<T> {
     if world
-        .resource::<RoundScript>()
-        .player_client(object)
+        .round_script.player_client(object)
         .is_none()
     {
         settle_collision(world);
@@ -967,9 +965,9 @@ fn with_tag_dobj_settled<T>(
     object: u64,
     read: impl FnOnce(&AuthorityDObjState) -> Option<T>,
 ) -> Option<T> {
-    if let Some(client) = world.resource::<RoundScript>().player_client(object) {
+    if let Some(client) = world.round_script.player_client(object) {
         super::model_state::player_appearance::sync_one(world, client);
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let slot = runtime.players.get(&client)?;
         if slot.object != object {
             return None;
@@ -977,8 +975,7 @@ fn with_tag_dobj_settled<T>(
         return read(slot.appearance.as_ref()?.dobj.as_ref()?);
     }
     let presence = world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .get(&object)?
         .presence?;
     let frame = FrameWorld::from_world(world);
@@ -992,11 +989,11 @@ fn with_tag_dobj_settled<T>(
         return read(dobj);
     }
     let (model, origin, angles) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         (
-            model_field(&mut runtime, object)?,
-            vector(&mut runtime, object, "origin"),
-            vector(&mut runtime, object, "angles"),
+            model_field(runtime, object)?,
+            vector(runtime, object, "origin"),
+            vector(runtime, object, "angles"),
         )
     };
     let capability = FrameWorld::from_world(world)
@@ -1031,8 +1028,7 @@ pub(crate) fn tag_world(
     tag: &str,
 ) -> Option<([f32; 3], [[f32; 3]; 3])> {
     if world
-        .resource::<RoundScript>()
-        .player_client(object)
+        .round_script.player_client(object)
         .is_none()
     {
         settle_collision(world);
@@ -1048,11 +1044,11 @@ pub(crate) fn tag_world_settled(
 ) -> Option<([f32; 3], [[f32; 3]; 3])> {
     let mut matrix = with_tag_dobj_settled(world, object, |dobj| dobj.tag_world_matrix(tag))?;
     let simulation_origin = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime
             .player_client(object)
             .is_none()
-            .then(|| vector(&mut runtime, object, "origin"))
+            .then(|| vector(runtime, object, "origin"))
     };
     if let Some(origin) = simulation_origin {
         let content = FrameWorld::from_world(world).content();
@@ -1081,7 +1077,7 @@ pub(crate) fn link_parent_pose(
     if let Some(tag) = &link.tag {
         return tag_world(world, link.parent, tag);
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let Value::Vector(origin) = runtime.object_field(link.parent, "origin") else {
         return None;
     };
@@ -1098,7 +1094,7 @@ fn collect_changed(
     placements: &mut CollisionPlacements,
 ) -> Vec<Wanted> {
     let _span = perf::span_handle!("script_settle_incremental_collect", "iw4l.sim").enter();
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let mut wanted = Vec::with_capacity(inputs.len());
     let RoundScript {
         entities,
@@ -1150,8 +1146,8 @@ fn collect_changed(
         });
     }
     for &(object, presence, _) in turrets {
-        let origin = vector(&mut runtime, object, "origin");
-        let angles = vector(&mut runtime, object, "angles");
+        let origin = vector(runtime, object, "origin");
+        let angles = vector(runtime, object, "angles");
         let entity = &runtime.entities[&object];
         placements.0.push((
             presence,
@@ -1175,7 +1171,7 @@ fn collect_wanted(
 ) -> Vec<Wanted> {
     let _span = perf::span_handle!("script_presence_collect", "iw4l.sim").enter();
     let settling = settled_inputs.is_some();
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let origin_field = runtime.symbol("origin");
     let angles_field = runtime.symbol("angles");
     let model_field = runtime.symbol("model");
@@ -1358,7 +1354,7 @@ fn present_model(frame: &mut FrameWorld, want: &Wanted) {
 const UNPRESENTED_LOOP_OWNER: u32 = 0x2000_0000;
 
 fn publish_loop_sounds(world: &mut World) {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let speaking: Vec<(u64, Option<ScriptModelId>, Arc<str>, i32)> = runtime
         .entities
         .iter()
@@ -1373,7 +1369,7 @@ fn publish_loop_sounds(world: &mut World) {
             (
                 owner,
                 alias,
-                vector(&mut runtime, object, "origin"),
+                vector(runtime, object, "origin"),
                 u32::try_from(number).ok(),
             )
         })
@@ -1390,7 +1386,7 @@ fn publish_loop_sounds(world: &mut World) {
                 VEHICLE_ENGINE_LOOP_OWNER | ((object as u32 & 0x01ff_ffff) << 3) | u32::from(slot),
             );
             let number = u32::try_from(entity.number).ok();
-            let origin = vector(&mut runtime, object, "origin");
+            let origin = vector(runtime, object, "origin");
             placed.push((owner, alias, origin, number, gain));
         }
     }

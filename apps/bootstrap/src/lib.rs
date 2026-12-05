@@ -1,5 +1,6 @@
 pub mod args;
 mod frame_owner;
+mod frame_schedule;
 mod launch;
 mod native_controllers;
 mod native_exit;
@@ -13,7 +14,7 @@ mod showcase;
 
 pub use args::{AcceptanceLaunch, LaunchMode, parse_cli};
 pub use launch::launch;
-pub use plugins::assemble_listen_app;
+pub use plugins::assemble_listen_world;
 
 /// Assemble the selected families and platform services once per process.
 pub fn initialize_runtime() {

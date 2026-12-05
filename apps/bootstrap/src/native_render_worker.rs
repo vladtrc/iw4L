@@ -1,6 +1,5 @@
 //! Native frame ownership. The window loop takes the startup registration
 //! storage and owns frame transfer, execution and shutdown explicitly.
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::render_runtime::{NativeRenderRegistration, RenderRuntime, ScopeBoundaries};
 use gpu_core::worker::FrameWorker;
@@ -36,12 +35,6 @@ impl Drop for RenderWorker {
     }
 }
 
-/// Configuration marker consumed when the host takes ownership of the frame.
-pub(crate) struct NativeRenderWorkerPlugin;
-impl Plugin for NativeRenderWorkerPlugin {
-    fn build(&self, _: &mut App) {}
-}
-
 enum RenderOwner {
     Inline(RenderRuntime),
     Worker(RenderWorker),
@@ -51,8 +44,10 @@ enum RenderOwner {
 pub(crate) struct NativeFrameLoop {
     render: Option<RenderOwner>,
     started: bool,
+    has_runtime: bool,
+    has_shell_common: bool,
+    custom_update: Option<Box<dyn FnMut(&mut World) + Send + Sync>>,
     clocks: Option<frame::clock::ClockRuntime>,
-    poses: frame::pose_bridge::PoseRuntime,
     input: frame::input::InputRuntime,
     projection: render_scene::ProjectionRuntime,
     lifecycle: frame::scope::LifecycleRuntime,
@@ -80,9 +75,13 @@ pub(crate) struct NativeFrameLoop {
     exit: frame::ExitRequests,
 }
 impl NativeFrameLoop {
-    pub fn take(app: &mut App) -> Self {
-        let pipelined = app.is_plugin_added::<NativeRenderWorkerPlugin>();
-        let render = NativeRenderRegistration::take(app.world_mut()).map(|render| {
+    pub fn take(world: &mut World) -> Self {
+        let config = world
+            .get_resource::<crate::plugins::RuntimeConfig>()
+            .copied()
+            .unwrap_or_default();
+        let pipelined = config.pipelined_rendering;
+        let render = NativeRenderRegistration::take(world).map(|render| {
             if pipelined {
                 let transport = FrameWorker::spawn("native GPU worker", render, |render| {
                     render.execute();
@@ -96,39 +95,37 @@ impl NativeFrameLoop {
         Self {
             render,
             started: false,
+            has_runtime: config.has_runtime,
+            has_shell_common: config.has_shell_common,
+            custom_update: world
+                .remove_resource::<crate::plugins::CustomUpdateTick>()
+                .map(|t| t.0),
             clocks: None,
-            poses: Default::default(),
             input: Default::default(),
             projection: Default::default(),
-            lifecycle: frame::scope::LifecycleRuntime::take(app.world_mut()),
-            captures: render::native_adapter::NativeCaptureDelivery::take(app.world_mut()),
-            manifest: crate::run_manifest::ManifestRuntime::take(app.world_mut()),
-            resolution: render::ResolutionRuntime::take(app.world_mut()),
-            products: render::RenderProductRuntime::take(app.world()),
-            render_diag: render::diag::render_frame_diag::RenderDiagRuntime::take(app.world_mut()),
-            screenshots: render::diag::capture::CaptureRuntime::take(app.world()),
+            lifecycle: frame::scope::LifecycleRuntime::take(world),
+            captures: render::native_adapter::NativeCaptureDelivery::take(world),
+            manifest: crate::run_manifest::ManifestRuntime::take(world),
+            resolution: render::ResolutionRuntime::take(world),
+            products: render::RenderProductRuntime::take(world),
+            render_diag: render::diag::render_frame_diag::RenderDiagRuntime::take(world),
+            screenshots: render::diag::capture::CaptureRuntime::take(world),
             retirement: Default::default(),
             load_tasks: Default::default(),
-            spans: crate::native_frame_spans::NativeFrameSpans::new(
-                app.is_plugin_added::<render::RenderPlugin>(),
-            ),
-            messages: crate::native_messages::NativeMessageRuntime::take(app.world_mut()),
-            console_tail: console::ConsoleTailRuntime::new(
-                app.is_plugin_added::<console::ConsolePlugin>(),
-            ),
+            spans: crate::native_frame_spans::NativeFrameSpans::new(config.has_runtime),
+            messages: crate::native_messages::NativeMessageRuntime::take(world),
+            console_tail: console::ConsoleTailRuntime::new(config.has_runtime),
             loading_ui: Default::default(),
             window_controls: Default::default(),
-            audio_worker: app.world_mut().remove_resource::<audio::AudioWorker>(),
+            audio_worker: world.remove_resource::<audio::AudioWorker>(),
             audio_submission: Default::default(),
             probe_census: Default::default(),
             preview_capture: Default::default(),
             overlay_screen: Default::default(),
             menu_strings: Default::default(),
             frontend_audio: Default::default(),
-            exit: app.world().resource::<frame::ExitRequests>().clone(),
-            gpu: app
-                .world_mut()
-                .remove_resource::<crate::plugins::NativeGpuOwner>(),
+            exit: world.resource::<frame::ExitRequests>().clone(),
+            gpu: world.remove_resource::<crate::plugins::NativeGpuOwner>(),
         }
     }
 
@@ -159,7 +156,6 @@ impl NativeFrameLoop {
             self.console_tail.initialize(main);
             theater::register_command(main);
             self.loading_ui.prepare(main);
-            frame::pose_bridge::publish_world_poses(main, &mut self.poses);
             self.projection.publish(main);
             self.clocks = Some(frame::clock_bridge::take_clock_runtime(main));
             self.started = true;
@@ -173,7 +169,9 @@ impl NativeFrameLoop {
         console::feed_console_keyboard(main, &mut self.input);
         frame::input::publish_input(main, &mut self.input);
         self.load_tasks.poll(main);
-        let _ = main.try_run_schedule(PreUpdate);
+        if self.has_runtime {
+            crate::frame_schedule::pre_update(main, self.has_shell_common);
+        }
         self.menu_strings.update(main);
         self.frontend_audio.update(main);
         self.load_tasks.start(main);
@@ -183,12 +181,22 @@ impl NativeFrameLoop {
         }
         boundaries.merge(lifecycle);
         self.spans.end_preupdate();
-        frame::clock_bridge::run_fixed_steps(main, clocks);
+        let has_runtime = self.has_runtime;
+        frame::clock_bridge::run_fixed_steps(main, clocks, |world| {
+            if has_runtime {
+                crate::frame_schedule::fixed_update(world);
+            }
+        });
         net::authority::runtime::end_fixed_span(main);
         if crate::native_exit::requested() {
             self.exit.request(130);
         }
-        let _ = main.try_run_schedule(Update);
+        if self.has_runtime {
+            crate::frame_schedule::update(main);
+        }
+        if let Some(tick) = self.custom_update.as_mut() {
+            tick(main);
+        }
         self.window_controls.apply(main);
         self.loading_ui.update(main);
         self.console_tail.save_settings(main);
@@ -197,7 +205,6 @@ impl NativeFrameLoop {
         self.retirement.update(main);
         self.resolution.update(main);
         self.spans.begin_postupdate();
-        frame::pose_bridge::publish_world_poses(main, &mut self.poses);
         self.projection.publish(main);
         render::capture_film_frame(main);
         self.overlay_screen.update(main);

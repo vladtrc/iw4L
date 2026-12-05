@@ -3,7 +3,6 @@ mod identity;
 mod manifest;
 mod observations;
 
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -59,14 +58,14 @@ impl ManifestRuntime {
     }
 }
 
-pub fn announce_runtime(app: &mut App) {
-    app.world_mut()
+pub fn announce_runtime(world: &mut World) {
+    world
         .get_resource_or_insert_with(ManifestRegistration::default)
         .announce = true;
 }
 
 pub fn insert(
-    app: &mut App,
+    world: &mut World,
     zone: &str,
     demo: Option<&str>,
     role: &str,
@@ -74,7 +73,7 @@ pub fn insert(
     progress: asset_transport::LoadProgress,
 ) {
     facts::workload(zone, demo, role);
-    facts::scheduling(app);
+    facts::scheduling(world);
     identity::spawn(
         demo.map(Path::new),
         artifacts.parent().unwrap_or_else(|| Path::new(".")),
@@ -105,7 +104,7 @@ pub fn insert(
         return;
     }
     let _ = std::fs::remove_file(&screenshot);
-    app.world_mut()
+    world
         .resource_mut::<render::diag::capture::CaptureQueue>()
         .push(render::diag::capture::CaptureRequest {
             path: screenshot,
@@ -118,7 +117,7 @@ pub fn insert(
     });
     // Exit hooks run in reverse registration order: observations precede the trace flush.
     diag::exit::at_exit(finish);
-    app.world_mut()
+    world
         .get_resource_or_insert_with(ManifestRegistration::default)
         .benchmark = true;
 }

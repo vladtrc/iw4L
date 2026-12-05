@@ -1,7 +1,7 @@
 use super::*;
 
 fn near(world: &mut World, id: u64, index: u16, require_angle: bool) -> Result<bool, String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let node = runtime.path_nodes.at(index).ok_or("invalid pathnode")?;
     let target = node.origin;
     // One body diameter is close enough to begin an arrival blend. An authored
@@ -32,8 +32,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "nearnode", |world, receiver, args| {
         let id = actor_id(world, receiver)?;
         let index = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .index(arg(args, 0)?)?;
         Ok(Value::Int(i32::from(near(world, id, index, false)?)))
     });
@@ -51,7 +50,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "comparenodedirtopathdir",
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let node = runtime.path_nodes.node(arg(args, 0)?)?;
             let direction = runtime.actors[&id].navigation.preview.direction;
             let (sin, cos) = node.yaw.to_radians().sin_cos();
@@ -79,7 +78,7 @@ fn near_claim_impl(
     require_angle: bool,
 ) -> Result<Value, String> {
     let id = actor_id(world, receiver)?;
-    let Some(index) = world.resource::<RoundScript>().actors[&id].claimed_node else {
+    let Some(index) = world.round_script.actors[&id].claimed_node else {
         return Ok(Value::Int(0));
     };
     Ok(Value::Int(i32::from(near(

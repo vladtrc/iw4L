@@ -136,7 +136,6 @@ mod tests {
 #[cfg(test)]
 mod loader_pool_tests {
     use super::*;
-    use rayon::prelude::*;
     use std::sync::{OnceLock, mpsc};
     use std::time::Duration;
 

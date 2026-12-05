@@ -7,8 +7,6 @@ description = "Presented DObj, FPV, body, item, missile, and script-model produc
 
 [dependencies]
 glam.workspace = true
-bevy_app.workspace = true
-bevy_ecs.workspace = true
 gpu_core.workspace = true
 serde_json.workspace = true
 anim_iw4.workspace = true

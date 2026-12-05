@@ -108,7 +108,7 @@ fn supported_target_settled(
     if !bad_places::allows_segment(world, id, origin, target) {
         return None;
     }
-    let mask = world.resource::<RoundScript>().actors[&id]
+    let mask = world.round_script.actors[&id]
         .motion
         .trace_mask;
     let (mins, maxs) = spatial::ACTOR_BOUNDS.abs_bounds([0.0; 3]);
@@ -126,7 +126,7 @@ pub(super) fn authored_edge_allowed(
     allow_negotiation: bool,
 ) -> bool {
     let (start, end, negotiation) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let graph = &runtime.path_nodes;
         let Some(link) = graph.links.get(usize::from(from)).and_then(|links| {
             links
@@ -148,12 +148,12 @@ pub(super) fn authored_edge_allowed(
             && traversal::authored_pair(world, from, to)
             && bad_places::allows_segment(world, id, start, end)
             && (ignore_suppression
-                || !world.resource::<RoundScript>().actors[&id]
+                || !world.round_script.actors[&id]
                     .suppression
                     .blocks_path(start, end))
     } else {
         (ignore_suppression
-            || !world.resource::<RoundScript>().actors[&id]
+            || !world.round_script.actors[&id]
                 .suppression
                 .blocks_path(start, end))
             && bad_places::allows_segment(world, id, start, end)
@@ -161,7 +161,7 @@ pub(super) fn authored_edge_allowed(
 }
 
 fn visible(world: &mut World, id: u64, a: [f32; 3], b: [f32; 3]) -> bool {
-    let presence = world.resource::<RoundScript>().entities[&id].presence;
+    let presence = world.round_script.entities[&id].presence;
     let hit = super::super::presence::settled(world).trace_world_hull_except(
         movement_iw4::GroundTraceInput {
             start: [a[0], a[1], a[2] + 36.0],
@@ -177,8 +177,7 @@ fn visible(world: &mut World, id: u64, a: [f32; 3], b: [f32; 3]) -> bool {
 
 pub(crate) fn nearest(world: &mut World, id: u64, position: [f32; 3]) -> Option<u16> {
     let mut candidates: Vec<_> = world
-        .resource::<RoundScript>()
-        .path_nodes
+        .round_script.path_nodes
         .nodes()
         .iter()
         .enumerate()
@@ -200,9 +199,9 @@ pub(crate) fn nearest(world: &mut World, id: u64, position: [f32; 3]) -> Option<
 }
 
 fn plan(world: &mut World, id: u64, origin: [f32; 3], goal: &goals::Goal) -> Navigation {
-    let route = if grenades::movement_goal(&world.resource::<RoundScript>().actors[&id]).is_some() {
+    let route = if grenades::movement_goal(&world.round_script.actors[&id]).is_some() {
         supported_plan(world, id, origin, goal, true)
-    } else if traversal::can_plan(&world.resource::<RoundScript>().actors[&id]) {
+    } else if traversal::can_plan(&world.round_script.actors[&id]) {
         return planner::advance(world, id, origin, goal);
     } else {
         supported_plan(world, id, origin, goal, false)
@@ -219,7 +218,7 @@ fn plan(world: &mut World, id: u64, origin: [f32; 3], goal: &goals::Goal) -> Nav
 pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), String> {
     let _span = perf::span_handle!("actor_navigation_prepare", "iw4l.sim").enter();
     let (origin, goal, mut valid, mut preview, velocity) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let Value::Vector(origin) = runtime.object_field(id, "origin") else {
             return Err("actor origin is not a vector".into());
         };
@@ -244,12 +243,12 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
             actor.motion.velocity,
         )
     };
-    if valid && !world.resource::<RoundScript>().bad_places.is_empty() {
-        let path = world.resource::<RoundScript>().actors[&id]
+    if valid && !world.round_script.bad_places.is_empty() {
+        let path = world.round_script.actors[&id]
             .navigation
             .clone();
         let ignore_suppression =
-            grenades::movement_goal(&world.resource::<RoundScript>().actors[&id]).is_some();
+            grenades::movement_goal(&world.round_script.actors[&id]).is_some();
         // The retained route was collision-checked by its planner. A bad place
         // can invalidate its segments, but does not change their floor support.
         // Keep checking hazards along the whole route; the steering preview below
@@ -257,7 +256,7 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
         let mut at = origin;
         valid = path.remaining_points().iter().all(|&next| {
             let allowed = (ignore_suppression
-                || !world.resource::<RoundScript>().actors[&id]
+                || !world.round_script.actors[&id]
                     .suppression
                     .blocks_path(at, next))
                 && bad_places::allows_segment(world, id, at, next);
@@ -267,8 +266,7 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
     }
     if at_goal {
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .navigation = Navigation {
@@ -278,14 +276,13 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
     } else if !valid {
         let path = plan(world, id, origin, &goal);
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .navigation = path;
     }
     let boundary = {
-        let r = world.resource::<RoundScript>();
+        let r = &world.round_script;
         let path = &r.actors[&id].navigation;
         path.links
             .iter()
@@ -299,7 +296,7 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
             })
     };
     let route = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let path = &mut runtime.actors.get_mut(&id).unwrap().navigation;
         while path.cursor + 1 < path.points.len() && boundary.is_none_or(|i| path.cursor < i) {
             let target = path.points[path.cursor];
@@ -337,7 +334,7 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
     });
     if preview.target.is_none() {
         let rejoin = {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let path = &runtime.actors[&id].navigation;
             path.cursor.checked_sub(1).and_then(|previous| {
                 rejoin_target(
@@ -358,8 +355,7 @@ pub(super) fn prepare(world: &mut World, id: u64, at_goal: bool) -> Result<(), S
         }
     }
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .navigation
@@ -384,7 +380,7 @@ pub(super) fn rejoin_target(origin: [f32; 3], from: [f32; 3], to: [f32; 3]) -> O
 }
 
 pub(super) fn wish_delta(world: &mut World, id: u64) -> [f32; 3] {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let Value::Vector(origin) = runtime.object_field(id, "origin") else {
         return [0.0; 3];
     };
@@ -427,7 +423,7 @@ fn route_supported_with_negotiation(
     allow_negotiation: bool,
 ) -> bool {
     super::super::presence::settle_collision(world);
-    let graph = &world.resource::<RoundScript>().path_nodes;
+    let graph = &world.round_script.path_nodes;
     if path
         .links
         .iter()
@@ -456,7 +452,7 @@ fn route_supported_with_negotiation(
         let index = path.cursor + offset;
         let edge = index.checked_sub(1).and_then(|previous| {
             let (&from, &to) = path.nodes.get(previous).zip(path.nodes.get(index))?;
-            let graph = &world.resource::<RoundScript>().path_nodes;
+            let graph = &world.round_script.path_nodes;
             (path.links.get(previous) == Some(&(from, to))
                 && graph.at(from).is_some_and(|node| node.origin == at)
                 && graph.at(to).is_some_and(|node| node.origin == next))
@@ -464,7 +460,7 @@ fn route_supported_with_negotiation(
         });
         let negotiation = edge.is_some_and(|(from, to)| {
             allow_negotiation
-                && world.resource::<RoundScript>().path_nodes.links[usize::from(from)]
+                && world.round_script.path_nodes.links[usize::from(from)]
                     .iter()
                     .any(|link| link.node == to && link.negotiation)
         });
@@ -472,7 +468,7 @@ fn route_supported_with_negotiation(
             authored_edge_allowed(world, id, from, to, ignore_suppression, allow_negotiation)
         } else {
             (ignore_suppression
-                || !world.resource::<RoundScript>().actors[&id]
+                || !world.round_script.actors[&id]
                     .suppression
                     .blocks_path(at, next))
                 && supported_target_settled(world, id, at, next).is_some()

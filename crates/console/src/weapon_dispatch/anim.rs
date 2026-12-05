@@ -1,5 +1,4 @@
 use assets::{PreparedWeapons, PreparedXAnims};
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use render_anim::SessionViewmodel;
 

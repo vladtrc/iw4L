@@ -1,8 +1,6 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use render_frontend::prepare::scene::view_parms::{SmEnableDvar, SmSunEnableDvar};
 
-use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_sm_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("sm_enable").is_none() {
@@ -18,12 +16,12 @@ pub(crate) fn register_sm_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_sm_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
-    mut sm_enable: ResMut<SmEnableDvar>,
-    mut sm_sun: ResMut<SmSunEnableDvar>,
+    commands: &[ConsoleCommand],
+    console: &mut ConsoleState,
+    settings: &ConsoleSettings,
+    line: &mut ConsoleLine,
+    sm_enable: &mut SmEnableDvar,
+    sm_sun: &mut SmSunEnableDvar,
 ) {
     let capacity = settings.log_capacity;
     let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
@@ -32,45 +30,37 @@ pub(crate) fn route_sm_commands(
         console.echo(msg, capacity);
     };
 
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
             "sm_enable" => match cmd.args.as_slice() {
                 [] => echo(
                     format!("sm_enable = {}", format_opt(sm_enable.enabled)),
-                    &mut console,
-                    &mut line,
+                    console,
+                    line,
                 ),
                 [arg] => match parse_enable(arg) {
                     Some(v) => {
                         sm_enable.enabled = Some(v);
-                        echo(
-                            format!("sm_enable = {}", u8::from(v)),
-                            &mut console,
-                            &mut line,
-                        );
+                        echo(format!("sm_enable = {}", u8::from(v)), console, line);
                     }
-                    None => echo("usage: sm_enable [0|1]".into(), &mut console, &mut line),
+                    None => echo("usage: sm_enable [0|1]".into(), console, line),
                 },
-                _ => echo("usage: sm_enable [0|1]".into(), &mut console, &mut line),
+                _ => echo("usage: sm_enable [0|1]".into(), console, line),
             },
             "sm_sunEnable" => match cmd.args.as_slice() {
                 [] => echo(
                     format!("sm_sunEnable = {}", format_opt(sm_sun.enabled)),
-                    &mut console,
-                    &mut line,
+                    console,
+                    line,
                 ),
                 [arg] => match parse_enable(arg) {
                     Some(v) => {
                         sm_sun.enabled = Some(v);
-                        echo(
-                            format!("sm_sunEnable = {}", u8::from(v)),
-                            &mut console,
-                            &mut line,
-                        );
+                        echo(format!("sm_sunEnable = {}", u8::from(v)), console, line);
                     }
-                    None => echo("usage: sm_sunEnable [0|1]".into(), &mut console, &mut line),
+                    None => echo("usage: sm_sunEnable [0|1]".into(), console, line),
                 },
-                _ => echo("usage: sm_sunEnable [0|1]".into(), &mut console, &mut line),
+                _ => echo("usage: sm_sunEnable [0|1]".into(), console, line),
             },
             _ => {}
         }

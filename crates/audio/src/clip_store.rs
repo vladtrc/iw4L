@@ -7,8 +7,6 @@ use std::time::Instant;
 use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
 use assets::NamespaceSoundIwd;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 
 use crate::media::PcmBuffer;
 use crate::media_queue::{ClipJob, MediaJobQueue, MediaPriority, QueueRefusal};
@@ -174,7 +172,7 @@ struct PreparedClipCacheInner {
 #[derive(Clone, Default)]
 struct PreparedClipCache(Arc<Mutex<PreparedClipCacheInner>>);
 
-#[derive(Resource, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ResidentClipCache {
     prepared: PreparedClipCache,
 }
@@ -316,7 +314,6 @@ impl Drop for ClipWorkers {
     }
 }
 
-#[derive(Resource)]
 pub struct ClipStore {
     service: MediaService,
 }
@@ -711,7 +708,7 @@ pub(crate) struct CueFeedbackEntry {
     pub handle: crate::cue::CueHandle,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct CueFeedback {
     pub cues: Vec<CueFeedbackEntry>,
     pub dropped: u64,

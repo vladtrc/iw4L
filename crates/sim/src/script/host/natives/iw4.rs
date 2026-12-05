@@ -3,7 +3,7 @@ mod saves;
 
 use super::super::args::string;
 use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "playersetstreamorigin", |_, _, _| {
@@ -32,14 +32,13 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     use Namespace::Function;
     saves::register(registry);
     registry.register(Function, "precachenightvisioncodeassets", |world, _, _| {
-        if !world.resource::<RoundScript>().loading {
+        if !world.round_script.loading {
             return Err(
                 "PrecacheNightvisionCodeAssets must be called before any wait statements".into(),
             );
         }
         world
-            .resource_mut::<RoundScript>()
-            .engine
+            .round_script.engine
             .night_vision_assets = true;
         Ok(Value::Undefined)
     });
@@ -77,7 +76,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let name = dvar_name(args)?;
         let value = dvar_value(args)?;
-        let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+        let runtime = &mut world.match_script;
         let slot = runtime.dvars.entry(name).or_default();
         if slot.is_empty() {
             *slot = value;
@@ -159,16 +158,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             String::new()
         };
         world
-            .resource_mut::<RoundScript>()
-            .server_info
+            .round_script.server_info
             .insert(name.clone());
-        let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+        let runtime = &mut world.match_script;
         if let std::collections::btree_map::Entry::Vacant(entry) = runtime.dvars.entry(name.clone())
         {
             entry.insert(value.clone());
             world
-                .resource_mut::<RoundScript>()
-                .server_info_defaults
+                .round_script.server_info_defaults
                 .insert(name, value);
         }
         Ok(Value::Undefined)
@@ -177,14 +174,13 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 
 pub(crate) fn precache(world: &mut World, kind: &'static str, name: String) -> Result<i32, String> {
     if let Some(&index) = world
-        .resource::<crate::script::MatchScript>()
-        .precached
+        .match_script.precached
         .get(&(kind, name.clone()))
     {
         return Ok(index);
     }
-    let loading = world.resource::<RoundScript>().loading;
-    let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+    let loading = world.round_script.loading;
+    let runtime = &mut world.match_script;
     if !loading {
         return Err(format!(
             "{kind} must be precached before any wait statements in the gametype or level script"
@@ -199,7 +195,7 @@ pub(crate) fn precache(world: &mut World, kind: &'static str, name: String) -> R
 }
 
 pub(crate) fn register_local_presentation_dvars(world: &mut World, local: Option<crate::ClientId>) {
-    let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+    let runtime = &mut world.match_script;
     runtime.local_presentation_dvars = true;
     if runtime.local_presentation_client != local {
         runtime.pending_local_dvars.clear();
@@ -231,10 +227,9 @@ fn set_script_dvar(world: &mut World, name: &str, value: &str) {
 
 fn set_dvar_source(world: &mut World, name: &str, value: &str, script: bool) {
     let name = name.to_ascii_lowercase();
-    let campaign = world
-        .get_resource::<RoundScript>()
+    let campaign = Some(&world.round_script)
         .is_some_and(|runtime| runtime.profile == asset_core::RuntimeProfile::Campaign);
-    let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+    let runtime = &mut world.match_script;
     let value = if runtime.local_presentation_dvars
         && let Some(setting) = crate::TargetBoxDvar::named(&name)
     {
@@ -268,15 +263,13 @@ fn set_dvar_source(world: &mut World, name: &str, value: &str, script: bool) {
 
 pub(crate) fn deliver_local_presentation_dvars(world: &mut World) {
     let Some(client) = world
-        .resource::<crate::script::MatchScript>()
-        .local_presentation_client
+        .match_script.local_presentation_client
     else {
         return;
     };
     let commands = std::mem::take(
         &mut world
-            .resource_mut::<crate::script::MatchScript>()
-            .pending_local_dvars,
+            .match_script.pending_local_dvars,
     );
     if crate::frame::FrameWorld::from_world(world)
         .client_meta(client)
@@ -289,8 +282,7 @@ pub(crate) fn deliver_local_presentation_dvars(world: &mut World) {
         set_dvar(world, setting.name(), &value);
     }
     let values: Vec<_> = world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .iter()
         .filter(|(name, _)| crate::TargetBoxDvar::named(name).is_some())
         .map(|(name, value)| (name.clone(), value.clone()))
@@ -308,8 +300,8 @@ pub(crate) fn deliver_local_presentation_dvars(world: &mut World) {
     }
 }
 
-fn runtime(world: &mut World) -> bevy_ecs::world::Mut<'_, RoundScript> {
-    world.resource_mut::<RoundScript>()
+fn runtime(world: &mut World) -> &mut RoundScript {
+    &mut world.round_script
 }
 
 fn dvar(world: &mut World, args: &[Value]) -> Result<String, String> {
@@ -320,8 +312,7 @@ fn dvar(world: &mut World, args: &[Value]) -> Result<String, String> {
     };
     let name = string(args, 0)?.to_ascii_lowercase();
     Ok(world
-        .resource_mut::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .get(&name)
         .cloned()
         .unwrap_or(fallback))
@@ -402,15 +393,13 @@ pub fn atof(text: &str) -> f64 {
 }
 
 pub(crate) fn campaign_shared_dvars(world: &World) -> Vec<(String, String)> {
-    if !world
-        .get_resource::<RoundScript>()
+    if !Some(&world.round_script)
         .is_some_and(|runtime| runtime.profile == asset_core::RuntimeProfile::Campaign)
     {
         return Vec::new();
     }
     world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .iter()
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()

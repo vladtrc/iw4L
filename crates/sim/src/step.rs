@@ -1,7 +1,7 @@
 use crate::bg::player_collision::{PlayerBodyClip, PlayerCollision, RootDynamics};
 use crate::frame::FrameWorld;
 
-use bevy_ecs::prelude::{Resource, World};
+use crate::SimWorld as World;
 use movement_iw4::{ANGLE2SHORT, SHORT2ANGLE, consume_player_events};
 
 use crate::bullet_collision::{LinkedBrushCollisionBrush, PLAYER_MAXS, PLAYER_MINS};
@@ -18,7 +18,7 @@ use crate::{TickEffects, TickResult};
 use playerstate_iw4::PlayerState;
 use playerstate_iw4::buttons;
 
-#[derive(Resource)]
+
 pub(crate) struct StepRequest {
     pub(crate) tick: Tick,
     pub(crate) input: TickInput,
@@ -37,10 +37,10 @@ pub(crate) fn run_frame(
     let _timing = perf::timing::SimulationTimer::start(tick.0);
     crate::script::preflight(ecs, tick)?;
     assert!(
-        !ecs.contains_resource::<StepRequest>(),
+        !ecs.step_request.is_some(),
         "simulation already has a pending frame"
     );
-    ecs.insert_resource(StepRequest {
+    ecs.step_request = Some(StepRequest {
         tick,
         input,
         msec: msec.clamp(1, 200),
@@ -54,7 +54,7 @@ pub(crate) fn run_frame(
     crate::script::apply_disconnects(ecs);
     crate::script::advance_mechanics(ecs);
     crate::script::advance_scheduler(ecs, msec.clamp(1, 200) as f32 / 1000.0);
-    if ecs.resource::<crate::script::RoundScript>().fault.is_none() {
+    if ecs.round_script.fault.is_none() {
         apply_script_signals_system(ecs);
         apply_actions_system(ecs);
         crate::script::sync_players(ecs);
@@ -73,10 +73,9 @@ pub(crate) fn run_frame(
         crate::script::host::players::campaign_damage::feedback(ecs);
         publish_snapshot_system(ecs);
     }
-    let request = ecs
-        .remove_resource::<StepRequest>()
+    let request = ecs.step_request.take()
         .expect("simulation request missing");
-    if let Some(fault) = ecs.resource::<crate::script::RoundScript>().fault.as_ref() {
+    if let Some(fault) = ecs.round_script.fault.as_ref() {
         return Err(fault.clone());
     }
     crate::campaign_checkpoint::process_pending(ecs);
@@ -86,8 +85,8 @@ pub(crate) fn run_frame(
 }
 
 fn apply_input_scoreboard(ecs: &mut World) {
-    let tick = ecs.resource::<StepRequest>().tick;
-    let Some(run) = ecs.get_resource::<crate::input_program::InputProgramRun>() else {
+    let tick = ecs.step_request.as_ref().expect("step_request").tick;
+    let Some(run) = ecs.input_program_run.as_ref() else {
         return;
     };
     let windows: Vec<_> = std::iter::once(run)
@@ -140,8 +139,8 @@ fn apply_script_signals_system(world: &mut World) {
                 frame.set_phase(MatchPhase::Intermission);
             }
             crate::script::MAP_RESTART => {
-                let tick = frame.ecs().resource::<StepRequest>().tick;
-                crate::script::restart_level(frame.ecs(), tick);
+                let tick = frame.world().step_request.as_ref().expect("step_request").tick;
+                crate::script::restart_level(frame.world(), tick);
             }
             name => crate::script::host::iw4_gametype::apply_level_notify(&mut frame, name),
         }
@@ -225,11 +224,11 @@ fn stuck_row(ps: &PlayerState) -> gamemode_iw4::StuckClient {
 }
 
 fn advance_time_system(world: &mut World) {
-    let samples = world.resource::<StepRequest>().input.shot_samples.clone();
+    let samples = world.step_request.as_ref().expect("step_request").input.shot_samples.clone();
     frame_world(world).set_lagcomp_commands(samples);
     let tick;
     {
-        let mut request = world.resource_mut::<StepRequest>();
+        let request = world.step_request.as_mut().expect("step_request");
         request.input.canonicalize();
         tick = request.tick;
     }
@@ -239,7 +238,7 @@ fn advance_time_system(world: &mut World) {
 }
 
 fn expire_transient_events_system(world: &mut World) {
-    let tick = world.resource::<StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     let mut frame = frame_world(world);
     frame.enter_kernel_phase(crate::gentity::KernelPhase::ExpireTransientEvents);
     frame.expire_dying_missiles(tick);
@@ -247,8 +246,8 @@ fn expire_transient_events_system(world: &mut World) {
 }
 
 fn apply_actions_system(world: &mut World) {
-    let tick = world.resource::<StepRequest>().tick;
-    let actions = world.resource::<StepRequest>().input.actions.clone();
+    let tick = world.step_request.as_ref().expect("step_request").tick;
+    let actions = world.step_request.as_ref().expect("step_request").input.actions.clone();
     let mut frame = frame_world(world);
     for (id, action) in &actions {
         if action_needs_player_row(action) {
@@ -272,9 +271,9 @@ fn apply_actions_system(world: &mut World) {
 
 fn run_players_system(ecs: &mut World) {
     let _span = perf::span_handle!("sim_players", "iw4l.sim").enter();
-    let tick = ecs.resource::<StepRequest>().tick;
+    let tick = ecs.step_request.as_ref().expect("step_request").tick;
     let level_time = crate::level_time_ms(tick);
-    let input = ecs.resource::<StepRequest>().input.clone();
+    let input = ecs.step_request.as_ref().expect("step_request").input.clone();
     let campaign_speed = crate::script::host::natives::iw4::saved::movement_speed(ecs);
     let sprint_unlimited = crate::script::host::natives::iw4::saved::sprint_unlimited(ecs);
     let mut world = frame_world(ecs);
@@ -335,19 +334,18 @@ fn run_players_system(ecs: &mut World) {
                 sprint_unlimited,
             );
             if let Some(slot) = world
-                .ecs()
-                .resource_mut::<crate::script::RoundScript>()
-                .players
+                .world()
+                .round_script.players
                 .get_mut(&id.0)
             {
                 slot.turret_attack_held = cmd.buttons & buttons::ATTACK != 0;
                 slot.movement_input = [cmd.forwardmove, cmd.rightmove];
             }
-            crate::script::player_commands(world.ecs(), id.0, cmd.buttons, old_buttons);
+            crate::script::player_commands(world.world(), id.0, cmd.buttons, old_buttons);
             let mut cmd = *cmd;
             crate::script_player::constrain_cmd(&mut world, *id, &mut cmd);
-            crate::script::hold_killcam_viewer(world.ecs(), *id, &mut cmd);
-            crate::script::select_location(world.ecs(), id.0, &mut cmd, old_buttons);
+            crate::script::hold_killcam_viewer(world.world(), *id, &mut cmd);
+            crate::script::select_location(world.world(), id.0, &mut cmd, old_buttons);
             if world
                 .client_meta(*id)
                 .is_some_and(|m| m.remote_missile.is_some())
@@ -522,13 +520,10 @@ fn run_players_system(ecs: &mut World) {
 
             for shot in shots {
                 world
-                    .ecs()
-                    .resource_mut::<StepRequest>()
-                    .accepted_shots
+                    .world()
+                    .step_request.as_mut().expect("step_request").accepted_shots
                     .push(shot);
-                if let Some(mut run) = world
-                    .ecs()
-                    .get_resource_mut::<crate::input_program::InputProgramRun>()
+                if let Some(run) = world.world().input_program_run.as_mut()
                     && let Some(actor) = run.actor_mut(*id)
                 {
                     actor.shots.push(shot);
@@ -538,8 +533,9 @@ fn run_players_system(ecs: &mut World) {
                 world.record_collision_history(tick, 0);
                 world.record_entity_collision_history(tick);
                 let scripted = world
-                    .ecs()
-                    .get_resource::<crate::input_program::InputProgramRun>()
+                    .world()
+                    .input_program_run
+                    .as_ref()
                     .is_some_and(|run| run.actor(*id).is_some());
                 if scripted {
                     let targets = world
@@ -558,9 +554,7 @@ fn run_players_system(ecs: &mut World) {
                             })
                         })
                         .collect();
-                    if let Some(mut run) = world
-                        .ecs()
-                        .get_resource_mut::<crate::input_program::InputProgramRun>()
+                    if let Some(run) = world.world().input_program_run.as_mut()
                         && let Some(actor) = run.actor_mut(*id)
                     {
                         actor
@@ -576,9 +570,7 @@ fn run_players_system(ecs: &mut World) {
                 let verdict_start = world.shot_collision_verdicts().len();
                 phase_trace(&mut world, tick, &emissions);
                 let verdicts = world.shot_collision_verdicts()[verdict_start..].to_vec();
-                if let Some(mut run) = world
-                    .ecs()
-                    .get_resource_mut::<crate::input_program::InputProgramRun>()
+                if let Some(run) = world.world().input_program_run.as_mut()
                     && let Some(actor) = run.actor_mut(*id)
                 {
                     actor.shot_verdicts.extend(verdicts);
@@ -591,9 +583,7 @@ fn run_players_system(ecs: &mut World) {
                 ..*command
             };
             let receipt_player = world.player(*id).copied();
-            if let Some(mut run) = world
-                .ecs()
-                .get_resource_mut::<crate::input_program::InputProgramRun>()
+            if let Some(run) = world.world().input_program_run.as_mut()
                 && let Some(actor) = run.actor_mut(*id)
                 && let Some(player) = receipt_player
             {
@@ -614,14 +604,14 @@ fn run_players_system(ecs: &mut World) {
     *world.old_buttons_mut() = original_buttons;
     *world.old_cmd_angles_mut() = original_angles;
 
-    crate::script::apply_player_links(world.ecs());
+    crate::script::apply_player_links(world.world());
     restamp_debug_move_look(&mut world, &input.actions);
 
     if allow_move {
         phase_stuck_in_client(&mut world);
     }
 
-    let mut request = ecs.resource_mut::<StepRequest>();
+    let request = ecs.step_request.as_mut().expect("step_request");
     if allow_move {
         request.input.cmds = consumed;
     }
@@ -646,8 +636,8 @@ fn apply_fall_damage(world: &mut FrameWorld, tick: Tick, id: ClientId, amount: i
 
 fn record_collision_state_system(ecs: &mut World) {
     let _span = perf::span_handle!("sim_collision_history", "iw4l.sim").enter();
-    let tick = ecs.resource::<StepRequest>().tick;
-    let msec = ecs.resource::<StepRequest>().msec;
+    let tick = ecs.step_request.as_ref().expect("step_request").tick;
+    let msec = ecs.step_request.as_ref().expect("step_request").msec;
     let mut world = frame_world(ecs);
     world.enter_kernel_phase(crate::gentity::KernelPhase::RecordCollisionState);
     world.record_collision_history(tick, msec);
@@ -655,8 +645,8 @@ fn record_collision_state_system(ecs: &mut World) {
 
 fn run_entity_types_system(ecs: &mut World) {
     let _span = perf::span_handle!("sim_entity_types", "iw4l.sim").enter();
-    let tick = ecs.resource::<StepRequest>().tick;
-    let msec = ecs.resource::<StepRequest>().msec;
+    let tick = ecs.step_request.as_ref().expect("step_request").tick;
+    let msec = ecs.step_request.as_ref().expect("step_request").msec;
     let mut world = frame_world(ecs);
     let allow_move = world.phase() == MatchPhase::Playing;
     world.enter_kernel_phase(crate::gentity::KernelPhase::RunEntityTypes);
@@ -676,8 +666,8 @@ fn run_entity_types_system(ecs: &mut World) {
 
 fn dispatch_touches_system(ecs: &mut World) {
     let _span = perf::span_handle!("sim_touches", "iw4l.sim").enter();
-    let tick = ecs.resource::<StepRequest>().tick;
-    let input = ecs.resource::<StepRequest>().input.clone();
+    let tick = ecs.step_request.as_ref().expect("step_request").tick;
+    let input = ecs.step_request.as_ref().expect("step_request").input.clone();
     let mut world = frame_world(ecs);
     let allow_move = world.phase() == MatchPhase::Playing;
     world.enter_kernel_phase(crate::gentity::KernelPhase::DispatchTouches);
@@ -712,8 +702,8 @@ fn dispatch_touches_system(ecs: &mut World) {
 }
 
 fn finalize_system(ecs: &mut World) {
-    let tick = ecs.resource::<StepRequest>().tick;
-    let input = ecs.resource::<StepRequest>().input.clone();
+    let tick = ecs.step_request.as_ref().expect("step_request").tick;
+    let input = ecs.step_request.as_ref().expect("step_request").input.clone();
     let mut world = frame_world(ecs);
     world.enter_kernel_phase(crate::gentity::KernelPhase::Finalize);
     for command in &input.cmds {
@@ -740,7 +730,7 @@ fn finalize_system(ecs: &mut World) {
 }
 
 fn publish_snapshot_system(ecs: &mut World) {
-    let tick = ecs.resource::<StepRequest>().tick;
+    let tick = ecs.step_request.as_ref().expect("step_request").tick;
     let mut world = frame_world(ecs);
     world.enter_kernel_phase(crate::gentity::KernelPhase::PublishSnapshot);
 
@@ -764,7 +754,7 @@ fn publish_snapshot_system(ecs: &mut World) {
     };
 
     let script_seats = crate::script::script_seats(ecs);
-    let mut runtime = ecs.resource_mut::<crate::script::RoundScript>();
+    let runtime = &mut ecs.round_script;
     let script_exit_level = std::mem::take(&mut runtime.exit_level);
     let campaign_level = runtime.next_campaign_level.take();
     effects.kicks = std::mem::take(&mut runtime.kicks)
@@ -772,7 +762,7 @@ fn publish_snapshot_system(ecs: &mut World) {
         .map(|(client, reason)| (ClientId(client), reason))
         .collect();
 
-    let mut request = ecs.resource_mut::<StepRequest>();
+    let request = ecs.step_request.as_mut().expect("step_request");
     let accepted_shots = std::mem::take(&mut request.accepted_shots);
     request.output = Some(TickResult {
         accepted_shots,
@@ -957,13 +947,13 @@ fn action_needs_player_row(action: &ClientAction) -> bool {
 fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &ClientAction) -> bool {
     match *action {
         ClientAction::CinematicDone { request_id } => {
-            crate::script::host::natives::cinematic::acknowledge(world.ecs(), id, request_id)
+            crate::script::host::natives::cinematic::acknowledge(world.world(), id, request_id)
         }
         ClientAction::SoundDone { request_id } => {
-            crate::script::host::audio::waits::acknowledge(world.ecs(), id, request_id)
+            crate::script::host::audio::waits::acknowledge(world.world(), id, request_id)
         }
         ClientAction::InputCommand { command } => {
-            crate::script::host::commands::execute(world.ecs(), id.0, command)
+            crate::script::host::commands::execute(world.world(), id.0, command)
         }
         ClientAction::JoinMatch => {
             let meta = world.client_meta_mut(id);
@@ -974,7 +964,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
             true
         }
         ClientAction::ChooseDefaultClass { index } => {
-            crate::script::answer_join(world.ecs(), id.0);
+            crate::script::answer_join(world.world(), id.0);
             choose_bot_class(world, id, index);
 
             true
@@ -982,11 +972,11 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
         ClientAction::MenuResponse { menu, response } => {
             let menu = crate::menu_response_text(&menu);
             let response = crate::menu_response_text(&response);
-            crate::script::note_team_answer(world.ecs(), id.0, menu);
+            crate::script::note_team_answer(world.world(), id.0, menu);
             if let Some(outcome) = answer_custom_class(world, id, menu, response) {
                 return outcome;
             } else {
-                crate::script::answer_menu(world.ecs(), id.0, menu, response);
+                crate::script::answer_menu(world.world(), id.0, menu, response);
             }
 
             true
@@ -1012,7 +1002,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
         }
         ClientAction::UseCopycat | ClientAction::SpawnClient => false,
         ClientAction::ActionSlot { slot } => {
-            crate::script::action_slot_command(world.ecs(), id.0, slot);
+            crate::script::action_slot_command(world.world(), id.0, slot);
 
             true
         }
@@ -1100,7 +1090,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
             true
         }
         ClientAction::SetProfile { profile, .. } => {
-            crate::script::set_profile(world.ecs(), id.0, profile)
+            crate::script::set_profile(world.world(), id.0, profile)
         }
         ClientAction::GiveKillstreak { name } => {
             if !world.bootstrap_ref().allow_debug_actions
@@ -1111,7 +1101,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
                 return false;
             }
             let name = crate::menu_response_text(&name);
-            crate::script::give_killstreak(world.ecs(), id.0, name)
+            crate::script::give_killstreak(world.world(), id.0, name)
         }
         ClientAction::ForceDeath => {
             if !world.bootstrap_ref().allow_debug_actions
@@ -1121,7 +1111,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
             {
                 return false;
             }
-            crate::script::force_death(world.ecs(), tick, id.0);
+            crate::script::force_death(world.world(), tick, id.0);
 
             true
         }
@@ -1130,7 +1120,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
                 return false;
             }
             if phase == MatchPhase::Playing && world.phase() == MatchPhase::Warmup {
-                if crate::script::host::iw4_gametype::force_match_start(world.ecs(), tick) {
+                if crate::script::host::iw4_gametype::force_match_start(world.world(), tick) {
                     return true;
                 }
                 crate::score::finish_prematch(world);
@@ -1205,7 +1195,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
         }
         ClientAction::EndGracePeriod => {
             world.bootstrap_ref().allow_debug_actions
-                && crate::script::host::iw4_gametype::end_grace_period(world.ecs())
+                && crate::script::host::iw4_gametype::end_grace_period(world.world())
         }
         ClientAction::ToggleProjectileFlight => {
             if !world.bootstrap_ref().allow_debug_actions || world.client_meta(id).is_none() {
@@ -1815,21 +1805,20 @@ fn apply_give_offhand(
 }
 
 fn choose_bot_class(world: &mut FrameWorld, id: ClientId, index: u8) {
-    let custom_classes = crate::script::bot_custom_classes_allowed(world.ecs());
+    let custom_classes = crate::script::bot_custom_classes_allowed(world.world());
     let bot_classes = &world.bootstrap_ref().bot_classes;
     let def = (!bot_classes.is_empty() && custom_classes)
         .then(|| bot_classes[index as usize % bot_classes.len()].clone())
         .filter(|def| !def.locked && validate_class_content(world, def).is_ok())
         .filter(|def| {
             world
-                .ecs_ref()
-                .resource::<crate::PersistentDataStore>()
-                .temporary_client(id)
+                .world_ref()
+                .persistent_data.temporary_client(id)
                 || crate::progression::validate_class(world, id, def).is_ok()
         });
     match def {
-        Some(def) => crate::script::choose_class(world.ecs(), id.0, &def),
-        None => crate::script::choose_default_class(world.ecs(), id.0, index),
+        Some(def) => crate::script::choose_class(world.world(), id.0, &def),
+        None => crate::script::choose_default_class(world.world(), id.0, index),
     }
 }
 
@@ -1846,7 +1835,7 @@ fn answer_custom_class(
         .strip_prefix("custom")
         .and_then(|n| n.parse::<u32>().ok())
         .and_then(|n| n.checked_sub(1))?;
-    let Some(def) = crate::script::personal_class(world.ecs(), id.0, crate::ClassId(slot)) else {
+    let Some(def) = crate::script::personal_class(world.world(), id.0, crate::ClassId(slot)) else {
         return Some(false);
     };
     if validate_class_content(world, &def)
@@ -1855,7 +1844,7 @@ fn answer_custom_class(
     {
         return Some(false);
     }
-    crate::script::choose_class(world.ecs(), id.0, &def);
+    crate::script::choose_class(world.world(), id.0, &def);
     Some(true)
 }
 
@@ -1888,8 +1877,8 @@ fn apply_select_class(
             false
         }
         Ok(def) => {
-            crate::script::answer_join(world.ecs(), id.0);
-            crate::script::choose_class(world.ecs(), id.0, &def);
+            crate::script::answer_join(world.world(), id.0);
+            crate::script::choose_class(world.world(), id.0, &def);
             let meta = world.client_meta_mut(id);
             meta.equipped_class = Some(class_id);
             meta.class_refusal = None;
@@ -2027,7 +2016,7 @@ pub(crate) fn script_slide(
     origin: [f32; 3],
     slide: &mut crate::script::host::mechanics::Slide,
 ) -> [f32; 3] {
-    let runtime = world.resource::<crate::script::RoundScript>();
+    let runtime = &world.round_script;
     let linked = |mut child: u64| {
         for _ in 0..runtime.entities.len() {
             if child == object {

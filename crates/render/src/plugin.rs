@@ -1,69 +1,76 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::configure_render_sets;
-use net::ClientSet;
+use frame::FrameState;
+use render_frontend::RenderFrontendState;
 
-use crate::diag::capture::CaptureQueue;
-use crate::diag::render_frame_diag::register_render_frame_diag;
+use crate::RenderState;
 
-pub struct RenderPlugin;
-
-impl Plugin for RenderPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<frame::ExitRequests>();
-        configure_render_sets(app);
-        app.add_plugins((
-            render_anim::RenderAnimPlugin,
-            render_fx::RenderFxPlugin,
-        ));
-        render_scene::register_scene(app);
-        app.add_plugins((
-            render_frontend::RenderPreparePlugin,
-            render_frontend::RenderAdaptersPlugin,
-            render_frontend::RenderAssemblePlugin,
-        ));
-        crate::native_adapter::register_gpu(app.world_mut());
-        app.init_resource::<crate::native_adapter::PublishedRenderFrame>()
-        .add_systems(
-            Update,
-            (
-                publish_overhead_posed_players.in_set(frame::InMatch),
-                publish_overhead_posed_models.in_set(frame::InMatch),
-            )
-                .after(frame::WorkerCmdSet::ModelPose)
-                .in_set(hud::OverheadPosedPlayerFramePublished)
-                .in_set(ClientSet::Present),
-        );
-
-        crate::diag::acceptance::register_acceptance_systems(app);
-        register_render_frame_diag(app.world_mut());
-        crate::resolution::register(app);
-        app.init_resource::<CaptureQueue>();
-        crate::native_adapter::register_products_transfer(app.world_mut(), transfer_products);
+pub fn update_overhead_posed_players(
+    frame: &FrameState,
+    anim: &render_anim::RenderAnimState,
+    net: &net::NetState,
+    hud: &mut hud::HudState,
+) {
+    if !frame.in_match() {
+        return;
+    }
+    let slots = &net.centity_slots;
+    let destination = &mut hud.overhead_names;
+    destination.by_entity.retain(|id, _| slots.contains_id(*id));
+    for state in destination.by_entity.values_mut() {
+        state.head = None;
+    }
+    for player in anim.posed_player_frame.iter() {
+        let Some(entity) = slots.entity_for_number(player.entnum) else {
+            continue;
+        };
+        let state = destination.by_entity.entry(entity).or_default();
+        state.head = Some(match player.head {
+            render_anim::PosedPlayerHead::Exact(world) => {
+                hud::OverheadPosedHead::ExactWorld(world.to_array())
+            }
+            render_anim::PosedPlayerHead::NoDObjOrHead => hud::OverheadPosedHead::NoDObjOrHead,
+        });
     }
 }
 
-fn transfer_products(main: &mut World, render: &mut render_gpu::NativeRenderShared) {
-    extract_gpu_load_progress(main, render);
-    crate::extract::extract_exact_colour(main, render);
-    crate::extract::extract_image_handles(main, render);
-    crate::extract::extract_postfx(main, render);
+pub fn update_overhead_posed_models(
+    frame: &FrameState,
+    anim: &render_anim::RenderAnimState,
+    hud: &mut hud::HudState,
+) {
+    if !frame.in_match() {
+        return;
+    }
+    hud.overhead_posed_models
+        .replace(anim.script_model_dobj_frame.iter());
+}
+
+pub(crate) fn transfer_products(
+    frontend: &mut RenderFrontendState,
+    render_state: &mut RenderState,
+    render: &mut render_gpu::NativeRenderShared,
+) {
+    extract_gpu_load_progress(frontend, render_state, render);
+    crate::extract::extract_exact_colour(render_state, render);
+    crate::extract::extract_image_handles(frontend, render);
+    crate::extract::extract_postfx(frontend, render_state, render);
     if render_gpu::geometry_diagnostic_enabled() {
-        crate::extract::extract_geometry(main, render);
+        crate::extract::extract_geometry(frontend, render);
     }
 }
 
-fn extract_gpu_load_progress(main_world: &mut World, render: &render_gpu::NativeRenderShared) {
+fn extract_gpu_load_progress(
+    frontend: &mut RenderFrontendState,
+    render_state: &mut RenderState,
+    render: &render_gpu::NativeRenderShared,
+) {
     let working_set = &render.working_set;
     let warmup = &render.warmup;
     let skin_failure = &render.skin_failure;
     let present_ack = &render.present_ack;
-    use render_frontend::prepare::scene::world_gpu::{GpuLoadProgress, OverlayWarmup};
+    use render_frontend::prepare::scene::world_gpu::OverlayWarmup;
 
-    **main_world.resource_mut::<crate::native_adapter::ColourWorkingSet>() = *working_set;
-    let Some(mut progress) = main_world.get_resource_mut::<GpuLoadProgress>() else {
-        return;
-    };
+    render_state.colour_working_set = *working_set;
+    let progress = &mut frontend.gpu_load_progress;
     progress.skin_failure = skin_failure.reason;
     progress.presented_at = present_ack.at;
     progress.waiting_n = warmup.total.saturating_sub(warmup.ready);
@@ -75,37 +82,4 @@ fn extract_gpu_load_progress(main_world: &mut World, render: &render_gpu::Native
     };
     progress.working_hits = working_set.hits;
     progress.working_not_ready = working_set.pipeline_not_ready;
-}
-
-fn publish_overhead_posed_players(
-    source: Res<render_anim::PosedPlayerFrame>,
-    slots: Res<net::CEntitySlots>,
-    mut destination: Query<&mut hud::OverheadNameState>,
-) {
-    for mut state in &mut destination {
-        state.head = None;
-    }
-    for player in source.iter() {
-        let Some(entity) = slots.entity_for_number(player.entnum) else {
-            continue;
-        };
-        let Ok(mut state) = destination.get_mut(entity) else {
-            continue;
-        };
-        state.head = Some(match player.head {
-            render_anim::PosedPlayerHead::Exact(world) => {
-                hud::OverheadPosedHead::ExactWorld(world.to_array())
-            }
-            render_anim::PosedPlayerHead::NoDObjOrHead => hud::OverheadPosedHead::NoDObjOrHead,
-        });
-    }
-}
-
-fn publish_overhead_posed_models(
-    source: Res<render_anim::ScriptModelDObjFrame>,
-    mut destination: Option<ResMut<hud::OverheadPosedModelFrame>>,
-) {
-    if let Some(destination) = destination.as_mut() {
-        destination.replace(source.iter());
-    }
 }

@@ -6,7 +6,7 @@ use crate::frame::FrameWorld;
 use crate::script::runtime::{raise, run_now};
 use crate::script::{Arc, BTreeMap, Fault, Location, RoundScript, Value, VecDeque};
 use crate::world::ClientId;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 const CONNECT: &str = "maps/mp/gametypes/_callbacksetup::codecallback_playerconnect";
 const DISCONNECT: &str = "maps/mp/gametypes/_callbacksetup::codecallback_playerdisconnect";
@@ -16,13 +16,12 @@ pub(crate) const LAST_STAND: &str =
     "maps/mp/gametypes/_callbacksetup::codecallback_playerlaststand";
 
 pub fn now_ms(world: &World) -> i64 {
-    i64::from(world.resource::<crate::step::StepRequest>().tick.0) * i64::from(crate::MATCH_TICK_MS)
+    i64::from(world.step_request.as_ref().expect("step_request").tick.0) * i64::from(crate::MATCH_TICK_MS)
 }
 
 pub(crate) fn player_object(world: &World, client: u32) -> Value {
     world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .get(&client)
         .map_or(Value::Undefined, |slot| Value::Object(slot.object))
 }
@@ -38,7 +37,7 @@ pub(crate) fn player_damage_from(
     attacker: Option<Value>,
     inflictor: Option<Value>,
 ) -> bool {
-    if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+    if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
         return campaign_damage::apply(world, tick, hit, attacker);
     }
     if crate::script_player::god_mode(&FrameWorld::from_world(world), hit.victim) {
@@ -48,7 +47,7 @@ pub(crate) fn player_damage_from(
     let Value::Object(object) = victim else {
         return false;
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if !runtime.entities[&object].accepts_damage(hit.flags)
         || runtime.engine.players_ignore_radius_damage
             && hit.flags & crate::script_player::IDFLAGS_RADIUS != 0
@@ -82,10 +81,10 @@ pub(crate) fn player_damage_from(
         Value::string(hitloc),
         Value::Int(0),
     ];
-    world.resource_mut::<RoundScript>().current_hit = Some(hit.clone());
+    world.round_script.current_hit = Some(hit.clone());
     let now = i64::from(tick.0) * i64::from(crate::MATCH_TICK_MS);
     let result = run_now(world, DAMAGE, victim, args, now);
-    world.resource_mut::<RoundScript>().current_hit = None;
+    world.round_script.current_hit = None;
     if result.is_ok() {
         // Deaths from this hit are settled before the caller continues.
         settle_deaths(world);
@@ -94,15 +93,14 @@ pub(crate) fn player_damage_from(
 }
 
 pub(crate) fn crush_player(world: &mut World, victim: ClientId, pusher: u64, point: [f32; 3]) {
-    if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+    if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
         if !world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .contains_key(&pusher)
         {
             return;
         }
-        let tick = world.resource::<crate::step::StepRequest>().tick;
+        let tick = world.step_request.as_ref().expect("step_request").tick;
         campaign_damage::apply(
             world,
             tick,
@@ -132,7 +130,7 @@ pub(crate) fn crush_player(world: &mut World, victim: ClientId, pusher: u64, poi
     let Value::Object(object) = target else {
         return;
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if !runtime.entities[&object].accepts_damage(0) || !runtime.entities.contains_key(&pusher) {
         return;
     }
@@ -156,14 +154,13 @@ pub(crate) fn crush_player(world: &mut World, victim: ClientId, pusher: u64, poi
 
 fn world_entity(world: &World) -> Value {
     world
-        .resource::<RoundScript>()
-        .engine
+        .round_script.engine
         .world
         .map_or(Value::Undefined, Value::Object)
 }
 
 pub(crate) fn damage_entity(world: &World, value: Option<&Value>) -> Value {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     match value {
         Some(Value::Object(object))
             if runtime.entities.contains_key(object)
@@ -179,8 +176,7 @@ fn damage_inflictor(world: &mut World, hit: &crate::script_player::Hit) -> Optio
     match hit.inflictor? {
         crate::script_player::HitInflictor::Projectile(id) => projectile_entity(world, id, hit),
         crate::script_player::HitInflictor::ScriptModel(presence) => world
-            .resource::<RoundScript>()
-            .presented_by(presence)
+            .round_script.presented_by(presence)
             .map(Value::Object),
     }
 }
@@ -190,7 +186,7 @@ fn projectile_entity(
     id: crate::ProjectileId,
     hit: &crate::script_player::Hit,
 ) -> Option<Value> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let object = runtime
         .entities
         .iter()
@@ -231,8 +227,7 @@ pub(crate) fn flashbang(
 
 pub(crate) fn owe(world: &mut World, client: u32, callback: &'static str, args: Vec<Value>) {
     world
-        .resource_mut::<RoundScript>()
-        .deaths
+        .round_script.deaths
         .push_back((client, callback, args));
 }
 
@@ -271,7 +266,7 @@ pub(crate) fn force_death(world: &mut World, tick: crate::Tick, client: u32) {
 }
 
 fn profile_data(world: &World, profile: crate::PlayerProfile) -> Option<Vec<(Vec<Value>, Value)>> {
-    let tables = &world.resource::<RoundScript>().tables;
+    let tables = &world.round_script.tables;
     let titles = super::tables::table(tables, "mp/cardTitleTable.csv")?;
     let emblems = super::tables::table(tables, "mp/cardIconTable.csv")?;
     let streaks = super::tables::table(tables, "mp/killstreakTable.csv")?;
@@ -311,7 +306,7 @@ pub(crate) fn prepare_card(
     title: u32,
     icon: u32,
 ) -> Result<(), String> {
-    let tables = &world.resource::<RoundScript>().tables;
+    let tables = &world.round_script.tables;
     let title_name = super::tables::table(tables, "mp/cardTitleTable.csv")
         .and_then(|table| table.cell(title as usize, 0))
         .filter(|s| !s.is_empty())
@@ -344,7 +339,7 @@ pub(crate) fn prepare_round_stats(
     kills: i32,
     deaths: i32,
 ) -> Result<(), String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let object = runtime
         .players
         .get(&client)
@@ -387,7 +382,7 @@ pub(crate) fn validate_streak(
     if !(0..=25).contains(&prep.count) || prep.owned.len() > 3 {
         return Err("invalid prepared streak count or inventory".into());
     }
-    let tables = &world.resource::<RoundScript>().tables;
+    let tables = &world.round_script.tables;
     let table =
         super::tables::table(tables, "mp/killstreakTable.csv").ok_or("missing killstreak table")?;
     let cost = |name: &str| -> Option<i32> {
@@ -416,7 +411,7 @@ pub(crate) fn validate_streak(
 }
 
 pub(crate) fn apply_streak_preparations(world: &mut World) {
-    let Some(pending) = world.remove_resource::<crate::input_program::PendingInputStreaks>() else {
+    let Some(pending) = world.pending_input_streaks.take() else {
         return;
     };
     for (client, prep) in pending.0 {
@@ -430,7 +425,7 @@ pub(crate) fn apply_streak_preparations(world: &mut World) {
                 },
                 error,
             );
-            world.resource_mut::<RoundScript>().fault = Some(fault);
+            world.round_script.fault = Some(fault);
             return;
         }
     }
@@ -470,7 +465,7 @@ fn prepare_streak(
     )
     .map_err(|e| format!("{e:?}"))?;
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let Value::Array(pers) = runtime.object_field(object, "pers") else {
             return Err("missing player pers".into());
         };
@@ -495,7 +490,7 @@ fn prepare_streak(
 }
 
 pub(crate) fn streak_state(world: &World, client: u32) -> crate::input_program::InputStreakState {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let read_field = |object: u64, name: &str| {
         let name = name.to_ascii_lowercase();
         runtime
@@ -599,7 +594,7 @@ pub(crate) fn give_killstreak(world: &mut World, client: u32, name: &str) -> boo
 pub(crate) fn settle_deaths(world: &mut World) {
     let now = now_ms(world);
     loop {
-        let Some((client, callback, args)) = world.resource_mut::<RoundScript>().deaths.pop_front()
+        let Some((client, callback, args)) = world.round_script.deaths.pop_front()
         else {
             return;
         };
@@ -609,7 +604,7 @@ pub(crate) fn settle_deaths(world: &mut World) {
         }
         if callback == KILLED {
             let attacker = args.get(1).cloned().unwrap_or(Value::Undefined);
-            if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+            if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
                 let cause = args.get(3).cloned().unwrap_or(Value::Undefined);
                 let weapon = args
                     .get(4)
@@ -658,7 +653,7 @@ pub(crate) fn answer_menu(world: &mut World, client: u32, menu: &str, response: 
 }
 
 pub(crate) fn answer_join(world: &mut World, client: u32) {
-    if world.resource_mut::<RoundScript>().joined.insert(client) {
+    if world.round_script.joined.insert(client) {
         push_answer(
             world,
             client,
@@ -674,14 +669,13 @@ pub(crate) fn answer_join(world: &mut World, client: u32) {
 
 pub(crate) fn note_team_answer(world: &mut World, client: u32, menu: &str) {
     if menu == TEAM_MENU {
-        world.resource_mut::<RoundScript>().joined.insert(client);
+        world.round_script.joined.insert(client);
     }
 }
 
 fn push_answer(world: &mut World, client: u32, answer: MenuAnswer) {
     world
-        .resource_mut::<RoundScript>()
-        .menu_answers
+        .round_script.menu_answers
         .entry(client)
         .or_default()
         .push_back(answer);
@@ -693,8 +687,7 @@ pub(crate) fn bot_custom_classes_allowed(world: &World) -> bool {
 
 pub(crate) fn choose_default_class(world: &mut World, client: u32, index: u8) {
     world
-        .resource_mut::<RoundScript>()
-        .selected_classes
+        .round_script.selected_classes
         .remove(&client);
     let policy = crate::script::families::policy_for_world(world);
     let response = policy.default_classes[index as usize % policy.default_classes.len()].to_owned();
@@ -703,8 +696,7 @@ pub(crate) fn choose_default_class(world: &mut World, client: u32, index: u8) {
 
 pub fn stand_in_for(world: &mut World, slot: usize, weapon: u32) -> Option<u32> {
     let realm = world
-        .resource::<RoundScript>()
-        .program
+        .round_script.program
         .as_ref()
         .map_or(crate::script::FamilyId::IW4, |p| p.rules());
     let frame = FrameWorld::from_world(world);
@@ -712,7 +704,7 @@ pub fn stand_in_for(world: &mut World, slot: usize, weapon: u32) -> Option<u32> 
     if setup.realm == realm {
         return None;
     }
-    (crate::script::families::policy_for_world(frame.ecs_ref()).foreign_weapon)(
+    (crate::script::families::policy_for_world(frame.world_ref()).foreign_weapon)(
         &frame, slot, weapon,
     )
 }
@@ -721,7 +713,7 @@ fn bridge_class_weapon(world: &mut World, client: u32, slot: usize, weapon: u32)
     let Some(stand_in) = stand_in_for(world, slot, weapon) else {
         return;
     };
-    let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+    let runtime = &mut world.match_script;
     let bridge = runtime.weapon_bridge.entry(client).or_default();
     bridge.retain(|(from, _)| *from != stand_in);
     bridge.push((stand_in, weapon));
@@ -729,8 +721,7 @@ fn bridge_class_weapon(world: &mut World, client: u32, slot: usize, weapon: u32)
 
 fn offhand_stand_in(world: &mut World, weapon: u32) -> Option<u32> {
     let realm = world
-        .resource::<RoundScript>()
-        .program
+        .round_script.program
         .as_ref()
         .map_or(crate::script::FamilyId::IW4, |p| p.rules());
     let frame = FrameWorld::from_world(world);
@@ -758,7 +749,7 @@ fn bridge_offhand(world: &mut World, client: u32, weapon: u32) {
     let Some(stand_in) = offhand_stand_in(world, weapon) else {
         return;
     };
-    let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+    let runtime = &mut world.match_script;
     let bridge = runtime.weapon_bridge.entry(client).or_default();
     bridge.retain(|(from, _)| *from != stand_in);
     bridge.push((stand_in, weapon));
@@ -811,8 +802,7 @@ pub(crate) fn insertion_light(
         .iter()
         .find(|(flare, _)| *flare == effect)?;
     world
-        .resource::<RoundScript>()
-        .insertion_spots
+        .round_script.insertion_spots
         .iter()
         .find(|(spot, _)| {
             spot.iter()
@@ -836,8 +826,7 @@ pub(crate) fn note_insertion_throw(
     }
     let model: Arc<str> = format!("{}{native}", crate::WEAPON_MODEL_PREFIX).into();
     world
-        .resource_mut::<RoundScript>()
-        .thrown_insertions
+        .round_script.thrown_insertions
         .insert(client, (model, grenade));
 }
 
@@ -846,8 +835,7 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
         return;
     }
     let origin = match world
-        .resource_mut::<RoundScript>()
-        .object_field(object, "origin")
+        .round_script.object_field(object, "origin")
     {
         Value::Vector(origin) => origin,
         _ => return,
@@ -856,8 +844,7 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
         a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() <= reach * reach
     };
     let placed = world
-        .resource::<RoundScript>()
-        .insertion_spots
+        .round_script.insertion_spots
         .iter()
         .find(|(spot, _)| near(*spot, origin, 1.0))
         .map(|(_, model)| model.clone());
@@ -865,8 +852,7 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
         Some(model) => model,
         None => {
             let throwers: Vec<u32> = world
-                .resource::<RoundScript>()
-                .thrown_insertions
+                .round_script.thrown_insertions
                 .keys()
                 .copied()
                 .collect();
@@ -876,7 +862,7 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
                     .player(ClientId(client))
                     .is_some_and(|ps| near(ps.origin, origin, INSERTION_PLANT_REACH))
             });
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let Some((model, grenade)) =
                 thrower.and_then(|client| runtime.thrown_insertions.remove(&client))
             else {
@@ -892,7 +878,7 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
             model
         }
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let Some(entity) = runtime.entities.get_mut(&object) else {
         return;
     };
@@ -911,7 +897,7 @@ fn bridge_insertion_carrier(world: &mut World, client: u32, weapon: u32) {
     if weapon == 0 || FrameWorld::from_world(world).weapon_script_name(stand_in) != INSERTION {
         return;
     }
-    let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+    let runtime = &mut world.match_script;
     let bridge = runtime.weapon_bridge.entry(client).or_default();
     bridge.retain(|(from, _)| *from != carrier);
     bridge.push((carrier, weapon));
@@ -935,7 +921,7 @@ fn mark_t6_offhands(world: &mut World, client: u32, class: &crate::ClassDef) {
     let Value::Object(player) = player_object(world, client) else {
         return;
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.set_object_field(player, "t6lethal", lethal);
     runtime.set_object_field(player, "t6tactical", tactical);
 }
@@ -964,8 +950,7 @@ pub(crate) fn give_carried_insertion(
 
 pub(crate) fn bridged_weapon(world: &World, client: u32, weapon: u32) -> u32 {
     world
-        .resource::<crate::script::MatchScript>()
-        .weapon_bridge
+        .match_script.weapon_bridge
         .get(&client)
         .and_then(|bridge| bridge.iter().find(|(from, _)| *from == weapon))
         .map_or(weapon, |(_, native)| *native)
@@ -973,8 +958,7 @@ pub(crate) fn bridged_weapon(world: &World, client: u32, weapon: u32) -> u32 {
 
 pub fn script_weapon(world: &mut World, client: u32, weapon: u32) -> u32 {
     if let Some(stand_in) = world
-        .resource::<crate::script::MatchScript>()
-        .weapon_bridge
+        .match_script.weapon_bridge
         .get(&client)
         .and_then(|bridge| bridge.iter().find(|(_, native)| *native == weapon))
         .map(|(stand_in, _)| *stand_in)
@@ -985,8 +969,7 @@ pub fn script_weapon(world: &mut World, client: u32, weapon: u32) -> u32 {
     // setup (for example, camouflage variants). Preserve the class bridge when
     // a script resolves that configuration back through its authored name.
     let bridge = world
-        .resource::<crate::script::MatchScript>()
-        .weapon_bridge
+        .match_script.weapon_bridge
         .get(&client)
         .cloned()
         .unwrap_or(Vec::new());
@@ -1003,8 +986,7 @@ pub fn script_weapon(world: &mut World, client: u32, weapon: u32) -> u32 {
         .is_some_and(|facts| facts.require_lock_to_fire && matches!(facts.missile_guidance, 1 | 3));
     if needs_lock_bridge
         && world
-            .resource::<RoundScript>()
-            .players
+            .round_script.players
             .contains_key(&client)
         && let Some(stand_in) = stand_in_for(world, 1, weapon)
     {
@@ -1020,17 +1002,15 @@ pub fn personal_class(
     class: crate::ClassId,
 ) -> Option<crate::ClassDef> {
     world
-        .resource::<crate::script::MatchScript>()
-        .personal_classes
+        .match_script.personal_classes
         .get(&(client, class.0))
         .cloned()
 }
 
 pub(crate) fn selected_camouflage(world: &World, client: u32, weapon: u32) -> Option<u8> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let class = world
-        .resource::<crate::script::MatchScript>()
-        .personal_classes
+        .match_script.personal_classes
         .get(&(client, *runtime.selected_classes.get(&client)?))?;
     [class.primary, class.secondary]
         .iter()
@@ -1040,16 +1020,13 @@ pub(crate) fn selected_camouflage(world: &World, client: u32, weapon: u32) -> Op
 
 pub(crate) fn choose_class(world: &mut World, client: u32, class: &crate::ClassDef) {
     world
-        .resource_mut::<RoundScript>()
-        .selected_classes
+        .round_script.selected_classes
         .insert(client, class.id.0);
     world
-        .resource_mut::<crate::script::MatchScript>()
-        .personal_classes
+        .match_script.personal_classes
         .insert((client, class.id.0), class.clone());
     world
-        .resource_mut::<crate::script::MatchScript>()
-        .weapon_bridge
+        .match_script.weapon_bridge
         .remove(&client);
     bridge_class_weapon(world, client, 0, class.primary);
     bridge_class_weapon(world, client, 1, class.secondary);
@@ -1187,7 +1164,7 @@ fn menu_kind(menu: &str) -> Option<bool> {
 fn deliver_answers(world: &mut World, client: u32) {
     // Scripts may bypass automatic team selection. Explicit choices remain
     // ordered input even when another menu is already open.
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let Some(slot) = runtime.players.get(&client) else {
         return;
     };
@@ -1212,12 +1189,12 @@ fn deliver_answers(world: &mut World, client: u32) {
         })
         .unwrap_or(0);
     if skipped > 0 {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         if let Some(queue) = runtime.menu_answers.get_mut(&client) {
             queue.drain(..skipped);
         }
     }
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let Some(slot) = runtime.players.get(&client) else {
         return;
     };
@@ -1233,7 +1210,7 @@ fn deliver_answers(world: &mut World, client: u32) {
         return;
     }
     let object = slot.object;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let answer = runtime
         .menu_answers
         .get_mut(&client)
@@ -1242,7 +1219,7 @@ fn deliver_answers(world: &mut World, client: u32) {
     let slot = runtime.players.get_mut(&client).expect("checked above");
     slot.menu = None;
     if let Err(message) = super::natives::player::write_class_data(world, client, &answer.data) {
-        world.resource_mut::<RoundScript>().fault = Some(Fault::at(
+        world.round_script.fault = Some(Fault::at(
             &Location {
                 module: "<engine>".into(),
                 function: "class selection".into(),
@@ -1352,7 +1329,7 @@ impl PlayerSlot {
 }
 
 pub(crate) fn script_seats(world: &World) -> Vec<(ClientId, crate::ScriptSeat)> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let final_kill = level_flag(runtime, "showingfinalkillcam");
     runtime
         .players
@@ -1393,13 +1370,11 @@ const RADAR_FIELDS: [&str; 3] = ["hasradar", "radarmode", "isradarblocked"];
 
 pub(crate) fn publish_radar(world: &mut World) {
     let constant = world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .get(crate::CONSTANT_RADAR_DVAR)
         .is_some_and(|value| value.trim().parse::<i32>().is_ok_and(|on| on != 0));
     let rows: Vec<(u32, bool, crate::RadarMode, bool)> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .iter()
         .map(|(client, slot)| (*client, slot.has_radar, slot.radar_mode, slot.radar_blocked))
         .collect();
@@ -1408,7 +1383,7 @@ pub(crate) fn publish_radar(world: &mut World) {
             Some(Value::String(team)) => team.to_string(),
             _ => String::new(),
         };
-        let engine = &world.resource::<RoundScript>().engine;
+        let engine = &world.round_script.engine;
         let team_on = engine.team_radar.get(&team).is_some_and(|on| *on != 0);
         let team_blocked = engine.team_radar_blocked.contains(&team);
         let radar = if blocked || team_blocked {
@@ -1460,7 +1435,7 @@ fn store_seat_field(seat: &mut crate::ScriptSeat, name: &str, value: &Value) -> 
 }
 
 pub(crate) fn apply_disconnects(world: &mut World) {
-    let disconnects = std::mem::take(&mut world.resource_mut::<RoundScript>().disconnects);
+    let disconnects = std::mem::take(&mut world.round_script.disconnects);
     for client in disconnects {
         FrameWorld::from_world(world).retire_client(ClientId(client));
     }
@@ -1470,10 +1445,9 @@ pub(crate) fn disconnect_player(world: &mut World, client: u32) {
     super::triggers::release_client_claims(world, client);
     {
         world
-            .resource_mut::<RoundScript>()
-            .selected_classes
+            .round_script.selected_classes
             .remove(&client);
-        let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+        let runtime = &mut world.match_script;
         runtime
             .personal_classes
             .retain(|(owner, _), _| *owner != client);
@@ -1483,14 +1457,13 @@ pub(crate) fn disconnect_player(world: &mut World, client: u32) {
         }
     }
     let Some(slot) = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .get(&client)
         .cloned()
     else {
         return;
     };
-    if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Multiplayer {
+    if world.round_script.profile == asset_core::RuntimeProfile::Multiplayer {
         let now = now_ms(world);
         let _ = run_now(
             world,
@@ -1501,19 +1474,16 @@ pub(crate) fn disconnect_player(world: &mut World, client: u32) {
         );
     }
     world
-        .resource_mut::<crate::PersistentDataStore>()
-        .unbind(crate::ClientId(client));
+        .persistent_data.unbind(crate::ClientId(client));
     if world
-        .resource::<crate::script::MatchScript>()
-        .local_presentation_client
+        .match_script.local_presentation_client
         == Some(ClientId(client))
     {
         world
-            .resource_mut::<crate::script::MatchScript>()
-            .pending_local_dvars
+            .match_script.pending_local_dvars
             .clear();
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.players.remove(&client);
     runtime.menu_answers.remove(&client);
     runtime.joined.remove(&client);
@@ -1531,9 +1501,9 @@ pub(crate) fn disconnect_player(world: &mut World, client: u32) {
 }
 
 pub(crate) fn sync_players(world: &mut World) {
-    let request = world.resource::<crate::step::StepRequest>();
+    let request = world.step_request.as_ref().expect("step_request");
     let now = i64::from(request.tick.0) * i64::from(crate::MATCH_TICK_MS);
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if runtime.program.is_none() || runtime.fault.is_some() || !runtime.started {
         return;
     }
@@ -1559,20 +1529,19 @@ pub(crate) fn sync_players(world: &mut World) {
     };
     for (client, joined) in clients {
         let slot = world
-            .resource::<RoundScript>()
-            .players
+            .round_script.players
             .get(&client)
             .cloned();
         match slot {
             Some(slot) if !slot.begun && joined => {
                 raise(world, Value::Object(slot.object), "begin", Vec::new());
-                if let Some(slot) = world.resource_mut::<RoundScript>().players.get_mut(&client) {
+                if let Some(slot) = world.round_script.players.get_mut(&client) {
                     slot.begun = true;
                 }
             }
             Some(_) => {}
             None => {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 let object = match runtime.create_player(client) {
                     Ok(object) => object,
                     Err(message) => {
@@ -1591,13 +1560,12 @@ pub(crate) fn sync_players(world: &mut World) {
                 runtime.players.insert(client, PlayerSlot::new(object));
                 let kept = runtime.restored_pers.remove(&client);
                 let pers = match kept {
-                    Some(kept) => super::restart::attach(&mut runtime, kept),
+                    Some(kept) => super::restart::attach(runtime, kept),
                     None => super::arrays::new_array(world, Vec::new()),
                 };
                 match pers {
                     Ok(pers) => world
-                        .resource_mut::<RoundScript>()
-                        .set_object_field(object, "pers", pers),
+                        .round_script.set_object_field(object, "pers", pers),
                     Err(_) => return,
                 }
                 if run_now(world, CONNECT, Value::Object(object), Vec::new(), now).is_err() {
@@ -1627,8 +1595,7 @@ fn client_name(name: &[u8]) -> String {
 pub(crate) fn load_field(world: &mut World, client: u32, name: &str) -> Option<Value> {
     if name == "laststand" {
         return world
-            .resource::<RoundScript>()
-            .players
+            .round_script.players
             .get(&client)
             .map(|slot| slot.last_stand.map(Value::Int).unwrap_or(Value::Undefined));
     }
@@ -1638,21 +1605,21 @@ pub(crate) fn load_field(world: &mut World, client: u32, name: &str) -> Option<V
     }
     let id = ClientId(client);
     if name == "sessionstate" {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         return runtime
             .players
             .get(&client)
             .map(|slot| Value::String(slot.sessionstate.clone().into()));
     }
     if SEAT_FIELDS.contains(&name) {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         return runtime
             .players
             .get(&client)
             .map(|slot| load_seat_field(&slot.seat, name));
     }
     if RADAR_FIELDS.contains(&name) {
-        let slot = world.resource::<RoundScript>().players.get(&client)?;
+        let slot = world.round_script.players.get(&client)?;
         return Some(match name {
             "hasradar" => Value::Int(slot.has_radar.into()),
             "isradarblocked" => Value::Int(slot.radar_blocked.into()),
@@ -1685,18 +1652,17 @@ pub(crate) fn load_field(world: &mut World, client: u32, name: &str) -> Option<V
 }
 
 pub fn entity_field(world: &mut World, id: u64, name: &str) -> Value {
-    if let Some(client) = world.resource::<RoundScript>().player_client(id)
+    if let Some(client) = world.round_script.player_client(id)
         && let Some(value) = load_field(world, client, name)
     {
         return value;
     }
-    world.resource_mut::<RoundScript>().object_field(id, name)
+    world.round_script.object_field(id, name)
 }
 
 pub(crate) fn alive_on_team(world: &mut World, team: &str) -> i32 {
     let clients: Vec<u32> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .iter()
         .filter(|(_, slot)| &*slot.sessionstate == "playing")
         .map(|(client, _)| *client)
@@ -1733,13 +1699,13 @@ pub(crate) fn store_field(
         } else {
             Some(int(value)?)
         };
-        if let Some(slot) = world.resource_mut::<RoundScript>().players.get_mut(&client) {
+        if let Some(slot) = world.round_script.players.get_mut(&client) {
             slot.last_stand = value;
         }
         return Ok(true);
     }
     if SEAT_FIELDS.contains(&name) {
-        if let Some(slot) = world.resource_mut::<RoundScript>().players.get_mut(&client) {
+        if let Some(slot) = world.round_script.players.get_mut(&client) {
             store_seat_field(&mut slot.seat, name, value)?;
         }
         return Ok(true);
@@ -1759,7 +1725,7 @@ pub(crate) fn store_field(
             Some(_) => false,
             None => int(value)? != 0,
         };
-        if let Some(slot) = world.resource_mut::<RoundScript>().players.get_mut(&client) {
+        if let Some(slot) = world.round_script.players.get_mut(&client) {
             match (name, mode) {
                 (_, Some(mode)) => slot.radar_mode = mode,
                 ("hasradar", _) => slot.has_radar = on,
@@ -1776,7 +1742,7 @@ pub(crate) fn store_field(
             if !matches!(&**state, "playing" | "dead" | "spectator" | "intermission") {
                 return Err(format!("invalid sessionstate '{state}'"));
             }
-            if let Some(slot) = world.resource_mut::<RoundScript>().players.get_mut(&client) {
+            if let Some(slot) = world.round_script.players.get_mut(&client) {
                 slot.sessionstate = state.clone().into();
             }
         }
@@ -1914,7 +1880,7 @@ pub(crate) fn link_player(world: &mut World, client: u32, link: PlayerLink) {
             ps.link_flags &= !playerstate_iw4::LINK_FLAGS_WEAPON_VIEW_ONLY;
         }
     }
-    if let Some(slot) = world.resource_mut::<RoundScript>().players.get_mut(&client) {
+    if let Some(slot) = world.round_script.players.get_mut(&client) {
         slot.link = Some(link);
     }
 }
@@ -1922,16 +1888,14 @@ pub(crate) fn link_player(world: &mut World, client: u32, link: PlayerLink) {
 pub(crate) fn unlink_player(world: &mut World, client: u32) {
     let id = ClientId(client);
     let link = world
-        .resource_mut::<RoundScript>()
-        .players
+        .round_script.players
         .get_mut(&client)
         .and_then(|slot| slot.link.take());
     let upright = link
         .as_ref()
         .is_some_and(|link| link.view != LinkView::WeaponDelta)
         && world
-            .resource::<RoundScript>()
-            .players
+            .round_script.players
             .get(&client)
             .is_some_and(|slot| slot.ground_reference.entity.is_none());
     let mut frame = FrameWorld::from_world(world);
@@ -1970,12 +1934,10 @@ fn scale_rotation(m: [[f32; 3]; 3], fraction: f32) -> [[f32; 3]; 3] {
 /// a `PM_TYPE_NORMAL_LINKED` origin alone.
 pub(crate) fn apply_player_links(world: &mut World) {
     links::refresh_references(world);
-    let now = world
-        .get_resource::<crate::step::StepRequest>()
+    let now = world.step_request.as_ref()
         .map_or(0, |request| i64::from(crate::level_time_ms(request.tick)));
     let links: Vec<(u32, PlayerLink)> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .iter()
         .filter_map(|(client, slot)| Some((*client, slot.link.clone()?)))
         .collect();
@@ -1984,7 +1946,7 @@ pub(crate) fn apply_player_links(world: &mut World) {
         let still_linked = FrameWorld::from_world(world)
             .client_meta(id)
             .is_some_and(|meta| meta.controls.linked);
-        let parent_alive = world.resource::<RoundScript>().live(&link.parent);
+        let parent_alive = world.round_script.live(&link.parent);
         if !still_linked || !parent_alive {
             unlink_player(world, client);
             continue;
@@ -1993,7 +1955,7 @@ pub(crate) fn apply_player_links(world: &mut World) {
             unlink_player(world, client);
             continue;
         };
-        let reference = world.resource::<RoundScript>().players[&client]
+        let reference = world.round_script.players[&client]
             .ground_reference
             .axis;
         let relative_parent = links::relative(axis, reference);
@@ -2019,8 +1981,7 @@ pub(crate) fn apply_player_links(world: &mut World) {
         });
         let parent = math_iw4::axis_to_angles(relative_parent);
         let entity_num = world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .get(&link.parent)
             .map_or(playerstate_iw4::ENTITYNUM_NONE, |entity| entity.number);
         let mut frame = FrameWorld::from_world(world);
@@ -2098,7 +2059,7 @@ pub(crate) fn apply_player_links(world: &mut World) {
                 angles,
             });
         }
-        if let Some(slot) = world.resource_mut::<RoundScript>().players.get_mut(&client)
+        if let Some(slot) = world.round_script.players.get_mut(&client)
             && let Some(link) = slot.link.as_mut()
         {
             link.parent_axis = relative_parent;

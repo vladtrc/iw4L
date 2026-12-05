@@ -59,7 +59,7 @@ pub(super) fn can_plan(actor: &Actor) -> bool {
 }
 
 pub(super) fn authored_pair(world: &World, from: u16, to: u16) -> bool {
-    let graph = &world.resource::<RoundScript>().path_nodes;
+    let graph = &world.round_script.path_nodes;
     graph.at(from).is_some_and(|node| {
         node.kind == 16 && node.animscript.as_ref().is_some_and(|s| !s.is_empty())
     }) && graph.at(to).is_some()
@@ -70,7 +70,7 @@ pub(super) fn authored_pair(world: &World, from: u16, to: u16) -> bool {
         })
 }
 fn pair(world: &World, id: u64) -> Option<(u16, u16)> {
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     r.actors[&id]
         .traversal
         .pair()
@@ -106,13 +106,12 @@ pub(super) fn clear(actor: &mut Actor) {
 pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_traversal", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, a)| a.traversal.active().then_some(id))
         .collect();
     for id in ids {
-        let r = world.resource::<RoundScript>();
+        let r = &world.round_script;
         let a = &r.actors[&id];
         let active = a.traversal.active.as_ref().unwrap();
         let interrupted = !r.can_receive_call(&id)
@@ -133,8 +132,7 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
             }
             clear(
                 world
-                    .resource_mut::<RoundScript>()
-                    .actors
+                    .round_script.actors
                     .get_mut(&id)
                     .unwrap(),
             );
@@ -147,13 +145,13 @@ pub(crate) fn advance(world: &mut World, _now: i32) -> Result<(), String> {
 /// The preview ends at the special edge's start, so accepted approach movement
 /// reaches this position rather than cutting a corner across the obstacle.
 pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, String> {
-    if world.resource::<RoundScript>().actors[&id]
+    if world.round_script.actors[&id]
         .traversal
         .running()
     {
         return Ok(true);
     }
-    let pending = world.resource::<RoundScript>().actors[&id]
+    let pending = world.round_script.actors[&id]
         .traversal
         .active();
     let Some((from, to)) = pair(world, id) else {
@@ -163,8 +161,7 @@ pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, St
         if pending {
             clear(
                 world
-                    .resource_mut::<RoundScript>()
-                    .actors
+                    .round_script.actors
                     .get_mut(&id)
                     .unwrap(),
             );
@@ -172,7 +169,7 @@ pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, St
         return Ok(false);
     }
     let (origin, angles, start, module, goal, entity) = {
-        let mut r = world.resource_mut::<RoundScript>();
+        let r = &mut world.round_script;
         let a = &r.actors[&id];
         if !a.alive
             || a.delayed_death
@@ -228,7 +225,7 @@ pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, St
     }
     let yaw_error = (start.yaw - angles[1] + 180.).rem_euclid(360.) - 180.;
     if !pending && yaw_error.abs() > 1. {
-        let mut r = world.resource_mut::<RoundScript>();
+        let r = &mut world.round_script;
         let a = r.actors.get_mut(&id).unwrap();
         a.move_mode = 0;
         a.orientation.clear_script();
@@ -236,8 +233,7 @@ pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, St
         return Ok(true);
     }
     if !world
-        .resource::<RoundScript>()
-        .program
+        .round_script.program
         .as_ref()
         .is_some_and(|p| p.names.contains_key(&module))
     {
@@ -253,7 +249,7 @@ pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, St
         return Ok(false);
     }
     {
-        let mut r = world.resource_mut::<RoundScript>();
+        let r = &mut world.round_script;
         let moved = r.object_field(id, "origin") != Value::Vector(origin);
         let linked = r.entities[&id].linked_to.is_some();
         let a = r.actors.get_mut(&id).unwrap();
@@ -308,7 +304,7 @@ pub(super) fn try_start(world: &mut World, id: u64, now: i32) -> Result<bool, St
         i64::from(now),
     )
     .map_err(|e| e.to_string())?;
-    let mut r = world.resource_mut::<RoundScript>();
+    let r = &mut world.round_script;
     let a = r.actors.get_mut(&id).unwrap();
     if let Some(active) = &mut a.traversal.active {
         active.thread = Some(serial);
@@ -321,7 +317,7 @@ fn request_arrival(world: &mut World, id: u64, target: [f32; 3], yaw: f32) -> Re
     if !target.into_iter().chain([yaw]).all(f32::is_finite) {
         return Err("StartTraverseArrival placement must be finite".into());
     }
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     let a = &r.actors[&id];
     if !r.can_receive_call(&id)
         || !a.alive
@@ -358,7 +354,7 @@ fn request_arrival(world: &mut World, id: u64, target: [f32; 3], yaw: f32) -> Re
             "negotiation node {from} requires missing script {module}"
         ));
     }
-    let mut r = world.resource_mut::<RoundScript>();
+    let r = &mut world.round_script;
     let Value::Vector(origin) = r.object_field(id, "origin") else {
         return Err("actor origin is not a vector".into());
     };
@@ -442,7 +438,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             Ok(pair(world, id).map_or(Value::Undefined, |(from, _)| {
-                world.resource::<RoundScript>().path_nodes.value(from)
+                world.round_script.path_nodes.value(from)
             }))
         },
     );
@@ -452,7 +448,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             Ok(pair(world, id).map_or(Value::Undefined, |(_, to)| {
-                world.resource::<RoundScript>().path_nodes.value(to)
+                world.round_script.path_nodes.value(to)
             }))
         },
     );
@@ -471,7 +467,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                     ));
                 }
             };
-            let mut r = world.resource_mut::<RoundScript>();
+            let r = &mut world.round_script;
             let a = r.actors.get_mut(&id).unwrap();
             if a.traversal.mode != mode {
                 a.motion.fall_velocity = 0.;

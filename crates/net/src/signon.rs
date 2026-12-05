@@ -1,6 +1,4 @@
-use bevy_ecs::prelude::DetectChanges;
-use bevy_ecs::prelude::Resource;
-use frame::{AdmissionKey, InstalledMatch, MatchKey, RuntimeRole};
+use frame::{AdmissionKey, FrameState, MatchKey, RuntimeRole};
 use sim::ClientId;
 
 use crate::session_core::{
@@ -136,7 +134,7 @@ pub fn derive_signon(
     }
 }
 
-#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignonState {
     pub epoch: MatchEpoch,
     pub phase: SignonPhase,
@@ -190,7 +188,7 @@ impl SignonState {
     }
 }
 
-#[derive(Resource, Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DeferHostWorldReady {
     until_ms: Option<u64>,
 }
@@ -215,7 +213,7 @@ impl DeferHostWorldReady {
     }
 }
 
-#[derive(Resource, Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct DeferBootstrapApplied(pub bool);
 
 impl DeferBootstrapApplied {
@@ -242,7 +240,7 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ClientAdmission {
     pub core: ClientMatchCore,
 }
@@ -261,46 +259,46 @@ pub fn live_match_key(bridge: Option<&MasterBridge>) -> MatchKey {
     }
 }
 
-pub fn drive_client_admission_facts(
-    mut admission: bevy_ecs::prelude::ResMut<ClientAdmission>,
-    installed: Option<bevy_ecs::prelude::Res<InstalledMatch>>,
-    link: Option<bevy_ecs::prelude::Res<UdpClientLink>>,
-    bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
-) {
-    let previous_install = admission.core.installed();
-    if let Some(fact) = installed.filter(|fact| fact.is_added()) {
-        admission.core.apply_start(fact.match_key);
-        admission.core.apply_install(fact.match_key);
-    }
-    let key = live_match_key(bridge.as_deref());
-    if !key.is_none() {
-        admission.core.apply_start(key);
-    }
-    if let Some(bridge) = bridge.as_ref()
-        && admission.core.installed() != previous_install
+pub fn drive_client_admission_facts(frame: &FrameState, net: &mut crate::NetState) {
+    let previous_install = net.client_admission.core.installed();
+    if let Some(fact) = frame.installed_match.as_ref()
+        && frame.installed_match_serial != net.signon_last_installed_serial
     {
-        bridge.set_installed_match(admission.core.installed());
+        net.signon_last_installed_serial = frame.installed_match_serial;
+        net.client_admission.core.apply_start(fact.match_key);
+        net.client_admission.core.apply_install(fact.match_key);
+    }
+    let key = live_match_key(net.master_bridge.as_ref());
+    if !key.is_none() {
+        net.client_admission.core.apply_start(key);
+    }
+    if let Some(bridge) = net.master_bridge.as_ref()
+        && net.client_admission.core.installed() != previous_install
+    {
+        bridge.set_installed_match(net.client_admission.core.installed());
     }
     if let (Some(link), Some(bootstrap_id)) = (
-        link.as_deref(),
-        link.as_ref().and_then(|link| link.admission_bootstrap_id()),
+        net.udp_client_link.as_ref(),
+        net.udp_client_link
+            .as_ref()
+            .and_then(|link| link.admission_bootstrap_id()),
     ) && link.has_entered_match()
         && link.has_applied_snapshot()
     {
-        let member_id = match bridge.as_ref().map(|bridge| bridge.state()) {
+        let member_id = match net.master_bridge.as_ref().map(|bridge| bridge.state()) {
             Some(MasterBridgeState::Joined { identity, .. }) => identity.member_id.0,
             _ => [0; 16],
         };
         let key = AdmissionKey {
-            match_key: admission.core.match_key(),
+            match_key: net.client_admission.core.match_key(),
             member_id,
             connection_id: link.connection.map(|id| id.0).unwrap_or(0),
             bootstrap_id,
         };
-        if let Some(line) = admission.core.apply_adopted(key) {
+        if let Some(line) = net.client_admission.core.apply_adopted(key) {
             diag::info!(Net, "session-transition {line}");
         }
-        if let Some(line) = admission.core.apply_enter(key) {
+        if let Some(line) = net.client_admission.core.apply_enter(key) {
             diag::info!(Net, "session-transition {line}");
         }
     }
@@ -327,31 +325,26 @@ impl SignonBridgeObservation {
     }
 }
 
-pub fn drive_signon(
-    dvars: bevy_ecs::prelude::Res<frame::UiMenuDvars>,
-    mut signon: bevy_ecs::prelude::ResMut<SignonState>,
-    mut admission: bevy_ecs::prelude::ResMut<ClientAdmission>,
-    role: bevy_ecs::prelude::Res<RuntimeRole>,
-    link: Option<bevy_ecs::prelude::Res<UdpClientLink>>,
-    bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
-    mut observation: bevy_ecs::prelude::Local<SignonBridgeObservation>,
-) {
-    if dvars.get("ui_password_pending") == Some("1") {
+pub fn drive_signon(frame: &FrameState, net: &mut crate::NetState) {
+    if frame.ui_menu_dvars.get("ui_password_pending") == Some("1") {
         return;
     }
-    let current = bridge.as_ref().map(|bridge| bridge.incarnation());
-    if observation.observe(current) {
-        *signon = SignonState::default();
+    let current = net
+        .master_bridge
+        .as_ref()
+        .map(|bridge| bridge.incarnation());
+    if net.signon_bridge_observation.observe(current) {
+        net.signon = SignonState::default();
     }
-    if signon.phase.is_failed() {
+    if net.signon.phase.is_failed() {
         return;
     }
     // A bridge fails its own session once. `MasterBridge::fail` cancels the
     // worker but leaves the terminal state on the resource, which outlives the
     // teardown that resets `SignonState` — reading it again would fail the next
     // session's fresh signon with the previous one's message.
-    let already_reported = observation.terminal_reported;
-    if let Some(bridge) = bridge.as_ref() {
+    let already_reported = net.signon_bridge_observation.terminal_reported;
+    if let Some(bridge) = net.master_bridge.as_ref() {
         match bridge.state() {
             MasterBridgeState::Failed { .. } | MasterBridgeState::Closed { .. }
                 if already_reported =>
@@ -359,9 +352,9 @@ pub fn drive_signon(
                 return;
             }
             MasterBridgeState::Failed { error, identity } => {
-                observation.report_terminal();
+                net.signon_bridge_observation.report_terminal();
                 let match_key = identity.match_key();
-                admission.core.apply_fail(SessionFail {
+                net.client_admission.core.apply_fail(SessionFail {
                     stage: if error.operation == "admission" {
                         FailStage::Admission
                     } else {
@@ -370,218 +363,168 @@ pub fn drive_signon(
                     source: error.to_string(),
                     match_key,
                 });
-                signon.set_phase(SignonPhase::Failed(SignonFailReason::Transport {
-                    source: error.to_string(),
-                    stage: FailStage::Transport,
-                    match_key,
-                }));
-                signon.admitted = admission.core.class_select_allowed();
+                net.signon
+                    .set_phase(SignonPhase::Failed(SignonFailReason::Transport {
+                        source: error.to_string(),
+                        stage: FailStage::Transport,
+                        match_key,
+                    }));
+                net.signon.admitted = net.client_admission.core.class_select_allowed();
                 return;
             }
             MasterBridgeState::Closed { reason, .. } => {
-                observation.report_terminal();
-                admission.core.apply_close();
-                signon.set_phase(SignonPhase::Failed(SignonFailReason::SessionClosed(reason)));
-                signon.admitted = admission.core.class_select_allowed();
+                net.signon_bridge_observation.report_terminal();
+                net.client_admission.core.apply_close();
+                net.signon
+                    .set_phase(SignonPhase::Failed(SignonFailReason::SessionClosed(reason)));
+                net.signon.admitted = net.client_admission.core.class_select_allowed();
                 return;
             }
             _ => {}
         }
     }
-    let epoch = link
+    let epoch = net
+        .udp_client_link
         .as_ref()
         .map(|link| MatchEpoch(link.match_epoch()))
         .filter(|epoch| epoch.0 != 0)
         .or_else(|| {
-            bridge.as_ref().and_then(|bridge| {
+            net.master_bridge.as_ref().and_then(|bridge| {
                 let state = bridge.state();
                 let identity = state.identity();
                 (state.in_match() && identity.epoch != 0).then_some(MatchEpoch(identity.epoch))
             })
         })
-        .unwrap_or(signon.epoch);
-    let next = derive_signon(*role, link.as_deref(), epoch);
-    signon.set_phase(next);
+        .unwrap_or(net.signon.epoch);
+    let next = derive_signon(frame.role, net.udp_client_link.as_ref(), epoch);
+    net.signon.set_phase(next);
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub struct MapLoadReporter<'w, 's> {
-    hold: Option<bevy_ecs::prelude::Res<'w, crate::AuthorityLoadHold>>,
-    defer: Option<bevy_ecs::prelude::Res<'w, DeferHostWorldReady>>,
-    sent: bevy_ecs::prelude::Local<'s, Option<(u64, u32)>>,
-    deferred: bevy_ecs::prelude::Local<'s, bool>,
-    withheld: bevy_ecs::prelude::Local<'s, bool>,
-}
-
-impl MapLoadReporter<'_, '_> {
-    fn drive(
-        mut self,
-        bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
-        descriptor: Option<bevy_ecs::prelude::Res<crate::MatchDescriptor>>,
-        has_world: Option<bevy_ecs::prelude::Res<frame::LifecycleState>>,
-        admission: Option<bevy_ecs::prelude::Res<ClientAdmission>>,
-        signon: bevy_ecs::prelude::Res<SignonState>,
-    ) {
-        let Some(bridge) = bridge else {
-            return;
-        };
-        let installed = has_world.is_some_and(|world| world.scope == frame::MatchScope::Live);
-        let hold = self.hold.is_some_and(|hold| hold.0);
-        let live = live_match_key(Some(&bridge));
-        let belongs = admission.as_ref().is_some_and(|admission| {
-            admission
-                .core
-                .installed()
-                .is_some_and(|key| key == live || (live.is_none() && key.is_none()))
-        });
-        let Some(descriptor) = descriptor.as_deref() else {
-            return;
-        };
-        match bridge.state() {
-            MasterBridgeState::Hosting {
-                identity,
-                in_match: true,
-                ..
-            } if identity.epoch != 0 => {
-                let Some(ready) = confirm_keyed_world_ready(
-                    installed,
-                    hold,
-                    belongs,
-                    HostWorldReady {
-                        epoch: identity.epoch,
-                        map: descriptor.map,
-                        weapons: descriptor.weapons,
-                        classes: descriptor.classes,
-                    },
-                ) else {
-                    return;
-                };
-                if self.defer.is_some_and(|defer| defer.blocking(now_ms())) {
-                    if !*self.deferred {
-                        diag::info!(
-                            Net,
-                            "host world ready held; network and control loop still running"
-                        );
-                        *self.deferred = true;
-                    }
-                    return;
+pub fn drive_map_loaded(frame: &FrameState, net: &mut crate::NetState) {
+    let Some(bridge) = net.master_bridge.as_ref() else {
+        return;
+    };
+    let installed = frame.lifecycle.scope == frame::MatchScope::Live;
+    let hold = net.authority_load_hold.0;
+    let live = live_match_key(Some(bridge));
+    let belongs = net
+        .client_admission
+        .core
+        .installed()
+        .is_some_and(|key| key == live || (live.is_none() && key.is_none()));
+    let Some(descriptor) = net.match_descriptor.as_ref() else {
+        return;
+    };
+    match bridge.state() {
+        MasterBridgeState::Hosting {
+            identity,
+            in_match: true,
+            ..
+        } if identity.epoch != 0 => {
+            let Some(ready) = confirm_keyed_world_ready(
+                installed,
+                hold,
+                belongs,
+                HostWorldReady {
+                    epoch: identity.epoch,
+                    map: descriptor.map,
+                    weapons: descriptor.weapons,
+                    classes: descriptor.classes,
+                },
+            ) else {
+                return;
+            };
+            if net.defer_host_world_ready.blocking(now_ms()) {
+                if !net.map_load_deferred {
+                    diag::info!(
+                        Net,
+                        "host world ready held; network and control loop still running"
+                    );
+                    net.map_load_deferred = true;
                 }
-                let key = (bridge.incarnation(), identity.epoch);
-                if *self.sent == Some(key) {
-                    return;
-                }
-                bridge.report_host_world_ready(
-                    ready.epoch,
-                    crate::MatchDescriptor {
-                        map: ready.map,
-                        weapons: ready.weapons,
-                        classes: ready.classes,
-                    },
-                    admission
-                        .as_ref()
-                        .and_then(|admission| admission.core.installed())
-                        .expect("confirmed installed host world"),
-                );
-                *self.sent = Some(key);
+                return;
             }
-            _ => {
-                let epoch = signon.epoch.0;
-                let Some(ready) = confirm_keyed_world_ready(
-                    installed,
-                    false,
-                    belongs,
-                    HostWorldReady {
-                        epoch,
-                        map: descriptor.map,
-                        weapons: descriptor.weapons,
-                        classes: descriptor.classes,
-                    },
-                ) else {
-                    // The world is on screen but the report is still held back:
-                    // say which gate holds it, or the client sits in LoadingMap
-                    // with nothing in the log to read.
-                    if installed && !*self.withheld {
-                        *self.withheld = true;
-                        diag::info!(
-                            Net,
-                            "map loaded withheld: epoch={epoch} belongs={belongs} installed_key={:?} live={:?}",
-                            admission
-                                .as_ref()
-                                .and_then(|admission| admission.core.installed()),
-                            live,
-                        );
-                    }
-                    return;
-                };
-                *self.withheld = false;
-                let key = (bridge.incarnation(), epoch);
-                if *self.sent == Some(key) {
-                    return;
-                }
-                bridge.report_map_loaded(
-                    ready.epoch,
-                    crate::MatchDescriptor {
-                        map: ready.map,
-                        weapons: ready.weapons,
-                        classes: ready.classes,
-                    },
-                );
-                diag::info!(
-                    Net,
-                    "map loaded reported epoch={} map={:016x} weapons={:016x} classes={:016x} — the host owes a bootstrap offer",
-                    ready.epoch,
-                    ready.map,
-                    ready.weapons,
-                    ready.classes
-                );
-                *self.sent = Some(key);
+            let key = (bridge.incarnation(), identity.epoch);
+            if net.map_load_sent == Some(key) {
+                return;
             }
+            bridge.report_host_world_ready(
+                ready.epoch,
+                crate::MatchDescriptor {
+                    map: ready.map,
+                    weapons: ready.weapons,
+                    classes: ready.classes,
+                },
+                net.client_admission
+                    .core
+                    .installed()
+                    .expect("confirmed installed host world"),
+            );
+            net.map_load_sent = Some(key);
+        }
+        _ => {
+            let epoch = net.signon.epoch.0;
+            let Some(ready) = confirm_keyed_world_ready(
+                installed,
+                false,
+                belongs,
+                HostWorldReady {
+                    epoch,
+                    map: descriptor.map,
+                    weapons: descriptor.weapons,
+                    classes: descriptor.classes,
+                },
+            ) else {
+                if installed && !net.map_load_withheld {
+                    net.map_load_withheld = true;
+                    diag::info!(
+                        Net,
+                        "map loaded withheld: epoch={epoch} belongs={belongs} installed_key={:?} live={:?}",
+                        net.client_admission.core.installed(),
+                        live,
+                    );
+                }
+                return;
+            };
+            net.map_load_withheld = false;
+            let key = (bridge.incarnation(), epoch);
+            if net.map_load_sent == Some(key) {
+                return;
+            }
+            bridge.report_map_loaded(
+                ready.epoch,
+                crate::MatchDescriptor {
+                    map: ready.map,
+                    weapons: ready.weapons,
+                    classes: ready.classes,
+                },
+            );
+            diag::info!(
+                Net,
+                "map loaded reported epoch={} map={:016x} weapons={:016x} classes={:016x} — the host owes a bootstrap offer",
+                ready.epoch,
+                ready.map,
+                ready.weapons,
+                ready.classes
+            );
+            net.map_load_sent = Some(key);
         }
     }
 }
 
-pub fn drive_map_loaded(
-    reporter: MapLoadReporter,
-    bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
-    descriptor: Option<bevy_ecs::prelude::Res<crate::MatchDescriptor>>,
-    has_world: Option<bevy_ecs::prelude::Res<frame::LifecycleState>>,
-    admission: Option<bevy_ecs::prelude::Res<ClientAdmission>>,
-    signon: bevy_ecs::prelude::Res<SignonState>,
-) {
-    reporter.drive(bridge, descriptor, has_world, admission, signon);
-}
-
-pub fn drive_match_boundary(
-    mut hub: Option<bevy_ecs::prelude::ResMut<crate::transport::udp_session::UdpAuthorityHub>>,
-    mut link: Option<bevy_ecs::prelude::ResMut<UdpClientLink>>,
-    bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
-    mut live: bevy_ecs::prelude::Local<bool>,
-) {
-    let in_match = bridge
+pub fn drive_match_boundary(net: &mut crate::NetState) {
+    let in_match = net
+        .master_bridge
         .as_ref()
         .map(|bridge| bridge.state().in_match())
-        .unwrap_or(*live);
-    if *live && !in_match {
-        if let Some(hub) = hub.as_mut() {
+        .unwrap_or(net.match_boundary_live);
+    if net.match_boundary_live && !in_match {
+        if let Some(hub) = net.udp_authority_hub.as_mut() {
             hub.reset_match();
         }
-        if let Some(link) = link.as_mut() {
+        if let Some(link) = net.udp_client_link.as_mut() {
             link.reset_match();
         }
     }
-    *live = in_match;
-}
-
-pub(crate) fn release_match_protocol(
-    mut admission: bevy_ecs::prelude::ResMut<ClientAdmission>,
-    mut hub: Option<bevy_ecs::prelude::ResMut<crate::transport::udp_session::UdpAuthorityHub>>,
-    mut link: Option<bevy_ecs::prelude::ResMut<UdpClientLink>>,
-) {
-    admission.core.retire_match();
-    if let Some(hub) = hub.as_mut() {
-        hub.reset_match();
-    }
-    if let Some(link) = link.as_mut() {
-        link.reset_match();
-    }
+    net.match_boundary_live = in_match;
 }

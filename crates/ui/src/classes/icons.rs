@@ -1,10 +1,9 @@
-use render_scene::{NativeDevice, NativeQueue};
+use render_scene::{NativeDevice, NativeQueue, RenderSceneState};
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use crate::UiState;
 use crate::native_ui::{NativeTexture, TextureHandle, TextureUpload};
-use async_task::Task;
-use bevy_ecs::prelude::*;
 use futures_lite::future;
 use gpu_core::wgpu as rr;
 
@@ -12,10 +11,10 @@ use crate::classes::setup::picker_icon_stems;
 use asset_game::CacItemPresentation;
 use frame::showcase_classes;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct UiAssetRoot(pub Option<PathBuf>);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClassSelectIconCache {
     publication: Option<u64>,
     pub images: HashMap<String, TextureHandle>,
@@ -29,48 +28,49 @@ impl ClassSelectIconCache {
     }
 }
 
-type DecodedClassIcons = Vec<(String, u32, u32, Vec<u8>)>;
+pub(crate) type DecodedClassIcons = Vec<(String, u32, u32, Vec<u8>)>;
 
 pub fn warm_class_select_icons(
-    root: Res<UiAssetRoot>,
-    publication: Option<Res<frame::FrameValue<assets::ActiveUiImages>>>,
-    mut cache: ResMut<ClassSelectIconCache>,
-    device: Option<Res<NativeDevice>>,
-    queue: Option<Res<NativeQueue>>,
-    mut pending: Local<Option<(u64, Task<DecodedClassIcons>)>>,
+    scene: &RenderSceneState,
+    session: &session::SessionState,
+    ui: &mut UiState,
 ) {
-    let (Some(publication), Some(device), Some(queue)) = (publication, device, queue) else {
+    let (Some(publication), Some(device), Some(queue)) = (
+        session.active_ui_images.as_ref(),
+        scene.device(),
+        scene.queue(),
+    ) else {
         return;
     };
-    if cache.publication != Some(publication.0.id()) {
-        cache.publication = Some(publication.0.id());
-        cache.images.clear();
-        cache.warmed = false;
-        *pending = None;
+    if ui.class_icon_cache.publication != Some(publication.0.id()) {
+        ui.class_icon_cache.publication = Some(publication.0.id());
+        ui.class_icon_cache.images.clear();
+        ui.class_icon_cache.warmed = false;
+        ui.icon_warm_pending = None;
     }
-    if cache.warmed {
+    if ui.class_icon_cache.warmed {
         return;
     }
-    if let Some((_, task)) = pending.as_mut() {
+    if let Some((_, task)) = ui.icon_warm_pending.as_mut() {
         if let Some(decoded) = future::block_on(future::poll_once(task)) {
             for (stem, width, height, pixels) in decoded {
-                if let Some(texture) = rgba_ui_image(&device, &queue, width, height, pixels) {
-                    cache.images.insert(stem, texture);
+                if let Some(texture) = rgba_ui_image(device, queue, width, height, pixels) {
+                    ui.class_icon_cache.images.insert(stem, texture);
                 }
             }
             // Publish completion only with the images so the open menu rebuilds.
-            cache.warmed = true;
-            *pending = None;
+            ui.class_icon_cache.warmed = true;
+            ui.icon_warm_pending = None;
         }
         return;
     }
-    if root.0.is_none() {
+    if ui.ui_asset_root.0.is_none() {
         return;
     }
     // Archive discovery and decoding must not hold up window event processing.
     let publication = publication.0.clone();
     let id = publication.id();
-    *pending = Some((
+    ui.icon_warm_pending = Some((
         id,
         assets::spawn_load(async move { decode_class_select_icons(&publication) }),
     ));

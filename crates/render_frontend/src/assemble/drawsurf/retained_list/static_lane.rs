@@ -11,15 +11,10 @@ use crate::assemble::drawsurf::list::DrawSurfList;
 use crate::assemble::drawsurf::tess::smodel::{
     LodRampArgs, SmodelGpuPlan, SmodelPlacement, smodel_camera_lod,
 };
-use crate::prepare::scene::cull::{DpvsFrameStats, WorldEyes, smodel_cull_dist_skips_slot};
-use crate::prepare::scene::smodel_geom_cache::{
-    LodRampDvar, PretessDvar, SmcEnableDvar, WorldStaticModelCache,
-};
+use crate::prepare::scene::cull::{WorldEyes, smodel_cull_dist_skips_slot};
+use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
-use crate::prepare::scene::view_parms::PreparedSceneView;
 use crate::prepare::scene::world::WorldScene;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 use std::sync::Arc;
@@ -100,7 +95,7 @@ impl RetainedRebuildCensus {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct StaticDrawLane {
     pub(crate) generation_id: crate::assemble::drawsurf::MaterialGenerationId,
 
@@ -586,40 +581,29 @@ fn restore_held_smodel_census(dst: &mut RetainedRebuildCensus, src: &RetainedReb
     dst.smodel_bucket_context_refused_n = src.smodel_bucket_context_refused_n;
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn rebuild_static_draw_lane(
-    mut list: ResMut<StaticDrawLane>,
-    world_list: Res<DrawSurfList>,
-    world_geom: (
-        Option<Res<crate::assemble::drawsurf::WorldDrawGpuPlan>>,
-        Option<Res<WorldScene>>,
-    ),
-    smodel: (
-        Option<Res<SmodelGpuPlan>>,
-        Option<Res<WorldSmodelLighting>>,
-        Option<Res<DpvsFrameStats>>,
-        Option<Res<WorldStaticModelCache>>,
-        Res<SmcEnableDvar>,
-        Res<PretessDvar>,
-    ),
-    prepared: Option<Res<PreparedSceneView>>,
-    lod_ramp: Res<LodRampDvar>,
-    runtime: Res<crate::assemble::drawsurf::MaterialGeneration>,
+pub fn rebuild_static_draw_lane(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
     let _post_rebuild = perf::span!("post_rebuild", "iw4l.render");
-    let (world_plan, scene) = world_geom;
-    let (smodel_plan, lighting, dpvs, smc_cache, smc_enable, pretess_dvar) = smodel;
+    let list = &mut frontend.static_draw_lane;
+    let world_list = &frontend.drawsurf_list;
+    let world_plan = frontend.world_draw_gpu_plan.as_ref();
+    let scene = frontend.world_scene.as_ref();
+    let smodel_plan = frontend.smodel_gpu_plan.as_ref();
+    let lighting = frontend.world_smodel_lighting.as_ref();
+    let dpvs = &frontend.dpvs_frame_stats;
+    let smc_cache = frontend.world_static_model_cache.as_ref();
+    let smc_enable = &frontend.smc_enable_dvar;
+    let pretess_dvar = &frontend.pretess_dvar;
+    let prepared = &scene_state.prepared_scene_view;
+    let lod_ramp = &frontend.lod_ramp_dvar;
+    let runtime = &frontend.material_generation;
     let smc_on = smc_enable.enabled != Some(false);
-    let smodel_vis = dpvs
-        .as_ref()
-        .map(|stats| stats.smodel_vis.as_slice())
-        .unwrap_or(&[]);
+    let smodel_vis = dpvs.smodel_vis.as_slice();
     let world_id = world_list.draw_items_id;
-    let vis_id = dpvs.as_ref().map(|stats| stats.smodel_vis_id).unwrap_or(0);
-    let eye = prepared.as_ref().filter(|v| v.ready).map(|v| v.eye);
+    let vis_id = dpvs.smodel_vis_id;
+    let eye = prepared.ready.then_some(prepared.eye);
     let lod_args = lod_ramp.args();
     let eye_key = lod_args.view_key(eye.map(|eye| eye.to_array()));
     let generation_hold = list.generation_id == runtime.catalog.generation_id();
@@ -645,18 +629,17 @@ pub(crate) fn rebuild_static_draw_lane(
             generation_hold,
         );
         let cull_dists = scene
-            .as_ref()
             .and_then(|scene| scene.cull.as_ref())
             .map(|cull| cull.static_model_cull_dists.as_slice())
             .unwrap_or(&[]);
         let smodel_walk = collect_smodel_lod_picks(
-            smodel_plan.as_deref(),
+            smodel_plan,
             smodel_vis,
             cull_dists,
-            &WorldEyes::new(scene.as_deref(), eye),
+            &WorldEyes::new(scene, eye),
             &lod_args,
-            lighting.as_deref(),
-            smc_cache.as_deref(),
+            lighting,
+            smc_cache,
         );
         let smodel_hold = generation_hold
             && list.last_static.is_some()
@@ -665,7 +648,7 @@ pub(crate) fn rebuild_static_draw_lane(
                 &smodel_walk.picks,
             );
         if world_hold && smodel_hold {
-            apply_lod_hold_census(list.as_mut(), smodel_walk, smodel_vis);
+            apply_lod_hold_census(list, smodel_walk, smodel_vis);
         } else {
             let prev = list.census;
             if !world_hold {
@@ -696,26 +679,20 @@ pub(crate) fn rebuild_static_draw_lane(
                 list.last_smodel_picks.clone_from(&smodel_walk.picks);
             }
             if !world_hold {
-                emit_world_static_lane(
-                    list.as_mut(),
-                    &world_list,
-                    world_plan.as_deref(),
-                    scene.as_deref(),
-                    &runtime.catalog,
-                );
+                emit_world_static_lane(list, world_list, world_plan, scene, &runtime.catalog);
             }
-            if !smodel_hold && let Some(plan) = smodel_plan.as_deref() {
+            if !smodel_hold && let Some(plan) = smodel_plan {
                 emit_smodel_static_lane(
-                    list.as_mut(),
+                    list,
                     plan,
                     &smodel_walk,
-                    smc_cache.as_deref(),
+                    smc_cache,
                     smc_on,
                     pretess_dvar.enabled,
                     &runtime.catalog,
                 );
             }
-            compose_static_lanes(list.as_mut());
+            compose_static_lanes(list);
         }
     }
     list.last_static = Some((world_id, vis_id, eye_key));

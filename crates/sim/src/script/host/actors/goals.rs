@@ -158,7 +158,7 @@ fn set_position(
     position: [f32; 3],
     node: Option<u16>,
 ) -> Result<Value, String> {
-    let volume = world.resource::<RoundScript>().actors[&id]
+    let volume = world.round_script.actors[&id]
         .goals
         .script
         .volume;
@@ -166,7 +166,7 @@ fn set_position(
         .map(|volume| super::super::triggers::contact_point(world, volume, position))
         .transpose()?
         .is_some_and(|inside| !inside);
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let goals = &mut runtime.actors.get_mut(&id).unwrap().goals;
     goals.entity = None;
     if goals.script.position != position || goals.script.node != node {
@@ -182,7 +182,7 @@ fn set_position(
 }
 
 pub(crate) fn update_one(world: &mut World, id: u64, now: i32) -> Result<(), String> {
-    let goals = &world.resource::<RoundScript>().actors[&id].goals;
+    let goals = &world.round_script.actors[&id].goals;
     let mut code = goals.script.clone();
     code.radius = code.radius.max(4.0);
     code.height = code.height.max(80.0);
@@ -207,7 +207,7 @@ pub(crate) fn update_one(world: &mut World, id: u64, now: i32) -> Result<(), Str
         }
         code.position = position;
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let goals = &mut runtime.actors.get_mut(&id).unwrap().goals;
     if update.is_some() {
         goals.last_entity_update = now;
@@ -219,27 +219,26 @@ pub(crate) fn update_one(world: &mut World, id: u64, now: i32) -> Result<(), Str
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_goals", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter(|(_, actor)| actor.alive && actor.physics_initialized)
         .map(|(&id, _)| id)
         .collect();
     for id in ids {
         update_one(world, id, now)?;
-        if !world.resource::<RoundScript>().actors[&id]
+        if !world.round_script.actors[&id]
             .reacquire
             .active()
-            && world.resource::<RoundScript>().actors[&id]
+            && world.round_script.actors[&id]
                 .badplace_escape
                 .is_none()
-            && !world.resource::<RoundScript>().actors[&id].arrival.active()
-            && (world.resource::<RoundScript>().actors[&id]
+            && !world.round_script.actors[&id].arrival.active()
+            && (world.round_script.actors[&id]
                 .cover
                 .movement_goal()
                 .is_none()
-                || world.resource::<RoundScript>().actors[&id].cover.holding())
-            && world.resource::<RoundScript>().actors[&id]
+                || world.round_script.actors[&id].cover.holding())
+            && world.round_script.actors[&id]
                 .grenade_response
                 .is_none()
             && at_goal(world, id)?
@@ -252,12 +251,11 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
 
 pub(super) fn at_goal(world: &mut World, id: u64) -> Result<bool, String> {
     let Value::Vector(position) = world
-        .resource_mut::<RoundScript>()
-        .object_field(id, "origin")
+        .round_script.object_field(id, "origin")
     else {
         return Err("actor origin is not a vector".into());
     };
-    let goal = world.resource::<RoundScript>().actors[&id]
+    let goal = world.round_script.actors[&id]
         .goals
         .code
         .clone();
@@ -277,12 +275,11 @@ pub(super) fn movement_goal(actor: &Actor) -> &Goal {
 
 pub(super) fn at_movement_goal(world: &mut World, id: u64) -> Result<bool, String> {
     let Value::Vector(position) = world
-        .resource_mut::<RoundScript>()
-        .object_field(id, "origin")
+        .round_script.object_field(id, "origin")
     else {
         return Err("actor origin is not a vector".into());
     };
-    let goal = movement_goal(&world.resource::<RoundScript>().actors[&id]).clone();
+    let goal = movement_goal(&world.round_script.actors[&id]).clone();
     contains(world, &goal, position)
 }
 
@@ -303,7 +300,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "getdoorpathnode",
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             Ok(runtime.actors[&id]
                 .navigation
                 .door(&runtime.path_nodes)
@@ -315,7 +312,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "clearfixednodesafevolume",
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let goals = &mut runtime.actors.get_mut(&id).unwrap().goals;
             goals.fixed_safe_volume = None;
             goals.fixed_safe_radius_sq = 0.0;
@@ -327,7 +324,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "getfixednodesafevolume",
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
-            Ok(world.resource::<RoundScript>().actors[&id]
+            Ok(world.round_script.actors[&id]
                 .goals
                 .fixed_safe_volume
                 .map_or(Value::Undefined, Value::Object))
@@ -342,7 +339,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let (mins, maxs) = super::super::triggers::entity_bounds(world, volume);
             let radius =
                 mins[0].abs().max(maxs[0].abs()).powi(2) + mins[1].abs().max(maxs[1].abs()).powi(2);
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let goals = &mut runtime.actors.get_mut(&id).unwrap().goals;
             goals.fixed_safe_volume = Some(volume);
             goals.fixed_safe_radius_sq = radius;
@@ -351,7 +348,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     );
     registry.register(Namespace::Method, "getgoalvolume", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
-        Ok(world.resource::<RoundScript>().actors[&id]
+        Ok(world.round_script.actors[&id]
             .goals
             .script
             .volume
@@ -363,8 +360,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .goals
@@ -380,7 +376,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "setgoalnode", |world, receiver, args| {
         let id = actor_id(world, receiver)?;
         let (node, position) = {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let value = arg(args, 0)?;
             let index = runtime.path_nodes.index(value)?;
             let node = runtime.path_nodes.node(value)?;
@@ -405,7 +401,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             } else {
                 None
             };
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let goals = &mut runtime.actors.get_mut(&id).unwrap().goals;
             goals.clear_keep_claimed();
             goals.entity = Some(entity);
@@ -422,7 +418,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "setgoalvolumeauto",
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
-            if world.resource::<RoundScript>().actors[&id]
+            if world.round_script.actors[&id]
                 .goals
                 .entity
                 .is_some()
@@ -434,7 +430,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let center = std::array::from_fn(|axis| (mins[axis] + maxs[axis]) * 0.5);
             let half: [f32; 3] = std::array::from_fn(|axis| (maxs[axis] - mins[axis]) * 0.5);
             let actor_half = spatial::ACTOR_BOUNDS.half_size;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let goals = &mut runtime.actors.get_mut(&id).unwrap().goals;
             goals.clear_keep_claimed();
             goals.script.position = center;
@@ -452,7 +448,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
             let (target, position) = {
-                let goals = &world.resource::<RoundScript>().actors[&id].goals;
+                let goals = &world.round_script.actors[&id].goals;
                 (goals.entity, goals.script.position)
             };
             if target.is_some() {
@@ -462,7 +458,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             if !super::super::triggers::contact_point(world, volume, position)? {
                 return Err("goal position is outside the goal volume".into());
             }
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             if matches!(runtime.object_field(id, "fixednode"), Value::Int(value) if value != 0) {
                 diag::warn!(Sim, "SetGoalVolume: actor has fixednode enabled");
             }
@@ -478,7 +474,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             return Err("IsInGoal requires one position".into());
         }
         let position = finite_vector(args)?;
-        let goal = world.resource::<RoundScript>().actors[&id]
+        let goal = world.round_script.actors[&id]
             .goals
             .code
             .clone();

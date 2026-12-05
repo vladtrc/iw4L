@@ -3,7 +3,6 @@ use render_scene::TextureHandle;
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_PACKED_VERTEX;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use fx_iw4::{
     FX_SPRITE_QUAD_LOCAL_XY, FxSpriteAtlasUv, pack_code_mesh_vertex, sprite_quad_indices,
@@ -37,7 +36,7 @@ pub struct FxSurfaceDraw {
     pub arg_count: u16,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FxCodeMeshPlan {
     pub vertices: Arc<Vec<[u8; GFX_PACKED_VERTEX]>>,
     pub indices: Arc<Vec<u32>>,

@@ -275,7 +275,7 @@ pub fn decode_reliable_payload(input: &mut WireReader<'_>) -> Result<ReliablePay
     })
 }
 
-#[derive(bevy_ecs::prelude::Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ReliableEventHub {
     queues: std::collections::HashMap<sim::ClientId, ReliableEventQueue>,
 }

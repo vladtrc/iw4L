@@ -1,174 +1,116 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use bevy_ecs::world::CommandQueue;
-use frame::ScopeApp;
-use frame::{MatchScope, RoundPhase};
+use crate::state::StagedMatchInstall;
+use frame::{FrameState, MatchScope};
 
-pub type ScopeControl = frame::FrameValue<runtime_contracts::ScopeRequests<CommandQueue>>;
+pub type ScopeControl = runtime_contracts::ScopeRequests<Box<StagedMatchInstall>>;
 
-pub(crate) fn accepts_install(world: &World, key: frame::MatchKey) -> bool {
-    world.resource::<crate::SessionSwapRequest>().can_install()
+pub(crate) fn accepts_install(
+    session: &crate::SessionState,
+    net: &net::NetState,
+    key: frame::MatchKey,
+) -> bool {
+    session.session_swap_request.can_install()
         && (key.is_none()
-            || world
-                .get_resource::<net::MasterBridge>()
-                .is_some_and(|bridge| {
-                    let state = bridge.state();
-                    state.in_match() && state.identity().match_key() == key
-                }))
+            || net.master_bridge.as_ref().is_some_and(|bridge| {
+                let state = bridge.state();
+                state.in_match() && state.identity().match_key() == key
+            }))
 }
 
-pub fn resolve_scope(world: &mut World) {
-    let Some(mut control) = world.get_resource_mut::<ScopeControl>() else {
-        return;
-    };
-    let decision = control.take_decision();
+pub fn resolve_scope(
+    frame: &mut FrameState,
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut render_frontend::RenderFrontendState,
+    session: &mut crate::SessionState,
+) {
+    let decision = session.scope_control.take_decision();
     if let Some(target) = decision.target {
         if target == MatchScope::Absent {
-            if let Some(request) = world
-                .get_resource_mut::<frame::FrameValue<assets::LoadRuntime>>()
-                .and_then(|mut load| load.request.take())
-            {
+            if let Some(request) = session.load_runtime.request.take() {
                 request.progress.cancel();
-                world.resource_mut::<frame::Retiring>().hand_over(request);
+                frame.retiring.hand_over(request);
             }
-            world
-                .resource_mut::<Messages<frame::MapLoadApproved>>()
-                .clear();
-            world
-                .resource_mut::<Messages<frame::MapLoadFailed>>()
-                .clear();
+            frame.map_load_approved.clear();
+            frame.map_load_failed.clear();
         }
         if target != MatchScope::Live {
-            if let Some(install) = world.resource_mut::<ScopeControl>().take_install() {
-                world.resource_mut::<frame::Retiring>().hand_over(install);
+            if let Some(install) = session.scope_control.take_install() {
+                frame.retiring.hand_over(install);
             }
-            world.resource_mut::<InstallAnnouncement>().1 = None;
-            frame::scope::discard_staging(world);
-            let announcement = std::mem::take(&mut world.resource_mut::<InstallAnnouncement>().0);
-            world
-                .resource_mut::<frame::Retiring>()
-                .hand_over(announcement);
+            session.discard_staging(&mut frame.retiring);
+            frame.discard_staging();
+            audio.discard_staging(&mut frame.retiring);
+            fx.discard_staging(&mut frame.retiring);
+            frontend.discard_staging(&mut frame.retiring);
         }
         if target == MatchScope::Live {
-            if let Some((key, mut install)) = world.resource_mut::<ScopeControl>().take_install() {
-                if !accepts_install(world, key) {
-                    world.resource_mut::<frame::Retiring>().hand_over(install);
+            if let Some((key, mut install)) = session.scope_control.take_install() {
+                if !accepts_install(session, net, key) {
+                    frame.retiring.hand_over(install);
                     return;
                 }
-                if world.resource::<frame::RuntimeRole>().runs_client()
-                    && !world.contains_resource::<audio::AudioSilent>()
-                    && audio::prepared_match_audio_key(world) != Some(key)
+                if frame.role.runs_client()
+                    && !audio.silent
+                    && audio.prepared_match_audio_key() != Some(key)
                 {
-                    world
-                        .resource_mut::<Messages<frame::MapLoadFailed>>()
+                    frame
+                        .map_load_failed
                         .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
                             match_key: key,
                             zone: String::new(),
                             error: "Prepared audio does not belong to the current load".into(),
                         }));
-                    world.resource_mut::<frame::Retiring>().hand_over(install);
+                    frame.retiring.hand_over(install);
                     return;
                 }
-                world.resource_mut::<InstallAnnouncement>().1 = Some(key);
-                install.apply(world);
+                audio.stage_prepared_match_audio();
+                if let Some(products) = install.world_products.take() {
+                    frame.staged_world_products = Some(products);
+                }
+                if let Some(scene) = install.world_scene.take() {
+                    frontend.stage_world_scene(scene);
+                }
+                if let (Some(catalog), Some(models), Some(impact), Some(tracers)) = (
+                    install.fx_catalog.take(),
+                    install.fx_models.take(),
+                    install.impact_fx.take(),
+                    install.tracers.take(),
+                ) {
+                    fx.stage_match_assets(catalog, models, impact, tracers);
+                }
+                session.pending_install = Some((key, install));
             } else {
                 return;
             }
         }
-        world
-            .resource_mut::<frame::LifecycleRequests>()
-            .request_scope(target);
+        frame.lifecycle_requests.request_scope(target);
     }
     if let Some(round) = decision.round
-        && world.resource::<frame::LifecycleState>().round.is_some()
+        && frame.lifecycle.round.is_some()
     {
-        world
-            .resource_mut::<frame::LifecycleRequests>()
-            .request_round(round);
+        frame.lifecycle_requests.request_round(round);
     }
 }
 
-#[derive(Resource, Default)]
-pub(crate) struct InstallAnnouncement(pub CommandQueue, pub Option<frame::MatchKey>);
+#[derive(Default)]
+pub(crate) struct RoundClock(Option<(u32, bool)>);
 
-fn announce_install(world: &mut World) {
-    let (mut queue, key) = {
-        let mut announcement = world.resource_mut::<InstallAnnouncement>();
-        (std::mem::take(&mut announcement.0), announcement.1.take())
-    };
-    if key.is_none_or(|key| !accepts_install(world, key)) {
-        world.resource_mut::<frame::Retiring>().hand_over(queue);
-        world
-            .resource_mut::<frame::LifecycleRequests>()
-            .request_scope(MatchScope::Loading);
-        return;
-    }
-    queue.apply(world);
-}
-
-pub(crate) fn register(app: &mut App) {
-    if !app.is_plugin_added::<frame::ScopePlugin>() {
-        app.add_plugins(frame::ScopePlugin);
-    }
-    app.staged::<frame::WorldProducts>(MatchScope::Live)
-        .staged::<crate::LiveWorldIdentity>(MatchScope::Live)
-        .staged::<render_frontend::prepare::scene::world::WorldScene>(MatchScope::Live)
-        .staged::<crate::SessionContentManifest>(MatchScope::Live)
-        .staged::<MatchUiImages>(MatchScope::Live)
-        .scoped::<RoundClock>(frame::Timeline::Live)
-        .init_resource::<ScopeControl>()
-        .init_resource::<InstallAnnouncement>()
-        .add_systems(
-            Update,
-            follow_round
-                .in_set(frame::InMatch)
-                .in_set(frame::ClientSet::Present)
-                .after(net::publish_presented),
-        )
-        .on_scope_enter(MatchScope::Live, frame::ScopeEnterPhase::Derive, publish_ui_images)
-        .on_scope_exit(MatchScope::Live, release_ui_images)
-        .on_scope_enter(MatchScope::Live, frame::ScopeEnterPhase::Announce, announce_install);
-}
-
-#[derive(Resource, Default)]
-struct RoundClock(Option<(u32, bool)>);
-
-fn follow_round(
-    adopted: Res<net::LastAdoptedSnapshot>,
-    mut clock: ResMut<RoundClock>,
-    mut control: ResMut<ScopeControl>,
-) {
-    let Some(snapshot) = adopted.next() else {
+pub(crate) fn follow_round(net: &net::NetState, session: &mut crate::SessionState) {
+    let Some(snapshot) = net.last_adopted.next() else {
         return;
     };
     let playing = snapshot.meta.phase == sim::MatchPhase::Playing;
     let next = (snapshot.meta.round_serial, playing);
-    if clock.0 == Some(next) {
+    if session.round_clock.0 == Some(next) {
         return;
     }
     if playing {
-        control.begin_round();
+        session.scope_control.begin_round();
     } else {
-        control.end_round();
+        session.scope_control.end_round();
     }
-    clock.0 = Some(next);
+    session.round_clock.0 = Some(next);
 }
 
-#[derive(Resource)]
 pub(crate) struct MatchUiImages(pub asset_material::UiImagePublication);
-
-fn publish_ui_images(world: &mut World) {
-    let publication = world.resource::<MatchUiImages>().0.clone();
-    if let Some(previous) = world.remove_resource::<frame::FrameValue<assets::ActiveUiImages>>() {
-        world.resource_mut::<frame::Retiring>().hand_over(previous);
-    }
-    world.insert_resource(frame::FrameValue::wrap(assets::ActiveUiImages(publication)));
-}
-
-fn release_ui_images(world: &mut World) {
-    if let Some(publication) = world.remove_resource::<frame::FrameValue<assets::ActiveUiImages>>() {
-        world
-            .resource_mut::<frame::Retiring>()
-            .hand_over(publication);
-    }
-}

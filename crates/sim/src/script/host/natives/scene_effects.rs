@@ -1,7 +1,7 @@
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 use crate::script::host::args::{float, optional, vector};
-use crate::script::{RoundScript, Value};
+use crate::script::Value;
 use crate::{ScriptEarthquake, ScriptFog, ScriptFogParams, ScriptSunFog};
 
 fn duration_ms(seconds: f32) -> Result<i32, String> {
@@ -25,15 +25,14 @@ pub(super) fn set_slow_motion(
     let slow_motion = crate::ScriptSlowMotion {
         from: float(args, 0)?,
         to: optional(args, 1, float)?.unwrap_or(1.0),
-        start_ms: world
-            .get_resource::<crate::step::StepRequest>()
+        start_ms: world.step_request.as_ref()
             .map_or(0, |request| crate::level_time_ms(request.tick)),
         duration_ms: duration_ms(optional(args, 2, float)?.unwrap_or(1.0))?,
     };
     if !slow_motion.valid() {
         return Err("slow-motion scales must be finite and positive".into());
     }
-    world.resource_mut::<RoundScript>().engine.slow_motion = Some(slow_motion);
+    world.round_script.engine.slow_motion = Some(slow_motion);
     Ok(Value::Undefined)
 }
 
@@ -66,8 +65,8 @@ pub(super) fn set_exp_fog(world: &mut World, _: &Value, args: &[Value]) -> Resul
         return Err("invalid exponential fog parameters".into());
     }
     let duration_ms = duration_ms(float(args, if args.len() == 6 { 5 } else { 6 })?)?;
-    let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
+    let runtime = &mut world.round_script;
     let previous = runtime.engine.fog.map(|fog| fog.sample(now));
     runtime.engine.fog = Some(ScriptFog {
         from: previous.unwrap_or(target),
@@ -82,7 +81,7 @@ pub(super) fn earthquake(world: &mut World, _: &Value, args: &[Value]) -> Result
     if args.len() != 4 {
         return Err("earthquake expects scale, duration, origin and radius".into());
     }
-    let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+    let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
     let mut quake = ScriptEarthquake {
         id: 0,
         scale: float(args, 0)?,
@@ -94,7 +93,7 @@ pub(super) fn earthquake(world: &mut World, _: &Value, args: &[Value]) -> Result
     if !quake.valid() {
         return Err("invalid earthquake parameters".into());
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let engine = &mut runtime.engine;
     engine.earthquakes.retain(|quake| quake.active(now));
     if engine.earthquakes.len() >= crate::MAX_SCRIPT_EARTHQUAKES {

@@ -34,8 +34,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 
 pub(super) fn update(world: &mut World, id: u64) {
     let Some(motion) = world
-        .resource::<RoundScript>()
-        .vehicles
+        .round_script.vehicles
         .get(&id)
         .and_then(|vehicle| vehicle.motion)
     else {
@@ -48,12 +47,11 @@ pub(super) fn update(world: &mut World, id: u64) {
     // batch instead of rebuilding every script entity's collision per wheel.
     super::super::presence::settle_collision(world);
     let exclude = world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .get(&id)
         .and_then(|entity| entity.presence)
         .map(crate::AuthorityModelOwner::ScriptModel);
-    let angles = vec_field(&mut world.resource_mut::<RoundScript>(), id, "angles");
+    let angles = vec_field(&mut &mut world.round_script, id, "angles");
     let up = math_iw4::angles_to_axis(angles)[2];
     let mut surfaces = [0; 6];
     for wheel in 0..usize::from(motion.wheel_count) {
@@ -92,7 +90,7 @@ pub(super) fn update(world: &mut World, id: u64) {
             surfaces[wheel] = trace_iw4::surface_type_from_flags(hit.surface_flags);
         }
     }
-    if let Some(vehicle) = world.resource_mut::<RoundScript>().vehicles.get_mut(&id) {
+    if let Some(vehicle) = world.round_script.vehicles.get_mut(&id) {
         vehicle.wheel_surfaces = surfaces;
     }
 }

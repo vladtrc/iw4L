@@ -7,7 +7,6 @@ description = "Scene occupancy storage and plugin. No frontend tess, anim, FX, o
 
 [dependencies]
 render_contracts.workspace = true
-bevy_ecs.workspace = true
 glam.workspace = true
 gpu_core.workspace = true
 wgpu = { version = "30", default-features = false, features = ["std"] }

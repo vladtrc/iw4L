@@ -1,4 +1,3 @@
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use frame::clock::prelude::*;
@@ -12,7 +11,7 @@ use frame::window::CursorGrabMode;
 use frame::window::{Window, WindowRuntime};
 use gpu_core::colour::Rgba;
 use input_iw4::{SCRIPT_KEYNUM, command_names, input_cmd, key_event, key_up_command_id};
-use net::{ClientActionInput, ClientSet, PresentedSnapshot, frame_time_msec, key_frame_msec};
+use net::{ClientActionInput, PresentedSnapshot, frame_time_msec, key_frame_msec};
 use render_frontend::prepare::scene::world::WorldScene;
 
 use crate::{
@@ -45,9 +44,6 @@ const COLOR_PANEL: Rgba = Rgba::srgba(0.02, 0.03, 0.04, 0.96);
 
 const COLOR_SUGGEST_BG: Rgba = Rgba::srgb(0.02, 0.03, 0.04);
 
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct ConsoleDispatchSet;
-
 fn set_editor_line(editor: &mut ConsoleEditor, line: &str) {
     editor.anchor = None;
     editor.line = line.to_owned();
@@ -57,193 +53,256 @@ fn set_editor_line(editor: &mut ConsoleEditor, line: &str) {
 
 pub struct ConsolePlugin;
 
-impl Plugin for ConsolePlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<frame::ExitRequests>();
-        app.scoped::<crate::weapon_dispatch::WeaponCompletionState>(frame::MatchScope::Live)
+impl ConsolePlugin {
+    pub fn init(world: &mut World) {
+        world.init_resource::<frame::ExitRequests>();
+        world
+            .scoped::<crate::weapon_dispatch::WeaponCompletionState>(frame::MatchScope::Live)
             .scoped::<crate::user_settings::SentPlayerName>(frame::MatchScope::Live)
             .scoped::<crate::barracks_menu::SentPlayerProfile>(frame::MatchScope::Live);
 
-        crate::startup::install_stdin(app);
-        crate::chat::install(app);
-        app.init_resource::<ConsoleSettings>()
-            .init_resource::<ConsoleState>()
-            .init_resource::<NativeClipboard>()
-            .init_resource::<frame::HudInputView>()
-            .init_resource::<ConsoleInputState>()
-            .init_resource::<KeyBinds>()
-            .init_resource::<ConsoleCommandQueue>()
-            .init_resource::<ConsoleDispatch>()
-            .init_resource::<ConsoleRegistry>()
-            .init_resource::<crate::ConsoleQueue>()
-            .init_resource::<crate::ConsoleLine>()
-            .init_resource::<crate::cinematic::ScriptPlayback>()
+        crate::startup::install_stdin(world);
+        crate::chat::install(world);
+        world
+            .init_app::<ConsoleSettings>()
+            .init_app::<ConsoleState>()
+            .init_app::<NativeClipboard>()
+            .init_app::<frame::HudInputView>()
+            .init_app::<ConsoleInputState>()
+            .init_app::<KeyBinds>()
+            .init_app::<ConsoleCommandQueue>()
+            .init_app::<ConsoleDispatch>()
+            .init_app::<ConsoleRegistry>()
+            .init_app::<crate::ConsoleQueue>()
+            .init_app::<crate::ConsoleLine>()
+            .init_app::<crate::cinematic::ScriptPlayback>()
             .on_scope_exit(frame::MatchScope::Live, |world| {
                 world
                     .run_system_cached(crate::cinematic::clear_script_cinematic)
                     .expect("lifecycle clear_script_cinematic");
             })
-            .init_resource::<crate::weapon_dispatch::CompletionSlot>()
+            .init_app::<crate::weapon_dispatch::CompletionSlot>()
             .on_scope_exit(frame::MatchScope::Live, |world| {
                 world
                     .run_system_cached(crate::weapon_dispatch::clear_weapon_arg_completions)
                     .expect("lifecycle clear_weapon_arg_completions");
             })
-            .init_resource::<crate::user_settings::PendingMenuBinding>()
-            .init_resource::<crate::game_folders::FolderPicks>()
-            .init_resource::<crate::saved_position::SavedPosition>()
-            .init_resource::<sim::LocalPlayerProfile>()
-            .init_resource::<sim::LocalKeyBindings>()
-            .init_resource::<crate::local_account::AccountPersistence>()
-            .init_resource::<sim::LocalPlayerData>()
-            .init_resource::<crate::ConsoleCommandJournal>()
+            .init_app::<crate::user_settings::PendingMenuBinding>()
+            .init_app::<crate::game_folders::FolderPicks>()
+            .init_app::<crate::saved_position::SavedPosition>()
+            .init_app::<frame::FrameValue<sim::LocalPlayerProfile>>()
+            .init_app::<frame::FrameValue<sim::LocalKeyBindings>>()
+            .init_app::<crate::local_account::AccountPersistence>()
+            .init_app::<frame::FrameValue<sim::LocalPlayerData>>()
+            .init_app::<crate::ConsoleCommandJournal>()
             .add_message::<frame::TestControllerRumble>()
-            .add_systems(
-                PreUpdate,
-                trace_input_events
-                    .before(handle_console_input)
-                    .run_if(perf::enabled),
-            )
-            .add_systems(
-                PreUpdate,
-                crate::local_input::sync.before(publish_client_action_input),
-            )
-            .init_resource::<frame::ActivePad>()
-            .init_resource::<frame::InputDevices>()
-            .init_resource::<frame::UiPointerFree>()
-            .init_resource::<frame::UiOverlayInput>()
-            .add_systems(
-                PreUpdate,
-                (
-                    crate::gamepad::track_active_pad,
-                    crate::gamepad::drive_menus_with_pad,
-                )
-                    .chain()
-                    .before(publish_client_action_input),
-            )
-            .add_systems(
-                Update,
-                crate::user_settings::apply_pad_layout_setting
-                    .after(crate::user_settings::consume_menu_binding)
-                    .before(crate::user_settings::sync_binding_view),
-            )
-            .add_systems(
-                PreUpdate,
-                (
-                    handle_console_input,
-                    crate::chat::keyboard,
-                    handle_console_pointer,
-                    isolate_gameplay_input,
-                    expire_pressed_inputs,
-                    publish_ui_input_capture,
-                    publish_client_action_input.in_set(frame::InMatch),
-                    sync_cursor_grab,
-                )
-                    .chain(),
-            )
-            .add_systems(
-                Update,
-                (
-                    (
-                        crate::startup::drain_stdin,
-                        drain_startup_queue.before(dispatch_console_command),
-                        dispatch_console_command.in_set(ConsoleDispatchSet),
-                        dispatch_menu_commands,
-                        handle_input_commands,
-                        apply_console_os_paste,
-                        (
-                            crate::local_account::route_unlock_commands,
-                            crate::feature_dispatch::route_replay_commands,
-                        )
-                            .chain(),
-                        crate::feature_dispatch::route_ui_commands,
-                        (
-                            crate::frontend::route,
-                            crate::class_menu::route,
-                            crate::barracks_menu::route,
-                            crate::campaign_menu::route,
-                        )
-                            .chain(),
-                        crate::feature_dispatch::route_capture_commands,
-                        (
-                            crate::feature_dispatch::route_state_dump_commands,
-                            crate::feature_dispatch::route_sound_commands.in_set(frame::InMatch),
-                        ),
-                        crate::feature_dispatch::route_hitvol_commands,
-                        crate::feature_dispatch::route_input_program.in_set(frame::InMatch),
-                        crate::feature_dispatch::route_debug_feature_commands
-                            .in_set(frame::InMatch),
-                        crate::feature_dispatch::route_session_commands,
-                        crate::feature_dispatch::resume_lifecycle_commands,
-                        (
-                            crate::barracks_menu::sync_profile.in_set(frame::InMatch),
-                            crate::class_dispatch::route_class_commands.in_set(frame::InMatch),
-                        )
-                            .chain(),
-                        crate::class_dispatch::complete_pending_spawn.in_set(frame::InMatch),
-                        crate::weapon_dispatch::refresh_weapon_arg_completions
-                            .in_set(frame::InMatch),
-                        (
-                            crate::weapon_dispatch::route_weapon_commands,
-                            crate::weapon_dispatch::anim::route,
-                        )
-                            .chain(),
-                    )
-                        .chain(),
-                    (
-                        (
-                            crate::debug_move::route_debug_move_commands,
-                            crate::saved_position::route_saved_position_commands,
-                        ),
-                        crate::debug_script_mover::route_debug_script_mover_commands,
-                        crate::debug_draw_method::route_debug_draw_method_commands,
-                        crate::debug_view_proj::route_view_proj_commands,
-                        (
-                            crate::debug_dof::route.in_set(frame::InMatch),
-                            crate::debug_distortion::route.in_set(frame::InMatch),
-                            crate::debug_glow::route.in_set(frame::InMatch),
-                            crate::debug_vision::route.in_set(frame::InMatch),
-                        )
-                            .chain(),
-                        crate::debug_fog::route.in_set(frame::InMatch),
-                        crate::debug_smc::route_smc_enable_commands,
-                        crate::debug_sm::route_sm_commands,
-                        crate::debug_lod::route_lod_ramp_commands,
-                        crate::debug_cg_gun::route_cg_gun_commands.in_set(frame::InMatch),
-                        crate::debug_cl_yawspeed::route_cl_yawspeed_commands,
-                        crate::debug_fx::route_debug_fx_commands,
-                        crate::debug_fx_marks::route_fx_mark_commands,
-                        (
-                            crate::user_settings::native_menu_settings,
-                            crate::user_settings::consume_menu_binding,
-                            crate::game_folders::game_folder_menu,
-                            crate::community_servers::community_server_menu,
-                        )
-                            .chain(),
-                        crate::user_settings::sync_binding_view,
-                        crate::user_settings::apply_master_volume,
-                        crate::user_settings::sync_player_name.in_set(frame::InMatch),
-                        update_console_ui,
-                    )
-                        .chain(),
-                )
-                    .chain()
-                    .in_set(ClientSet::Diag),
-            );
-        app.add_systems(
-            Update,
-            (
-                crate::cinematic::route,
-                crate::cinematic::start_load_cinematic,
-                crate::cinematic::sync_script_cinematic,
-                crate::cinematic::tick.run_if(resource_exists::<crate::cinematic::Cinematic>),
-                crate::cinematic::publish_video,
-            )
-                .chain()
-                .in_set(ClientSet::Diag),
-        );
-        crate::diagnostics::register_diagnostics_mirror(app);
+            .init_app::<frame::ActivePad>()
+            .init_app::<frame::InputDevices>()
+            .init_app::<frame::UiPointerFree>()
+            .init_app::<frame::UiOverlayInput>();
+        crate::diagnostics::register_diagnostics_mirror(world);
     }
+}
+
+pub fn pre_update_gamepad(world: &mut World) {
+    world
+        .run_system_cached(crate::gamepad::track_active_pad)
+        .unwrap();
+    world
+        .run_system_cached(crate::gamepad::drive_menus_with_pad)
+        .unwrap();
+}
+
+pub fn pre_update_input(world: &mut World) {
+    world.run_system_cached(crate::local_input::sync).unwrap();
+    if perf::enabled() {
+        world.run_system_cached(trace_input_events).unwrap();
+    }
+    world.run_system_cached(handle_console_input).unwrap();
+    world.run_system_cached(crate::chat::keyboard).unwrap();
+    world.run_system_cached(handle_console_pointer).unwrap();
+    world.run_system_cached(isolate_gameplay_input).unwrap();
+    world.run_system_cached(expire_pressed_inputs).unwrap();
+    world.run_system_cached(publish_ui_input_capture).unwrap();
+    if frame::in_match(world) {
+        world
+            .run_system_cached(publish_client_action_input)
+            .unwrap();
+    }
+    world.run_system_cached(sync_cursor_grab).unwrap();
+}
+
+pub fn update_dispatch_begin(world: &mut World) {
+    world.run_system_cached(crate::startup::drain_stdin).unwrap();
+    world.run_system_cached(drain_startup_queue).unwrap();
+    world.run_system_cached(dispatch_console_command).unwrap();
+    world.run_system_cached(dispatch_menu_commands).unwrap();
+    world.run_system_cached(handle_input_commands).unwrap();
+    world.run_system_cached(apply_console_os_paste).unwrap();
+    world
+        .run_system_cached(crate::local_account::route_unlock_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::feature_dispatch::route_replay_commands)
+        .unwrap();
+    crate::chat::run_chat_commands_and_display(world);
+}
+
+pub fn update_dispatch_menus_and_diag(world: &mut World) {
+    if frame::in_match(world) {
+        crate::diagnostics::run_showpos_overlay(world);
+    }
+    world.run_system_cached(crate::cinematic::route).unwrap();
+    world
+        .run_system_cached(crate::feature_dispatch::route_ui_commands)
+        .unwrap();
+    world.run_system_cached(crate::frontend::route).unwrap();
+    world
+        .run_system_cached(crate::cinematic::start_load_cinematic)
+        .unwrap();
+    world.run_system_cached(crate::class_menu::route).unwrap();
+    world
+        .run_system_cached(crate::barracks_menu::route)
+        .unwrap();
+    world
+        .run_system_cached(crate::campaign_menu::route)
+        .unwrap();
+    world
+        .run_system_cached(crate::cinematic::sync_script_cinematic)
+        .unwrap();
+    crate::diagnostics::run_diagnostics_mirror(world);
+}
+
+pub fn update_dispatch_tail(world: &mut World) {
+    let live = frame::in_match(world);
+    world
+        .run_system_cached(crate::feature_dispatch::route_capture_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::feature_dispatch::route_state_dump_commands)
+        .unwrap();
+    if world.contains_resource::<crate::cinematic::Cinematic>() {
+        world.run_system_cached(crate::cinematic::tick).unwrap();
+    }
+    if live {
+        world
+            .run_system_cached(crate::feature_dispatch::route_sound_commands)
+            .unwrap();
+    }
+    world
+        .run_system_cached(crate::feature_dispatch::route_hitvol_commands)
+        .unwrap();
+    if live {
+        world
+            .run_system_cached(crate::feature_dispatch::route_input_program)
+            .unwrap();
+        world
+            .run_system_cached(crate::feature_dispatch::route_debug_feature_commands)
+            .unwrap();
+    }
+    world
+        .run_system_cached(crate::feature_dispatch::route_session_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::feature_dispatch::resume_lifecycle_commands)
+        .unwrap();
+    if live {
+        world
+            .run_system_cached(crate::barracks_menu::sync_profile)
+            .unwrap();
+        world
+            .run_system_cached(crate::class_dispatch::route_class_commands)
+            .unwrap();
+        world
+            .run_system_cached(crate::class_dispatch::complete_pending_spawn)
+            .unwrap();
+        world
+            .run_system_cached(crate::weapon_dispatch::refresh_weapon_arg_completions)
+            .unwrap();
+    }
+    world
+        .run_system_cached(crate::weapon_dispatch::route_weapon_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::weapon_dispatch::anim::route)
+        .unwrap();
+    world
+        .run_system_cached(crate::saved_position::route_saved_position_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::debug_move::route_debug_move_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::debug_script_mover::route_debug_script_mover_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::debug_draw_method::route_debug_draw_method_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::debug_view_proj::route_view_proj_commands)
+        .unwrap();
+    if live {
+        world.run_system_cached(crate::debug_dof::route).unwrap();
+        world
+            .run_system_cached(crate::debug_distortion::route)
+            .unwrap();
+        world.run_system_cached(crate::debug_glow::route).unwrap();
+        world.run_system_cached(crate::debug_vision::route).unwrap();
+        world.run_system_cached(crate::debug_fog::route).unwrap();
+    }
+    world
+        .run_system_cached(crate::debug_smc::route_smc_enable_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::debug_sm::route_sm_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::debug_lod::route_lod_ramp_commands)
+        .unwrap();
+    if live {
+        world
+            .run_system_cached(crate::debug_cg_gun::route_cg_gun_commands)
+            .unwrap();
+    }
+    world
+        .run_system_cached(crate::debug_cl_yawspeed::route_cl_yawspeed_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::debug_fx::route_debug_fx_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::debug_fx_marks::route_fx_mark_commands)
+        .unwrap();
+    world
+        .run_system_cached(crate::user_settings::native_menu_settings)
+        .unwrap();
+    world
+        .run_system_cached(crate::user_settings::consume_menu_binding)
+        .unwrap();
+    world
+        .run_system_cached(crate::user_settings::apply_pad_layout_setting)
+        .unwrap();
+    world
+        .run_system_cached(crate::game_folders::game_folder_menu)
+        .unwrap();
+    world
+        .run_system_cached(crate::community_servers::community_server_menu)
+        .unwrap();
+    world
+        .run_system_cached(crate::user_settings::sync_binding_view)
+        .unwrap();
+    world
+        .run_system_cached(crate::user_settings::apply_master_volume)
+        .unwrap();
+    if live {
+        world
+            .run_system_cached(crate::user_settings::sync_player_name)
+            .unwrap();
+    }
+    world.run_system_cached(update_console_ui).unwrap();
+    world
+        .run_system_cached(crate::cinematic::publish_video)
+        .unwrap();
 }
 
 fn drain_startup_queue(
@@ -1354,7 +1413,7 @@ fn dispatch_console_command(
         Option<Res<AppScreen>>,
         Option<Res<ui::ClassSelectPhase>>,
         Option<Res<ui::ClassSelectStatus>>,
-        Option<Res<sim::LocalPlayerData>>,
+        Option<Res<frame::FrameValue<sim::LocalPlayerData>>>,
     ),
     has_world: Option<Res<frame::LifecycleState>>,
     ambient_booted: Option<Res<audio::MapAmbientBooted>>,

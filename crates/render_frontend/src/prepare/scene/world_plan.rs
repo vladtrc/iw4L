@@ -1,8 +1,6 @@
 use render_scene::TextureHandle;
 use std::collections::HashMap;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use render_fx::{FxWorldColorImages, PreparedFxCatalog, PreparedTracers};
 
@@ -345,22 +343,20 @@ pub(crate) fn prepare_fx_model_geometry(
 }
 
 pub fn install(
-    commands: &mut Commands,
     scene: &WorldScene,
     uploaded: &WorldImageUpload,
-    tracers: Option<&PreparedTracers>,
-    fx_catalog: Option<&PreparedFxCatalog>,
+    fx: &mut render_fx::RenderFxState,
+    runtime_image_handles: &mut Option<RuntimeImageHandles>,
 ) {
     let exact_material_handles = uploaded.exact_handles();
     let reflection_probe_handles = uploaded.probe_handles();
     let lightmap_handles = uploaded.lightmap_handles();
-    let fx_images = world_color_images(scene, exact_material_handles, tracers, fx_catalog);
-    {
-        let value = fx_images;
-        commands.queue(move |world: &mut World| {
-            frame::scope::insert(world, value, frame::MatchScope::Live);
-        });
-    };
+    fx.world_color_images = world_color_images(
+        scene,
+        exact_material_handles,
+        fx.prepared_tracers.as_ref(),
+        fx.prepared_catalog.as_ref(),
+    );
     let exact_material_views = exact_material_handles.iter().flatten().count();
     let exact_probe_views = reflection_probe_handles.iter().flatten().count();
     let exact_lightmap_views = lightmap_handles
@@ -368,19 +364,14 @@ pub fn install(
         .flatten()
         .filter(|page| page.primary.is_some() && page.secondary.is_some())
         .count();
-    {
-        let value = RuntimeImageHandles::from_pools(
-            scene.runtime_material_catalog.generation_id(),
-            exact_material_handles.to_vec(),
-            scene.exact_material_names.clone(),
-            reflection_probe_handles.to_vec(),
-            lightmap_handles.to_vec(),
-            None,
-        );
-        commands.queue(move |world: &mut World| {
-            frame::scope::insert(world, value, frame::MatchScope::Live);
-        });
-    };
+    *runtime_image_handles = Some(RuntimeImageHandles::from_pools(
+        scene.runtime_material_catalog.generation_id(),
+        exact_material_handles.to_vec(),
+        scene.exact_material_names.clone(),
+        reflection_probe_handles.to_vec(),
+        lightmap_handles.to_vec(),
+        None,
+    ));
     diag::info!(
         World,
         "drawsurf typed image registry: material={exact_material_views}/{} probe={exact_probe_views}/{} lightmap_exact={exact_lightmap_views}/{}",

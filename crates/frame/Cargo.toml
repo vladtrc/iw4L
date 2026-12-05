@@ -11,8 +11,6 @@ render_contracts.workspace = true
 gpu_core.workspace = true
 asset_core.workspace = true
 master_protocol.workspace = true
-bevy_ecs.workspace = true
-bevy_app.workspace = true
 runtime_contracts = { workspace = true, features = ["native-input"] }
 
 [lints]

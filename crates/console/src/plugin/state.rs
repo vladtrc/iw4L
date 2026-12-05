@@ -1,9 +1,8 @@
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 
 use crate::ConsoleEditor;
 
-#[derive(Resource, Clone)]
+#[derive(Clone)]
 pub struct ConsoleSettings {
     pub log_capacity: usize,
 
@@ -22,7 +21,7 @@ impl Default for ConsoleSettings {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ConsoleState {
     pub open: bool,
     pub editor: ConsoleEditor,

@@ -15,7 +15,7 @@ pub(in super::super) fn direct_supported(
     ignore_suppression: bool,
 ) -> bool {
     (ignore_suppression
-        || !world.resource::<RoundScript>().actors[&id]
+        || !world.round_script.actors[&id]
             .suppression
             .blocks_path(from, to))
         && supported_target(world, id, from, to).is_some()
@@ -28,7 +28,7 @@ pub(super) fn direct_supported_settled(
     ignore_suppression: bool,
 ) -> bool {
     (ignore_suppression
-        || !world.resource::<RoundScript>().actors[&id]
+        || !world.round_script.actors[&id]
             .suppression
             .blocks_path(from, to))
         && supported_target_settled(world, id, from, to).is_some()
@@ -51,8 +51,8 @@ impl RouteSearch {
         allow_negotiation: bool,
     ) -> Option<Self> {
         super::super::super::presence::settle_collision(world);
-        let nodes = world.resource::<RoundScript>().path_nodes.nodes().to_vec();
-        let links = world.resource::<RoundScript>().path_nodes.links.clone();
+        let nodes = world.round_script.path_nodes.nodes().to_vec();
+        let links = world.round_script.path_nodes.links.clone();
         let mut candidates: Vec<_> = nodes
             .iter()
             .enumerate()
@@ -131,7 +131,7 @@ impl RouteSearch {
             route.push(self.previous[usize::from(*route.last()?)]?);
         }
         route.reverse();
-        let graph = &world.resource::<RoundScript>().path_nodes;
+        let graph = &world.round_script.path_nodes;
         let mut points: Vec<_> = route
             .iter()
             .map(|&node| graph.nodes()[usize::from(node)].origin)
@@ -179,7 +179,7 @@ fn plan(
         ignore_suppression,
         allow_negotiation,
     )?;
-    let nodes = world.resource::<RoundScript>().path_nodes.nodes().to_vec();
+    let nodes = world.round_script.path_nodes.nodes().to_vec();
     let mut ends: Vec<_> = nodes
         .iter()
         .enumerate()

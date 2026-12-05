@@ -1,9 +1,9 @@
 use super::args::{arg, float, string, vector};
 use crate::frame::FrameWorld;
 use crate::script::Namespace::{Function, Method};
-use crate::script::{NativeRegistry, RoundScript, Value};
+use crate::script::{NativeRegistry, Value};
 use crate::world::ClientId;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 const USE_RADIUS: f32 = 128.0;
 const CAMPAIGN_USE_RADIUS: f32 = 72.0;
@@ -24,7 +24,7 @@ fn usable<'a>(
     receiver: &Value,
 ) -> Result<&'a mut super::entities::Usable, String> {
     let object = object_of(world, receiver)?;
-    let runtime = world.resource_mut::<RoundScript>().into_inner();
+    let runtime = &mut world.round_script;
     let entity = runtime.entities.get_mut(&object).unwrap();
     let enabled = matches!(&*entity.classname, "trigger_use" | "trigger_use_touch");
     Ok(entity
@@ -61,16 +61,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     .into(),
             );
         }
-        world.resource_scope::<super::mechanics::Mechanics, _>(|world, mut mechanics| {
-            mechanics.explode(
-                &mut world.resource_mut::<RoundScript>(),
-                center,
-                outer,
-                inner,
-                magnitude,
-            );
-        });
-        let tick = world.resource::<crate::step::StepRequest>().tick;
+        world.mechanics.explode(
+            &mut world.round_script,
+            center,
+            outer,
+            inner,
+            magnitude,
+        );
+        let tick = world.step_request.as_ref().expect("step_request").tick;
         FrameWorld::from_world(world).push_entity_event(
             tick,
             crate::EventAudience::All,
@@ -90,9 +88,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             vector(args, 0)?;
             let force = vector(args, 1)?;
             world
-                .resource_mut::<super::mechanics::Mechanics>()
-                .launch(object, force);
-            let mut runtime = world.resource_mut::<RoundScript>();
+                .mechanics.launch(object, force);
+            let runtime = &mut world.round_script;
             runtime.entities.get_mut(&object).unwrap().linked_to = None;
             Ok(Value::Undefined)
         });
@@ -139,7 +136,7 @@ pub(crate) fn select_usables(world: &mut World) {
         super::entities::Usable,
         super::triggers::TriggerPolicy,
     )> = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let candidates: Vec<(u64, super::entities::Usable, super::triggers::TriggerPolicy)> =
             runtime
                 .entities
@@ -178,18 +175,17 @@ pub(crate) fn select_usables(world: &mut World) {
             .collect()
     };
     let clients: Vec<u32> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .keys()
         .copied()
         .collect();
-    let radius = if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign
+    let radius = if world.round_script.profile == asset_core::RuntimeProfile::Campaign
     {
         CAMPAIGN_USE_RADIUS
     } else {
         USE_RADIUS
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let mounted: std::collections::BTreeMap<_, _> = runtime
         .engine
         .turrets
@@ -261,5 +257,5 @@ pub(crate) fn select_usables(world: &mut World) {
             ps.cursor_hint_string = usable.hint;
         }
     }
-    world.resource_mut::<RoundScript>().use_selected = selected;
+    world.round_script.use_selected = selected;
 }

@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use render_frame::SmodelVertex;
 use render_scene::{SmodelPassMaterial, XModelSurfaceDraw};
@@ -42,7 +41,7 @@ pub const XMODEL_OBJECT_ID_ITEM_BASE: u16 = 0x500;
 
 pub const XMODEL_OBJECT_ID_DYNENT_BASE: u16 = 0x600;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RemoteBodyDrawPlan {
     pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
     pub(crate) vertices: Vec<SmodelVertex>,
@@ -179,12 +178,12 @@ pub struct ScriptModelAssetDraw {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScriptModelOwnerDraw {
-    pub entity: Entity,
+    pub entity: render_scene::WorldScriptModelHandle,
     pub current_model: asset_world::MapXModelAssetKey,
     pub object_id: u16,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ScriptModelDrawPlan {
     pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
     pub(crate) rows: PackedModelRows,
@@ -230,7 +229,7 @@ pub struct MissileOwnerDraw {
     pub model: String,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct MissileDrawPlan {
     pub(crate) rows: MergedModelRows,
     pub(crate) owners: Vec<MissileOwnerDraw>,
@@ -272,7 +271,7 @@ pub struct ItemAssetDraw {
     pub surfaces: Vec<ItemAssetSurface>,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ItemDrawPlan {
     pub(crate) rows: MergedModelRows,
     pub(crate) assets: Vec<ItemAssetDraw>,
@@ -297,7 +296,7 @@ pub struct DynEntAssetDraw {
     pub surfaces: Vec<(u32, u32)>,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DynEntDrawPlan {
     pub(crate) rows: MergedModelRows,
     pub(crate) assets: Vec<DynEntAssetDraw>,
@@ -324,7 +323,7 @@ impl DynEntDrawPlan {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FpvDrawPlan {
     pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
     /// How many vertices the packed rows below carry.

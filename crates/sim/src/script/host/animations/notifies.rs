@@ -1,6 +1,6 @@
 use super::Animator;
-use crate::script::{RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::Value;
+use crate::SimWorld as World;
 use std::sync::Arc;
 use xmodel_runtime::XAnimNodeId;
 
@@ -138,7 +138,7 @@ pub(crate) fn advance(world: &mut World, seconds: f32, now: i64) -> Result<(), S
     if !seconds.is_finite() || seconds < 0.0 {
         return Err("animation frame duration must be finite and nonnegative".into());
     }
-    for anim in world.resource_mut::<RoundScript>().animators.values_mut() {
+    for anim in world.round_script.animators.values_mut() {
         anim.runtime
             .begin_synced_update(seconds, &anim.sync)
             .map_err(|e| e.to_string())?;
@@ -151,7 +151,7 @@ pub(crate) fn advance(world: &mut World, seconds: f32, now: i64) -> Result<(), S
             return Err("animation notification step budget exceeded".into());
         }
         iterations += 1;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let next = runtime
             .animators
             .iter()
@@ -163,7 +163,7 @@ pub(crate) fn advance(world: &mut World, seconds: f32, now: i64) -> Result<(), S
         });
         let mut events = Vec::new();
         {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             for (&owner, anim) in &mut runtime.animators {
                 let old = anim.runtime.states().to_vec();
                 anim.runtime
@@ -175,7 +175,7 @@ pub(crate) fn advance(world: &mut World, seconds: f32, now: i64) -> Result<(), S
         super::scripted::apply(world)?;
         remaining -= step;
         for event in events {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let current = runtime.can_receive_call(&event.owner)
                 && runtime
                     .animators
@@ -193,13 +193,13 @@ pub(crate) fn advance(world: &mut World, seconds: f32, now: i64) -> Result<(), S
                 vec![Value::String(event.track.into())],
             );
             crate::script::runtime::deliver_external(world, now);
-            if world.resource::<RoundScript>().fault.is_some() {
+            if world.round_script.fault.is_some() {
                 return Ok(());
             }
         }
     }
     super::scripted::finish_frame(world)?;
-    for anim in world.resource_mut::<RoundScript>().animators.values_mut() {
+    for anim in world.round_script.animators.values_mut() {
         if let Some(sync) = anim
             .runtime
             .compact_restarts(anim.data.names.len(), &anim.sync)

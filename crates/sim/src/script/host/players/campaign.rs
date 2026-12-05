@@ -2,7 +2,7 @@ use super::*;
 use crate::bullet_collision::{PLAYER_MAXS, PLAYER_MINS};
 
 pub(crate) fn initialize(world: &mut World, client: ClientId) -> Result<(), String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if runtime.profile != asset_core::RuntimeProfile::Campaign || client.0 != 0 {
         return Err("campaign startup requires the single local client0".into());
     }
@@ -38,7 +38,7 @@ pub(crate) fn initialize(world: &mut World, client: ClientId) -> Result<(), Stri
     }
     for start in &mut starts {
         start.1 = place_spawn(world, start.1);
-        world.resource_mut::<RoundScript>().set_object_field(
+        world.round_script.set_object_field(
             start.0,
             "origin",
             Value::Vector(start.1),
@@ -67,10 +67,10 @@ pub(crate) fn initialize(world: &mut World, client: ClientId) -> Result<(), Stri
     };
     let (_, mut origin, angles, _) = starts[selected];
     origin[2] += 9.0;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let object = runtime.create_player(client.0)?;
     runtime.entities.get_mut(&object).unwrap().contents = 0x0200_0000;
-    if let Err(error) = super::super::sentients::allocate(&mut runtime, object, 2, false) {
+    if let Err(error) = super::super::sentients::allocate(runtime, object, 2, false) {
         runtime.delete_entity(object);
         return Err(error);
     }
@@ -78,8 +78,7 @@ pub(crate) fn initialize(world: &mut World, client: ClientId) -> Result<(), Stri
     slot.begun = true;
     slot.sessionstate = "playing".into();
     runtime.players.insert(client.0, slot);
-    let tick = world
-        .get_resource::<crate::step::StepRequest>()
+    let tick = world.step_request.as_ref()
         .map_or(crate::Tick(0), |request| request.tick);
     let mut frame = FrameWorld::from_world(world);
     {

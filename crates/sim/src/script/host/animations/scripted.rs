@@ -29,15 +29,14 @@ fn start(world: &mut World, receiver_value: &Value, args: &[Value]) -> Result<Va
     // ScrCmd_animscriptedInternal captures the inverse parent frame after starting
     // the script. StartScriptedAnim reuses that frame when the actor hands off.
     let id = receiver(world, receiver_value)?;
-    let link = world.resource::<RoundScript>().entities[&id]
+    let link = world.round_script.entities[&id]
         .linked_to
         .clone();
     if let Some(link) = link {
         let pose = super::super::presence::link_parent_pose(world, &link)
             .ok_or("animscripted parent attachment has no pose")?;
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&id)
             .unwrap()
             .linked_to
@@ -54,7 +53,7 @@ fn start_relative(
     args: &[Value],
 ) -> Result<Value, String> {
     let id = receiver(world, receiver_value)?;
-    let presence = world.resource::<RoundScript>().entities[&id].presence;
+    let presence = world.round_script.entities[&id].presence;
     let has_model = super::super::presence::settled(world)
         .entity_collision_capabilities()
         .iter()
@@ -62,7 +61,7 @@ fn start_relative(
     if !has_model {
         return Err("animrelative requires a server model pose".into());
     }
-    let link = world.resource::<RoundScript>().entities[&id]
+    let link = world.round_script.entities[&id]
         .linked_to
         .clone();
     let parent = link
@@ -75,8 +74,7 @@ fn start_relative(
     start_internal(world, receiver_value, args, false, true)?;
     if let Some(parent) = parent {
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&id)
             .unwrap()
             .linked_to
@@ -112,7 +110,7 @@ fn start_internal(
     }
     let id = receiver(world, receiver_value)?;
     let (node, root, restart) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let entity = &runtime.entities[&id];
         if entity.kind == EntityKind::Actor && !runtime.actors.contains_key(&id) {
             return Err("actor state requires an allocated actor".into());
@@ -138,9 +136,9 @@ fn start_internal(
             .unwrap_or(false);
         (node, root, !looping)
     };
-    if world.resource::<RoundScript>().entities[&id].kind == EntityKind::Actor {
-        model(world.resource_mut::<RoundScript>().into_inner(), id)?;
-        if !world.resource::<RoundScript>().actors[&id].alive {
+    if world.round_script.entities[&id].kind == EntityKind::Actor {
+        model(&mut world.round_script, id)?;
+        if !world.round_script.actors[&id].alive {
             return Err("cannot animscripted a nonliving actor".into());
         }
         if handoff {
@@ -148,11 +146,11 @@ fn start_internal(
         }
     }
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         if !relative {
-            restore_mode(&mut runtime, id);
+            restore_mode(runtime, id);
         }
-        model(&mut runtime, id)?;
+        model(runtime, id)?;
         let anim = runtime.animators.get_mut(&id).unwrap();
         let descendants: Vec<_> = (0..anim.runtime.definition().nodes().len())
             .filter(|&index| {
@@ -189,7 +187,7 @@ fn start_internal(
         AnimCommand::Blend,
         flagged,
     )?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let previous_mode = if relative {
         runtime.actors.get(&id).map(|a| a.script_anim_mode)
     } else {
@@ -273,8 +271,7 @@ fn reduce_errors(motion: &mut ScriptedMotion, angle_rate: f32) {
 
 pub(super) fn begin_frame(world: &mut World) {
     let completed: Vec<_> = world
-        .resource::<RoundScript>()
-        .animators
+        .round_script.animators
         .iter()
         .filter_map(|(&id, a)| {
             a.scripted
@@ -286,7 +283,7 @@ pub(super) fn begin_frame(world: &mut World) {
     for id in completed {
         stop_actor_motion(world, id);
     }
-    for anim in world.resource_mut::<RoundScript>().animators.values_mut() {
+    for anim in world.round_script.animators.values_mut() {
         if let Some(motion) = &mut anim.scripted {
             motion.correction = None;
         }
@@ -310,18 +307,17 @@ fn move_with_parent(origin: [f32; 3], axis: [[f32; 3]; 3], anchor: Pose, parent:
 
 pub(super) fn apply(world: &mut World) -> Result<(), String> {
     let owners: Vec<_> = world
-        .resource::<RoundScript>()
-        .animators
+        .round_script.animators
         .iter()
         .filter_map(|(&id, anim)| anim.scripted.as_ref().map(|_| id))
         .collect();
     let changed = !owners.is_empty();
     for id in owners {
-        let link = world.resource::<RoundScript>().entities[&id]
+        let link = world.round_script.entities[&id]
             .linked_to
             .clone();
         if link.as_ref().is_some_and(|link| link.blend.is_some()) {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let anim = runtime.animators.get_mut(&id).unwrap();
             let motion = anim.scripted.as_mut().unwrap();
             if motion.finished || motion.node.0 == 0 {
@@ -340,7 +336,7 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
                     .ok_or("animscripted parent attachment has no pose")
             })
             .transpose()?;
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let rate = match runtime.object_field(id, "anglelerprate") {
             Value::Float(v) => v,
             Value::Int(v) => v as f32,
@@ -408,7 +404,7 @@ pub(super) fn apply(world: &mut World) -> Result<(), String> {
 }
 
 pub(super) fn finish_frame(world: &mut World) -> Result<(), String> {
-    for anim in world.resource_mut::<RoundScript>().animators.values_mut() {
+    for anim in world.round_script.animators.values_mut() {
         let Some(motion) = &mut anim.scripted else {
             continue;
         };
@@ -453,17 +449,16 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "stopanimscripted", |world, value, _| {
         let id = receiver(world, value)?;
         let relative = world
-            .resource::<RoundScript>()
-            .animators
+            .round_script.animators
             .get(&id)
             .and_then(|a| a.scripted.as_ref())
             .is_some_and(|m| m.relative);
         if relative {
-            let mut runtime = world.resource_mut::<RoundScript>();
-            restore_mode(&mut runtime, id);
+            let runtime = &mut world.round_script;
+            restore_mode(runtime, id);
         }
         let actor = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             if let Some(anim) = runtime.animators.get_mut(&id)
                 && let Some(motion) = anim.scripted.take()
                 && motion.node.0 != 0
@@ -483,8 +478,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 
 pub(crate) fn actor_motion_active(world: &World, id: u64) -> bool {
     world
-        .resource::<RoundScript>()
-        .animators
+        .round_script.animators
         .get(&id)
         .is_some_and(|anim| {
             anim.scripted
@@ -507,7 +501,7 @@ fn restore_mode(runtime: &mut RoundScript, id: u64) {
     }
 }
 pub(crate) fn stop_actor_motion(world: &mut World, id: u64) {
-    clear_motion(&mut world.resource_mut::<RoundScript>(), id);
+    clear_motion(&mut &mut world.round_script, id);
 }
 
 pub(super) fn clear_motion(runtime: &mut RoundScript, id: u64) {

@@ -3,8 +3,7 @@ use super::*;
 pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_animation", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, actor)| {
             (actor.alive
@@ -15,7 +14,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
         })
         .collect();
     for id in ids {
-        let actor = &world.resource::<RoundScript>().actors[&id];
+        let actor = &world.round_script.actors[&id];
         if anim_mode::effective(actor) == anim_mode::Mode::PointRelative {
             continue;
         }
@@ -31,7 +30,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
         // Override routes are built with full support checks by the arrival
         // service. A blocked request must not fall back to a different path.
         if !running_to
-            || world.resource::<RoundScript>().actors[&id]
+            || world.round_script.actors[&id]
                 .navigation
                 .point()
                 .is_some()
@@ -42,12 +41,12 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
             continue;
         }
         let mut moving = !at_goal
-            && world.resource::<RoundScript>().actors[&id]
+            && world.round_script.actors[&id]
                 .navigation
                 .steering_point()
                 .is_some();
         let mut kind =
-            if let Some(kind) = grenades::behavior(&world.resource::<RoundScript>().actors[&id]) {
+            if let Some(kind) = grenades::behavior(&world.round_script.actors[&id]) {
                 kind
             } else if transition {
                 scripted::ControlKind::CoverArrival
@@ -66,14 +65,13 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
         ) {
             moving = false;
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .navigation = Default::default();
         }
         let mode = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let Value::Vector(origin) = runtime.object_field(id, "origin") else {
                 return Err("actor origin is not a vector".into());
             };
@@ -89,7 +87,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
             }
         };
         let (changed, same) = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let actor = runtime.actors.get_mut(&id).unwrap();
             let changed = actor.move_mode != mode;
             actor.move_mode = mode;
@@ -106,7 +104,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
         crate::script::runtime::run_current_threads(world, i64::from(now));
         scripted::finish_previous(world, id, i64::from(now))?;
         let species = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let Some(actor) = runtime.actors.get_mut(&id) else {
                 continue;
             };
@@ -150,7 +148,7 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
             i64::from(now),
         )
         .map_err(|e| e.to_string())?;
-        if let Some(actor) = world.resource_mut::<RoundScript>().actors.get_mut(&id) {
+        if let Some(actor) = world.round_script.actors.get_mut(&id) {
             actor.anim_script_thread = Some(serial);
             if kind == scripted::ControlKind::CoverArrival {
                 arrival::started(actor, serial);

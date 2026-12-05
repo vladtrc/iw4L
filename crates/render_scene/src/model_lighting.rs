@@ -1,15 +1,14 @@
 use frame::collections::HashMap;
 
-use bevy_ecs::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ModelLightingOwner {
     Eye,
     RemoteClient(u16),
-    Corpse(Entity),
-    ScriptModel(Entity),
+    Corpse(u64),
+    ScriptModel(crate::WorldScriptModelHandle),
 
-    Missile(Entity),
+    Missile(u64),
 
     Item(u32),
 
@@ -17,7 +16,7 @@ pub enum ModelLightingOwner {
 
     Glass(u16),
 
-    DynEnt(Entity),
+    DynEnt(crate::WorldDynEntId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,7 +28,7 @@ pub struct ModelLightingRequest {
     pub less_frequent_lighting: bool,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ModelLightingRequests {
     pending: Vec<ModelLightingRequest>,
 }
@@ -60,7 +59,7 @@ pub enum ResolvedModelLighting {
     Failed,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ResolvedModelLightingTable {
     by_owner: HashMap<ModelLightingOwner, ResolvedModelLighting>,
 }

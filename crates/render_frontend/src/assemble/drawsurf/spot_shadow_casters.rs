@@ -1,5 +1,3 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use frame::collections::{HashMap, HashSet};
 use lighting_iw4::{
@@ -33,7 +31,7 @@ use crate::prepare::scene::view_parms::PreparedSceneView;
 use crate::prepare::scene::world::WorldScene;
 use dpvs_iw4::smodel_cull_dist_hides;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SpotShadowCasterPlan {
     pub history: SpotShadowHistory,
     pub packed: Vec<PackedFrontendLists>,

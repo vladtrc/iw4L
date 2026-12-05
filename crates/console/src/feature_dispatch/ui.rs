@@ -1,5 +1,4 @@
 use ::ui::UiDraw;
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 
 use crate::{ConsoleLine, ConsoleSettings, ConsoleState};

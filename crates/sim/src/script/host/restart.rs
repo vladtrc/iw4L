@@ -4,7 +4,7 @@ use crate::script::runtime::{install_level, run_now};
 use crate::script::{
     Arc, ArrayKey, BTreeMap, Fault, Location, NativeRegistry, RoundScript, StringTable, Value,
 };
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 #[derive(Clone)]
 pub(crate) struct RestartPlan {
@@ -98,7 +98,7 @@ fn field(runtime: &RoundScript, object: u64, name: &str) -> Option<Value> {
 }
 
 pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let Some(persist) = runtime.pending_restart else {
         return;
     };
@@ -161,12 +161,12 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
                 dobj.clear_script_animation_tree();
             }
         }
-        for mover in crate::frame::collect_script_movers(frame.ecs()) {
+        for mover in crate::frame::collect_script_movers(frame.world()) {
             if spawned.contains(&mover.id) {
                 frame.remove_script_mover_by_number(mover.state.number);
             }
         }
-        for projectile in crate::frame::collect_projectiles(frame.ecs()) {
+        for projectile in crate::frame::collect_projectiles(frame.world()) {
             frame.despawn_projectile(projectile.entnum);
         }
         for number in frame.dropped_item_numbers_sorted() {
@@ -183,20 +183,19 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
     }
 
     world
-        .resource_mut::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .extend(server_info_defaults.clone());
     super::super::runtime::reset_round(world);
-    world.resource_mut::<RoundScript>().server_info_defaults = server_info_defaults;
+    world.round_script.server_info_defaults = server_info_defaults;
     if let Err(fault) = install_level(world, program, (*plan).clone()) {
-        world.resource_mut::<RoundScript>().fault = Some(fault);
+        world.round_script.fault = Some(fault);
         return;
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.last_tick = Some(tick);
     runtime.restored_pers = pers;
     for (name, value) in game {
-        match attach(&mut runtime, value) {
+        match attach(runtime, value) {
             Ok(value) => runtime.set_object_field(1, &name, value),
             Err(message) => {
                 runtime.fault = Some(Fault::at(
@@ -221,7 +220,7 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
             Vec::new(),
             i64::from(crate::level_time_ms(tick)),
         ) {
-            world.resource_mut::<RoundScript>().fault = Some(fault);
+            world.round_script.fault = Some(fault);
             return;
         }
     }

@@ -11,8 +11,7 @@ pub(crate) struct EntityTarget {
 
 pub(super) fn point(world: &mut World, target: u64) -> Result<[f32; 3], String> {
     if world
-        .resource::<RoundScript>()
-        .sentients
+        .round_script.sentients
         .contains_key(&target)
     {
         return perception::eye(world, target).map(|(point, _)| point);
@@ -37,7 +36,7 @@ pub(super) fn point(world: &mut World, target: u64) -> Result<[f32; 3], String> 
 }
 
 pub(super) fn enemy(world: &mut World, id: u64) -> Option<u64> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     match runtime.object_field(id, "enemy") {
         Value::Object(target) if runtime.can_receive_call(&target) => Some(target),
         _ => None,
@@ -69,7 +68,7 @@ const NEW_ENEMY_DELAY_MS: i32 = 1000;
 
 fn transition(world: &mut World, id: u64, now: i32) {
     let (target, previous, due) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let state = &runtime.sentients[&id];
         (state.target, state.announced_target, state.enemy_notify_at)
     };
@@ -79,8 +78,7 @@ fn transition(world: &mut World, id: u64, now: i32) {
             super::super::ai_events::new_enemy(world, id, previous, now);
         }
         world
-            .resource_mut::<RoundScript>()
-            .sentients
+            .round_script.sentients
             .get_mut(&id)
             .unwrap()
             .enemy_notify_at = None;
@@ -88,7 +86,7 @@ fn transition(world: &mut World, id: u64, now: i32) {
     if !changed {
         return;
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let deadline = target
         .filter(|target| runtime.sentients.contains_key(target))
         .map(|_| now.saturating_add(NEW_ENEMY_DELAY_MS));
@@ -98,7 +96,7 @@ fn transition(world: &mut World, id: u64, now: i32) {
 }
 
 pub(super) fn set_enemy(world: &mut World, id: u64, target: Option<u64>) {
-    world.resource_mut::<RoundScript>().set_object_field(
+    world.round_script.set_object_field(
         id,
         "enemy",
         target.map_or(Value::Undefined, Value::Object),
@@ -151,12 +149,12 @@ pub(crate) fn dissociate(runtime: &mut RoundScript, owner: u64) {
 
 fn flag_unattackable(world: &mut World, id: u64) {
     let Some(target) =
-        enemy(world, id).filter(|t| world.resource::<RoundScript>().sentients.contains_key(t))
+        enemy(world, id).filter(|t| world.round_script.sentients.contains_key(t))
     else {
         return;
     };
     let now = super::super::players::now_ms(world) as i32;
-    let mut r = world.resource_mut::<RoundScript>();
+    let r = &mut world.round_script;
     let actor = r.actors.get_mut(&id).unwrap();
     if !actor.initial_state.as_ref().is_some_and(|s| s.state == 1) {
         return;
@@ -183,8 +181,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let id = actor_id(world, receiver)?;
             let target = entity_id(world, arg(args, 0)?)?;
             if world
-                .resource::<RoundScript>()
-                .sentients
+                .round_script.sentients
                 .contains_key(&target)
             {
                 return Err("setentitytarget requires a non-sentient entity".into());
@@ -194,8 +191,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 return Err("entity target priority must be in (0, 1]".into());
             }
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .entity_target = Some(EntityTarget {
@@ -214,16 +210,14 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, _| {
             let id = actor_id(world, receiver)?;
             let previous = world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .entity_target
                 .take();
             if previous.is_some_and(|previous| {
                 world
-                    .resource_mut::<RoundScript>()
-                    .object_field(id, "enemy")
+                    .round_script.object_field(id, "enemy")
                     == Value::Object(previous.entity)
             }) {
                 set_enemy(world, id, None);
@@ -241,7 +235,7 @@ pub(super) fn facing_point(world: &mut World, id: u64) -> Result<Option<[f32; 3]
     let Some(target) = enemy(world, id) else {
         return Ok(None);
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if runtime.sentients.contains_key(&target) {
         let now = super::super::players::now_ms(world) as i32;
         if let Some(info) = runtime.actors[&id].sentient_info.get(&target)
@@ -261,13 +255,12 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     // It executes no GSC or pose writes, so all sight queries share this scene.
     super::super::presence::settle_collision(world);
     let mut actors: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter(|(id, actor)| {
             actor.alive
                 && actor.physics_initialized
-                && world.resource::<RoundScript>().can_receive_call(id)
+                && world.round_script.can_receive_call(id)
         })
         .map(|(&id, actor)| (actor.slot, id))
         .collect();
@@ -279,11 +272,10 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         }
     }
     let sources: Vec<_> = world
-        .resource::<RoundScript>()
-        .sentients
+        .round_script.sentients
         .keys()
         .copied()
-        .filter(|id| world.resource::<RoundScript>().can_receive_call(id))
+        .filter(|id| world.round_script.can_receive_call(id))
         .collect();
     for id in sources {
         transition(world, id, now);
@@ -297,19 +289,17 @@ fn select_settled(
     now: i32,
     eyes: &mut perception::EyeBatch,
 ) -> Result<(), String> {
-    let scripted = world.resource::<RoundScript>().actors[&id].entity_target;
+    let scripted = world.round_script.actors[&id].entity_target;
     let scripted = scripted.filter(|target| {
         world
-            .resource::<RoundScript>()
-            .can_receive_call(&target.entity)
+            .round_script.can_receive_call(&target.entity)
     });
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .entity_target = scripted;
-    let ignore_all = world.resource::<RoundScript>().sentients[&id].ignore_all != 0;
+    let ignore_all = world.round_script.sentients[&id].ignore_all != 0;
     if ignore_all {
         set_enemy(world, id, None);
         return Ok(());
@@ -319,7 +309,7 @@ fn select_settled(
         return Ok(());
     }
     let (team, group, sight_range, candidates) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let sentient = &runtime.sentients[&id];
         (
             sentient.team,
@@ -335,7 +325,7 @@ fn select_settled(
     let mut best = scripted.map(|target| (target.entity, target.priority, true));
     let mut threatening = false;
     for target in candidates {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let target_state = &runtime.sentients[&target];
         let hostile = matches!(team, 1..=3)
             && matches!(target_state.team, 1..=3)
@@ -361,15 +351,15 @@ fn select_settled(
         {
             continue;
         }
-        if world.resource::<RoundScript>().sentients[&target].ignore_me != 0 {
+        if world.round_script.sentients[&target].ignore_me != 0 {
             continue;
         }
-        let attackable = world.resource::<RoundScript>().actors[&id]
+        let attackable = world.round_script.actors[&id]
             .sentient_info
             .get(&target)
             .is_none_or(|info| info.attack_time <= now);
         let visible = perception::can_see_batched(world, id, target, 0, eyes)?;
-        let Some(info) = world.resource::<RoundScript>().actors[&id]
+        let Some(info) = world.round_script.actors[&id]
             .sentient_info
             .get(&target)
             .cloned()
@@ -408,8 +398,7 @@ fn select_settled(
     }
     set_enemy(world, id, best.map(|(target, _, _)| target));
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .sight

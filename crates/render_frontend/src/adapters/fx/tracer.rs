@@ -1,6 +1,4 @@
 use frame::pose::LocalPose;
-use bevy_ecs::prelude::*;
-use glam::prelude::*;
 use fx_iw4::{
     FX_TRAIL_TANGENT_PACKED, FxBeamVert, beam_color_rgba, beam_generate_verts, beam_index_count,
     beam_vert_count, create_clip_matrix, trail_pack_normal, trail_pack_texcoord,

@@ -68,13 +68,13 @@ macro_rules! debug_scalars {
         }
 
         pub(crate) fn route(
-            mut commands: $crate::ConsoleCommandReader,
-            mut dvars: bevy_ecs::prelude::ResMut<$ty>,
-            mut console: bevy_ecs::prelude::ResMut<$crate::ConsoleState>,
-            settings: bevy_ecs::prelude::Res<$crate::ConsoleSettings>,
-            mut line: bevy_ecs::prelude::ResMut<$crate::ConsoleLine>,
+            commands: &[$crate::ConsoleCommand],
+            dvars: &mut $ty,
+            console: &mut $crate::ConsoleState,
+            settings: &$crate::ConsoleSettings,
+            line: &mut $crate::ConsoleLine,
         ) {
-            for cmd in commands.read() {
+            for cmd in commands {
                 let name = cmd.name.as_str();
                 if !NAMES.contains(&name) {
                     continue;
@@ -89,14 +89,14 @@ macro_rules! debug_scalars {
                         .ok_or(()),
                     _ => Err(()),
                 };
-                let (current, min, max, is_bool) = scalar_current(&dvars, name);
+                let (current, min, max, is_bool) = scalar_current(dvars, name);
                 let msg = match parsed {
                     Ok(None) => format!("{name} = {current} (domain {min}..{max})"),
                     Ok(Some(value))
                         if (min..=max).contains(&value)
                             && (!is_bool || value == 0.0 || value == 1.0) =>
                     {
-                        scalar_assign(&mut dvars, name, value);
+                        scalar_assign(dvars, name, value);
                         format!("{name} = {value}")
                     }
                     _ => format!("usage: {name} [finite value {min}..{max}]"),

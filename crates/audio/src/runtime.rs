@@ -4,7 +4,6 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bevy_ecs::prelude::Resource;
 
 use crate::admission::{AdmissionFailure, AdmissionPolicy, Occupant};
 use crate::clip_store::MediaService;
@@ -72,7 +71,6 @@ struct LogicalInstance {
     first_device_reported: bool,
 }
 
-#[derive(Resource)]
 pub struct AudioRuntime {
     shared: Arc<RenderShared>,
     inbox: Arc<AudioInbox>,
@@ -88,7 +86,6 @@ pub struct AudioRuntime {
     worker: std::thread::Thread,
 }
 
-#[derive(Resource)]
 pub struct AudioWorker {
     shared: Arc<RenderShared>,
     inbox: Arc<AudioInbox>,

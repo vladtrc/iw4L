@@ -1,4 +1,3 @@
-use bevy_app::{App, Plugin};
 pub use runtime_contracts::window::*;
 
 pub use runtime_contracts::window::WindowRuntime as WindowRuntimeValue;
@@ -10,16 +9,7 @@ impl WindowRuntime {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct WindowPlugin {
     pub primary_window: Option<Window>,
-}
-
-impl Plugin for WindowPlugin {
-    fn build(&self, app: &mut App) {
-        crate::input::register(app);
-        if let Some(window) = self.primary_window.clone() {
-            app.insert_resource(WindowRuntime::primary(window));
-        }
-    }
 }

@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::Resource;
 use frame::{RuntimeRole, WorldReadiness};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -67,7 +66,7 @@ pub fn decide_readiness(
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SessionReadinessPolicy {
     pub advancement_allowed: bool,
     pub presentation_allowed: bool,

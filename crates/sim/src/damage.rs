@@ -114,7 +114,7 @@ pub(crate) fn apply_owned_player_damage(
         },
         commit: None,
     };
-    crate::script::player_damage(world.ecs(), tick, &hit);
+    crate::script::player_damage(world.world(), tick, &hit);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -249,10 +249,9 @@ pub(crate) fn apply_explosion_blast(world: &mut FrameWorld, tick: Tick, blast: &
         },
     );
     let means = crate::script_player::means(world, blast.source, blast.weapon, 0, true);
-    let ignore_model = world
-        .ecs()
-        .get_resource::<crate::script::RoundScript>()
-        .and_then(|runtime| match blast.source {
+    let ignore_model = {
+        let runtime = &world.world_ref().round_script;
+        match blast.source {
             DamageSource::Projectile(id) => runtime
                 .missiles
                 .get(&id)
@@ -260,9 +259,10 @@ pub(crate) fn apply_explosion_blast(world: &mut FrameWorld, tick: Tick, blast: &
                 .and_then(|entity| entity.presence),
             DamageSource::Radius(id) => Some(id),
             _ => None,
-        });
+        }
+    };
     crate::script::host::triggers::damage_blast(
-        world.ecs(),
+        world.world(),
         &crate::script::host::triggers::TriggerBlast {
             origin: blast.origin,
             radius: blast.radius,
@@ -286,7 +286,7 @@ fn apply_entity_blast(world: &mut FrameWorld, blast: &ExplosionBlast) {
     }
     let means = crate::script_player::means(world, blast.source, blast.weapon, 0, true);
     for (target, mid, dist) in
-        crate::script::radius_targets(world.ecs(), blast.origin, blast.radius)
+        crate::script::radius_targets(world.world(), blast.origin, blast.radius)
     {
         if !blast.contains(mid) {
             continue;
@@ -302,7 +302,7 @@ fn apply_entity_blast(world: &mut FrameWorld, blast: &ExplosionBlast) {
             continue;
         }
         crate::script::damage_entity(
-            world.ecs(),
+            world.world(),
             &crate::script::EntityHit {
                 target,
                 amount,
@@ -331,7 +331,7 @@ pub(crate) fn apply_script_blast(
         return;
     }
     crate::script::host::triggers::damage_blast(
-        world.ecs(),
+        world.world(),
         &crate::script::host::triggers::TriggerBlast {
             origin: blast.origin,
             radius: blast.radius,
@@ -410,7 +410,7 @@ pub(crate) fn apply_script_blast(
                 .map(crate::script_player::HitInflictor::ScriptModel),
             commit,
         };
-        crate::script::player_damage(world.ecs(), tick, &hit);
+        crate::script::player_damage(world.world(), tick, &hit);
     }
     crate::model_behaviors::apply_radius(
         world,
@@ -493,7 +493,7 @@ pub(crate) fn apply_script_hit(world: &mut FrameWorld, tick: Tick, hit: &crate::
             .map(crate::script_player::HitInflictor::ScriptModel),
         commit,
     };
-    crate::script::player_damage(world.ecs(), tick, &player_hit);
+    crate::script::player_damage(world.world(), tick, &player_hit);
 }
 
 fn radius_player_attempts(world: &FrameWorld, blast: &ExplosionBlast) -> Vec<(ClientId, i32)> {
@@ -755,7 +755,7 @@ pub(crate) fn apply_flashbang_blast(
     }
     for (target, amount_distance, amount_angle) in hits {
         crate::script::flashbang(
-            world.ecs(),
+            world.world(),
             target,
             origin,
             amount_distance,
@@ -807,7 +807,7 @@ pub(crate) fn apply_damage_attempt(
         return DamageOutcome::Refused("damage targets a previous life");
     }
     let mut amount = intent.amount;
-    if world.ecs().resource::<crate::script::RoundScript>().profile
+    if world.world().round_script.profile
         != asset_core::RuntimeProfile::Campaign
         && intent.hitloc != crate::shield::HITLOC
         && !matches!(intent.source, crate::DamageSource::Melee)

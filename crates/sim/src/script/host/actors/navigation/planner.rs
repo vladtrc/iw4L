@@ -37,7 +37,7 @@ enum Progress {
 }
 impl Search {
     fn new(world: &World, origin: [f32; 3]) -> Self {
-        let graph = &world.resource::<RoundScript>().path_nodes;
+        let graph = &world.round_script.path_nodes;
         let positions: Vec<_> = graph.nodes().iter().map(|node| node.origin).collect();
         let mut candidates: Vec<_> = (0..positions.len())
             .filter(|&i| !graph.links[i].is_empty())
@@ -116,7 +116,7 @@ impl Search {
             // Advance past exhausted adjacency lists without spending trace budget.
             let (at, link) = loop {
                 if let Some((at, edge)) = self.active {
-                    if let Some(link) = world.resource::<RoundScript>().path_nodes.links[at]
+                    if let Some(link) = world.round_script.path_nodes.links[at]
                         .get(edge)
                         .cloned()
                     {
@@ -176,7 +176,7 @@ pub(super) fn advance(
     goal: &goals::Goal,
 ) -> Navigation {
     let mut pending = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let path = &mut runtime.actors.get_mut(&id).unwrap().navigation;
         if path.goal.as_ref() == Some(goal) {
             path.pending.take()
@@ -186,7 +186,7 @@ pub(super) fn advance(
     }
     .filter(|search| {
         distance(search.origin, origin) <= RESTART_DISTANCE
-            && search.positions.len() == world.resource::<RoundScript>().path_nodes.nodes().len()
+            && search.positions.len() == world.round_script.path_nodes.nodes().len()
     });
     super::super::super::presence::settle_collision(world);
     if pending.is_none() {

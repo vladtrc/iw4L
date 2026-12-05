@@ -1,20 +1,45 @@
+use std::collections::HashMap;
+
 use asset_game::WeaponSoundSlot;
-use bevy_ecs::prelude::*;
-use frame::clock::prelude::*;
+use frame::FrameState;
+use net::NetState;
 
 use crate::backend::AudioScope;
 use crate::sources::{DesiredSource, SourceKey};
-use crate::{AudioRuntime, FlameFire};
+use crate::{AudioRuntime, AudioState};
 
 const STREAM_GRACE_SECS: f32 = 0.25;
 
-#[derive(Component, Default)]
+#[derive(Default)]
 pub(crate) struct FlameStream {
     weapon: u32,
     player_view: bool,
     origin_inches: [f32; 3],
     last_fire: f32,
     pub source: Option<DesiredSource>,
+}
+
+#[derive(Default)]
+pub(crate) struct FlameStreams {
+    pub streams: HashMap<net::CEntityId, FlameStream>,
+}
+
+impl FlameStreams {
+    pub(crate) fn remove(&mut self, id: net::CEntityId, runtime: &AudioRuntime) {
+        if let Some(stream) = self.streams.remove(&id)
+            && let Some(source) = stream.source
+        {
+            runtime.stop_source(source.key);
+        }
+    }
+
+    pub(crate) fn clear(&mut self, runtime: &AudioRuntime) {
+        for (_, stream) in self.streams.drain() {
+            if let Some(source) = stream.source {
+                runtime.stop_source(source.key);
+            }
+        }
+    }
 }
 
 fn slot_pair(
@@ -30,32 +55,43 @@ fn slot_pair(
 }
 
 pub(crate) fn update(
-    mut commands: Commands,
-    mut fires: MessageReader<FlameFire>,
-    mut weapon_audio: crate::weapon_sounds::WeaponSoundOutput,
-    time: Res<Time>,
-    runtime: Res<AudioRuntime>,
-    mut entities: Query<(Entity, &net::CEntity, Option<&mut FlameStream>)>,
+    frame: &FrameState,
+    net: &NetState,
+    audio: &mut AudioState,
+    weapons: Option<&assets::PreparedWeapons>,
 ) {
-    if !weapon_audio.is_available() {
-        fires.clear();
-        for (entity, _, stream) in &mut entities {
-            if stream.is_some() {
-                commands.entity(entity).remove::<FlameStream>();
-            }
-        }
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    if audio.sound_bank.is_none() || weapons.is_none() {
+        for _ in audio.flame_fires.read(&mut audio.flame_fire_cursor) {}
+        audio.flame_streams.clear(runtime);
         return;
     }
-    let fires: Vec<_> = fires.read().collect();
-    let now = time.elapsed_secs();
-    for (entity, identity, mut current) in &mut entities {
-        let number = u32::from(identity.number());
-        let had_stream = current.is_some();
-        let mut created = (!had_stream && fires.iter().any(|fire| fire.entity == entity))
-            .then(FlameStream::default);
-        let Some(stream) = current.as_deref_mut().or(created.as_mut()) else {
+    audio.flame_streams.streams.retain(|id, stream| {
+        if net.centity_slots.contains_id(*id) {
+            true
+        } else {
+            if let Some(source) = stream.source.take() {
+                runtime.stop_source(source.key);
+            }
+            false
+        }
+    });
+    let fires: Vec<_> = audio
+        .flame_fires
+        .read(&mut audio.flame_fire_cursor)
+        .cloned()
+        .collect();
+    let now = frame.time.elapsed_secs();
+    for entry in net.centity_slots.iter_entries() {
+        let entity = entry.id;
+        let number = u32::from(entry.identity.number());
+        let had_stream = audio.flame_streams.streams.contains_key(&entity);
+        if !had_stream && !fires.iter().any(|fire| fire.entity == entity) {
             continue;
-        };
+        }
+        let stream = audio.flame_streams.streams.entry(entity).or_default();
         for fire in fires.iter().filter(|fire| fire.entity == entity) {
             if stream.weapon != fire.weapon {
                 if let Some(source) = stream.source.take() {
@@ -68,7 +104,10 @@ pub(crate) fn update(
                     last_fire: now,
                     source: None,
                 };
-                weapon_audio.write_slots(
+                crate::weapon_sounds::write_slots(
+                    weapons,
+                    audio.sound_bank.as_ref(),
+                    &mut audio.weapon_sounds,
                     stream.weapon,
                     slot_pair(
                         stream.player_view,
@@ -84,7 +123,10 @@ pub(crate) fn update(
             stream.last_fire = now;
         }
         if now - stream.last_fire > STREAM_GRACE_SECS {
-            weapon_audio.write_slots(
+            crate::weapon_sounds::write_slots(
+                weapons,
+                audio.sound_bank.as_ref(),
+                &mut audio.weapon_sounds,
                 stream.weapon,
                 slot_pair(
                     stream.player_view,
@@ -94,17 +136,14 @@ pub(crate) fn update(
                 (!stream.player_view).then_some(stream.origin_inches),
                 Some(number),
             );
-            if let Some(source) = stream.source.take() {
-                runtime.stop_source(source.key);
-            }
-            if had_stream {
-                commands.entity(entity).remove::<FlameStream>();
-            }
+            audio.flame_streams.remove(entity, runtime);
             continue;
         }
         if stream.source.is_none()
-            && let Some(cue) = weapon_audio.source_cue(
-                &runtime,
+            && let Some(cue) = crate::weapon_sounds::source_cue(
+                weapons,
+                audio.sound_bank.as_ref(),
+                runtime,
                 stream.weapon,
                 slot_pair(
                     stream.player_view,
@@ -132,20 +171,5 @@ pub(crate) fn update(
         if let Some(source) = stream.source.as_mut() {
             source.origin_inches = (!stream.player_view).then_some(stream.origin_inches);
         }
-        if let Some(created) = created {
-            commands.entity(entity).insert(created);
-        }
-    }
-}
-
-pub(crate) fn stop(
-    event: On<Remove<FlameStream>>,
-    streams: Query<&FlameStream>,
-    runtime: Res<AudioRuntime>,
-) {
-    if let Ok(stream) = streams.get(event.entity)
-        && let Some(source) = &stream.source
-    {
-        runtime.stop_source(source.key);
     }
 }

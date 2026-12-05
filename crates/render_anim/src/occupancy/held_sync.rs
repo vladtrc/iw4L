@@ -1,59 +1,55 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::ScopeApp;
-use frame::{LaunchReport, LifeEnded, LifeFrontPublished, LifeStarted, ViewSubject};
-use net::{ClientSet, LocalPresentClient, PresentedSnapshot};
 use std::borrow::Cow;
 
-use crate::anim::fpv_prepared::{FpvOwnerInputs, PreparedFpv};
+use crate::anim::fpv_prepared::FpvOwnerInputs;
 use crate::occupancy::fpv_present::{
-    FpvHeldLife, FpvHeldSettled, FpvPlacementRoot, FpvState, FpvStatusGap, PendingFpvSpawn,
-    PendingFpvSpawnRequest, SessionViewmodel,
+    FpvHeldSettled, FpvPlacementRoot, FpvState, PendingFpvSpawn, PendingFpvSpawnRequest,
+    SessionViewmodel,
 };
 use weapon_iw4::get_viewmodel_weapon_index;
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub fn sync_fpv_to_held_weapon(
-    mut commands: Commands,
-    presented: Res<PresentedSnapshot>,
-    local: Res<LocalPresentClient>,
-    view: Res<ViewSubject>,
-    prepared: Res<PreparedFpv>,
-    owners: FpvOwnerInputs,
-    mut pending_fpv: ResMut<PendingFpvSpawn>,
-    mut session_vm: ResMut<SessionViewmodel>,
-    mut settled: ResMut<FpvHeldSettled>,
-    mut held_life: ResMut<FpvHeldLife>,
-    mut status: ResMut<FpvStatusGap>,
-    mut report: Option<ResMut<LaunchReport>>,
-    existing_fpv: Query<Entity, With<FpvPlacementRoot>>,
-    mut started: MessageReader<LifeStarted>,
-    mut ended: MessageReader<LifeEnded>,
+    frame: &mut frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
-    let clear_fpv = |commands: &mut Commands,
-                     pending: &mut PendingFpvSpawn,
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let view = &frame.view_subject;
+    let owners = FpvOwnerInputs::from_state(scene, assets);
+    let prepared = &anim.prepared_fpv;
+    let pending_fpv = &mut anim.pending_fpv_spawn;
+    let session_vm = &mut anim.session_viewmodel;
+    let settled = &mut anim.fpv_held_settled;
+    let held_life = &mut anim.fpv_held_life;
+    let status = &mut anim.fpv_status_gap;
+    let fpv_root = &mut anim.fpv_placement_root;
+
+    let clear_fpv = |pending: &mut PendingFpvSpawn,
                      session: &mut SessionViewmodel,
                      settled: &mut FpvHeldSettled,
-                     existing: &Query<Entity, With<FpvPlacementRoot>>| {
-        for entity in existing {
-            commands.entity(entity).try_despawn();
-        }
+                     root: &mut FpvPlacementRoot| {
+        root.pose = None;
         pending.0 = None;
         session.0 = None;
         settled.weapon = None;
     };
 
     let mut ended_local = false;
-    for ev in ended.read() {
+    for ev in frame
+        .life_ended
+        .read(&mut anim.held_sync_life_ended_cursor)
+    {
         if ev.client == local.0.0 {
             ended_local = true;
         }
     }
     let mut started_local = false;
-    for ev in started.read() {
+    for ev in frame
+        .life_started
+        .read(&mut anim.held_sync_life_started_cursor)
+    {
         if ev.client == local.0.0 {
             started_local = true;
             held_life.0 = Some(ev.life);
@@ -61,14 +57,8 @@ pub fn sync_fpv_to_held_weapon(
     }
     if ended_local && !started_local {
         if session_vm.0.is_some() || pending_fpv.0.is_some() || settled.weapon.is_some() {
-            clear_fpv(
-                &mut commands,
-                &mut pending_fpv,
-                &mut session_vm,
-                &mut settled,
-                &existing_fpv,
-            );
-            status.0 = Some(FpvState::ClearedNotAlive);
+            clear_fpv(pending_fpv, session_vm, settled, fpv_root);
+            status.get_mut().0 = Some(FpvState::ClearedNotAlive);
         }
         held_life.0 = None;
     }
@@ -79,28 +69,16 @@ pub fn sync_fpv_to_held_weapon(
         && !view.in_killcam()
     {
         if session_vm.0.is_some() || pending_fpv.0.is_some() || settled.weapon.is_some() {
-            clear_fpv(
-                &mut commands,
-                &mut pending_fpv,
-                &mut session_vm,
-                &mut settled,
-                &existing_fpv,
-            );
-            status.0 = Some(FpvState::ClearedNotAlive);
+            clear_fpv(pending_fpv, session_vm, settled, fpv_root);
+            status.get_mut().0 = Some(FpvState::ClearedNotAlive);
         }
         return;
     }
 
     let Some(ps) = presented.viewweapon_player(local.0) else {
         if session_vm.0.is_some() || pending_fpv.0.is_some() || settled.weapon.is_some() {
-            clear_fpv(
-                &mut commands,
-                &mut pending_fpv,
-                &mut session_vm,
-                &mut settled,
-                &existing_fpv,
-            );
-            status.0 = Some(FpvState::ClearedNotAlive);
+            clear_fpv(pending_fpv, session_vm, settled, fpv_root);
+            status.get_mut().0 = Some(FpvState::ClearedNotAlive);
         }
         held_life.0 = None;
         return;
@@ -108,26 +86,14 @@ pub fn sync_fpv_to_held_weapon(
     if started_local
         && (session_vm.0.is_some() || pending_fpv.0.is_some() || settled.weapon.is_some())
     {
-        clear_fpv(
-            &mut commands,
-            &mut pending_fpv,
-            &mut session_vm,
-            &mut settled,
-            &existing_fpv,
-        );
+        clear_fpv(pending_fpv, session_vm, settled, fpv_root);
     }
     let selected_viewmodel = presented
         .snapshot()
         .and_then(|snap| snap.meta.for_client(local.0))
         .and_then(|meta| meta.viewmodel.clone());
     if settled.viewmodel != selected_viewmodel {
-        clear_fpv(
-            &mut commands,
-            &mut pending_fpv,
-            &mut session_vm,
-            &mut settled,
-            &existing_fpv,
-        );
+        clear_fpv(pending_fpv, session_vm, settled, fpv_root);
         settled.viewmodel = selected_viewmodel;
     }
     let held = prepared
@@ -144,32 +110,18 @@ pub fn sync_fpv_to_held_weapon(
                 .as_ref()
                 .is_some_and(|session| !std::sync::Arc::ptr_eq(&session.table, table))
         {
-            clear_fpv(
-                &mut commands,
-                &mut pending_fpv,
-                &mut session_vm,
-                &mut settled,
-                &existing_fpv,
-            );
+            clear_fpv(pending_fpv, session_vm, settled, fpv_root);
             settled.visual_donor = Some(donor);
         }
     }
 
     if held == 0 {
         if session_vm.0.is_some() || pending_fpv.0.is_some() || settled.weapon != Some(0) {
-            clear_fpv(
-                &mut commands,
-                &mut pending_fpv,
-                &mut session_vm,
-                &mut settled,
-                &existing_fpv,
-            );
+            clear_fpv(pending_fpv, session_vm, settled, fpv_root);
             settled.weapon = Some(0);
             let state = FpvState::ClearedNoWeapon;
-            if let Some(report) = report.as_deref_mut() {
-                report.sim_gap = state.label().to_owned();
-            }
-            status.0 = Some(state);
+            frame.launch_report.get_mut().sim_gap = state.label().to_owned();
+            status.get_mut().0 = Some(state);
         }
         return;
     }
@@ -195,7 +147,7 @@ pub fn sync_fpv_to_held_weapon(
     let Some(table) = prepared.table() else {
         let waiting = FpvState::Blocked(Cow::Borrowed("FPV catalog missing"));
         if status.0.as_ref() != Some(&waiting) {
-            status.0 = Some(waiting);
+            status.get_mut().0 = Some(waiting);
         }
         return;
     };
@@ -207,9 +159,7 @@ pub fn sync_fpv_to_held_weapon(
     }
     let state = match table.gun_index(held) {
         Some(gun_index) => {
-            for entity in &existing_fpv {
-                commands.entity(entity).try_despawn();
-            }
+            fpv_root.pose = None;
             session_vm.0 = None;
             pending_fpv.0 = Some(PendingFpvSpawnRequest {
                 weapon_handle,
@@ -223,9 +173,7 @@ pub fn sync_fpv_to_held_weapon(
             FpvState::Queued
         }
         None => {
-            for entity in &existing_fpv {
-                commands.entity(entity).try_despawn();
-            }
+            fpv_root.pose = None;
             session_vm.0 = None;
             pending_fpv.0 = None;
             settled.weapon = Some(held);
@@ -240,42 +188,21 @@ pub fn sync_fpv_to_held_weapon(
         diag::warn_once!(World, "{}", cause.clone());
     }
     diag::info!(Fpv, "fpv held sync: weapon={held} — {state}");
-    if let Some(report) = report.as_deref_mut() {
-        report.sim_gap = state.label().to_owned();
-    }
-    status.0 = Some(state);
+    frame.launch_report.get_mut().sim_gap = state.label().to_owned();
+    status.get_mut().0 = Some(state);
 }
 
 pub fn sync_fpv_status_to_probe(
-    status: Res<FpvStatusGap>,
-    mut report: Option<ResMut<LaunchReport>>,
+    frame: &mut frame::FrameState,
+    anim: &mut crate::RenderAnimState,
 ) {
-    if !status.is_changed() {
+    let rev = anim.fpv_status_gap.rev();
+    if rev == anim.fpv_status_last_rev {
         return;
     }
-    let Some(state) = status.0.as_ref() else {
+    anim.fpv_status_last_rev = rev;
+    let Some(state) = anim.fpv_status_gap.0.as_ref() else {
         return;
     };
-    if let Some(report) = report.as_deref_mut() {
-        report.sim_gap = state.label().to_owned();
-    }
-}
-
-pub(crate) fn register_held_sync_systems(app: &mut App) {
-    app.scoped_message::<LifeStarted>(frame::MatchScope::Live)
-        .scoped_message::<LifeEnded>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            (sync_fpv_to_held_weapon
-                .in_set(frame::InMatch)
-                .in_set(LifeFrontPublished))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            (sync_fpv_status_to_probe
-                .in_set(frame::InMatch)
-                .in_set(ClientSet::Diag))
-            .in_set(frame::InMatch),
-        );
+    frame.launch_report.get_mut().sim_gap = state.label().to_owned();
 }

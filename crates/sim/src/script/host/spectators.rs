@@ -1,9 +1,9 @@
 use super::args::{int, string, vector};
 use super::natives::player::player;
 use crate::frame::FrameWorld;
-use crate::script::{NativeRegistry, RoundScript, Value};
+use crate::script::{NativeRegistry, Value};
 use crate::{ClientId, ClientLifecycle};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Spectator {
@@ -27,8 +27,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let on = int(args, 1)? != 0;
         world
-            .resource_mut::<RoundScript>()
-            .players
+            .round_script.players
             .get_mut(&client)
             .unwrap()
             .spectate
@@ -40,14 +39,13 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let client = player(world, receiver)?;
         let defaults = (vector(args, 0)?, vector(args, 1)?);
         world
-            .resource_mut::<RoundScript>()
-            .players
+            .round_script.players
             .get_mut(&client)
             .unwrap()
             .spectator
             .defaults = Some(defaults);
         update(world, false);
-        let slot = &world.resource::<RoundScript>().players[&client];
+        let slot = &world.round_script.players[&client];
         if &*slot.sessionstate == "spectator"
             && slot.spectator.target.is_none()
             && slot.seat.archive_ms == 0
@@ -60,7 +58,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "getspectatingplayer", |world, receiver, _| {
         let client = player(world, receiver)?;
         update(world, false);
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Ok(runtime
             .players
             .get(&client)
@@ -72,8 +70,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 
 fn reset_pose(frame: &mut FrameWorld, client: ClientId, defaults: ([f32; 3], [f32; 3])) {
     let command = frame
-        .ecs()
-        .get_resource::<crate::step::StepRequest>()
+        .world_ref()
+        .step_request
+        .as_ref()
         .and_then(|request| {
             request
                 .input
@@ -102,8 +101,7 @@ pub(crate) fn hold_killcam_viewer(
     client: ClientId,
     cmd: &mut playerstate_iw4::UserCmd,
 ) {
-    let seated = world
-        .get_resource::<RoundScript>()
+    let seated = Some(&world.round_script)
         .and_then(|runtime| runtime.players.get(&client.0))
         .is_some_and(|slot| {
             &*slot.sessionstate == "spectator"
@@ -124,7 +122,7 @@ pub(crate) fn hold_killcam_viewer(
 }
 
 fn update(world: &mut World, input: bool) {
-    let mut runtime = std::mem::take(&mut *world.resource_mut::<RoundScript>());
+    let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let clients: Vec<u32> = runtime.players.keys().copied().collect();
     let mut frame = FrameWorld::from_world(world);
     let targets: Vec<(u32, i32, bool)> = clients
@@ -226,9 +224,8 @@ fn update(world: &mut World, input: bool) {
             }
             if input && freelook {
                 let commands = frame
-                    .ecs()
-                    .resource::<crate::step::StepRequest>()
-                    .input
+                    .world()
+                    .step_request.as_ref().expect("step_request").input
                     .cmds
                     .clone();
                 for command in commands.iter().filter(|command| command.client == id) {
@@ -262,10 +259,10 @@ fn update(world: &mut World, input: bool) {
             }
         }
     }
-    *frame.ecs().resource_mut::<RoundScript>() = runtime;
+    frame.world().round_script = runtime;
     for object in notes {
         crate::script::runtime::raise(
-            frame.ecs(),
+            frame.world(),
             Value::Object(object),
             "spectating_cycle",
             Vec::new(),

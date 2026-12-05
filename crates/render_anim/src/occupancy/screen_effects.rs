@@ -1,34 +1,32 @@
 use assets::PreparedWeapons;
-use bevy_ecs::prelude::*;
 use frame::{ScreenEffectsDvars, ScreenEffectsView, ViewSubject};
 use net::{FrameClock, LocalPresentation};
 use playerstate_iw4::{KillCamMode, get_viewmodel_weapon_index};
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ScreenEffectsComposer<'w> {
-    clock: Res<'w, FrameClock>,
-    base: Res<'w, ScreenEffectsDvars>,
-    output: ResMut<'w, ScreenEffectsView>,
+    clock: &'w FrameClock,
+    base: &'w ScreenEffectsDvars,
+    output: &'w mut ScreenEffectsView,
 }
 
 impl ScreenEffectsComposer<'_> {
     fn update(
         &mut self,
-        presentation: LocalPresentation,
-        view: Res<ViewSubject>,
-        weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-        kick: Res<super::view_kick::SessionViewKick>,
-        settings: Res<frame::GameSettings>,
+        presentation: LocalPresentation<'_>,
+        view: &ViewSubject,
+        weapons: Option<&PreparedWeapons>,
+        kick: &super::view_kick::SessionViewKick,
+        settings: &frame::GameSettings,
     ) {
         *self.output = ScreenEffectsView::default();
         let Some(ps) = presentation.player() else {
             return;
         };
         let Some(mode) = super::killcam::classify_view(
-            &presentation.presented,
+            presentation.presented,
             presentation.client_id(),
             view.in_killcam(),
-            weapons.as_ref().map(|w| &w.value),
+            weapons,
         ) else {
             return;
         };
@@ -160,12 +158,21 @@ impl ScreenEffectsComposer<'_> {
 }
 
 pub(super) fn update(
-    presentation: LocalPresentation,
-    view: Res<ViewSubject>,
-    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
-    kick: Res<super::view_kick::SessionViewKick>,
-    settings: Res<frame::GameSettings>,
-    mut composer: ScreenEffectsComposer,
+    frame: &mut frame::FrameState,
+    net: &net::NetState,
+    anim: &crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
-    composer.update(presentation, view, weapons, kick, settings);
+    let mut composer = ScreenEffectsComposer {
+        clock: &net.frame_clock,
+        base: &frame.screen_effects_dvars,
+        output: &mut frame.screen_effects_view,
+    };
+    composer.update(
+        net.local_presentation(),
+        &frame.view_subject,
+        assets.weapons.map(|t| &**t),
+        &anim.session_view_kick,
+        &frame.settings,
+    );
 }

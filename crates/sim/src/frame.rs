@@ -1,8 +1,8 @@
 use core::ops::{Deref, DerefMut};
 
-use bevy_ecs::prelude::{Component, Entity, Resource, World};
 use playerstate_iw4::PlayerState;
 
+use crate::carrier::SimWorld;
 use crate::gentity::{EntityRunKind, ScriptMoverGentity};
 use crate::identities::ScriptModelId;
 use crate::item::DroppedItem;
@@ -10,32 +10,21 @@ use crate::snapshot::Snapshot;
 use crate::world::{ClientId, SimState, Tick, blank_player_state};
 use crate::{ClientLifecycle, ProjectileState};
 
-#[derive(Component, Clone, Copy, Debug)]
-struct PlayerRow {
-    client: ClientId,
-    state: PlayerState,
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum DynamicPayload {
+    Projectile(ProjectileState),
+    DroppedItem(DroppedItem),
+    ScriptMover(ScriptMoverGentity),
 }
 
-#[derive(Component, Clone, Copy, Debug)]
-struct ProjectileRow(ProjectileState);
-
-#[derive(Component, Clone, Copy, Debug)]
-struct ScriptMoverRow(ScriptMoverGentity);
-
-#[derive(Component, Clone, Copy, Debug)]
-struct DroppedItemRow(DroppedItem);
-
-#[derive(Component, Debug, Default)]
-pub(crate) struct PayloadIndex {
-    by_number: Vec<Option<Entity>>,
-    by_client: Vec<(ClientId, Entity)>,
+#[derive(Debug, Default)]
+pub(crate) struct PayloadStore {
+    by_number: Vec<Option<DynamicPayload>>,
+    by_client: Vec<(ClientId, PlayerState)>,
 }
 
-#[derive(Resource, Clone, Copy)]
-struct SimStateEntity(Entity);
-
-// ECS entity IDs belong to the current World. Checkpoints retain typed payloads
-// and rebuild this world's indexes against the restored kernel generations.
+// Checkpoints retain typed payloads and rebuild this world's indexes against
+// the restored kernel generations.
 #[derive(Clone)]
 pub(crate) struct FrameCheckpoint {
     state: SimState,
@@ -46,10 +35,10 @@ pub(crate) struct FrameCheckpoint {
 }
 
 impl FrameCheckpoint {
-    pub(crate) fn capture(world: &World) -> Result<Self, String> {
+    pub(crate) fn capture(world: &SimWorld) -> Result<Self, String> {
         validate_entity_payloads(world)?;
         Ok(Self {
-            state: world.get::<SimState>(state_entity(world)).unwrap().clone(),
+            state: world.state.clone(),
             players: collect_players(world),
             projectiles: collect_projectiles(world),
             movers: collect_script_movers(world),
@@ -61,10 +50,9 @@ impl FrameCheckpoint {
         self.state.content()
     }
 
-    pub(crate) fn restore(&self, world: &mut World) {
+    pub(crate) fn restore(&self, world: &mut SimWorld) {
         clear_payload_rows(world);
-        let entity = state_entity(world);
-        *world.get_mut::<SimState>(entity).unwrap() = self.state.clone();
+        world.state = self.state.clone();
         for &(client, state) in &self.players {
             spawn_player_row(world, client, state);
         }
@@ -80,23 +68,17 @@ impl FrameCheckpoint {
     }
 }
 
-pub(crate) fn install_state_entity(world: &mut World, entity: Entity) {
-    world.insert_resource(SimStateEntity(entity));
-}
-
 pub struct FrameWorld<'w> {
-    ecs: &'w mut World,
-    state_entity: Entity,
+    sim: &'w mut SimWorld,
 }
 
 impl<'w> FrameWorld<'w> {
-    pub fn from_world(ecs: &'w mut World) -> Self {
-        let state_entity = state_entity(ecs);
-        Self { ecs, state_entity }
+    pub fn from_world(sim: &'w mut SimWorld) -> Self {
+        Self { sim }
     }
 
-    pub(crate) fn new(ecs: &'w mut World, state_entity: Entity) -> Self {
-        Self { ecs, state_entity }
+    pub(crate) fn new(sim: &'w mut SimWorld) -> Self {
+        Self { sim }
     }
 }
 
@@ -104,53 +86,47 @@ impl Deref for FrameWorld<'_> {
     type Target = SimState;
 
     fn deref(&self) -> &Self::Target {
-        self.ecs
-            .get::<SimState>(self.state_entity)
-            .expect("simulation state entity is missing its SimState component")
+        &self.sim.state
     }
 }
 
 impl DerefMut for FrameWorld<'_> {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.ecs
-            .get_mut::<SimState>(self.state_entity)
-            .expect("simulation state entity is missing its SimState component")
-            .into_inner()
+        &mut self.sim.state
     }
 }
 
 impl FrameWorld<'_> {
     pub(crate) fn missile_collision_models(&self, id: crate::ProjectileId) -> Vec<ScriptModelId> {
-        self.ecs
-            .get_resource::<crate::script::RoundScript>()
-            .map(|runtime| runtime.missile_collision_models(id))
-            .unwrap_or(Vec::new())
+        self.sim.round_script.missile_collision_models(id)
     }
 
     pub(crate) fn emit_script_entity_trace(&self) {
-        if perf::enabled()
-            && let Some(runtime) = self.ecs.get_resource::<crate::script::RoundScript>()
-        {
-            crate::script::host::trace::entities(runtime, self.entity_collision_capabilities());
+        if perf::enabled() {
+            crate::script::host::trace::entities(
+                &self.sim.round_script,
+                self.entity_collision_capabilities(),
+            );
         }
     }
 
-    pub fn ecs_ref(&self) -> &World {
-        self.ecs
+    pub fn world_ref(&self) -> &SimWorld {
+        self.sim
     }
 
-    pub fn ecs(&mut self) -> &mut World {
-        self.ecs
+    pub fn world(&mut self) -> &mut SimWorld {
+        self.sim
     }
 
     pub(crate) fn projectile_by_number(&self, entnum: i32) -> Option<ProjectileState> {
-        let entity = entity_by_number(self.ecs, entnum)?;
-        Some(self.ecs.get::<ProjectileRow>(entity)?.0)
+        projectile_ref(self.sim, entnum).copied()
     }
 
     pub(crate) fn projectile_mut_by_number(&mut self, entnum: i32) -> Option<&mut ProjectileState> {
-        let entity = entity_by_number(self.ecs, entnum)?;
-        Some(&mut self.ecs.get_mut::<ProjectileRow>(entity)?.into_inner().0)
+        match payload_mut_by_number(self.sim, entnum)? {
+            DynamicPayload::Projectile(projectile) => Some(projectile),
+            _ => None,
+        }
     }
 
     pub(crate) fn finish_projectile(
@@ -195,27 +171,23 @@ impl FrameWorld<'_> {
             .resolve(reference)
             .expect("live entity generation");
         let number = reference.number();
-        let entity = entity_by_number(self.ecs, number).expect("live entity payload");
-        let mover = self.ecs.get::<ScriptMoverRow>(entity).map(|row| row.0.id);
+        let payload = take_payload_by_number(self.sim, number).expect("live entity payload");
+        let mover = match payload {
+            DynamicPayload::ScriptMover(row) => Some(row.id),
+            _ => None,
+        };
         assert!(
-            match slot.kind {
-                EntityRunKind::Missile => self.ecs.get::<ProjectileRow>(entity).is_some(),
-                EntityRunKind::Item => self.ecs.get::<DroppedItemRow>(entity).is_some(),
-                EntityRunKind::ScriptMover => mover.is_some(),
-                _ => false,
-            },
+            matches!(
+                (slot.kind, payload),
+                (EntityRunKind::Missile, DynamicPayload::Projectile(_))
+                    | (EntityRunKind::Item, DynamicPayload::DroppedItem(_))
+                    | (EntityRunKind::ScriptMover, DynamicPayload::ScriptMover(_))
+            ),
             "entity payload does not match its slot"
         );
-        if slot.kind == EntityRunKind::Item
-            && let Some(mut runtime) = self.ecs.get_resource_mut::<crate::script::RoundScript>()
-        {
-            runtime.retire_item_payload(number);
+        if slot.kind == EntityRunKind::Item {
+            self.sim.round_script.retire_item_payload(number);
         }
-        unbind_number(self.ecs, number);
-        assert!(
-            self.ecs.despawn(entity),
-            "entity payload vanished before retirement"
-        );
         if let Some(id) = mover {
             self.remove_collision_owner(id);
         }
@@ -230,24 +202,25 @@ impl FrameWorld<'_> {
     }
 
     pub(crate) fn validate_entity_payloads(&self) -> Result<(), String> {
-        validate_entity_payloads(self.ecs)
+        validate_entity_payloads(self.sim)
     }
 
     pub(crate) fn push_projectile(&mut self, projectile: ProjectileState) {
-        spawn_projectile(self.ecs, projectile);
+        spawn_projectile(self.sim, projectile);
     }
 
     pub(crate) fn script_mover_mut_by_number(
         &mut self,
         number: i32,
     ) -> Option<&mut ScriptMoverGentity> {
-        let entity = entity_by_number(self.ecs, number)?;
-        Some(&mut self.ecs.get_mut::<ScriptMoverRow>(entity)?.into_inner().0)
+        match payload_mut_by_number(self.sim, number)? {
+            DynamicPayload::ScriptMover(mover) => Some(mover),
+            _ => None,
+        }
     }
 
     pub(crate) fn script_mover_by_number(&self, number: i32) -> Option<ScriptMoverGentity> {
-        let entity = entity_by_number(self.ecs, number)?;
-        Some(self.ecs.get::<ScriptMoverRow>(entity)?.0)
+        script_mover_by_number(self.sim, number)
     }
 
     pub(crate) fn remove_script_mover_by_number(&mut self, number: i32) -> bool {
@@ -263,11 +236,11 @@ impl FrameWorld<'_> {
     }
 
     pub(crate) fn visit_script_movers(&self, visit: impl FnMut(&ScriptMoverGentity)) {
-        visit_script_movers(self.ecs, visit);
+        visit_script_movers(self.sim, visit);
     }
 
     pub(crate) fn visit_projectiles(&self, visit: impl FnMut(&ProjectileState)) {
-        visit_projectiles(self.ecs, visit);
+        visit_projectiles(self.sim, visit);
     }
 
     pub fn spawn_script_mover(
@@ -280,7 +253,7 @@ impl FrameWorld<'_> {
     }
 
     pub fn gentity_number(&self, id: ScriptModelId) -> Option<i32> {
-        gentity_number(self.ecs, id)
+        gentity_number(self.sim, id)
     }
 
     pub fn begin_script_mover_rotate_velocity(
@@ -373,11 +346,11 @@ impl FrameWorld<'_> {
     }
 
     pub(crate) fn dropped_item_numbers_sorted(&self) -> Vec<i32> {
-        dropped_item_numbers_sorted(self.ecs)
+        dropped_item_numbers_sorted(self.sim)
     }
 
     pub(crate) fn push_dropped_item(&mut self, item: DroppedItem) {
-        spawn_dropped_item(self.ecs, item);
+        spawn_dropped_item(self.sim, item);
     }
 
     pub(crate) fn despawn_dropped_item(&mut self, number: i32) -> Option<DroppedItem> {
@@ -391,53 +364,52 @@ impl FrameWorld<'_> {
     }
 
     pub(crate) fn dropped_item_mut_by_number(&mut self, number: i32) -> Option<&mut DroppedItem> {
-        let entity = entity_by_number(self.ecs, number)?;
-        Some(&mut self.ecs.get_mut::<DroppedItemRow>(entity)?.into_inner().0)
+        match payload_mut_by_number(self.sim, number)? {
+            DynamicPayload::DroppedItem(item) => Some(item),
+            _ => None,
+        }
     }
 
     pub(crate) fn dropped_item_by_number(&self, number: i32) -> Option<DroppedItem> {
-        dropped_item_by_number(self.ecs, number)
+        dropped_item_by_number(self.sim, number)
     }
 
     pub(crate) fn ensure_player(&mut self, id: ClientId) -> &mut PlayerState {
         {
             let _ = self.client_meta_mut(id);
         }
-        if player_entity(self.ecs, id).is_none() {
+        if player_ref(self.sim, id).is_none() {
             self.entity_kernel_mut().occupy_reserved(id.0 as i32);
             let mut ps = blank_player_state();
 
             ps.corpse_index = -1;
-            spawn_player_row(self.ecs, id, ps);
+            spawn_player_row(self.sim, id, ps);
         }
         self.player_mut(id)
             .expect("ensure_player just inserted the row")
     }
 
     pub fn player(&self, id: ClientId) -> Option<&PlayerState> {
-        player_ref(self.ecs, id)
+        player_ref(self.sim, id)
     }
 
     pub(crate) fn visit_players(&self, visit: impl FnMut(ClientId, &PlayerState)) {
-        visit_players(self.ecs, visit);
+        visit_players(self.sim, visit);
     }
 
     pub(crate) fn retire_client(&mut self, id: ClientId) {
-        crate::script::disconnect_player(self.ecs, id.0);
+        crate::script::disconnect_player(self.sim, id.0);
         self.deref_mut().forget_client_membership(id);
-        let Some(entity) = player_entity(self.ecs, id) else {
-            return;
-        };
-        unbind_client(self.ecs, id);
-        assert!(
-            self.ecs.despawn(entity),
-            "player payload vanished before retire"
-        );
+        unbind_client(self.sim, id);
     }
 
     pub(crate) fn player_mut(&mut self, id: ClientId) -> Option<&mut PlayerState> {
-        let entity = player_entity(self.ecs, id)?;
-        Some(&mut self.ecs.get_mut::<PlayerRow>(entity)?.into_inner().state)
+        self.sim
+            .payloads
+            .by_client
+            .iter_mut()
+            .find(|(client, _)| *client == id)
+            .map(|(_, state)| state)
     }
 
     pub(crate) fn link_player_area(
@@ -472,14 +444,8 @@ impl FrameWorld<'_> {
         &mut self,
         mut visit: impl FnMut(ClientId, &mut PlayerState),
     ) {
-        let entities = player_entities(self.ecs);
-        for entity in entities {
-            let row = self
-                .ecs
-                .get_mut::<PlayerRow>(entity)
-                .expect("indexed player component vanished")
-                .into_inner();
-            visit(row.client, &mut row.state);
+        for (client, state) in &mut self.sim.payloads.by_client {
+            visit(*client, state);
         }
     }
 
@@ -560,14 +526,14 @@ impl FrameWorld<'_> {
     pub(crate) fn alive_collision_poses(
         &self,
     ) -> Vec<crate::bullet_collision::PlayerCollisionPose> {
-        SimState::alive_collision_poses(self, |id| player_ref(self.ecs, id).copied())
+        SimState::alive_collision_poses(self, |id| player_ref(self.sim, id).copied())
     }
 
     pub(crate) fn current_sensor_trace(
         &self,
         query: crate::bullet_collision::BulletTraceQuery,
     ) -> crate::bullet_collision::TraceOutcome {
-        let moved = self.player_poses_since_record(|id| player_ref(self.ecs, id).copied());
+        let moved = self.player_poses_since_record(|id| player_ref(self.sim, id).copied());
         self.bullet_trace(query, moved.as_deref())
     }
 
@@ -575,7 +541,7 @@ impl FrameWorld<'_> {
         let ids = self.client_ids_sorted();
         let copies: Vec<(ClientId, PlayerState)> = ids
             .into_iter()
-            .filter_map(|id| player_ref(self.ecs, id).copied().map(|ps| (id, ps)))
+            .filter_map(|id| player_ref(self.sim, id).copied().map(|ps| (id, ps)))
             .collect();
         SimState::record_collision_history(self, tick, msec, |id| {
             copies
@@ -591,7 +557,7 @@ impl FrameWorld<'_> {
         current: Tick,
     ) -> crate::bullet_collision::LagcompQuery {
         SimState::lagcomp_query_for(self, attacker, current, |id| {
-            player_ref(self.ecs, id).copied()
+            player_ref(self.sim, id).copied()
         })
     }
 
@@ -609,41 +575,30 @@ impl FrameWorld<'_> {
     pub fn snapshot(&self, tick: Tick) -> Snapshot {
         let mut snapshot = self.snapshot_with_dynamic_rows(
             tick,
-            collect_players(self.ecs),
-            collect_projectiles(self.ecs),
-            collect_script_movers(self.ecs),
-            collect_dropped_items(self.ecs),
-            crate::script::host::audio::eq_disabled_entities(self.ecs),
+            collect_players(self.sim),
+            collect_projectiles(self.sim),
+            collect_script_movers(self.sim),
+            collect_dropped_items(self.sim),
+            crate::script::host::audio::eq_disabled_entities(self.sim),
         );
-        crate::script::host::model_state::publish(self.ecs, &mut snapshot);
+        crate::script::host::model_state::publish(self.sim, &mut snapshot);
         snapshot.meta.campaign_dvars =
-            crate::script::host::natives::iw4::campaign_shared_dvars(self.ecs);
+            crate::script::host::natives::iw4::campaign_shared_dvars(self.sim);
         snapshot
     }
 
     pub fn shutdown_game(&mut self) {
         *self.deref_mut() = SimState::new();
-        clear_payload_rows(self.ecs);
-        self.ecs
-            .remove_resource::<crate::remote_missile::RemoteMissiles>();
+        clear_payload_rows(self.sim);
+        self.sim.remote_missiles = None;
     }
 }
 
-pub(crate) fn state_entity(world: &World) -> Entity {
-    world.resource::<SimStateEntity>().0
+pub(crate) fn collect_players(world: &SimWorld) -> Vec<(ClientId, PlayerState)> {
+    world.payloads.by_client.clone()
 }
 
-pub(crate) fn collect_players(world: &World) -> Vec<(ClientId, PlayerState)> {
-    let mut rows = Vec::new();
-    for id in player_ids_sorted(world) {
-        if let Some(state) = player_ref(world, id) {
-            rows.push((id, *state));
-        }
-    }
-    rows
-}
-
-pub(crate) fn collect_projectiles(world: &World) -> Vec<ProjectileState> {
+pub(crate) fn collect_projectiles(world: &SimWorld) -> Vec<ProjectileState> {
     let mut rows = Vec::new();
     for entnum in projectile_numbers_sorted(world) {
         if let Some(projectile) = projectile_ref(world, entnum) {
@@ -653,7 +608,7 @@ pub(crate) fn collect_projectiles(world: &World) -> Vec<ProjectileState> {
     rows
 }
 
-pub(crate) fn collect_script_movers(world: &World) -> Vec<ScriptMoverGentity> {
+pub(crate) fn collect_script_movers(world: &SimWorld) -> Vec<ScriptMoverGentity> {
     let mut rows = Vec::new();
     for number in script_mover_numbers_sorted(world) {
         if let Some(mover) = script_mover_by_number(world, number) {
@@ -663,7 +618,7 @@ pub(crate) fn collect_script_movers(world: &World) -> Vec<ScriptMoverGentity> {
     rows
 }
 
-pub(crate) fn collect_dropped_items(world: &World) -> Vec<DroppedItem> {
+pub(crate) fn collect_dropped_items(world: &SimWorld) -> Vec<DroppedItem> {
     let mut rows = Vec::new();
     for number in dropped_item_numbers_sorted(world) {
         if let Some(item) = dropped_item_by_number(world, number) {
@@ -673,15 +628,13 @@ pub(crate) fn collect_dropped_items(world: &World) -> Vec<DroppedItem> {
     rows
 }
 
-pub(crate) fn visit_players(world: &World, mut visit: impl FnMut(ClientId, &PlayerState)) {
-    for id in player_ids_sorted(world) {
-        if let Some(state) = player_ref(world, id) {
-            visit(id, state);
-        }
+pub(crate) fn visit_players(world: &SimWorld, mut visit: impl FnMut(ClientId, &PlayerState)) {
+    for (id, state) in &world.payloads.by_client {
+        visit(*id, state);
     }
 }
 
-pub(crate) fn visit_projectiles(world: &World, mut visit: impl FnMut(&ProjectileState)) {
+pub(crate) fn visit_projectiles(world: &SimWorld, mut visit: impl FnMut(&ProjectileState)) {
     for entnum in projectile_numbers_sorted(world) {
         if let Some(projectile) = projectile_ref(world, entnum) {
             visit(projectile);
@@ -689,7 +642,7 @@ pub(crate) fn visit_projectiles(world: &World, mut visit: impl FnMut(&Projectile
     }
 }
 
-pub(crate) fn visit_script_movers(world: &World, mut visit: impl FnMut(&ScriptMoverGentity)) {
+pub(crate) fn visit_script_movers(world: &SimWorld, mut visit: impl FnMut(&ScriptMoverGentity)) {
     for number in script_mover_numbers_sorted(world) {
         if let Some(mover) = script_mover_by_number(world, number) {
             visit(&mover);
@@ -697,20 +650,22 @@ pub(crate) fn visit_script_movers(world: &World, mut visit: impl FnMut(&ScriptMo
     }
 }
 
-pub(crate) fn player_row_count(world: &World) -> usize {
-    payload_index(world).by_client.len()
+pub(crate) fn player_row_count(world: &SimWorld) -> usize {
+    world.payloads.by_client.len()
 }
 
-pub(crate) fn script_mover_row_count(world: &World) -> usize {
+pub(crate) fn script_mover_row_count(world: &SimWorld) -> usize {
     script_mover_numbers_sorted(world).len()
 }
 
-pub(crate) fn script_mover_by_number(world: &World, number: i32) -> Option<ScriptMoverGentity> {
-    let entity = entity_by_number(world, number)?;
-    world.get::<ScriptMoverRow>(entity).map(|row| row.0)
+pub(crate) fn script_mover_by_number(world: &SimWorld, number: i32) -> Option<ScriptMoverGentity> {
+    match payload_by_number(world, number)? {
+        DynamicPayload::ScriptMover(mover) => Some(*mover),
+        _ => None,
+    }
 }
 
-pub(crate) fn script_mover_by_id(world: &World, id: ScriptModelId) -> Option<ScriptMoverGentity> {
+pub(crate) fn script_mover_by_id(world: &SimWorld, id: ScriptModelId) -> Option<ScriptMoverGentity> {
     for number in script_mover_numbers_sorted(world) {
         if let Some(mover) = script_mover_by_number(world, number)
             && mover.id == id
@@ -721,125 +676,89 @@ pub(crate) fn script_mover_by_id(world: &World, id: ScriptModelId) -> Option<Scr
     None
 }
 
-pub(crate) fn clear_payload_rows(world: &mut World) {
-    let entities: Vec<Entity> = {
-        let index = payload_index(world);
-        index
-            .by_number
-            .iter()
-            .copied()
-            .flatten()
-            .chain(index.by_client.iter().map(|(_, entity)| *entity))
-            .collect()
-    };
-    for entity in entities {
-        assert!(
-            world.despawn(entity),
-            "payload component vanished before clear"
-        );
-    }
-    *payload_index_mut(world) = PayloadIndex::default();
+pub(crate) fn clear_payload_rows(world: &mut SimWorld) {
+    world.payloads = PayloadStore::default();
 }
 
-fn occupancy(world: &World, number: i32) -> Option<EntityRunKind> {
-    kernel(world).occupied_kind(number)
+fn occupancy(world: &SimWorld, number: i32) -> Option<EntityRunKind> {
+    world.state.entity_kernel().occupied_kind(number)
 }
 
-fn kernel(world: &World) -> &crate::gentity::EntityKernel {
-    world
-        .get::<SimState>(state_entity(world))
-        .expect("simulation ECS must contain exactly one SimState component")
-        .entity_kernel()
+fn kernel(world: &SimWorld) -> &crate::gentity::EntityKernel {
+    world.state.entity_kernel()
 }
 
-fn payload_index(world: &World) -> &PayloadIndex {
-    world
-        .get::<PayloadIndex>(state_entity(world))
-        .expect("simulation ECS must contain a PayloadIndex beside SimState")
-}
-
-fn payload_index_mut(world: &mut World) -> &mut PayloadIndex {
-    let entity = state_entity(world);
-    world
-        .get_mut::<PayloadIndex>(entity)
-        .expect("simulation ECS must contain a PayloadIndex beside SimState")
-        .into_inner()
-}
-
-fn bind_number(world: &mut World, number: i32, payload: Entity) {
-    let index = payload_index_mut(world);
+fn bind_number(world: &mut SimWorld, number: i32, payload: DynamicPayload) {
     let n = usize::try_from(number).unwrap_or(0);
-    if index.by_number.len() <= n {
-        index.by_number.resize(n + 1, None);
+    if world.payloads.by_number.len() <= n {
+        world.payloads.by_number.resize(n + 1, None);
     }
-    index.by_number[n] = Some(payload);
+    world.payloads.by_number[n] = Some(payload);
 }
 
-fn unbind_number(world: &mut World, number: i32) {
-    if let Ok(n) = usize::try_from(number)
-        && let Some(slot) = payload_index_mut(world).by_number.get_mut(n)
-    {
-        *slot = None;
-    }
+fn take_payload_by_number(world: &mut SimWorld, number: i32) -> Option<DynamicPayload> {
+    let n = usize::try_from(number).ok()?;
+    world.payloads.by_number.get_mut(n)?.take()
 }
 
-fn entity_by_number(world: &World, number: i32) -> Option<Entity> {
-    payload_index(world)
+fn payload_by_number(world: &SimWorld, number: i32) -> Option<&DynamicPayload> {
+    world
+        .payloads
         .by_number
-        .get(usize::try_from(number).ok()?)
-        .copied()
-        .flatten()
+        .get(usize::try_from(number).ok()?)?
+        .as_ref()
 }
 
-fn bind_client(world: &mut World, id: ClientId, payload: Entity) {
-    let index = payload_index_mut(world);
-    if let Some((_, existing)) = index.by_client.iter_mut().find(|(client, _)| *client == id) {
-        *existing = payload;
+fn payload_mut_by_number(world: &mut SimWorld, number: i32) -> Option<&mut DynamicPayload> {
+    world
+        .payloads
+        .by_number
+        .get_mut(usize::try_from(number).ok()?)?
+        .as_mut()
+}
+
+fn bind_client(world: &mut SimWorld, id: ClientId, state: PlayerState) {
+    if let Some((_, existing)) = world
+        .payloads
+        .by_client
+        .iter_mut()
+        .find(|(client, _)| *client == id)
+    {
+        *existing = state;
         return;
     }
-    index.by_client.push((id, payload));
-    index.by_client.sort_by_key(|(client, _)| client.0);
+    world.payloads.by_client.push((id, state));
+    world.payloads.by_client.sort_by_key(|(client, _)| client.0);
 }
 
-fn unbind_client(world: &mut World, id: ClientId) {
-    payload_index_mut(world)
-        .by_client
-        .retain(|(client, _)| *client != id);
+fn unbind_client(world: &mut SimWorld, id: ClientId) {
+    world.payloads.by_client.retain(|(client, _)| *client != id);
 }
 
-fn spawn_player_row(world: &mut World, client: ClientId, state: PlayerState) {
-    let payload = world.spawn(PlayerRow { client, state }).id();
-    bind_client(world, client, payload);
+fn spawn_player_row(world: &mut SimWorld, client: ClientId, state: PlayerState) {
+    bind_client(world, client, state);
 }
 
-fn spawn_projectile(world: &mut World, projectile: ProjectileState) {
+fn spawn_projectile(world: &mut SimWorld, projectile: ProjectileState) {
     if occupancy(world, projectile.entnum) != Some(EntityRunKind::Missile) {
         panic!("in-flight projectile has no Missile think occupancy");
     }
     let entnum = projectile.entnum;
-    let payload = world.spawn(ProjectileRow(projectile)).id();
-    bind_number(world, entnum, payload);
+    bind_number(world, entnum, DynamicPayload::Projectile(projectile));
 }
 
-fn projectile_ref(world: &World, entnum: i32) -> Option<&ProjectileState> {
-    world
-        .get::<ProjectileRow>(entity_by_number(world, entnum)?)
-        .map(|row| &row.0)
+fn projectile_ref(world: &SimWorld, entnum: i32) -> Option<&ProjectileState> {
+    match payload_by_number(world, entnum)? {
+        DynamicPayload::Projectile(projectile) => Some(projectile),
+        _ => None,
+    }
 }
 
-fn player_ids_sorted(world: &World) -> Vec<ClientId> {
-    payload_index(world)
-        .by_client
-        .iter()
-        .map(|(id, _)| *id)
-        .collect()
-}
-
-fn projectile_numbers_sorted(world: &World) -> Vec<i32> {
+fn projectile_numbers_sorted(world: &SimWorld) -> Vec<i32> {
     kernel(world).occupied_numbers(|kind| kind == EntityRunKind::Missile)
 }
 
-fn script_mover_numbers_sorted(world: &World) -> Vec<i32> {
+fn script_mover_numbers_sorted(world: &SimWorld) -> Vec<i32> {
     kernel(world).occupied_numbers(|kind| {
         matches!(
             kind,
@@ -848,7 +767,7 @@ fn script_mover_numbers_sorted(world: &World) -> Vec<i32> {
     })
 }
 
-fn dropped_item_numbers_sorted(world: &World) -> Vec<i32> {
+fn dropped_item_numbers_sorted(world: &SimWorld) -> Vec<i32> {
     kernel(world)
         .occupied_numbers(|kind| kind == EntityRunKind::Item)
         .into_iter()
@@ -856,53 +775,39 @@ fn dropped_item_numbers_sorted(world: &World) -> Vec<i32> {
         .collect()
 }
 
-fn spawn_dropped_item(world: &mut World, item: DroppedItem) {
+fn spawn_dropped_item(world: &mut SimWorld, item: DroppedItem) {
     if occupancy(world, item.state.number) != Some(EntityRunKind::Item) {
         panic!("dropped ET_ITEM has no Item think occupancy");
     }
     let number = item.state.number;
-    let payload = world.spawn(DroppedItemRow(item)).id();
-    bind_number(world, number, payload);
+    bind_number(world, number, DynamicPayload::DroppedItem(item));
 }
 
-fn spawn_script_mover_row(world: &mut World, mover: ScriptMoverGentity) {
+fn spawn_script_mover_row(world: &mut SimWorld, mover: ScriptMoverGentity) {
     if occupancy(world, mover.state.number) != Some(EntityRunKind::ScriptMover) {
         panic!("script mover has no ScriptMover think occupancy");
     }
     let number = mover.state.number;
-    let payload = world.spawn(ScriptMoverRow(mover)).id();
-    bind_number(world, number, payload);
+    bind_number(world, number, DynamicPayload::ScriptMover(mover));
 }
 
-fn dropped_item_by_number(world: &World, number: i32) -> Option<DroppedItem> {
+fn dropped_item_by_number(world: &SimWorld, number: i32) -> Option<DroppedItem> {
+    match payload_by_number(world, number)? {
+        DynamicPayload::DroppedItem(item) => Some(*item),
+        _ => None,
+    }
+}
+
+pub(crate) fn player_ref(world: &SimWorld, id: ClientId) -> Option<&PlayerState> {
     world
-        .get::<DroppedItemRow>(entity_by_number(world, number)?)
-        .map(|row| row.0)
-}
-
-fn player_entities(world: &World) -> Vec<Entity> {
-    payload_index(world)
-        .by_client
-        .iter()
-        .map(|(_, entity)| *entity)
-        .collect()
-}
-
-fn player_entity(world: &World, id: ClientId) -> Option<Entity> {
-    payload_index(world)
+        .payloads
         .by_client
         .iter()
         .find(|(client, _)| *client == id)
-        .map(|(_, entity)| *entity)
+        .map(|(_, state)| state)
 }
 
-pub(crate) fn player_ref(world: &World, id: ClientId) -> Option<&PlayerState> {
-    world
-        .get::<PlayerRow>(player_entity(world, id)?)
-        .map(|row| &row.state)
-}
-
-fn gentity_number(world: &World, id: ScriptModelId) -> Option<i32> {
+fn gentity_number(world: &SimWorld, id: ScriptModelId) -> Option<i32> {
     script_mover_by_id(world, id).map(|mover| mover.state.number)
 }
 
@@ -923,7 +828,7 @@ fn spawn_script_mover(
         state,
         ..Default::default()
     };
-    spawn_script_mover_row(world.ecs, mover);
+    spawn_script_mover_row(world.sim, mover);
     let content = world.content();
     if let Some(row) = world.collision_owner_mut(id) {
         crate::presence::follow_mover(row, &mover, state.tr_time, &content);
@@ -983,27 +888,23 @@ fn begin_script_movers_rotate_velocity_supplied(
     n
 }
 
-fn numbered_payload_numbers(world: &World) -> Vec<i32> {
+fn numbered_payload_numbers(world: &SimWorld) -> Vec<i32> {
     world
-        .get::<PayloadIndex>(state_entity(world))
-        .expect("payload index")
+        .payloads
         .by_number
         .iter()
         .enumerate()
-        .filter_map(|(number, entity)| entity.map(|_| number as i32))
+        .filter_map(|(number, payload)| payload.map(|_| number as i32))
         .collect()
 }
 
-pub(crate) fn validate_entity_payloads(world: &World) -> Result<(), String> {
+pub(crate) fn validate_entity_payloads(world: &SimWorld) -> Result<(), String> {
     let live_kernel = kernel(world);
     let kernel = live_kernel.to_snapshot();
     kernel
         .validate()
         .map_err(|error| format!("entity kernel: {error:?}"))?;
-    let events = world
-        .get::<SimState>(state_entity(world))
-        .expect("simulation state")
-        .retained_missile_events();
+    let events = world.state.retained_missile_events();
     for (index, slot) in kernel.slots.iter().enumerate() {
         let Some(occupied) = slot.occupied else {
             continue;
@@ -1017,11 +918,10 @@ pub(crate) fn validate_entity_payloads(world: &World) -> Result<(), String> {
                 "entity {number}: event hold lacks one terminal missile event"
             ));
         }
-        let entity = entity_by_number(world, number);
-        let payload = entity.is_some_and(|entity| match occupied.kind {
-            EntityRunKind::Missile => world.get::<ProjectileRow>(entity).is_some(),
-            EntityRunKind::Item => world.get::<DroppedItemRow>(entity).is_some(),
-            EntityRunKind::ScriptMover => world.get::<ScriptMoverRow>(entity).is_some(),
+        let payload = payload_by_number(world, number).is_some_and(|payload| match occupied.kind {
+            EntityRunKind::Missile => matches!(payload, DynamicPayload::Projectile(_)),
+            EntityRunKind::Item => matches!(payload, DynamicPayload::DroppedItem(_)),
+            EntityRunKind::ScriptMover => matches!(payload, DynamicPayload::ScriptMover(_)),
             _ => true,
         });
         if matches!(
@@ -1056,22 +956,11 @@ pub(crate) fn validate_entity_payloads(world: &World) -> Result<(), String> {
         let kind = kernel
             .occupied_kind(number)
             .ok_or_else(|| format!("payload {number} has no occupied slot"))?;
-        let entity = entity_by_number(world, number).expect("numbered payload index");
-        let expected = if world.get::<ProjectileRow>(entity).is_some() {
-            EntityRunKind::Missile
-        } else if world.get::<DroppedItemRow>(entity).is_some() {
-            EntityRunKind::Item
-        } else {
-            EntityRunKind::ScriptMover
-        };
-        let row_number = if let Some(row) = world.get::<ProjectileRow>(entity) {
-            row.0.entnum
-        } else if let Some(row) = world.get::<DroppedItemRow>(entity) {
-            row.0.state.number
-        } else if let Some(row) = world.get::<ScriptMoverRow>(entity) {
-            row.0.state.number
-        } else {
-            return Err(format!("index {number} has no typed payload"));
+        let payload = payload_by_number(world, number).expect("numbered payload index");
+        let (expected, row_number) = match payload {
+            DynamicPayload::Projectile(row) => (EntityRunKind::Missile, row.entnum),
+            DynamicPayload::DroppedItem(row) => (EntityRunKind::Item, row.state.number),
+            DynamicPayload::ScriptMover(row) => (EntityRunKind::ScriptMover, row.state.number),
         };
         if row_number != number {
             return Err(format!("index {number} points to payload {row_number}"));

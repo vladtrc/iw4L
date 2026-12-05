@@ -2,7 +2,7 @@ use super::super::args::{float, optional, vector};
 use super::*;
 
 fn query(
-    world: &mut bevy_ecs::prelude::World,
+    world: &mut crate::SimWorld,
     args: &[Value],
     sorted: bool,
 ) -> Result<Value, String> {
@@ -22,7 +22,7 @@ fn query(
     {
         return Err("node query dimensions must be finite and nonnegative".into());
     }
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let exact = kind.as_deref().and_then(|wanted| {
         (0..)
             .map_while(|kind| {

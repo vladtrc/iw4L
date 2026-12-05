@@ -1,12 +1,10 @@
-use bevy_ecs::prelude::*;
-use frame::window::WindowRuntime;
+use frame::FrameState;
 use render_contracts::window_frame::update_window_frame;
 use render_gpu::NativeFrameState;
 
-pub fn extract_native_window(main: &World, frame: &mut NativeFrameState) {
+pub fn extract_native_window(frame: &FrameState, state: &mut NativeFrameState) {
     update_window_frame(
-        &mut frame.window,
-        main.get_resource::<WindowRuntime>()
-            .map(|runtime| &runtime.value),
+        &mut state.window,
+        frame.window.as_ref().map(|runtime| &runtime.value),
     );
 }

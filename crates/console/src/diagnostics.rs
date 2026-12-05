@@ -1,8 +1,7 @@
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::AppScreen;
 use frame::ScopeApp;
-use net::{ClientSet, NetDiagnostics};
+use net::NetDiagnostics;
 use replay::{ReplayDiagnostics, ReplayPlayback};
 use session::{PendingConsoleLines, StartupCommands};
 
@@ -91,22 +90,27 @@ fn finish_replay_playback(
     }
 }
 
-pub(crate) fn register_diagnostics_mirror(app: &mut App) {
-    app.init_resource::<DebugPosOverlay>()
+pub(crate) fn register_diagnostics_mirror(world: &mut World) {
+    world
+        .init_app::<DebugPosOverlay>()
         .on_scope_exit(frame::MatchScope::Live, |world| {
             world
                 .run_system_cached(crate::debug_move::clear_showpos_overlay)
                 .expect("lifecycle clear_showpos_overlay");
         });
-    app.add_systems(
-        Update,
-        (
-            mirror_runtime_diagnostics,
-            drain_pending_console_lines,
-            crate::feature_dispatch::drive_film_render,
-            finish_replay_playback,
-            update_showpos_overlay.in_set(frame::InMatch),
-        )
-            .in_set(ClientSet::Diag),
-    );
+}
+
+pub(crate) fn run_showpos_overlay(world: &mut World) {
+    world.run_system_cached(update_showpos_overlay).unwrap();
+}
+
+pub(crate) fn run_diagnostics_mirror(world: &mut World) {
+    world.run_system_cached(mirror_runtime_diagnostics).unwrap();
+    world
+        .run_system_cached(drain_pending_console_lines)
+        .unwrap();
+    world
+        .run_system_cached(crate::feature_dispatch::drive_film_render)
+        .unwrap();
+    world.run_system_cached(finish_replay_playback).unwrap();
 }

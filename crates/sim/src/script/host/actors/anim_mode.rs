@@ -44,7 +44,7 @@ pub(super) fn effective(actor: &Actor) -> Mode {
 }
 
 pub(super) fn delta(world: &World, id: u64) -> Result<xmodel_runtime::RootMotionDelta, String> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let goal_weights = runtime.actors[&id].anim_script_kind == Some(scripted::ControlKind::Custom);
     let animator = runtime
         .animators
@@ -76,7 +76,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         };
         let clear_path = args.len() < 2 || super::super::args::int(args, 1)? != 0;
         let relative = {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             if runtime.entities[&id].linked_to.is_some() {
                 return Err("linked actor animmode is not implemented".into());
             }
@@ -85,7 +85,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         if relative {
             super::super::animations::stop_actor_motion(world, id);
         }
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let actor = runtime.actors.get_mut(&id).unwrap();
         if mode != Mode::None && clear_path {
             actor.navigation = Default::default();

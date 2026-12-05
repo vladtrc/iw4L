@@ -6,7 +6,7 @@ use crate::bullet_collision::{
 };
 use crate::frame::FrameWorld;
 use crate::{AuthorityModelOwner, ClientId, ClientLifecycle};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use geometry::{Backend, Config, Request, Support};
 
 const CONFIG: Config = Config {
@@ -123,7 +123,7 @@ pub(super) fn place(
     eye_height: f32,
 ) -> (bool, [f32; 3], [f32; 3]) {
     let model = {
-        let runtime = world.resource::<crate::script::RoundScript>();
+        let runtime = &world.round_script;
         let actor = runtime.players.get(&client).map(|p| p.object);
         runtime.engine.turrets.iter().find_map(|(object, turret)| {
             (turret.carried && actor.is_some() && turret.owner == actor)
