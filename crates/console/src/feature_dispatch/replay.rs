@@ -4,100 +4,68 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use ::replay::{
     CLIP_DEMO_FILE, CLIP_DUMP_FILE, CLIP_MANIFEST_FILE, ClipRing, MatchRecordIdentity, Recording,
-    ReplaySession,
+    ReplaySession, ReplayState,
 };
-use bevy_ecs::prelude::*;
-use frame::{LaunchIdentity, RuntimeRole};
-use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
+use frame::{FrameState, LaunchIdentity, RuntimeRole};
+use net::{AuthorityWorld, NetState};
+use render::RenderState;
+use render_frontend::RenderFrontendState;
+use render_scene::RenderSceneState;
 
-use crate::{ConsoleDispatch, ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleDomain};
 
 use super::state_dump::{
     audio_dump_section, persist_bytes_atomic, portal_dump_section, state_dump_body,
 };
 
 #[expect(
-    clippy::type_complexity,
     clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
+    reason = "Explicit domain state references replace World lookup."
 )]
 pub(crate) fn route_replay_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut output: (
-        ResMut<ConsoleState>,
-        Res<ConsoleSettings>,
-        ResMut<ConsoleLine>,
-    ),
-    (identity, merged): (Option<Res<LaunchIdentity>>, Option<Res<frame::FrameValue<assets::MergedMap>>>),
-    mut recorder: ResMut<ReplaySession>,
-    audio: (
-        Option<Res<audio::AudioReady>>,
-        Option<Res<audio::StartDecisions>>,
-        Option<Res<audio::MissingAliasGaps>>,
-        Option<Res<audio::ClipStore>>,
-        Option<Res<audio::AudioRuntime>>,
-    ),
-    authority: Option<Res<AuthorityWorld>>,
-    mut lifecycle: (
-        ResMut<::replay::PendingReplayArm>,
-        ResMut<::session::SessionSwapRequest>,
-        ResMut<ConsoleDispatch>,
-    ),
-    clip: (
-        Option<Res<ClipRing>>,
-        Res<RuntimeRole>,
-        Option<Res<net::ClientLevel>>,
-        Option<Res<AuthorityClock>>,
-        Option<Res<PresentedSnapshot>>,
-        Option<Res<net::LocalCommandCapture>>,
-    ),
-    mut commands: Commands,
-    portal: (
-        Option<Res<render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>>,
-        Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
-        Option<Res<render::diag::render_frame_diag::RenderFrameDiag>>,
-        Option<Res<render_scene::NativeDevice>>,
-        Option<Res<render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>>,
-    ),
+    commands: &[ConsoleCommand],
+    frame: &FrameState,
+    net: &NetState,
+    audio: &audio::AudioState,
+    scene: &RenderSceneState,
+    frontend: &RenderFrontendState,
+    render: &RenderState,
+    session: &mut ::session::SessionState,
+    replay: &mut ReplayState,
+    console: &mut ConsoleDomain,
 ) {
-    let (console, settings, line) = &mut output;
-    let capacity = settings.log_capacity;
-    let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
-        diag::info!(Console, "{msg}");
-        line.0 = msg.clone();
-        console.echo(msg, capacity);
-    };
-    let (theater, map_transition, dispatch) = &mut lifecycle;
-    let (ring, role, level, clip_clock, clip_presented, clip_inputs) = clip;
+    let identity = frame.launch_identity.as_ref().map(|v| v.get());
+    let merged = session.merged_map.as_ref();
+    let role = frame.role;
 
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
             "demo" | "play" => match cmd.args.as_slice() {
                 [name] => {
                     match arm_playback(
-                        identity.as_deref(),
-                        &mut recorder,
-                        theater,
-                        map_transition,
+                        identity,
+                        &mut replay.session,
+                        &mut replay.pending_arm,
+                        &mut session.session_swap_request,
                         name,
                         false,
                     ) {
                         Ok(PlaybackArmed { zone, stopped }) => {
                             if let Some(stopped) = stopped {
-                                echo(format!("demo: {stopped}"), console, line);
+                                console.echo_line(format!("demo: {stopped}"));
                             }
-                            theater.control = None;
-                            echo(format!("demo: `{name}` zone `{zone}`"), console, line);
+                            replay.pending_arm.control = None;
+                            console.echo_line(format!("demo: `{name}` zone `{zone}`"));
                         }
                         Err(error) => {
-                            dispatch.release();
-                            echo(format!("demo: {error}"), console, line);
+                            console.dispatch.release();
+                            console.echo_line(format!("demo: {error}"));
                         }
                     }
                 }
                 _ => {
-                    dispatch.release();
-                    echo("usage: demo <name>".into(), console, line);
+                    console.dispatch.release();
+                    console.echo_line("usage: demo <name>");
                 }
             },
 
@@ -105,60 +73,53 @@ pub(crate) fn route_replay_commands(
                 let (name, fps) = match super::film::parse_render_args(&cmd.args) {
                     Ok(parsed) => parsed,
                     Err(usage) => {
-                        echo(usage, console, line);
+                        console.echo_line(usage);
                         continue;
                     }
                 };
-                let Some(artifacts) = identity.as_ref().map(|identity| &identity.artifacts) else {
-                    echo(
-                        "render: launch identity missing (artifacts path unknown)".into(),
-                        console,
-                        line,
-                    );
+                let Some(artifacts) = identity.map(|identity| &identity.artifacts) else {
+                    console
+                        .echo_line("render: launch identity missing (artifacts path unknown)");
                     continue;
                 };
                 let film = match super::film::FilmRender::prepare(artifacts, name, fps) {
                     Ok(film) => film,
                     Err(error) => {
-                        echo(format!("render: {error}"), console, line);
+                        console.echo_line(format!("render: {error}"));
                         if std::env::var_os("IW4L_FILM_BATCH").is_some() {
-                            commands.queue(|world: &mut World| world.resource::<frame::ExitRequests>().request(1));
+                            frame.exit.request(1);
                         }
                         continue;
                     }
                 };
                 match arm_playback(
-                    identity.as_deref(),
-                    &mut recorder,
-                    theater,
-                    map_transition,
+                    identity,
+                    &mut replay.session,
+                    &mut replay.pending_arm,
+                    &mut session.session_swap_request,
                     name,
                     true,
                 ) {
                     Ok(PlaybackArmed { zone, stopped }) => {
                         if let Some(stopped) = stopped {
-                            echo(format!("render: {stopped}"), console, line);
+                            console.echo_line(format!("render: {stopped}"));
                         }
                         // Held on the first tick until the frames settle, so
                         // the film starts at the recording's start.
-                        theater.control = Some(::replay::PlaybackControl {
+                        replay.pending_arm.control = Some(::replay::PlaybackControl {
                             paused: true,
                             ..Default::default()
                         });
-                        echo(
-                            format!(
-                                "render: `{name}` zone `{zone}` → {} (quits when written)",
-                                film.output().display()
-                            ),
-                            console,
-                            line,
-                        );
-                        commands.insert_resource(film);
+                        console.echo_line(format!(
+                            "render: `{name}` zone `{zone}` → {} (quits when written)",
+                            film.output().display()
+                        ));
+                        console.film_render = Some(film);
                     }
                     Err(error) => {
-                        echo(format!("render: {error}"), console, line);
+                        console.echo_line(format!("render: {error}"));
                         if std::env::var_os("IW4L_FILM_BATCH").is_some() {
-                            commands.queue(|world: &mut World| world.resource::<frame::ExitRequests>().request(1));
+                            frame.exit.request(1);
                         }
                     }
                 }
@@ -166,47 +127,33 @@ pub(crate) fn route_replay_commands(
 
             "record" => {
                 if cmd.args.len() > 1 {
-                    echo("usage: record [name]".into(), console, line);
+                    console.echo_line("usage: record [name]");
                     continue;
                 }
-                if let Some(open) = recorder.0.as_ref() {
-                    echo(
-                        format!(
-                            "record: already recording `{}` ({} ticks) — stoprecord first",
-                            open.name(),
-                            open.ticks()
-                        ),
-                        console,
-                        line,
-                    );
+                if let Some(open) = replay.session.0.as_ref() {
+                    console.echo_line(format!(
+                        "record: already recording `{}` ({} ticks) — stoprecord first",
+                        open.name(),
+                        open.ticks()
+                    ));
                     continue;
                 }
-                if *role == RuntimeRole::Replay || ring.as_ref().is_none_or(|ring| ring.is_empty())
-                {
-                    echo(
-                        "record: no live match ticks to record".into(),
-                        console,
-                        line,
-                    );
+                if role == RuntimeRole::Replay || replay.clip_ring.is_empty() {
+                    console.echo_line("record: no live match ticks to record");
                     continue;
                 }
-                let Some(identity) = identity.as_ref() else {
-                    echo(
-                        "record: launch identity missing (artifacts path unknown)".into(),
-                        console,
-                        line,
-                    );
+                let Some(identity) = identity else {
+                    console
+                        .echo_line("record: launch identity missing (artifacts path unknown)");
                     continue;
                 };
                 // A merged map is played back by its name, which loads its
                 // other worlds too.
-                let zone = merged
-                    .as_ref()
-                    .map_or(identity.zone.as_str(), |merged| merged.recording_name());
+                let zone = merged.map_or(identity.zone.as_str(), |merged| merged.recording_name());
                 let Some(record_identity) =
-                    record_identity(authority.as_deref(), level.as_deref(), zone)
+                    record_identity(net.authority_world.as_ref(), Some(&net.client_level), zone)
                 else {
-                    echo("record: match identity unavailable".into(), console, line);
+                    console.echo_line("record: match identity unavailable");
                     continue;
                 };
                 let requested = cmd.args.first().map(String::as_str).unwrap_or("");
@@ -216,100 +163,91 @@ pub(crate) fn route_replay_commands(
                     record_identity,
                 ) {
                     Ok(open) => {
-                        if let Some(merged) = merged.as_ref()
+                        if let Some(merged) = merged
                             && let Err(error) = merged.save_recording_layout(
                                 open.path(),
                                 record_identity.zone_name().unwrap_or(zone),
                             )
                         {
-                            echo(
-                                format!("record: layout save failed: {error}"),
-                                console,
-                                line,
-                            );
+                            console.echo_line(format!("record: layout save failed: {error}"));
                             continue;
                         }
-                        echo(
-                            format!("record: writing {}", open.path().display()),
-                            console,
-                            line,
-                        );
-                        recorder.0 = Some(open);
+                        console.echo_line(format!("record: writing {}", open.path().display()));
+                        replay.session.0 = Some(open);
                     }
-                    Err(error) => echo(format!("record: {error}"), console, line),
+                    Err(error) => console.echo_line(format!("record: {error}")),
                 }
             }
 
             "stoprecord" => {
-                let Some(open) = recorder.0.take() else {
-                    echo("stoprecord: not recording".into(), console, line);
+                let Some(open) = replay.session.0.take() else {
+                    console.echo_line("stoprecord: not recording");
                     continue;
                 };
                 match open.stop() {
-                    Ok((ticks, path)) => echo(
-                        format!("stoprecord: {ticks} ticks in {}", path.display()),
-                        console,
-                        line,
-                    ),
-                    Err(error) => echo(format!("stoprecord: {error}"), console, line),
+                    Ok((ticks, path)) => console
+                        .echo_line(format!("stoprecord: {ticks} ticks in {}", path.display())),
+                    Err(error) => console.echo_line(format!("stoprecord: {error}")),
                 }
             }
             "clip" => {
                 if parse_clip_args(&cmd.args).is_err() {
-                    echo("usage: clip".into(), console, line);
+                    console.echo_line("usage: clip");
                     continue;
                 }
-                let (Some(ring), Some(level)) = (ring.as_ref(), level.as_ref()) else {
-                    echo("clip: no live match".into(), console, line);
+                if !frame.in_match() {
+                    console.echo_line("clip: no live match");
                     continue;
-                };
+                }
+                let ring = &replay.clip_ring;
+                let level = &net.client_level;
                 if ring.is_empty() {
-                    echo("clip: ring empty (0 ticks)".into(), console, line);
+                    console.echo_line("clip: ring empty (0 ticks)");
                     continue;
                 }
-                let Some(identity) = identity.as_ref() else {
-                    echo(
-                        "clip: launch identity missing (artifacts path unknown)".into(),
-                        console,
-                        line,
-                    );
+                let Some(identity) = identity else {
+                    console.echo_line("clip: launch identity missing (artifacts path unknown)");
                     continue;
                 };
                 let mut audio_section = audio_dump_section(
-                    audio.0.as_deref(),
-                    audio.1.as_deref(),
-                    audio.2.as_deref(),
-                    audio.3.as_deref(),
-                    audio.4.as_deref(),
+                    Some(&audio.ready),
+                    Some(&audio.start_decisions),
+                    Some(&audio.missing_alias_gaps),
+                    audio.clip_store.as_ref(),
+                    audio.runtime.as_ref(),
                 );
                 audio_section.push_str(&portal_dump_section(
-                    merged.as_ref().map(|m| &m.value),
-                    portal.0.as_deref(),
-                    portal.1.as_deref(),
-                    portal.2.as_deref(),
-                    portal.3.as_deref(),
-                    portal.4.as_deref(),
+                    merged,
+                    Some(&frontend.material_frame_inputs),
+                    frontend.world_scene.as_ref(),
+                    Some(&render.render_frame_diag),
+                    scene.device(),
+                    Some(&frontend.render_frame_products),
                 ));
                 match save_clip_package(
                     identity,
-                    merged.as_ref().map(|m| &m.value),
-                    *role,
-                    authority.as_deref().filter(|_| role.runs_authority()),
+                    merged,
+                    role,
+                    net.authority_world
+                        .as_ref()
+                        .filter(|_| role.runs_authority()),
                     level,
-                    (ring.as_ref(), clip_inputs.as_deref()),
+                    (ring, Some(&net.local_command_capture)),
                     |captured_unix_ns| {
                         state_dump_body(
                             identity,
                             captured_unix_ns,
-                            clip_clock.as_deref().filter(|_| role.runs_authority()),
-                            authority.as_deref().filter(|_| role.runs_authority()),
-                            clip_presented.as_deref(),
+                            role.runs_authority().then_some(&net.authority_clock),
+                            net.authority_world
+                                .as_ref()
+                                .filter(|_| role.runs_authority()),
+                            Some(&net.presented),
                             Some(&audio_section),
                         )
                     },
                 ) {
-                    Ok(id) => echo(format!("clip: {id}"), console, line),
-                    Err(error) => echo(format!("clip: {error}"), console, line),
+                    Ok(id) => console.echo_line(format!("clip: {id}")),
+                    Err(error) => console.echo_line(format!("clip: {error}")),
                 }
             }
             _ => {}

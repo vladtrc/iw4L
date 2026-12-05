@@ -1,16 +1,15 @@
-use bevy_ecs::prelude::*;
+use crate::ConsoleCommand;
 
 use super::ConsoleEcho;
 
 const MAX_BURST: usize = 8192;
 
 pub(crate) fn route_sound_commands(
-    mut commands: crate::ConsoleCommandReader,
-    bank: Option<Res<audio::SoundBank>>,
-    mut aliases: MessageWriter<audio::AliasCommand>,
-    mut echo: ConsoleEcho,
+    commands: &[ConsoleCommand],
+    audio: &mut audio::AudioState,
+    echo: &mut ConsoleEcho<'_>,
 ) {
-    for command in commands.read().filter(|command| command.name == "sound") {
+    for command in commands.iter().filter(|command| command.name == "sound") {
         let [key, tail @ ..] = command.args.as_slice() else {
             echo.write("usage: sound [family:]alias [count]");
             continue;
@@ -29,7 +28,7 @@ pub(crate) fn route_sound_commands(
                 continue;
             }
         };
-        let Some(bank) = bank.as_ref() else {
+        let Some(bank) = audio.sound_bank.as_ref() else {
             echo.write("sound: match sound bank is unavailable");
             continue;
         };
@@ -43,14 +42,16 @@ pub(crate) fn route_sound_commands(
             continue;
         };
         for _ in 0..count {
-            aliases.write(audio::AliasCommand::Play(audio::PlayAlias {
-                event: None,
-                namespace: sound.game,
-                alias: sound.name.clone(),
-                fallback: None,
-                origin_inches: None,
-                snd_ent: Some(audio::SND_ENT_LOCAL),
-            }));
+            audio
+                .alias_commands
+                .write(audio::AliasCommand::Play(audio::PlayAlias {
+                    event: None,
+                    namespace: sound.game,
+                    alias: sound.name.clone(),
+                    fallback: None,
+                    origin_inches: None,
+                    snd_ent: Some(audio::SND_ENT_LOCAL),
+                }));
         }
         echo.write(format!(
             "sound: queued {count} requests for {}:{}",

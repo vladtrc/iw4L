@@ -17,12 +17,13 @@ use std::sync::mpsc::{Receiver, SyncSender, sync_channel};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bevy_ecs::prelude::*;
+use frame::FrameState;
 use frame::clock::TimeUpdateStrategy;
-use render::{NativeCaptureRequests, RgbaFrame};
-use replay::ReplayPlayback;
+use render::{NativeCaptureRequests, RenderState, RgbaFrame};
+use render_anim::RenderAnimState;
+use replay::ReplayState;
 
-use crate::{ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::ConsoleDomain;
 
 pub(crate) const DEFAULT_FPS: u32 = 60;
 
@@ -33,7 +34,6 @@ const QUEUED_FRAMES: usize = 6;
 /// Film time kept after the recording ends, so the last sounds ring out.
 const TAIL: Duration = Duration::from_millis(500);
 
-#[derive(Resource)]
 pub(crate) struct FilmRender {
     name: String,
     output: PathBuf,
@@ -135,169 +135,132 @@ fn video_encoder() -> Result<Vec<&'static str>, String> {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub(crate) fn drive_film_render(
-    mut commands: Commands,
-    exit: Res<frame::ExitRequests>,
-    film: Option<ResMut<FilmRender>>,
-    mut playback: Option<ResMut<ReplayPlayback>>,
-    capture: Option<Res<render::diag::capture::CaptureQueue>>,
-    requests: Res<NativeCaptureRequests>,
-    mut pending_film: Option<ResMut<render_anim::PendingFilmOutputFrame>>,
-    audio: Option<Res<audio::AudioRuntime>>,
-    mut clock: Option<ResMut<TimeUpdateStrategy>>,
-    mut output: (
-        ResMut<ConsoleState>,
-        Res<ConsoleSettings>,
-        ResMut<ConsoleLine>,
-    ),
+    frame: &mut FrameState,
+    audio_state: &audio::AudioState,
+    anim: &mut RenderAnimState,
+    render: &RenderState,
+    replay: &mut ReplayState,
+    console: &mut ConsoleDomain,
 ) {
-    let Some(mut film) = film else {
+    let Some(mut film) = console.film_render.take() else {
         return;
     };
-    let (console, settings, line) = &mut output;
-    let capacity = settings.log_capacity;
-    let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
-        diag::info!(Console, "{msg}");
-        line.0 = msg.clone();
-        console.echo(msg, capacity);
-    };
+    let exit = &frame.exit;
+    let playback = &mut replay.playback;
+    let capture = &render.capture_queue;
+    let requests = &render.capture_requests;
+    let pending_film = &mut anim.pending_film_output_frame;
+    let audio = audio_state.runtime.as_ref();
+    let clock = &mut frame.time_strategy;
+    let mut keep = true;
 
     match film.phase {
         Phase::Loading => {
-            let Some(playback) = playback.as_mut() else {
-                return;
-            };
-            if playback.ticks() == 0 || !capture.is_some_and(|capture| capture.settled()) {
-                return;
-            }
-            let (to_encoder, frames) = sync_channel(QUEUED_FRAMES);
-            let job = EncodeJob {
-                output: film.output.clone(),
-                fps: film.fps,
-                video_args: film.video_args.clone(),
-            };
-            film.encoder = Some(
-                std::thread::Builder::new()
-                    .name("film-encode".into())
-                    .spawn(move || job.run(frames))
-                    .expect("cannot start the film encoder thread"),
-            );
-            film.to_encoder = Some(to_encoder);
-            if let Some(audio) = audio.as_deref() {
-                audio.begin_capture();
-            }
-            playback.retain_at_end = true;
-            playback.control.paused = false;
-            // The first frame captured is the one already presented; every
-            // later one is exactly one frame of film time after it.
-            if let Some(clock) = clock.as_mut() {
-                **clock = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+            if let Some(playback) = playback.as_mut()
+                && playback.ticks() > 0
+                && capture.settled()
+            {
+                let (to_encoder, frames) = sync_channel(QUEUED_FRAMES);
+                let job = EncodeJob {
+                    output: film.output.clone(),
+                    fps: film.fps,
+                    video_args: film.video_args.clone(),
+                };
+                film.encoder = Some(
+                    std::thread::Builder::new()
+                        .name("film-encode".into())
+                        .spawn(move || job.run(frames))
+                        .expect("cannot start the film encoder thread"),
+                );
+                film.to_encoder = Some(to_encoder);
+                if let Some(audio) = audio {
+                    audio.begin_capture();
+                }
+                playback.retain_at_end = true;
+                playback.control.paused = false;
+                // The first frame captured is the one already presented; every
+                // later one is exactly one frame of film time after it.
+                *clock = TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
                     1.0 / f64::from(film.fps),
                 ));
-            }
-            console.open = false;
-            film.phase = Phase::Rolling;
-            film.started = Some(Instant::now());
-            echo(
-                format!(
+                console.state.open = false;
+                film.phase = Phase::Rolling;
+                film.started = Some(Instant::now());
+                console.echo_line(format!(
                     "render: `{}` at {} fps → {}",
                     film.name,
                     film.fps,
                     film.output.display()
-                ),
-                console,
-                line,
-            );
-            capture_frame(
-                pending_film.as_deref_mut(),
-                &requests,
-                &mut film,
-                audio.as_deref(),
-            );
+                ));
+                capture_frame(Some(pending_film), requests, &mut film, audio);
+            }
         }
         Phase::Rolling => {
             let ended = playback.as_ref().is_none_or(|playback| playback.ended);
             if ended {
                 if film.tail_frames == 0 {
                     film.phase = Phase::Draining;
-                    return;
+                } else {
+                    film.tail_frames -= 1;
+                    capture_frame(Some(pending_film), requests, &mut film, audio);
                 }
-                film.tail_frames -= 1;
+            } else {
+                capture_frame(Some(pending_film), requests, &mut film, audio);
             }
-            capture_frame(
-                pending_film.as_deref_mut(),
-                &requests,
-                &mut film,
-                audio.as_deref(),
-            );
         }
         Phase::Draining => {
-            let audio_owed = audio
-                .as_deref()
-                .is_some_and(audio::AudioRuntime::capture_behind);
-            if film.in_flight.load(Ordering::Acquire) > 0 || audio_owed {
-                return;
-            }
-            if let Some(audio) = audio.as_deref() {
-                let tail = audio.take_captured();
-                audio.end_capture();
-                send(&mut film, FilmPart::Audio(tail));
-            }
-            if let Some(clock) = clock.as_mut() {
-                **clock = TimeUpdateStrategy::Automatic;
-            }
-            // Closing the channel is the encoder's end of input.
-            film.to_encoder = None;
-            film.phase = Phase::Encoding;
-            echo(
-                format!(
+            let audio_owed = audio.is_some_and(audio::AudioRuntime::capture_behind);
+            if film.in_flight.load(Ordering::Acquire) == 0 && !audio_owed {
+                if let Some(audio) = audio {
+                    let tail = audio.take_captured();
+                    audio.end_capture();
+                    send(&mut film, FilmPart::Audio(tail));
+                }
+                *clock = TimeUpdateStrategy::Automatic;
+                // Closing the channel is the encoder's end of input.
+                film.to_encoder = None;
+                film.phase = Phase::Encoding;
+                console.echo_line(format!(
                     "render: {} frames rendered in {:.1}s, encoding",
                     film.frames,
                     film.started.map_or(0.0, |at| at.elapsed().as_secs_f64())
-                ),
-                console,
-                line,
-            );
+                ));
+            }
         }
         Phase::Encoding => {
-            if !film.encoder.as_ref().is_some_and(JoinHandle::is_finished) {
-                return;
-            }
-            let result = film
-                .encoder
-                .take()
-                .expect("encoder checked above")
-                .join()
-                .unwrap_or_else(|_| Err("the encoder thread panicked".into()));
-            match result {
-                Ok(()) => {
-                    echo(
-                        format!("render: wrote {}", film.output.display()),
-                        console,
-                        line,
-                    );
-                    // Theater can retain and pause the last tick. Once every
-                    // readback and the encoder have finished, export owns exit;
-                    // it must not depend on that paused playback pumping again.
-                    exit.request(0);
-                }
-                Err(error) => {
-                    echo(format!("render: {error}"), console, line);
-                    if std::env::var_os("IW4L_FILM_BATCH").is_some() {
-                        exit.request(1);
+            if film.encoder.as_ref().is_some_and(JoinHandle::is_finished) {
+                let result = film
+                    .encoder
+                    .take()
+                    .expect("encoder checked above")
+                    .join()
+                    .unwrap_or_else(|_| Err("the encoder thread panicked".into()));
+                match result {
+                    Ok(()) => {
+                        console.echo_line(format!("render: wrote {}", film.output.display()));
+                        // Theater can retain and pause the last tick. Once every
+                        // readback and the encoder have finished, export owns exit;
+                        // it must not depend on that paused playback pumping again.
+                        exit.request(0);
+                    }
+                    Err(error) => {
+                        console.echo_line(format!("render: {error}"));
+                        if std::env::var_os("IW4L_FILM_BATCH").is_some() {
+                            exit.request(1);
+                        }
                     }
                 }
-            }
-            commands.remove_resource::<FilmRender>();
-            // The playback was armed to quit at its end; that end is now.
-            if let Some(playback) = playback.as_mut() {
-                playback.retain_at_end = false;
+                keep = false;
+                // The playback was armed to quit at its end; that end is now.
+                if let Some(playback) = playback.as_mut() {
+                    playback.retain_at_end = false;
+                }
             }
         }
+    }
+    if keep {
+        console.film_render = Some(film);
     }
 }
 

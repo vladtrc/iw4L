@@ -1,19 +1,19 @@
-use bevy_ecs::prelude::*;
 use net::AuthorityWorld;
 
+use crate::ConsoleCommand;
 
 use super::echo::ConsoleEcho;
 
 pub(crate) fn route_hitvol_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut echo: ConsoleEcho,
-    authority: Option<Res<AuthorityWorld>>,
+    commands: &[ConsoleCommand],
+    echo: &mut ConsoleEcho<'_>,
+    authority: Option<&AuthorityWorld>,
 ) {
-    for cmd in events.read() {
+    for cmd in commands {
         if cmd.name != "hitvol" {
             continue;
         }
-        let Some(authority) = authority.as_deref() else {
+        let Some(authority) = authority else {
             echo.write("hitvol: no authority world on this client");
             continue;
         };

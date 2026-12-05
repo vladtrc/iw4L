@@ -1,167 +1,167 @@
-use bevy_ecs::prelude::*;
+use frame::FrameState;
+use net::NetState;
 
-use crate::{ConsoleDispatch};
+use crate::{ConsoleCommand, ConsoleDomain};
 
-use super::echo::ConsoleEcho;
-
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct SessionCommandTarget<'w> {
-    scope: Res<'w, frame::LifecycleState>,
-    profile: Option<Res<'w, frame::MatchRuntimeProfile>>,
-    identity: Res<'w, frame::LaunchIdentity>,
-    role: Res<'w, frame::RuntimeRole>,
-    merged: Option<Res<'w, frame::FrameValue<assets::MergedMap>>>,
-    playback: Option<Res<'w, ::replay::ReplayPlayback>>,
-    bridge: Option<Res<'w, net::MasterBridge>>,
-    manifest: Option<Res<'w, ::session::SessionContentManifest>>,
+fn restart_zone(frame: &FrameState, session: &::session::SessionState) -> Option<String> {
+    if frame.in_match()
+        && let Some(merged) = session.merged_map.as_ref()
+    {
+        return Some(merged.recording_name().into());
+    }
+    session
+        .content_manifest
+        .as_ref()
+        .and_then(|manifest| match &manifest.map {
+            ::session::ManifestFact::Known(map) if frame.in_match() => {
+                Some(format!("{}:{}", map.namespace.as_str(), map.name))
+            }
+            _ => None,
+        })
 }
 
-impl SessionCommandTarget<'_> {
-    fn restart_zone(&self) -> Option<String> {
-        if self.scope.scope == frame::MatchScope::Live
-            && let Some(merged) = &self.merged
-        {
-            return Some(merged.recording_name().into());
-        }
-        self.manifest
-            .as_ref()
-            .and_then(|manifest| match &manifest.map {
-                ::session::ManifestFact::Known(map)
-                    if (self.scope.scope == frame::MatchScope::Live) =>
-                {
-                    Some(format!("{}:{}", map.namespace.as_str(), map.name))
-                }
-                _ => None,
-            })
-    }
-
-    fn can_leave(&self, transition: &::session::SessionSwapRequest) -> bool {
-        (self.scope.scope == frame::MatchScope::Live)
-            || self.playback.is_some()
-            || transition.is_pending()
-            || self.bridge.is_some()
-    }
+fn can_leave(
+    frame: &FrameState,
+    net: &NetState,
+    session: &::session::SessionState,
+    replay: &::replay::ReplayState,
+) -> bool {
+    frame.in_match()
+        || replay.playback.is_some()
+        || session.session_swap_request.is_pending()
+        || net.master_bridge.is_some()
 }
 
 pub(crate) fn route_session_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut echo: ConsoleEcho,
-    mut transition: ResMut<::session::SessionSwapRequest>,
-    target: SessionCommandTarget,
-    mut dispatch: ResMut<ConsoleDispatch>,
-    mut authority: Option<ResMut<net::AuthorityWorld>>,
+    commands: &[ConsoleCommand],
+    frame: &FrameState,
+    net: &mut NetState,
+    session: &mut ::session::SessionState,
+    replay: &::replay::ReplayState,
+    console: &mut ConsoleDomain,
 ) {
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
             "checkpoint_load" => {
                 let result = if !cmd.args.is_empty() {
                     Err("usage: checkpoint_load".into())
-                } else if *target.role != frame::RuntimeRole::Listen
-                    || target
-                        .bridge
+                } else if frame.role != frame::RuntimeRole::Listen
+                    || net
+                        .master_bridge
                         .as_ref()
                         .is_some_and(|bridge| bridge.state().in_match())
                 {
                     Err("checkpoint load requires a local campaign session".into())
                 } else if let (Some(zone), Some(authority)) =
-                    (target.restart_zone(), authority.as_ref())
+                    (restart_zone(frame, session), net.authority_world.as_ref())
                 {
                     authority
                         .0
                         .prepare_campaign_checkpoint_load()
                         .and_then(|checkpoint| {
-                            transition.request_campaign_checkpoint(zone, checkpoint)
+                            session
+                                .session_swap_request
+                                .request_campaign_checkpoint(zone, checkpoint)
                         })
                 } else {
                     Err("checkpoint load needs the active campaign host".into())
                 };
                 match result {
-                    Ok(()) => echo
-                        .write("checkpoint_load: loading the last committed campaign checkpoint"),
+                    Ok(()) => console
+                        .echo_line("checkpoint_load: loading the last committed campaign checkpoint"),
                     Err(error) => {
-                        dispatch.release();
-                        echo.write(format!("checkpoint_load: {error}"));
+                        console.dispatch.release();
+                        console.echo_line(format!("checkpoint_load: {error}"));
                     }
                 }
             }
             "round_restart" => {
                 let result = if !cmd.args.is_empty() {
                     Err("usage: round_restart".into())
-                } else if let Some(authority) = authority.as_deref_mut() {
+                } else if let Some(authority) = net.authority_world.as_mut() {
                     authority.0.request_round_restart()
                 } else {
                     Err("round restart needs the match host".into())
                 };
                 match result {
-                    Ok(()) => echo.write("round_restart: requested script round restart"),
-                    Err(error) => echo.write(format!("round_restart: {error}")),
+                    Ok(()) => console.echo_line("round_restart: requested script round restart"),
+                    Err(error) => console.echo_line(format!("round_restart: {error}")),
                 }
             }
             "map_restart" => {
-                let zone = target.restart_zone();
+                let zone = restart_zone(frame, session);
                 match (cmd.args.is_empty(), zone) {
                     (false, _) => {
-                        dispatch.release();
-                        echo.write("usage: map_restart");
+                        console.dispatch.release();
+                        console.echo_line("usage: map_restart");
                     }
                     (true, None) => {
-                        dispatch.release();
-                        echo.write("map_restart: no map to restart");
+                        console.dispatch.release();
+                        console.echo_line("map_restart: no map to restart");
                     }
                     (true, Some(zone)) => {
-                        let result = if target.profile.as_ref().is_some_and(|profile| {
+                        let result = if frame.match_runtime_profile.as_ref().is_some_and(|profile| {
                             profile.0 == asset_core::RuntimeProfile::Campaign
                         }) {
-                            transition.request_campaign_zone(zone.clone())
+                            session
+                                .session_swap_request
+                                .request_campaign_zone(zone.clone())
                         } else {
-                            transition.request_zone(zone.clone())
+                            session.session_swap_request.request_zone(zone.clone())
                         };
                         match result {
-                            Ok(()) => echo.write(format!("map_restart: requested `{zone}`")),
+                            Ok(()) => console.echo_line(format!("map_restart: requested `{zone}`")),
                             Err(error) => {
-                                dispatch.release();
-                                echo.write(format!("map_restart: {error}"));
+                                console.dispatch.release();
+                                console.echo_line(format!("map_restart: {error}"));
                             }
                         }
                     }
                 }
             }
             "map" => match cmd.args.as_slice() {
-                [zone] => match (if target.role.runs_authority() {
-                    assets::MergedMap::select_name(&target.identity.artifacts, zone)
-                } else {
-                    Ok(zone.clone())
-                })
-                .and_then(|zone| transition.request_zone(zone))
-                {
-                    Ok(()) => echo.write(format!("map: requested `{zone}`")),
-                    Err(error) => {
-                        dispatch.release();
-                        echo.write(format!("map: {error}"));
+                [zone] => {
+                    let selected = if frame.role.runs_authority() {
+                        match frame.launch_identity.as_ref() {
+                            Some(identity) => {
+                                assets::MergedMap::select_name(&identity.artifacts, zone)
+                            }
+                            None => Ok(zone.clone()),
+                        }
+                    } else {
+                        Ok(zone.clone())
+                    };
+                    match selected.and_then(|zone| session.session_swap_request.request_zone(zone))
+                    {
+                        Ok(()) => console.echo_line(format!("map: requested `{zone}`")),
+                        Err(error) => {
+                            console.dispatch.release();
+                            console.echo_line(format!("map: {error}"));
+                        }
                     }
-                },
+                }
                 _ => {
-                    dispatch.release();
-                    echo.write("usage: map <zone>");
+                    console.dispatch.release();
+                    console.echo_line("usage: map <zone>");
                 }
             },
             "disconnect" => {
-                let in_session = target.can_leave(&transition);
+                let in_session = can_leave(frame, net, session, replay);
                 if !cmd.args.is_empty() {
-                    dispatch.release();
-                    echo.write("usage: disconnect");
+                    console.dispatch.release();
+                    console.echo_line("usage: disconnect");
                 } else if !in_session {
-                    dispatch.release();
-                    echo.write("disconnect: no session to leave");
+                    console.dispatch.release();
+                    console.echo_line("disconnect: no session to leave");
                 } else {
-                    match transition.request_leave() {
+                    match session.session_swap_request.request_leave() {
                         Ok(()) => {
                             diag::lifecycle_boundary("disconnect_requested", "");
-                            echo.write("disconnect: waiting for session teardown")
+                            console.echo_line("disconnect: waiting for session teardown");
                         }
                         Err(error) => {
-                            dispatch.release();
-                            echo.write(format!("disconnect: {error}"));
+                            console.dispatch.release();
+                            console.echo_line(format!("disconnect: {error}"));
                         }
                     }
                 }

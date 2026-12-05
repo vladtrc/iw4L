@@ -1,245 +1,177 @@
-use frame::pose::LocalPose;
-use render_scene::camera_state::SceneVisibility;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bevy_ecs::prelude::*;
-use frame::LaunchIdentity;
-use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
+use frame::{FrameState, LaunchIdentity};
+use net::{AuthorityClock, AuthorityWorld, NetState, PresentedSnapshot};
+use render::RenderState;
+use render_anim::RenderAnimState;
+use render_frontend::RenderFrontendState;
+use render_scene::RenderSceneState;
 
+use crate::ConsoleCommand;
 
 use super::echo::ConsoleEcho;
 use super::hitvol::hitvol_report;
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct SceneLifetimeDump<'w> {
-    scope: Option<Res<'w, frame::ScopeRegistry>>,
-    remote_bodies: Option<Res<'w, render_anim::RemoteBodies>>,
-    dynents: Option<Res<'w, render_scene::WorldDynEntStore>>,
-    dyn_plan: Option<Res<'w, render_anim::DynEntDrawPlan>>,
-    script_models: Option<Res<'w, render_scene::WorldScriptModelStore>>,
-    script_plan: Option<Res<'w, render_anim::ScriptModelDrawPlan>>,
-    smodel_lighting:
-        Option<Res<'w, render_frontend::prepare::scene::smodel_lighting::WorldSmodelLighting>>,
-    slots: Option<Res<'w, net::CEntitySlots>>,
-    fpv_gap: Option<Res<'w, render_anim::occupancy::fpv_present::FpvStatusGap>>,
-    fpv_plan: Option<Res<'w, render_anim::draw::FpvDrawPlan>>,
-}
-
-impl SceneLifetimeDump<'_> {
-    fn append_to(
-        &self,
-        audio: &mut String,
-        scene: &Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
-        products: &Option<
-            Res<render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>,
-        >,
-    ) {
-        audio.push_str("\n[client_lifetimes]\n");
-        audio.push_str(&format!(
-            "centities_live = {}\n",
-            self.slots.as_deref().map_or(0, net::CEntitySlots::len)
-        ));
-        if let Some(owners) = self.scope.as_ref() {
-            audio.push_str(&format!(
-                "retirement_serial = {}\nretired_resources = {}\n",
-                owners.retirement_serial, owners.retired_resources
-            ));
-            let mut live_resources = 0;
-            for (name, scope, kind, live) in owners.lifetimes() {
-                if matches!(
-                    kind,
-                    frame::scope::ScopeKind::Resource | frame::scope::ScopeKind::Staged
-                ) {
-                    live_resources += usize::from(live);
-                }
-                audio.push_str(&format!(
-                    "resource = {name:?} scope={scope:?} kind={kind:?} live={}\n",
-                    usize::from(live)
-                ));
-            }
-            audio.push_str(&format!("scope_resources_live = {live_resources}\n"));
-        }
-        let body_count = self
-            .remote_bodies
-            .as_deref()
-            .map_or(0, |bodies| bodies.by_entity.len());
-        let tree_bindings = self.remote_bodies.as_deref().map_or(0, |bodies| {
-            bodies
-                .by_entity
-                .values()
-                .filter(|body| body.state.has_tree())
-                .count()
-        });
-        let tree_storage = body_count
-            * std::mem::size_of::<Option<render_anim::anim::remote_body::PersistentRemoteTree>>();
-        audio.push_str(&format!(
-            "remote_tree_bindings = {tree_bindings}\nremote_tree_storage_bytes = {tree_storage}\n"
-        ));
-        audio.push_str("\n[dyn_ent_instances]\n");
-        let mut dynents: Vec<_> = self
-            .dynents
-            .as_deref()
-            .map(|store| store.iter().collect())
-            .unwrap_or_default();
-        dynents.sort_by_key(|entry| entry.instance.index);
-        for entry in dynents {
-            let inst = &entry.instance;
-            let pose = &entry.pose;
-            let visibility = &entry.visibility;
-            audio.push_str(&format!("id={} model={:?} world={} origin={:?} lighting_origin={:?} visible={visibility:?} dead={}\n",
-                inst.index,inst.current_model.0,sim::world_graph::world_at(pose.translation.to_array()),pose.translation,inst.lighting_origin,inst.dead));
-        }
-        if let Some(plan) = self.dyn_plan.as_ref() {
-            audio.push_str(&format!(
-                "dyn_ent_draws={} owners={:?}\n",
-                plan.draws().len(),
-                plan.owners()
-            ));
-            for draw in plan.draws() {
-                audio.push_str(&format!("dyn_ent_draw owner={} world={} origin={:?} surface={} material={} refusal={:?}\n",
-                    draw.object_id,sim::world_graph::world_at(draw.world_from_local.w_axis.truncate().to_array()),draw.world_from_local.w_axis,draw.surface,draw.material,draw.colour_refusal));
-            }
-        }
-        audio.push_str("\n[viewmodel]\n");
-        audio.push_str("\n[script_model_instances]\n");
-        if let Some(script_models) = self.script_models.as_deref() {
-            for entry in script_models.iter() {
-                let owner = &entry.instance;
-                let pose = &entry.pose;
-                let visibility = &entry.visibility;
-                audio.push_str(&format!(
-                    "id={} entity={:?} model={:?} origin={:?} visible={visibility:?}\n",
-                    owner.id.source_ordinal(),
-                    owner.gentity_number,
-                    owner.current_model.0,
-                    pose.translation
-                ));
-            }
-        }
-        if let Some(plan) = self.script_plan.as_ref() {
-            audio.push_str(&format!(
-                "script_model_draws={} owners={:?}\n",
-                plan.draws().len(),
-                plan.owners()
-            ));
-        }
-        if let Some(scene) = scene.as_ref() {
-            let mut drawn = std::collections::BTreeMap::<u32, usize>::new();
-            if let Some(products) = products.as_ref() {
-                for item in &products
-                    .product(render_frame::FrameProductKind::Colour)
-                    .ordered_draws
-                {
-                    if let render_frame::RetainedDrawKind::Smodel {
-                        visibility_slot, ..
-                    } = item.kind
-                    {
-                        *drawn.entry(visibility_slot).or_default() += 1;
-                    }
-                }
-            }
-            audio.push_str("\n[smodel_instances]\n");
-            for (slot, instance) in scene.static_model_instances.iter().enumerate() {
-                let Some(instance) = instance else {
-                    continue;
-                };
-                let name = scene
-                    .smodel_mesh_names
-                    .get(instance.mesh)
-                    .map(String::as_str);
-                let visible = scene
-                    .cull
-                    .as_ref()
-                    .and_then(|cull| cull.smodel_vis.get(slot))
-                    .copied();
-                let lighting = self.smodel_lighting.as_ref();
-                audio.push_str(&format!("slot={slot} mesh={} model={name:?} origin={:?} visible={visible:?} draws={} handle={:?} tile={} packed={:?}\n",
-                    instance.mesh, instance.origin, drawn.get(&(slot as u32)).copied().unwrap_or(0),
-                    lighting.and_then(|l| l.handles.get(slot)),
-                    lighting.and_then(|l| l.tiles.get(slot)).is_some_and(Option::is_some),
-                    lighting.and_then(|l| l.packed_lighting.get(slot))));
-            }
-        }
-        if let Some(status) = self.fpv_gap.as_ref() {
-            audio.push_str(&format!("fpv_state = {:?}\n", status.0));
-        }
-        if let Some(plan) = self.fpv_plan.as_ref() {
-            audio.push_str(&format!(
-                "fpv_visible = {}\nfpv_draws = {}\nfpv_vertices = {}\nfpv_transform = {:?}\n",
-                plan.visible,
-                plan.draws().len(),
-                plan.decoded_n(),
-                plan.world_from_local
-            ));
-        }
+fn append_scene_lifetimes(
+    out: &mut String,
+    frame: &FrameState,
+    net: &NetState,
+    scene_state: &RenderSceneState,
+    anim: &RenderAnimState,
+    frontend: &RenderFrontendState,
+) {
+    out.push_str("\n[client_lifetimes]\n");
+    out.push_str(&format!("centities_live = {}\n", net.centity_slots.len()));
+    out.push_str(&format!(
+        "retirement_serial = {}\nretired_resources = {}\n",
+        frame.scope_census.retirement_serial, frame.scope_census.retired_resources
+    ));
+    let body_count = anim.remote_bodies.by_entity.len();
+    let tree_bindings = anim
+        .remote_bodies
+        .by_entity
+        .values()
+        .filter(|body| body.state.has_tree())
+        .count();
+    let tree_storage = body_count
+        * std::mem::size_of::<Option<render_anim::anim::remote_body::PersistentRemoteTree>>();
+    out.push_str(&format!(
+        "remote_tree_bindings = {tree_bindings}\nremote_tree_storage_bytes = {tree_storage}\n"
+    ));
+    out.push_str("\n[dyn_ent_instances]\n");
+    let mut dynents: Vec<_> = scene_state.dyn_ents.iter().collect();
+    dynents.sort_by_key(|entry| entry.instance.index);
+    for entry in dynents {
+        let inst = &entry.instance;
+        let pose = &entry.pose;
+        let visibility = &entry.visibility;
+        out.push_str(&format!("id={} model={:?} world={} origin={:?} lighting_origin={:?} visible={visibility:?} dead={}\n",
+            inst.index,inst.current_model.0,sim::world_graph::world_at(pose.translation.to_array()),pose.translation,inst.lighting_origin,inst.dead));
     }
-}
-
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct BrowserDump<'w> {
-    browser: Option<Res<'w, net::MasterBrowser>>,
-    dvars: Res<'w, frame::UiMenuDvars>,
-}
-
-impl BrowserDump<'_> {
-    fn append_to(&self, out: &mut String) {
-        let Some(browser) = &self.browser else {
-            return;
-        };
-        let snapshot = browser.snapshot();
-        let adverts: Vec<_> = snapshot
-            .adverts
-            .iter()
-            .map(|advert| {
-                serde_json::json!({
-                    "id": advert.id.to_string(), "name": advert.name,
-                    "requires": advert.requires.iter().collect::<Vec<_>>(),
-                    "available": advert.available.iter().collect::<Vec<_>>(),
-                })
-            })
-            .collect();
+    let dyn_plan = &anim.dyn_ent_draw_plan;
+    out.push_str(&format!(
+        "dyn_ent_draws={} owners={:?}\n",
+        dyn_plan.draws().len(),
+        dyn_plan.owners()
+    ));
+    for draw in dyn_plan.draws() {
+        out.push_str(&format!("dyn_ent_draw owner={} world={} origin={:?} surface={} material={} refusal={:?}\n",
+            draw.object_id,sim::world_graph::world_at(draw.world_from_local.w_axis.truncate().to_array()),draw.world_from_local.w_axis,draw.surface,draw.material,draw.colour_refusal));
+    }
+    out.push_str("\n[viewmodel]\n");
+    out.push_str("\n[script_model_instances]\n");
+    for entry in scene_state.script_models.iter() {
+        let owner = &entry.instance;
+        let pose = &entry.pose;
+        let visibility = &entry.visibility;
         out.push_str(&format!(
-            "browser_snapshot {}\n",
-            serde_json::json!({
-                "loading": snapshot.loading, "error": snapshot.error,
-                "generation": snapshot.generation, "adverts": adverts,
-                "ui": self.dvars.iter().filter(|(name, _)| name.starts_with("ui_browser_"))
-                    .collect::<std::collections::BTreeMap<_, _>>(),
-            })
+            "id={} entity={:?} model={:?} origin={:?} visible={visibility:?}\n",
+            owner.id.source_ordinal(),
+            owner.gentity_number,
+            owner.current_model.0,
+            pose.translation
         ));
     }
+    let script_plan = &anim.script_model_draw_plan;
+    out.push_str(&format!(
+        "script_model_draws={} owners={:?}\n",
+        script_plan.draws().len(),
+        script_plan.owners()
+    ));
+    if let Some(scene) = frontend.world_scene.as_ref() {
+        let mut drawn = std::collections::BTreeMap::<u32, usize>::new();
+        for item in &frontend
+            .render_frame_products
+            .product(render_frame::FrameProductKind::Colour)
+            .ordered_draws
+        {
+            if let render_frame::RetainedDrawKind::Smodel {
+                visibility_slot, ..
+            } = item.kind
+            {
+                *drawn.entry(visibility_slot).or_default() += 1;
+            }
+        }
+        out.push_str("\n[smodel_instances]\n");
+        let lighting = frontend.world_smodel_lighting.as_ref();
+        for (slot, instance) in scene.static_model_instances.iter().enumerate() {
+            let Some(instance) = instance else {
+                continue;
+            };
+            let name = scene
+                .smodel_mesh_names
+                .get(instance.mesh)
+                .map(String::as_str);
+            let visible = scene
+                .cull
+                .as_ref()
+                .and_then(|cull| cull.smodel_vis.get(slot))
+                .copied();
+            out.push_str(&format!("slot={slot} mesh={} model={name:?} origin={:?} visible={visible:?} draws={} handle={:?} tile={} packed={:?}\n",
+                instance.mesh, instance.origin, drawn.get(&(slot as u32)).copied().unwrap_or(0),
+                lighting.and_then(|l| l.handles.get(slot)),
+                lighting.and_then(|l| l.tiles.get(slot)).is_some_and(Option::is_some),
+                lighting.and_then(|l| l.packed_lighting.get(slot))));
+        }
+    }
+    out.push_str(&format!("fpv_state = {:?}\n", anim.fpv_status_gap.0));
+    let fpv_plan = &anim.fpv_draw_plan;
+    out.push_str(&format!(
+        "fpv_visible = {}\nfpv_draws = {}\nfpv_vertices = {}\nfpv_transform = {:?}\n",
+        fpv_plan.visible,
+        fpv_plan.draws().len(),
+        fpv_plan.decoded_n(),
+        fpv_plan.world_from_local
+    ));
+}
+
+fn append_browser_dump(out: &mut String, frame: &FrameState, net: &NetState) {
+    let Some(browser) = net.master_browser.as_ref() else {
+        return;
+    };
+    let snapshot = browser.snapshot();
+    let adverts: Vec<_> = snapshot
+        .adverts
+        .iter()
+        .map(|advert| {
+            serde_json::json!({
+                "id": advert.id.to_string(), "name": advert.name,
+                "requires": advert.requires.iter().collect::<Vec<_>>(),
+                "available": advert.available.iter().collect::<Vec<_>>(),
+            })
+        })
+        .collect();
+    out.push_str(&format!(
+        "browser_snapshot {}\n",
+        serde_json::json!({
+            "loading": snapshot.loading, "error": snapshot.error,
+            "generation": snapshot.generation, "adverts": adverts,
+            "ui": frame.ui_menu_dvars.iter().filter(|(name, _)| name.starts_with("ui_browser_"))
+                .collect::<std::collections::BTreeMap<_, _>>(),
+        })
+    ));
 }
 
 #[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
+    clippy::too_many_arguments,
+    reason = "Explicit domain state references replace World lookup."
 )]
 pub(crate) fn route_state_dump_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut echo: ConsoleEcho,
-    dump: StateDumpWriter,
-    observations: (SceneLifetimeDump, BrowserDump),
-    portal: (
-        Option<Res<frame::FrameValue<assets::MergedMap>>>,
-        Option<Res<render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>>,
-        Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
-        Option<Res<render::diag::render_frame_diag::RenderFrameDiag>>,
-        Option<Res<render_scene::NativeDevice>>,
-        Option<Res<render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>>,
-    ),
-    (audio_ready, decisions, gaps, clips, runtime): (
-        Option<Res<audio::AudioReady>>,
-        Option<Res<audio::StartDecisions>>,
-        Option<Res<audio::MissingAliasGaps>>,
-        Option<Res<audio::ClipStore>>,
-        Option<Res<audio::AudioRuntime>>,
-    ),
+    commands: &[ConsoleCommand],
+    echo: &mut ConsoleEcho<'_>,
+    frame: &FrameState,
+    net: &NetState,
+    audio: &audio::AudioState,
+    scene: &RenderSceneState,
+    anim: &RenderAnimState,
+    frontend: &RenderFrontendState,
+    render: &RenderState,
+    session: &::session::SessionState,
 ) {
-    let (lifetimes, browser) = observations;
-    for cmd in events.read() {
+    for cmd in commands {
         if cmd.name != "dump" {
             continue;
         }
@@ -250,24 +182,24 @@ pub(crate) fn route_state_dump_commands(
                 continue;
             }
         };
-        let mut audio = audio_dump_section(
-            audio_ready.as_deref(),
-            decisions.as_deref(),
-            gaps.as_deref(),
-            clips.as_deref(),
-            runtime.as_deref(),
+        let mut extra = audio_dump_section(
+            Some(&audio.ready),
+            Some(&audio.start_decisions),
+            Some(&audio.missing_alias_gaps),
+            audio.clip_store.as_ref(),
+            audio.runtime.as_ref(),
         );
-        audio.push_str(&portal_dump_section(
-            portal.0.as_ref().map(|m| &m.value),
-            portal.1.as_deref(),
-            portal.2.as_deref(),
-            portal.3.as_deref(),
-            portal.4.as_deref(),
-            portal.5.as_deref(),
+        extra.push_str(&portal_dump_section(
+            session.merged_map.as_ref(),
+            Some(&frontend.material_frame_inputs),
+            frontend.world_scene.as_ref(),
+            Some(&render.render_frame_diag),
+            scene.device(),
+            Some(&frontend.render_frame_products),
         ));
-        lifetimes.append_to(&mut audio, &portal.2, &portal.5);
-        browser.append_to(&mut audio);
-        match dump.write(&name, Some(&audio)) {
+        append_scene_lifetimes(&mut extra, frame, net, scene, anim, frontend);
+        append_browser_dump(&mut extra, frame, net);
+        match write_state_dump(frame, net, &name, Some(&extra)) {
             Ok(path) => echo.write(format!("dump: wrote {}", path.display())),
             Err(error) => echo.write(format!("dump: {error}")),
         }
@@ -292,34 +224,30 @@ fn parse_state_dump_name(args: &[String]) -> Result<String, String> {
     Ok(raw.to_owned())
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct StateDumpWriter<'w> {
-    identity: Option<Res<'w, LaunchIdentity>>,
-    authority_clock: Option<Res<'w, AuthorityClock>>,
-    authority: Option<Res<'w, AuthorityWorld>>,
-    presented: Option<Res<'w, PresentedSnapshot>>,
-}
-
-impl StateDumpWriter<'_> {
-    pub(super) fn write(&self, name: &str, audio: Option<&str>) -> Result<PathBuf, String> {
-        let identity = self
-            .identity
-            .as_deref()
-            .ok_or("launch identity missing (artifacts path unknown)")?;
-        let captured_unix_ns = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_err(|error| format!("system clock is before UNIX epoch: {error}"))?
-            .as_nanos();
-        let body = state_dump_body(
-            identity,
-            captured_unix_ns,
-            self.authority_clock.as_deref(),
-            self.authority.as_deref(),
-            self.presented.as_deref(),
-            audio,
-        );
-        persist_state_dump(&identity.artifacts, name, captured_unix_ns, &body)
-    }
+pub(super) fn write_state_dump(
+    frame: &FrameState,
+    net: &NetState,
+    name: &str,
+    audio: Option<&str>,
+) -> Result<PathBuf, String> {
+    let identity = frame
+        .launch_identity
+        .as_ref()
+        .map(|v| v.get())
+        .ok_or("launch identity missing (artifacts path unknown)")?;
+    let captured_unix_ns = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|error| format!("system clock is before UNIX epoch: {error}"))?
+        .as_nanos();
+    let body = state_dump_body(
+        identity,
+        captured_unix_ns,
+        Some(&net.authority_clock),
+        net.authority_world.as_ref(),
+        Some(&net.presented),
+        audio,
+    );
+    persist_state_dump(&identity.artifacts, name, captured_unix_ns, &body)
 }
 
 pub(super) fn audio_dump_section(
