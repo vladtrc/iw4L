@@ -157,9 +157,7 @@ type CaptureWrites = Arc<Mutex<Vec<CaptureWrite>>>;
 
 /// Encodes and writes handed to a worker and not finished, process-wide.
 ///
-/// The queue resource cannot see these at the moment that matters: a demo ends
-/// in `std::process::exit` from `Last`, and a system that reads `AppExit` may
-/// never run again. This is what the exit handler waits on.
+/// The process-exit fallback waits for writes even without another frame.
 static WRITES_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Wait for the encodes still running, however the process is leaving.
@@ -295,7 +293,7 @@ fn write_capture(path: &Path, frame: RgbaFrame) -> Result<(), String> {
 
 fn capture_readiness(world: &World) -> (CaptureFrameFacts, bool) {
     let screen = world.get_resource::<AppScreen>();
-    let loading = world.get_resource::<LoadingScreen>();
+    let loading = world.get_resource::<frame::FrameValue<LoadingScreen>>();
     let has_world = world.get_resource::<frame::LifecycleState>();
     let stats = world.get_resource::<DpvsFrameStats>();
     let working = world.get_resource::<crate::native_adapter::ColourWorkingSet>();
@@ -356,7 +354,7 @@ impl CaptureRuntime {
         };
         queue.publish(state);
         if exit {
-            world.write_message(AppExit::Success);
+            world.resource::<frame::ExitRequests>().request(0);
         }
     }
 
@@ -446,7 +444,7 @@ fn take_ready_capture(requests: &NativeCaptureRequests, queue: &mut CaptureState
 /// was writing is absent or half a PNG. So the exit waits for the workers it
 /// started — bounded, because a stuck write must cost seconds and a log line,
 /// not the run. The same wait is armed on `atexit`, for the exits that leave
-/// without an `AppExit` anyone can read; this one is where it gets said.
+/// without another frame.
 fn report_unwritten_captures(queue: &mut CaptureState) {
     let budget = exit_drain_budget();
     let until = std::time::Instant::now() + budget;

@@ -48,12 +48,12 @@ pub struct PreparedMatchSource<'w, 's> {
     swap: Res<'w, crate::SessionSwapRequest>,
     bridge: Option<Res<'w, net::MasterBridge>>,
     intent: Option<Res<'w, net::MasterLaunchIntent>>,
-    loading: Option<ResMut<'w, LoadingScreen>>,
-    load: Option<Res<'w, assets::LoadRuntime>>,
+    loading: Option<ResMut<'w, frame::FrameValue<LoadingScreen>>>,
+    load: Option<Res<'w, frame::FrameValue<assets::LoadRuntime>>>,
     host_classes: Option<Res<'w, HostClassLoadouts>>,
-    catalog: Option<Res<'w, assets::FrontendContent>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
     identity: Option<Res<'w, LaunchIdentity>>,
-    merged: Option<Res<'w, assets::MergedMap>>,
+    merged: Option<Res<'w, frame::FrameValue<assets::MergedMap>>>,
     install_stage: Local<'s, Option<asset_transport::StageHandle>>,
 }
 
@@ -247,7 +247,7 @@ impl PreparedMatchSource<'_, '_> {
         let plan = match policy.preflight(
             prepared,
             &zone,
-            self.merged.as_deref(),
+            self.merged.as_ref().map(|m| &m.value),
             self.catalog.as_deref().map(|content| &content.menus),
             self.identity.as_deref(),
             self.swap.campaign_dvars(),
@@ -372,7 +372,7 @@ impl PreparedMatchSource<'_, '_> {
                         .0
                         .push(move |world: &mut World| {
                             if let Some(mut catalog) =
-                                world.get_resource_mut::<assets::FrontendContent>()
+                                world.get_resource_mut::<frame::FrameValue<assets::FrontendContent>>()
                             {
                                 for table in rank_tables {
                                     catalog.menus.insert_string_table(table);
@@ -388,7 +388,7 @@ impl PreparedMatchSource<'_, '_> {
             stage_resource(&mut install, crate::scope_control::MatchUiImages(ui_images));
             stage_resource(
                 &mut install,
-                assets::SessionCompass {
+                frame::FrameValue::wrap(assets::SessionCompass {
                     namespace: prepared_map.namespace,
                     worlds: prepared_atlas
                         .as_ref()
@@ -397,7 +397,7 @@ impl PreparedMatchSource<'_, '_> {
                     corners: facts.minimap_corners,
                     north_yaw: facts.north_yaw,
                     declaration: facts.compass,
-                },
+                }),
             );
             stage_resource(
                 &mut install,
@@ -405,14 +405,14 @@ impl PreparedMatchSource<'_, '_> {
             );
             stage_resource(
                 &mut install,
-                assets::SessionPresentation {
+                frame::FrameValue::wrap(assets::SessionPresentation {
                     strings: assets::PreparedLocalizedStrings(strings),
                     campaign: campaign_hud,
                     teams: assets::SessionTeamSettings(facts.team_settings),
-                },
+                }),
             );
             stage_resource(&mut install, fx_catalog);
-            stage_resource(&mut install, type10);
+            stage_resource(&mut install, frame::FrameValue::wrap(type10));
             stage_resource(&mut install, fx_models);
             stage_resource(&mut install, impact_fx);
             stage_resource(&mut install, tracers);
@@ -502,13 +502,13 @@ impl PreparedMatchSource<'_, '_> {
             excluded.extend(families.excluded().iter().cloned());
             stage_resource(
                 &mut install,
-                assets::PreparedModelContent {
+                frame::FrameValue::wrap(assets::PreparedModelContent {
                     bodies,
                     fpv_meshes,
                     world_weapons,
                     projectiles: projectile_meshes,
                     animations: xanims,
-                },
+                }),
             );
             input_gate.local_cmds_enabled = false;
 
@@ -652,8 +652,8 @@ impl PreparedMatchSource<'_, '_> {
                 sim.content_digest(),
             )
             .map_err(|error| InstallRefusal::new(format!("Invalid content manifest: {error:?}")))?;
-            stage_resource(&mut install, weapons);
-            stage_resource(&mut install, killstreaks);
+            stage_resource(&mut install, frame::FrameValue::wrap(weapons));
+            stage_resource(&mut install, frame::FrameValue::wrap(killstreaks));
 
             let components = sim.content_components();
             diag::info!(

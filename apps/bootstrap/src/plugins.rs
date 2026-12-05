@@ -23,9 +23,10 @@ pub fn add_runtime_plugins_with_role(app: &mut App, role: RuntimeRole) {
         RuntimeRole::Client => NetPlugin::client(),
         RuntimeRole::Replay => NetPlugin::replay(),
     };
-    app.insert_resource(audio::AudioRuntime::new(
+    let (audio_runtime, audio_worker) = audio::AudioRuntime::start(
         role != RuntimeRole::Dedicated && !audio::AudioSilent::active(),
-    ));
+    );
+    app.insert_resource(audio_runtime).insert_resource(audio_worker);
     app.add_plugins(UiPlugin)
         .add_plugins(ConsolePlugin)
         .add_plugins(net)
@@ -35,6 +36,12 @@ pub fn add_runtime_plugins_with_role(app: &mut App, role: RuntimeRole) {
         .add_plugins(theater::TheaterPlugin)
         .add_plugins(RenderPlugin)
         .add_plugins(SessionPlugin);
+}
+
+pub(crate) fn registration_app() -> App {
+    let mut app = App::empty();
+    app.init_resource::<frame::ExitRequests>();
+    app
 }
 
 pub fn assemble_listen_app() -> App {
@@ -70,13 +77,27 @@ pub fn default_plugins_with_quiet_log(mut window: WindowPlugin) -> bevy_app::Plu
         gpu.info.name,
         gpu.info.backend
     );
-    bevy_app::TaskPoolOptions::default().create_default_pools();
+    initialize_scheduler_workers();
     let plugins = RuntimePlugins.build().add(window).add(NativeGpuOwner(gpu));
     if pipelined_rendering() {
         plugins.add(crate::native_render_worker::NativeRenderWorkerPlugin)
     } else {
         plugins
     }
+}
+
+fn initialize_scheduler_workers() {
+    // Keep the remaining schedule executor's thread budget stable while
+    // native pools own all asynchronous asset and diagnostic work.
+    let total = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let reserved = ((total as f32 * 0.25).round() as usize).clamp(1, 4);
+    let threads = total.saturating_sub(reserved.saturating_mul(2)).max(1);
+    bevy_tasks::ComputeTaskPool::get_or_init(|| {
+        bevy_tasks::TaskPoolBuilder::new()
+            .num_threads(threads)
+            .thread_name("schedule worker".into())
+            .build()
+    });
 }
 
 struct RuntimePlugins;
@@ -87,7 +108,6 @@ impl PluginGroup for RuntimePlugins {
             .add(bevy_app::PanicHandlerPlugin)
             .add(NativeLogging)
             .add(frame::clock_bridge::NativeClockPlugin)
-            .add(frame::pose_bridge::NativePosePlugin)
     }
 }
 

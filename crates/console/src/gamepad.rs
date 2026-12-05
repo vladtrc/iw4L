@@ -184,7 +184,7 @@ pub(crate) fn drive_menus_with_pad(
         Res<frame::UiBindingCapture>,
     ),
     time: Res<Time>,
-    mut requests: MessageWriter<UiMenuRequest>,
+    mut requests: ResMut<frame::UiQueue<UiMenuRequest>>,
     mut repeat: Local<Option<(UiMenuKey, f32)>>,
 ) {
     if !devices.focused || console.open || overlay.0 {

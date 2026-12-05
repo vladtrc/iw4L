@@ -68,7 +68,7 @@ macro_rules! debug_scalars {
         }
 
         pub(crate) fn route(
-            mut commands: bevy_ecs::prelude::MessageReader<$crate::ConsoleCommand>,
+            mut commands: $crate::ConsoleCommandReader,
             mut dvars: bevy_ecs::prelude::ResMut<$ty>,
             mut console: bevy_ecs::prelude::ResMut<$crate::ConsoleState>,
             settings: bevy_ecs::prelude::Res<$crate::ConsoleSettings>,

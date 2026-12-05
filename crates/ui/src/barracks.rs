@@ -58,7 +58,7 @@ pub fn valid_profile(catalog: &MenuCatalog, profile: sim::PlayerProfile) -> bool
 
 pub(crate) fn load_profile(
     identity: Option<Res<frame::LaunchIdentity>>,
-    catalog: Res<assets::FrontendContent>,
+    catalog: Res<frame::FrameValue<assets::FrontendContent>>,
     mut profile: ResMut<BarracksProfile>,
 ) {
     let catalog = &catalog.menus;
@@ -129,7 +129,7 @@ pub(crate) fn load_profile(
 }
 
 pub(crate) fn save_profile(
-    catalog: Res<assets::FrontendContent>,
+    catalog: Res<frame::FrameValue<assets::FrontendContent>>,
     mut profile: ResMut<BarracksProfile>,
 ) {
     let catalog = &catalog.menus;

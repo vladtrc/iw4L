@@ -1,10 +1,10 @@
-use crate::{BindButton, ConsoleCommand, ConsoleSettings, ConsoleState, KeyBinds};
+use crate::{BindButton, ConsoleSettings, ConsoleState, KeyBinds};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use frame::clock::prelude::*;
 use frame::ScopeApp;
-use frame::input::{ButtonState, InputFrame, KeyCode, KeyboardInput, MouseWheel};
+use frame::input::{ButtonState, InputFrame, KeyCode};
 use frame::window::WindowRuntime;
 
 #[derive(Resource, Default)]
@@ -69,7 +69,7 @@ fn submit(state: &mut ChatState, outbox: &mut ChatOutbox) {
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn keyboard(
-    mut events: MessageReader<KeyboardInput>,
+    events: Res<frame::input::InputEvents>,
     state: Option<ResMut<ChatState>>,
     binds: Res<KeyBinds>,
     (console, menus, screen, playback): (
@@ -78,16 +78,14 @@ pub(crate) fn keyboard(
         Res<frame::AppScreen>,
         Option<Res<replay::ReplayPlayback>>,
     ),
-    (input, pads, active, mut wheel): (
+    (input, pads, active): (
         Res<InputFrame>,
         Res<frame::controller::Gamepads>,
         Res<frame::ActivePad>,
-        MessageReader<MouseWheel>,
     ),
     mut outbox: ChatOutbox,
 ) {
     let Some(mut state) = state else {
-        events.clear();
         return;
     };
     state.captured = false;
@@ -96,10 +94,9 @@ pub(crate) fn keyboard(
     if !available || modal {
         state.open = false;
         state.line.clear();
-        events.clear();
         return;
     }
-    let wheel_direction = wheel.read().find_map(|event| {
+    let wheel_direction = events.wheel.iter().find_map(|event| {
         if event.y > 0.0 {
             Some(BindButton::WheelUp)
         } else if event.y < 0.0 {
@@ -122,12 +119,11 @@ pub(crate) fn keyboard(
             };
             if inputs.just_pressed(button) || wheel_direction == Some(button) {
                 state.begin(team_only);
-                events.clear();
-                return;
+                        return;
             }
         }
     }
-    for event in events.read().filter(|e| e.state == ButtonState::Pressed) {
+    for event in events.keyboard.iter().filter(|e| e.state == ButtonState::Pressed) {
         if !state.open {
             if !event.repeat {
                 match event
@@ -190,7 +186,7 @@ pub(crate) fn keyboard(
 }
 
 fn commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     state: Option<ResMut<ChatState>>,
     (screen, playback): (Res<frame::AppScreen>, Option<Res<replay::ReplayPlayback>>),
     mut outbox: ChatOutbox,
@@ -240,7 +236,7 @@ fn display(
         Res<frame::AppScreen>,
         Res<net::LocalPresentClient>,
         Res<net::PresentedSnapshot>,
-        Option<Res<assets::SessionPresentation>>,
+        Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     ),
     mut ui: ResMut<ui::native_ui::NativeUi>,
     font: Res<ui::native_ui::NativeUiFont>,

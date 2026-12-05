@@ -142,7 +142,7 @@ fn video_encoder() -> Result<Vec<&'static str>, String> {
 )]
 pub(crate) fn drive_film_render(
     mut commands: Commands,
-    mut exit: MessageWriter<AppExit>,
+    exit: Res<frame::ExitRequests>,
     film: Option<ResMut<FilmRender>>,
     mut playback: Option<ResMut<ReplayPlayback>>,
     capture: Option<Res<render::diag::capture::CaptureQueue>>,
@@ -273,12 +273,12 @@ pub(crate) fn drive_film_render(
                     // Theater can retain and pause the last tick. Once every
                     // readback and the encoder have finished, export owns exit;
                     // it must not depend on that paused playback pumping again.
-                    exit.write(AppExit::Success);
+                    exit.request(0);
                 }
                 Err(error) => {
                     echo(format!("render: {error}"), console, line);
                     if std::env::var_os("IW4L_FILM_BATCH").is_some() {
-                        exit.write(AppExit::error());
+                        exit.request(1);
                     }
                 }
             }

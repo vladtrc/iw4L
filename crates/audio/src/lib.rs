@@ -29,7 +29,7 @@ pub use ambient::{
     MapAmbientBooted, SoundIwd, prepared_match_audio_key, stage_prepared_match_audio,
 };
 pub use clip_store::{ClipPath, ClipPathCost, ClipPrepCost, ClipStore, clip_prep_cost};
-pub use frontend::FrontendAudio;
+pub use frontend::{FrontendAudio, FrontendAudioRuntime};
 pub use match_set::{AudioReady, AudioSilent};
 pub use messages::{
     AliasCommand, BoundWeaponSound, FlameFire, Footstep, LandSound, PlayAlias, SND_ENT_LOCAL,
@@ -75,7 +75,8 @@ mod runtime;
 mod sources;
 pub use admission::AdmissionFailure;
 pub use render_core::InstanceStatus;
-pub use runtime::{AudioDiagnostics, AudioRuntime};
+pub use runtime::{AudioDiagnostics, AudioRuntime, AudioWorker};
+pub use backend::{AudioSubmissionRuntime, shutdown_runtime};
 
 mod media;
 mod mix_bus;

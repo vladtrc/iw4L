@@ -255,7 +255,7 @@ impl ReticleRenderer<'_, '_> {
 pub(crate) fn update_reticle(
     surface: Res<crate::surface::Hud2dSurface>,
     presentation: net::LocalPresentation,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut renderer: ReticleRenderer,
     aim: Res<ViewweaponAim>,
     settings: Res<frame::GameSettings>,

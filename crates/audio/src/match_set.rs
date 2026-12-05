@@ -90,23 +90,23 @@ pub(crate) fn register(app: &mut App) {
 
 #[derive(bevy_ecs::system::SystemParam)]
 struct MatchClipInputs<'w> {
-    weapons: Option<Res<'w, PreparedWeapons>>,
-    type10: Option<Res<'w, MatchType10SoundHints>>,
+    weapons: Option<Res<'w, frame::FrameValue<PreparedWeapons>>>,
+    type10: Option<Res<'w, frame::FrameValue<MatchType10SoundHints>>>,
     bank: Option<Res<'w, SoundBank>>,
-    catalog: Option<Res<'w, assets::FrontendContent>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
     script_sound: Option<Res<'w, crate::SessionMapScriptSound>>,
-    teams: Option<Res<'w, assets::SessionPresentation>>,
+    teams: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     namespace: Option<Res<'w, SoundBankNamespace>>,
 }
 
 struct MatchSoundCatalogs<'w> {
-    weapons: Res<'w, PreparedWeapons>,
-    type10: Res<'w, MatchType10SoundHints>,
+    weapons: Res<'w, frame::FrameValue<PreparedWeapons>>,
+    type10: Res<'w, frame::FrameValue<MatchType10SoundHints>>,
     bank: Res<'w, SoundBank>,
     namespace: Res<'w, SoundBankNamespace>,
     script_sound: Res<'w, crate::SessionMapScriptSound>,
-    catalog: Option<Res<'w, assets::FrontendContent>>,
-    teams: Option<Res<'w, assets::SessionPresentation>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    teams: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
 }
 
 impl<'w> MatchClipInputs<'w> {
@@ -264,7 +264,7 @@ impl MatchSoundCatalogs<'_> {
 struct MatchClipPreparation<'w> {
     walk: Option<Res<'w, SoundBankCompose>>,
     clips: Option<ResMut<'w, ClipStore>>,
-    loading: Option<Res<'w, LoadRuntime>>,
+    loading: Option<Res<'w, frame::FrameValue<LoadRuntime>>>,
     prep: ResMut<'w, MatchClipPrep>,
     announcer: ResMut<'w, crate::match_voices::AnnouncerRoutes>,
     ready: ResMut<'w, AudioReady>,

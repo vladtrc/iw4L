@@ -207,7 +207,7 @@ pub struct PelletFxPresentation<'w, 's> {
     world_bolts: Query<'w, 's, &'static render_anim::RemoteFxBolts>,
     fpv_bolts: Res<'w, render_anim::FpvBoltTargets>,
     slots: Res<'w, CEntitySlots>,
-    weapons: Option<Res<'w, assets::PreparedWeapons>>,
+    weapons: Option<Res<'w, frame::FrameValue<assets::PreparedWeapons>>>,
     tracers: Option<Res<'w, PreparedTracers>>,
     tracer_world: ResMut<'w, TracerWorld>,
     gate: ResMut<'w, TracerDrawGate>,

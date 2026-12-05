@@ -33,7 +33,7 @@ type DecodedClassIcons = Vec<(String, u32, u32, Vec<u8>)>;
 
 pub fn warm_class_select_icons(
     root: Res<UiAssetRoot>,
-    publication: Option<Res<assets::ActiveUiImages>>,
+    publication: Option<Res<frame::FrameValue<assets::ActiveUiImages>>>,
     mut cache: ResMut<ClassSelectIconCache>,
     device: Option<Res<NativeDevice>>,
     queue: Option<Res<NativeQueue>>,

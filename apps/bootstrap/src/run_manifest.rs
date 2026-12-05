@@ -166,7 +166,7 @@ pub fn finish() {
 impl ManifestRuntime {
     fn observe(&mut self, world: &World) {
         let scene = world.get_resource::<render_frontend::prepare::scene::world::WorldScene>();
-        let loading = world.get_resource::<assets::LoadingScreen>();
+        let loading = world.get_resource::<frame::FrameValue<assets::LoadingScreen>>();
         let screen = world.get_resource::<ui::AppScreen>();
         let working = world.get_resource::<render::native_adapter::ColourWorkingSet>();
         let spawned = scene.as_deref().is_some_and(|s| s.spawned);

@@ -275,8 +275,8 @@ impl CompassContacts<'_, '_> {
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct CompassRenderer<'w> {
-    compass: Option<Res<'w, assets::SessionCompass>>,
-    catalog: Option<Res<'w, assets::FrontendContent>>,
+    compass: Option<Res<'w, frame::FrameValue<assets::SessionCompass>>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
     hud_images: ResMut<'w, HudImages>,
     gpu: crate::images::HudGpuAccess<'w>,
     pass: ResMut<'w, HudTessPass>,

@@ -233,7 +233,7 @@ fn execute(
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut dvars: ResMut<FogDvars>,
     mut map: Option<ResMut<MapFrameFog>>,
     clock: Option<Res<net::FrameClock>>,

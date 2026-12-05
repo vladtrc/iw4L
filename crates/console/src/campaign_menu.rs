@@ -1,4 +1,4 @@
-use crate::{CommandSpec, ConsoleCommand, ConsoleRegistry};
+use crate::{CommandSpec, ConsoleRegistry};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use tracing::warn;
@@ -115,7 +115,7 @@ fn sort_story(levels: &mut [String]) {
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut called: MessageReader<frame::CampaignLevelCalled>,
     identity: Option<Res<frame::LaunchIdentity>>,
     mut transition: ResMut<session::SessionSwapRequest>,
@@ -123,7 +123,7 @@ pub(crate) fn route(
     mut levels: Local<Vec<String>>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
     presented: Res<net::PresentedSnapshot>,
-    strings: Option<Res<assets::SessionPresentation>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     mut app_commands: Commands,
     rules: Option<Res<frame::HostMatchRules>>,
 ) {

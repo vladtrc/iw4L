@@ -20,8 +20,8 @@ pub(super) struct Inputs<'w, 's> {
     level: Res<'w, net::ClientLevel>,
     presented: Res<'w, net::PresentedSnapshot>,
     clock: Res<'w, net::FrameClock>,
-    xanims: Option<Res<'w, assets::PreparedModelContent>>,
-    catalog: Option<Res<'w, assets::PreparedSceneModels>>,
+    xanims: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::PreparedSceneModels>>>,
     prepared: Res<'w, crate::anim::model_materials::PreparedModelMaterials>,
 }
 

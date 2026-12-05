@@ -10,6 +10,7 @@ pub struct RenderPlugin;
 
 impl Plugin for RenderPlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<frame::ExitRequests>();
         configure_render_sets(app);
         app.add_plugins((
             render_anim::RenderAnimPlugin,

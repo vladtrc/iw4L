@@ -20,6 +20,7 @@ mod svc_script_audio;
 pub use svc_objective::SvcObjective;
 pub mod svc_sound;
 mod time_scale;
+pub use time_scale::apply_time_scale;
 pub mod transport;
 
 pub use authority::inbox::{

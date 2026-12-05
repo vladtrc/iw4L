@@ -39,7 +39,7 @@ pub use plugin::SessionPlugin;
 pub use startup::{PendingConsoleLines, StartupCommands};
 
 mod scope_control;
-pub use scope_control::ScopeControl;
+pub use scope_control::{ScopeControl, resolve_scope};
 
 pub use match_apply::{
     CampaignSimulationOptions, PreparedSimulation, SimulationOptions, prepare_campaign_simulation,

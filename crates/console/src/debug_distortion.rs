@@ -1,4 +1,4 @@
-use crate::{ConsoleCommand, ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleSettings, ConsoleState};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use render_frontend::assemble::drawsurf::{
@@ -17,7 +17,7 @@ pub(crate) fn register(registry: &mut crate::ConsoleRegistry) {
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut distortion: ResMut<DistortionSettings>,
     products: Res<RenderFrameProducts>,
     runtime: Res<MaterialGeneration>,

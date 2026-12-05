@@ -161,7 +161,7 @@ pub(crate) struct SoundBankNamespace {
 
 pub(crate) fn start_sound_bank_compose(
     mut loading: ResMut<LoadingAudio>,
-    accepted: Option<Res<assets::LoadRuntime>>,
+    accepted: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     identity: Option<Res<frame::LaunchIdentity>>,
     silent: Option<Res<crate::AudioSilent>>,
     resident: Res<ResidentSoundBank>,
@@ -270,8 +270,8 @@ pub(crate) fn install_sound_bank(
     mut loading: ResMut<LoadingAudio>,
     mut compose: Option<ResMut<SoundBankCompose>>,
     identity: Option<Res<frame::LaunchIdentity>>,
-    mut map_sound: Option<ResMut<assets::PreparedMatchSound>>,
-    process: Option<Res<assets::LoadRuntime>>,
+    mut map_sound: Option<ResMut<frame::FrameValue<assets::PreparedMatchSound>>>,
+    process: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     mut residency: SoundBankResidency,
     mut commands: Commands,
 ) {
@@ -307,10 +307,10 @@ pub(crate) fn install_sound_bank(
         let match_key = compose.match_key;
         commands.queue(move |world: &mut World| {
             if world
-                .get_resource::<assets::PreparedMatchSound>()
+                .get_resource::<frame::FrameValue<assets::PreparedMatchSound>>()
                 .is_some_and(|sound| sound.match_key == match_key)
             {
-                world.remove_resource::<assets::PreparedMatchSound>();
+                world.remove_resource::<frame::FrameValue<assets::PreparedMatchSound>>();
             }
         });
         let namespace = arrived.namespace;
@@ -425,7 +425,7 @@ pub(crate) fn install_sound_bank(
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MapAmbientBoot<'w, 's> {
     booted: ResMut<'w, MapAmbientBooted>,
-    loading: Option<Res<'w, assets::LoadingScreen>>,
+    loading: Option<Res<'w, frame::FrameValue<assets::LoadingScreen>>>,
     ready: Res<'w, crate::AudioReady>,
     runtime: Res<'w, crate::AudioRuntime>,
     sources: ResMut<'w, MapSources>,

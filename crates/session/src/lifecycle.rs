@@ -724,7 +724,7 @@ fn run_udp_peer_lobby_return(
 struct MasterMatchFollower<'w, 's> {
     commands: Commands<'w, 's>,
     offers: ResMut<'w, net::MasterMatchStart>,
-    merged: Option<Res<'w, assets::MergedMap>>,
+    merged: Option<Res<'w, frame::FrameValue<assets::MergedMap>>>,
     bridge: Option<Res<'w, net::MasterBridge>>,
     swap: ResMut<'w, SessionSwapRequest>,
     role: ResMut<'w, RuntimeRole>,
@@ -737,7 +737,7 @@ impl MasterMatchFollower<'_, '_> {
         identity: Res<LaunchIdentity>,
         live: Option<Res<LiveWorldIdentity>>,
         has_world: Res<frame::LifecycleState>,
-        load: Option<Res<assets::LoadRuntime>>,
+        load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
         ready: Option<Res<crate::match_load::PreparedMatchReady>>,
     ) {
         if let Some(offer) = self.offers.take() {
@@ -821,7 +821,7 @@ fn follow_master_match(
     identity: Res<LaunchIdentity>,
     live: Option<Res<LiveWorldIdentity>>,
     has_world: Res<frame::LifecycleState>,
-    load: Option<Res<assets::LoadRuntime>>,
+    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     ready: Option<Res<crate::match_load::PreparedMatchReady>>,
 ) {
     follower.follow(identity, live, has_world, load, ready);

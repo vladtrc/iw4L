@@ -16,7 +16,7 @@ impl ScreenEffectsComposer<'_> {
         &mut self,
         presentation: LocalPresentation,
         view: Res<ViewSubject>,
-        weapons: Option<Res<PreparedWeapons>>,
+        weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
         kick: Res<super::view_kick::SessionViewKick>,
         settings: Res<frame::GameSettings>,
     ) {
@@ -28,7 +28,7 @@ impl ScreenEffectsComposer<'_> {
             &presentation.presented,
             presentation.client_id(),
             view.in_killcam(),
-            weapons.as_deref(),
+            weapons.as_ref().map(|w| &w.value),
         ) else {
             return;
         };
@@ -162,7 +162,7 @@ impl ScreenEffectsComposer<'_> {
 pub(super) fn update(
     presentation: LocalPresentation,
     view: Res<ViewSubject>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     kick: Res<super::view_kick::SessionViewKick>,
     settings: Res<frame::GameSettings>,
     mut composer: ScreenEffectsComposer,

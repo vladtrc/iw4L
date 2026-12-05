@@ -1,8 +1,9 @@
 mod value;
 pub use value::{FrameMessage, FrameValue};
+pub type ExitRequests = FrameValue<runtime_contracts::ExitRequests>;
 pub mod scope;
 pub use scope::{
-    InMatch, InRound, LifecycleState, LifecycleTransition, MatchScope, RoundPhase, ScopeApp,
+    InMatch, InRound, LifecycleState, LifecycleTransition, LifecycleEvents, LifecycleRequests, TransitionCursor, MatchScope, RoundPhase, ScopeApp,
     ScopeEnterPhase, ScopePlugin, ScopeRegistry, ScopedEntity, Staging, Timeline,
 };
 mod screen_effects;
@@ -41,7 +42,7 @@ pub use session::{
     ClassSelectHandoffValue, InstalledMatchValue, HudInputViewValue, LifeStartedValue, LifeEndedValue, ViewSubjectValue, RuntimeRoleValue,
 };
 pub use settings::{DisplayResolution, GameSettings};
-pub use ui::{
+pub use ui::{UiQueue, advance_ui_queues,
     AssetFamilies, FrontendContentLoading, HostMatchRules, UiBindRequest, UiBindingCapture,
     UiExecCommand, UiMenuDvars, UiMenuKey, UiMenuRequest, UiPartyState, UiPlayMusic, UiPlaySound,
     UiStopMusic, UiPlayMusicValue, UiPlaySoundValue, UiBindRequestValue, UiExecCommandValue, UiMenuRequestValue, AssetFamiliesValue, register_ui_contracts,
@@ -69,3 +70,5 @@ pub mod clock;
 pub mod clock_bridge;
 
 pub use runtime_contracts::collections;
+
+pub use runtime_contracts::journal;

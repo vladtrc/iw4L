@@ -569,7 +569,7 @@ pub(crate) struct HudPlayerVis {
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudPlayerVisInput<'w> {
     input: Option<Res<'w, frame::HudInputView>>,
-    weapons: Option<Res<'w, PreparedWeapons>>,
+    weapons: Option<Res<'w, frame::FrameValue<PreparedWeapons>>>,
     cg_clock: Res<'w, FrameClock>,
 }
 
@@ -672,9 +672,9 @@ pub(crate) struct WeaponbarInput<'w, 's> {
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct WeaponHudDisplay<'w> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
-    strings: Option<Res<'w, assets::SessionPresentation>>,
-    compass: Option<Res<'w, SessionCompass>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
+    compass: Option<Res<'w, frame::FrameValue<SessionCompass>>>,
     cg_clock: Res<'w, FrameClock>,
     hud_images: ResMut<'w, HudImages>,
     gpu: crate::images::HudGpuAccess<'w>,
@@ -690,7 +690,7 @@ impl WeaponHudDisplay<'_> {
     fn update(
         &mut self,
         surface: Res<crate::surface::Hud2dSurface>,
-        weapons: Option<Res<PreparedWeapons>>,
+        weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
         local_vars: Res<UiLocalVars>,
         presentation: net::LocalPresentation,
         view: Option<Res<frame::ViewSubject>>,
@@ -1023,7 +1023,7 @@ impl WeaponHudDisplay<'_> {
 
 pub(crate) fn update_weaponbar(
     surface: Res<crate::surface::Hud2dSurface>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     local_vars: Res<UiLocalVars>,
     presentation: net::LocalPresentation,
     view: Option<Res<frame::ViewSubject>>,

@@ -97,7 +97,7 @@ pub fn step_phys_world0(
     clip: Res<DynEntPhysClip>,
     atlas: Option<Res<super::killcam::AtlasClips>>,
     clock: Option<Res<FrameClock>>,
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     mut impulses: MessageReader<DynEntPhysImpulse>,
     mut instances: Query<
         (Entity, &mut WorldDynEntInstance, &mut LocalPose),

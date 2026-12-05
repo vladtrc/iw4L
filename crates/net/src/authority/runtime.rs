@@ -1,5 +1,4 @@
 use bevy_app::prelude::*;
-use frame::clock_bridge::AfterFixedSteps;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use frame::ScopeApp;
@@ -228,7 +227,10 @@ fn begin_fixed_span(mut open: ResMut<FixedSpanOpen>) {
     }
 }
 
-fn end_fixed_span(mut open: ResMut<FixedSpanOpen>) {
+pub fn end_fixed_span(world: &mut World) {
+    let Some(mut open) = world.get_resource_mut::<FixedSpanOpen>() else {
+        return;
+    };
     if open.0 {
         perf::span!("FixedUpdate", "iw4l.sim", end);
         open.0 = false;
@@ -1075,10 +1077,6 @@ pub fn register_listen_runtime(app: &mut App) {
         );
         crate::client::presentation::entities::register_authority_entities(app);
     }
-    app.add_systems(
-        AfterFixedSteps,
-        end_fixed_span,
-    );
     app.on_scope_exit(frame::MatchScope::Live, |world| {
         world
             .run_system_cached(release_authority)

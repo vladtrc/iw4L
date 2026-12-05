@@ -34,7 +34,7 @@ fn approve_map_load(
         ) {
             Ok(candidate) => {
                 commands.queue(move |world: &mut World| {
-                    world.resource_mut::<LoadRuntime>().request = Some(candidate)
+                    world.resource_mut::<frame::FrameValue<LoadRuntime>>().request = Some(candidate)
                 });
             }
             Err(error) => {
@@ -81,7 +81,7 @@ impl LoadTaskRuntime {
             return;
         }
         let Some(request) = world
-            .get_resource::<LoadRuntime>()
+            .get_resource::<frame::FrameValue<LoadRuntime>>()
             .and_then(|load| load.request.as_ref())
         else {
             return;
@@ -92,7 +92,7 @@ impl LoadTaskRuntime {
                 zone: request.zone.clone(),
                 error: error.clone(),
             });
-            let mut load = world.resource_mut::<LoadRuntime>();
+            let mut load = world.resource_mut::<frame::FrameValue<LoadRuntime>>();
             load.request = None;
             load.clear_walk();
             world.write_message(failed);
@@ -117,9 +117,9 @@ impl LoadTaskRuntime {
         let atlas = atlas_load(games.as_ref(), request.merged.as_ref());
         let merged = request.merged.clone();
         match merged.clone() {
-            Some(merged) => world.insert_resource(merged),
+            Some(merged) => world.insert_resource(frame::FrameValue::wrap(merged)),
             None => {
-                world.remove_resource::<MergedMap>();
+                world.remove_resource::<frame::FrameValue<MergedMap>>();
             }
         }
         let task = assets::spawn_load(async move {
@@ -211,7 +211,7 @@ impl LoadTaskRuntime {
                 }
             }
         });
-        let mut load = world.resource_mut::<LoadRuntime>();
+        let mut load = world.resource_mut::<frame::FrameValue<LoadRuntime>>();
         load.mark_started();
         load.process = Some(process);
         load.accepted = Some(MatchLoadAccepted {
@@ -246,7 +246,7 @@ impl LoadTaskRuntime {
             Err(panic) => Err(walk_panic_failure(task, panic.as_ref())),
         };
 
-        world.resource_mut::<LoadRuntime>().clear_walk();
+        world.resource_mut::<frame::FrameValue<LoadRuntime>>().clear_walk();
         self.task.take();
         let outcome = match outcome {
             Ok(ready) => ready,
@@ -278,7 +278,7 @@ impl LoadTaskRuntime {
                 .unwrap_or_else(|| Err("the map zone never opened".to_owned())),
         };
         if loading(world) {
-            frame::scope::insert(world, map_sound, frame::MatchScope::Loading);
+            frame::scope::insert(world, frame::FrameValue::wrap(map_sound), frame::MatchScope::Loading);
             frame::scope::insert(world, ready, frame::MatchScope::Loading);
         }
     }
@@ -316,7 +316,7 @@ pub(crate) fn register(app: &mut App) {
         app.add_plugins(frame::ScopePlugin);
     }
     app.on_scope_exit(frame::MatchScope::Loading, |world| {
-        if let Some(mut load) = world.get_resource_mut::<LoadRuntime>() {
+        if let Some(mut load) = world.get_resource_mut::<frame::FrameValue<LoadRuntime>>() {
             load.cancel_pending();
         }
     });
@@ -327,5 +327,5 @@ pub(crate) fn register(app: &mut App) {
             .after(frame::SessionSwapApplied)
             .in_set(ClientSet::Load),
     );
-    app.init_resource::<LoadRuntime>();
+    app.init_resource::<frame::FrameValue<LoadRuntime>>();
 }

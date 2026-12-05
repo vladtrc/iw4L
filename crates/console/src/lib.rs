@@ -50,13 +50,13 @@ pub use binds::{
     host_keynum, parse_button_name, parse_key_name,
 };
 pub use class_dispatch::class_completions;
-pub use command::{ConsoleCommand, ConsoleQueue, SubmittedCommand};
+pub use command::{ConsoleCommand, ConsoleCommandJournal, ConsoleCommandReader, ConsoleQueue, SubmittedCommand};
 pub use editor::ConsoleEditor;
-pub use feature_dispatch::register_feature_commands;
+pub use feature_dispatch::{ConsoleTailRuntime, finish_exit, register_feature_commands};
 pub use game_folders::stored_game_folders;
 pub use plugin::{
     ConsoleCommandQueue, ConsoleDispatch, ConsoleDispatchSet, ConsolePlugin, ConsoleSettings,
-    ConsoleState,
+    ConsoleState, feed_console_keyboard,
 };
 pub use registry::{ArgCompleter, CommandSpec, ConsoleRegistry, StaticCompleter};
 pub use startup::{startup_commands, strip_cmds_flag};

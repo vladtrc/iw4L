@@ -14,7 +14,7 @@ const SHOW_AFTER: Duration = Duration::from_millis(1000);
 
 pub(crate) fn update(
     surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<assets::FrontendContent>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
     link: Option<Res<UdpClientLink>>,
     adopted: Option<Res<LastAdoptedSnapshot>>,
     mut pass: ResMut<HudTessPass>,

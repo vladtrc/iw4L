@@ -169,7 +169,7 @@ impl IrisOverlay<'_> {
 pub(crate) fn update_iris(
     surface: Res<crate::surface::Hud2dSurface>,
     presentation: net::LocalPresentation,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     ads_latch: Res<ReticleAdsLatch>,
     mut iris: IrisOverlay,
     aim: Res<ViewweaponAim>,

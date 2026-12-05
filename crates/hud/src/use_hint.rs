@@ -35,8 +35,8 @@ impl UseHintHistory<'_, '_> {
         ps: &playerstate_iw4::PlayerState,
         snapshot: &sim::Snapshot,
         input: &frame::HudInputView,
-        weapons: Option<Res<PreparedWeapons>>,
-        strings: Option<Res<assets::SessionPresentation>>,
+        weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
+        strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     ) -> bool {
         let result = (|| {
             if ps.cursor_hint <= 0 {
@@ -178,7 +178,7 @@ impl UseHintHistory<'_, '_> {
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct UseHintPainter<'w> {
     surface: Res<'w, crate::surface::Hud2dSurface>,
-    catalog: Option<Res<'w, assets::FrontendContent>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
     hud_images: HudImageLoader<'w>,
     pass: ResMut<'w, HudTessPass>,
 }
@@ -334,10 +334,10 @@ impl UseHintPainter<'_> {
 
 pub(crate) fn update(
     mut painter: UseHintPainter,
-    strings: Option<Res<assets::SessionPresentation>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     presentation: net::LocalPresentation,
     input: Res<frame::HudInputView>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut history: UseHintHistory,
     view: Option<Res<frame::ViewSubject>>,
 ) {

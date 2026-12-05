@@ -45,12 +45,12 @@ pub(crate) fn register(app: &mut App) {
 
 #[derive(bevy_ecs::system::SystemParam)]
 struct ObjectiveDisplay<'w> {
-    content: Option<Res<'w, assets::SessionPresentation>>,
+    content: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     clock: Res<'w, net::FrameClock>,
     surface: Res<'w, crate::surface::Hud2dSurface>,
     pass: ResMut<'w, HudTessPass>,
     notices: ResMut<'w, Notices>,
-    sound: MessageWriter<'w, frame::UiPlaySound>,
+    sound: ResMut<'w, frame::UiQueue<frame::UiPlaySound>>,
 }
 
 fn update(
@@ -154,9 +154,9 @@ fn update(
             6000,
             &mut notice.last_sound_time,
         ) {
-            display.sound.write(frame::UiPlaySound::wrap(frame::UiPlaySoundValue {
+            display.sound.write(frame::UiPlaySoundValue {
                 alias: sound.alias().into(),
-            }));
+            });
         }
         let rect = display.surface.apply_rect(
             item.rect.x,
@@ -219,7 +219,7 @@ fn update(
 fn update_markers(
     presentation: net::LocalPresentation,
     surface: Res<crate::surface::Hud2dSurface>,
-    content: Option<Res<assets::SessionPresentation>>,
+    content: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     clock: Res<net::FrameClock>,
     cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
     mut pass: ResMut<HudTessPass>,

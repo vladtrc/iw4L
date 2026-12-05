@@ -445,7 +445,7 @@ fn prepare_navigation(
     role: Res<RuntimeRole>,
     mut nav: ResMut<BotNav>,
     mut ready: ResMut<BotNavigationReady>,
-    load: Option<Res<assets::LoadRuntime>>,
+    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
 ) {
     ready.0 = frame::WorldReadiness::new(frame::ReadinessState::Pending);
     if !matches!(*role, RuntimeRole::Listen | RuntimeRole::Dedicated) {

@@ -197,7 +197,7 @@ fn scan_library(identity: Option<Res<LaunchIdentity>>, mut browser: ResMut<Brows
 fn browser_actions(
     mut browser: ResMut<Browser>,
     mut editor: ResMut<TheaterState>,
-    mut menus: MessageWriter<frame::UiMenuRequest>,
+    mut menus: ResMut<frame::UiQueue<frame::UiMenuRequest>>,
 ) {
     if !browser.open {
         return;
@@ -313,7 +313,7 @@ fn draw_browser(
     queue: Option<Res<NativeQueue>>,
     windows: Option<Res<WindowRuntime>>,
     screen: Res<AppScreen>,
-    mut menus: MessageWriter<frame::UiMenuRequest>,
+    mut menus: ResMut<frame::UiQueue<frame::UiMenuRequest>>,
     mut ui: ResMut<NativeUi>,
 ) {
     if !browser.open || *screen != AppScreen::MainMenu {

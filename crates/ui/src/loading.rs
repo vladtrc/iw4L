@@ -5,7 +5,6 @@ use render_scene::{NativeDevice, NativeQueue};
 use std::time::Duration;
 
 use async_task::Task;
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use futures_lite::future;
 
@@ -64,16 +63,14 @@ pub(crate) fn dismiss_loading_overlay(
             commands.entity(entity).try_despawn();
         }
     }
-    commands.remove_resource::<LoadingScreen>();
-    commands.remove_resource::<LoadingPreviewTask>();
-    commands.remove_resource::<LoadingPreviewSource>();
+    commands.remove_resource::<frame::FrameValue<LoadingScreen>>();
+    commands.remove_resource::<frame::FrameValue<LoadingPreviewSource>>();
     if spawn_console_camera && overlay_n == 0 {
         spawn_overlay_ui_camera(commands);
     }
 }
 
-#[derive(Resource)]
-pub(crate) struct LoadingPreviewTask {
+struct LoadingPreviewTask {
     identity: PreviewIdentity,
     task: Task<Option<(u32, u32, Vec<u8>)>>,
 }
@@ -118,111 +115,106 @@ fn shadow(canvas: &mut Canvas, x: f32, y: f32, size: f32, color: Rgba, text: &st
     canvas.text([x, y], size, rgba(color), text);
 }
 
-#[derive(Resource, Default)]
-pub(crate) struct LoadingCanvasState {
+#[derive(Default)]
+struct LoadingCanvasState {
     preview: Option<TextureHandle>,
     slots: [Option<asset_transport::StageId>; STATUS_SLOTS],
     rows: Vec<(String, String, String, Rgba)>,
     next_refresh: Option<std::time::Instant>,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct LoadingPreviewRequest<'w> {
-    source: Option<Res<'w, LoadingPreviewSource>>,
-    inflight: Option<Res<'w, LoadingPreviewTask>>,
-    publication: Option<Res<'w, assets::ActiveUiImages>>,
+#[derive(Default)]
+pub struct LoadingRuntime {
+    canvas: LoadingCanvasState,
+    task: Option<LoadingPreviewTask>,
 }
 
-impl LoadingPreviewRequest<'_> {
-    fn publication_id(&self) -> u64 {
-        self.publication
-            .as_ref()
-            .map_or(0, |publication| publication.0.id())
-    }
-
-    fn start(&self, commands: &mut Commands, progress: &LoadProgress) {
-        if let Some(source) = self.source.as_deref()
-            && let Some(publication) = self.publication.as_deref()
+impl LoadingRuntime {
+    pub fn prepare(&mut self, world: &mut World) {
+        if !world.contains_resource::<NativeUi>() {
+            return;
+        }
+        let Some(screen) = world.get_resource::<frame::FrameValue<LoadingScreen>>() else {
+            self.task = None;
+            return;
+        };
+        let title = screen.title().to_owned();
+        let mode = screen.mode_label().to_owned();
+        let progress = screen.progress.clone();
+        let publication = world
+            .get_resource::<frame::FrameValue<assets::ActiveUiImages>>()
+            .map(|publication| publication.0.clone());
+        let publication_id = publication.as_ref().map_or(0, |p| p.id());
+        let mut existing =
+            world.query_filtered::<(Entity, Option<&LoadingOverlayTitle>), With<LoadingRoot>>();
+        let mut cameras = world.query_filtered::<Entity, With<LoadingCamera>>();
+        let mut overlays = world.query_filtered::<Entity, With<OverlayUiCamera>>();
+        if existing.iter(world).any(|(_, owner)| {
+            owner.is_some_and(|owner| owner.0 == title && owner.1 == publication_id)
+        }) && overlays.iter(world).next().is_none()
         {
-            let same = self.inflight.as_deref().is_some_and(|task| {
-                task.identity.matches(source) && task.identity.publication_id == publication.0.id()
+            return;
+        }
+        if existing.iter(world).next().is_none() {
+            self.task = None;
+        }
+        let stale: Vec<_> = existing
+            .iter(world)
+            .map(|(entity, _)| entity)
+            .chain(cameras.iter(world))
+            .chain(overlays.iter(world))
+            .collect();
+        self.canvas = LoadingCanvasState::default();
+        for entity in stale {
+            world.despawn(entity);
+        }
+        world.spawn((
+            Camera2d,
+            Camera(render_scene::camera_state::CameraState {
+                order: 100,
+                clear_color: ClearColorConfig::Custom(LOADING_CLEAR),
+                ..Default::default()
+            }),
+            crate::UiCamera,
+            LoadingCamera,
+        ));
+        world.spawn((
+            LoadingRoot,
+            LoadingOverlayTitle(title.clone(), publication_id),
+        ));
+        diag::info!(
+            Ui,
+            "loading: screen spawned (title=`{}`, mode=`{}`)",
+            title,
+            mode
+        );
+        if let Some(source) = world.get_resource::<frame::FrameValue<LoadingPreviewSource>>()
+            && let Some(publication) = publication
+        {
+            let same = self.task.as_ref().is_some_and(|task| {
+                task.identity.matches(source) && task.identity.publication_id == publication.id()
             });
             if !same {
-                begin_loading_preview_decode(
-                    commands,
-                    source,
-                    progress.clone(),
-                    publication.0.clone(),
-                );
+                self.task = Some(begin_loading_preview_decode(source, progress, publication));
             }
         }
     }
-}
 
-pub(crate) fn spawn_loading_screen(
-    mut commands: Commands,
-    screen: Option<Res<LoadingScreen>>,
-    mut state: ResMut<LoadingCanvasState>,
-    preview: LoadingPreviewRequest,
-    existing: Query<(Entity, Option<&LoadingOverlayTitle>), With<LoadingRoot>>,
-    cameras: Query<Entity, With<LoadingCamera>>,
-    leftover_overlay: Query<Entity, With<OverlayUiCamera>>,
-) {
-    let Some(screen) = screen else {
-        return;
-    };
-    let title = screen.title();
-    let publication_id = preview.publication_id();
-    if existing
-        .iter()
-        .any(|(_, owner)| owner.is_some_and(|owner| owner.0 == title && owner.1 == publication_id))
-        && leftover_overlay.is_empty()
-    {
-        return;
+    pub fn update(&mut self, world: &mut World) {
+        if !world.contains_resource::<NativeUi>() {
+            return;
+        }
+        self.prepare(world);
+        self.poll(world);
+        self.draw(world);
     }
-    *state = LoadingCanvasState::default();
-
-    let stale: Vec<Entity> = existing
-        .iter()
-        .map(|(entity, _)| entity)
-        .chain(cameras.iter())
-        .chain(leftover_overlay.iter())
-        .collect();
-    for entity in stale {
-        commands.entity(entity).try_despawn();
-    }
-
-    commands.spawn((
-        Camera2d,
-        Camera(render_scene::camera_state::CameraState {
-            order: 100,
-            clear_color: ClearColorConfig::Custom(LOADING_CLEAR),
-            ..Default::default()
-        }),
-        crate::UiCamera,
-        LoadingCamera,
-    ));
-
-    commands.spawn((
-        LoadingRoot,
-        LoadingOverlayTitle(title.to_owned(), publication_id),
-    ));
-
-    diag::info!(
-        Ui,
-        "loading: screen spawned (title=`{}`, mode=`{}`)",
-        screen.title(),
-        screen.mode_label()
-    );
-    preview.start(&mut commands, &screen.progress);
 }
 
 fn begin_loading_preview_decode(
-    commands: &mut Commands,
     source: &LoadingPreviewSource,
     progress: LoadProgress,
     publication: asset_material::UiImagePublication,
-) {
+) -> LoadingPreviewTask {
     let identity = PreviewIdentity {
         publication_id: publication.id(),
         map_name: source.map_name.clone(),
@@ -257,7 +249,7 @@ fn begin_loading_preview_decode(
         }
         decoded
     });
-    commands.insert_resource(LoadingPreviewTask { identity, task });
+    LoadingPreviewTask { identity, task }
 }
 
 /// A merged map's previews as equal horizontal bands, world 0 at the bottom:
@@ -304,81 +296,79 @@ fn bilinear(pixels: &[u8], width: u32, height: u32, x: f64, y: f64) -> [u8; 4] {
     })
 }
 
-pub(crate) fn poll_loading_preview(
-    mut commands: Commands,
-    mut task: Option<ResMut<LoadingPreviewTask>>,
-    mut loading: Option<ResMut<LoadingScreen>>,
-    source: Option<Res<LoadingPreviewSource>>,
-    publication: Option<Res<assets::ActiveUiImages>>,
-    device: Option<Res<NativeDevice>>,
-    queue: Option<Res<NativeQueue>>,
-    mut state: ResMut<LoadingCanvasState>,
-    loading_root: Query<Entity, With<LoadingRoot>>,
-) {
-    let Some(task) = task.as_deref_mut() else {
-        return;
-    };
-    let Some(decoded) = future::block_on(future::poll_once(&mut task.task)) else {
-        return;
-    };
-    let identity = task.identity.clone();
-    commands.remove_resource::<LoadingPreviewTask>();
-    let Some(source) = source.as_deref() else {
-        return;
-    };
-    if !identity.matches(source)
-        || publication
-            .as_ref()
-            .is_none_or(|publication| publication.0.id() != identity.publication_id)
-    {
-        return;
-    }
-    let Some(loading) = loading.as_deref_mut() else {
-        return;
-    };
-    match (decoded, loading_root.single()) {
-        (Some((width, height, pixels)), Ok(_)) => {
-            let (Some(device), Some(queue)) = (device, queue) else {
-                return;
-            };
-            if width == 0
-                || height == 0
-                || pixels.len() as u64 != u64::from(width) * u64::from(height) * 4
-            {
-                return;
-            }
-            state.preview = Some(NativeTexture::upload(
-                device.wgpu_device(),
-                &queue,
-                TextureUpload {
-                    descriptor: rr::TextureDescriptor {
-                        label: Some("loading preview"),
-                        size: rr::Extent3d {
-                            width,
-                            height,
-                            depth_or_array_layers: 1,
+impl LoadingRuntime {
+    fn poll(&mut self, world: &mut World) {
+        let Some(task) = self.task.as_mut() else {
+            return;
+        };
+        let Some(decoded) = future::block_on(future::poll_once(&mut task.task)) else {
+            return;
+        };
+        let identity = task.identity.clone();
+        self.task = None;
+        let Some(source) = world.get_resource::<frame::FrameValue<LoadingPreviewSource>>() else {
+            return;
+        };
+        if !identity.matches(source)
+            || world
+                .get_resource::<frame::FrameValue<assets::ActiveUiImages>>()
+                .is_none_or(|publication| publication.0.id() != identity.publication_id)
+        {
+            return;
+        }
+        if !world.contains_resource::<frame::FrameValue<LoadingScreen>>() {
+            return;
+        }
+        let mut roots = world.query_filtered::<Entity, With<LoadingRoot>>();
+        let root = roots.single(world);
+        let device = world.get_resource::<NativeDevice>();
+        let queue = world.get_resource::<NativeQueue>();
+        match (decoded, root) {
+            (Some((width, height, pixels)), Ok(_)) => {
+                let (Some(device), Some(queue)) = (device, queue) else {
+                    return;
+                };
+                if width == 0
+                    || height == 0
+                    || pixels.len() as u64 != u64::from(width) * u64::from(height) * 4
+                {
+                    return;
+                }
+                self.canvas.preview = Some(NativeTexture::upload(
+                    device.wgpu_device(),
+                    queue,
+                    TextureUpload {
+                        descriptor: rr::TextureDescriptor {
+                            label: Some("loading preview"),
+                            size: rr::Extent3d {
+                                width,
+                                height,
+                                depth_or_array_layers: 1,
+                            },
+                            mip_level_count: 1,
+                            sample_count: 1,
+                            dimension: rr::TextureDimension::D2,
+                            format: rr::TextureFormat::Rgba8UnormSrgb,
+                            usage: rr::TextureUsages::TEXTURE_BINDING | rr::TextureUsages::COPY_DST,
+                            view_formats: &[],
                         },
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: rr::TextureDimension::D2,
-                        format: rr::TextureFormat::Rgba8UnormSrgb,
-                        usage: rr::TextureUsages::TEXTURE_BINDING | rr::TextureUsages::COPY_DST,
-                        view_formats: &[],
+                        data: Some(pixels),
+                        data_order: Default::default(),
+                        view: None,
+                        sampler: None,
+                        retain_cpu: false,
                     },
-                    data: Some(pixels),
-                    data_order: Default::default(),
-                    view: None,
-                    sampler: None,
-                    retain_cpu: false,
-                },
-            ));
-            loading.mark_preview_ready();
-            diag::info!(Ui, "loading: map preview ready ({width}x{height})");
+                ));
+                world
+                    .resource_mut::<frame::FrameValue<LoadingScreen>>()
+                    .mark_preview_ready();
+                diag::info!(Ui, "loading: map preview ready ({width}x{height})");
+            }
+            (None, _) => {
+                diag::info!(Ui, "loading: no map preview in IWD (keeping solid color)");
+            }
+            (_, Err(_)) => {}
         }
-        (None, _) => {
-            diag::info!(Ui, "loading: no map preview in IWD (keeping solid color)");
-        }
-        (_, Err(_)) => {}
     }
 }
 
@@ -429,121 +419,133 @@ impl LoadingCanvasState {
     }
 }
 
-pub(crate) fn update_loading_screen(
-    mut commands: Commands,
-    font: Res<NativeUiFont>,
-    mut screen: Option<ResMut<LoadingScreen>>,
-    load: Option<Res<assets::LoadRuntime>>,
-    mut state: ResMut<LoadingCanvasState>,
-    mut ui: ResMut<NativeUi>,
-    windows: Option<Res<WindowRuntime>>,
-    roots: Query<Entity, Or<(With<LoadingRoot>, With<LoadingCamera>)>>,
-) {
-    let Some(screen) = screen.as_deref_mut() else {
-        ui.set(crate::native_ui::UiCanvasSlot::Loading, None);
-        *state = LoadingCanvasState::default();
-        return;
-    };
-    screen.tick_elapsed();
-    if screen.is_complete() {
-        ui.set(crate::native_ui::UiCanvasSlot::Loading, None);
-        *state = LoadingCanvasState::default();
-        dismiss_loading_overlay(&mut commands, roots.iter(), std::iter::empty(), true);
-        diag::info!(Ui, "loading: screen dismissed");
-        return;
-    }
-    state.refresh(
-        screen,
-        load.as_deref().and_then(|state| state.process.as_ref()),
-    );
-    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.set(crate::native_ui::UiCanvasSlot::Loading, None);
-        return;
-    };
-    let (w, h) = (window.width(), window.height());
-    let mut canvas = Canvas::new(w, h);
-    canvas.rect([0., 0., w, h], rgba(LOADING_CLEAR));
-    if let Some(preview) = state.preview.clone() {
-        canvas.image([0., 0., w, h], [1.; 4], preview);
-    }
-    let left = w * 0.11;
-    let right = w * 0.89;
-    let bottom = h * 0.9;
-    let letter_px = letter_font_px(screen.title());
-    let mode_y = bottom - MODE_FONT_PX;
-    shadow(
-        &mut canvas,
-        left,
-        mode_y,
-        MODE_FONT_PX,
-        STATUS_TOTAL,
-        screen.mode_label(),
-    );
-    let title_y = mode_y - letter_px - 8.;
-    let active = ping_pong(
-        (screen.elapsed().as_millis() / LETTER_STEP.as_millis()) as usize,
-        screen.title().chars().count(),
-    );
-    let inactive = if screen.preview_ready() {
-        Rgba::srgb(0.96, 0.96, 0.97)
-    } else {
-        Rgba::srgb(0.42, 0.44, 0.47)
-    };
-    let mut x = left;
-    for (i, letter) in screen.title().chars().enumerate() {
-        let letter = letter.to_string();
-        let color = if i == active {
-            Rgba::srgb(1., 0.62, 0.12)
-        } else {
-            inactive
+impl LoadingRuntime {
+    fn draw(&mut self, world: &mut World) {
+        let Some(mut screen) = world.get_resource_mut::<frame::FrameValue<LoadingScreen>>() else {
+            world
+                .resource_mut::<NativeUi>()
+                .set(crate::native_ui::UiCanvasSlot::Loading, None);
+            self.canvas = LoadingCanvasState::default();
+            return;
         };
-        shadow(&mut canvas, x, title_y, letter_px, color, &letter);
-        x += text_width(&font.0, letter_px, &letter);
-    }
-    for (i, world) in screen.worlds().iter().enumerate() {
-        let y = title_y - (i + 1) as f32 * (WORLD_FONT_PX + 8.);
+        screen.tick_elapsed();
+        if screen.is_complete() {
+            world
+                .resource_mut::<NativeUi>()
+                .set(crate::native_ui::UiCanvasSlot::Loading, None);
+            self.canvas = LoadingCanvasState::default();
+            self.task = None;
+            let mut roots =
+                world.query_filtered::<Entity, Or<(With<LoadingRoot>, With<LoadingCamera>)>>();
+            let chrome: Vec<_> = roots.iter(world).collect();
+            let mut commands = world.commands();
+            dismiss_loading_overlay(&mut commands, chrome, std::iter::empty(), true);
+            world.flush();
+            diag::info!(Ui, "loading: screen dismissed");
+            return;
+        }
+        let screen = world.resource::<frame::FrameValue<LoadingScreen>>();
+        let load = world.get_resource::<frame::FrameValue<assets::LoadRuntime>>();
+        self.canvas
+            .refresh(screen, load.and_then(|state| state.process.as_ref()));
+        let Some(window) = world
+            .get_resource::<WindowRuntime>()
+            .map(|runtime| &runtime.window)
+        else {
+            world
+                .resource_mut::<NativeUi>()
+                .set(crate::native_ui::UiCanvasSlot::Loading, None);
+            return;
+        };
+        let font = world.resource::<NativeUiFont>();
+        let (w, h) = (window.width(), window.height());
+        let mut canvas = Canvas::new(w, h);
+        canvas.rect([0., 0., w, h], rgba(LOADING_CLEAR));
+        if let Some(preview) = self.canvas.preview.clone() {
+            canvas.image([0., 0., w, h], [1.; 4], preview);
+        }
+        let left = w * 0.11;
+        let right = w * 0.89;
+        let bottom = h * 0.9;
+        let letter_px = letter_font_px(screen.title());
+        let mode_y = bottom - MODE_FONT_PX;
         shadow(
             &mut canvas,
             left,
-            y,
-            WORLD_FONT_PX,
-            Rgba::srgb(0.72, 0.74, 0.77),
-            world,
+            mode_y,
+            MODE_FONT_PX,
+            STATUS_TOTAL,
+            screen.mode_label(),
         );
-    }
-    let unit_x = right - STATUS_UNIT_COL_PX;
-    let name_end = unit_x - STATUS_NUMBER_COL_PX - STATUS_NAME_GAP_PX;
-    let row_height = STATUS_ROW_PX + 2.;
-    let top = bottom - (STATUS_SLOTS + 2) as f32 * row_height;
-    for (i, (name, number, unit, color)) in state.rows.iter().enumerate() {
-        let row = if i == 0 { 0 } else { i + 1 };
-        let y = top + row as f32 * row_height;
-        let name_left = w * 0.51;
-        let mut name = name.clone();
-        while !name.is_empty()
-            && text_width(&font.0, STATUS_FONT_PX, &name) > (name_end - name_left).max(0.)
-        {
-            name.pop();
+        let title_y = mode_y - letter_px - 8.;
+        let active = ping_pong(
+            (screen.elapsed().as_millis() / LETTER_STEP.as_millis()) as usize,
+            screen.title().chars().count(),
+        );
+        let inactive = if screen.preview_ready() {
+            Rgba::srgb(0.96, 0.96, 0.97)
+        } else {
+            Rgba::srgb(0.42, 0.44, 0.47)
+        };
+        let mut x = left;
+        for (i, letter) in screen.title().chars().enumerate() {
+            let letter = letter.to_string();
+            let color = if i == active {
+                Rgba::srgb(1., 0.62, 0.12)
+            } else {
+                inactive
+            };
+            shadow(&mut canvas, x, title_y, letter_px, color, &letter);
+            x += text_width(&font.0, letter_px, &letter);
         }
-        shadow(
-            &mut canvas,
-            name_end - text_width(&font.0, STATUS_FONT_PX, &name),
-            y,
-            STATUS_FONT_PX,
-            *color,
-            &name,
+        for (i, world) in screen.worlds().iter().enumerate() {
+            let y = title_y - (i + 1) as f32 * (WORLD_FONT_PX + 8.);
+            shadow(
+                &mut canvas,
+                left,
+                y,
+                WORLD_FONT_PX,
+                Rgba::srgb(0.72, 0.74, 0.77),
+                world,
+            );
+        }
+        let unit_x = right - STATUS_UNIT_COL_PX;
+        let name_end = unit_x - STATUS_NUMBER_COL_PX - STATUS_NAME_GAP_PX;
+        let row_height = STATUS_ROW_PX + 2.;
+        let top = bottom - (STATUS_SLOTS + 2) as f32 * row_height;
+        for (i, (name, number, unit, color)) in self.canvas.rows.iter().enumerate() {
+            let row = if i == 0 { 0 } else { i + 1 };
+            let y = top + row as f32 * row_height;
+            let name_left = w * 0.51;
+            let mut name = name.clone();
+            while !name.is_empty()
+                && text_width(&font.0, STATUS_FONT_PX, &name) > (name_end - name_left).max(0.)
+            {
+                name.pop();
+            }
+            shadow(
+                &mut canvas,
+                name_end - text_width(&font.0, STATUS_FONT_PX, &name),
+                y,
+                STATUS_FONT_PX,
+                *color,
+                &name,
+            );
+            shadow(
+                &mut canvas,
+                unit_x - 8. - text_width(&font.0, STATUS_FONT_PX, number),
+                y,
+                STATUS_FONT_PX,
+                *color,
+                number,
+            );
+            shadow(&mut canvas, unit_x + 6., y, STATUS_FONT_PX, *color, unit);
+        }
+        world.resource_mut::<NativeUi>().set(
+            crate::native_ui::UiCanvasSlot::Loading,
+            Some(Arc::new(canvas)),
         );
-        shadow(
-            &mut canvas,
-            unit_x - 8. - text_width(&font.0, STATUS_FONT_PX, number),
-            y,
-            STATUS_FONT_PX,
-            *color,
-            number,
-        );
-        shadow(&mut canvas, unit_x + 6., y, STATUS_FONT_PX, *color, unit);
     }
-    ui.set(crate::native_ui::UiCanvasSlot::Loading, Some(Arc::new(canvas)));
 }
 
 fn ping_pong(step: usize, count: usize) -> usize {

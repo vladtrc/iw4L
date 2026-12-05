@@ -5,7 +5,7 @@ use render_anim::SessionViewmodel;
 
 use super::{CompletionSlot, LiveListCompleter, resolve_give_id};
 use crate::feature_dispatch::ConsoleEcho;
-use crate::{ArgCompleter, CommandSpec, ConsoleCommand, ConsoleRegistry, StaticCompleter};
+use crate::{ArgCompleter, CommandSpec, ConsoleRegistry, StaticCompleter};
 
 const USAGE: &str = "anim play <weapon> <animation> — play a donor clip on the held viewmodel";
 
@@ -81,10 +81,10 @@ impl ArgCompleter for ClipCompleter {
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut output: ConsoleEcho,
-    weapons: Option<Res<PreparedWeapons>>,
-    animations: Option<Res<assets::PreparedModelContent>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
+    animations: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     mut viewmodel: Option<ResMut<SessionViewmodel>>,
 ) {
     for command in commands.read().filter(|cmd| cmd.name == "anim") {

@@ -222,7 +222,7 @@ fn snapshot_client_name(presented: &net::PresentedSnapshot, client: i32) -> Stri
 pub(crate) fn obituary(
     obituary: On<net::EntityObituary>,
     mut window: ResMut<KillfeedWindow>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     presented: Res<net::PresentedSnapshot>,
     clock: Res<FrameClock>,
 ) {
@@ -310,8 +310,8 @@ impl KillfeedDisplay<'_, '_> {
         &mut self,
         surface: Res<crate::surface::Hud2dSurface>,
         presentation: net::LocalPresentation,
-        catalog: Option<Res<assets::FrontendContent>>,
-        strings: Option<Res<assets::SessionPresentation>>,
+        catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
+        strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
         view: Option<Res<frame::ViewSubject>>,
     ) {
         if !surface.is_ready() {
@@ -699,8 +699,8 @@ impl KillfeedDisplay<'_, '_> {
 pub(crate) fn update_killfeed(
     surface: Res<crate::surface::Hud2dSurface>,
     presentation: net::LocalPresentation,
-    catalog: Option<Res<assets::FrontendContent>>,
-    strings: Option<Res<assets::SessionPresentation>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     view: Option<Res<frame::ViewSubject>>,
     mut display: KillfeedDisplay,
 ) {

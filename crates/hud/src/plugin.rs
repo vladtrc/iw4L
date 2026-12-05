@@ -272,7 +272,7 @@ pub(crate) fn flush_hud_frame(
 fn sync_games_root(
     mut hud_images: ResMut<HudImages>,
     identity: Option<Res<LaunchIdentity>>,
-    publication: Option<Res<assets::ActiveUiImages>>,
+    publication: Option<Res<frame::FrameValue<assets::ActiveUiImages>>>,
 ) {
     if let Some(publication) = publication {
         hud_images.adopt_ui_images(&publication.0);
@@ -297,8 +297,8 @@ fn sync_map_zone_tree(mut hud_images: ResMut<HudImages>, report: Option<Res<Laun
 }
 
 fn sync_zone_atlases(
-    catalog: Option<Res<assets::FrontendContent>>,
-    campaign: Option<Res<assets::SessionPresentation>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
+    campaign: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     profile: Option<Res<frame::MatchRuntimeProfile>>,
     mut hud_images: ResMut<HudImages>,
 ) {
@@ -320,9 +320,9 @@ fn sync_zone_atlases(
 }
 
 fn warm_hud_images(
-    catalog: Option<Res<assets::FrontendContent>>,
-    campaign: Option<Res<assets::SessionPresentation>>,
-    compass: Option<Res<assets::SessionCompass>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
+    campaign: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
+    compass: Option<Res<frame::FrameValue<assets::SessionCompass>>>,
     mut hud_images: ResMut<HudImages>,
     gpu: crate::images::HudGpuAccess,
 ) {
@@ -331,7 +331,7 @@ fn warm_hud_images(
         .and_then(|state| state.campaign.as_ref())
         .map(|c| c.0.as_ref())
         .or(catalog.as_deref().map(|content| &content.menus));
-    hud_images.warm_present_stems(&gpu, catalog, compass.as_deref());
+    hud_images.warm_present_stems(&gpu, catalog, compass.as_ref().map(|c| &c.value));
 }
 
 #[derive(Component)]

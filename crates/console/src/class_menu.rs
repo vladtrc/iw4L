@@ -226,7 +226,7 @@ fn open_class_setup(
     state: &mut ClassMenuState,
     store: &mut SessionClassStore,
     player_data: &sim::LocalPlayerData,
-    menus: &mut MessageWriter<UiMenuRequest>,
+    menus: &mut ResMut<frame::UiQueue<UiMenuRequest>>,
 ) {
     if !player_data.custom_class_available(store.selected) {
         store.selected = 0;
@@ -245,15 +245,15 @@ pub(crate) struct ClassEditor<'w, 's> {
 }
 
 pub(crate) fn route(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut editor: ClassEditor,
     loading: Option<Res<frame::FrontendContentLoading>>,
     menu_state: hud::MenuState,
     loc: (
-        Res<assets::FrontendContent>,
-        Option<Res<assets::SessionPresentation>>,
+        Res<frame::FrameValue<assets::FrontendContent>>,
+        Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     ),
-    mut menus: MessageWriter<UiMenuRequest>,
+    mut menus: ResMut<frame::UiQueue<UiMenuRequest>>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
 ) {
     let (shell_loc, prepared_loc) = loc;

@@ -198,13 +198,13 @@ fn face_color(color: [u8; 4]) -> [f32; 4] {
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudElemDisplay<'w> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
-    strings: Option<Res<'w, assets::SessionPresentation>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     cg_clock: Res<'w, FrameClock>,
     hud_images: HudImageLoader<'w>,
     pass: ResMut<'w, HudTessPass>,
     sound_latch: ResMut<'w, crate::hudelem::HudElemSoundLatch>,
-    ui_sound: MessageWriter<'w, UiPlaySound>,
+    ui_sound: ResMut<'w, frame::UiQueue<UiPlaySound>>,
 }
 
 impl HudElemDisplay<'_> {
@@ -390,9 +390,9 @@ impl HudElemDisplay<'_> {
             if let Some(alias) =
                 crate::hudelem::hudelem_pulse_sound(elem, &text, cg_time, &mut self.sound_latch)
             {
-                self.ui_sound.write(UiPlaySound::wrap(frame::UiPlaySoundValue {
+                self.ui_sound.write(frame::UiPlaySoundValue {
                     alias: alias.to_owned(),
-                }));
+                });
             }
             let nscale = hud_iw4::normalized_text_scale(font.pixel_height, text_scale);
             let (horz_align, vert_align) = hud_elem_screen_align(elem.align_screen);

@@ -295,8 +295,8 @@ impl SplashDisplay<'_, '_> {
     fn update(
         &mut self,
         surface: Res<crate::surface::Hud2dSurface>,
-        catalog: Option<Res<assets::FrontendContent>>,
-        strings: Option<Res<assets::SessionPresentation>>,
+        catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
+        strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
         input: Option<Res<frame::HudInputView>>,
         presentation: net::LocalPresentation,
     ) {
@@ -529,8 +529,8 @@ impl SplashDisplay<'_, '_> {
 
 pub(crate) fn update_splash(
     surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<assets::FrontendContent>>,
-    strings: Option<Res<assets::SessionPresentation>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     input: Option<Res<frame::HudInputView>>,
     presentation: net::LocalPresentation,
     mut display: SplashDisplay,

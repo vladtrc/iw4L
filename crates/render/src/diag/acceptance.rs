@@ -291,14 +291,14 @@ fn acceptance_capture_and_exit(
     requests: Res<NativeCaptureRequests>,
     run: Res<AcceptanceRun>,
     mut state: ResMut<AcceptanceState>,
-    mut exit: MessageWriter<AppExit>,
+    exit: Res<frame::ExitRequests>,
 ) {
     if state.phase == Phase::Failed {
         if let Some(reason) = &state.fail_reason {
             let path = run.artifact_dir.join("FAILURE.txt");
             let _ = std::fs::write(&path, format!("{reason}\n"));
         }
-        exit.write(AppExit::from_code(2));
+        exit.request(2);
         state.phase = Phase::Done;
         return;
     }
@@ -335,7 +335,7 @@ fn acceptance_capture_and_exit(
 
     if state.capture_wait >= 30 {
         state.phase = Phase::Done;
-        exit.write(AppExit::Success);
+        exit.request(0);
     }
 }
 

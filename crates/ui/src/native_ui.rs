@@ -85,7 +85,7 @@ impl NativeLayerTransfer for NativeUiLayer {
             .map(|(_, _, _, render)| render);
         let screen = main.get_resource::<frame::AppScreen>().copied().unwrap_or(frame::AppScreen::MainMenu);
         let ui_draw = main.get_resource::<frame::UiDraw>().copied().unwrap_or_default().0;
-        let visible = crate::screen::layers_for_screen(screen, ui_draw, main.contains_resource::<assets::LoadingScreen>());
+        let visible = crate::screen::layers_for_screen(screen, ui_draw, main.contains_resource::<frame::FrameValue<assets::LoadingScreen>>());
         self.0.set_view(target, UiCanvasSlot::ALL.map(|slot| visible.contains(&slot.group())));
         main.resource_mut::<NativeUi>().commands.transfer(&mut self.0);
     }

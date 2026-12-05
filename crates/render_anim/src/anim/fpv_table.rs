@@ -253,8 +253,8 @@ impl<'a> BoundFpvTable<'a> {
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub struct FpvOwnerInputs<'w> {
-    pub(crate) weapons: Option<Res<'w, assets::PreparedWeapons>>,
-    models: Option<Res<'w, assets::PreparedModelContent>>,
+    pub(crate) weapons: Option<Res<'w, frame::FrameValue<assets::PreparedWeapons>>>,
+    models: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
     tess: Option<Res<'w, render_scene::TessMaterials>>,
     lighting: Option<Res<'w, render_scene::WorldModelLightingAtlas>>,
 }

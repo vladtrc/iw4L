@@ -38,8 +38,8 @@ enum Role {
 fn adopt_shell_ui_images(
     mut commands: Commands,
     shell: Option<Res<ShellUiImages>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    selected: Option<Res<assets::ActiveUiImages>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    selected: Option<Res<frame::FrameValue<assets::ActiveUiImages>>>,
 ) {
     if weapons.is_some() {
         return;
@@ -49,7 +49,7 @@ fn adopt_shell_ui_images(
             .as_ref()
             .is_none_or(|selected| selected.0.id() != shell.0.id())
     {
-        commands.insert_resource(assets::ActiveUiImages(shell.0.clone()));
+        commands.insert_resource(frame::FrameValue::wrap(assets::ActiveUiImages(shell.0.clone())));
     }
 }
 
@@ -89,7 +89,7 @@ fn start_shell_common_prepare(
     mut commands: Commands,
     screen: Res<AppScreen>,
     identity: Res<LaunchIdentity>,
-    menus: Res<assets::FrontendContent>,
+    menus: Res<frame::FrameValue<assets::FrontendContent>>,
     task: Option<Res<ShellCommonTask>>,
     shell: Option<Res<ShellUiImages>>,
 ) {
@@ -123,7 +123,7 @@ fn install_class_catalog(
     mut commands: Commands,
     screen: Res<AppScreen>,
     shell: Option<ResMut<ShellCommonTask>>,
-    mut frontend: ResMut<assets::FrontendContent>,
+    mut frontend: ResMut<frame::FrameValue<assets::FrontendContent>>,
     account: Option<Res<net::LocalAccount>>,
     mut player_data: ResMut<sim::LocalPlayerData>,
 ) {
@@ -137,7 +137,7 @@ fn install_class_catalog(
     let Some(common) = future::block_on(future::poll_once(&mut shell.task)) else {
         return;
     };
-    let content = &mut *frontend;
+    let content = &mut frontend.value;
     let menus = &mut content.menus;
     let strings = &mut content.strings;
     for line in &common.report {
@@ -528,7 +528,7 @@ fn run_menu(
         games_root: games.0.clone(),
         artifacts,
     };
-    let mut app = App::new();
+    let mut app = crate::plugins::registration_app();
     if std::env::var_os("IW4L_PRESENT_MODE").is_some() {
         app.insert_resource(ui::PresentModeOverride(launch_present_mode(false)));
     }
@@ -574,7 +574,7 @@ fn run_menu(
             Default::default()
         }
     };
-    app.insert_resource(assets::FrontendContent { menus, strings });
+    app.insert_resource(frame::FrameValue::wrap(assets::FrontendContent { menus, strings }));
     let menu_bank = match load_mp_sound_bank(&ui_games, "iw4:code_post_gfx_mp") {
         Ok(loaded) => {
             diag::info!(Launch, "menu: sound bank ready");
@@ -630,11 +630,14 @@ fn run_menu(
             asset_transport::LoadProgress::default(),
         );
     }
-    crate::native_window::run(app);
+    let exit_code = crate::native_window::run(app);
     if run_manifest::enabled() {
         run_manifest::finish();
     }
     let _ = flush_perf();
+    if exit_code != 0 {
+        console::finish_exit(exit_code);
+    }
 }
 
 fn run_play(
@@ -803,7 +806,7 @@ fn run_map(
         })
         .or_else(|| AcceptanceRun::from_env(zone.clone()));
     let present_mode = launch_present_mode(acceptance_run.is_some());
-    let mut app = App::new();
+    let mut app = crate::plugins::registration_app();
     if acceptance_run.is_some() || std::env::var_os("IW4L_PRESENT_MODE").is_some() {
         app.insert_resource(ui::PresentModeOverride(present_mode));
     }
@@ -828,7 +831,7 @@ fn run_map(
         },
     ));
     if let Ok(path) = &zone_ff {
-        app.insert_resource(LoadingPreviewSource {
+        app.insert_resource(frame::FrameValue::wrap(LoadingPreviewSource {
             path: path.clone(),
             map_name: zone.clone(),
             more: loading_worlds
@@ -836,17 +839,17 @@ fn run_map(
                 .skip(1)
                 .filter_map(|world| Some((world.zone_ff.clone()?, world.zone.clone())))
                 .collect(),
-        });
+        }));
     }
     let ui_games_root = asset_game::ui_games_root(&games).ok().map(|root| root.0);
     app.insert_resource(launch_identity(&config))
         .insert_resource(cheats)
         .insert_resource(probe)
-        .insert_resource(assets::FrontendContent {
+        .insert_resource(frame::FrameValue::wrap(assets::FrontendContent {
             menus,
             ..Default::default()
-        })
-        .insert_resource(assets::LoadRuntime::with_request(MatchLoadRequest {
+        }))
+        .insert_resource(frame::FrameValue::wrap(assets::LoadRuntime::with_request(MatchLoadRequest {
             match_key: Default::default(),
             profile: None,
             zone: zone.clone(),
@@ -855,9 +858,9 @@ fn run_map(
             progress: progress.clone(),
             families: families.value,
             merged,
-        }))
+        })))
         .insert_resource(
-            LoadingScreen::new(
+            frame::FrameValue::wrap(LoadingScreen::new(
                 progress.clone(),
                 loading_title,
                 sim::host_game_mode_kind().display_name().to_owned(),
@@ -867,7 +870,7 @@ fn run_map(
                     .iter()
                     .map(|world| world.title.clone())
                     .collect(),
-            ),
+            )),
         )
         .insert_resource(UiAssetRoot(ui_games_root))
         .insert_resource(StartupCommands {
@@ -925,11 +928,14 @@ fn run_map(
             progress.clone(),
         );
     }
-    crate::native_window::run(app);
+    let exit_code = crate::native_window::run(app);
     if bench {
         run_manifest::finish();
     }
     let _ = flush_perf();
+    if exit_code != 0 {
+        console::finish_exit(exit_code);
+    }
 }
 
 pub(crate) fn content_inventory(trees: &NamespaceTrees) -> master_protocol::ContentFamilies {

@@ -11,7 +11,7 @@ use ui::native_ui::{
 };
 
 use crate::feature_dispatch::DebugPosOverlay;
-use crate::{ConsoleCommand, ConsoleDispatch, ConsoleLine, ConsoleRegistry, plugin::WaitMovePose};
+use crate::{ConsoleDispatch, ConsoleLine, ConsoleRegistry, plugin::WaitMovePose};
 
 pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("showpos").is_none() {
@@ -89,7 +89,7 @@ pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_debug_move_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut echo: crate::feature_dispatch::ConsoleEcho,
     mut debug_pos: ResMut<DebugPosOverlay>,
     presentation: net::LocalPresentation,

@@ -127,11 +127,7 @@ impl Plugin for ReplayPlugin {
             .on_scope_enter(
                 frame::MatchScope::Absent,
                 frame::ScopeEnterPhase::Derive,
-                |world| {
-                    world
-                        .run_system_cached(cancel_pending_playback)
-                        .expect("lifecycle cancel_pending_playback");
-                },
+                cancel_pending_playback,
             );
         let role = app.world().get_resource::<RuntimeRole>().copied();
         if role.is_some_and(|role| role.runs_authority() || role == RuntimeRole::Replay) {
@@ -165,14 +161,11 @@ impl Plugin for ReplayPlugin {
     }
 }
 
-fn cancel_pending_playback(
-    mut transitions: MessageReader<frame::LifecycleTransition<frame::MatchScope>>,
-    mut pending: ResMut<PendingReplayArm>,
-) {
-    for transition in transitions.read() {
-        if transition.exited.is_some() && transition.entered == Some(frame::MatchScope::Absent) {
-            *pending = Default::default();
-        }
+fn cancel_pending_playback(world: &mut World) {
+    if world.resource::<frame::LifecycleEvents>().scope.latest().is_some_and(|transition| {
+        transition.exited.is_some() && transition.entered == Some(frame::MatchScope::Absent)
+    }) {
+        *world.resource_mut::<PendingReplayArm>() = Default::default();
     }
 }
 
@@ -202,7 +195,7 @@ fn sync_theater_occupancy(
         pending.in_place = false;
         commands.queue(|world: &mut World| {
             world
-                .resource_mut::<frame::LifecycleState>()
+                .resource_mut::<frame::LifecycleRequests>()
                 .request_timeline(frame::Timeline::Live);
         });
         return;

@@ -140,7 +140,7 @@ fn folder_line(games_root: Option<&Path>, game: FamilyId, folder: &str) -> Strin
 }
 
 pub(crate) fn game_folder_menu(
-    mut events: MessageReader<crate::ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     picks: Res<FolderPicks>,
     mut settings: ResMut<frame::GameSettings>,
     mut dvars: ResMut<frame::UiMenuDvars>,

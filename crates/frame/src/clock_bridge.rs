@@ -4,14 +4,7 @@ use bevy_app::prelude::*;
 use bevy_ecs::{
     message::{MessageRegistry, ShouldUpdateMessages},
     prelude::*,
-    schedule::ScheduleLabel,
 };
-
-#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct BeforeFixedSteps;
-
-#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct AfterFixedSteps;
 
 pub struct NativeClockPlugin;
 impl Plugin for NativeClockPlugin {
@@ -21,8 +14,7 @@ impl Plugin for NativeClockPlugin {
             .init_resource::<Time<Virtual>>()
             .init_resource::<Time<Fixed>>()
             .init_resource::<TimeUpdateStrategy>()
-            .init_schedule(BeforeFixedSteps)
-            .init_schedule(AfterFixedSteps);
+            .init_resource::<MessageRegistry>();
         app.world_mut()
             .resource_mut::<MessageRegistry>()
             .should_update = ShouldUpdateMessages::Waiting;
@@ -63,14 +55,10 @@ pub fn run_fixed_steps(world: &mut World, clocks: &mut ClockRuntime) {
     while clocks.next_fixed_step() {
         world.resource_mut::<Time<Fixed>>().value = clocks.fixed;
         world.resource_mut::<Time>().value = clocks.fixed.sample();
-        let _ = world.try_run_schedule(FixedFirst);
-        let _ = world.try_run_schedule(FixedPreUpdate);
         let _ = world.try_run_schedule(FixedUpdate);
-        let _ = world.try_run_schedule(FixedPostUpdate);
         if let Some(mut registry) = world.get_resource_mut::<MessageRegistry>() {
             registry.should_update = ShouldUpdateMessages::Ready;
         }
-        let _ = world.try_run_schedule(FixedLast);
     }
     world.resource_mut::<Time<Fixed>>().value = clocks.fixed;
     world.resource_mut::<Time>().value = clocks.scaled.sample();

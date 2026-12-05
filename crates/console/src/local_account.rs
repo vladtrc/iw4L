@@ -153,7 +153,7 @@ pub(crate) fn save(
 }
 
 pub(crate) fn route_unlock_commands(
-    mut commands: MessageReader<crate::ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut echo: crate::feature_dispatch::ConsoleEcho,
     (screen, world, role): (
         Res<frame::AppScreen>,

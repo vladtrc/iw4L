@@ -1,46 +1,32 @@
 use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
-use frame::clock::prelude::*;
+use frame::clock::ClockRuntime;
 use frame::RuntimeRole;
 
 use crate::client::runtime::LastAdoptedSnapshot;
 use crate::{AuthorityClock, AuthorityWorld, FrameClock, GameActive};
 
-#[derive(SystemParam)]
-pub(crate) struct TimeScaleInputs<'w> {
-    authority: Option<Res<'w, AuthorityWorld>>,
-    authority_clock: Option<Res<'w, AuthorityClock>>,
-    adopted: Option<Res<'w, LastAdoptedSnapshot>>,
-    clock: Option<Res<'w, FrameClock>>,
-    active: Option<Res<'w, GameActive>>,
-}
-
-pub(crate) fn apply_time_scale(
-    role: Res<RuntimeRole>,
-    inputs: TimeScaleInputs,
-    fixed: Res<Time<Fixed>>,
-    mut time: ResMut<Time<Virtual>>,
-    paused: Option<Res<frame::GamePaused>>,
-) {
-    match (paused.is_some(), time.is_paused()) {
-        (true, false) => time.pause(),
-        (false, true) => time.unpause(),
+pub fn apply_time_scale(world: &World, clocks: &mut ClockRuntime) {
+    let Some(role) = world.get_resource::<RuntimeRole>() else {
+        return;
+    };
+    let paused = world.contains_resource::<frame::GamePaused>();
+    match (paused, clocks.scaled.is_paused()) {
+        (true, false) => clocks.scaled.pause(),
+        (false, true) => clocks.scaled.unpause(),
         _ => {}
     }
-    let TimeScaleInputs {
-        authority,
-        authority_clock,
-        adopted,
-        clock,
-        active,
-    } = inputs;
+    let authority = world.get_resource::<AuthorityWorld>();
+    let authority_clock = world.get_resource::<AuthorityClock>();
+    let adopted = world.get_resource::<LastAdoptedSnapshot>();
+    let clock = world.get_resource::<FrameClock>();
+    let active = world.get_resource::<GameActive>();
     let (plan, game_ms) = if role.runs_authority() {
         (
             authority.as_ref().and_then(|world| world.0.slow_motion()),
             authority_clock
                 .as_ref()
                 .map_or(0.0, |clock| f64::from(clock.time_ms))
-                + fixed.overstep().as_secs_f64() * 1000.0,
+                + clocks.fixed.overstep().as_secs_f64() * 1000.0,
         )
     } else {
         let snapshot = adopted
@@ -56,7 +42,7 @@ pub(crate) fn apply_time_scale(
             game_ms,
         )
     };
-    time.set_relative_speed(
+    clocks.scaled.set_relative_speed(
         plan.filter(|p| p.valid())
             .map_or(1.0, |p| p.sample(game_ms)),
     );

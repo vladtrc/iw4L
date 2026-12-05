@@ -36,7 +36,7 @@ impl BreathPlayer<'_> {
         died: &mut MessageReader<frame::LifeEnded>,
         presented: Option<Res<PresentedSnapshot>>,
         local: Option<Res<LocalPresentClient>>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
         view: Option<Res<frame::ViewSubject>>,
         screen: Option<Res<frame::AppScreen>>,
     ) {
@@ -197,7 +197,7 @@ impl BreathPlayer<'_> {
 pub(crate) fn update(
     presented: Option<Res<PresentedSnapshot>>,
     local: Option<Res<LocalPresentClient>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     view: Option<Res<frame::ViewSubject>>,
     screen: Option<Res<frame::AppScreen>>,
     mut died: MessageReader<frame::LifeEnded>,

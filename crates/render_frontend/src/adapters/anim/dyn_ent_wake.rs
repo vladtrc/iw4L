@@ -187,7 +187,7 @@ impl DynEntWakeBroadphase {
 }
 
 pub(crate) fn rebuild_dyn_ent_wake_broadphase(
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
 ) {
@@ -524,7 +524,7 @@ pub(crate) struct DynEntDamageTargets<'w, 's> {
 
 pub(crate) fn on_entity_explosion(
     explosion: On<EntityExplosion>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
     targets: DynEntDamageTargets,
 ) {
@@ -731,8 +731,8 @@ impl DynEntSegmentHit {
 
 pub(crate) fn hit_dyn_ents_from_pellets(
     mut hits: MessageReader<net::AcceptedImpact>,
-    weapons: Option<Res<PreparedWeapons>>,
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
     targets: DynEntDamageTargets,
 ) {
@@ -839,8 +839,8 @@ pub(crate) fn hit_dyn_ents_from_pellets(
 
 pub(crate) fn on_entity_event_sound(
     sound: On<EntityEventSound>,
-    weapons: Option<Res<PreparedWeapons>>,
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
     targets: DynEntDamageTargets,
 ) {
@@ -879,7 +879,7 @@ pub(crate) fn on_entity_event_sound(
 pub(crate) fn wake_player_overlap(
     prediction: Option<Res<ClientPredictionState>>,
     world: Res<DynEntPhysWorld>,
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
     mut impulses: MessageWriter<DynEntPhysImpulse>,
 ) {

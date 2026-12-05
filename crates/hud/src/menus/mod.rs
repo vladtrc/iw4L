@@ -1,4 +1,4 @@
-use frame::input::{InputFrame, KeyCode, KeyboardInput, MouseButton};
+use frame::input::{InputFrame, KeyCode, MouseButton};
 use frame::window::WindowRuntime;
 mod host;
 mod runtime;
@@ -192,20 +192,20 @@ fn class_unavailable<'a>(
 }
 
 #[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct MenuInputs<'w, 's> {
+pub(crate) struct MenuInputs<'w> {
     input: Res<'w, InputFrame>,
     overlay: Res<'w, frame::UiOverlayInput>,
-    keyboard: MessageReader<'w, 's, KeyboardInput>,
+    events: Res<'w, frame::input::InputEvents>,
     windows: Option<Res<'w, WindowRuntime>>,
     hud_input: Option<ResMut<'w, frame::HudInputView>>,
     screen: Res<'w, AppScreen>,
     actions: Option<Res<'w, ClientActionInput>>,
-    requests: MessageReader<'w, 's, UiMenuRequest>,
+    requests: ResMut<'w, frame::UiQueue<UiMenuRequest>>,
     classes: Option<Res<'w, frame::HostClassLoadouts>>,
-    weapons: Option<Res<'w, assets::PreparedWeapons>>,
-    compass: Option<Res<'w, assets::SessionCompass>>,
+    weapons: Option<Res<'w, frame::FrameValue<assets::PreparedWeapons>>>,
+    compass: Option<Res<'w, frame::FrameValue<assets::SessionCompass>>>,
     party: Res<'w, frame::UiPartyState>,
-    frontend_strings: Option<Res<'w, assets::FrontendContent>>,
+    frontend_strings: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
     player_data: Option<Res<'w, sim::LocalPlayerData>>,
 }
 
@@ -226,19 +226,20 @@ struct Pressed {
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MenuOutputs<'w> {
-    binds: MessageWriter<'w, frame::UiBindRequest>,
-    sounds: MessageWriter<'w, UiPlaySound>,
-    music: MessageWriter<'w, frame::UiPlayMusic>,
-    stop_music: MessageWriter<'w, frame::UiStopMusic>,
-    exec: MessageWriter<'w, UiExecCommand>,
+    binds: ResMut<'w, frame::UiQueue<frame::UiBindRequest>>,
+    sounds: ResMut<'w, frame::UiQueue<UiPlaySound>>,
+    music: ResMut<'w, frame::UiQueue<frame::UiPlayMusic>>,
+    stop_music: ResMut<'w, frame::UiQueue<frame::UiStopMusic>>,
+    exec: ResMut<'w, frame::UiQueue<UiExecCommand>>,
     inbox: Option<ResMut<'w, ClientActionInbox>>,
 }
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScriptMenuRuntime<'w, 's> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
-    session: Option<Res<'w, assets::SessionPresentation>>,
-    transitions: MessageReader<'w, 's, frame::LifecycleTransition<frame::MatchScope>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    session: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
+    transitions: Res<'w, frame::LifecycleEvents>,
+    transition_cursor: Local<'s, frame::TransitionCursor>,
     menu_states: (Option<ResMut<'w, ScriptMenus>>, ResMut<'w, FrontendMenus>),
     local_states: (
         Option<ResMut<'w, UiLocalVars>>,
@@ -266,13 +267,13 @@ impl ScriptMenuRuntime<'_, '_> {
         mut input: MenuInputs,
         canvas: &mut ScriptMenuCanvas,
     ) {
-        let requests: Vec<UiMenuRequest> = input.requests.read().cloned().collect();
+        let requests: Vec<UiMenuRequest> = input.requests.read().collect();
         let FrontendMenus {
             menus: frontend_menus,
             restore_lobby,
         } = &mut *self.menu_states.1;
         for request in &requests {
-            match &request.value {
+            match request {
                 frame::UiMenuRequestValue::RestoreLobby => *restore_lobby = true,
                 frame::UiMenuRequestValue::Close(name) if name == "game_lobby" => *restore_lobby = false,
                 _ => {}
@@ -286,8 +287,8 @@ impl ScriptMenuRuntime<'_, '_> {
             .unwrap_or(&mut self.local_states.1.0);
         canvas.hide();
         if self
-            .transitions
-            .read()
+            .transitions.scope
+            .read(&mut self.transition_cursor)
             .any(|event| event.exited == Some(frame::MatchScope::Live))
         {
             self.binding.command = None;
@@ -405,9 +406,9 @@ impl ScriptMenuRuntime<'_, '_> {
             if let Some(def) = catalog.get("main")
                 && !def.sound_name.is_empty()
             {
-                self.out.music.write(frame::UiPlayMusic::wrap(frame::UiPlayMusicValue {
+                self.out.music.write(frame::UiPlayMusicValue {
                     alias: def.sound_name.clone(),
-                }));
+                });
             }
         }
 
@@ -442,7 +443,7 @@ impl ScriptMenuRuntime<'_, '_> {
         let console_open = input.hud_input.as_ref().is_some_and(|h| h.console_open);
         let mut pressed = Pressed::default();
         for request in requests {
-            match request.value {
+            match request {
                 frame::UiMenuRequestValue::Toggle => pressed.escape = true,
                 frame::UiMenuRequestValue::RestoreLobby => {}
                 frame::UiMenuRequestValue::Open(name) => runner.open(&name),
@@ -493,7 +494,7 @@ impl ScriptMenuRuntime<'_, '_> {
             pressed.backspace |= keys.just_pressed(KeyCode::Backspace);
             pressed.delete |= keys.just_pressed(KeyCode::Delete);
         }
-        for event in input.keyboard.read() {
+        for event in input.events.keyboard.iter() {
             if pointer
                 && event.state.is_pressed()
                 && let Some(text) = &event.text
@@ -535,7 +536,7 @@ impl ScriptMenuRuntime<'_, '_> {
                     && crate::scoreboard::displayed(world.scores_open, s, presentation.client_id())
             })
             .and_then(|_| catalog.get(SCOREBOARD_MENU));
-        canvas.paint(&surface, &mut runner, input.compass.as_deref(), scoreboard);
+        canvas.paint(&surface, &mut runner, input.compass.as_ref().map(|c| &c.value), scoreboard);
     }
 }
 
@@ -1012,14 +1013,14 @@ fn flush_outputs(
     local: sim::ClientId,
 ) {
     for command in menus.bind_requests.drain(..) {
-        out.binds.write(frame::UiBindRequest::wrap(frame::UiBindRequestValue { command }));
+        out.binds.write(frame::UiBindRequestValue { command });
     }
     for alias in menus.sounds.drain(..) {
-        out.sounds.write(UiPlaySound::wrap(frame::UiPlaySoundValue { alias }));
+        out.sounds.write(frame::UiPlaySoundValue { alias });
     }
     for text in menus.exec.drain(..) {
         diag::info!(Ui, "menu exec: {text}");
-        out.exec.write(UiExecCommand::wrap(frame::UiExecCommandValue { text }));
+        out.exec.write(frame::UiExecCommandValue { text });
     }
     let private_host =
         dvars.get("ui_lobby_host") == Some("1") && dvars.get("ui_lobby_public") != Some("1");
@@ -1030,9 +1031,9 @@ fn flush_outputs(
             return true;
         }
         diag::info!(Ui, "menu exec: disconnect");
-        out.exec.write(UiExecCommand::wrap(frame::UiExecCommandValue {
+        out.exec.write(frame::UiExecCommandValue {
             text: "disconnect".into(),
-        }));
+        });
         false
     });
     let Some(inbox) = out.inbox.as_mut() else {
@@ -1047,9 +1048,9 @@ fn flush_outputs(
                 .and_then(|n| n.checked_sub(1))
                 .filter(|slot| *slot < sim::match_state::PERSONAL_CLASS_SLOTS)
         {
-            out.exec.write(UiExecCommand::wrap(frame::UiExecCommandValue {
+            out.exec.write(frame::UiExecCommandValue {
                 text: format!("spawn {slot} &"),
-            }));
+            });
             continue;
         }
         let (Some(menu_field), Some(response_field)) = (

@@ -15,7 +15,7 @@ pub struct PersonalClassSource<'w> {
     store: Res<'w, SessionClassStore>,
     catalog: Res<'w, crate::ClassLoadoutCatalog>,
     player_data: Res<'w, sim::LocalPlayerData>,
-    weapons: Option<Res<'w, assets::PreparedWeapons>>,
+    weapons: Option<Res<'w, frame::FrameValue<assets::PreparedWeapons>>>,
 }
 
 impl PersonalClassSource<'_> {
@@ -278,8 +278,8 @@ fn consume_class_select_handoff(
     mut handoff: ResMut<frame::ClassSelectHandoff>,
     mut catalog: ResMut<crate::ClassLoadoutCatalog>,
     mut store: ResMut<SessionClassStore>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    menus: Res<assets::FrontendContent>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    menus: Res<frame::FrameValue<assets::FrontendContent>>,
 ) {
     if !handoff.pending {
         return;

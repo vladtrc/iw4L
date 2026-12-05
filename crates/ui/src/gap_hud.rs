@@ -26,7 +26,7 @@ impl Default for GapHud {
 
 fn update_gap_ui(
     hud: Res<GapHud>,
-    loading: Option<Res<LoadingScreen>>,
+    loading: Option<Res<frame::FrameValue<LoadingScreen>>>,
     screen: Res<AppScreen>,
     windows: Option<Res<WindowRuntime>>,
     mut ui: ResMut<NativeUi>,

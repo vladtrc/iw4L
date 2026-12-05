@@ -58,11 +58,9 @@ pub struct PreparedMap {
     pub gaps: PreparedGaps,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, Default)]
 pub struct PreparedKillstreaks(pub Vec<String>);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, Default)]
 pub struct PreparedWeapons(std::sync::Arc<WeaponRegistry>);
 
@@ -97,7 +95,6 @@ impl PreparedWeapons {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, Default)]
 pub struct MatchType10SoundHints(pub Vec<String>);
 
@@ -163,10 +160,8 @@ impl PreparedXAnims {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 pub struct PreparedSceneModels(pub asset_world::MapXModelSceneCatalog);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 pub struct ActiveUiImages(pub asset_material::UiImagePublication);
 
 #[derive(Clone, Debug, Default)]
@@ -175,7 +170,6 @@ pub struct PreparedDestructibleDeath(pub Vec<DestructibleDeathRow>);
 #[derive(Clone, Debug, Default)]
 pub struct PreparedLocalizedStrings(pub asset_game::LocalizeCatalog);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, Default)]
 pub struct SessionCompass {
     pub namespace: Option<asset_core::FamilyId>,
@@ -236,7 +230,6 @@ pub struct CampaignHudCatalog(pub std::sync::Arc<asset_game::MenuCatalog>);
 pub struct SessionTeamSettings(pub asset_game::MapTeamSettings);
 
 /// Frontend catalog ownership, independent of loader data types.
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Default)]
 pub struct FrontendContent {
     pub menus: asset_game::MenuCatalog,
@@ -244,7 +237,6 @@ pub struct FrontendContent {
 }
 
 /// Immutable presentation catalogs of one installed session.
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 pub struct SessionPresentation {
     pub strings: PreparedLocalizedStrings,
     pub campaign: Option<CampaignHudCatalog>,
@@ -252,7 +244,6 @@ pub struct SessionPresentation {
 }
 
 /// The immutable geometry and animation catalogs installed together.
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 pub struct PreparedModelContent {
     pub bodies: PreparedBodies,
     pub fpv_meshes: PreparedFpvMeshes,

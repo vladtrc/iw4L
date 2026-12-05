@@ -267,8 +267,8 @@ pub fn register_remote_body_systems(app: &mut App) {
 }
 
 fn reset_remote_kits(
-    models: Option<Res<assets::PreparedModelContent>>,
-    weapons: Option<Res<PreparedWeapons>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut kits: ResMut<PreparedRemoteKits>,
 ) {
     let (Some(bodies), Some(weapons), Some(world)) = (
@@ -283,8 +283,8 @@ fn reset_remote_kits(
 }
 
 fn prepare_remote_kits(
-    models: Option<Res<assets::PreparedModelContent>>,
-    weapons: Option<Res<PreparedWeapons>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut compositions: ResMut<PreparedItemCompositions>,
     mut kits: ResMut<PreparedRemoteKits>,
     remotes: Query<(&CEntity, &CEntityRuntime, &RemotePlayer)>,
@@ -375,8 +375,8 @@ fn occupy_remote_scene_ents(
     presentation: net::LocalPresentation,
     subject: Option<Res<ViewSubject>>,
     settings: Res<frame::GameSettings>,
-    models: Option<Res<assets::PreparedModelContent>>,
-    weapons: Option<Res<PreparedWeapons>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     prepared_kits: Res<PreparedRemoteKits>,
     compositions: Res<PreparedItemCompositions>,
     remotes: Query<
@@ -402,7 +402,7 @@ fn occupy_remote_scene_ents(
         scene_skels.seed(bodies, world);
     }
     let live_kits = match (
-        weapons.as_deref(),
+        weapons.as_ref().map(|w| &w.value),
         models.as_deref().map(|state| &state.world_weapons),
     ) {
         (Some(weapons), Some(world)) if prepared_kits.owned_by(bodies, weapons, world) => {
@@ -467,7 +467,7 @@ fn occupy_remote_scene_ents(
             None => {
                 let Some((models, radius)) = occupy_remote_kit_dobj(
                     soldier,
-                    weapons.as_deref(),
+                    weapons.as_ref().map(|w| &w.value),
                     models.as_deref().map(|state| &state.world_weapons),
                     held,
                     true,
@@ -533,7 +533,7 @@ fn occupy_remote_scene_ents(
 
 #[derive(bevy_ecs::system::SystemParam)]
 struct RemoteBodyResources<'w> {
-    models: Option<Res<'w, assets::PreparedModelContent>>,
+    models: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
     level: Option<Res<'w, net::ClientLevel>>,
 }
 
@@ -738,8 +738,8 @@ fn remote_body_scene_slot(scene: &render_scene::GfxScene, number: u32) -> Remote
 )]
 fn pose_remote_bodies(
     time: Res<Time>,
-    models: Option<Res<assets::PreparedModelContent>>,
-    weapons: Option<Res<PreparedWeapons>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     prepared_kits: Res<PreparedRemoteKits>,
     compositions: Res<PreparedItemCompositions>,
     mut geometry_revision: ResMut<RemoteGeometryRevision>,
@@ -866,10 +866,10 @@ fn pose_remote_bodies(
         soldiers,
         tree,
         bodies,
-        weapons: weapons.as_deref(),
+        weapons: weapons.as_ref().map(|w| &w.value),
         world_weapons: models.as_deref().map(|state| &state.world_weapons),
         kits: match (
-            weapons.as_deref(),
+            weapons.as_ref().map(|w| &w.value),
             models.as_deref().map(|state| &state.world_weapons),
         ) {
             (Some(weapons), Some(world)) if prepared_kits.owned_by(bodies, weapons, world) => {

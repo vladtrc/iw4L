@@ -3,7 +3,7 @@ use bevy_ecs::prelude::*;
 use net::{ClientActionInbox, LocalPresentClient};
 use sim::ClientAction;
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_debug_script_mover_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("rotatevelocity").is_none() {
@@ -14,7 +14,7 @@ pub(crate) fn register_debug_script_mover_commands(registry: &mut ConsoleRegistr
 }
 
 pub(crate) fn route_debug_script_mover_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     mut line: ResMut<ConsoleLine>,

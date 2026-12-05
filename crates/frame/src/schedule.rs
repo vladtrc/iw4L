@@ -64,17 +64,6 @@ pub fn configure_render_sets(app: &mut App) {
             .chain()
             .in_set(ClientSet::Present),
     );
-    app.configure_sets(
-        PostUpdate,
-        (
-            RenderSet::FrontendPrepare,
-            RenderSet::Anim,
-            RenderSet::Fx,
-            RenderSet::FrontendAssemble,
-            RenderSet::Gpu,
-        )
-            .chain(),
-    );
 }
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]

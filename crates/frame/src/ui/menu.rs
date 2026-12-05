@@ -15,30 +15,7 @@ pub fn HostMatchRules(value: Vec<(String, String)>) -> HostMatchRules {
     HostMatchRules::wrap(runtime_contracts::ui::HostMatchRules(value))
 }
 pub type UiPartyState = crate::FrameValue<runtime_contracts::ui::UiPartyState>;
-pub type UiExecCommand = crate::FrameMessage<UiExecCommandValue>;
-pub type UiMenuRequest = crate::FrameMessage<UiMenuRequestValue>;
-
-#[allow(non_snake_case, non_upper_case_globals)]
-impl UiMenuRequest {
-    pub const Toggle: Self = Self {
-        value: UiMenuRequestValue::Toggle,
-    };
-    pub const RestoreLobby: Self = Self {
-        value: UiMenuRequestValue::RestoreLobby,
-    };
-    pub fn Open(name: String) -> Self {
-        Self::wrap(UiMenuRequestValue::Open(name))
-    }
-    pub fn Close(name: String) -> Self {
-        Self::wrap(UiMenuRequestValue::Close(name))
-    }
-    pub fn Key(key: UiMenuKey) -> Self {
-        Self::wrap(UiMenuRequestValue::Key(key))
-    }
-    pub fn Text(text: String) -> Self {
-        Self::wrap(UiMenuRequestValue::Text(text))
-    }
-}
+pub use runtime_contracts::ui::{UiExecCommand, UiMenuRequest};
 #[allow(non_snake_case)]
 pub fn AssetFamilies(value: master_protocol::ContentFamilies) -> AssetFamilies {
     AssetFamilies::wrap(AssetFamiliesValue(value))

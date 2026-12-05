@@ -22,40 +22,49 @@ impl BindingView {
 #[derive(Resource)]
 pub struct PresentModeOverride(pub PresentMode);
 
-pub(crate) fn apply_window_settings(
-    settings: Res<frame::GameSettings>,
-    present_override: Option<Res<PresentModeOverride>>,
-    mut windows: Option<ResMut<WindowRuntime>>,
-    mut applied: Local<Option<(frame::DisplayResolution, bool, PresentMode)>>,
-) {
-    let present_mode = present_override.map_or_else(
-        || {
-            if settings.vsync {
-                PresentMode::AutoVsync
-            } else {
-                PresentMode::AutoNoVsync
-            }
-        },
-        |mode| mode.0,
-    );
-    let display = (settings.resolution, settings.fullscreen, present_mode);
-    if applied.as_ref() == Some(&display) {
-        return;
+#[derive(Default)]
+pub struct WindowControlRuntime {
+    applied: Option<(frame::DisplayResolution, bool, PresentMode)>,
+}
+
+impl WindowControlRuntime {
+    pub fn apply(&mut self, world: &mut World) {
+        let Some(settings) = world.get_resource::<frame::GameSettings>() else {
+            return;
+        };
+        let (resolution, fullscreen, vsync) =
+            (settings.resolution, settings.fullscreen, settings.vsync);
+        let present_override = world.get_resource::<PresentModeOverride>();
+        let present_mode = present_override.map_or_else(
+            || {
+                if vsync {
+                    PresentMode::AutoVsync
+                } else {
+                    PresentMode::AutoNoVsync
+                }
+            },
+            |mode| mode.0,
+        );
+        let display = (resolution, fullscreen, present_mode);
+        if self.applied.as_ref() == Some(&display) {
+            return;
+        }
+        let Some(mut runtime) = world.get_resource_mut::<WindowRuntime>() else {
+            return;
+        };
+        let window = &mut runtime.window;
+        // Fullscreen covers the display; there the resolution sets the render size.
+        if !fullscreen {
+            window
+                .resolution
+                .set_physical_resolution(resolution.width, resolution.height);
+        }
+        window.mode = if fullscreen {
+            frame::window::WindowMode::BorderlessFullscreen
+        } else {
+            frame::window::WindowMode::Windowed
+        };
+        window.present_mode = present_mode;
+        self.applied = Some(display);
     }
-    let Some(window) = windows.as_deref_mut().map(|runtime| &mut runtime.window) else {
-        return;
-    };
-    // Fullscreen covers the display; there the resolution sets the render size.
-    if !settings.fullscreen {
-        window
-            .resolution
-            .set_physical_resolution(settings.resolution.width, settings.resolution.height);
-    }
-    window.mode = if settings.fullscreen {
-        frame::window::WindowMode::BorderlessFullscreen
-    } else {
-        frame::window::WindowMode::Windowed
-    };
-    window.present_mode = present_mode;
-    *applied = Some(display);
 }

@@ -258,7 +258,7 @@ pub fn place(
     );
 
     {
-        let value = assets::PreparedSceneModels(map_xmodel_scene_assets);
+        let value = frame::FrameValue::wrap(assets::PreparedSceneModels(map_xmodel_scene_assets));
         commands.queue(move |world: &mut World| {
             frame::scope::insert(world, value, frame::MatchScope::Live);
         });

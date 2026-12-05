@@ -10,7 +10,6 @@ use bevy_ecs::prelude::*;
 use frame::LaunchIdentity;
 use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
 
-use crate::ConsoleCommand;
 
 use super::echo::ConsoleEcho;
 use super::hitvol::hitvol_report;
@@ -218,12 +217,12 @@ impl BrowserDump<'_> {
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn route_state_dump_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut echo: ConsoleEcho,
     dump: StateDumpWriter,
     observations: (SceneLifetimeDump, BrowserDump),
     portal: (
-        Option<Res<assets::MergedMap>>,
+        Option<Res<frame::FrameValue<assets::MergedMap>>>,
         Option<Res<render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>>,
         Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
         Option<Res<render::diag::render_frame_diag::RenderFrameDiag>>,
@@ -258,7 +257,7 @@ pub(crate) fn route_state_dump_commands(
             runtime.as_deref(),
         );
         audio.push_str(&portal_dump_section(
-            portal.0.as_deref(),
+            portal.0.as_ref().map(|m| &m.value),
             portal.1.as_deref(),
             portal.2.as_deref(),
             portal.3.as_deref(),

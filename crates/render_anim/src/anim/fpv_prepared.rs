@@ -970,11 +970,11 @@ fn refused_table(
 #[derive(bevy_ecs::system::SystemParam)]
 pub struct PrepareFpvInputs<'w> {
     viewer: net::LocalPresentation<'w>,
-    weapons: Option<Res<'w, PreparedWeapons>>,
-    models: Option<Res<'w, assets::PreparedModelContent>>,
+    weapons: Option<Res<'w, frame::FrameValue<PreparedWeapons>>>,
+    models: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
     tess: Res<'w, TessMaterials>,
     lighting: Option<Res<'w, WorldModelLightingAtlas>>,
-    load: Option<Res<'w, assets::LoadRuntime>>,
+    load: Option<Res<'w, frame::FrameValue<assets::LoadRuntime>>>,
 }
 
 pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<PreparedFpv>) {

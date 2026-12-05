@@ -293,8 +293,8 @@ fn owner_draw(
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct TargetmapRenderer<'w> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
-    strings: Option<Res<'w, assets::SessionPresentation>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     hud_images: ResMut<'w, HudImages>,
     gpu: crate::images::HudGpuAccess<'w>,
     exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
@@ -312,7 +312,7 @@ impl TargetmapRenderer<'_> {
         view: Option<Res<ViewSubject>>,
         presentation: net::LocalPresentation,
         cursor: Res<LocationCursor>,
-        compass: Option<Res<assets::SessionCompass>>,
+        compass: Option<Res<frame::FrameValue<assets::SessionCompass>>>,
     ) {
         if !surface.is_ready() || view.as_deref().is_some_and(|v| v.in_killcam()) {
             self.hide();
@@ -435,7 +435,7 @@ pub(crate) fn update_targetmap(
     view: Option<Res<ViewSubject>>,
     presentation: net::LocalPresentation,
     cursor: Res<LocationCursor>,
-    compass: Option<Res<assets::SessionCompass>>,
+    compass: Option<Res<frame::FrameValue<assets::SessionCompass>>>,
     mut renderer: TargetmapRenderer,
 ) {
     renderer.update(surface, view, presentation, cursor, compass);

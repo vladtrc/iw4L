@@ -12,3 +12,5 @@ pub use render_gpu::exit_clip_mode;
 
 pub use native_adapter::NativeCaptureRequests;
 pub use render_gpu::RgbaFrame;
+
+pub use render_anim::capture_film_frame;

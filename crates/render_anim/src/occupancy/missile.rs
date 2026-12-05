@@ -172,8 +172,8 @@ impl MissileSceneProducer<'_, '_> {
     fn produce(
         &mut self,
         presented: Option<Res<net::PresentedSnapshot>>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
-        projectile_meshes: Option<Res<assets::PreparedModelContent>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+        projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
         cg_clock: Option<Res<net::FrameClock>>,
         local: Option<Res<net::LocalPresentClient>>,
     ) {
@@ -347,8 +347,8 @@ impl MissileSceneProducer<'_, '_> {
 fn occupy_missile_scene_ents(
     mut producer: MissileSceneProducer,
     presented: Option<Res<net::PresentedSnapshot>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    projectile_meshes: Option<Res<assets::PreparedModelContent>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     cg_clock: Option<Res<net::FrameClock>>,
     local: Option<Res<net::LocalPresentClient>>,
 ) {
@@ -383,7 +383,7 @@ fn publish_missile_dobj_poses(
 
 fn pose_missiles(
     occupancy: Res<MissileOccupancy>,
-    projectile_meshes: Option<Res<assets::PreparedModelContent>>,
+    projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     gfx: Res<HostGfxScene>,
     prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
     mut product: ResMut<MissilePoseProduct>,
@@ -472,7 +472,7 @@ impl MissileDrawPublisher<'_, '_> {
     fn publish(
         mut self,
         product: Res<MissilePoseProduct>,
-        projectile_meshes: Option<Res<assets::PreparedModelContent>>,
+        projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -569,7 +569,7 @@ impl MissileDrawPublisher<'_, '_> {
 fn append_missile_draws(
     publisher: MissileDrawPublisher,
     product: Res<MissilePoseProduct>,
-    projectile_meshes: Option<Res<assets::PreparedModelContent>>,
+    projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,

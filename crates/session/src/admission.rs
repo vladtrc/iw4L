@@ -136,8 +136,8 @@ pub fn update_admission(
 
 pub fn drive_class_select_screen(
     mut screen: ResMut<AppScreen>,
-    mut loading: Option<ResMut<LoadingScreen>>,
-    mut load: Option<ResMut<assets::LoadRuntime>>,
+    mut loading: Option<ResMut<frame::FrameValue<LoadingScreen>>>,
+    mut load: Option<ResMut<frame::FrameValue<assets::LoadRuntime>>>,
     signon: Res<SignonState>,
     has_world: Option<Res<frame::LifecycleState>>,
 ) {

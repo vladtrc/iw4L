@@ -461,7 +461,7 @@ impl NotetrackSoundTable {
 
 pub(crate) fn bind_notetrack_sounds(
     bank: Option<Res<SoundBank>>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut table: ResMut<NotetrackSoundTable>,
 ) {
     let (Some(bank), Some(weapons)) = (bank, weapons) else {
@@ -479,7 +479,7 @@ pub(crate) fn bind_notetrack_sounds(
 pub(crate) fn play_viewmodel_notetrack_messages(
     mut notes: MessageReader<crate::ViewmodelNotetracks>,
     presentation: net::LocalPresentation,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     bank: Option<Res<SoundBank>>,
     mut table: ResMut<NotetrackSoundTable>,
     mut output: MessageWriter<crate::BoundWeaponSound>,
@@ -626,7 +626,7 @@ fn apply_viewmodel_notetrack(
 
 fn grenade_contact(
     contact: On<net::EntityGrenadeContact>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     bank: Option<Res<SoundBank>>,
     mut output: MessageWriter<WeaponSound>,
 ) {

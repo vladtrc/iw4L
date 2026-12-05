@@ -19,7 +19,6 @@ use std::path::{Path, PathBuf};
 use serde_json::Value;
 
 /// The merged map the match loads; absent for a plain map.
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug)]
 pub struct MergedMap {
     pub name: String,

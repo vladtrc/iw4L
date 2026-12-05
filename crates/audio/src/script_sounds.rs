@@ -21,7 +21,7 @@ struct ScriptSounds {
 #[derive(bevy_ecs::system::SystemParam)]
 struct SoundPlayback<'w> {
     ready: Res<'w, crate::AudioReady>,
-    loading: Option<Res<'w, assets::LoadingScreen>>,
+    loading: Option<Res<'w, frame::FrameValue<assets::LoadingScreen>>>,
     bank: Option<Res<'w, crate::SoundBank>>,
     cues: TrackedCuePlayback<'w>,
 }

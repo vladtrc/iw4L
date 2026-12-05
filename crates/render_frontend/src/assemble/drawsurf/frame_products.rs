@@ -1,4 +1,3 @@
-use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use bevy_ecs::system::SystemParam;
 use glam::prelude::*;
@@ -75,23 +74,33 @@ pub(crate) fn product_log_enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("IW4L_PRODUCT_LOG").is_some())
 }
 
-pub(crate) fn log_probe_index_census(
-    frame: Res<RenderFrameProducts>,
-    mut previous: Local<Option<String>>,
-) {
-    if !product_log_enabled() {
-        return;
+#[derive(Default)]
+pub struct ProbeCensusRuntime {
+    previous: Option<String>,
+}
+
+impl ProbeCensusRuntime {
+    pub fn update(&mut self, world: &World) {
+        if !product_log_enabled()
+            || !world.get_resource::<frame::LifecycleState>()
+                .is_some_and(|state| state.scope == frame::MatchScope::Live)
+        {
+            return;
+        }
+        let Some(frame) = world.get_resource::<RenderFrameProducts>() else {
+            return;
+        };
+        let colour = frame.product(FrameProductKind::Colour);
+        if colour.ordered_draws.is_empty() {
+            return;
+        }
+        let line = probe_index_census_line(&colour.ordered_draws);
+        if self.previous.as_ref() == Some(&line) {
+            return;
+        }
+        self.previous = Some(line.clone());
+        diag::warn!(World, "{line}");
     }
-    let colour = frame.product(FrameProductKind::Colour);
-    if colour.ordered_draws.is_empty() {
-        return;
-    }
-    let line = probe_index_census_line(&colour.ordered_draws);
-    if previous.as_ref() == Some(&line) {
-        return;
-    }
-    *previous = Some(line.clone());
-    diag::warn!(World, "{line}");
 }
 
 fn probe_index_census_line(draws: &[RetainedDrawItem]) -> String {

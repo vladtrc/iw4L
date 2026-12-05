@@ -310,8 +310,8 @@ pub(crate) fn recorded_hold(snap: &Snapshot, local: sim::ClientId) -> bool {
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScoreboardRenderer<'w> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
-    session: Option<Res<'w, assets::SessionPresentation>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    session: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     hud_images: HudImageLoader<'w>,
     pass: ResMut<'w, HudTessPass>,
 }

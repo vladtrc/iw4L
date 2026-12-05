@@ -6,10 +6,9 @@ use frame::AppScreen;
 use frame::ScopeApp;
 use frame::controller::{GamepadButton, GamepadEvent, Gamepads, PadId};
 use frame::input::{
-    ButtonState, InputFrame, Key, KeyCode, KeyboardInput, MouseButton, MouseButtonInput,
-    MouseMotion, MouseWheel, NamedKey, BeforeNativeInput,
+    ButtonState, InputFrame, Key, KeyCode, MouseButton, NamedKey,
 };
-use frame::window::{CursorEntered, CursorGrabMode, WindowFocused};
+use frame::window::CursorGrabMode;
 use frame::window::{Window, WindowRuntime};
 use gpu_core::colour::Rgba;
 use input_iw4::{SCRIPT_KEYNUM, command_names, input_cmd, key_event, key_up_command_id};
@@ -60,6 +59,7 @@ pub struct ConsolePlugin;
 
 impl Plugin for ConsolePlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<frame::ExitRequests>();
         app.scoped::<crate::weapon_dispatch::WeaponCompletionState>(frame::MatchScope::Live)
             .scoped::<crate::user_settings::SentPlayerName>(frame::MatchScope::Live)
             .scoped::<crate::barracks_menu::SentPlayerProfile>(frame::MatchScope::Live);
@@ -90,28 +90,14 @@ impl Plugin for ConsolePlugin {
                     .expect("lifecycle clear_weapon_arg_completions");
             })
             .init_resource::<crate::user_settings::PendingMenuBinding>()
-            .init_resource::<crate::user_settings::UserSettingsPersistence>()
             .init_resource::<crate::game_folders::FolderPicks>()
             .init_resource::<crate::saved_position::SavedPosition>()
             .init_resource::<sim::LocalPlayerProfile>()
             .init_resource::<sim::LocalKeyBindings>()
-            .init_resource::<crate::local_profile::ProfilePersistence>()
             .init_resource::<crate::local_account::AccountPersistence>()
             .init_resource::<sim::LocalPlayerData>()
-            .add_message::<ConsoleCommand>()
+            .init_resource::<crate::ConsoleCommandJournal>()
             .add_message::<frame::TestControllerRumble>()
-            .add_systems(
-                Startup,
-                (
-                    setup_console,
-                    crate::user_settings::load_user_settings,
-                    crate::local_input::sync,
-                    crate::local_profile::load,
-                    crate::local_account::load,
-                )
-                    .chain(),
-            )
-            .add_systems(BeforeNativeInput, feed_console_keyboard)
             .add_systems(
                 PreUpdate,
                 trace_input_events
@@ -237,23 +223,12 @@ impl Plugin for ConsolePlugin {
                         crate::user_settings::sync_binding_view,
                         crate::user_settings::apply_master_volume,
                         crate::user_settings::sync_player_name.in_set(frame::InMatch),
-                        crate::user_settings::save_user_settings,
                         update_console_ui,
                     )
                         .chain(),
                 )
                     .chain()
                     .in_set(ClientSet::Diag),
-            )
-            .add_systems(
-                Last,
-                (
-                    crate::feature_dispatch::request_exit,
-                    crate::local_profile::save,
-                    crate::local_account::save,
-                    crate::feature_dispatch::exit_process,
-                )
-                    .chain(),
             );
         app.add_systems(
             Update,
@@ -281,9 +256,9 @@ fn drain_startup_queue(
 }
 
 fn dispatch_menu_commands(
-    mut incoming: MessageReader<frame::UiExecCommand>,
+    mut incoming: ResMut<frame::UiQueue<frame::UiExecCommand>>,
     mut pending: Local<std::collections::VecDeque<ConsoleCommand>>,
-    mut submitted: MessageWriter<ConsoleCommand>,
+    mut submitted: ResMut<crate::ConsoleCommandJournal>,
     registry: Res<ConsoleRegistry>,
     time: Res<Time>,
     mut delay: Local<f32>,
@@ -317,23 +292,11 @@ fn dispatch_menu_commands(
     }
 }
 
-fn trace_input_events(
-    mut keys: MessageReader<KeyboardInput>,
-    mut buttons: MessageReader<MouseButtonInput>,
-    mut motion: MessageReader<MouseMotion>,
-    mut wheel: MessageReader<MouseWheel>,
-    pad: Res<Gamepads>,
-) {
-    let keyboard = keys.read().count() as i64;
-    let mouse_buttons = buttons.read().count() as i64;
-    let mouse_motion = motion
-        .read()
-        .filter(|event| event.delta != Vec2::ZERO)
-        .count() as i64;
-    let mouse_wheel = wheel
-        .read()
-        .filter(|event| event.x != 0.0 || event.y != 0.0)
-        .count() as i64;
+fn trace_input_events(events: Res<frame::input::InputEvents>, pad: Res<Gamepads>) {
+    let keyboard = events.keyboard.len() as i64;
+    let mouse_buttons = events.buttons.len() as i64;
+    let mouse_motion = events.motion.iter().filter(|event| event.delta != Vec2::ZERO).count() as i64;
+    let mouse_wheel = events.wheel.iter().filter(|event| event.x != 0.0 || event.y != 0.0).count() as i64;
     let gamepad = pad
         .events()
         .iter()
@@ -352,13 +315,13 @@ fn isolate_gameplay_input(
     console: Res<ConsoleState>,
     chat: Option<Res<crate::chat::ChatState>>,
     mut input: ResMut<InputFrame>,
-    mut mouse: MessageReader<MouseMotion>,
+    mut reset: ResMut<frame::input::KeyResetRequest>,
 ) {
     if !console.open && !chat.as_ref().is_some_and(|chat| chat.captures_input()) {
         return;
     }
     input.keys.reset_all();
-    for _ in mouse.read() {}
+    reset.0 = true;
 }
 
 #[derive(Default)]
@@ -387,8 +350,7 @@ struct KeyboardMouseInput<'w, 's> {
     // time its hold must agree.
     time: Res<'w, Time<Real>>,
     frame: Res<'w, InputFrame>,
-    motion: MessageReader<'w, 's, MouseMotion>,
-    wheel: MessageReader<'w, 's, MouseWheel>,
+    events: Res<'w, frame::input::InputEvents>,
     wheel_carry: Local<'s, f32>,
     scripted: ResMut<'w, ConsoleInputState>,
 }
@@ -506,7 +468,7 @@ fn publish_client_action_input(
     }
     if captured {
         let mut mouse_activity = 0.0;
-        for event in input.motion.read() {
+        for event in input.events.motion.iter() {
             mouse_activity += event.delta.x.abs() + event.delta.y.abs();
         }
         if devices.focused {
@@ -516,7 +478,6 @@ fn publish_client_action_input(
                 physical.mouse_activity = 0.0;
             }
         }
-        input.wheel.clear();
         input.scripted.take_mouse();
         *input.wheel_carry = 0.0;
         for key_num in 0..input_iw4::KEY_COUNT {
@@ -567,7 +528,7 @@ fn publish_client_action_input(
                 key_event(&mut out.client, key_num, false, now, frame);
             }
         }
-        for event in input.wheel.read() {
+        for event in input.events.wheel.iter() {
             let steps = wheel_detents(event.unit, event.y, &mut input.wheel_carry);
             let button = if steps > 0 {
                 BindButton::WheelUp
@@ -587,7 +548,7 @@ fn publish_client_action_input(
         out.mouse_x += sx + rx;
         out.mouse_y += sy + ry;
 
-        for event in input.motion.read() {
+        for event in input.events.motion.iter() {
             out.mouse_x += event.delta.x;
             out.mouse_y += event.delta.y;
         }
@@ -672,13 +633,12 @@ fn publish_client_action_input(
 }
 
 #[derive(bevy_ecs::system::SystemParam)]
-struct WindowCursorGrab<'w, 's> {
-    focused: MessageReader<'w, 's, WindowFocused>,
-    entered: MessageReader<'w, 's, CursorEntered>,
+struct WindowCursorGrab<'w> {
+    events: Res<'w, frame::input::InputEvents>,
     windows: Option<ResMut<'w, WindowRuntime>>,
 }
 
-impl WindowCursorGrab<'_, '_> {
+impl WindowCursorGrab<'_> {
     /// Hold the pointer for as long as gameplay owns it, and take it back whenever
     /// the window does.
     ///
@@ -692,11 +652,7 @@ impl WindowCursorGrab<'_, '_> {
     /// only reports relative motion to a held pointer the view stops turning while
     /// every key, and the console, still work.
     fn sync(&mut self, grab: bool) {
-        let mut returned = false;
-        for ev in self.focused.read() {
-            returned |= ev.focused;
-        }
-        returned |= self.entered.read().count() > 0;
+        let returned = self.events.focus.iter().any(|focused| *focused) || self.events.cursor_entered;
 
         let Some(cursor) = self
             .windows
@@ -745,10 +701,18 @@ fn sync_cursor_grab(
     cursor.sync(grab);
 }
 
-fn setup_console(
-    mut registry: ResMut<ConsoleRegistry>,
-    mut binds: ResMut<KeyBinds>,
-    weapon_completions: Res<crate::weapon_dispatch::CompletionSlot>,
+pub(crate) fn setup_console(world: &mut World) {
+    let weapon_completions = world.resource::<crate::weapon_dispatch::CompletionSlot>().clone();
+    world.resource_scope(|world, mut registry: Mut<ConsoleRegistry>| {
+        let mut binds = world.resource_mut::<KeyBinds>();
+        setup_console_registry(&mut registry, &mut binds, &weapon_completions);
+    });
+}
+
+fn setup_console_registry(
+    registry: &mut ConsoleRegistry,
+    binds: &mut KeyBinds,
+    weapon_completions: &crate::weapon_dispatch::CompletionSlot,
 ) {
     binds.apply_defaults();
     if registry.resolve("hold").is_none() {
@@ -858,35 +822,35 @@ fn setup_console(
                 .arg(crate::StaticCompleter::new(["all", "reset"])),
         );
     }
-    crate::weapon_dispatch::register_weapon_commands(&mut registry, &weapon_completions);
-    crate::debug_move::register_debug_move_commands(&mut registry);
-    crate::saved_position::register_saved_position_commands(&mut registry);
-    crate::debug_script_mover::register_debug_script_mover_commands(&mut registry);
-    crate::debug_draw_method::register_debug_draw_method_commands(&mut registry);
-    crate::debug_view_proj::register_view_proj_commands(&mut registry);
-    crate::debug_dof::register(&mut registry);
-    crate::debug_glow::register(&mut registry);
-    crate::debug_vision::register(&mut registry);
-    crate::debug_distortion::register(&mut registry);
-    crate::debug_fog::register(&mut registry);
-    crate::debug_smc::register_smc_enable_commands(&mut registry);
-    crate::debug_sm::register_sm_commands(&mut registry);
-    crate::debug_lod::register_lod_ramp_commands(&mut registry);
-    crate::debug_cg_gun::register_cg_gun_commands(&mut registry);
-    crate::debug_cl_yawspeed::register_cl_yawspeed_command(&mut registry);
-    crate::cinematic::register(&mut registry);
-    crate::debug_fx::register_debug_fx_commands(&mut registry);
-    crate::debug_fx_marks::register_fx_mark_commands(&mut registry);
+    crate::weapon_dispatch::register_weapon_commands(registry, weapon_completions);
+    crate::debug_move::register_debug_move_commands(registry);
+    crate::saved_position::register_saved_position_commands(registry);
+    crate::debug_script_mover::register_debug_script_mover_commands(registry);
+    crate::debug_draw_method::register_debug_draw_method_commands(registry);
+    crate::debug_view_proj::register_view_proj_commands(registry);
+    crate::debug_dof::register(registry);
+    crate::debug_glow::register(registry);
+    crate::debug_vision::register(registry);
+    crate::debug_distortion::register(registry);
+    crate::debug_fog::register(registry);
+    crate::debug_smc::register_smc_enable_commands(registry);
+    crate::debug_sm::register_sm_commands(registry);
+    crate::debug_lod::register_lod_ramp_commands(registry);
+    crate::debug_cg_gun::register_cg_gun_commands(registry);
+    crate::debug_cl_yawspeed::register_cl_yawspeed_command(registry);
+    crate::cinematic::register(registry);
+    crate::debug_fx::register_debug_fx_commands(registry);
+    crate::debug_fx_marks::register_fx_mark_commands(registry);
     binds.apply_defaults();
 
     let maps = asset_transport::games_root()
         .map(|root| asset_transport::list_mp_maps(&root))
         .unwrap_or(Vec::new());
-    crate::feature_dispatch::register_feature_commands(&mut registry, &maps);
-    crate::frontend::register(&mut registry);
-    crate::class_menu::register(&mut registry);
-    crate::barracks_menu::register(&mut registry);
-    crate::campaign_menu::register(&mut registry);
+    crate::feature_dispatch::register_feature_commands(registry, &maps);
+    crate::frontend::register(registry);
+    crate::class_menu::register(registry);
+    crate::barracks_menu::register(registry);
+    crate::campaign_menu::register(registry);
 }
 
 fn is_console_input(word: &str) -> bool {
@@ -898,7 +862,7 @@ fn expire_pressed_inputs(time: Res<Time>, mut inputs: ResMut<ConsoleInputState>)
 }
 
 fn handle_input_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut inputs: ResMut<ConsoleInputState>,
     mut binds: ResMut<KeyBinds>,
     mut console: ResMut<ConsoleState>,
@@ -1066,33 +1030,30 @@ fn handle_input_commands(
     }
 }
 
-fn feed_console_keyboard(
-    mut state: ResMut<ConsoleState>,
-    mut writer: MessageWriter<KeyboardInput>,
-    window: Option<Res<WindowRuntime>>,
-) {
+pub fn feed_console_keyboard(world: &mut World, input: &mut frame::input::InputRuntime) {
+    let window = world.contains_resource::<WindowRuntime>();
+    let Some(mut state) = world.get_resource_mut::<ConsoleState>() else {
+        return;
+    };
     state.feed_n = 0;
     let Some(text) = state.pending_feed.take() else {
         return;
     };
-    if !state.open {
-        return;
-    }
-    if window.is_none() {
+    if !state.open || !window {
         return;
     }
     state.feed_n = text.chars().count();
     for ch in text.chars() {
         let logical = Key::Character(ch.to_string().into());
         let commit = Some(ch.to_string());
-        writer.write(KeyboardInput::wrap(frame::input::KeyboardInputValue {
+        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
             key_code: None,
             logical_key: logical.clone(),
             state: ButtonState::Pressed,
             text: commit,
             repeat: false,
         }));
-        writer.write(KeyboardInput::wrap(frame::input::KeyboardInputValue {
+        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
             key_code: None,
             logical_key: logical,
             state: ButtonState::Released,
@@ -1146,7 +1107,7 @@ fn paste(state: &mut ConsoleState, settings: &ConsoleSettings, clipboard: &mut N
 
 fn handle_console_input(
     input: Res<InputFrame>,
-    mut events: MessageReader<KeyboardInput>,
+    events: Res<frame::input::InputEvents>,
     mut state: ResMut<ConsoleState>,
     mut clipboard: ResMut<NativeClipboard>,
     registry: Res<ConsoleRegistry>,
@@ -1159,12 +1120,10 @@ fn handle_console_input(
         state.open = !state.open;
         state.editor.anchor = None;
         clear_scrollback_selection(&mut state);
-        events.clear();
         return;
     }
     if !state.open {
         clear_scrollback_selection(&mut state);
-        events.clear();
         return;
     }
     let control = keys.pressed(KeyCode::ControlLeft)
@@ -1174,7 +1133,7 @@ fn handle_console_input(
         || keys.pressed(KeyCode::ShiftRight)
         || logical_keys.pressed(Key::Named(NamedKey::Shift));
     let mut want_submit = false;
-    for event in events.read().filter(|event| event.state.is_pressed()) {
+    for event in events.keyboard.iter().filter(|event| event.state.is_pressed()) {
         if control {
             match event.key_code {
                 Some(KeyCode::KeyW) => {
@@ -1387,7 +1346,7 @@ fn dispatch_console_command(
     registry: Res<ConsoleRegistry>,
     mut dispatch: ResMut<ConsoleDispatch>,
     mut queue: ResMut<ConsoleCommandQueue>,
-    mut submitted: MessageWriter<ConsoleCommand>,
+    mut submitted: ResMut<crate::ConsoleCommandJournal>,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     scene: Option<Res<WorldScene>>,

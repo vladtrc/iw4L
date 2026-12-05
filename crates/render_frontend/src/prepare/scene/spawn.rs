@@ -158,7 +158,7 @@ impl WorldSpawnJob {
 )]
 pub(crate) fn spawn_world(
     mut commands: Commands,
-    load: Option<Res<assets::LoadRuntime>>,
+    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     mut scene: ResMut<WorldScene>,
     device: Res<render_scene::NativeDevice>,
     queue: Res<render_scene::NativeQueue>,
@@ -394,7 +394,7 @@ pub(crate) fn spawn_world(
             });
         };
         {
-            let value = assets::PreparedSceneModels(scene.map_xmodel_scene_assets.clone());
+            let value = frame::FrameValue::wrap(assets::PreparedSceneModels(scene.map_xmodel_scene_assets.clone()));
             commands.queue(move |world: &mut World| {
                 frame::scope::insert(world, value, frame::MatchScope::Live);
             });
@@ -763,7 +763,7 @@ pub(crate) fn spawn_world(
 
 pub(crate) fn spawn_world_finish(
     mut commands: Commands,
-    load: Option<Res<assets::LoadRuntime>>,
+    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     mut scene: ResMut<WorldScene>,
     device: Res<render_scene::NativeDevice>,
     queue: Res<render_scene::NativeQueue>,
@@ -905,8 +905,8 @@ fn check_skin_support(
     support: Option<Res<render_scene::SkinSupport>>,
     scene: Option<ResMut<WorldScene>>,
     products: (
-        Option<Res<assets::PreparedModelContent>>,
-        Option<Res<assets::PreparedWeapons>>,
+        Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+        Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     ),
     mut checked: ResMut<SkinLimitsChecked>,
     mut failure: ResMut<SkinFailure>,

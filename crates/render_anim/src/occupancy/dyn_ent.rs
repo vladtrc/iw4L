@@ -353,7 +353,7 @@ fn admitted_vis(vis: &PublishedCellVis) -> AdmittedCellVis<'_> {
 fn link_dyn_ent_cells(
     cells: Res<WorldDpvsCells>,
     atpoint: Res<DynAtPointLookup>,
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     mut membership: ResMut<DynEntCellBits>,
     mut vis: ResMut<DynEntPrimaryLightVis>,
     changed: Query<
@@ -501,7 +501,7 @@ pub(super) fn portal_lod_eye(
 }
 
 fn cull_dyn_ent_cell_models(
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     cell_vis: Res<PublishedCellVis>,
     membership: Res<DynEntCellBits>,
@@ -545,7 +545,7 @@ fn cull_dyn_ent_cell_models(
 
 fn pose_dyn_ents(
     cell_vis: Res<PublishedCellVis>,
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     instances: Query<(Entity, &WorldDynEntInstance, &LocalPose, &SceneVisibility)>,
     cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
@@ -656,7 +656,7 @@ struct DynEntDrawPublisher<'w, 's> {
 impl DynEntDrawPublisher<'_, '_> {
     fn publish(
         mut self,
-        catalog: Option<Res<assets::PreparedSceneModels>>,
+        catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -778,7 +778,7 @@ impl DynEntDrawPublisher<'_, '_> {
 
 fn append_dynent_draws(
     publisher: DynEntDrawPublisher,
-    catalog: Option<Res<assets::PreparedSceneModels>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,

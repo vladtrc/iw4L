@@ -31,6 +31,78 @@ pub struct LifecycleTransition<S: Copy + Send + Sync + 'static> {
     pub allow_same_state_transitions: bool,
 }
 
+#[derive(Debug)]
+pub struct TransitionJournal<S: Copy + Send + Sync + 'static> {
+    entries: std::collections::VecDeque<(u64, u64, LifecycleTransition<S>)>,
+    sequence: u64,
+    frame: u64,
+}
+
+impl<S: Copy + Send + Sync + 'static> Default for TransitionJournal<S> {
+    fn default() -> Self {
+        Self {
+            entries: Default::default(),
+            sequence: 0,
+            frame: 0,
+        }
+    }
+}
+
+impl<S: Copy + Send + Sync + 'static> TransitionJournal<S> {
+    pub fn publish(&mut self, transition: LifecycleTransition<S>) {
+        self.sequence += 1;
+        self.entries
+            .push_back((self.sequence, self.frame, transition));
+    }
+
+    pub fn advance_frame(&mut self) {
+        self.frame += 1;
+        while self
+            .entries
+            .front()
+            .is_some_and(|(_, frame, _)| self.frame - *frame > 1)
+        {
+            self.entries.pop_front();
+        }
+    }
+
+    pub fn latest(&self) -> Option<LifecycleTransition<S>> {
+        self.entries.back().map(|(_, _, change)| *change)
+    }
+
+    pub fn read<'a>(
+        &'a self,
+        cursor: &mut TransitionCursor,
+    ) -> impl Iterator<Item = &'a LifecycleTransition<S>> {
+        let previous = cursor.sequence;
+        cursor.sequence = self.sequence;
+        self.entries
+            .iter()
+            .filter(move |(sequence, _, _)| *sequence > previous)
+            .map(|(_, _, change)| change)
+    }
+}
+
+#[derive(Default)]
+pub struct TransitionCursor {
+    sequence: u64,
+}
+
+#[derive(Default)]
+pub struct LifecycleEvents {
+    pub scope: TransitionJournal<MatchScope>,
+    pub round: TransitionJournal<RoundPhase>,
+    pub timeline: TransitionJournal<Timeline>,
+}
+
+impl LifecycleEvents {
+    pub fn advance_frame(&mut self) {
+        self.scope.advance_frame();
+        self.round.advance_frame();
+        self.timeline.advance_frame();
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScopeBoundaries {
     pub live_scope: bool,
@@ -221,9 +293,6 @@ pub struct LifecycleState {
     pub scope: MatchScope,
     pub round: Option<RoundPhase>,
     pub timeline: Option<Timeline>,
-    pending_scope: Option<MatchScope>,
-    pending_round: Option<RoundPhase>,
-    pending_timeline: Option<Timeline>,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -233,31 +302,19 @@ pub struct LifecycleChanges {
     pub timeline: Option<Timeline>,
 }
 
-impl LifecycleState {
+impl LifecycleChanges {
     pub fn request_scope(&mut self, scope: MatchScope) {
-        self.pending_scope = Some(scope);
+        self.scope = Some(scope);
     }
     pub fn request_round(&mut self, round: RoundPhase) {
-        self.pending_round = Some(round);
+        self.round = Some(round);
     }
     pub fn request_timeline(&mut self, timeline: Timeline) {
-        self.pending_timeline = Some(timeline);
+        self.timeline = Some(timeline);
     }
-    pub fn pending_scope(&self) -> Option<MatchScope> {
-        self.pending_scope
-    }
-    pub fn take_requests(&mut self) -> LifecycleChanges {
-        LifecycleChanges {
-            scope: self.pending_scope.take(),
-            round: self.pending_round.take(),
-            timeline: self.pending_timeline.take(),
-        }
-    }
-    pub fn commit(&mut self) -> LifecycleChanges {
-        let changes = self.take_requests();
-        self.apply_changes(changes);
-        changes
-    }
+}
+
+impl LifecycleState {
     pub fn apply_changes(&mut self, changes: LifecycleChanges) {
         if let Some(next) = changes.scope {
             if next != self.scope {
@@ -283,19 +340,21 @@ mod lifecycle_tests {
     #[test]
     fn live_children_are_owned_by_match_lifetime() {
         let mut state = LifecycleState::default();
-        state.request_scope(MatchScope::Live);
-        assert_eq!(state.commit().scope, Some(MatchScope::Live));
+        let mut requests = LifecycleChanges::default();
+        requests.request_scope(MatchScope::Live);
+        state.apply_changes(std::mem::take(&mut requests));
         assert_eq!(state.round, Some(RoundPhase::Between));
         assert_eq!(state.timeline, Some(Timeline::Live));
-        state.request_round(RoundPhase::Playing);
-        state.request_timeline(Timeline::Killcam);
-        state.commit();
+        requests.request_round(RoundPhase::Playing);
+        requests.request_timeline(Timeline::Killcam);
+        state.apply_changes(std::mem::take(&mut requests));
         assert_eq!(state.round, Some(RoundPhase::Playing));
         assert_eq!(state.timeline, Some(Timeline::Killcam));
-        state.request_timeline(Timeline::Killcam);
-        assert_eq!(state.commit().timeline, Some(Timeline::Killcam)); // an explicit restart
-        state.request_scope(MatchScope::Loading);
-        state.commit();
+        requests.request_timeline(Timeline::Killcam);
+        assert_eq!(requests.timeline, Some(Timeline::Killcam));
+        state.apply_changes(std::mem::take(&mut requests));
+        requests.request_scope(MatchScope::Loading);
+        state.apply_changes(std::mem::take(&mut requests));
         assert_eq!(state.round, None);
         assert_eq!(state.timeline, None);
     }

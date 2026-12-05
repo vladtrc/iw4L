@@ -111,21 +111,22 @@ fn change_page(page: &mut usize, command: &ConsoleCommand, len: usize) {
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn route(
-    mut events: MessageReader<ConsoleCommand>,
-    (mut returned, scope, match_scope): (
-        MessageReader<frame::LifecycleTransition<frame::MatchScope>>,
+    mut events: crate::ConsoleCommandReader,
+    (returned, mut returned_cursor, scope, match_scope): (
+        Res<frame::LifecycleEvents>,
+        Local<frame::TransitionCursor>,
         Res<session::ScopeControl>,
         Res<frame::LifecycleState>,
     ),
     mut commands: Commands,
     mut dvars: ResMut<UiMenuDvars>,
     mut party: ResMut<UiPartyState>,
-    mut menus: MessageWriter<UiMenuRequest>,
+    mut menus: ResMut<frame::UiQueue<UiMenuRequest>>,
     mut transition: ResMut<session::SessionSwapRequest>,
     (maps, identity): (Res<ui::MenuMapList>, Res<frame::LaunchIdentity>),
     presentation: Option<Res<ui::frontend::maps::MapPresentation>>,
     settings: Res<frame::GameSettings>,
-    frontend: Option<Res<assets::FrontendContent>>,
+    frontend: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
     mut services: LobbyServices,
     mut cheats: Option<ResMut<sim::HostCheats>>,
     mut state: Local<FrontendState>,
@@ -140,8 +141,8 @@ pub(crate) fn route(
     let mut returned_in_menu = false;
     let mut match_ended = true;
     let mut left_session = false;
-    for fact in returned
-        .read()
+    for fact in returned.scope
+        .read(&mut returned_cursor)
         .filter(|event| event.exited.is_some() && event.entered == Some(frame::MatchScope::Absent))
     {
         returned_from_world |= fact.exited == Some(frame::MatchScope::Live);
@@ -421,10 +422,10 @@ pub(crate) fn route(
                         .ok_or("Invalid singleplayer mode")?;
                     state.sp_page = 0;
                     state.sp_hover = 0;
-                    menus.write(UiMenuRequest::wrap(frame::UiMenuRequestValue::Focus {
+                    menus.write(frame::UiMenuRequestValue::Focus {
                         menu: "singleplayer".into(),
                         item: format!("sp_mode_{}", state.sp_mode),
-                    }));
+                    });
                     dvars.set("ui_frontend_status", "");
                 }
                 "ui_sp_page" => {
@@ -967,16 +968,16 @@ pub(crate) fn route(
                 state.browser_page = index / PAGE_SIZE;
                 let row = index % PAGE_SIZE;
                 if focused_row != Some(row) {
-                    menus.write(UiMenuRequest::wrap(frame::UiMenuRequestValue::Focus {
+                    menus.write(frame::UiMenuRequestValue::Focus {
                         menu: "find_lobbies".into(),
                         item: format!("row{row}"),
-                    }));
+                    });
                 }
             } else {
-                menus.write(UiMenuRequest::wrap(frame::UiMenuRequestValue::Focus {
+                menus.write(frame::UiMenuRequestValue::Focus {
                     menu: "find_lobbies".into(),
                     item: "back".into(),
-                }));
+                });
             }
         }
         state.browser_page = state

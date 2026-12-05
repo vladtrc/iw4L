@@ -6,33 +6,70 @@ use net::{MasterBridge, MasterBridgeState};
 
 const LEAVE_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);
 
-#[derive(Resource)]
-pub(crate) struct PendingExit(i32);
+#[derive(Default)]
+pub struct ConsoleTailRuntime {
+    enabled: bool,
+    exit_processed: bool,
+    settings: crate::user_settings::UserSettingsPersistence,
+    profile: crate::local_profile::ProfilePersistence,
+}
 
-pub(crate) fn request_exit(
-    mut exit: MessageReader<AppExit>,
-    bridge: Option<Res<MasterBridge>>,
-    mut commands: Commands,
-) {
-    let Some(code) = exit.read().last().map(|exit| match exit {
-        AppExit::Success => 0,
-        AppExit::Error(code) => i32::from(code.get()),
-    }) else {
-        return;
-    };
-    if let Some(bridge) = bridge {
-        leave_master(&bridge);
+impl ConsoleTailRuntime {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..Default::default()
+        }
     }
-    commands.insert_resource(PendingExit(code));
+
+    pub fn initialize(&mut self, world: &mut World) {
+        if !self.enabled {
+            return;
+        }
+        crate::plugin::setup_console(world);
+        self.settings.load(world);
+        world
+            .run_system_cached(crate::local_input::sync)
+            .expect("initialize input bindings");
+        self.profile.load(world);
+        world
+            .run_system_cached(crate::local_account::load)
+            .expect("load local account");
+    }
+
+    pub fn save_settings(&mut self, world: &mut World) {
+        if self.enabled {
+            self.settings.save(world);
+        }
+    }
+
+    pub fn update(&mut self, world: &mut World, code: Option<i32>) -> Option<i32> {
+        if !self.enabled {
+            return None;
+        }
+        if code.is_some() && self.exit_processed {
+            return code;
+        }
+        if code.is_some() {
+            if let Some(bridge) = world.get_resource::<MasterBridge>() {
+                leave_master(bridge);
+            }
+        }
+        self.profile.save(world);
+        world
+            .run_system_cached(crate::local_account::save)
+            .expect("save local account");
+        if code.is_some() {
+            silence_audio(world);
+            self.exit_processed = true;
+        }
+        code
+    }
 }
 
 const AUDIO_FADE: std::time::Duration = std::time::Duration::from_millis(60);
 
-pub(crate) fn exit_process(world: &mut World) {
-    let Some(PendingExit(code)) = world.remove_resource::<PendingExit>() else {
-        return;
-    };
-    silence_audio(world);
+pub fn finish_exit(code: i32) -> ! {
     diag::lifecycle_boundary("process_exit", &format!(" code={code}"));
     diag::flush();
     let _ = std::io::stdout().flush();

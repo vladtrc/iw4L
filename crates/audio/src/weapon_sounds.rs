@@ -11,7 +11,7 @@ use crate::{AudioRuntime, SoundBank, WeaponSound};
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct WeaponSoundOutput<'w> {
-    weapons: Option<Res<'w, PreparedWeapons>>,
+    weapons: Option<Res<'w, frame::FrameValue<PreparedWeapons>>>,
     bank: Option<Res<'w, SoundBank>>,
     sounds: MessageWriter<'w, WeaponSound>,
 }

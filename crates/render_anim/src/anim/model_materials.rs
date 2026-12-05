@@ -169,9 +169,9 @@ pub struct ModelMaterialAdmission<'w> {
 impl ModelMaterialAdmission<'_> {
     fn prepare(
         mut self,
-        models: Option<Res<assets::PreparedModelContent>>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
-        scene_models: Option<Res<assets::PreparedSceneModels>>,
+        models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+        scene_models: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     ) {
         if self.tess.material_images.is_empty() {
             if self.prepared.owner.is_some() {
@@ -384,9 +384,9 @@ impl ModelMaterialAdmission<'_> {
 }
 
 pub fn prepare_model_materials(
-    models: Option<Res<assets::PreparedModelContent>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    scene_models: Option<Res<assets::PreparedSceneModels>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    scene_models: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     admission: ModelMaterialAdmission,
 ) {
     admission.prepare(models, weapons, scene_models);

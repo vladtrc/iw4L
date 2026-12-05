@@ -3,7 +3,6 @@ use std::time::{Duration, Instant};
 
 use asset_transport::progress::LoadProgress;
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 pub struct LoadingScreen {
     pub progress: LoadProgress,
     pub(crate) title: String,
@@ -110,7 +109,6 @@ impl LoadingScreen {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug)]
 pub struct LoadingPreviewSource {
     pub path: PathBuf,

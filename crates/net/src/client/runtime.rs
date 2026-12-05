@@ -593,7 +593,8 @@ fn select_timeline(
     received: Res<ReceivedTicks>,
     adopted: Res<LastAdoptedSnapshot>,
     local: Res<LocalPresentClient>,
-    mut native: ResMut<frame::LifecycleState>,
+    native: Res<frame::LifecycleState>,
+    mut requests: ResMut<frame::LifecycleRequests>,
 ) {
     let Some(tick) = received.0.iter().rev().find(|tick| {
         adopted
@@ -624,7 +625,7 @@ fn select_timeline(
             );
             ctx.arg("to", selected as i64);
         });
-        native.request_timeline(selected);
+        requests.request_timeline(selected);
     }
 }
 

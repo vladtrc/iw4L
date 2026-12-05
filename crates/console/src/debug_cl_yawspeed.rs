@@ -2,7 +2,7 @@ use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use net::ClientActionInput;
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_cl_yawspeed_command(registry: &mut ConsoleRegistry) {
     if registry.resolve("cl_yawspeed").is_none() {
@@ -14,7 +14,7 @@ pub(crate) fn register_cl_yawspeed_command(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_cl_yawspeed_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     mut line: ResMut<ConsoleLine>,

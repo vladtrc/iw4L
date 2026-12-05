@@ -150,7 +150,6 @@ impl Plugin for TheaterPlugin {
                     .in_set(ClientSet::Diag)
                     .after(console::ConsoleDispatchSet),
             )
-            .add_systems(Startup, register_command)
             .add_systems(Update, select_player.in_set(ClientSet::Input))
             .add_systems(
                 Update,
@@ -176,9 +175,7 @@ impl Plugin for TheaterPlugin {
                         .run_system_cached(release_editor)
                         .expect("lifecycle release_editor");
                 },
-            )
-            .add_systems(First, (sync_hud, clear_camera_without_replay).chain())
-            .add_systems(PostUpdate, capture_previews);
+            );
         crate::browser::register(app);
         crate::navigation::register(app);
     }
@@ -188,7 +185,7 @@ fn release_editor(
     mut state: ResMut<TheaterState>,
     mut pending: ResMut<replay::PendingReplayArm>,
     mut browser: ResMut<Browser>,
-    mut menus: MessageWriter<frame::UiMenuRequest>,
+    mut menus: ResMut<frame::UiQueue<frame::UiMenuRequest>>,
     (mut overlay, mut pointer, mut hud, mut camera): (
         ResMut<frame::UiOverlayInput>,
         ResMut<frame::UiPointerFree>,
@@ -268,7 +265,9 @@ fn attach_editor(
     }
 }
 
-fn register_command(mut registry: ResMut<console::ConsoleRegistry>) {
+pub fn register_command(world: &mut World) {
+    if !world.contains_resource::<TheaterState>() { return; }
+    let Some(mut registry) = world.get_resource_mut::<console::ConsoleRegistry>() else { return; };
     registry.register(
         console::CommandSpec::new("ui_theater").usage("ui_theater — open the saved film library"),
     );
@@ -276,12 +275,12 @@ fn register_command(mut registry: ResMut<console::ConsoleRegistry>) {
 }
 
 fn route_commands(
-    mut events: MessageReader<console::ConsoleCommand>,
+    mut events: console::ConsoleCommandReader,
     mut state: ResMut<TheaterState>,
     mut browser: ResMut<Browser>,
     screen: Res<AppScreen>,
     identity: Option<Res<frame::LaunchIdentity>>,
-    mut menus: MessageWriter<frame::UiMenuRequest>,
+    mut menus: ResMut<frame::UiQueue<frame::UiMenuRequest>>,
 ) {
     for command in events.read() {
         if command.name == "ui_theater"
@@ -1087,27 +1086,20 @@ fn update_camera(
     presented.set_external_camera(true);
 }
 
-fn sync_hud(
-    browser: Res<Browser>,
-    screen: Res<AppScreen>,
-    mut overlay: ResMut<frame::UiOverlayInput>,
-    state: Res<TheaterState>,
-    playback: Option<Res<ReplayPlayback>>,
-    mut hud: ResMut<frame::HudDraw>,
-    mut pointer: ResMut<frame::UiPointerFree>,
-) {
-    overlay.0 = (browser.open && *screen == AppScreen::MainMenu)
-        || (state.active && playback.is_some() && *screen == AppScreen::InGame);
-    hud.0 = !state.active || playback.is_none() || state.show_hud;
-    pointer.0 = state.active && playback.is_some() && state.show_controls;
-}
-
-fn clear_camera_without_replay(
-    playback: Option<Res<ReplayPlayback>>,
-    mut camera: ResMut<SimCamera>,
-) {
-    if playback.is_none() {
-        camera.view_override = None;
+pub fn publish_editor_state(world: &mut World) {
+    let Some(state) = world.get_resource::<TheaterState>() else { return; };
+    let browser_open = world.resource::<Browser>().open;
+    let screen = *world.resource::<AppScreen>();
+    let playback = world.contains_resource::<ReplayPlayback>();
+    let overlay = (browser_open && screen == AppScreen::MainMenu)
+        || (state.active && playback && screen == AppScreen::InGame);
+    let hud = !state.active || !playback || state.show_hud;
+    let pointer = state.active && playback && state.show_controls;
+    world.resource_mut::<frame::UiOverlayInput>().0 = overlay;
+    world.resource_mut::<frame::HudDraw>().0 = hud;
+    world.resource_mut::<frame::UiPointerFree>().0 = pointer;
+    if !playback {
+        world.resource_mut::<SimCamera>().view_override = None;
     }
 }
 
@@ -1625,87 +1617,116 @@ fn arm_capture(state: &mut TheaterState, paths: Vec<PathBuf>) -> Result<(), Stri
     Ok(())
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct PreviewMedia<'w, 's> {
-    recorder: Res<'w, replay::ReplaySession>,
-    previous: Local<'s, Option<PathBuf>>,
-    played: Local<'s, Option<PathBuf>>,
-    playback: Option<Res<'w, ReplayPlayback>>,
+#[derive(Default)]
+pub struct PreviewCaptureRuntime {
+    previous: Option<PathBuf>,
+    played: Option<PathBuf>,
+    events: frame::journal::JournalCursor,
 }
 
-fn capture_previews(
-    mut state: ResMut<TheaterState>,
-    mut media: PreviewMedia,
-    active: Option<Res<net::GameActive>>,
-    console: Res<console::ConsoleState>,
-    mut events: MessageReader<console::ConsoleCommand>,
-    identity: Option<Res<frame::LaunchIdentity>>,
-    mut capture: ResMut<render::diag::capture::CaptureQueue>,
-) {
-    if let Some(clean) = state.capture.as_mut() {
-        if clean.frames_left > 0 {
-            clean.frames_left -= 1;
-        } else if !clean.queued && !console.open {
-            for path in &clean.paths {
-                if let Some(parent) = path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
-                capture.push(render::diag::capture::CaptureRequest {
-                    path: path.clone(),
-                    exit_after_capture: false,
-                    any_screen: false,
-                });
-            }
-            clean.queued = true;
-        } else if clean.queued && capture.owed_at_exit() == (0, 0) {
-            let controls = clean.controls;
-            let hud = clean.hud;
-            state.show_controls = controls;
-            state.show_hud = hud;
-            state.capture = None;
+impl PreviewCaptureRuntime {
+    pub fn update(&mut self, world: &mut World) {
+        if !world.contains_resource::<TheaterState>() {
+            return;
         }
-    }
-    if !console.open
-        && state.capture.is_none()
-        && let Some(playback) = media.playback.as_ref()
-        && state.active
-        && active.is_some_and(|active| active.0)
-        && media.played.as_deref() != Some(playback.path())
-    {
-        let path = playback.path().to_path_buf();
-        if !path.with_extension("png").is_file() {
-            let _ = arm_capture(&mut state, vec![path.with_extension("png")]);
-        }
-        *media.played = Some(path);
-    }
-    if media.playback.is_none() {
-        *media.played = None;
-    }
-    if let Some(recording) = media.recorder.0.as_ref() {
-        if !console.open && media.previous.as_deref() != Some(recording.path()) {
-            let path = recording.path().to_path_buf();
-            capture.push(render::diag::capture::CaptureRequest {
-                path: path.with_extension("png"),
-                exit_after_capture: false,
-                any_screen: false,
+        world.resource_scope(|world, mut state: Mut<TheaterState>| {
+            world.resource_scope(|world, mut capture: Mut<render::diag::capture::CaptureQueue>| {
+                let console = world.resource::<console::ConsoleState>();
+                let recorder = world.resource::<replay::ReplaySession>();
+                let playback = world.get_resource::<ReplayPlayback>();
+                let active = world.get_resource::<net::GameActive>();
+                let identity = world.get_resource::<frame::LaunchIdentity>();
+                let events = world.resource::<console::ConsoleCommandJournal>();
+                self.capture(
+                    &mut state,
+                    &mut capture,
+                    console.open,
+                    recorder,
+                    playback,
+                    active,
+                    identity,
+                    events,
+                );
             });
-            *media.previous = Some(path);
-        }
-    } else {
-        *media.previous = None;
+        });
     }
-    for event in events.read() {
-        if event.name == "clip"
-            && event.args.is_empty()
-            && let Some(identity) = identity.as_ref()
+
+    fn capture(
+        &mut self,
+        state: &mut TheaterState,
+        capture: &mut render::diag::capture::CaptureQueue,
+        console_open: bool,
+        recorder: &replay::ReplaySession,
+        playback: Option<&ReplayPlayback>,
+        active: Option<&net::GameActive>,
+        identity: Option<&frame::LaunchIdentity>,
+        events: &console::ConsoleCommandJournal,
+    ) {
+        if let Some(clean) = state.capture.as_mut() {
+            if clean.frames_left > 0 {
+                clean.frames_left -= 1;
+            } else if !clean.queued && !console_open {
+                for path in &clean.paths {
+                    if let Some(parent) = path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    capture.push(render::diag::capture::CaptureRequest {
+                        path: path.clone(),
+                        exit_after_capture: false,
+                        any_screen: false,
+                    });
+                }
+                clean.queued = true;
+            } else if clean.queued && capture.owed_at_exit() == (0, 0) {
+                let controls = clean.controls;
+                let hud = clean.hud;
+                state.show_controls = controls;
+                state.show_hud = hud;
+                state.capture = None;
+            }
+        }
+        if !console_open
+            && state.capture.is_none()
+            && let Some(playback) = playback
+            && state.active
+            && active.is_some_and(|active| active.0)
+            && self.played.as_deref() != Some(playback.path())
         {
-            let path = replay::resolve_playback_path(&identity.artifacts, "LATEST");
-            if path.is_file() {
+            let path = playback.path().to_path_buf();
+            if !path.with_extension("png").is_file() {
+                let _ = arm_capture(state, vec![path.with_extension("png")]);
+            }
+            self.played = Some(path);
+        }
+        if playback.is_none() {
+            self.played = None;
+        }
+        if let Some(recording) = recorder.0.as_ref() {
+            if !console_open && self.previous.as_deref() != Some(recording.path()) {
+                let path = recording.path().to_path_buf();
                 capture.push(render::diag::capture::CaptureRequest {
                     path: path.with_extension("png"),
                     exit_after_capture: false,
                     any_screen: false,
                 });
+                self.previous = Some(path);
+            }
+        } else {
+            self.previous = None;
+        }
+        for event in events.read(&mut self.events) {
+            if event.name == "clip"
+                && event.args.is_empty()
+                && let Some(identity) = identity
+            {
+                let path = replay::resolve_playback_path(&identity.artifacts, "LATEST");
+                if path.is_file() {
+                    capture.push(render::diag::capture::CaptureRequest {
+                        path: path.with_extension("png"),
+                        exit_after_capture: false,
+                        any_screen: false,
+                    });
+                }
             }
         }
     }

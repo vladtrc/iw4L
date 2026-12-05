@@ -1,6 +1,8 @@
-use bevy_ecs::prelude::{Message, Resource};
+use bevy_ecs::prelude::{Local, Res, Resource};
+use bevy_ecs::system::SystemParam;
+use frame::journal::{EventJournal, JournalCursor};
 
-#[derive(Debug, Clone, PartialEq, Eq, Message)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleCommand {
     pub name: String,
     pub args: Vec<String>,
@@ -126,5 +128,19 @@ impl ConsoleQueue {
 
     pub fn drain(&mut self) -> Vec<ConsoleCommand> {
         core::mem::take(&mut self.pending)
+    }
+}
+
+pub type ConsoleCommandJournal = frame::FrameValue<EventJournal<ConsoleCommand>>;
+
+#[derive(SystemParam)]
+pub struct ConsoleCommandReader<'w, 's> {
+    journal: Res<'w, ConsoleCommandJournal>,
+    cursor: Local<'s, JournalCursor>,
+}
+
+impl ConsoleCommandReader<'_, '_> {
+    pub fn read(&mut self) -> impl Iterator<Item = &ConsoleCommand> {
+        self.journal.read(&mut self.cursor)
     }
 }

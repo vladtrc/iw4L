@@ -199,7 +199,7 @@ fn paint(
 
 #[derive(bevy_ecs::system::SystemParam)]
 struct Display<'w> {
-    catalog: Option<Res<'w, assets::SessionPresentation>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     surface: Res<'w, Hud2dSurface>,
     clock: Res<'w, net::FrameClock>,
     stance: ResMut<'w, StanceDisplay>,
@@ -207,7 +207,7 @@ struct Display<'w> {
     hud_images: ResMut<'w, HudImages>,
     gpu: crate::images::HudGpuAccess<'w>,
     input: Option<Res<'w, frame::HudInputView>>,
-    weapons: Option<Res<'w, assets::PreparedWeapons>>,
+    weapons: Option<Res<'w, frame::FrameValue<assets::PreparedWeapons>>>,
 }
 
 fn update(mut display: Display, presentation: net::LocalPresentation) {

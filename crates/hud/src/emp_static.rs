@@ -9,7 +9,7 @@ const EMP_STATIC_VIS: &str = "op 16 op 138 op 1";
 
 pub(crate) fn update(
     surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<assets::FrontendContent>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
     presentation: net::LocalPresentation,
     view: Option<Res<frame::ViewSubject>>,
     mut pass: ResMut<HudTessPass>,

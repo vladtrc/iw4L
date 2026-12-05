@@ -27,7 +27,6 @@ pub struct MatchLoadAccepted {
 
 /// Single owner of the request lifecycle. The last process remains readable
 /// after completion; only the pending request and accepted walk are transient.
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Default)]
 pub struct LoadRuntime {
     pub request: Option<MatchLoadRequest>,
@@ -70,7 +69,6 @@ impl LoadRuntime {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 pub struct PreparedMatchSound {
     pub namespace: asset_core::FamilyId,
     pub match_key: runtime_contracts::MatchKey,

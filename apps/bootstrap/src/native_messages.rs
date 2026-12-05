@@ -13,7 +13,7 @@ pub(crate) struct NativeMessageRuntime {
 
 impl NativeMessageRuntime {
     pub fn take(world: &mut World) -> Self {
-        world.schedule_scope(First, |world, schedule| {
+        let _ = world.try_schedule_scope(First, |world, schedule| {
             schedule
                 .remove_systems_in_set(
                     MessageUpdateSystems,
@@ -31,6 +31,9 @@ impl NativeMessageRuntime {
             .is_none_or(|registry| registry.should_update != ShouldUpdateMessages::Waiting);
         if !ready {
             return;
+        }
+        if let Some(mut commands) = world.get_resource_mut::<console::ConsoleCommandJournal>() {
+            commands.advance();
         }
         world.try_resource_scope(|world, mut registry: Mut<MessageRegistry>| {
             registry.run_updates(world, self.last_change_tick);

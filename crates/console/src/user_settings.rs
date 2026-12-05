@@ -2,8 +2,8 @@ use std::{fs, path::PathBuf};
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
+use frame::input::{InputFrame, KeyCode};
 use tracing::warn;
-use frame::input::{InputFrame, KeyCode, MouseWheel};
 
 use crate::{BindButton, KeyBinds, binds::wheel_button, display_button};
 
@@ -13,55 +13,60 @@ pub(crate) struct PendingMenuBinding {
     armed: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct UserSettingsPersistence {
     path: Option<PathBuf>,
     last_payload: Option<String>,
+    last_tick: Option<bevy_ecs::change_detection::Tick>,
 }
 
-pub(crate) fn load_user_settings(
-    identity: Res<ui::LaunchIdentity>,
-    mut settings: ResMut<frame::GameSettings>,
-    mut binds: ResMut<KeyBinds>,
-    mut persistence: ResMut<UserSettingsPersistence>,
-) {
-    let Some(path) = settings_path(&identity.artifacts) else {
-        warn!("no HOME or XDG_CONFIG_HOME; user settings are session-only");
-        return;
-    };
-    persistence.path = Some(path.clone());
-    match fs::read_to_string(&path) {
-        Ok(source) => {
-            parse_settings(&source, &mut settings, &mut binds);
-            persistence.last_payload = Some(source);
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => {
-            // Do not replace settings we could not read with session defaults.
-            persistence.path = None;
-            warn!(
-                "could not read {}: {error}; user settings are session-only, file preserved",
-                path.display()
-            );
-        }
-    }
-    settings.sanitize();
-    if persistence.last_payload.is_none() {
-        persistence.last_payload = Some(serialize_settings(&settings, &binds));
+impl UserSettingsPersistence {
+    pub(crate) fn load(&mut self, world: &mut World) {
+        let path = world
+            .get_resource::<ui::LaunchIdentity>()
+            .and_then(|identity| settings_path(&identity.artifacts));
+        let Some(path) = path else {
+            warn!("no HOME or XDG_CONFIG_HOME; user settings are session-only");
+            return;
+        };
+        world.resource_scope(|world, mut settings: Mut<frame::GameSettings>| {
+            let mut binds = world.resource_mut::<KeyBinds>();
+            self.path = Some(path.clone());
+            match fs::read_to_string(&path) {
+                Ok(source) => {
+                    parse_settings(&source, &mut settings, &mut binds);
+                    self.last_payload = Some(source);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                Err(error) => {
+                    // Do not replace settings we could not read with session defaults.
+                    self.path = None;
+                    warn!(
+                        "could not read {}: {error}; user settings are session-only, file preserved",
+                        path.display()
+                    );
+                }
+            }
+            settings.sanitize();
+            if self.last_payload.is_none() {
+                self.last_payload = Some(serialize_settings(&settings, &binds));
+            }
+        });
     }
 }
 
 #[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct MenuBindingInputs<'w, 's> {
+pub(crate) struct MenuBindingInputs<'w> {
     input: Res<'w, InputFrame>,
-    wheel: MessageReader<'w, 's, MouseWheel>,
+    events: Res<'w, frame::input::InputEvents>,
     gamepad: crate::gamepad::ActiveGamepad<'w>,
 }
 
-impl MenuBindingInputs<'_, '_> {
+impl MenuBindingInputs<'_> {
     fn take_wheel(&mut self) -> Option<BindButton> {
-        self.wheel
-            .read()
+        self.events
+            .wheel
+            .iter()
             .fold(None, |first, event| first.or_else(|| wheel_button(event.y)))
     }
 
@@ -103,7 +108,7 @@ impl MenuBindingInputs<'_, '_> {
 }
 
 pub(crate) fn consume_menu_binding(
-    mut intents: MessageReader<frame::UiBindRequest>,
+    mut intents: ResMut<frame::UiQueue<frame::UiBindRequest>>,
     mut input: MenuBindingInputs,
     mut settings: ResMut<frame::GameSettings>,
     mut pending: ResMut<PendingMenuBinding>,
@@ -264,34 +269,43 @@ pub(crate) fn sync_player_name(
     }
 }
 
-pub(crate) fn save_user_settings(
-    settings: Res<frame::GameSettings>,
-    binds: Res<KeyBinds>,
-    mut persistence: ResMut<UserSettingsPersistence>,
-) {
-    if !settings.is_changed() && !binds.is_changed() {
-        return;
+impl UserSettingsPersistence {
+    pub(crate) fn save(&mut self, world: &World) {
+        let Some(settings) = world.get_resource_ref::<frame::GameSettings>() else {
+            return;
+        };
+        let Some(binds) = world.get_resource_ref::<KeyBinds>() else {
+            return;
+        };
+        let now = world.read_change_tick();
+        if let Some(previous) = self.last_tick.replace(now) {
+            if !settings.last_changed().is_newer_than(previous, now)
+                && !binds.last_changed().is_newer_than(previous, now)
+            {
+                return;
+            }
+        }
+        let payload = serialize_settings(&settings, &binds);
+        if self.last_payload.as_deref() == Some(payload.as_str()) {
+            return;
+        }
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let Some(parent) = path.parent() else { return };
+        if let Err(error) = fs::create_dir_all(parent) {
+            warn!("could not create {}: {error}", parent.display());
+            return;
+        }
+        let temporary = path.with_extension("cfg.tmp");
+        if let Err(error) =
+            fs::write(&temporary, payload.as_bytes()).and_then(|()| fs::rename(&temporary, &path))
+        {
+            warn!("could not atomically save {}: {error}", path.display());
+            return;
+        }
+        self.last_payload = Some(payload);
     }
-    let payload = serialize_settings(&settings, &binds);
-    if persistence.last_payload.as_deref() == Some(payload.as_str()) {
-        return;
-    }
-    let Some(path) = persistence.path.clone() else {
-        return;
-    };
-    let Some(parent) = path.parent() else { return };
-    if let Err(error) = fs::create_dir_all(parent) {
-        warn!("could not create {}: {error}", parent.display());
-        return;
-    }
-    let temporary = path.with_extension("cfg.tmp");
-    if let Err(error) =
-        fs::write(&temporary, payload.as_bytes()).and_then(|()| fs::rename(&temporary, &path))
-    {
-        warn!("could not atomically save {}: {error}", path.display());
-        return;
-    }
-    persistence.last_payload = Some(payload);
 }
 
 pub(crate) fn settings_path(artifacts: &std::path::Path) -> Option<PathBuf> {
@@ -509,7 +523,7 @@ fn parse_settings(source: &str, settings: &mut frame::GameSettings, binds: &mut 
 }
 
 pub(crate) fn native_menu_settings(
-    mut events: MessageReader<crate::ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut settings: ResMut<frame::GameSettings>,
     mut dvars: ResMut<frame::UiMenuDvars>,
     mut shadows: ResMut<render_frontend::prepare::scene::view_parms::SmEnableDvar>,

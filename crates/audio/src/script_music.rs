@@ -16,7 +16,7 @@ pub(crate) struct ScriptMusicPlayback {
 pub(crate) fn update_script_music(
     ready: Res<crate::AudioReady>,
     mut cues: TrackedCuePlayback,
-    loading: Option<Res<assets::LoadingScreen>>,
+    loading: Option<Res<frame::FrameValue<assets::LoadingScreen>>>,
     mut events: MessageReader<net::SvcScriptAudio>,
     bank: Option<Res<SoundBank>>,
     mut playback: ResMut<ScriptMusicPlayback>,

@@ -163,10 +163,5 @@ impl Plugin for RenderAssemblePlugin {
             )
                 .in_set(net::ClientSet::Present),
         );
-        app.add_systems(
-            PostUpdate,
-            crate::assemble::drawsurf::log_probe_index_census
-                .in_set(frame::InMatch),
-        );
     }
 }

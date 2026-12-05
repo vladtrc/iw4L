@@ -17,12 +17,15 @@ pub(crate) fn accepts_install(world: &World, key: frame::MatchKey) -> bool {
                 }))
 }
 
-fn resolve_scope(world: &mut World) {
-    let decision = world.resource_mut::<ScopeControl>().take_decision();
+pub fn resolve_scope(world: &mut World) {
+    let Some(mut control) = world.get_resource_mut::<ScopeControl>() else {
+        return;
+    };
+    let decision = control.take_decision();
     if let Some(target) = decision.target {
         if target == MatchScope::Absent {
             if let Some(request) = world
-                .get_resource_mut::<assets::LoadRuntime>()
+                .get_resource_mut::<frame::FrameValue<assets::LoadRuntime>>()
                 .and_then(|mut load| load.request.take())
             {
                 request.progress.cancel();
@@ -73,14 +76,14 @@ fn resolve_scope(world: &mut World) {
             }
         }
         world
-            .resource_mut::<frame::LifecycleState>()
+            .resource_mut::<frame::LifecycleRequests>()
             .request_scope(target);
     }
     if let Some(round) = decision.round
         && world.resource::<frame::LifecycleState>().round.is_some()
     {
         world
-            .resource_mut::<frame::LifecycleState>()
+            .resource_mut::<frame::LifecycleRequests>()
             .request_round(round);
     }
 }
@@ -96,7 +99,7 @@ fn announce_install(world: &mut World) {
     if key.is_none_or(|key| !accepts_install(world, key)) {
         world.resource_mut::<frame::Retiring>().hand_over(queue);
         world
-            .resource_mut::<frame::LifecycleState>()
+            .resource_mut::<frame::LifecycleRequests>()
             .request_scope(MatchScope::Loading);
         return;
     }
@@ -122,26 +125,9 @@ pub(crate) fn register(app: &mut App) {
                 .in_set(frame::ClientSet::Present)
                 .after(net::publish_presented),
         )
-        .add_systems(Last, resolve_scope)
-        .on_scope_enter(MatchScope::Live, frame::ScopeEnterPhase::Derive, |world| {
-            world
-                .run_system_cached(publish_ui_images)
-                .expect("lifecycle publish_ui_images");
-        })
-        .on_scope_exit(MatchScope::Live, |world| {
-            world
-                .run_system_cached(release_ui_images)
-                .expect("lifecycle release_ui_images");
-        })
-        .on_scope_enter(
-            MatchScope::Live,
-            frame::ScopeEnterPhase::Announce,
-            |world| {
-                world
-                    .run_system_cached(announce_install)
-                    .expect("lifecycle announce_install");
-            },
-        );
+        .on_scope_enter(MatchScope::Live, frame::ScopeEnterPhase::Derive, publish_ui_images)
+        .on_scope_exit(MatchScope::Live, release_ui_images)
+        .on_scope_enter(MatchScope::Live, frame::ScopeEnterPhase::Announce, announce_install);
 }
 
 #[derive(Resource, Default)]
@@ -173,14 +159,14 @@ pub(crate) struct MatchUiImages(pub asset_material::UiImagePublication);
 
 fn publish_ui_images(world: &mut World) {
     let publication = world.resource::<MatchUiImages>().0.clone();
-    if let Some(previous) = world.remove_resource::<assets::ActiveUiImages>() {
+    if let Some(previous) = world.remove_resource::<frame::FrameValue<assets::ActiveUiImages>>() {
         world.resource_mut::<frame::Retiring>().hand_over(previous);
     }
-    world.insert_resource(assets::ActiveUiImages(publication));
+    world.insert_resource(frame::FrameValue::wrap(assets::ActiveUiImages(publication)));
 }
 
 fn release_ui_images(world: &mut World) {
-    if let Some(publication) = world.remove_resource::<assets::ActiveUiImages>() {
+    if let Some(publication) = world.remove_resource::<frame::FrameValue<assets::ActiveUiImages>>() {
         world
             .resource_mut::<frame::Retiring>()
             .hand_over(publication);

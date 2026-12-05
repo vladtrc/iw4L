@@ -112,6 +112,16 @@ pub struct MouseWheel {
     pub phase: TouchPhase,
 }
 
+#[derive(Clone, Debug)]
+pub enum InputEvent {
+    Keyboard(KeyboardInput),
+    MouseButton(MouseButtonInput),
+    MouseMotion(MouseMotion),
+    MouseWheel(MouseWheel),
+    Focus(bool),
+    CursorEntered,
+}
+
 #[derive(Clone, Default, Debug)]
 pub struct InputFrame {
     pub keys: Buttons<KeyCode>,
@@ -143,6 +153,72 @@ impl InputFrame {
         self.keys.release_all();
         self.logical.release_all();
         self.mouse.release_all();
+    }
+}
+
+#[derive(Default, Debug)]
+pub struct InputEvents {
+    pub keyboard: Vec<KeyboardInput>,
+    pub buttons: Vec<MouseButtonInput>,
+    pub motion: Vec<MouseMotion>,
+    pub wheel: Vec<MouseWheel>,
+    pub focus: Vec<bool>,
+    pub cursor_entered: bool,
+}
+
+#[derive(Default)]
+pub struct KeyResetRequest(pub bool);
+
+#[derive(Default)]
+pub struct InputRuntime {
+    frame: InputFrame,
+    pending: Vec<InputEvent>,
+}
+
+impl InputRuntime {
+    pub fn push(&mut self, event: InputEvent) {
+        self.pending.push(event);
+    }
+
+    pub fn reset_physical_keys(&mut self) {
+        self.frame.keys.reset_all();
+    }
+
+    pub fn advance(&mut self, events: &mut InputEvents) -> &InputFrame {
+        self.frame.begin_frame();
+        events.keyboard.clear();
+        events.buttons.clear();
+        events.motion.clear();
+        events.wheel.clear();
+        events.focus.clear();
+        events.cursor_entered = false;
+        let mut focus_lost = false;
+        for event in self.pending.drain(..) {
+            match event {
+                InputEvent::Keyboard(event) => {
+                    self.frame.keyboard(&event);
+                    events.keyboard.push(event);
+                }
+                InputEvent::MouseButton(event) => {
+                    self.frame.mouse_button(event);
+                    events.buttons.push(event);
+                }
+                InputEvent::MouseMotion(event) => {
+                    self.frame.mouse_motion(event);
+                    events.motion.push(event);
+                }
+                InputEvent::MouseWheel(event) => events.wheel.push(event),
+                InputEvent::Focus(focused) => {
+                    focus_lost |= !focused;
+                    events.focus.push(focused);
+                }
+                InputEvent::CursorEntered => events.cursor_entered = true,
+            }
+        }
+        if focus_lost {
+            self.frame.focus_lost();
+        }
+        &self.frame
     }
 }
 

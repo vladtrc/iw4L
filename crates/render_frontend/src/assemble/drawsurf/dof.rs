@@ -137,7 +137,7 @@ fn update_dof(
     dvars: Res<DofDvars>,
     presented: Res<net::PresentedSnapshot>,
     local: Res<net::LocalPresentClient>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     clock: Res<net::FrameClock>,
     mut frame: ResMut<DofFrame>,
     mut scene: ResMut<DepthOfField>,

@@ -357,7 +357,6 @@ dependencies = [
  "asset_world",
  "async-lock",
  "async-task",
- "bevy_ecs",
  "clipmap_iw4",
  "diag",
  "dpvs_iw4",

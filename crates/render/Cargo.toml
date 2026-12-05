@@ -23,7 +23,7 @@ render_gpu.workspace = true
 render_contracts.workspace = true
 render_scene.workspace = true
 net = { workspace = true }
-assets = { workspace = true, features = ["bevy-compat"] }
+assets.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 naga = { version = "30", features = ["wgsl-in"] }

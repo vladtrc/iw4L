@@ -19,7 +19,7 @@ pub(crate) struct VideoGpu<'w> {
     queue: Option<Res<'w, NativeQueue>>,
 }
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 const QUEUE: usize = 8;
 
@@ -114,7 +114,7 @@ fn find_video(name: &str) -> Option<PathBuf> {
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn route(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     mut line: ResMut<ConsoleLine>,

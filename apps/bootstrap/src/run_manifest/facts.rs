@@ -131,16 +131,9 @@ pub(crate) fn announce(done: &mut bool, world: &mut World) {
 }
 
 fn pools() -> Vec<(String, usize)> {
-    use bevy_tasks::{AsyncComputeTaskPool, IoTaskPool};
     let mut out = Vec::new();
     if let Some(pool) = ComputeTaskPool::try_get() {
         out.push(("bevy_compute".to_owned(), pool.thread_num()));
-    }
-    if let Some(pool) = AsyncComputeTaskPool::try_get() {
-        out.push(("bevy_async_compute".to_owned(), pool.thread_num()));
-    }
-    if let Some(pool) = IoTaskPool::try_get() {
-        out.push(("bevy_io".to_owned(), pool.thread_num()));
     }
     if let Some(threads) = frame::workers::compute_threads() {
         out.push(("compute".to_owned(), threads));

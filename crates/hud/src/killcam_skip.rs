@@ -88,7 +88,7 @@ impl ExprHost for KillcamExprHost<'_> {
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct KillcamSkipRenderer<'w> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
     hud_images: HudImageLoader<'w>,
     pass: ResMut<'w, HudTessPass>,
     exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
@@ -104,7 +104,7 @@ impl KillcamSkipRenderer<'_> {
         surface: &crate::surface::Hud2dSurface,
         meta: &sim::SnapshotMeta,
         client: sim::ClientId,
-        strings: Option<Res<assets::SessionPresentation>>,
+        strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
         game_ended: i32,
         scores_open: i32,
     ) {
@@ -163,7 +163,7 @@ impl KillcamSkipRenderer<'_> {
 
 pub(crate) fn update_killcam_skip(
     surface: Res<crate::surface::Hud2dSurface>,
-    strings: Option<Res<assets::SessionPresentation>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     view: Option<Res<ViewSubject>>,
     presentation: net::LocalPresentation,
     actions: Option<Res<ClientActionInput>>,

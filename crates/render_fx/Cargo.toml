@@ -15,7 +15,7 @@ asset_game.workspace = true
 asset_iw4.workspace = true
 asset_model.workspace = true
 asset_world.workspace = true
-assets = { workspace = true, features = ["bevy-compat"] }
+assets.workspace = true
 audio.workspace = true
 diag.workspace = true
 entity_iw4.workspace = true

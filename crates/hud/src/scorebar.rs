@@ -257,8 +257,8 @@ fn eval_scorebar_status(
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScorebarRenderer<'w> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
-    session: Option<Res<'w, assets::SessionPresentation>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    session: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     hud_images: HudImageLoader<'w>,
     exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
     pass: ResMut<'w, HudTessPass>,

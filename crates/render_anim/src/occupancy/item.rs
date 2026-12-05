@@ -158,8 +158,8 @@ impl ItemSceneProducer<'_> {
         &mut self,
         presented: Option<Res<net::PresentedSnapshot>>,
         local_client: Option<Res<net::LocalPresentClient>>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
-        world_weapons: Option<Res<assets::PreparedModelContent>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+        world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
         cg_clock: Option<Res<net::FrameClock>>,
     ) {
         self.occupancy.rows.clear();
@@ -284,8 +284,8 @@ fn occupy_item_scene_ents(
     mut producer: ItemSceneProducer,
     presented: Option<Res<net::PresentedSnapshot>>,
     local_client: Option<Res<net::LocalPresentClient>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    world_weapons: Option<Res<assets::PreparedModelContent>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     cg_clock: Option<Res<net::FrameClock>>,
 ) {
     producer.produce(presented, local_client, weapons, world_weapons, cg_clock);
@@ -293,8 +293,8 @@ fn occupy_item_scene_ents(
 
 fn pose_items(
     occupancy: Res<ItemOccupancy>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    world_weapons: Option<Res<assets::PreparedModelContent>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     gfx: Res<HostGfxScene>,
     mut product: ResMut<ItemPoseProduct>,
 ) {
@@ -397,7 +397,7 @@ impl ItemDrawPublisher<'_, '_> {
     fn publish(
         mut self,
         product: Res<ItemPoseProduct>,
-        world_weapons: Option<Res<assets::PreparedModelContent>>,
+        world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -589,7 +589,7 @@ impl ItemDrawPublisher<'_, '_> {
 fn append_item_draws(
     publisher: ItemDrawPublisher,
     product: Res<ItemPoseProduct>,
-    world_weapons: Option<Res<assets::PreparedModelContent>>,
+    world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,

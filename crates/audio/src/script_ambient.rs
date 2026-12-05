@@ -108,7 +108,7 @@ impl ScriptAmbientPlayer<'_> {
 
 pub(crate) fn update_script_ambient(
     ready: Res<crate::AudioReady>,
-    loading: Option<Res<assets::LoadingScreen>>,
+    loading: Option<Res<frame::FrameValue<assets::LoadingScreen>>>,
     presented: Option<Res<net::PresentedSnapshot>>,
     clock: Option<Res<net::FrameClock>>,
     local: Res<net::LocalPresentClient>,

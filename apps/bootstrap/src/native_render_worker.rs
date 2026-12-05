@@ -1,6 +1,6 @@
 //! Native frame ownership. The window loop takes the startup registration
 //! storage and owns frame transfer, execution and shutdown explicitly.
-use bevy_app::{SpawnScene, prelude::*};
+use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::render_runtime::{NativeRenderRegistration, RenderRuntime, ScopeBoundaries};
 use gpu_core::worker::FrameWorker;
@@ -21,10 +21,10 @@ impl RenderWorker {
             render.transfer(main, boundaries);
             let _dispatch = perf::span!("dispatch_render_world", "iw4l.render");
             if self.transport.dispatch(render).is_err() {
-                main.write_message(AppExit::error());
+                main.resource::<frame::ExitRequests>().request(1);
             }
         } else {
-            main.write_message(AppExit::error());
+            main.resource::<frame::ExitRequests>().request(1);
         }
     }
 }
@@ -67,6 +67,17 @@ pub(crate) struct NativeFrameLoop {
     load_tasks: session::LoadTaskRuntime,
     spans: crate::native_frame_spans::NativeFrameSpans,
     messages: crate::native_messages::NativeMessageRuntime,
+    console_tail: console::ConsoleTailRuntime,
+    loading_ui: ui::LoadingRuntime,
+    window_controls: ui::WindowControlRuntime,
+    audio_worker: Option<audio::AudioWorker>,
+    audio_submission: audio::AudioSubmissionRuntime,
+    probe_census: render_frontend::ProbeCensusRuntime,
+    preview_capture: theater::PreviewCaptureRuntime,
+    overlay_screen: ui::OverlayScreenRuntime,
+    menu_strings: ui::MenuStringsRuntime,
+    frontend_audio: audio::FrontendAudioRuntime,
+    exit: frame::ExitRequests,
 }
 impl NativeFrameLoop {
     pub fn take(app: &mut App) -> Self {
@@ -102,22 +113,54 @@ impl NativeFrameLoop {
                 app.is_plugin_added::<render::RenderPlugin>(),
             ),
             messages: crate::native_messages::NativeMessageRuntime::take(app.world_mut()),
+            console_tail: console::ConsoleTailRuntime::new(
+                app.is_plugin_added::<console::ConsolePlugin>(),
+            ),
+            loading_ui: Default::default(),
+            window_controls: Default::default(),
+            audio_worker: app.world_mut().remove_resource::<audio::AudioWorker>(),
+            audio_submission: Default::default(),
+            probe_census: Default::default(),
+            preview_capture: Default::default(),
+            overlay_screen: Default::default(),
+            menu_strings: Default::default(),
+            frontend_audio: Default::default(),
+            exit: app.world().resource::<frame::ExitRequests>().clone(),
             gpu: app
                 .world_mut()
                 .remove_resource::<crate::plugins::NativeGpuOwner>(),
         }
     }
 
-    pub fn update(&mut self, app: &mut App) {
-        let main = app.world_mut();
+    pub fn exit_requested(&self) -> bool {
+        self.exit_code().is_some()
+    }
+
+    pub fn exit_code(&self) -> Option<i32> {
+        self.exit.code()
+    }
+
+    pub fn request_exit(&self, code: u8) {
+        self.exit.request(code);
+    }
+
+    pub fn input_event(&mut self, event: frame::input::InputEvent) {
+        self.input.push(event);
+    }
+
+    pub fn update(&mut self, main: &mut World) {
         let mut boundaries = ScopeBoundaries::default();
+        frame::advance_ui_queues(main);
+        if let Some(mut events) = main.get_resource_mut::<frame::LifecycleEvents>() {
+            events.advance_frame();
+        }
         if !self.started {
             boundaries.merge(self.lifecycle.commit(main));
-            let _ = main.try_run_schedule(PreStartup);
-            let _ = main.try_run_schedule(Startup);
+            self.console_tail.initialize(main);
+            theater::register_command(main);
+            self.loading_ui.prepare(main);
             frame::pose_bridge::publish_world_poses(main, &mut self.poses);
             self.projection.publish(main);
-            let _ = main.try_run_schedule(PostStartup);
             self.clocks = Some(frame::clock_bridge::take_clock_runtime(main));
             self.started = true;
         }
@@ -126,11 +169,13 @@ impl NativeFrameLoop {
         self.captures.deliver(main);
         self.spans.begin_frame();
         self.messages.advance(main);
-        let _ = main.try_run_schedule(First);
-        let _ = main.try_run_schedule(frame::input::BeforeNativeInput);
-        self.input.publish(main);
+        theater::publish_editor_state(main);
+        console::feed_console_keyboard(main, &mut self.input);
+        frame::input::publish_input(main, &mut self.input);
         self.load_tasks.poll(main);
         let _ = main.try_run_schedule(PreUpdate);
+        self.menu_strings.update(main);
+        self.frontend_audio.update(main);
         self.load_tasks.start(main);
         let lifecycle = self.lifecycle.commit(main);
         if lifecycle.loading_scope {
@@ -138,27 +183,38 @@ impl NativeFrameLoop {
         }
         boundaries.merge(lifecycle);
         self.spans.end_preupdate();
-        let _ = main.try_run_schedule(frame::clock_bridge::BeforeFixedSteps);
         frame::clock_bridge::run_fixed_steps(main, clocks);
-        let _ = main.try_run_schedule(frame::clock_bridge::AfterFixedSteps);
+        net::authority::runtime::end_fixed_span(main);
         if crate::native_exit::requested() {
-            main.write_message(AppExit::from_code(130));
+            self.exit.request(130);
         }
         let _ = main.try_run_schedule(Update);
+        self.window_controls.apply(main);
+        self.loading_ui.update(main);
+        self.console_tail.save_settings(main);
         self.render_diag.update(main);
         self.screenshots.update(main);
         self.retirement.update(main);
         self.resolution.update(main);
-        let _ = main.try_run_schedule(SpawnScene);
         self.spans.begin_postupdate();
-        let _ = main.try_run_schedule(frame::pose_bridge::BeforeWorldPoses);
         frame::pose_bridge::publish_world_poses(main, &mut self.poses);
         self.projection.publish(main);
-        let _ = main.try_run_schedule(PostUpdate);
+        render::capture_film_frame(main);
+        self.overlay_screen.update(main);
+        self.audio_submission.submit(main);
+        self.probe_census.update(main);
+        self.preview_capture.update(main);
         self.products.update(main, boundaries);
-        let _ = main.try_run_schedule(Last);
-        #[cfg(not(target_arch = "wasm32"))]
-        bevy_tasks::tick_global_task_pools_on_main_thread();
+        if self.console_tail.update(main, self.exit.code()).is_some() {
+            self.spans.end_postupdate();
+            return;
+        }
+        session::resolve_scope(main);
+        if main.contains_resource::<frame::clock::Time<frame::clock::Virtual>>() {
+            net::apply_time_scale(main, clocks);
+            main.resource_mut::<frame::clock::Time<frame::clock::Virtual>>()
+                .value = clocks.scaled;
+        }
         self.spans.end_postupdate();
         frame::scope::verify_registry(main);
         self.manifest.update(main);
@@ -177,6 +233,11 @@ impl NativeFrameLoop {
 
     /// The surface owner must be released before the native display.
     pub fn shutdown(&mut self, main: &mut World) {
+        if self.started {
+            let _ = self.console_tail.update(main, self.exit_code());
+        }
+        audio::shutdown_runtime(main);
+        drop(self.audio_worker.take());
         drop(self.render.take());
         if let Some(gpu) = &self.gpu {
             let _ = gpu.0.device.poll(gpu_core::wgpu::PollType::Wait {

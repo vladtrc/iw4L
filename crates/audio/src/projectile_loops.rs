@@ -17,7 +17,7 @@ pub(crate) struct ProjectileLoop {
 pub(crate) fn update(
     mut commands: Commands,
     presented: Res<net::PresentedSnapshot>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     bank: Option<Res<SoundBank>>,
     clock: Option<Res<net::FrameClock>>,
     runtime: Res<AudioRuntime>,

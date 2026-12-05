@@ -2,12 +2,37 @@
 
 use master_protocol::ContentFamilies;
 use std::path::PathBuf;
+pub mod journal;
 pub mod retire;
 pub mod scope;
 pub use scope::{
     LifecycleChanges, LifecycleState, LifecycleTransition, MatchScope, RoundPhase, ScopeDecision,
     ScopeRequests, TeardownReason, Timeline,
 };
+
+#[derive(Clone)]
+pub struct ExitRequests(std::sync::Arc<std::sync::atomic::AtomicI32>);
+
+impl Default for ExitRequests {
+    fn default() -> Self {
+        Self(std::sync::Arc::new(std::sync::atomic::AtomicI32::new(-1)))
+    }
+}
+
+impl ExitRequests {
+    pub fn request(&self, code: u8) {
+        self.0.fetch_update(
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+            |current| (current <= 0 || code != 0).then_some(i32::from(code)),
+        ).ok();
+    }
+
+    pub fn code(&self) -> Option<i32> {
+        let code = self.0.load(std::sync::atomic::Ordering::Acquire);
+        (code >= 0).then_some(code)
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RuntimeRole {

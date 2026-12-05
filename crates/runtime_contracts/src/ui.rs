@@ -1,3 +1,34 @@
+pub struct UiCommandQueue<T> {
+    current: Vec<T>,
+    previous: Vec<T>,
+}
+
+impl<T> Default for UiCommandQueue<T> {
+    fn default() -> Self {
+        Self { current: Vec::new(), previous: Vec::new() }
+    }
+}
+
+impl<T> UiCommandQueue<T> {
+    pub fn write(&mut self, command: T) {
+        self.current.push(command);
+    }
+
+    pub fn read(&mut self) -> impl Iterator<Item = T> + '_ {
+        self.previous.drain(..).chain(self.current.drain(..))
+    }
+
+    pub fn clear(&mut self) {
+        self.previous.clear();
+        self.current.clear();
+    }
+
+    pub fn advance_frame(&mut self) {
+        self.previous.clear();
+        std::mem::swap(&mut self.previous, &mut self.current);
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct UiPlaySound {
     pub alias: String,

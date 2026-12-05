@@ -202,7 +202,7 @@ pub fn tick_session_view_kick(
     clock: Res<FrameClock>,
     presented: Res<PresentedSnapshot>,
     local: Res<LocalPresentClient>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     walk: Option<Res<AppliedEntityEventWalk>>,
     mut kick: ResMut<SessionViewKick>,
 ) {
@@ -298,7 +298,7 @@ pub fn sync_camera_from_presented(
     settings: Res<frame::GameSettings>,
     mut kick: ResMut<SessionViewKick>,
     mut hurt: ResMut<PendingViewHurt>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut actions: Option<ResMut<ClientActionInput>>,
     mut q: Query<
         (&mut LocalPose, &mut render_scene::CameraWorld),
@@ -376,7 +376,7 @@ pub fn sync_camera_from_presented(
         &presentation,
         clock.time(),
         view.in_killcam(),
-        weapons.as_deref(),
+        weapons.as_ref().map(|w| &w.value),
         super::killcam::KillcamWorld::new(death_cam_clip.0.as_deref(), atlas_clips.as_deref()),
         u16::try_from(ps.kill_cam_entity)
             .ok()

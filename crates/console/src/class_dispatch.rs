@@ -10,7 +10,7 @@ use ui::{
 };
 
 use crate::feature_dispatch::ConsoleEcho;
-use crate::{ConsoleCommand, ConsoleDispatch};
+use crate::{ConsoleDispatch};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpawnGate {
@@ -82,7 +82,7 @@ impl ClassSelection<'_> {
 }
 
 pub(crate) fn route_class_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut echo: ConsoleEcho,
     mut dispatch: ResMut<ConsoleDispatch>,
     mut selection: ClassSelection,

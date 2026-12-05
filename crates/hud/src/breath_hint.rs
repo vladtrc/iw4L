@@ -10,7 +10,7 @@ use crate::images::HudImageLoader;
 
 #[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct BreathHintRenderer<'w> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
     hud_images: HudImageLoader<'w>,
     pass: ResMut<'w, HudTessPass>,
 }
@@ -25,7 +25,7 @@ impl BreathHintRenderer<'_> {
         surface: &crate::surface::Hud2dSurface,
         ps: &playerstate_iw4::PlayerState,
         input: &frame::HudInputView,
-        strings: Option<Res<assets::SessionPresentation>>,
+        strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
         facts: Option<asset_game::WeaponHudFacts>,
     ) {
         let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus) else {
@@ -149,8 +149,8 @@ impl BreathHintRenderer<'_> {
 
 pub(crate) fn update(
     surface: Res<crate::surface::Hud2dSurface>,
-    strings: Option<Res<assets::SessionPresentation>>,
-    weapons: Option<Res<PreparedWeapons>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     presentation: net::LocalPresentation,
     input: Res<frame::HudInputView>,
     view: Option<Res<frame::ViewSubject>>,

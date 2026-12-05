@@ -344,13 +344,13 @@ pub(crate) struct PlayerCardMessages<'w, 's> {
     card_slots: MessageReader<'w, 's, net::SvcCardSlotCmd>,
     splashes: MessageReader<'w, 's, net::SvcHudSplash>,
     open_menus: MessageReader<'w, 's, net::SvcOpenMenuCmd>,
-    sound: MessageWriter<'w, frame::UiPlaySound>,
+    sound: ResMut<'w, frame::UiQueue<frame::UiPlaySound>>,
 }
 
 #[derive(SystemParam)]
 pub(crate) struct PlayerCardDisplay<'w> {
-    catalog: Option<Res<'w, assets::FrontendContent>>,
-    strings: Option<Res<'w, assets::SessionPresentation>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     hud_images: ResMut<'w, HudImages>,
     gpu: crate::images::HudGpuAccess<'w>,
     pass: ResMut<'w, HudTessPass>,
@@ -431,9 +431,9 @@ impl PlayerCardDisplay<'_> {
                 hud_iw4::splash_replace_optional(description, cmd.optional),
             ));
             local_vars.set_int("callout_update_time", now_ms + 1500);
-            messages.sound.write(frame::UiPlaySound::wrap(frame::UiPlaySoundValue {
+            messages.sound.write(frame::UiPlaySoundValue {
                 alias: "mp_card_slide".into(),
-            }));
+            });
         }
         if cache.broadcast.as_ref().is_some_and(|(slot, _)| {
             now_ms

@@ -1,4 +1,4 @@
-use crate::{CommandSpec, ConsoleCommand, ConsoleRegistry};
+use crate::{CommandSpec, ConsoleRegistry};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::UiMenuDvars;
@@ -36,8 +36,8 @@ fn localized(loc: &asset_game::LocalizeCatalog, key: &str) -> String {
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
-    frontend: Res<assets::FrontendContent>,
+    mut commands: crate::ConsoleCommandReader,
+    frontend: Res<frame::FrameValue<assets::FrontendContent>>,
     settings: Res<frame::GameSettings>,
     mut profile: ResMut<BarracksProfile>,
     mut state: Local<BarracksMenuState>,

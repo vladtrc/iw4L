@@ -1,7 +1,7 @@
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 
-use crate::{ConsoleCommand, ConsoleDispatch};
+use crate::{ConsoleDispatch};
 
 use super::echo::ConsoleEcho;
 
@@ -11,7 +11,7 @@ pub(crate) struct SessionCommandTarget<'w> {
     profile: Option<Res<'w, frame::MatchRuntimeProfile>>,
     identity: Res<'w, frame::LaunchIdentity>,
     role: Res<'w, frame::RuntimeRole>,
-    merged: Option<Res<'w, assets::MergedMap>>,
+    merged: Option<Res<'w, frame::FrameValue<assets::MergedMap>>>,
     playback: Option<Res<'w, ::replay::ReplayPlayback>>,
     bridge: Option<Res<'w, net::MasterBridge>>,
     manifest: Option<Res<'w, ::session::SessionContentManifest>>,
@@ -45,7 +45,7 @@ impl SessionCommandTarget<'_> {
 }
 
 pub(crate) fn route_session_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut echo: ConsoleEcho,
     mut transition: ResMut<::session::SessionSwapRequest>,
     target: SessionCommandTarget,

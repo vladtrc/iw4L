@@ -565,7 +565,7 @@ fn is_weapon_camera_vehicle(
 
 fn occupy_script_model_scene_ents(
     (assets, persist): (
-        Option<Res<assets::PreparedSceneModels>>,
+        Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
         Res<ScriptModelDobjs>,
     ),
     cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
@@ -672,11 +672,11 @@ fn occupy_script_model_scene_ents(
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 fn pose_script_models(
-    assets: Option<Res<assets::PreparedSceneModels>>,
+    assets: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     atpoint: Res<render_scene::DynAtPointLookup>,
     facts: Res<WorldPresentFacts>,
-    xanims: Option<Res<assets::PreparedModelContent>>,
+    xanims: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     owners: Query<(
         Entity,
@@ -987,7 +987,7 @@ fn pose_script_models(
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 fn commit_script_model_draw_plan(
-    assets: Option<Res<assets::PreparedSceneModels>>,
+    assets: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,
@@ -1502,7 +1502,7 @@ fn lod_culled(
 fn publish_script_model_bolt_poses(
     owners: Query<(&WorldScriptModelInstance, &LocalPose)>,
     persist: Res<ScriptModelDobjs>,
-    xanims: Option<Res<assets::PreparedModelContent>>,
+    xanims: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     mut demand: ResMut<crate::anim::dobj_pose::ScriptModelBoltDemand>,
     mut dobj_poses: ResMut<crate::anim::dobj_pose::HostDObjPoseFrame>,
 ) {
@@ -1547,7 +1547,7 @@ fn publish_script_model_bolt_poses(
 }
 
 fn publish_script_model_dobjs(
-    assets: Option<Res<assets::PreparedSceneModels>>,
+    assets: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     facts: Res<WorldPresentFacts>,
     owners: Query<(&WorldScriptModelInstance, &SceneVisibility)>,
     mut persist: ResMut<ScriptModelDobjs>,

@@ -40,7 +40,7 @@ impl DamageDirectionDisplay<'_, '_> {
         view: Res<ViewSubject>,
         ui_draw: Res<UiDraw>,
         aim: Res<net::ViewweaponAim>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     ) {
         self.pass.damage_direction = TessJob::Hide;
         let now = self.clock.time();
@@ -218,7 +218,7 @@ pub(crate) fn update(
     view: Res<ViewSubject>,
     ui_draw: Res<UiDraw>,
     aim: Res<net::ViewweaponAim>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     mut display: DamageDirectionDisplay,
 ) {
     display.update(surface, presentation, view, ui_draw, aim, weapons);

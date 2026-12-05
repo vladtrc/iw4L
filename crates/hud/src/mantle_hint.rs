@@ -32,8 +32,8 @@ fn bind_letter(strings: &PreparedLocalizedStrings) -> Option<String> {
 
 pub(crate) fn update_mantle_hint(
     surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<assets::FrontendContent>>,
-    strings: Option<Res<assets::SessionPresentation>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     presentation: net::LocalPresentation,
     mut hud_images: HudImageLoader,
     mut pass: ResMut<HudTessPass>,

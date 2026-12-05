@@ -591,7 +591,7 @@ struct FxPresentEnv<'w> {
 
 #[derive(SystemParam)]
 struct EntityMarkGeneration<'w, 's> {
-    models: Option<Res<'w, assets::PreparedSceneModels>>,
+    models: Option<Res<'w, frame::FrameValue<assets::PreparedSceneModels>>>,
     owners: Query<
         'w,
         's,
@@ -601,7 +601,7 @@ struct EntityMarkGeneration<'w, 's> {
             &'static SceneVisibility,
         ),
     >,
-    xanims: Option<Res<'w, assets::PreparedModelContent>>,
+    xanims: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
 }
 
 impl EntityMarkGeneration<'_, '_> {
@@ -2056,7 +2056,7 @@ fn publish_weapon_fire(
     local: Res<LocalPresentClient>,
     presented: Res<PresentedSnapshot>,
     (view, settings): (Res<ViewSubject>, Res<frame::GameSettings>),
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     sound_output: WeaponSoundOutput,
     prediction: Res<ClientPredictionState>,
     mut flames: Option<ResMut<Messages<audio::FlameFire>>>,
@@ -2231,7 +2231,7 @@ fn drain_weapon_fire_fx(
     (local, mut occurrences): (Res<LocalPresentClient>, ResMut<PresentedFireFx>),
     presented: Res<PresentedSnapshot>,
     view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     runtime: FxRuntimeAccess,
     journal: FxCombatJournal,
     (mut ping_bus, mut flames): (
@@ -2448,7 +2448,7 @@ fn eject_brass(
         Res<frame::GameSettings>,
     ),
     mut occurrences: ResMut<PresentedFireFx>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     runtime: FxRuntimeAccess,
     journal: FxCombatJournal,
     fx_world: FxSceneAccess,
@@ -2526,8 +2526,8 @@ fn eject_brass(
 )]
 fn tick_missile_present_state(
     occupancy: Option<Res<crate::adapters::anim::missile::MissileOccupancy>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    projectile_meshes: Option<Res<assets::PreparedModelContent>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     runtime: FxRuntimeAccess,
     mut commands: Commands,
     slots: Res<CEntitySlots>,
@@ -2651,7 +2651,7 @@ fn tick_missile_present_state(
 
 fn explosion(
     explosion: On<net::EntityExplosion>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     sound_output: WeaponSoundOutput,
     runtime: FxRuntimeAccess,
     impact_fx: Option<Res<PreparedImpactFx>>,

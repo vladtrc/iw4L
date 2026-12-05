@@ -1,4 +1,6 @@
 use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+pub type UiQueue<T> = crate::FrameValue<runtime_contracts::ui::UiCommandQueue<T>>;
 
 pub mod audio;
 pub mod input;
@@ -15,10 +17,25 @@ pub fn register_ui_contracts(app: &mut App) {
     app.init_resource::<UiMenuDvars>()
         .init_resource::<UiBindingCapture>()
         .init_resource::<UiPartyState>()
-        .add_message::<UiBindRequest>()
-        .add_message::<UiPlaySound>()
-        .add_message::<UiPlayMusic>()
-        .add_message::<UiStopMusic>()
-        .add_message::<UiExecCommand>()
-        .add_message::<UiMenuRequest>();
+        .init_resource::<UiQueue<UiBindRequest>>()
+        .init_resource::<UiQueue<UiPlaySound>>()
+        .init_resource::<UiQueue<UiPlayMusic>>()
+        .init_resource::<UiQueue<UiStopMusic>>()
+        .init_resource::<UiQueue<UiExecCommand>>()
+        .init_resource::<UiQueue<UiMenuRequest>>();
+}
+
+
+pub fn advance_ui_queues(world: &mut World) {
+    fn advance<T: Send + Sync + 'static>(world: &mut World) {
+        if let Some(mut queue) = world.get_resource_mut::<UiQueue<T>>() {
+            queue.advance_frame();
+        }
+    }
+    advance::<UiBindRequest>(world);
+    advance::<UiPlaySound>(world);
+    advance::<UiPlayMusic>(world);
+    advance::<UiStopMusic>(world);
+    advance::<UiExecCommand>(world);
+    advance::<UiMenuRequest>(world);
 }

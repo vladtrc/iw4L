@@ -506,7 +506,7 @@ fn light_grid_tweaks(dvars: &[(String, String)]) -> Option<lighting_iw4::LightGr
 
 pub fn enqueue_fpv_model_lighting(
     atpoint: Res<render_scene::DynAtPointLookup>,
-    fpv_meshes: Option<Res<assets::PreparedModelContent>>,
+    fpv_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     session_vm: Option<Res<SessionViewmodel>>,
     cameras: Query<&LocalPose, With<FlyCamera>>,
     presented: Option<Res<net::PresentedSnapshot>>,
