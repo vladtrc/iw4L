@@ -1,76 +1,44 @@
-use audio::AudioPlugin;
-use bevy_ecs::prelude::*;
-use bots::BotsPlugin;
-use console::ConsolePlugin;
 use frame::RuntimeRole;
-use frame::window::WindowPlugin;
-use hud::HudPlugin;
-use net::NetPlugin;
-use render::RenderPlugin;
-use replay::ReplayPlugin;
-use session::SessionPlugin;
-use ui::UiPlugin;
+use frame::window::{WindowPlugin, WindowRuntime};
 
-#[derive(Resource, Default, Clone, Copy)]
+use crate::engine_state::EngineState;
+
+#[derive(Default, Clone, Copy)]
 pub(crate) struct RuntimeConfig {
     pub pipelined_rendering: bool,
     pub has_runtime: bool,
     pub has_shell_common: bool,
 }
 
-#[derive(Resource)]
-pub(crate) struct CustomUpdateTick(pub Box<dyn FnMut(&mut World) + Send + Sync>);
-
-pub fn add_runtime_plugins(world: &mut World) {
-    add_runtime_plugins_with_role(world, RuntimeRole::Listen);
+pub fn add_runtime_plugins(state: &mut EngineState) {
+    add_runtime_plugins_with_role(state, RuntimeRole::Listen);
 }
 
-pub fn add_runtime_plugins_with_role(world: &mut World, role: RuntimeRole) {
-    let net = match role {
-        RuntimeRole::Listen => NetPlugin::listen(),
-        RuntimeRole::Dedicated => NetPlugin::dedicated(),
-        RuntimeRole::Client => NetPlugin::client(),
-        RuntimeRole::Replay => NetPlugin::replay(),
-    };
+pub fn add_runtime_plugins_with_role(state: &mut EngineState, role: RuntimeRole) {
+    state.frame.role = role;
+    let master_intent = state.net.master_launch_intent.clone();
+    state.net = net::NetState::new(role, master_intent);
     let (audio_runtime, audio_worker) = audio::AudioRuntime::start(
         role != RuntimeRole::Dedicated && !audio::AudioSilent::active(),
     );
-    world.insert_resource(audio_runtime);
-    world.insert_resource(audio_worker);
-    UiPlugin::init(world);
-    ConsolePlugin::init(world);
-    net.init(world);
-    BotsPlugin::init(world);
-    HudPlugin::init(world);
-    AudioPlugin::init(world);
-    ReplayPlugin::init(world);
-    theater::TheaterPlugin::init(world);
-    RenderPlugin::init(world);
-    SessionPlugin::init(world);
-    world.init_resource::<RuntimeConfig>();
-    world.resource_mut::<RuntimeConfig>().has_runtime = true;
+    state.audio.runtime = Some(audio_runtime);
+    state.audio_worker = Some(audio_worker);
+    state.config.has_runtime = true;
 }
 
-pub(crate) fn registration_world() -> World {
-    let mut world = World::new();
-    world.init_resource::<frame::ExitRequests>();
-    world.init_resource::<RuntimeConfig>();
-    world
-}
-
-pub fn assemble_listen_world() -> World {
-    let mut world = registration_world();
+pub fn assemble_listen_engine() -> EngineState {
+    let mut state = EngineState::new();
     init_default_runtime(
-        &mut world,
+        &mut state,
         WindowPlugin {
             primary_window: None,
         },
     );
-    add_runtime_plugins(&mut world);
-    world
+    add_runtime_plugins(&mut state);
+    state
 }
 
-pub fn init_default_runtime(world: &mut World, mut window: WindowPlugin) {
+pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
     if let Some(primary) = window.primary_window.as_mut() {
         primary.desired_maximum_frame_latency = core::num::NonZeroU32::new(frame_latency());
     }
@@ -93,31 +61,25 @@ pub fn init_default_runtime(world: &mut World, mut window: WindowPlugin) {
         gpu.info.name,
         gpu.info.backend
     );
-    init_logging(world);
-    frame::clock_bridge::init_clock(world);
-    window.init(world);
+    init_logging();
+    if let Some(primary) = window.primary_window {
+        state.frame.window = Some(WindowRuntime::wrap(
+            frame::window::WindowRuntimeValue::primary(primary),
+        ));
+    }
     let gpu_owner = NativeGpuOwner(gpu);
-    gpu_owner.init(world);
-    world.init_resource::<RuntimeConfig>();
-    world.resource_mut::<RuntimeConfig>().pipelined_rendering = pipelined_rendering();
+    state.scene.set_gpu(&gpu_owner.0);
+    if let Some(transfer) = state.render_transfer.as_mut() {
+        transfer.initialize(render_scene::NativeGpuHandles::from(gpu_owner.0.as_ref()));
+    }
+    state.gpu = Some(gpu_owner);
+    state.config.pipelined_rendering = pipelined_rendering();
 }
 
 /// One application-owned generation keeps native GPU resources alive across
-/// the remaining render adapter's extraction and submission boundary.
-#[derive(Resource, Clone)]
+/// extraction and submission.
+#[derive(Clone)]
 pub(crate) struct NativeGpuOwner(pub std::sync::Arc<gpu_core::device::GpuRuntime>);
-
-impl NativeGpuOwner {
-    fn init(&self, world: &mut World) {
-        frame::render_runtime::register_native_render_world(world);
-        render_scene::register_native_projection(world);
-        world.insert_resource(self.clone());
-        render_scene::publish_native_gpu(world, &self.0);
-        if let Some(render) = frame::render_runtime::NativeRenderRegistration::get(world) {
-            render.set_gpu(render_scene::NativeGpuHandles::from(self.0.as_ref()));
-        }
-    }
-}
 
 const PIPELINED_RENDERING_ENV: &str = "IW4L_PIPELINED_RENDERING";
 
@@ -154,7 +116,7 @@ pub(crate) fn frame_latency() -> u32 {
     })
 }
 
-fn init_logging(_world: &mut World) {
+fn init_logging() {
     use tracing_subscriber::{EnvFilter, layer::SubscriberExt, util::SubscriberInitExt};
 
     let defaults = EnvFilter::new("warn,iw4l=info");
@@ -170,17 +132,5 @@ fn init_logging(_world: &mut World) {
     let subscriber = tracing_subscriber::registry()
         .with(filter)
         .with(tracing_subscriber::fmt::layer().with_writer(std::io::stderr));
-    #[cfg(feature = "bevy-trace")]
-    let (subscriber, guard) = {
-        let mut builder = tracing_chrome::ChromeLayerBuilder::new();
-        if let Ok(path) = std::env::var("TRACE_CHROME") {
-            builder = builder.file(path);
-        }
-        let (layer, guard) = builder.build();
-        (subscriber.with(layer), guard)
-    };
-    if subscriber.try_init().is_ok() {
-        #[cfg(feature = "bevy-trace")]
-        _world.insert_non_send_resource(guard);
-    }
+    let _ = subscriber.try_init();
 }

@@ -157,7 +157,6 @@ async-lock = "3"
 audio = { path = "crates/audio" }
 bink = { path = "crates/bink" }
 bcdec_rs = "0.2"
-bevy_ecs = { version = "0.20", default-features = false, features = ["std", "async_executor", "backtrace", "multi_threaded", "debug"] }
 tracing = "0.1"
 rayon = "1.10"
 async-task = "4.7"

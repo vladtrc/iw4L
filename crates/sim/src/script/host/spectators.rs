@@ -101,8 +101,10 @@ pub(crate) fn hold_killcam_viewer(
     client: ClientId,
     cmd: &mut playerstate_iw4::UserCmd,
 ) {
-    let seated = Some(&world.round_script)
-        .and_then(|runtime| runtime.players.get(&client.0))
+    let seated = world
+        .round_script
+        .players
+        .get(&client.0)
         .is_some_and(|slot| {
             &*slot.sessionstate == "spectator"
                 && slot.seat.archive_ms > 0

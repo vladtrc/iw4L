@@ -1,58 +1,33 @@
-use bevy_ecs::prelude::*;
+use frame::FrameState;
+use frame::controller::{Gamepad, GamepadButton};
+use frame::input::{KeyCode, MouseButton};
+use frame::window::Window;
 use glam::prelude::*;
-use frame::clock::prelude::*;
-use frame::controller::{Gamepad, GamepadButton, Gamepads};
-use frame::input::{InputFrame, KeyCode, MouseButton};
-use frame::window::{Window, WindowRuntime};
 
 use crate::browser::{Browser, BrowserButton};
-use crate::editor::{EditorAction, EditorView, TheaterState};
+use crate::editor::{EditorAction, EditorState, EditorView};
 
 #[derive(Default)]
-struct Navigation {
+pub(crate) struct Navigation {
     repeat: Option<(IVec2, f32)>,
 }
 
-pub(crate) fn run_navigate(world: &mut World) {
-    world.run_system_cached(navigate).unwrap();
-}
-
-#[derive(bevy_ecs::system::SystemParam)]
-struct TheaterNavigationInput<'w> {
-    frame: Res<'w, InputFrame>,
-    pads: Res<'w, Gamepads>,
-    active: Res<'w, frame::ActivePad>,
-    devices: Res<'w, frame::InputDevices>,
-    console: Res<'w, console::ConsoleState>,
-    overlay: Res<'w, frame::UiOverlayInput>,
-    windows: Option<Res<'w, WindowRuntime>>,
-}
-
-impl TheaterNavigationInput<'_> {
-    fn blocked(&self) -> bool {
-        !self.overlay.0 || !self.devices.focused || self.console.open
-    }
-
-    fn pad(&self) -> Option<&Gamepad> {
-        self.active.0.and_then(|entity| self.pads.get(entity))
-    }
-}
-
-fn navigate(
-    input: TheaterNavigationInput,
-    time: Res<Time>,
-    mut browser: ResMut<Browser>,
-    mut editor: ResMut<TheaterState>,
-    mut view: ResMut<EditorView>,
-    mut nav: Local<Navigation>,
+pub(crate) fn navigate(
+    frame: &FrameState,
+    console_open: bool,
+    browser: &mut Browser,
+    editor: &mut EditorState,
+    view: &mut EditorView,
+    nav: &mut Navigation,
 ) {
-    if input.blocked() {
+    let blocked = !frame.ui_overlay_input.0 || !frame.input_devices.focused || console_open;
+    if blocked {
         nav.repeat = None;
         return;
     }
-    let pad = input.pad();
+    let pad = frame.active_pad.0.and_then(|id| frame.gamepads.get(id));
     if !browser.open {
-        if input.frame.keys.just_pressed(KeyCode::Escape)
+        if frame.input_frame.keys.just_pressed(KeyCode::Escape)
             || pad.is_some_and(|p| p.just_pressed(GamepadButton::East))
         {
             editor.actions.push(EditorAction::Exit);
@@ -74,7 +49,7 @@ fn navigate(
                 }
             }
         }
-    } else if input.frame.keys.just_pressed(KeyCode::Escape)
+    } else if frame.input_frame.keys.just_pressed(KeyCode::Escape)
         || pad.is_some_and(|p| {
             p.just_pressed(GamepadButton::East) || p.just_pressed(GamepadButton::Start)
         })
@@ -95,7 +70,7 @@ fn navigate(
     } else {
         IVec2::ZERO
     };
-    let now = time.elapsed_secs();
+    let now = frame.time.elapsed_secs();
     let fire = if direction == IVec2::ZERO {
         nav.repeat = None;
         false
@@ -122,26 +97,26 @@ fn navigate(
             (KeyCode::ArrowLeft, Vec2::NEG_X),
             (KeyCode::ArrowRight, Vec2::X),
         ] {
-            if input.frame.keys.just_pressed(key) {
+            if frame.input_frame.keys.just_pressed(key) {
                 direction = vector;
             }
         }
     }
-    let tab = input.frame.keys.just_pressed(KeyCode::Tab).then(|| {
-        input.frame.keys.pressed(KeyCode::ShiftLeft)
-            || input.frame.keys.pressed(KeyCode::ShiftRight)
+    let tab = frame.input_frame.keys.just_pressed(KeyCode::Tab).then(|| {
+        frame.input_frame.keys.pressed(KeyCode::ShiftLeft)
+            || frame.input_frame.keys.pressed(KeyCode::ShiftRight)
     });
-    let cursor = input
-        .windows
-        .as_deref()
+    let cursor = frame
+        .window
+        .as_ref()
         .map(|runtime| &runtime.window)
         .and_then(Window::cursor_position);
-    let click = input.frame.mouse.just_pressed(MouseButton::Left);
-    let activate = input.frame.keys.just_pressed(KeyCode::Enter)
+    let click = frame.input_frame.mouse.just_pressed(MouseButton::Left);
+    let activate = frame.input_frame.keys.just_pressed(KeyCode::Enter)
         || pad.is_some_and(|p| p.just_pressed(GamepadButton::South));
     if browser.open {
         browser.navigate(direction, tab, cursor, click, activate);
     } else {
-        view.navigate(&mut editor, direction, tab, cursor, click, activate);
+        view.navigate(editor, direction, tab, cursor, click, activate);
     }
 }

@@ -23,9 +23,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 }
 
 pub(crate) fn publish(world: &World, snapshot: &mut crate::Snapshot) {
-    let Some(runtime) = Some(&world.round_script) else {
-        return;
-    };
+    let runtime = &world.round_script;
     let reference = |number: i32| {
         let generation = *snapshot
             .meta

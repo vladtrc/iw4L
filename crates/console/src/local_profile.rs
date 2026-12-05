@@ -1,6 +1,8 @@
 use std::{fs, path::PathBuf};
 
-use bevy_ecs::prelude::*;
+use frame::FrameState;
+use net::NetState;
+use session::SessionState;
 use sim::LocalPlayerProfile;
 use tracing::warn;
 
@@ -11,25 +13,24 @@ pub(crate) struct ProfilePersistence {
 }
 
 impl ProfilePersistence {
-    pub(crate) fn load(&mut self, world: &mut World) {
-        if world.get_resource::<frame::RuntimeRole>() != Some(&frame::RuntimeRole::Listen) {
+    pub(crate) fn load(&mut self, frame: &FrameState, net: &mut NetState, session: &mut SessionState) {
+        if frame.role != frame::RuntimeRole::Listen {
             return;
         }
         let path = std::env::var_os("IW4L_PROFILE_PATH")
             .map(PathBuf::from)
             .or_else(|| {
-                world
-                    .get_resource::<ui::LaunchIdentity>()
+                frame
+                    .launch_identity
+                    .as_ref()
                     .and_then(|identity| crate::user_settings::settings_path(&identity.artifacts))
                     .map(|path| path.with_file_name("profile.cfg"))
             });
-        let Some(mut profile) = world.get_resource_mut::<frame::FrameValue<LocalPlayerProfile>>() else {
-            return;
-        };
+        let profile = &mut session.local_player_profile;
         if let Some(path) = path {
             match fs::read_to_string(&path) {
                 Ok(source) => match parse(&source) {
-                    Ok(loaded) => profile.value = loaded,
+                    Ok(loaded) => *profile = loaded,
                     Err(error) => warn!("could not parse {}: {error}", path.display()),
                 },
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
@@ -39,37 +40,33 @@ impl ProfilePersistence {
         } else {
             warn!("no HOME or XDG_CONFIG_HOME; local player profile is session-only");
         }
-        self.saved = profile.value;
-        if let Some(mut authority) = world.get_resource_mut::<net::AuthorityWorld>() {
+        self.saved = *profile;
+        if let Some(authority) = net.authority_world.as_mut() {
             authority.0.set_local_player_profile(self.saved);
         }
     }
-}
 
-impl ProfilePersistence {
-    pub(crate) fn save(&mut self, world: &mut World) {
-        if world.get_resource::<frame::RuntimeRole>() != Some(&frame::RuntimeRole::Listen) {
+    pub(crate) fn save(&mut self, frame: &FrameState, net: &NetState, session: &mut SessionState) {
+        if frame.role != frame::RuntimeRole::Listen {
             return;
         }
-        let current = world
-            .get_resource::<net::AuthorityWorld>()
-            .map(|authority| authority.0.local_player_profile());
-        let Some(mut profile) = world.get_resource_mut::<frame::FrameValue<LocalPlayerProfile>>() else {
-            return;
-        };
-        if let Some(current) = current {
-            if profile.value != current {
-                profile.value = current;
-            }
+        let profile = &mut session.local_player_profile;
+        if let Some(current) = net
+            .authority_world
+            .as_ref()
+            .map(|authority| authority.0.local_player_profile())
+            && *profile != current
+        {
+            *profile = current;
         }
-        if profile.value == self.saved {
+        if *profile == self.saved {
             return;
         }
         let Some(path) = self.path.as_ref() else {
             return;
         };
-        match write_profile(path, &profile.value) {
-            Ok(()) => self.saved = profile.value,
+        match write_profile(path, profile) {
+            Ok(()) => self.saved = *profile,
             Err(error) => warn!("could not save {}: {error}", path.display()),
         }
     }

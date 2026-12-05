@@ -5,15 +5,12 @@ use frame::input::{
     InputEvent, KeyboardInputValue, MouseButtonInputValue, MouseMotionValue, MouseScrollUnit,
     MouseWheelValue,
 };
-use frame::window::{
-    CursorGrabMode, Window, WindowMode, WindowPlugin, WindowRuntime, WindowRuntimeValue,
-};
+use frame::window::{CursorGrabMode, Window, WindowMode, WindowPlugin, WindowRuntimeValue};
 use gpu_core::colour::Rgba;
 use render_scene::camera_state::ClearColor;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use bevy_ecs::prelude::*;
 use glam::DVec2;
 use glam::prelude::*;
 use winit::{
@@ -24,9 +21,11 @@ use winit::{
     window::{CursorGrabMode as WinitGrab, Fullscreen, Window as WinitWindow, WindowId},
 };
 
-pub(crate) fn run(mut main: World) -> i32 {
+use crate::engine_state::EngineState;
+
+pub(crate) fn run(mut main: EngineState) -> i32 {
     crate::native_exit::install();
-    if !main.contains_resource::<WindowRuntime>() {
+    if main.frame.window.is_none() {
         let mut frames = crate::native_render_worker::NativeFrameLoop::take(&mut main);
         while !frames.exit_requested() {
             frames.update(&mut main);
@@ -40,12 +39,18 @@ pub(crate) fn run(mut main: World) -> i32 {
     run_window(main, event_loop)
 }
 
-fn run_window(world: World, event_loop: EventLoop<()>) -> i32 {
+fn run_window(state: EngineState, event_loop: EventLoop<()>) -> i32 {
     let continuous = crate::run_manifest::enabled();
-    let runtime = world.resource::<WindowRuntime>().value.clone();
+    let runtime = state
+        .frame
+        .window
+        .as_ref()
+        .expect("window runtime")
+        .value
+        .clone();
     let mut runner = NativeWindowRunner {
         runtime,
-        storage: RuntimeStorage(world),
+        storage: RuntimeStorage(state),
         frames: Default::default(),
         window: None,
         controllers: crate::native_controllers::NativeControllers::new(),
@@ -60,14 +65,14 @@ fn run_window(world: World, event_loop: EventLoop<()>) -> i32 {
     runner.frames.exit_code().unwrap_or(0)
 }
 
-struct RuntimeStorage(World);
+struct RuntimeStorage(EngineState);
 
 impl RuntimeStorage {
-    fn world(&self) -> &World {
+    fn state(&self) -> &EngineState {
         &self.0
     }
 
-    fn world_mut(&mut self) -> &mut World {
+    fn state_mut(&mut self) -> &mut EngineState {
         &mut self.0
     }
 
@@ -113,8 +118,9 @@ impl WindowSettings {
 
 impl NativeWindowRunner {
     fn publish_window(&mut self) {
-        let mut snapshot = self.storage.world_mut().resource_mut::<WindowRuntime>();
-        if snapshot.value != self.runtime {
+        if let Some(snapshot) = self.storage.state_mut().frame.window.as_mut()
+            && snapshot.value != self.runtime
+        {
             snapshot.value = self.runtime.clone();
         }
     }
@@ -137,22 +143,16 @@ impl NativeWindowRunner {
                 .create_window(attrs)
                 .expect("create native window"),
         );
-        if let Some(gpu) = self
-            .storage
-            .world()
-            .get_resource::<crate::plugins::NativeGpuOwner>()
-        {
+        if let Some(gpu) = self.storage.state().gpu.as_ref() {
             let instance = gpu.0.instance.clone();
             let native_window = window.clone();
-            self.storage.world_mut().insert_resource(
-                render::native_adapter::NativeSurfaceSource::new(
-                    render_gpu::NativeSurfaceSource::new(self.runtime.id, move || {
-                        instance
-                            .create_surface(native_window.clone())
-                            .map_err(|error| error.to_string())
-                    })
-                    .expect("create native surface"),
-                ),
+            self.storage.state_mut().render.surface_source = Some(
+                render_gpu::NativeSurfaceSource::new(self.runtime.id, move || {
+                    instance
+                        .create_surface(native_window.clone())
+                        .map_err(|error| error.to_string())
+                })
+                .expect("create native surface"),
             );
         }
         let size = window.inner_size();
@@ -193,7 +193,7 @@ impl NativeWindowRunner {
         let Some(window) = &self.window else {
             return;
         };
-        if let Some(requested) = self.storage.world().get_resource::<WindowRuntime>() {
+        if let Some(requested) = self.storage.state().frame.window.as_ref() {
             self.runtime.apply_controls(requested);
         }
         let next = WindowSettings::from(&self.runtime.window);
@@ -253,16 +253,9 @@ impl NativeWindowRunner {
             window.pre_present_notify();
         }
         let pads = self.controllers.poll().clone();
-        self.storage
-            .world_mut()
-            .resource_mut::<frame::controller::Gamepads>()
-            .value = pads;
-        self.frames.update(self.storage.world_mut());
-        let rumble = self
-            .storage
-            .world_mut()
-            .resource_mut::<frame::controller::RumbleQueue>()
-            .take();
+        self.storage.state_mut().frame.gamepads.value = pads;
+        self.frames.update(self.storage.state_mut());
+        let rumble = self.storage.state_mut().frame.rumble_queue.take();
         self.controllers.flush_rumble(rumble);
         self.next_frame = Instant::now() + Duration::from_millis(16);
         self.sync_settings();
@@ -375,10 +368,10 @@ impl ApplicationHandler for NativeWindowRunner {
     fn exiting(&mut self, _: &ActiveEventLoop) {
         self.frames.request_exit(0);
         self.controllers.stop_all();
-        self.frames.shutdown(self.storage.world_mut());
+        self.frames.shutdown(self.storage.state_mut());
         // Raw window handles are kept in the app. Drop these while the event
         // loop still owns a valid display connection.
-        drop(std::mem::take(self.storage.world_mut()));
+        drop(std::mem::take(self.storage.state_mut()));
         self.window.take();
     }
 
@@ -411,9 +404,9 @@ pub fn smoke_native_window() {
         Arc,
         atomic::{AtomicUsize, Ordering},
     };
-    let mut world = crate::plugins::registration_world();
+    let mut state = EngineState::new();
     crate::plugins::init_default_runtime(
-        &mut world,
+        &mut state,
         WindowPlugin {
             primary_window: Some(Window {
                 title: "Native window smoke test".into(),
@@ -422,23 +415,18 @@ pub fn smoke_native_window() {
             }),
         },
     );
-    render::native_adapter::register_native_views(&mut world);
-    let timings = world
-        .resource::<render::native_adapter::NativeTimingResults>()
-        .clone();
-    world.insert_resource(ClearColor(Rgba::srgb(1.0, 0.0, 0.0)));
+    let timings = state.render.timing_results.clone();
+    state.scene.clear_color = ClearColor(Rgba::srgb(1.0, 0.0, 0.0));
     let frames = Arc::new(AtomicUsize::new(0));
     let count = frames.clone();
-    let presented = world
-        .resource::<render::native_adapter::NativePresentedFrames>()
-        .clone();
+    let presented = state.render.presented_frames.clone();
     struct MarkPass<const N: u8>(Arc<std::sync::Mutex<Vec<u8>>>);
     impl<const N: u8> render_gpu::NativeScenePass for MarkPass<N> {
         fn record(
             &mut self,
             _: &mut render_gpu::NativeRenderShared,
-            _: frame::render_runtime::NativeViewId,
-            _: &frame::render_runtime::FrameCamera,
+            _: render_contracts::native_camera::NativeViewId,
+            _: &render_contracts::native_camera::FrameCamera,
             _: &mut render_scene::NativeRenderContext,
             _: &render_scene::NativeGpuHandles,
         ) {
@@ -446,38 +434,36 @@ pub fn smoke_native_window() {
         }
     }
     struct MarkLayer<const N: u8>(Arc<std::sync::Mutex<Vec<u8>>>);
-    impl<const N: u8> frame::render_runtime::NativeFrameLayer for MarkLayer<N> {
+    impl<const N: u8> render_contracts::layers::NativeFrameLayer for MarkLayer<N> {
         fn record(
             &mut self,
-            _: frame::render_runtime::NativeLayerFrame<'_>,
+            _: render_contracts::layers::NativeLayerFrame<'_>,
         ) -> Option<gpu_core::wgpu::CommandEncoder> {
             self.0.lock().unwrap().push(N);
             None
         }
     }
     let trace = Arc::new(std::sync::Mutex::new(Vec::new()));
-    render::native_adapter::set_native_scene_passes(
-        &mut world,
-        render_gpu::NativeScenePasses {
+    state
+        .render_transfer
+        .as_mut()
+        .expect("render transfer")
+        .set_scene_passes(render_gpu::NativeScenePasses {
             scene: Some(Box::new(MarkPass::<0>(trace.clone()))),
             geometry_diagnostic: Some(Box::new(MarkPass::<1>(trace.clone()))),
             sun: Some(Box::new(MarkPass::<2>(trace.clone()))),
             effects: Some(Box::new(MarkPass::<3>(trace.clone()))),
             hud: Some(Box::new(MarkPass::<4>(trace.clone()))),
-        },
-    );
-    frame::render_runtime::NativeRenderRegistration::get(&mut world)
-        .expect("render owner")
-        .set_static_layers(frame::render_runtime::NativeFrameLayers {
-            ui: Some(Box::new(MarkLayer::<5>(trace.clone()))),
-            scaled_background: Some(Box::new(MarkLayer::<6>(trace.clone()))),
         });
+    state.render_layers = render_contracts::layers::NativeFrameLayers {
+        ui: Some(Box::new(MarkLayer::<5>(trace.clone()))),
+        scaled_background: Some(Box::new(MarkLayer::<6>(trace.clone()))),
+    };
     let captures = Arc::new(AtomicUsize::new(0));
     let captured = captures.clone();
     {
-        use render_scene::{NativeMsaa, OverlayCameraSlot, SceneCameras};
-        let mut cameras = world.resource_mut::<SceneCameras>();
-        cameras.frontend = Some(OverlayCameraSlot::scene_3d(
+        use render_scene::{NativeMsaa, OverlayCameraSlot};
+        state.scene.cameras.frontend = Some(OverlayCameraSlot::scene_3d(
             render_scene::camera_state::CameraState {
                 order: -1,
                 ..Default::default()
@@ -486,40 +472,37 @@ pub fn smoke_native_window() {
             false,
             false,
         ));
-        cameras.overlay_ui = Some(OverlayCameraSlot::overlay_2d(
+        state.scene.cameras.overlay_ui = Some(OverlayCameraSlot::overlay_2d(
             render_scene::camera_state::CameraState::default(),
             false,
         ));
-        world
-            .resource::<render::NativeCaptureRequests>()
-            .enqueue(move |result| {
-                let frame = result.expect("native capture readback");
-                assert!(frame.width > 0 && frame.height > 0);
-                assert_eq!(
-                    frame.pixels.len(),
-                    frame.width as usize * frame.height as usize * 4
-                );
-                assert!(
-                    frame
-                        .pixels
-                        .chunks_exact(4)
-                        .all(|pixel| pixel == [255, 0, 0, 255]),
-                    "rendered red frame"
-                );
-                captured.fetch_add(1, Ordering::SeqCst);
-            });
+        state.render.capture_requests.enqueue(move |result| {
+            let frame = result.expect("native capture readback");
+            assert!(frame.width > 0 && frame.height > 0);
+            assert_eq!(
+                frame.pixels.len(),
+                frame.width as usize * frame.height as usize * 4
+            );
+            assert!(
+                frame
+                    .pixels
+                    .chunks_exact(4)
+                    .all(|pixel| pixel == [255, 0, 0, 255]),
+                "rendered red frame"
+            );
+            captured.fetch_add(1, Ordering::SeqCst);
+        });
     }
     let captured = captures.clone();
-    world.insert_resource(crate::plugins::CustomUpdateTick(Box::new(move |world| {
-        let exit = world.resource::<frame::ExitRequests>();
+    state.custom_update = Some(Box::new(move |state| {
         let frame = count.fetch_add(1, Ordering::SeqCst);
         if frame >= 3 && captured.load(Ordering::SeqCst) == 1 {
-            exit.request(0);
+            state.frame.exit.request(0);
         } else if frame > 120 {
-            exit.request(1);
+            state.frame.exit.request(1);
         }
-    })));
-    assert_eq!(run(world), 0);
+    }));
+    assert_eq!(run(state), 0);
     assert!(frames.load(Ordering::SeqCst) >= 4);
     assert_eq!(
         captures.load(Ordering::SeqCst),

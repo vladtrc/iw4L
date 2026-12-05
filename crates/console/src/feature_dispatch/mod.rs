@@ -1,4 +1,4 @@
-use bots::{BotState, BotTpRequest, BotTpTarget, BotTpWhere};
+use bots::{BotsState, BotTpRequest, BotTpTarget, BotTpWhere};
 use net::NetState;
 use render_anim::RenderAnimState;
 use sim::{ClientAction, ClientId};
@@ -33,7 +33,7 @@ pub(crate) use ui::route_ui_commands;
 pub(crate) fn route_debug_feature_commands(
     commands: &[ConsoleCommand],
     net: &mut NetState,
-    bots: &mut BotState,
+    bots: &mut BotsState,
     hud: &mut hud::HudState,
     anim: &mut RenderAnimState,
     session: &::session::SessionState,

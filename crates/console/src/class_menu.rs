@@ -1,10 +1,9 @@
 use asset_core::FamilyId;
-use bevy_ecs::prelude::*;
 use frame::{UiMenuDvars, UiMenuRequest};
 use ui::classes::display::{category_label, class_name, label, localized, preview_image};
 use ui::{ClassEditRow, ClassLoadoutCatalog, ClassPickerFolder, SessionClassStore};
 
-use crate::{CommandSpec, ConsoleCommand, ConsoleRegistry};
+use crate::{CommandSpec, ConsoleCommand, ConsoleDomain, ConsoleRegistry};
 
 const PAGE_SIZE: usize = 10;
 
@@ -225,7 +224,7 @@ fn open_class_setup(
     state: &mut ClassMenuState,
     store: &mut SessionClassStore,
     player_data: &sim::LocalPlayerData,
-    menus: &mut ResMut<frame::UiQueue<UiMenuRequest>>,
+    menus: &mut frame::UiQueue<UiMenuRequest>,
 ) {
     if !player_data.custom_class_available(store.selected) {
         store.selected = 0;
@@ -234,51 +233,75 @@ fn open_class_setup(
     menus.write(UiMenuRequest::Open("class_setup".into()));
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct ClassEditor<'w, 's> {
-    state: Local<'s, ClassMenuState>,
-    store: ResMut<'w, SessionClassStore>,
-    catalog: Res<'w, ClassLoadoutCatalog>,
-    player_data: Res<'w, frame::FrameValue<sim::LocalPlayerData>>,
-    dvars: ResMut<'w, UiMenuDvars>,
+struct ClassEditor<'a> {
+    state: &'a mut ClassMenuState,
+    store: &'a mut SessionClassStore,
+    catalog: &'a ClassLoadoutCatalog,
+    player_data: &'a sim::LocalPlayerData,
+    dvars: &'a mut UiMenuDvars,
 }
 
 pub(crate) fn route(
-    mut events: crate::ConsoleCommandReader,
-    mut editor: ClassEditor,
-    loading: Option<Res<frame::FrontendContentLoading>>,
-    menu_state: hud::MenuState,
-    loc: (
-        Res<frame::FrameValue<assets::FrontendContent>>,
-        Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
-    ),
-    mut menus: ResMut<frame::UiQueue<UiMenuRequest>>,
-    mut echo: crate::feature_dispatch::ConsoleEcho,
+    commands: &[ConsoleCommand],
+    frame: &mut frame::FrameState,
+    hud: &hud::HudState,
+    ui: &mut ui::UiState,
+    session: &session::SessionState,
+    console: &mut ConsoleDomain,
 ) {
-    let (shell_loc, prepared_loc) = loc;
-    let loc = prepared_loc
-        .as_deref()
+    let mut store = ui.class_store.get().clone();
+    route_with(commands, frame, hud, ui.class_catalog.get(), &mut store, session, console);
+    if store != *ui.class_store.get() {
+        ui.class_store.set(store);
+    }
+}
+
+fn route_with(
+    commands: &[ConsoleCommand],
+    frame: &mut frame::FrameState,
+    hud: &hud::HudState,
+    catalog: &ClassLoadoutCatalog,
+    store: &mut SessionClassStore,
+    session: &session::SessionState,
+    console: &mut ConsoleDomain,
+) {
+    let menu_state = hud.menu_state();
+    let loading = frame.frontend_content_loading;
+    let menus = &mut frame.ui_menu_request;
+    let editor = ClassEditor {
+        state: &mut console.class_menu_state,
+        store,
+        catalog,
+        player_data: session.local_player_data.get(),
+        dvars: &mut frame.ui_menu_dvars,
+    };
+    let mut echo = crate::feature_dispatch::ConsoleEcho::new(
+        &mut console.state,
+        &console.settings,
+        &mut console.line,
+    );
+    let Some(shell) = session.frontend_content.as_ref() else {
+        return;
+    };
+    let loc = session
+        .session_presentation
+        .as_ref()
         .map(|state| &state.strings)
-        .map_or(&shell_loc.strings, |strings| &strings.0);
-    if loading.is_none() && menu_state.is_some_and(|menus| menus.is_open("class_loading")) {
+        .map_or(&shell.strings, |strings| &strings.0);
+    if !loading && menu_state.is_some_and(|menus| menus.is_open("class_loading")) {
         menus.write(UiMenuRequest::Close("class_loading".into()));
-        if let Some(reason) = editor.catalog.progression_lock("cac", &editor.player_data) {
+        if let Some(reason) = editor.catalog.progression_lock("cac", editor.player_data) {
             editor.dvars.set("ui_class_status", &reason);
             echo.write(format!("menu: {reason}"));
         } else {
-            open_class_setup(
-                &mut editor.state,
-                &mut editor.store,
-                &editor.player_data,
-                &mut menus,
-            );
+            open_class_setup(editor.state, editor.store, editor.player_data, menus);
         }
     }
-    for command in events
-        .read()
+    for command in commands
+        .iter()
         .filter(|command| command.name.starts_with("ui_class_"))
     {
-        if command.name == "ui_class_setup" && loading.is_some() {
+        if command.name == "ui_class_setup" && loading {
             menus.write(UiMenuRequest::Open("class_loading".into()));
             continue;
         }
@@ -300,12 +323,7 @@ pub(crate) fn route(
             }
             match command.name.as_str() {
                 "ui_class_setup" => {
-                    open_class_setup(
-                        &mut editor.state,
-                        &mut editor.store,
-                        &editor.player_data,
-                        &mut menus,
-                    );
+                    open_class_setup(editor.state, editor.store, editor.player_data, menus);
                 }
                 "ui_class_samples" => {
                     *editor.state = ClassMenuState {
@@ -659,8 +677,7 @@ pub(crate) fn route(
             echo.write(format!("menu: {error}"));
         }
     }
-    let feature_lock = loading
-        .is_none()
+    let feature_lock = (!loading)
         .then(|| editor.catalog.progression_lock("cac", &editor.player_data))
         .flatten();
     editor.dvars.set(

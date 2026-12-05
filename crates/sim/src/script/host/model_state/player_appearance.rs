@@ -181,9 +181,7 @@ pub(crate) fn edit_model<T>(
 
 pub(crate) fn publish(world: &World, snapshot: &mut crate::Snapshot) {
     snapshot.meta.player_dobjs.clear();
-    let Some(runtime) = Some(&world.round_script) else {
-        return;
-    };
+    let runtime = &world.round_script;
     for (&client, slot) in &runtime.players {
         let Some(appearance) = &slot.appearance else {
             continue;

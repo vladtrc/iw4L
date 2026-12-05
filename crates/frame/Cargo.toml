@@ -7,8 +7,6 @@ description = "Shared frame schedules, session identity and state-scoped ownersh
 
 [dependencies]
 glam.workspace = true
-render_contracts.workspace = true
-gpu_core.workspace = true
 asset_core.workspace = true
 master_protocol.workspace = true
 runtime_contracts = { workspace = true, features = ["native-input"] }

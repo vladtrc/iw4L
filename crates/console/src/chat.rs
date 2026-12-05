@@ -1,12 +1,8 @@
-use crate::{BindButton, ConsoleSettings, ConsoleState, KeyBinds};
-use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
-use frame::clock::prelude::*;
-use frame::ScopeApp;
-use frame::input::{ButtonState, InputFrame, KeyCode};
-use frame::window::WindowRuntime;
+use crate::{BindButton, ConsoleCommand, ConsoleDomain};
+use frame::FrameState;
+use frame::input::{ButtonState, KeyCode};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ChatState {
     pub open: bool,
     team_only: bool,
@@ -31,25 +27,23 @@ impl ChatState {
     }
 }
 
-pub(crate) fn install(world: &mut World) {
-    world.scoped::<ChatState>(frame::MatchScope::Live);
+pub(crate) fn run_chat_commands_and_display(
+    cmds: &[ConsoleCommand],
+    frame: &FrameState,
+    net: &mut net::NetState,
+    session: &session::SessionState,
+    replay: &replay::ReplayState,
+    ui: &mut ui::UiState,
+    console: &mut ConsoleDomain,
+) {
+    commands(cmds, frame, net, replay, console);
+    display(frame, net, session, ui, console);
 }
 
-pub(crate) fn run_chat_commands_and_display(world: &mut World) {
-    world.run_system_cached(commands).unwrap();
-    world.run_system_cached(display).unwrap();
-}
-
-#[derive(SystemParam)]
-pub(crate) struct ChatOutbox<'w> {
-    local: Res<'w, net::LocalPresentClient>,
-    inbox: ResMut<'w, net::ClientActionInbox>,
-}
-
-fn submit(state: &mut ChatState, outbox: &mut ChatOutbox) {
+fn submit(state: &mut ChatState, net: &mut net::NetState) {
     if !state.line.trim().is_empty()
-        && let Err(error) = outbox.inbox.push(
-            outbox.local.0,
+        && let Err(error) = net.action_inbox.push(
+            net.local_present_client.0,
             sim::ClientAction::Chat {
                 team_only: state.team_only,
                 text: sim::chat::payload(&state.line),
@@ -64,33 +58,26 @@ fn submit(state: &mut ChatState, outbox: &mut ChatOutbox) {
     state.caret = 0;
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub(crate) fn keyboard(
-    events: Res<frame::input::InputEvents>,
-    state: Option<ResMut<ChatState>>,
-    binds: Res<KeyBinds>,
-    (console, menus, screen, playback): (
-        Res<ConsoleState>,
-        hud::MenuState<'_>,
-        Res<frame::AppScreen>,
-        Option<Res<replay::ReplayPlayback>>,
-    ),
-    (input, pads, active): (
-        Res<InputFrame>,
-        Res<frame::controller::Gamepads>,
-        Res<frame::ActivePad>,
-    ),
-    mut outbox: ChatOutbox,
+    frame: &FrameState,
+    net: &mut net::NetState,
+    hud: &hud::HudState,
+    replay: &replay::ReplayState,
+    console: &mut ConsoleDomain,
 ) {
-    let Some(mut state) = state else {
+    let Some(state) = console.chat.as_mut() else {
         return;
     };
+    let events = &frame.input_events;
+    let binds = console.key_binds.get();
+    let menus = hud.menu_state();
+    let input = &frame.input_frame;
+    let pads = &frame.gamepads;
+    let active = &frame.active_pad;
+
     state.captured = false;
-    let available = *screen == frame::AppScreen::InGame && playback.is_none();
-    let modal = console.open || menus.is_some_and(|menus| menus.captures_input());
+    let available = frame.screen == frame::AppScreen::InGame && replay.playback.is_none();
+    let modal = console.state.open || menus.is_some_and(|menus| menus.captures_input());
     if !available || modal {
         state.open = false;
         state.line.clear();
@@ -119,7 +106,7 @@ pub(crate) fn keyboard(
             };
             if inputs.just_pressed(button) || wheel_direction == Some(button) {
                 state.begin(team_only);
-                        return;
+                return;
             }
         }
     }
@@ -144,7 +131,7 @@ pub(crate) fn keyboard(
                 state.open = false;
                 state.line.clear();
             }
-            Some(KeyCode::Enter | KeyCode::NumpadEnter) => submit(&mut state, &mut outbox),
+            Some(KeyCode::Enter | KeyCode::NumpadEnter) => submit(state, net),
             Some(KeyCode::ArrowLeft) => {
                 state.caret = state.line[..state.caret]
                     .char_indices()
@@ -186,69 +173,69 @@ pub(crate) fn keyboard(
 }
 
 fn commands(
-    mut events: crate::ConsoleCommandReader,
-    state: Option<ResMut<ChatState>>,
-    (screen, playback): (Res<frame::AppScreen>, Option<Res<replay::ReplayPlayback>>),
-    mut outbox: ChatOutbox,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
+    cmds: &[ConsoleCommand],
+    frame: &FrameState,
+    net: &mut net::NetState,
+    replay: &replay::ReplayState,
+    console: &mut ConsoleDomain,
 ) {
-    let Some(mut state) = state else {
-        for cmd in events.read().filter(|c| {
+    let matching: Vec<&ConsoleCommand> = cmds
+        .iter()
+        .filter(|c| {
             matches!(
                 c.name.as_str(),
                 "chatmodepublic" | "chatmodeteam" | "say" | "say_team"
             )
-        }) {
-            console.echo(
-                format!("{}: join a match first", cmd.name),
-                settings.log_capacity,
-            );
+        })
+        .collect();
+    let capacity = console.settings.log_capacity;
+    let Some(state) = console.chat.as_mut() else {
+        for cmd in matching {
+            console
+                .state
+                .echo(format!("{}: join a match first", cmd.name), capacity);
         }
         return;
     };
-    for cmd in events.read().filter(|c| {
-        matches!(
-            c.name.as_str(),
-            "chatmodepublic" | "chatmodeteam" | "say" | "say_team"
-        )
-    }) {
-        if *screen != frame::AppScreen::InGame || playback.is_some() {
-            console.echo("chat: requires a live match", settings.log_capacity);
+    for cmd in matching {
+        if frame.screen != frame::AppScreen::InGame || replay.playback.is_some() {
+            console
+                .state
+                .echo("chat: requires a live match", capacity);
             continue;
         }
         let team = matches!(cmd.name.as_str(), "chatmodeteam" | "say_team");
         state.begin(team);
         if matches!(cmd.name.as_str(), "say" | "say_team") {
             state.line = sim::chat::clean(&cmd.args.join(" "));
-            submit(&mut state, &mut outbox);
+            submit(state, net);
         } else {
-            console.open = false;
+            console.state.open = false;
         }
     }
 }
 
 fn display(
-    mut messages: MessageReader<net::SvcGameNotify>,
-    state: Option<ResMut<ChatState>>,
-    time: Res<Time<Real>>,
-    (screen, local, presented, strings): (
-        Res<frame::AppScreen>,
-        Res<net::LocalPresentClient>,
-        Res<net::PresentedSnapshot>,
-        Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
-    ),
-    mut ui: ResMut<ui::native_ui::NativeUi>,
-    font: Res<ui::native_ui::NativeUiFont>,
-    windows: Option<Res<WindowRuntime>>,
+    frame: &FrameState,
+    net: &net::NetState,
+    session: &session::SessionState,
+    ui: &mut ui::UiState,
+    console: &mut ConsoleDomain,
 ) {
-    let Some(mut state) = state else {
-        messages.clear();
-        ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
+    let Some(state) = console.chat.as_mut() else {
+        net.svc_game_notifies
+            .read(&mut console.chat_svc_cursor)
+            .for_each(drop);
+        ui.native_ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
         return;
     };
-    let now = time.elapsed_secs_f64();
-    for msg in messages.read().filter(|m| m.tag == net::SVC_CHAT) {
+    let now = frame.time_real.elapsed_secs_f64();
+    let strings = session.session_presentation.as_ref();
+    for msg in net
+        .svc_game_notifies
+        .read(&mut console.chat_svc_cursor)
+        .filter(|m| m.tag == net::SVC_CHAT)
+    {
         let (name, body) = msg
             .name
             .split_once(sim::HUD_PRINT_ARG_SEPARATOR)
@@ -264,7 +251,6 @@ fn display(
             format!(
                 ": {}",
                 strings
-                    .as_deref()
                     .map(|state| &state.strings)
                     .and_then(|s| s.0.text(key))
                     .unwrap_or(key)
@@ -282,17 +268,19 @@ fn display(
     while state.recent.front().is_some_and(|(at, ..)| now - at > 8.0) {
         state.recent.pop_front();
     }
-    let in_game = *screen == frame::AppScreen::InGame;
+    let in_game = frame.screen == frame::AppScreen::InGame;
+    let local = net.local_present_client.0;
+    let presented = &net.presented;
     let local_team = presented
         .snapshot()
-        .and_then(|s| s.meta.for_client(local.0))
+        .and_then(|s| s.meta.for_client(local))
         .map_or(0, |m| m.client_state_team);
-    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
+    let Some(window) = frame.window.as_ref().map(|runtime| &runtime.window) else {
+        ui.native_ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
         return;
     };
     if !in_game || (state.recent.is_empty() && !state.open) {
-        ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
+        ui.native_ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
         return;
     }
     use ui::native_ui::canvas::{Canvas, text_width};
@@ -307,12 +295,12 @@ fn display(
     let mut next_y = y;
     for (_, name, body, team) in &state.recent {
         let rgba = presented.snapshot().map_or([1.; 4], |s| {
-            hud::team_name_color(local_team, *team, s.meta.script_dvars(local.0))
+            hud::team_name_color(local_team, *team, s.meta.script_dvars(local))
         });
         paint(&mut canvas, x, next_y, rgba, name);
         paint(
             &mut canvas,
-            x + text_width(&font.0, size, name),
+            x + text_width(&ui.font.0, size, name),
             next_y,
             [1.; 4],
             body,
@@ -334,5 +322,6 @@ fn display(
         String::new()
     };
     paint(&mut canvas, x, next_y, [1.; 4], &next);
-    ui.set(ui::native_ui::UiCanvasSlot::Chat, Some(std::sync::Arc::new(canvas)));
+    ui.native_ui
+        .set(ui::native_ui::UiCanvasSlot::Chat, Some(std::sync::Arc::new(canvas)));
 }

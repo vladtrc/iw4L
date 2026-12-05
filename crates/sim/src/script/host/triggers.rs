@@ -27,9 +27,7 @@ pub(crate) fn record_grenade_touch(
     end: [f32; 3],
     damage: i32,
 ) {
-    let Some(runtime) = Some(&mut world.round_script) else {
-        return;
-    };
+    let runtime = &mut world.round_script;
     if runtime.program.is_some()
         && runtime.started
         && runtime
@@ -178,10 +176,7 @@ pub(crate) fn damage_line(
     missile: Option<crate::ProjectileId>,
     means: &'static str,
 ) {
-    let activator = Some(&world.round_script)
-        .map_or(Value::Undefined, |runtime| {
-            attacker(runtime, client, missile)
-        });
+    let activator = attacker(&world.round_script, client, missile);
     damage_line_from(world, start, end, amount, activator, means);
 }
 
@@ -194,8 +189,8 @@ pub(crate) fn damage_line_from(
     means: &'static str,
 ) {
     if amount <= 0
-        || Some(&world.round_script)
-            .is_none_or(|runtime| runtime.program.is_none() || !runtime.started)
+        || world.round_script.program.is_none()
+        || !world.round_script.started
     {
         return;
     }
@@ -323,8 +318,8 @@ pub(crate) fn damage_blast(world: &mut World, blast: &TriggerBlast) {
             .into_iter()
             .chain([blast.radius, blast.max, blast.min])
             .all(f32::is_finite)
-        || Some(&world.round_script)
-            .is_none_or(|runtime| runtime.program.is_none() || !runtime.started)
+        || world.round_script.program.is_none()
+        || !world.round_script.started
     {
         return;
     }
@@ -448,9 +443,7 @@ impl RoundScript {
 }
 
 pub(crate) fn release_client_claims(world: &mut World, client: u32) {
-    if let Some(runtime) = Some(&mut world.round_script) {
-        runtime.release_trigger_claims(client);
-    }
+    world.round_script.release_trigger_claims(client);
 }
 
 pub(crate) fn refresh_claims(world: &mut World) {

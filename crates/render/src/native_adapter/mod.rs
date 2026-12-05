@@ -17,11 +17,12 @@ pub use render_gpu::{
 };
 
 use crate::RenderState;
-use crate::resolution::ExtractedScaledTarget;
+use crate::resolution::{ExtractedScaledTarget, ScaledTargetChannel};
 
 #[derive(Default)]
 pub struct RenderTransfer {
     renderer: NativeRenderer,
+    scaled_target: ScaledTargetChannel,
 }
 
 impl RenderTransfer {
@@ -29,7 +30,14 @@ impl RenderTransfer {
         let mut renderer = NativeRenderer::default();
         renderer.enable_drawsurf(skin);
         renderer.shared_mut().stages = Some(stages);
-        Self { renderer }
+        Self {
+            renderer,
+            scaled_target: ScaledTargetChannel::default(),
+        }
+    }
+
+    pub fn scaled_target_layer(&self) -> ExtractedScaledTarget {
+        self.scaled_target.layer()
     }
 
     pub fn capture_requests(&self) -> NativeCaptureRequests {
@@ -64,7 +72,6 @@ impl RenderTransfer {
         hud: &hud::HudState,
         render: &mut RenderState,
         boundaries: ScopeBoundaries,
-        layers: &mut NativeFrameLayers,
     ) {
         use render_gpu::diag::render_frame_diag::{begin_transfer, finish_transfer};
         let stages = self.renderer.shared_mut().stages.clone();
@@ -96,13 +103,7 @@ impl RenderTransfer {
         );
         self.renderer.set_world_ready(ready);
         crate::plugin::transfer_products(frontend, render, self.renderer.shared_mut());
-        if let Some(scaled) = layers
-            .scaled_background
-            .as_mut()
-            .and_then(|layer| (&mut **layer as &mut dyn std::any::Any).downcast_mut::<ExtractedScaledTarget>())
-        {
-            scaled.transfer(render, scene);
-        }
+        self.scaled_target.update(render, scene);
         finish_transfer(stages.as_ref(), started.elapsed().as_secs_f32() * 1000.0);
     }
 

@@ -245,9 +245,7 @@ pub(crate) fn bullet_line(
     end: V3,
     now: i32,
 ) -> Result<(), String> {
-    let Some(runtime) = Some(&world.round_script) else {
-        return Ok(());
-    };
+    let runtime = &world.round_script;
     if runtime.profile != asset_core::RuntimeProfile::Campaign {
         return Ok(());
     }

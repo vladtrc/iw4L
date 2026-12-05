@@ -169,7 +169,8 @@ impl TimingSpan<'_> {
             .threads
             .get_mut(&self.thread)
             .expect("native timing stack");
-        debug_assert_eq!(stack.pop(), Some(self.index));
+        let popped = stack.pop();
+        debug_assert_eq!(popped, Some(self.index));
     }
 }
 

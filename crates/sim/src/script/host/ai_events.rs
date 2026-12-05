@@ -128,9 +128,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 }
 
 fn recipients(world: &World, event: Event, source: Option<u64>, teams: u32) -> Vec<u64> {
-    let Some(runtime) = Some(&world.round_script) else {
-        return vec![];
-    };
+    let runtime = &world.round_script;
     if runtime.profile != asset_core::RuntimeProfile::Campaign || !runtime.started {
         return vec![];
     }
@@ -274,8 +272,10 @@ pub(crate) fn bullet(
     silenced: bool,
     initial: bool,
 ) {
-    let Some(team) = Some(&world.round_script)
-        .and_then(|r| r.sentients.get(&shooter))
+    let Some(team) = world
+        .round_script
+        .sentients
+        .get(&shooter)
         .map(|s| s.team)
     else {
         return;

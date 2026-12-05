@@ -1,9 +1,6 @@
-use frame::window::WindowRuntime;
-use render_scene::{ActiveSceneCamera, NativeAdapterInfo, NativeDevice, SceneCameras};
 use std::sync::OnceLock;
 
-use bevy_ecs::prelude::*;
-
+use crate::engine_state::EngineState;
 use crate::run_manifest::manifest::{AdapterFacts, RuntimeFacts, WindowFacts};
 
 static FACTS: OnceLock<RuntimeFacts> = OnceLock::new();
@@ -16,11 +13,8 @@ pub(crate) fn workload(zone: &str, demo: Option<&str>, role: &str) {
 
 static PIPELINED: OnceLock<bool> = OnceLock::new();
 
-pub(crate) fn scheduling(world: &World) {
-    let pipelined = world
-        .get_resource::<crate::plugins::RuntimeConfig>()
-        .is_some_and(|c| c.pipelined_rendering);
-    let _ = PIPELINED.set(pipelined);
+pub(crate) fn scheduling(config: &crate::plugins::RuntimeConfig) {
+    let _ = PIPELINED.set(config.pipelined_rendering);
 }
 
 pub(crate) fn snapshot() -> RuntimeFacts {
@@ -38,31 +32,27 @@ pub(crate) fn snapshot() -> RuntimeFacts {
     facts
 }
 
-fn all_cameras(world: &World) -> Vec<&render_scene::camera_state::Camera> {
+fn all_cameras(state: &EngineState) -> Vec<&render_scene::camera_state::Camera> {
     let mut out = Vec::new();
-    if let Some(active) = world.get_resource::<ActiveSceneCamera>()
-        && let Some(cam) = active.get()
-    {
+    if let Some(cam) = state.scene.active_camera.get() {
         out.push(&cam.camera);
     }
-    if let Some(cameras) = world.get_resource::<SceneCameras>() {
-        for (_, slot) in cameras.overlay_slots() {
-            if let Some(slot) = slot {
-                out.push(&slot.camera);
-            }
+    for (_, slot) in state.scene.cameras.overlay_slots() {
+        if let Some(slot) = slot {
+            out.push(&slot.camera);
         }
     }
     out
 }
 
-pub(crate) fn collect(world: &mut World) {
+pub(crate) fn collect(state: &EngineState) {
     if FACTS.get().is_some() {
         return;
     }
-    let cameras = all_cameras(world);
-    let adapter = world.get_resource::<NativeAdapterInfo>();
-    let device = world.get_resource::<NativeDevice>();
-    let windows = world.get_resource::<WindowRuntime>();
+    let cameras = all_cameras(state);
+    let adapter = state.scene.adapter_info();
+    let device = state.scene.device();
+    let windows = state.frame.window.as_ref();
     let facts = RuntimeFacts {
         zone: None,
         demo: None,
@@ -80,7 +70,6 @@ pub(crate) fn collect(world: &mut World) {
             }),
         }),
         window: windows
-            .as_deref()
             .map(|runtime| &runtime.window)
             .map(|window| WindowFacts {
                 width: window.resolution.physical_width(),
@@ -98,25 +87,23 @@ pub(crate) fn collect(world: &mut World) {
             .map(|size| (size.x, size.y))
             .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height)),
         present_mode: windows
-            .as_deref()
             .map(|runtime| &runtime.window)
             .map(|window| format!("{:?}", window.present_mode)),
         pools: pools(),
         pipelined_rendering: PIPELINED.get().copied(),
         compute_threads: frame::workers::compute_threads(),
-        bevy_tracing: cfg!(feature = "bevy-trace"),
         frame_latency_requested: crate::plugins::frame_latency(),
     };
     let _ = FACTS.set(facts);
 }
 
-pub(crate) fn announce(done: &mut bool, world: &mut World) {
+pub(crate) fn announce(done: &mut bool, state: &EngineState) {
     if *done {
         return;
     }
-    let cameras = all_cameras(world);
-    let adapter = world.get_resource::<NativeAdapterInfo>();
-    let windows = world.get_resource::<WindowRuntime>();
+    let cameras = all_cameras(state);
+    let adapter = state.scene.adapter_info();
+    let windows = state.frame.window.as_ref();
     let Some(target) = cameras
         .iter()
         .filter_map(|camera| camera.physical_target_size())
@@ -125,7 +112,7 @@ pub(crate) fn announce(done: &mut bool, world: &mut World) {
         return;
     };
     *done = true;
-    let window = windows.as_deref().map(|runtime| &runtime.window);
+    let window = windows.map(|runtime| &runtime.window);
     diag::announce_stdout(&format!(
         "runtime: backend={} adapter={:?} window={} target={}x{} present={}",
         adapter

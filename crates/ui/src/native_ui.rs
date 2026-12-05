@@ -2,7 +2,8 @@
 use std::sync::Arc;
 
 use frame::FrameState;
-use frame::render_runtime::{NativeFrameLayer, NativeLayerFrame, NativeViewId};
+use render_contracts::layers::{NativeFrameLayer, NativeLayerFrame};
+use render_contracts::native_camera::NativeViewId;
 use gpu_core::canvas::Canvas;
 use render_contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
 use render_scene::RenderSceneState;

@@ -102,9 +102,7 @@ pub(crate) fn publish(world: &World, snapshot: &mut crate::Snapshot) {
     super::actors::gaze::publish(world, snapshot);
     visibility::publish(world, snapshot);
     player_appearance::publish(world, snapshot);
-    let Some(runtime) = Some(&world.round_script) else {
-        return;
-    };
+    let runtime = &world.round_script;
     let mut numbers = std::collections::BTreeSet::new();
     for (&object, entity) in &runtime.entities {
         if !entity.interpolation_toggle || !runtime.can_receive_call(&object) {

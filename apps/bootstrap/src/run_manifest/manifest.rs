@@ -25,7 +25,6 @@ pub(crate) struct RuntimeFacts {
     pub(crate) pipelined_rendering: Option<bool>,
     pub(crate) compute_threads: Option<usize>,
     pub(crate) frame_latency_requested: u32,
-    pub(crate) bevy_tracing: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -63,7 +62,6 @@ pub(crate) fn build(facts: &RuntimeFacts, run_id: Option<&str>, artifacts: &Path
             "cargo_lock_fnv1a": built!("IW4L_BUILD_LOCK_HASH"),
             "cargo_lock_sha256": digests.lock,
             "git_patch_fnv1a": built!("IW4L_BUILD_GIT_PATCH_HASH"),
-            "bevy": built!("IW4L_BUILD_BEVY_VERSION"),
             "wgpu": built!("IW4L_BUILD_WGPU_VERSION"),
         },
         "binary": binary(digests.binary.as_deref()),
@@ -96,7 +94,6 @@ pub(crate) fn build(facts: &RuntimeFacts, run_id: Option<&str>, artifacts: &Path
             "pipelined_rendering": facts.pipelined_rendering,
             "compute_threads": facts.compute_threads,
             "frame_latency_requested": facts.frame_latency_requested,
-            "bevy_tracing": facts.bevy_tracing,
         },
         "threads": threads(),
         "pools": pools(facts),

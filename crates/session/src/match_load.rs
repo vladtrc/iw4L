@@ -225,19 +225,21 @@ impl LoadTaskRuntime {
             Err(panic) => Err(walk_panic_failure(task, panic.as_ref())),
         };
 
-        session.load_runtime.clear_walk();
         self.task.take();
         let outcome = match outcome {
             Ok(ready) => ready,
             Err(error) => {
+                session.load_runtime.clear_walk();
                 frame.map_load_failed.write(error);
                 return;
             }
         };
         let Some(mut ready) = outcome else {
+            session.load_runtime.clear_walk();
             diag::info!(World, "match load: canceled walk returned nothing prepared");
             return;
         };
+        session.load_runtime.finish_walk();
         let Some(prepared) = ready.prepared.as_mut() else {
             return;
         };

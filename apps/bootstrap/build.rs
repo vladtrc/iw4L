@@ -45,7 +45,7 @@ fn main() {
     let lock = root.join("Cargo.lock");
     let lock_text = std::fs::read_to_string(&lock).ok();
     emit("IW4L_BUILD_LOCK_HASH", lock_text.as_deref().map(fnv1a_hex));
-    for package in ["bevy", "wgpu"] {
+    for package in ["wgpu"] {
         emit(
             &format!("IW4L_BUILD_{}_VERSION", package.to_uppercase()),
             lock_text

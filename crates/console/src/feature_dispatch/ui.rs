@@ -41,7 +41,6 @@ pub(crate) fn route_ui_commands(
                 if let Some(next) = next {
                     let settings = frame.settings.get_mut();
                     settings.third_person = next;
-                    settings.touch();
                     console.echo_line(format!("thirdperson {}", u8::from(next)));
                 } else {
                     console.echo_line("usage: thirdperson [0|1|toggle]");

@@ -19,14 +19,30 @@ fn append_scene_lifetimes(
     out: &mut String,
     frame: &FrameState,
     net: &NetState,
+    audio: &audio::AudioState,
     scene_state: &RenderSceneState,
     anim: &RenderAnimState,
     frontend: &RenderFrontendState,
+    session: &::session::SessionState,
 ) {
     out.push_str("\n[client_lifetimes]\n");
     out.push_str(&format!("centities_live = {}\n", net.centity_slots.len()));
+    let live_resources = usize::from(frame.installed_match.is_some())
+        + usize::from(frame.world_products.is_some())
+        + usize::from(frame.staged_world_products.is_some())
+        + usize::from(frame.match_runtime_profile.is_some())
+        + usize::from(net.authority_world.is_some())
+        + usize::from(audio.clip_store.is_some())
+        + usize::from(frontend.world_scene.is_some())
+        + usize::from(frontend.world_smodel_lighting.is_some())
+        + usize::from(frontend.prepared_scene_models.is_some())
+        + usize::from(session.prepared_weapons.is_some())
+        + usize::from(session.prepared_model_content.is_some())
+        + usize::from(session.session_presentation.is_some())
+        + usize::from(session.session_compass.is_some())
+        + usize::from(session.merged_map.is_some());
     out.push_str(&format!(
-        "retirement_serial = {}\nretired_resources = {}\n",
+        "retirement_serial = {}\nretired_resources = {}\nscope_resources_live = {live_resources}\n",
         frame.scope_census.retirement_serial, frame.scope_census.retired_resources
     ));
     let body_count = anim.remote_bodies.by_entity.len();
@@ -197,7 +213,7 @@ pub(crate) fn route_state_dump_commands(
             scene.device(),
             Some(&frontend.render_frame_products),
         ));
-        append_scene_lifetimes(&mut extra, frame, net, scene, anim, frontend);
+        append_scene_lifetimes(&mut extra, frame, net, audio, scene, anim, frontend, session);
         append_browser_dump(&mut extra, frame, net);
         match write_state_dump(frame, net, &name, Some(&extra)) {
             Ok(path) => echo.write(format!("dump: wrote {}", path.display())),

@@ -108,9 +108,7 @@ fn number(
 }
 
 pub(super) fn publish(world: &World, snapshot: &mut crate::Snapshot) {
-    let Some(runtime) = Some(&world.round_script) else {
-        return;
-    };
+    let runtime = &world.round_script;
     let mut masks = std::collections::BTreeMap::<u16, u64>::new();
     for (&object, entity) in &runtime.entities {
         let mask = entity.hidden_from | if entity.hidden { !entity.shown_to } else { 0 };

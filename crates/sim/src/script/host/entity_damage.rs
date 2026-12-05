@@ -128,13 +128,10 @@ pub(crate) fn attacker_value(
 }
 
 pub(crate) fn apply_script_blasts(world: &mut World, tick: crate::Tick) {
-    let (blasts, hits) = match Some(&mut world.round_script) {
-        Some(runtime) => (
-            std::mem::take(&mut runtime.blasts),
-            std::mem::take(&mut runtime.hits),
-        ),
-        None => return,
-    };
+    let (blasts, hits) = (
+        std::mem::take(&mut world.round_script.blasts),
+        std::mem::take(&mut world.round_script.hits),
+    );
     for hit in hits {
         match hit.target {
             HitTarget::Player(_) => {
@@ -217,9 +214,7 @@ pub(crate) fn radius_targets(
     origin: [f32; 3],
     radius: f32,
 ) -> Vec<(ScriptModelId, [f32; 3], f32)> {
-    let Some(runtime) = Some(&mut world.round_script) else {
-        return Vec::new();
-    };
+    let runtime = &mut world.round_script;
     let candidates: Vec<(u64, ScriptModelId)> = runtime
         .entities
         .iter()
@@ -325,8 +320,9 @@ pub(crate) fn apply_object_hit(world: &mut World, object: u64, hit: &ObjectHit) 
 }
 
 pub(crate) fn damage_entity(world: &mut World, hit: &EntityHit) -> bool {
-    let Some(object) = Some(&world.round_script)
-        .and_then(|runtime| runtime.presented_by(hit.target))
+    let Some(object) = world
+        .round_script
+        .presented_by(hit.target)
         .filter(|object| {
             world.round_script.entities[object].accepts_damage(hit.flags)
         })
@@ -459,7 +455,7 @@ pub fn destructible_callback(
 ) {
     let Some(object) = owner
         .script_model()
-        .and_then(|id| Some(&world.round_script)?.presented_by(id))
+        .and_then(|id| world.round_script.presented_by(id))
     else {
         return;
     };
@@ -485,7 +481,7 @@ pub fn destructible_effect(
     up: [f32; 3],
 ) -> Option<u64> {
     let now = super::players::now_ms(world);
-    let runtime = Some(&mut world.round_script)?;
+    let runtime = &mut world.round_script;
     let Ok(id) = runtime.create_entity(super::entities::EntityKind::Fx, "fxentity") else {
         return None;
     };
@@ -508,9 +504,7 @@ pub fn destructible_effect(
 }
 
 pub fn stop_destructible_effect(world: &mut World, id: u64) {
-    if let Some(runtime) = Some(&mut world.round_script) {
-        runtime.delete_entity(id);
-    }
+    world.round_script.delete_entity(id);
 }
 
 pub fn set_destructible_model(
@@ -519,9 +513,7 @@ pub fn set_destructible_model(
     model: Option<&str>,
     sound: Option<&str>,
 ) {
-    let Some(runtime) = Some(&mut world.round_script) else {
-        return;
-    };
+    let runtime = &mut world.round_script;
     let Some(object) = owner.script_model().and_then(|id| runtime.presented_by(id)) else {
         return;
     };

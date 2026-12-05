@@ -5,7 +5,6 @@ use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use replay::{Playback, Recording, SeekIndex};
 use serde::{Deserialize, Serialize};

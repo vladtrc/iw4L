@@ -1,12 +1,12 @@
 use std::{fs, path::PathBuf};
 
-use bevy_ecs::prelude::*;
-use frame::input::{InputFrame, KeyCode};
+use frame::FrameState;
+use frame::input::{InputEvents, InputFrame, KeyCode};
 use tracing::warn;
 
-use crate::{BindButton, KeyBinds, binds::wheel_button, display_button};
+use crate::{BindButton, ConsoleDomain, KeyBinds, binds::wheel_button, display_button};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct PendingMenuBinding {
     id: Option<u32>,
     armed: bool,
@@ -16,53 +16,79 @@ pub(crate) struct PendingMenuBinding {
 pub(crate) struct UserSettingsPersistence {
     path: Option<PathBuf>,
     last_payload: Option<String>,
-    last_tick: Option<bevy_ecs::change_detection::Tick>,
+    last_revs: Option<(u64, u64)>,
 }
 
 impl UserSettingsPersistence {
-    pub(crate) fn load(&mut self, world: &mut World) {
-        let path = world
-            .get_resource::<ui::LaunchIdentity>()
+    pub(crate) fn load(&mut self, frame: &mut FrameState, console: &mut ConsoleDomain) {
+        let path = frame
+            .launch_identity
+            .as_ref()
             .and_then(|identity| settings_path(&identity.artifacts));
         let Some(path) = path else {
             warn!("no HOME or XDG_CONFIG_HOME; user settings are session-only");
             return;
         };
-        world.resource_scope(|world, mut settings: Mut<frame::GameSettings>| {
-            let mut binds = world.resource_mut::<KeyBinds>();
-            self.path = Some(path.clone());
-            match fs::read_to_string(&path) {
-                Ok(source) => {
-                    parse_settings(&source, &mut settings, &mut binds);
-                    self.last_payload = Some(source);
-                }
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => {
-                    // Do not replace settings we could not read with session defaults.
-                    self.path = None;
-                    warn!(
-                        "could not read {}: {error}; user settings are session-only, file preserved",
-                        path.display()
-                    );
-                }
+        let settings = frame.settings.get_mut();
+        let binds = console.key_binds.get_mut();
+        self.path = Some(path.clone());
+        match fs::read_to_string(&path) {
+            Ok(source) => {
+                parse_settings(&source, settings, binds);
+                self.last_payload = Some(source);
             }
-            settings.sanitize();
-            if self.last_payload.is_none() {
-                self.last_payload = Some(serialize_settings(&settings, &binds));
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => {
+                // Do not replace settings we could not read with session defaults.
+                self.path = None;
+                warn!(
+                    "could not read {}: {error}; user settings are session-only, file preserved",
+                    path.display()
+                );
             }
-        });
+        }
+        settings.sanitize();
+        if self.last_payload.is_none() {
+            self.last_payload = Some(serialize_settings(settings, binds));
+        }
+    }
+
+    pub(crate) fn save(&mut self, frame: &FrameState, console: &ConsoleDomain) {
+        let revs = (frame.settings.rev(), console.key_binds.rev());
+        if self.last_revs.replace(revs) == Some(revs) {
+            return;
+        }
+        let payload = serialize_settings(frame.settings.get(), console.key_binds.get());
+        if self.last_payload.as_deref() == Some(payload.as_str()) {
+            return;
+        }
+        let Some(path) = self.path.clone() else {
+            return;
+        };
+        let Some(parent) = path.parent() else { return };
+        if let Err(error) = fs::create_dir_all(parent) {
+            warn!("could not create {}: {error}", parent.display());
+            return;
+        }
+        let temporary = path.with_extension("cfg.tmp");
+        if let Err(error) =
+            fs::write(&temporary, payload.as_bytes()).and_then(|()| fs::rename(&temporary, &path))
+        {
+            warn!("could not atomically save {}: {error}", path.display());
+            return;
+        }
+        self.last_payload = Some(payload);
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct MenuBindingInputs<'w> {
-    input: Res<'w, InputFrame>,
-    events: Res<'w, frame::input::InputEvents>,
-    gamepad: crate::gamepad::ActiveGamepad<'w>,
+struct MenuBindingInputs<'a> {
+    input: &'a InputFrame,
+    events: &'a InputEvents,
+    pad: Option<&'a frame::controller::Gamepad>,
 }
 
 impl MenuBindingInputs<'_> {
-    fn take_wheel(&mut self) -> Option<BindButton> {
+    fn take_wheel(&self) -> Option<BindButton> {
         self.events
             .wheel
             .iter()
@@ -70,7 +96,7 @@ impl MenuBindingInputs<'_> {
     }
 
     fn next_button(&self, wheel_direction: Option<BindButton>) -> Option<BindButton> {
-        let pad = self.gamepad.get();
+        let pad = self.pad;
         let pad_start =
             pad.is_some_and(|pad| pad.just_pressed(frame::controller::GamepadButton::Start));
         let pad_button = pad.and_then(|pad| {
@@ -107,22 +133,26 @@ impl MenuBindingInputs<'_> {
 }
 
 pub(crate) fn consume_menu_binding(
-    mut intents: ResMut<frame::UiQueue<frame::UiBindRequest>>,
-    mut input: MenuBindingInputs,
-    mut settings: ResMut<frame::GameSettings>,
-    mut pending: ResMut<PendingMenuBinding>,
-    mut capture: ResMut<frame::UiBindingCapture>,
-    mut binds: ResMut<KeyBinds>,
-    mut view: ResMut<ui::BindingView>,
+    frame: &mut FrameState,
+    ui: &mut ui::UiState,
+    console: &mut ConsoleDomain,
 ) {
+    let pending = &mut console.pending_menu_binding;
+    let view = &mut ui.binding_view;
+    let capture = &mut frame.ui_binding_capture;
     capture.consumed_input = false;
     if capture.command.is_none() {
         pending.id = None;
         view.listening = None;
     }
+    let input = MenuBindingInputs {
+        input: &frame.input_frame,
+        events: &frame.input_events,
+        pad: frame.active_pad.0.and_then(|id| frame.gamepads.get(id)),
+    };
     let wheel_direction = input.take_wheel();
     let mut began = false;
-    for intent in intents.read() {
+    for intent in frame.ui_bind_requests.read() {
         if let Some(id) = input_iw4::command_id_lookup(&intent.command) {
             capture.command = Some(intent.command.clone());
             pending.id = Some(id);
@@ -147,11 +177,11 @@ pub(crate) fn consume_menu_binding(
     {
         capture.command = None;
         capture.consumed_input = true;
+        let binds = console.key_binds.get_mut();
         binds.clear_command_on(id, true);
         binds.set(BindButton::Pad(button), id);
-        if settings.pad_layout != frame::GameSettings::PAD_LAYOUT_CUSTOM {
-            settings.pad_layout = frame::GameSettings::PAD_LAYOUT_CUSTOM;
-            settings.touch();
+        if frame.settings.pad_layout != frame::GameSettings::PAD_LAYOUT_CUSTOM {
+            frame.settings.get_mut().pad_layout = frame::GameSettings::PAD_LAYOUT_CUSTOM;
         }
         pending.id = None;
         pending.armed = false;
@@ -174,6 +204,7 @@ pub(crate) fn consume_menu_binding(
     let Some(button) = button else { return };
     capture.command = None;
     capture.consumed_input = true;
+    let binds = console.key_binds.get_mut();
     binds.clear_command_on(id, false);
     binds.set(button, id);
     pending.id = None;
@@ -183,13 +214,18 @@ pub(crate) fn consume_menu_binding(
 }
 
 pub(crate) fn sync_binding_view(
-    binds: Res<KeyBinds>,
-    mut view: ResMut<ui::BindingView>,
-    mut dvars: ResMut<frame::UiMenuDvars>,
+    frame: &mut FrameState,
+    ui: &mut ui::UiState,
+    console: &mut ConsoleDomain,
 ) {
-    if !binds.is_changed() {
+    let rev = console.key_binds.rev();
+    if console.last_binding_view_binds_rev == Some(rev) {
         return;
     }
+    console.last_binding_view_binds_rev = Some(rev);
+    let binds = console.key_binds.get();
+    let view = &mut ui.binding_view;
+    let dvars = &mut frame.ui_menu_dvars;
     let mut chords = std::collections::BTreeMap::<u32, (Vec<String>, Vec<String>)>::new();
     for (button, id) in binds.iter() {
         let (keys, buttons) = chords.entry(id).or_default();
@@ -220,90 +256,53 @@ pub(crate) fn sync_binding_view(
 }
 
 pub(crate) fn apply_master_volume(
-    settings: Res<frame::GameSettings>,
-    audio: Option<Res<audio::AudioRuntime>>,
+    frame: &FrameState,
+    audio: &audio::AudioState,
+    console: &mut ConsoleDomain,
 ) {
-    if settings.is_changed()
-        && let Some(audio) = audio
-    {
-        audio.set_master_volume(settings.master_volume);
+    let rev = frame.settings.rev();
+    if console.last_volume_settings_rev == Some(rev) {
+        return;
+    }
+    console.last_volume_settings_rev = Some(rev);
+    if let Some(audio) = audio.runtime.as_ref() {
+        audio.set_master_volume(frame.settings.master_volume);
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct SentPlayerName(Option<(sim::ClientId, [u8; 16])>);
 
 pub(crate) fn sync_player_name(
-    settings: Res<frame::GameSettings>,
-    role: Res<frame::RuntimeRole>,
-    local: Option<Res<net::LocalPresentClient>>,
-    link: Option<Res<net::UdpClientLink>>,
-    mut inbox: Option<ResMut<net::ClientActionInbox>>,
-    mut sent: ResMut<SentPlayerName>,
+    frame: &FrameState,
+    net: &mut net::NetState,
+    sent: &mut SentPlayerName,
 ) {
-    if *role == frame::RuntimeRole::Replay {
+    if frame.role == frame::RuntimeRole::Replay {
         sent.0 = None;
         return;
     }
-    let (Some(local), Some(inbox)) = (local, inbox.as_deref_mut()) else {
-        return;
-    };
-    if let Some(link) = link
+    let local = net.local_present_client.0;
+    if let Some(link) = net.udp_client_link.as_ref()
         && (link.connection.is_none()
-            || link.assigned_client != Some(local.0)
+            || link.assigned_client != Some(local)
             || !link.has_entered_match())
     {
         sent.0 = None;
         return;
     }
-    let name = entity_iw4::pack_client_state_name(&settings.player_name);
-    let next = (local.0, name);
+    let name = entity_iw4::pack_client_state_name(&frame.settings.player_name);
+    let next = (local, name);
     if sent.0.as_ref() == Some(&next) {
         return;
     }
-    if let Err(error) = inbox.push(local.0, sim::ClientAction::SetName { name }) {
+    if let Err(error) = net
+        .action_inbox
+        .push(local, sim::ClientAction::SetName { name })
+    {
         diag::warn!(Console, "name: not queued — {error}");
     } else {
         sent.0 = Some(next);
-    }
-}
-
-impl UserSettingsPersistence {
-    pub(crate) fn save(&mut self, world: &World) {
-        let Some(settings) = world.get_resource_ref::<frame::GameSettings>() else {
-            return;
-        };
-        let Some(binds) = world.get_resource_ref::<KeyBinds>() else {
-            return;
-        };
-        let now = world.read_change_tick();
-        if let Some(previous) = self.last_tick.replace(now) {
-            if !settings.last_changed().is_newer_than(previous, now)
-                && !binds.last_changed().is_newer_than(previous, now)
-            {
-                return;
-            }
-        }
-        let payload = serialize_settings(&settings, &binds);
-        if self.last_payload.as_deref() == Some(payload.as_str()) {
-            return;
-        }
-        let Some(path) = self.path.clone() else {
-            return;
-        };
-        let Some(parent) = path.parent() else { return };
-        if let Err(error) = fs::create_dir_all(parent) {
-            warn!("could not create {}: {error}", parent.display());
-            return;
-        }
-        let temporary = path.with_extension("cfg.tmp");
-        if let Err(error) =
-            fs::write(&temporary, payload.as_bytes()).and_then(|()| fs::rename(&temporary, &path))
-        {
-            warn!("could not atomically save {}: {error}", path.display());
-            return;
-        }
-        self.last_payload = Some(payload);
     }
 }
 
@@ -320,20 +319,19 @@ pub(crate) fn settings_path(artifacts: &std::path::Path) -> Option<PathBuf> {
         .map(|path| path.join("iw4l/settings.cfg"))
 }
 
-pub(crate) fn apply_pad_layout_setting(
-    settings: Res<frame::GameSettings>,
-    mut binds: ResMut<KeyBinds>,
-    mut seen: Local<Option<u8>>,
-) {
-    let layout = settings.pad_layout;
-    let previous = seen.replace(layout);
+pub(crate) fn apply_pad_layout_setting(frame: &FrameState, console: &mut ConsoleDomain) {
+    let layout = frame.settings.pad_layout;
+    let previous = console.pad_layout_seen.replace(layout);
     if previous.is_none()
         || previous == Some(layout)
         || layout == frame::GameSettings::PAD_LAYOUT_CUSTOM
     {
         return;
     }
-    binds.apply_pad_layout(usize::from(layout));
+    console
+        .key_binds
+        .get_mut()
+        .apply_pad_layout(usize::from(layout));
 }
 
 fn parse_into<T: std::str::FromStr>(value: &str, slot: &mut T) {
@@ -522,21 +520,20 @@ fn parse_settings(source: &str, settings: &mut frame::GameSettings, binds: &mut 
 }
 
 pub(crate) fn native_menu_settings(
-    mut events: crate::ConsoleCommandReader,
-    mut settings: ResMut<frame::GameSettings>,
-    mut dvars: ResMut<frame::UiMenuDvars>,
-    mut shadows: ResMut<render_frontend::prepare::scene::view_parms::SmEnableDvar>,
-    mut dof: ResMut<render_frontend::assemble::drawsurf::dof::DofDvars>,
-    mut glow: ResMut<render_frontend::assemble::drawsurf::dof::GlowDvars>,
-    mut test_rumble: MessageWriter<frame::TestControllerRumble>,
+    commands: &[crate::ConsoleCommand],
+    frame: &mut FrameState,
+    scene: &mut render_scene::RenderSceneState,
+    frontend: &mut render_frontend::RenderFrontendState,
+    console: &mut ConsoleDomain,
 ) {
-    for command in events.read() {
+    for command in commands {
         if !matches!(command.name.as_str(), "set" | "seta") {
             continue;
         }
         let [name, value, ..] = command.args.as_slice() else {
             continue;
         };
+        let settings = frame.settings.get_mut();
         match name.as_str() {
             "ui_r_mode" => {
                 if let Some((w, h)) = value.split_once('x')
@@ -593,7 +590,9 @@ pub(crate) fn native_menu_settings(
             "ui_pad_prompts" => parse_into(value, &mut settings.pad_prompts),
             "ui_pad_test_rumble" => {
                 if value == "1" {
-                    test_rumble.write(frame::TestControllerRumble);
+                    frame
+                        .test_controller_rumble
+                        .write(frame::TestControllerRumble);
                 }
             }
             "ui_pad_vibration" => settings.pad_vibration = value == "1",
@@ -602,13 +601,17 @@ pub(crate) fn native_menu_settings(
             _ => continue,
         }
         settings.sanitize();
-        settings.touch();
     }
-    if settings.is_changed() {
-        shadows.enabled = Some(settings.shadows);
-        dof.enable = settings.depth_of_field;
-        glow.enable = settings.bloom;
+    let rev = frame.settings.rev();
+    if console.last_menu_settings_rev != Some(rev) {
+        console.last_menu_settings_rev = Some(rev);
+        let settings = frame.settings.get();
+        scene.sm_enable.enabled = Some(settings.shadows);
+        frontend.dof_dvars.enable = settings.depth_of_field;
+        frontend.glow_dvars.enable = settings.bloom;
     }
+    let settings = frame.settings.get();
+    let dvars = &mut frame.ui_menu_dvars;
     dvars.set("ui_volume", settings.master_volume.to_string());
     dvars.set("ui_brightness", settings.brightness.to_string());
     dvars.set("ui_fov", settings.fov.to_string());

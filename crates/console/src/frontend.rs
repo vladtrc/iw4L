@@ -1,10 +1,8 @@
-use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
-use frame::{UiMenuDvars, UiMenuRequest, UiPartyState};
+use frame::{UiMenuRequest, UiPartyState};
 use ui::frontend::maps::{map_label, map_preview, pack_maps};
 use ui::frontend::rules::{MATCH_CONFIG, host_rules, seed_rules, selected_game};
 
-use crate::{CommandSpec, ConsoleCommand, ConsoleRegistry};
+use crate::{CommandSpec, ConsoleCommand, ConsoleDomain, ConsoleRegistry};
 
 const PAGE_SIZE: usize = 10;
 const PACK_SLOTS: usize = 16;
@@ -29,25 +27,20 @@ pub(crate) struct FrontendState {
     family_inventory: Option<master_protocol::ContentFamilies>,
 }
 
-#[derive(SystemParam)]
-pub(crate) struct LobbyServices<'w> {
-    intent: Option<Res<'w, net::MasterLaunchIntent>>,
-    browser: Option<Res<'w, net::MasterBrowser>>,
-    bridge: Option<Res<'w, net::MasterBridge>>,
-    action: Option<ResMut<'w, net::PendingMasterMenuAction>>,
-    menus: hud::MenuState<'w>,
+struct LobbyServices<'a> {
+    intent: &'a net::MasterLaunchIntent,
+    browser: Option<&'a net::MasterBrowser>,
+    bridge: Option<&'a net::MasterBridge>,
+    action: &'a mut net::PendingMasterMenuAction,
+    menus: hud::MenuState<'a>,
 }
 
 impl LobbyServices<'_> {
     fn submit(&mut self, action: net::MasterMenuAction) -> Result<(), String> {
-        if !self
-            .intent
-            .as_ref()
-            .is_some_and(|intent| intent.configured())
-        {
+        if !self.intent.configured() {
             return Err("Public lobbies require a configured master".into());
         }
-        let pending = self.action.as_mut().ok_or("Lobby service is unavailable")?;
+        let pending = &mut *self.action;
         if pending.0.is_some() {
             return Err("A lobby request is already pending".into());
         }
@@ -107,32 +100,50 @@ fn change_page(page: &mut usize, command: &ConsoleCommand, len: usize) {
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
+    reason = "Explicit domain state references replace World lookup."
 )]
 pub(crate) fn route(
-    mut events: crate::ConsoleCommandReader,
-    (returned, mut returned_cursor, scope, match_scope): (
-        Res<frame::LifecycleEvents>,
-        Local<frame::TransitionCursor>,
-        Res<session::ScopeControl>,
-        Res<frame::LifecycleState>,
-    ),
-    mut commands: Commands,
-    mut dvars: ResMut<UiMenuDvars>,
-    mut party: ResMut<UiPartyState>,
-    mut menus: ResMut<frame::UiQueue<UiMenuRequest>>,
-    mut transition: ResMut<session::SessionSwapRequest>,
-    (maps, identity): (Res<ui::MenuMapList>, Res<frame::LaunchIdentity>),
-    presentation: Option<Res<ui::frontend::maps::MapPresentation>>,
-    settings: Res<frame::GameSettings>,
-    frontend: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
-    mut services: LobbyServices,
-    mut cheats: Option<ResMut<frame::FrameValue<sim::HostCheats>>>,
-    mut state: Local<FrontendState>,
-    mut echo: crate::feature_dispatch::ConsoleEcho,
+    commands: &[ConsoleCommand],
+    frame: &mut frame::FrameState,
+    net: &mut net::NetState,
+    hud: &hud::HudState,
+    ui: &ui::UiState,
+    session: &mut session::SessionState,
+    console: &mut ConsoleDomain,
 ) {
-    let localize = frontend.as_deref().map(|content| &content.strings);
-    let catalog = frontend.as_deref().map(|content| &content.menus);
+    let Some(identity) = frame.launch_identity.as_ref().map(|id| id.get()) else {
+        return;
+    };
+    let returned = &frame.lifecycle_events;
+    let returned_cursor = &mut console.frontend_scope_cursor;
+    let scope = &session.scope_control;
+    let match_scope = &frame.lifecycle;
+    let dvars = &mut frame.ui_menu_dvars;
+    let party = &mut frame.ui_party_state;
+    let menus = &mut frame.ui_menu_request;
+    let transition = &mut session.session_swap_request;
+    let maps = &ui.menu_maps;
+    let presentation = Some(&ui.map_presentation);
+    let settings = frame.settings.get();
+    let frontend = session.frontend_content.as_ref();
+    let mut cheats = Some(&mut session.host_cheats);
+    let mut new_host_rules: Option<Option<frame::HostMatchRules>> = None;
+    let mut new_mode: Option<Option<sim::HostGameModeSelection>> = None;
+    let mut services = LobbyServices {
+        intent: &net.master_launch_intent,
+        browser: net.master_browser.as_ref(),
+        bridge: net.master_bridge.as_ref(),
+        action: &mut net.pending_master_menu_action,
+        menus: hud.menu_state(),
+    };
+    let state = &mut console.frontend_state;
+    let mut echo = crate::feature_dispatch::ConsoleEcho::new(
+        &mut console.state,
+        &console.settings,
+        &mut console.line,
+    );
+    let localize = frontend.map(|content| &content.strings);
+    let catalog = frontend.map(|content| &content.menus);
     if services.browser.is_none() {
         dvars.set("ui_master_status", "Master: Not connected");
     }
@@ -141,7 +152,7 @@ pub(crate) fn route(
     let mut match_ended = true;
     let mut left_session = false;
     for fact in returned.scope
-        .read(&mut returned_cursor)
+        .read(returned_cursor)
         .filter(|event| event.exited.is_some() && event.entered == Some(frame::MatchScope::Absent))
     {
         returned_from_world |= fact.exited == Some(frame::MatchScope::Live);
@@ -152,8 +163,8 @@ pub(crate) fn route(
         left_session |= scope.exit_reason() == Some(frame::TeardownReason::Disconnect);
     }
     if returned_from_world {
-        commands.remove_resource::<frame::HostMatchRules>();
-        commands.remove_resource::<frame::FrameValue<sim::HostGameModeSelection>>();
+        new_host_rules = Some(None);
+        new_mode = Some(None);
         if match_ended
             && party.in_lobby
             && party.is_host
@@ -201,7 +212,7 @@ pub(crate) fn route(
     if !state.rules_seeded
         && let Some(config) = catalog.as_ref().and_then(|c| c.rawfile_text(MATCH_CONFIG))
     {
-        seed_rules(&mut dvars, config);
+        seed_rules(dvars, config);
         state.rules_seeded = true;
     }
     let have = state
@@ -263,7 +274,7 @@ pub(crate) fn route(
         );
     }
     let mut browser_page_changed = false;
-    for command in events.read() {
+    for command in commands {
         if command.name.starts_with("ui_browser") || command.name.starts_with("ui_join_lobby") {
             state.browser_notice = None;
         }
@@ -394,7 +405,7 @@ pub(crate) fn route(
                         .map(Ok)
                         .unwrap_or_else(|| frame::AssetFamilies::from_inventory(&have, &dvars))?;
                     families.require_map(&map)?;
-                    commands.insert_resource(host_rules(&dvars));
+                    new_host_rules = Some(Some(host_rules(dvars)));
                     if state.public {
                         services.submit(net::MasterMenuAction::StartMatch {
                             map,
@@ -404,7 +415,7 @@ pub(crate) fn route(
                         transition
                             .request_zone(map.clone())
                             .map_err(|error| error.to_string())?;
-                        commands.insert_resource(frame::FrameValue::wrap(mode));
+                        new_mode = Some(Some(mode));
                         echo.write(format!("menu: starting {map} {}", mode.token()));
                     }
                 }
@@ -892,7 +903,7 @@ pub(crate) fn route(
         .and_then(sim::HostGameModeSelection::from_token)
         .map_or("", |mode| mode.display_name());
     dvars.set("ui_mode_label", mode_label);
-    ui::frontend::singleplayer::sync(&mut dvars, state.sp_mode, state.sp_page, state.sp_hover);
+    ui::frontend::singleplayer::sync(dvars, state.sp_mode, state.sp_page, state.sp_hover);
     let pack = pack_maps(&maps, state.map_pack);
     let hovered_map = pack.get(state.map_page * PAGE_SIZE + state.map_hover);
     dvars.set(
@@ -1099,6 +1110,12 @@ pub(crate) fn route(
         {
             dvars.set(&format!("ui_browser_{row}_{key}"), value);
         }
+    }
+    if let Some(rules) = new_host_rules {
+        frame.host_match_rules = rules;
+    }
+    if let Some(mode) = new_mode {
+        session.host_game_mode_selection = mode;
     }
 }
 

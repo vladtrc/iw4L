@@ -1,5 +1,4 @@
-use crate::{CommandSpec, ConsoleRegistry};
-use bevy_ecs::prelude::*;
+use crate::{CommandSpec, ConsoleCommand, ConsoleRegistry};
 use frame::UiMenuDvars;
 use ui::barracks::{BarracksProfile, reward_rows};
 
@@ -35,22 +34,24 @@ fn localized(loc: &asset_game::LocalizeCatalog, key: &str) -> String {
 }
 
 pub(crate) fn route(
-    mut commands: crate::ConsoleCommandReader,
-    frontend: Res<frame::FrameValue<assets::FrontendContent>>,
-    settings: Res<frame::GameSettings>,
-    mut profile: ResMut<BarracksProfile>,
-    mut state: Local<BarracksMenuState>,
-    mut dvars: ResMut<UiMenuDvars>,
+    commands: &[ConsoleCommand],
+    frontend: Option<&assets::FrontendContent>,
+    settings: &frame::GameSettings,
+    profile: &mut BarracksProfile,
+    state: &mut BarracksMenuState,
+    dvars: &mut UiMenuDvars,
 ) {
+    let Some(frontend) = frontend else {
+        return;
+    };
     let catalog = &frontend.menus;
     let loc = &frontend.strings;
     if !profile.loaded {
-        commands.read().for_each(drop);
         return;
     }
-    let rows = reward_rows(&catalog);
+    let rows = reward_rows(catalog);
     for command in commands
-        .read()
+        .iter()
         .filter(|command| command.name.starts_with("ui_barracks_"))
     {
         let arg = command.args.first().map(String::as_str).unwrap_or("");
@@ -284,27 +285,23 @@ pub(crate) fn route(
     dvars.set("ui_barracks_status", &state.status);
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct SentPlayerProfile(Option<(sim::ClientId, sim::PlayerProfile)>);
 
 pub(crate) fn sync_profile(
-    profile: Res<BarracksProfile>,
-    role: Res<frame::RuntimeRole>,
-    local: Option<Res<net::LocalPresentClient>>,
-    link: Option<Res<net::UdpClientLink>>,
-    mut inbox: Option<ResMut<net::ClientActionInbox>>,
-    mut sent: ResMut<SentPlayerProfile>,
+    profile: &BarracksProfile,
+    role: frame::RuntimeRole,
+    net: &mut net::NetState,
+    sent: &mut SentPlayerProfile,
 ) {
-    if *role == frame::RuntimeRole::Replay {
+    if role == frame::RuntimeRole::Replay {
         sent.0 = None;
         return;
     }
-    let (Some(local), Some(inbox)) = (local, inbox.as_deref_mut()) else {
-        return;
-    };
-    if let Some(link) = link
+    let local = net.local_present_client.0;
+    if let Some(link) = net.udp_client_link.as_ref()
         && (link.connection.is_none()
-            || link.assigned_client != Some(local.0)
+            || link.assigned_client != Some(local)
             || !link.has_entered_match())
     {
         sent.0 = None;
@@ -314,12 +311,12 @@ pub(crate) fn sync_profile(
         return;
     }
     let selection = profile.selection;
-    let next = (local.0, selection);
+    let next = (local, selection);
     if sent.0.as_ref() == Some(&next) {
         return;
     }
-    if let Err(error) = inbox.push(
-        local.0,
+    if let Err(error) = net.action_inbox.push(
+        local,
         sim::ClientAction::SetProfile { profile: selection },
     ) {
         diag::warn!(Console, "profile: not queued — {error}");

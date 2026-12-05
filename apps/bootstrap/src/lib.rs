@@ -1,11 +1,11 @@
 pub mod args;
+mod engine_state;
 mod frame_owner;
 mod frame_schedule;
 mod launch;
 mod native_controllers;
 mod native_exit;
 mod native_frame_spans;
-mod native_messages;
 mod native_render_worker;
 mod native_window;
 mod plugins;
@@ -13,8 +13,9 @@ pub mod run_manifest;
 mod showcase;
 
 pub use args::{AcceptanceLaunch, LaunchMode, parse_cli};
+pub use engine_state::EngineState;
 pub use launch::launch;
-pub use plugins::assemble_listen_world;
+pub use plugins::assemble_listen_engine;
 
 /// Assemble the selected families and platform services once per process.
 pub fn initialize_runtime() {

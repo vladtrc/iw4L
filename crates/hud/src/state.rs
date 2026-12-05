@@ -93,18 +93,6 @@ impl HudState {
         MenuState::new(self.script_menus.as_ref(), Some(&self.frontend_menus))
     }
 
-    pub(crate) fn local_vars(&self) -> &UiLocalVars {
-        self.ui_local_vars
-            .as_ref()
-            .unwrap_or(&self.frontend_local_vars.0)
-    }
-
-    pub(crate) fn local_vars_mut(&mut self) -> &mut UiLocalVars {
-        self.ui_local_vars
-            .as_mut()
-            .unwrap_or(&mut self.frontend_local_vars.0)
-    }
-
     pub fn enter_match_scope(&mut self) {
         self.script_menus = Some(ScriptMenus::default());
         self.ui_local_vars = Some(UiLocalVars::default());

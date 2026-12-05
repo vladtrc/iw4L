@@ -573,18 +573,7 @@ impl FrameWorld<'_> {
     }
 
     pub fn snapshot(&self, tick: Tick) -> Snapshot {
-        let mut snapshot = self.snapshot_with_dynamic_rows(
-            tick,
-            collect_players(self.sim),
-            collect_projectiles(self.sim),
-            collect_script_movers(self.sim),
-            collect_dropped_items(self.sim),
-            crate::script::host::audio::eq_disabled_entities(self.sim),
-        );
-        crate::script::host::model_state::publish(self.sim, &mut snapshot);
-        snapshot.meta.campaign_dvars =
-            crate::script::host::natives::iw4::campaign_shared_dvars(self.sim);
-        snapshot
+        self.sim.snapshot(tick)
     }
 
     pub fn shutdown_game(&mut self) {

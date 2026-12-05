@@ -40,6 +40,7 @@ pub mod plugin;
 pub mod registry;
 mod saved_position;
 mod startup;
+mod state;
 pub mod suggest;
 mod synthetic_input;
 mod user_settings;
@@ -50,23 +51,22 @@ pub use binds::{
     host_keynum, parse_button_name, parse_key_name,
 };
 pub use class_dispatch::class_completions;
-pub use command::{ConsoleCommand, ConsoleCommandJournal, ConsoleCommandReader, ConsoleQueue, SubmittedCommand};
+pub use command::{ConsoleCommand, ConsoleCommandJournal, ConsoleQueue, SubmittedCommand};
 pub use editor::ConsoleEditor;
 pub use feature_dispatch::{ConsoleTailRuntime, finish_exit, register_feature_commands};
 pub use game_folders::stored_game_folders;
 pub use plugin::{
-    ConsoleCommandQueue, ConsoleDispatch, ConsolePlugin, ConsoleSettings, ConsoleState,
+    ConsoleCommandQueue, ConsoleDeps, ConsoleDispatch, ConsoleSettings, ConsoleState,
     feed_console_keyboard, pre_update_gamepad, pre_update_input, update_dispatch_begin,
     update_dispatch_menus_and_diag, update_dispatch_tail,
 };
 pub use registry::{ArgCompleter, CommandSpec, ConsoleRegistry, StaticCompleter};
 pub use startup::{startup_commands, strip_cmds_flag};
+pub use state::ConsoleDomain;
 pub use synthetic_input::{ConsoleInputState, PRESS_SECONDS, PRESS_TICK_DT_MAX};
 pub use weapon_dispatch::{attach_completions, weapon_completions};
 
 pub(crate) use synthetic_input::is_bind_command;
 
-use bevy_ecs::prelude::Resource;
-
-#[derive(Resource, Debug, Default, Clone)]
+#[derive(Debug, Default, Clone)]
 pub struct ConsoleLine(pub String);

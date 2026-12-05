@@ -729,9 +729,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             runtime.set_object_field(object, "angles", Value::Vector(angles));
             runtime.set_object_field(object, "veh_speed", Value::Float(0.0));
         }
-        if let Some(mechanics) = Some(&mut world.mechanics) {
-            mechanics.cancel(object);
-        }
+        world.mechanics.cancel(object);
         Ok(Value::Undefined)
     });
     registry.register(Method, "vehicledriveto", |world, receiver, args| {

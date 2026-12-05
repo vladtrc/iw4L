@@ -20,7 +20,7 @@ use fx_iw4::{
 use net::{PlayerDrawGate, WeaponFirePing};
 
 use render_fx::{
-    EntityMarks, FireFxOccurrence, FireFxOutcome, FireFxRequest, FxFrameOutcome, FxGeneratedFrame,
+    FireFxOccurrence, FireFxOutcome, FireFxRequest, FxFrameOutcome, FxGeneratedFrame,
     FxJournalCursor, FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights,
     LaserDvars, PreparedFxModels, clear_fx_owned_plans, publish_empty_fx_owned_plans,
     tick_tracer_beams,

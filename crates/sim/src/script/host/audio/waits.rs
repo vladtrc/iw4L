@@ -16,7 +16,8 @@ pub(crate) struct SoundWait {
 }
 
 fn completion_client(world: &World) -> Option<crate::ClientId> {
-    Some(&world.round_script)?
+    world
+        .round_script
         .restart
         .as_ref()?
         .campaign_player
@@ -173,9 +174,7 @@ pub(crate) fn acknowledge(world: &mut World, client: crate::ClientId, request_id
 
 pub(crate) fn advance(world: &mut World) {
     let completed: Vec<_> = {
-        let Some(runtime) = Some(&mut world.round_script) else {
-            return;
-        };
+        let runtime = &mut world.round_script;
         runtime
             .entities
             .iter_mut()

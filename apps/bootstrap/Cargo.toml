@@ -3,7 +3,7 @@ name = "bootstrap"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Composition root: assembles the bevy App for menu / map / play runs."
+description = "Composition root: assembles the native EngineState runtime for menu / map / play runs."
 
 [features]
 default = ["all-games"]
@@ -11,25 +11,13 @@ all-games = ["t5", "t6", "iw5"]
 t5 = ["dep:ext_t5"]
 t6 = ["dep:ext_t6"]
 iw5 = ["dep:ext_iw5"]
-bevy-debug = ["bevy_ecs/debug", "bevy_ecs/track_location"]
-# Bevy's own `tracing` spans, written as a Chrome trace beside the binary.
-#
-# Off by default and never on in a timed run: the subscriber costs the frame
-# it measures. It exists because the spans inside bevy's render graph — the
-# `queue_submit` around `RenderQueue::submit`, the ones inside
-# `RenderContext::apply` — are the only place a submit can be timed from, and
-# this runtime's own Perfetto capture does not contain them. A diagnostic run
-# on this feature is what turns "the interval across bevy's submit set was
-# long" into a statement about where the time went.
-bevy-trace = ["bevy_ecs/trace", "dep:tracing-chrome"]
 
 [dependencies]
 glam.workspace = true
-bevy_ecs.workspace = true
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-chrome = { version = "0.7", optional = true }
 gilrs = "0.11.2"
+render_contracts.workspace = true
 render_scene.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true

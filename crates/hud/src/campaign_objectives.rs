@@ -53,7 +53,7 @@ fn update(
     assets: crate::HudAssets<'_>,
 ) {
     let presentation = net.local_presentation();
-    let mut display = ObjectiveDisplay {
+    let display = ObjectiveDisplay {
         content: assets.session,
         clock: &net.frame_clock,
         surface: &hud.surface,

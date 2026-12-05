@@ -1,23 +1,15 @@
-use frame::window::WindowRuntime;
-use render_scene::{NativeDevice, NativeQueue};
+use frame::FrameState;
+use frame::controller::GamepadButton;
+use frame::input::KeyCode;
+use gpu_core::wgpu as rr;
+use render_scene::RenderSceneState;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, SyncSender, TryRecvError};
-
-use bevy_ecs::prelude::*;
-use frame::controller::{GamepadButton, Gamepads};
-use frame::input::{InputFrame, KeyCode};
-use gpu_core::wgpu as rr;
 use ui::native_ui::{NativeTexture, NativeUi, TextureHandle, TextureUpload, canvas::Canvas};
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(crate) struct VideoGpu<'w> {
-    device: Option<Res<'w, NativeDevice>>,
-    queue: Option<Res<'w, NativeQueue>>,
-}
-
-use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleDomain, ConsoleRegistry};
 
 const QUEUE: usize = 8;
 
@@ -26,7 +18,6 @@ enum Msg {
     Failed(String),
 }
 
-#[derive(Resource)]
 pub(crate) struct Cinematic {
     frames: std::sync::Mutex<Receiver<Msg>>,
     recycle: SyncSender<Vec<u8>>,
@@ -49,20 +40,24 @@ enum Kind {
     Load,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ScriptPlayback {
     shown: Option<sim::ScriptCinematic>,
     finished: Option<u64>,
 }
 
-fn remove(c: &Cinematic, commands: &mut Commands, playback: &mut ScriptPlayback) {
-    if let Kind::Script { request_id } = c.kind {
-        playback.finished = Some(request_id);
-    }
-    commands.remove_resource::<Cinematic>();
-    match c.kind {
-        Kind::Load => commands.remove_resource::<frame::LoadCinematicPlaying>(),
-        Kind::Console | Kind::Script { .. } => {}
+fn remove_cinematic(
+    cinematic: &mut Option<Cinematic>,
+    playback: &mut ScriptPlayback,
+    load_cinematic_playing: &mut bool,
+) {
+    if let Some(c) = cinematic.take() {
+        if let Kind::Script { request_id } = c.kind {
+            playback.finished = Some(request_id);
+        }
+        if matches!(c.kind, Kind::Load) {
+            *load_cinematic_playing = false;
+        }
     }
 }
 
@@ -110,27 +105,25 @@ fn find_video(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn route(
-    mut events: crate::ConsoleCommandReader,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
-    mut commands: Commands,
-    gpu: VideoGpu,
-    audio: Option<Res<audio::AudioRuntime>>,
-    playing: Option<Res<Cinematic>>,
-    mut playback: ResMut<ScriptPlayback>,
+    commands: &[ConsoleCommand],
+    frame: &mut FrameState,
+    scene: &RenderSceneState,
+    audio: &audio::AudioState,
+    console: &mut ConsoleDomain,
 ) {
-    let capacity = settings.log_capacity;
-    for cmd in events.read() {
+    for cmd in commands {
         if !matches!(cmd.name.as_str(), "cinematic" | "skipvideo") {
             continue;
         }
         let msg = match (cmd.name.as_str(), cmd.args.as_slice()) {
             ("skipvideo", []) => {
-                if let Some(c) = &playing {
-                    remove(c, &mut commands, &mut playback);
+                if console.cinematic.is_some() {
+                    remove_cinematic(
+                        &mut console.cinematic,
+                        &mut console.script_playback,
+                        &mut frame.load_cinematic_playing,
+                    );
                     "video skipped".to_owned()
                 } else {
                     "skipvideo: no video playing".to_owned()
@@ -138,18 +131,28 @@ pub(crate) fn route(
             }
             ("skipvideo", _) => "usage: skipvideo".to_owned(),
             ("cinematic", [arg]) if arg == "stop" => {
-                if let Some(c) = &playing {
-                    remove(c, &mut commands, &mut playback);
-                }
+                remove_cinematic(
+                    &mut console.cinematic,
+                    &mut console.script_playback,
+                    &mut frame.load_cinematic_playing,
+                );
                 "cinematic stopped".to_owned()
             }
             ("cinematic", [name]) => match find_video(name) {
                 None => format!("cinematic: video/{name}.bik not found"),
                 Some(path) => {
-                    if let Some(c) = &playing {
-                        remove(c, &mut commands, &mut playback);
-                    }
-                    match start(&path, &mut commands, &gpu, audio.as_deref(), Kind::Console) {
+                    remove_cinematic(
+                        &mut console.cinematic,
+                        &mut console.script_playback,
+                        &mut frame.load_cinematic_playing,
+                    );
+                    match start(
+                        &path,
+                        &mut console.cinematic,
+                        scene,
+                        audio.runtime.as_ref(),
+                        Kind::Console,
+                    ) {
                         Ok(info) => info,
                         Err(e) => format!("cinematic: {e}"),
                     }
@@ -157,26 +160,24 @@ pub(crate) fn route(
             },
             _ => "usage: cinematic <name>|stop".to_owned(),
         };
-        diag::info!(Console, "{msg}");
-        line.0 = msg.clone();
-        console.echo(msg, capacity);
+        console.echo_line(msg);
     }
 }
 
 fn start(
     path: &Path,
-    commands: &mut Commands,
-    gpu: &VideoGpu,
+    slot: &mut Option<Cinematic>,
+    scene: &RenderSceneState,
     audio: Option<&audio::AudioRuntime>,
     kind: Kind,
 ) -> Result<String, bink::Error> {
-    start_looped(path, commands, gpu, audio, kind, false, true)
+    start_looped(path, slot, scene, audio, kind, false, true)
 }
 
 fn start_looped(
     path: &Path,
-    commands: &mut Commands,
-    gpu: &VideoGpu,
+    slot: &mut Option<Cinematic>,
+    scene: &RenderSceneState,
     audio: Option<&audio::AudioRuntime>,
     kind: Kind,
     looped: bool,
@@ -186,13 +187,11 @@ fn start_looped(
     let h = *bink.header();
     let (w, hh) = (h.width, h.height);
 
-    let device = gpu
-        .device
-        .as_deref()
+    let device = scene
+        .device()
         .ok_or_else(|| bink::Error::Io(std::io::Error::other("GPU unavailable")))?;
-    let queue = gpu
-        .queue
-        .as_deref()
+    let queue = scene
+        .queue()
         .ok_or_else(|| bink::Error::Io(std::io::Error::other("GPU queue unavailable")))?;
     let limit = device.wgpu_device().limits().max_texture_dimension_2d;
     if w == 0 || hh == 0 || w > limit || hh > limit {
@@ -253,7 +252,7 @@ fn start_looped(
         })
         .map_err(bink::Error::Io)?;
 
-    commands.insert_resource(Cinematic {
+    *slot = Some(Cinematic {
         frames: frames.into(),
         recycle,
         stop,
@@ -383,33 +382,32 @@ impl Resampler {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn tick(
-    mut commands: Commands,
-    mut c: ResMut<Cinematic>,
-    mut playback: ResMut<ScriptPlayback>,
-    gpu: VideoGpu,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    input: Res<InputFrame>,
-    pads: Res<Gamepads>,
-    readiness: Option<Res<session::SessionReadinessPolicy>>,
+    frame: &mut FrameState,
+    scene: &RenderSceneState,
+    session: &session::SessionState,
+    console: &mut ConsoleDomain,
 ) {
+    let Some(c) = console.cinematic.as_mut() else {
+        return;
+    };
     let skippable = match c.kind {
         Kind::Console => true,
         Kind::Script { .. } => false,
-        Kind::Load => readiness.is_some_and(|r| r.presentation_allowed),
+        Kind::Load => session.readiness_policy.presentation_allowed,
     };
     let skip = !c.console_was_open
-        && !console.open
+        && !console.state.open
         && skippable
-        && (input
+        && (frame
+            .input_frame
             .keys
             .any_just_pressed([KeyCode::Escape, KeyCode::Enter, KeyCode::Space])
-            || pads
+            || frame
+                .gamepads
                 .iter()
                 .any(|p| p.any_just_pressed([GamepadButton::South, GamepadButton::Start])));
-    c.console_was_open = console.open;
+    c.console_was_open = console.state.open;
 
     let raw_now = if let Some(clock) = c.clock.clone() {
         let frames = clock.played_frames();
@@ -450,7 +448,9 @@ pub(crate) fn tick(
             {
                 Ok(Msg::Frame(pts, rgba)) => (pts, rgba),
                 Ok(Msg::Failed(e)) => {
-                    console.echo(format!("cinematic: {e}"), settings.log_capacity);
+                    console
+                        .state
+                        .echo(format!("cinematic: {e}"), console.settings.log_capacity);
                     ended = true;
                     break;
                 }
@@ -474,10 +474,9 @@ pub(crate) fn tick(
         }
     }
     if let Some((_, rgba)) = newest {
-        if let Some(queue) = gpu.queue.as_deref()
-            && gpu
-                .device
-                .as_deref()
+        if let Some(queue) = scene.queue()
+            && scene
+                .device()
                 .is_some_and(|device| c.image.belongs_to(device.wgpu_device()))
         {
             let extent = c.image.texture.size();
@@ -495,60 +494,66 @@ pub(crate) fn tick(
         let _ = c.recycle.try_send(rgba);
     }
     if ended {
-        remove(&c, &mut commands, &mut playback);
+        remove_cinematic(
+            &mut console.cinematic,
+            &mut console.script_playback,
+            &mut frame.load_cinematic_playing,
+        );
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn sync_script_cinematic(
-    mut commands: Commands,
-    gpu: VideoGpu,
-    audio: Option<Res<audio::AudioRuntime>>,
-    authority: Option<Res<net::AuthorityWorld>>,
-    playing: Option<Res<Cinematic>>,
-    mut playback: ResMut<ScriptPlayback>,
-    role: Res<frame::RuntimeRole>,
-    local: Res<net::LocalPresentClient>,
-    mut actions: Option<ResMut<net::ClientActionInbox>>,
+    frame: &mut FrameState,
+    net: &mut net::NetState,
+    audio: &audio::AudioState,
+    scene: &RenderSceneState,
+    console: &mut ConsoleDomain,
 ) {
-    let current = authority
+    let current = net
+        .authority_world
         .as_ref()
         .and_then(|authority| authority.0.cinematic());
-    if let Some(request_id) = playback.finished
+    let local = net.local_present_client.0;
+    if let Some(request_id) = console.script_playback.finished
         && (current
             .as_ref()
             .is_none_or(|request| request.request_id != request_id)
-            || *role == frame::RuntimeRole::Replay
+            || frame.role == frame::RuntimeRole::Replay
             || current
                 .as_ref()
-                .is_some_and(|request| request.completion_client != local.0)
-            || actions.as_mut().is_some_and(|actions| {
-                actions
-                    .push(local.0, sim::ClientAction::CinematicDone { request_id })
-                    .is_ok()
-            }))
+                .is_some_and(|request| request.completion_client != local)
+            || net
+                .action_inbox
+                .push(local, sim::ClientAction::CinematicDone { request_id })
+                .is_ok())
     {
-        playback.finished = None;
+        console.script_playback.finished = None;
     }
-    if current == playback.shown {
+    if current == console.script_playback.shown {
         return;
     }
-    if let Some(c) = &playing
-        && (current.is_some() || matches!(c.kind, Kind::Script { .. }))
+    if console
+        .cinematic
+        .as_ref()
+        .is_some_and(|c| current.is_some() || matches!(c.kind, Kind::Script { .. }))
     {
-        remove(c, &mut commands, &mut playback);
+        remove_cinematic(
+            &mut console.cinematic,
+            &mut console.script_playback,
+            &mut frame.load_cinematic_playing,
+        );
     }
     if let Some(next) = &current {
         match find_video(&next.name) {
             None => {
                 diag::warn!(Console, "cinematic: video/{}.bik not found", next.name);
-                playback.finished = Some(next.request_id);
+                console.script_playback.finished = Some(next.request_id);
             }
             Some(path) => match start_looped(
                 &path,
-                &mut commands,
-                &gpu,
-                audio.as_deref(),
+                &mut console.cinematic,
+                scene,
+                audio.runtime.as_ref(),
                 Kind::Script {
                     request_id: next.request_id,
                 },
@@ -558,49 +563,51 @@ pub(crate) fn sync_script_cinematic(
                 Ok(info) => diag::info!(Console, "script {info}"),
                 Err(error) => {
                     diag::warn!(Console, "cinematic: {error}");
-                    playback.finished = Some(next.request_id);
+                    console.script_playback.finished = Some(next.request_id);
                 }
             },
         }
     }
-    playback.shown = current;
+    console.script_playback.shown = current;
 }
 
 pub(crate) fn clear_script_cinematic(
-    mut commands: Commands,
-    playing: Option<Res<Cinematic>>,
-    mut playback: ResMut<ScriptPlayback>,
+    cinematic: &mut Option<Cinematic>,
+    playback: &mut ScriptPlayback,
+    load_cinematic_playing: &mut bool,
 ) {
-    if let Some(c) = &playing
-        && matches!(c.kind, Kind::Script { .. })
+    if cinematic
+        .as_ref()
+        .is_some_and(|c| matches!(c.kind, Kind::Script { .. }))
     {
-        remove(c, &mut commands, &mut playback);
+        remove_cinematic(cinematic, playback, load_cinematic_playing);
     }
     *playback = ScriptPlayback::default();
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub(crate) fn start_load_cinematic(
-    mut commands: Commands,
-    gpu: VideoGpu,
-    audio: Option<Res<audio::AudioRuntime>>,
-    mut approved: MessageReader<frame::MapLoadApproved>,
-    signon: Option<Res<net::SignonState>>,
-    scope: Option<Res<frame::LifecycleState>>,
-    playing: Option<Res<Cinematic>>,
-    mut playback: ResMut<ScriptPlayback>,
+    frame: &mut FrameState,
+    net: &net::NetState,
+    audio: &audio::AudioState,
+    scene: &RenderSceneState,
+    console: &mut ConsoleDomain,
 ) {
-    let request = approved.read().last();
-    if let Some(c) = &playing
-        && (request.is_some()
+    let request = frame
+        .map_load_approved
+        .read(&mut console.cinematic_approved_cursor)
+        .last()
+        .cloned();
+    if console.cinematic.as_ref().is_some_and(|c| {
+        request.is_some()
             || (matches!(c.kind, Kind::Load)
-                && (signon.is_some_and(|s| s.phase.is_failed())
-                    || scope.is_some_and(|s| s.scope == frame::MatchScope::Absent))))
-    {
-        remove(c, &mut commands, &mut playback);
+                && (net.signon.phase.is_failed()
+                    || frame.lifecycle.scope == frame::MatchScope::Absent))
+    }) {
+        remove_cinematic(
+            &mut console.cinematic,
+            &mut console.script_playback,
+            &mut frame.load_cinematic_playing,
+        );
     }
     let Some(request) = request else {
         return;
@@ -609,10 +616,16 @@ pub(crate) fn start_load_cinematic(
     let Some(path) = find_video(&format!("{zone}_load")) else {
         return;
     };
-    match start(&path, &mut commands, &gpu, audio.as_deref(), Kind::Load) {
+    match start(
+        &path,
+        &mut console.cinematic,
+        scene,
+        audio.runtime.as_ref(),
+        Kind::Load,
+    ) {
         Ok(info) => {
             diag::info!(Console, "briefing {info}");
-            commands.insert_resource(frame::LoadCinematicPlaying);
+            frame.load_cinematic_playing = true;
         }
         Err(e) => diag::warn!(Console, "briefing: {}: {e}", path.display()),
     }
@@ -621,15 +634,15 @@ pub(crate) fn start_load_cinematic(
 // Publish separately from decoder ticks, so stopping a stream also clears the
 // layer on that frame (even when no decoder resource exists).
 pub(crate) fn publish_video(
-    playing: Option<Res<Cinematic>>,
-    windows: Option<Res<WindowRuntime>>,
-    mut ui: ResMut<NativeUi>,
+    playing: Option<&Cinematic>,
+    frame: &FrameState,
+    ui: &mut NativeUi,
 ) {
     let Some(playing) = playing.filter(|p| p.fullscreen) else {
         ui.set(ui::native_ui::UiCanvasSlot::Video, None);
         return;
     };
-    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
+    let Some(window) = frame.window.as_ref().map(|runtime| &runtime.window) else {
         ui.set(ui::native_ui::UiCanvasSlot::Video, None);
         return;
     };

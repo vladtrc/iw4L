@@ -1,21 +1,18 @@
-use bevy_ecs::prelude::*;
-use glam::prelude::*;
-use frame::clock::prelude::*;
-use frame::AppScreen;
-use frame::ScopeApp;
-use frame::controller::{GamepadButton, GamepadEvent, Gamepads, PadId};
-use frame::input::{
-    ButtonState, InputFrame, Key, KeyCode, MouseButton, NamedKey,
-};
+use std::mem::take;
+
+use frame::FrameState;
+use frame::controller::{GamepadButton, GamepadEvent, PadId};
+use frame::input::{ButtonState, Key, KeyCode, MouseButton, NamedKey};
 use frame::window::CursorGrabMode;
-use frame::window::{Window, WindowRuntime};
+use frame::window::Window;
+use glam::prelude::*;
 use gpu_core::colour::Rgba;
 use input_iw4::{SCRIPT_KEYNUM, command_names, input_cmd, key_event, key_up_command_id};
-use net::{ClientActionInput, PresentedSnapshot, frame_time_msec, key_frame_msec};
+use net::{PresentedSnapshot, frame_time_msec, key_frame_msec};
 use render_frontend::prepare::scene::world::WorldScene;
 
 use crate::{
-    BINDABLE_KEYS, BindButton, ConsoleCommand, ConsoleEditor, ConsoleInputState, KeyBinds,
+    BINDABLE_KEYS, BindButton, ConsoleCommand, ConsoleDomain, ConsoleEditor, KeyBinds,
     binds::{BindInputs, host_keynum, pulse_wheel_binding, wheel_detents},
     is_bind_command,
     registry::ConsoleRegistry,
@@ -24,7 +21,7 @@ use crate::{
 
 mod clipboard;
 mod dispatch_state;
-use clipboard::NativeClipboard;
+pub(crate) use clipboard::NativeClipboard;
 mod state;
 
 pub use dispatch_state::{ConsoleCommandQueue, ConsoleDispatch, Hold, WaitKind, WaitMovePose};
@@ -51,307 +48,281 @@ fn set_editor_line(editor: &mut ConsoleEditor, line: &str) {
     editor.selected = 0;
 }
 
-pub struct ConsolePlugin;
-
-impl ConsolePlugin {
-    pub fn init(world: &mut World) {
-        world.init_resource::<frame::ExitRequests>();
-        world
-            .scoped::<crate::weapon_dispatch::WeaponCompletionState>(frame::MatchScope::Live)
-            .scoped::<crate::user_settings::SentPlayerName>(frame::MatchScope::Live)
-            .scoped::<crate::barracks_menu::SentPlayerProfile>(frame::MatchScope::Live);
-
-        crate::startup::install_stdin(world);
-        crate::chat::install(world);
-        world
-            .init_app::<ConsoleSettings>()
-            .init_app::<ConsoleState>()
-            .init_app::<NativeClipboard>()
-            .init_app::<frame::HudInputView>()
-            .init_app::<ConsoleInputState>()
-            .init_app::<KeyBinds>()
-            .init_app::<ConsoleCommandQueue>()
-            .init_app::<ConsoleDispatch>()
-            .init_app::<ConsoleRegistry>()
-            .init_app::<crate::ConsoleQueue>()
-            .init_app::<crate::ConsoleLine>()
-            .init_app::<crate::cinematic::ScriptPlayback>()
-            .on_scope_exit(frame::MatchScope::Live, |world| {
-                world
-                    .run_system_cached(crate::cinematic::clear_script_cinematic)
-                    .expect("lifecycle clear_script_cinematic");
-            })
-            .init_app::<crate::weapon_dispatch::CompletionSlot>()
-            .on_scope_exit(frame::MatchScope::Live, |world| {
-                world
-                    .run_system_cached(crate::weapon_dispatch::clear_weapon_arg_completions)
-                    .expect("lifecycle clear_weapon_arg_completions");
-            })
-            .init_app::<crate::user_settings::PendingMenuBinding>()
-            .init_app::<crate::game_folders::FolderPicks>()
-            .init_app::<crate::saved_position::SavedPosition>()
-            .init_app::<frame::FrameValue<sim::LocalPlayerProfile>>()
-            .init_app::<frame::FrameValue<sim::LocalKeyBindings>>()
-            .init_app::<crate::local_account::AccountPersistence>()
-            .init_app::<frame::FrameValue<sim::LocalPlayerData>>()
-            .init_app::<crate::ConsoleCommandJournal>()
-            .add_message::<frame::TestControllerRumble>()
-            .init_app::<frame::ActivePad>()
-            .init_app::<frame::InputDevices>()
-            .init_app::<frame::UiPointerFree>()
-            .init_app::<frame::UiOverlayInput>();
-        crate::diagnostics::register_diagnostics_mirror(world);
-    }
+/// The other domains a console phase reads and writes, borrowed for one call.
+pub struct ConsoleDeps<'a> {
+    pub frame: &'a mut FrameState,
+    pub net: &'a mut net::NetState,
+    pub bots: &'a mut bots::BotsState,
+    pub audio: &'a mut audio::AudioState,
+    pub hud: &'a mut hud::HudState,
+    pub scene: &'a mut render_scene::RenderSceneState,
+    pub anim: &'a mut render_anim::RenderAnimState,
+    pub fx: &'a mut render_fx::RenderFxState,
+    pub frontend: &'a mut render_frontend::RenderFrontendState,
+    pub session: &'a mut session::SessionState,
+    pub render: &'a mut render::RenderState,
+    pub ui: &'a mut ui::UiState,
+    pub replay: &'a mut replay::ReplayState,
 }
 
-pub fn pre_update_gamepad(world: &mut World) {
-    world
-        .run_system_cached(crate::gamepad::track_active_pad)
-        .unwrap();
-    world
-        .run_system_cached(crate::gamepad::drive_menus_with_pad)
-        .unwrap();
+pub fn pre_update_gamepad(console: &mut ConsoleDomain, frame: &mut FrameState, hud: &hud::HudState) {
+    crate::gamepad::track_active_pad(frame, &mut console.gamepad_activity);
+    crate::gamepad::drive_menus_with_pad(
+        frame,
+        hud,
+        console.state.open,
+        &mut console.gamepad_repeat,
+    );
 }
 
-pub fn pre_update_input(world: &mut World) {
-    world.run_system_cached(crate::local_input::sync).unwrap();
+pub fn pre_update_input(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>) {
+    crate::local_input::sync(d.net, d.session, console);
     if perf::enabled() {
-        world.run_system_cached(trace_input_events).unwrap();
+        trace_input_events(d.frame);
     }
-    world.run_system_cached(handle_console_input).unwrap();
-    world.run_system_cached(crate::chat::keyboard).unwrap();
-    world.run_system_cached(handle_console_pointer).unwrap();
-    world.run_system_cached(isolate_gameplay_input).unwrap();
-    world.run_system_cached(expire_pressed_inputs).unwrap();
-    world.run_system_cached(publish_ui_input_capture).unwrap();
-    if frame::in_match(world) {
-        world
-            .run_system_cached(publish_client_action_input)
-            .unwrap();
+    handle_console_input(d.frame, console);
+    crate::chat::keyboard(d.frame, d.net, d.hud, d.replay, console);
+    handle_console_pointer(d.frame, d.ui, console);
+    isolate_gameplay_input(d.frame, console);
+    console.input_state.tick(d.frame.time.delta_secs());
+    publish_ui_input_capture(d.frame, console);
+    if d.frame.in_match() {
+        publish_client_action_input(d.frame, d.net, d.hud, console);
     }
-    world.run_system_cached(sync_cursor_grab).unwrap();
+    sync_cursor_grab(d.frame, d.hud, console);
 }
 
-pub fn update_dispatch_begin(world: &mut World) {
-    world.run_system_cached(crate::startup::drain_stdin).unwrap();
-    world.run_system_cached(drain_startup_queue).unwrap();
-    world.run_system_cached(dispatch_console_command).unwrap();
-    world.run_system_cached(dispatch_menu_commands).unwrap();
-    world.run_system_cached(handle_input_commands).unwrap();
-    world.run_system_cached(apply_console_os_paste).unwrap();
-    world
-        .run_system_cached(crate::local_account::route_unlock_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::feature_dispatch::route_replay_commands)
-        .unwrap();
-    crate::chat::run_chat_commands_and_display(world);
+pub fn update_dispatch_begin(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>) {
+    crate::startup::drain_stdin(console.stdin.as_ref(), &mut console.queue);
+    for command in console.queue.drain() {
+        console.command_queue.0.push_back(command);
+    }
+    dispatch_console_command(d, console);
+    dispatch_menu_commands(d.frame, console);
+    let cmds: Vec<ConsoleCommand> = console
+        .command_journal
+        .read(&mut console.dispatch_cursor)
+        .cloned()
+        .collect();
+    handle_input_commands(&cmds, console);
+    apply_console_os_paste(console);
+    crate::local_account::route_unlock_commands(&cmds, d.frame, d.net, d.session, console);
+    crate::feature_dispatch::route_replay_commands(
+        &cmds, d.frame, d.net, d.audio, d.scene, d.frontend, d.render, d.session, d.replay,
+        console,
+    );
+    crate::chat::run_chat_commands_and_display(
+        &cmds, d.frame, d.net, d.session, d.replay, d.ui, console,
+    );
+    console.frame_commands = cmds;
 }
 
-pub fn update_dispatch_menus_and_diag(world: &mut World) {
-    if frame::in_match(world) {
-        crate::diagnostics::run_showpos_overlay(world);
+pub fn update_dispatch_menus_and_diag(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>) {
+    let cmds = take(&mut console.frame_commands);
+    if d.frame.in_match() {
+        crate::diagnostics::run_showpos_overlay(d.frame, d.net, d.ui, console);
     }
-    world.run_system_cached(crate::cinematic::route).unwrap();
-    world
-        .run_system_cached(crate::feature_dispatch::route_ui_commands)
-        .unwrap();
-    world.run_system_cached(crate::frontend::route).unwrap();
-    world
-        .run_system_cached(crate::cinematic::start_load_cinematic)
-        .unwrap();
-    world.run_system_cached(crate::class_menu::route).unwrap();
-    world
-        .run_system_cached(crate::barracks_menu::route)
-        .unwrap();
-    world
-        .run_system_cached(crate::campaign_menu::route)
-        .unwrap();
-    world
-        .run_system_cached(crate::cinematic::sync_script_cinematic)
-        .unwrap();
-    crate::diagnostics::run_diagnostics_mirror(world);
+    crate::cinematic::route(&cmds, d.frame, d.scene, d.audio, console);
+    crate::feature_dispatch::route_ui_commands(&cmds, d.frame, d.net, d.hud, console);
+    crate::frontend::route(&cmds, d.frame, d.net, d.hud, d.ui, d.session, console);
+    crate::cinematic::start_load_cinematic(d.frame, d.net, d.audio, d.scene, console);
+    crate::class_menu::route(&cmds, d.frame, d.hud, d.ui, d.session, console);
+    crate::barracks_menu::route(
+        &cmds,
+        d.session.frontend_content.as_ref(),
+        d.frame.settings.get(),
+        &mut d.ui.barracks_profile,
+        &mut console.barracks_menu_state,
+        &mut d.frame.ui_menu_dvars,
+    );
+    crate::campaign_menu::route(&cmds, d.frame, d.net, d.session, console);
+    crate::cinematic::sync_script_cinematic(d.frame, d.net, d.audio, d.scene, console);
+    crate::diagnostics::run_diagnostics_mirror(
+        d.frame, d.net, d.audio, d.anim, d.render, d.session, d.replay, console,
+    );
+    console.frame_commands = cmds;
 }
 
-pub fn update_dispatch_tail(world: &mut World) {
-    let live = frame::in_match(world);
-    world
-        .run_system_cached(crate::feature_dispatch::route_capture_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::feature_dispatch::route_state_dump_commands)
-        .unwrap();
-    if world.contains_resource::<crate::cinematic::Cinematic>() {
-        world.run_system_cached(crate::cinematic::tick).unwrap();
-    }
+pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>) {
+    use crate::feature_dispatch as fd;
+    let cmds = take(&mut console.frame_commands);
+    let live = d.frame.in_match();
+    fd::route_capture_commands(&cmds, d.frame, d.render, console);
+    fd::route_state_dump_commands(
+        &cmds,
+        &mut console.echo(),
+        d.frame,
+        d.net,
+        d.audio,
+        d.scene,
+        d.anim,
+        d.frontend,
+        d.render,
+        d.session,
+    );
+    crate::cinematic::tick(d.frame, d.scene, d.session, console);
     if live {
-        world
-            .run_system_cached(crate::feature_dispatch::route_sound_commands)
-            .unwrap();
+        fd::route_sound_commands(&cmds, d.audio, &mut console.echo());
     }
-    world
-        .run_system_cached(crate::feature_dispatch::route_hitvol_commands)
-        .unwrap();
+    fd::route_hitvol_commands(&cmds, &mut console.echo(), d.net.authority_world.as_ref());
     if live {
-        world
-            .run_system_cached(crate::feature_dispatch::route_input_program)
-            .unwrap();
-        world
-            .run_system_cached(crate::feature_dispatch::route_debug_feature_commands)
-            .unwrap();
+        fd::route_input_program(&cmds, d.frame, d.net, d.session, &mut console.echo());
+        fd::route_debug_feature_commands(&cmds, d.net, d.bots, d.hud, d.anim, d.session, console);
     }
-    world
-        .run_system_cached(crate::feature_dispatch::route_session_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::feature_dispatch::resume_lifecycle_commands)
-        .unwrap();
+    fd::route_session_commands(&cmds, d.frame, d.net, d.session, d.replay, console);
+    fd::resume_lifecycle_commands(d.session, console);
     if live {
-        world
-            .run_system_cached(crate::barracks_menu::sync_profile)
-            .unwrap();
-        world
-            .run_system_cached(crate::class_dispatch::route_class_commands)
-            .unwrap();
-        world
-            .run_system_cached(crate::class_dispatch::complete_pending_spawn)
-            .unwrap();
-        world
-            .run_system_cached(crate::weapon_dispatch::refresh_weapon_arg_completions)
-            .unwrap();
+        crate::barracks_menu::sync_profile(
+            &d.ui.barracks_profile,
+            d.frame.role,
+            d.net,
+            &mut console.sent_player_profile,
+        );
+        crate::class_dispatch::route_class_commands(&cmds, d.ui, console);
+        crate::class_dispatch::complete_pending_spawn(d.ui, &d.net.signon, console);
+        crate::weapon_dispatch::refresh_weapon_arg_completions(d.net, d.session, console);
     }
-    world
-        .run_system_cached(crate::weapon_dispatch::route_weapon_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::weapon_dispatch::anim::route)
-        .unwrap();
-    world
-        .run_system_cached(crate::saved_position::route_saved_position_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::debug_move::route_debug_move_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::debug_script_mover::route_debug_script_mover_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::debug_draw_method::route_debug_draw_method_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::debug_view_proj::route_view_proj_commands)
-        .unwrap();
+    crate::weapon_dispatch::route_weapon_commands(&cmds, d.net, d.session, console);
+    crate::weapon_dispatch::anim::route(&cmds, d.session, d.anim, console);
+    crate::saved_position::route_saved_position_commands(&cmds, d.frame, d.net, console);
+    crate::debug_move::route_debug_move_commands(&cmds, d.net, console);
+    {
+        let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
+        crate::debug_script_mover::route_debug_script_mover_commands(&cmds, st, set, line, d.net);
+        crate::debug_draw_method::route_debug_draw_method_commands(
+            &cmds,
+            st,
+            set,
+            line,
+            &mut d.frontend.colour_draw_method,
+        );
+    }
+    crate::debug_view_proj::route_view_proj_commands(&cmds, &mut console.echo(), d.scene);
     if live {
-        world.run_system_cached(crate::debug_dof::route).unwrap();
-        world
-            .run_system_cached(crate::debug_distortion::route)
-            .unwrap();
-        world.run_system_cached(crate::debug_glow::route).unwrap();
-        world.run_system_cached(crate::debug_vision::route).unwrap();
-        world.run_system_cached(crate::debug_fog::route).unwrap();
+        {
+            let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
+            crate::debug_dof::route(&cmds, &mut d.frontend.dof_dvars, st, set, line);
+            crate::debug_distortion::route(
+                &cmds,
+                &mut d.frontend.distortion_settings,
+                &d.frontend.render_frame_products,
+                &d.frontend.material_generation,
+                st,
+                set,
+                line,
+            );
+            crate::debug_glow::route(&cmds, &mut d.frontend.glow_dvars, st, set, line);
+        }
+        crate::debug_vision::route(&cmds, d.scene, d.frontend, d.net, &mut console.echo());
+        crate::debug_fog::route(
+            &cmds,
+            &mut d.frontend.fog_dvars,
+            d.frontend.map_frame_fog.as_mut(),
+            &d.net.frame_clock,
+            &d.scene.prepared_scene_view,
+            &mut console.echo(),
+        );
     }
-    world
-        .run_system_cached(crate::debug_smc::route_smc_enable_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::debug_sm::route_sm_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::debug_lod::route_lod_ramp_commands)
-        .unwrap();
+    {
+        let (st, set, line) = (&mut console.state, &console.settings, &mut console.line);
+        crate::debug_smc::route_smc_enable_commands(
+            &cmds,
+            st,
+            set,
+            line,
+            &mut d.frontend.smc_enable_dvar,
+        );
+        crate::debug_sm::route_sm_commands(
+            &cmds,
+            st,
+            set,
+            line,
+            &mut d.scene.sm_enable,
+            &mut d.scene.sm_sun_enable,
+        );
+        crate::debug_lod::route_lod_ramp_commands(
+            &cmds,
+            st,
+            set,
+            line,
+            &mut d.frontend.lod_ramp_dvar,
+            &mut d.scene.lod_ramp_skinned_dvar,
+        );
+        if live {
+            crate::debug_cg_gun::route_cg_gun_commands(
+                &cmds,
+                st,
+                set,
+                line,
+                &mut d.anim.gun_offset,
+            );
+        }
+        crate::debug_cl_yawspeed::route_cl_yawspeed_commands(
+            &cmds,
+            st,
+            set,
+            line,
+            &mut d.net.action_input,
+        );
+        crate::debug_fx::route_debug_fx_commands(&cmds, st, set, line, &mut d.fx.dump_request);
+        crate::debug_fx_marks::route_fx_mark_commands(
+            &cmds,
+            st,
+            set,
+            line,
+            &mut d.fx.mark_dvars,
+            &d.fx.host_fx_system,
+        );
+    }
+    crate::user_settings::native_menu_settings(&cmds, d.frame, d.scene, d.frontend, console);
+    crate::user_settings::consume_menu_binding(d.frame, d.ui, console);
+    crate::user_settings::apply_pad_layout_setting(d.frame, console);
+    crate::game_folders::game_folder_menu(&cmds, d.frame, console);
+    crate::community_servers::community_server_menu(&cmds, d.frame, d.net, d.ui, console);
+    crate::user_settings::sync_binding_view(d.frame, d.ui, console);
+    crate::user_settings::apply_master_volume(d.frame, d.audio, console);
     if live {
-        world
-            .run_system_cached(crate::debug_cg_gun::route_cg_gun_commands)
-            .unwrap();
+        crate::user_settings::sync_player_name(d.frame, d.net, &mut console.sent_player_name);
     }
-    world
-        .run_system_cached(crate::debug_cl_yawspeed::route_cl_yawspeed_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::debug_fx::route_debug_fx_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::debug_fx_marks::route_fx_mark_commands)
-        .unwrap();
-    world
-        .run_system_cached(crate::user_settings::native_menu_settings)
-        .unwrap();
-    world
-        .run_system_cached(crate::user_settings::consume_menu_binding)
-        .unwrap();
-    world
-        .run_system_cached(crate::user_settings::apply_pad_layout_setting)
-        .unwrap();
-    world
-        .run_system_cached(crate::game_folders::game_folder_menu)
-        .unwrap();
-    world
-        .run_system_cached(crate::community_servers::community_server_menu)
-        .unwrap();
-    world
-        .run_system_cached(crate::user_settings::sync_binding_view)
-        .unwrap();
-    world
-        .run_system_cached(crate::user_settings::apply_master_volume)
-        .unwrap();
-    if live {
-        world
-            .run_system_cached(crate::user_settings::sync_player_name)
-            .unwrap();
-    }
-    world.run_system_cached(update_console_ui).unwrap();
-    world
-        .run_system_cached(crate::cinematic::publish_video)
-        .unwrap();
+    update_console_ui(d.frame, d.ui, console);
+    crate::cinematic::publish_video(console.cinematic.as_ref(), d.frame, &mut d.ui.native_ui);
+    console.frame_commands = cmds;
 }
 
-fn drain_startup_queue(
-    mut startup: ResMut<crate::ConsoleQueue>,
-    mut queue: ResMut<ConsoleCommandQueue>,
-) {
-    for command in startup.drain() {
-        queue.0.push_back(command);
+fn dispatch_menu_commands(frame: &mut FrameState, console: &mut ConsoleDomain) {
+    for exec in frame.ui_exec_command.read() {
+        console
+            .menu_cmd_pending
+            .extend(ConsoleCommand::parse_script(&exec.text));
     }
-}
-
-fn dispatch_menu_commands(
-    mut incoming: ResMut<frame::UiQueue<frame::UiExecCommand>>,
-    mut pending: Local<std::collections::VecDeque<ConsoleCommand>>,
-    mut submitted: ResMut<crate::ConsoleCommandJournal>,
-    registry: Res<ConsoleRegistry>,
-    time: Res<Time>,
-    mut delay: Local<f32>,
-    mut reported: Local<std::collections::HashSet<String>>,
-) {
-    for exec in incoming.read() {
-        pending.extend(ConsoleCommand::parse_script(&exec.text));
-    }
-    if *delay > 0.0 {
-        *delay = (*delay - time.delta_secs()).max(0.0);
+    if console.menu_cmd_delay > 0.0 {
+        console.menu_cmd_delay = (console.menu_cmd_delay - frame.time.delta_secs()).max(0.0);
         return;
     }
-    while let Some(mut command) = pending.pop_front() {
+    while let Some(mut command) = console.menu_cmd_pending.pop_front() {
         if command.name.eq_ignore_ascii_case("wait") {
-            *delay = command
+            console.menu_cmd_delay = command
                 .args
                 .first()
                 .and_then(|s| s.trim_end_matches('s').parse().ok())
                 .unwrap_or(0.0);
             break;
         }
-        if registry.resolve(&command.name).is_none() {
-            if reported.insert(command.name.clone()) {
+        if console.registry.resolve(&command.name).is_none() {
+            if console.menu_cmd_reported.insert(command.name.clone()) {
                 diag::warn!(Ui, "menu: unsupported engine command `{}`", command.name);
             }
             continue;
         }
         command.interactive = true;
         command.background = true;
-        submitted.write(command);
+        console.command_journal.write(command);
     }
 }
 
-fn trace_input_events(events: Res<frame::input::InputEvents>, pad: Res<Gamepads>) {
+fn trace_input_events(frame: &FrameState) {
+    let events = &frame.input_events;
+    let pad = &frame.gamepads;
     let keyboard = events.keyboard.len() as i64;
     let mouse_buttons = events.buttons.len() as i64;
     let mouse_motion = events.motion.iter().filter(|event| event.delta != Vec2::ZERO).count() as i64;
@@ -370,21 +341,16 @@ fn trace_input_events(events: Res<frame::input::InputEvents>, pad: Res<Gamepads>
     });
 }
 
-fn isolate_gameplay_input(
-    console: Res<ConsoleState>,
-    chat: Option<Res<crate::chat::ChatState>>,
-    mut input: ResMut<InputFrame>,
-    mut reset: ResMut<frame::input::KeyResetRequest>,
-) {
-    if !console.open && !chat.as_ref().is_some_and(|chat| chat.captures_input()) {
+fn isolate_gameplay_input(frame: &mut FrameState, console: &ConsoleDomain) {
+    if !console.state.open && !console.chat.as_ref().is_some_and(|chat| chat.captures_input()) {
         return;
     }
-    input.keys.reset_all();
-    reset.0 = true;
+    frame.input_frame.keys.reset_all();
+    frame.key_reset.0 = true;
 }
 
 #[derive(Default)]
-struct PhysicalInputState {
+pub(crate) struct PhysicalInputState {
     active_pad: Option<PadId>,
     blocked: std::collections::HashSet<BindButton>,
     movement_ready: bool,
@@ -394,62 +360,49 @@ struct PhysicalInputState {
     prompts: Option<bool>,
 }
 
-fn publish_ui_input_capture(
-    console: Res<ConsoleState>,
-    chat: Option<Res<crate::chat::ChatState>>,
-    mut hud_input: ResMut<frame::HudInputView>,
-) {
-    hud_input.console_open =
-        console.open || chat.as_ref().is_some_and(|chat| chat.captures_input());
+fn publish_ui_input_capture(frame: &mut FrameState, console: &ConsoleDomain) {
+    frame.hud_input_view.console_open = console.state.open
+        || console.chat.as_ref().is_some_and(|chat| chat.captures_input());
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct KeyboardMouseInput<'w, 's> {
+fn publish_client_action_input(
+    frame: &mut FrameState,
+    net: &mut net::NetState,
+    hud: &hud::HudState,
+    console: &mut ConsoleDomain,
+) {
+    let binds_rev = console.key_binds.rev();
+    let binds_changed = console.last_client_action_binds_rev != Some(binds_rev);
+    console.last_client_action_binds_rev = Some(binds_rev);
+    let binds = console.key_binds.get();
     // The clock `sample_client_input` reads: a press and the samples that
     // time its hold must agree.
-    time: Res<'w, Time<Real>>,
-    frame: Res<'w, InputFrame>,
-    events: Res<'w, frame::input::InputEvents>,
-    wheel_carry: Local<'s, f32>,
-    scripted: ResMut<'w, ConsoleInputState>,
-}
-
-#[derive(bevy_ecs::system::SystemParam)]
-struct UiControlCapture<'w> {
-    console: Res<'w, ConsoleState>,
-    chat: Option<Res<'w, crate::chat::ChatState>>,
-    script_menus: hud::MenuState<'w>,
-    overlay: Res<'w, frame::UiOverlayInput>,
-}
-
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn publish_client_action_input(
-    mut input: KeyboardMouseInput,
-    binds: Res<KeyBinds>,
-    capture: UiControlCapture,
-    mut hud_input: ResMut<frame::HudInputView>,
-    settings: Res<frame::GameSettings>,
-    mut out: ResMut<ClientActionInput>,
-    (gamepad, mut devices, mut physical, prediction, presented, local): (
-        crate::gamepad::ActiveGamepad,
-        ResMut<frame::InputDevices>,
-        Local<PhysicalInputState>,
-        Res<net::ClientPredictionState>,
-        Res<PresentedSnapshot>,
-        Res<net::LocalPresentClient>,
-    ),
-) {
-    if input.time.elapsed_secs() - physical.mouse_activity_start > 0.3 {
+    let time = &frame.time_real;
+    let input_frame = &frame.input_frame;
+    let input_events = &frame.input_events;
+    let wheel_carry = &mut console.wheel_carry;
+    let scripted = &mut console.input_state;
+    let hud_input = &mut frame.hud_input_view;
+    let settings = frame.settings.get();
+    let out = &mut net.action_input;
+    let pad = frame.active_pad.0.and_then(|id| frame.gamepads.get(id));
+    let pad_id: Option<PadId> = frame.active_pad.0;
+    let devices = &mut frame.input_devices;
+    let physical = &mut console.physical_input;
+    let prediction = net.client_prediction.get();
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let chat_captures = console.chat.as_ref().is_some_and(|chat| chat.captures_input());
+    let console_open = console.state.open;
+    let menus_capture = hud.menu_state().is_some_and(|menus| menus.captures_input());
+    let overlay = frame.ui_overlay_input.0;
+    if time.elapsed_secs() - physical.mouse_activity_start > 0.3 {
         physical.mouse_activity = 0.0;
-        physical.mouse_activity_start = input.time.elapsed_secs();
+        physical.mouse_activity_start = time.elapsed_secs();
     }
-    let pad = gamepad.get();
-    let inputs = BindInputs::new(&input.frame.keys, &input.frame.mouse).with_pad(pad);
-    let owner_changed = physical.active_pad != gamepad.id();
-    physical.active_pad = gamepad.id();
+    let inputs = BindInputs::new(&input_frame.keys, &input_frame.mouse).with_pad(pad);
+    let owner_changed = physical.active_pad != pad_id;
+    physical.active_pad = pad_id;
     if owner_changed {
         physical.blocked.retain(|button| !button.is_pad());
         physical.movement_ready = true;
@@ -466,8 +419,8 @@ fn publish_client_action_input(
     out.pad_deflection = 0.0;
     out.mouse_x = 0.0;
     out.mouse_y = 0.0;
-    out.frame_msec = key_frame_msec(input.time.delta_secs());
-    out.now_msec = frame_time_msec(input.time.elapsed_secs());
+    out.frame_msec = key_frame_msec(time.delta_secs());
+    out.now_msec = frame_time_msec(time.elapsed_secs());
     out.sensitivity = settings.sensitivity;
     if out.m_yaw == 0.0 {
         out.m_yaw = 0.022;
@@ -478,20 +431,15 @@ fn publish_client_action_input(
     }
     let now = out.now_msec;
     let frame = out.frame_msec;
-    if binds.is_changed() {
-        *input.wheel_carry = 0.0;
+    if binds_changed {
+        *wheel_carry = 0.0;
     }
-    let modal_captured = capture
-        .chat
-        .as_ref()
-        .is_some_and(|chat| chat.captures_input())
-        || capture.console.open
-        || capture
-            .script_menus
-            .is_some_and(|menus| menus.captures_input())
-        || input.frame.keys.just_pressed(KeyCode::Escape)
+    let modal_captured = chat_captures
+        || console_open
+        || menus_capture
+        || input_frame.keys.just_pressed(KeyCode::Escape)
         || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::Start));
-    let captured = !devices.focused || modal_captured || capture.overlay.0;
+    let captured = !devices.focused || modal_captured || overlay;
     physical.blocked.retain(|button| inputs.pressed(*button));
 
     let akimbo = prediction
@@ -527,7 +475,7 @@ fn publish_client_action_input(
     }
     if captured {
         let mut mouse_activity = 0.0;
-        for event in input.events.motion.iter() {
+        for event in input_events.motion.iter() {
             mouse_activity += event.delta.x.abs() + event.delta.y.abs();
         }
         if devices.focused {
@@ -537,8 +485,8 @@ fn publish_client_action_input(
                 physical.mouse_activity = 0.0;
             }
         }
-        input.scripted.take_mouse();
-        *input.wheel_carry = 0.0;
+        scripted.take_mouse();
+        *wheel_carry = 0.0;
         for key_num in 0..input_iw4::KEY_COUNT {
             if out.client.keys[key_num].down != 0 {
                 key_event(&mut out.client, key_num, false, now, frame);
@@ -587,8 +535,8 @@ fn publish_client_action_input(
                 key_event(&mut out.client, key_num, false, now, frame);
             }
         }
-        for event in input.events.wheel.iter() {
-            let steps = wheel_detents(event.unit, event.y, &mut input.wheel_carry);
+        for event in input_events.wheel.iter() {
+            let steps = wheel_detents(event.unit, event.y, wheel_carry);
             let button = if steps > 0 {
                 BindButton::WheelUp
             } else {
@@ -602,12 +550,12 @@ fn publish_client_action_input(
             }
         }
 
-        let (sx, sy) = input.scripted.take_mouse();
-        let (rx, ry) = input.scripted.mouse_rate().unwrap_or((0.0, 0.0));
+        let (sx, sy) = scripted.take_mouse();
+        let (rx, ry) = scripted.mouse_rate().unwrap_or((0.0, 0.0));
         out.mouse_x += sx + rx;
         out.mouse_y += sy + ry;
 
-        for event in input.events.motion.iter() {
+        for event in input_events.motion.iter() {
             out.mouse_x += event.delta.x;
             out.mouse_y += event.delta.y;
         }
@@ -627,7 +575,7 @@ fn publish_client_action_input(
         }
     }
     if !modal_captured {
-        let scripted_now: std::collections::BTreeSet<u32> = input.scripted.ids().collect();
+        let scripted_now: std::collections::BTreeSet<u32> = scripted.ids().collect();
         let down: Vec<u32> = scripted_now
             .difference(&out.scripted_ids)
             .copied()
@@ -650,14 +598,14 @@ fn publish_client_action_input(
         out.scripted_ids = scripted_now;
     }
     if devices.focused
-        && (input.frame.keys.get_just_pressed().next().is_some()
-            || input.frame.mouse.get_just_pressed().next().is_some())
+        && (input_frame.keys.get_just_pressed().next().is_some()
+            || input_frame.mouse.get_just_pressed().next().is_some())
     {
         devices.pad_prompts = false;
         physical.mouse_activity = 0.0;
     }
     let prompts = devices.pad_prompts;
-    if physical.prompts == Some(prompts) && !binds.is_changed() {
+    if physical.prompts == Some(prompts) && !binds_changed {
         return;
     }
     physical.prompts = Some(prompts);
@@ -691,10 +639,9 @@ fn publish_client_action_input(
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-struct WindowCursorGrab<'w> {
-    events: Res<'w, frame::input::InputEvents>,
-    windows: Option<ResMut<'w, WindowRuntime>>,
+struct WindowCursorGrab<'a> {
+    events: &'a frame::input::InputEvents,
+    windows: Option<&'a mut frame::window::WindowRuntime>,
 }
 
 impl WindowCursorGrab<'_> {
@@ -740,32 +687,28 @@ impl WindowCursorGrab<'_> {
     }
 }
 
-fn sync_cursor_grab(
-    free_pointer: Res<frame::UiPointerFree>,
-    console: Res<ConsoleState>,
-    chat: Option<Res<crate::chat::ChatState>>,
-    script_menus: hud::MenuState<'_>,
-    screen: Option<Res<AppScreen>>,
-    mut cursor: WindowCursorGrab,
-) {
-    let menu_open = script_menus.is_some_and(|m| m.captures_input());
-    let in_game = screen
-        .as_ref()
-        .is_some_and(|s| matches!(**s, AppScreen::InGame));
+fn sync_cursor_grab(frame: &mut FrameState, hud: &hud::HudState, console: &ConsoleDomain) {
+    let menu_open = hud.menu_state().is_some_and(|m| m.captures_input());
+    let in_game = matches!(frame.screen, frame::AppScreen::InGame);
     let grab = in_game
-        && !console.open
-        && !chat.as_ref().is_some_and(|chat| chat.open)
+        && !console.state.open
+        && !console.chat.as_ref().is_some_and(|chat| chat.open)
         && !menu_open
-        && !free_pointer.0;
+        && !frame.ui_pointer_free.0;
+    let mut cursor = WindowCursorGrab {
+        events: &frame.input_events,
+        windows: frame.window.as_mut(),
+    };
     cursor.sync(grab);
 }
 
-pub(crate) fn setup_console(world: &mut World) {
-    let weapon_completions = world.resource::<crate::weapon_dispatch::CompletionSlot>().clone();
-    world.resource_scope(|world, mut registry: Mut<ConsoleRegistry>| {
-        let mut binds = world.resource_mut::<KeyBinds>();
-        setup_console_registry(&mut registry, &mut binds, &weapon_completions);
-    });
+pub(crate) fn setup_console(console: &mut ConsoleDomain) {
+    let weapon_completions = console.weapon_completion_slot.clone();
+    setup_console_registry(
+        &mut console.registry,
+        console.key_binds.get_mut(),
+        &weapon_completions,
+    );
 }
 
 fn setup_console_registry(
@@ -916,18 +859,9 @@ fn is_console_input(word: &str) -> bool {
     is_bind_command(word)
 }
 
-fn expire_pressed_inputs(time: Res<Time>, mut inputs: ResMut<ConsoleInputState>) {
-    inputs.tick(time.delta_secs());
-}
-
-fn handle_input_commands(
-    mut events: crate::ConsoleCommandReader,
-    mut inputs: ResMut<ConsoleInputState>,
-    mut binds: ResMut<KeyBinds>,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-) {
-    for command in events.read() {
+fn handle_input_commands(commands: &[ConsoleCommand], console: &mut ConsoleDomain) {
+    let capacity = console.settings.log_capacity;
+    for command in commands {
         let mut command = command.clone();
         if matches!(command.name.as_str(), "hold" | "press" | "release")
             && command
@@ -949,20 +883,20 @@ fn handle_input_commands(
 
         match command.name.as_str() {
             name if name.starts_with('+') && is_console_input(name) => {
-                inputs.hold(name);
+                console.input_state.hold(name);
             }
             name if let Some(action) = name.strip_prefix('-') => {
                 let plus = format!("+{action}");
                 if is_console_input(&plus) {
-                    inputs.release(&plus);
+                    console.input_state.release(&plus);
                 }
             }
             "hold" => match command.args.as_slice() {
                 [input] if is_console_input(input) => {
-                    inputs.hold(input);
-                    console.echo(format!("held: {input}"), settings.log_capacity);
+                    console.input_state.hold(input);
+                    console.state.echo(format!("held: {input}"), capacity);
                 }
-                _ => console.echo("usage: hold <+input>", settings.log_capacity),
+                _ => console.state.echo("usage: hold <+input>", capacity),
             },
             "press" => match command.args.as_slice() {
                 [input, rest @ ..] if is_console_input(input) => {
@@ -971,71 +905,71 @@ fn handle_input_commands(
                         .and_then(|s| s.trim_end_matches(['s', 'S']).parse::<f32>().ok())
                         .unwrap_or(crate::PRESS_SECONDS)
                         .clamp(0.0, 60.0);
-                    inputs.press(input, seconds);
-                    console.echo(
+                    console.input_state.press(input, seconds);
+                    console.state.echo(
                         format!("pressed: {input} ({seconds:.2}s)"),
-                        settings.log_capacity,
+                        capacity,
                     );
                 }
-                _ => console.echo("usage: press <+input> [seconds]", settings.log_capacity),
+                _ => console.state.echo("usage: press <+input> [seconds]", capacity),
             },
             "mousemove" => match command.args.as_slice() {
                 [dx] => match dx.parse::<f32>() {
                     Ok(x) => {
-                        inputs.queue_mouse(x, 0.0);
-                        console.echo(format!("mousemove {x} 0"), settings.log_capacity);
+                        console.input_state.queue_mouse(x, 0.0);
+                        console.state.echo(format!("mousemove {x} 0"), capacity);
                     }
-                    Err(_) => console.echo("usage: mousemove <dx> [dy]", settings.log_capacity),
+                    Err(_) => console.state.echo("usage: mousemove <dx> [dy]", capacity),
                 },
                 [dx, dy] => match (dx.parse::<f32>(), dy.parse::<f32>()) {
                     (Ok(x), Ok(y)) => {
-                        inputs.queue_mouse(x, y);
-                        console.echo(format!("mousemove {x} {y}"), settings.log_capacity);
+                        console.input_state.queue_mouse(x, y);
+                        console.state.echo(format!("mousemove {x} {y}"), capacity);
                     }
-                    _ => console.echo("usage: mousemove <dx> [dy]", settings.log_capacity),
+                    _ => console.state.echo("usage: mousemove <dx> [dy]", capacity),
                 },
-                _ => console.echo("usage: mousemove <dx> [dy]", settings.log_capacity),
+                _ => console.state.echo("usage: mousemove <dx> [dy]", capacity),
             },
             "mouserate" => match command.args.as_slice() {
                 [dx] => match dx.parse::<f32>() {
                     Ok(x) => {
-                        inputs.set_mouse_rate(x, 0.0);
-                        console.echo(format!("mouserate {x} 0"), settings.log_capacity);
+                        console.input_state.set_mouse_rate(x, 0.0);
+                        console.state.echo(format!("mouserate {x} 0"), capacity);
                     }
-                    Err(_) => console.echo("usage: mouserate <dx> [dy]", settings.log_capacity),
+                    Err(_) => console.state.echo("usage: mouserate <dx> [dy]", capacity),
                 },
                 [dx, dy] => match (dx.parse::<f32>(), dy.parse::<f32>()) {
                     (Ok(x), Ok(y)) => {
-                        inputs.set_mouse_rate(x, y);
-                        console.echo(format!("mouserate {x} {y}"), settings.log_capacity);
+                        console.input_state.set_mouse_rate(x, y);
+                        console.state.echo(format!("mouserate {x} {y}"), capacity);
                     }
-                    _ => console.echo("usage: mouserate <dx> [dy]", settings.log_capacity),
+                    _ => console.state.echo("usage: mouserate <dx> [dy]", capacity),
                 },
-                _ => console.echo("usage: mouserate <dx> [dy]", settings.log_capacity),
+                _ => console.state.echo("usage: mouserate <dx> [dy]", capacity),
             },
             "release" => match command.args.as_slice() {
                 [input] if input == "all" => {
-                    inputs.clear();
-                    console.echo("held inputs cleared", settings.log_capacity);
+                    console.input_state.clear();
+                    console.state.echo("held inputs cleared", capacity);
                 }
                 [input] if is_console_input(input) => {
-                    inputs.release(input);
-                    console.echo(format!("released: {input}"), settings.log_capacity);
+                    console.input_state.release(input);
+                    console.state.echo(format!("released: {input}"), capacity);
                 }
-                _ => console.echo("usage: release <+input|all>", settings.log_capacity),
+                _ => console.state.echo("usage: release <+input|all>", capacity),
             },
             "bind" => match command.args.as_slice() {
                 [] => {
-                    let lines = binds.list_lines();
+                    let lines = console.key_binds.get().list_lines();
                     if lines.is_empty() {
-                        console.echo("no binds", settings.log_capacity);
+                        console.state.echo("no binds", capacity);
                     } else {
                         for line in lines {
-                            console.echo(line, settings.log_capacity);
+                            console.state.echo(line, capacity);
                         }
                     }
                 }
-                args => match binds.apply_script(&format!(
+                args => match console.key_binds.get_mut().apply_script(&format!(
                     "bind {}",
                     args.iter()
                         .map(String::as_str)
@@ -1044,56 +978,58 @@ fn handle_input_commands(
                 )) {
                     echoes if !echoes.is_empty() => {
                         for line in echoes {
-                            console.echo(line, settings.log_capacity);
+                            console.state.echo(line, capacity);
                         }
                     }
                     _ => {}
                 },
             },
             "unbind" => {
-                for line in binds.apply_script(&format!("unbind {}", command.args.join(" "))) {
-                    console.echo(line, settings.log_capacity);
+                for line in console.key_binds.get_mut().apply_script(&format!("unbind {}", command.args.join(" "))) {
+                    console.state.echo(line, capacity);
                 }
             }
             "unbindall" => {
-                binds.clear_all();
-                console.echo("unbindall", settings.log_capacity);
+                console.key_binds.get_mut().clear_all();
+                console.state.echo("unbindall", capacity);
             }
             "binddefaults" => {
-                binds.apply_defaults();
-                console.echo("restored default binds", settings.log_capacity);
+                console.key_binds.get_mut().apply_defaults();
+                console.state.echo("restored default binds", capacity);
             }
 
             "con_toggle" => {
-                console.open = !console.open;
-                let line = if console.open {
+                console.state.open = !console.state.open;
+                let line = if console.state.open {
                     "console open"
                 } else {
                     "console closed"
                 };
-                console.echo(line, settings.log_capacity);
+                console.state.echo(line, capacity);
             }
             "con_feed" => {
                 let text = command.args.join(" ");
                 if text.is_empty() {
-                    console.echo("usage: con_feed <text>", settings.log_capacity);
+                    console.state.echo("usage: con_feed <text>", capacity);
                 } else {
-                    console.pending_feed = Some(text);
+                    console.state.pending_feed = Some(text);
                 }
             }
             "con_paste" => {
-                console.pending_os_paste = true;
+                console.state.pending_os_paste = true;
             }
             _ => {}
         }
     }
 }
 
-pub fn feed_console_keyboard(world: &mut World, input: &mut frame::input::InputRuntime) {
-    let window = world.contains_resource::<WindowRuntime>();
-    let Some(mut state) = world.get_resource_mut::<ConsoleState>() else {
-        return;
-    };
+pub fn feed_console_keyboard(
+    console: &mut ConsoleDomain,
+    frame: &FrameState,
+    input: &mut frame::input::InputRuntime,
+) {
+    let window = frame.window.is_some();
+    let state = &mut console.state;
     state.feed_n = 0;
     let Some(text) = state.pending_feed.take() else {
         return;
@@ -1122,11 +1058,10 @@ pub fn feed_console_keyboard(world: &mut World, input: &mut frame::input::InputR
     }
 }
 
-fn apply_console_os_paste(
-    mut state: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut clipboard: ResMut<NativeClipboard>,
-) {
+fn apply_console_os_paste(console: &mut ConsoleDomain) {
+    let state = &mut console.state;
+    let settings = &console.settings;
+    let clipboard = &mut console.clipboard;
     state.clipboard_read = None;
     if !state.pending_os_paste {
         return;
@@ -1136,7 +1071,7 @@ fn apply_console_os_paste(
         state.echo("con_paste: console closed", settings.log_capacity);
         return;
     }
-    paste(&mut state, &settings, &mut clipboard);
+    paste(state, settings, clipboard);
 }
 
 fn paste(state: &mut ConsoleState, settings: &ConsoleSettings, clipboard: &mut NativeClipboard) {
@@ -1164,25 +1099,24 @@ fn paste(state: &mut ConsoleState, settings: &ConsoleSettings, clipboard: &mut N
     }
 }
 
-fn handle_console_input(
-    input: Res<InputFrame>,
-    events: Res<frame::input::InputEvents>,
-    mut state: ResMut<ConsoleState>,
-    mut clipboard: ResMut<NativeClipboard>,
-    registry: Res<ConsoleRegistry>,
-    settings: Res<ConsoleSettings>,
-    mut queue: ResMut<ConsoleCommandQueue>,
-) {
+fn handle_console_input(frame: &FrameState, console: &mut ConsoleDomain) {
+    let input = &frame.input_frame;
+    let events = &frame.input_events;
+    let state = &mut console.state;
+    let clipboard = &mut console.clipboard;
+    let registry = &console.registry;
+    let settings = &console.settings;
+    let queue = &mut console.command_queue;
     let keys = &input.keys;
     let logical_keys = &input.logical;
     if keys.just_pressed(KeyCode::Backquote) {
         state.open = !state.open;
         state.editor.anchor = None;
-        clear_scrollback_selection(&mut state);
+        clear_scrollback_selection(state);
         return;
     }
     if !state.open {
-        clear_scrollback_selection(&mut state);
+        clear_scrollback_selection(state);
         return;
     }
     let control = keys.pressed(KeyCode::ControlLeft)
@@ -1235,7 +1169,7 @@ fn handle_console_input(
             Key::Named(NamedKey::Escape) => {
                 state.open = false;
                 state.editor.anchor = None;
-                clear_scrollback_selection(&mut state);
+                clear_scrollback_selection(state);
                 return;
             }
             Key::Named(NamedKey::ArrowLeft) => state.editor.move_horizontal(false, shift),
@@ -1395,40 +1329,31 @@ fn abort_script_on_wait_timeout(
     console.echo(msg, capacity);
 }
 
-#[expect(
-    clippy::type_complexity,
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn dispatch_console_command(
-    time: Res<Time<Real>>,
-    registry: Res<ConsoleRegistry>,
-    mut dispatch: ResMut<ConsoleDispatch>,
-    mut queue: ResMut<ConsoleCommandQueue>,
-    mut submitted: ResMut<crate::ConsoleCommandJournal>,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    scene: Option<Res<WorldScene>>,
-    (screen, class_phase, class_status, player_data): (
-        Option<Res<AppScreen>>,
-        Option<Res<ui::ClassSelectPhase>>,
-        Option<Res<ui::ClassSelectStatus>>,
-        Option<Res<frame::FrameValue<sim::LocalPlayerData>>>,
-    ),
-    has_world: Option<Res<frame::LifecycleState>>,
-    ambient_booted: Option<Res<audio::MapAmbientBooted>>,
-    presented: Option<Res<PresentedSnapshot>>,
-    (authority, clock, adopted, client_clock): (
-        Option<Res<net::AuthorityWorld>>,
-        Option<Res<net::AuthorityClock>>,
-        Option<Res<net::LastAdoptedSnapshot>>,
-        Option<Res<net::ClientClock>>,
-    ),
-    local: Option<Res<net::LocalPresentClient>>,
-    (mut mark_sequence, headless): (Local<u64>, Option<Res<frame::Headless>>),
-) {
+fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain) {
+    let time = &d.frame.time_real;
+    let registry = &console.registry;
+    let dispatch = &mut console.dispatch;
+    let queue = &mut console.command_queue;
+    let submitted = &mut console.command_journal;
+    let console_state = &mut console.state;
+    let settings = &console.settings;
+    let scene = d.frontend.world_scene.as_ref();
+    let screen = Some(&d.frame.screen);
+    let class_phase = Some(&d.ui.class_select_phase);
+    let class_status = Some(&d.ui.class_select_status);
+    let player_data = Some(d.session.local_player_data.get());
+    let has_world = Some(&d.frame.lifecycle);
+    let ambient_booted = Some(&d.audio.map_ambient_booted);
+    let presented = Some(&d.net.presented);
+    let authority = d.net.authority_world.as_ref();
+    let clock = Some(&d.net.authority_clock);
+    let adopted = Some(&d.net.last_adopted);
+    let client_clock = Some(&d.net.client_clock);
+    let local = Some(&d.net.local_present_client);
+    let mark_sequence = &mut console.mark_sequence;
+    let headless = d.frame.headless;
     let capacity = settings.log_capacity;
-    let world_up = if headless.is_some() {
+    let world_up = if headless {
         has_world
             .as_ref()
             .is_some_and(|h| h.scope == frame::MatchScope::Live)
@@ -1455,7 +1380,7 @@ fn dispatch_console_command(
         submitted.write(command);
         return;
     }
-    promote_interactive_interrupt(waiting, &mut queue, &mut dispatch);
+    promote_interactive_interrupt(waiting, queue, dispatch);
     let spawn_refusal = dispatch
         .hold
         .as_ref()
@@ -1469,7 +1394,7 @@ fn dispatch_console_command(
         dispatch.release();
         let message = format!("spawn: refused — {reason}");
         diag::warn!(Console, "{message}");
-        console.echo(message, capacity);
+        console_state.echo(message, capacity);
     }
     if let Some(hold) = dispatch.hold.as_mut() {
         let (ready, detail) = match &hold.until {
@@ -1484,7 +1409,7 @@ fn dispatch_console_command(
             WaitKind::Spawn => (
                 screen
                     .as_ref()
-                    .is_some_and(|screen| matches!(**screen, AppScreen::InGame))
+                    .is_some_and(|screen| matches!(**screen, frame::AppScreen::InGame))
                     && class_phase.as_ref().is_none_or(|phase| !phase.is_pending()),
                 "class equipped and screen InGame",
             ),
@@ -1582,8 +1507,8 @@ fn dispatch_console_command(
                 abort_script_on_wait_timeout(
                     kind,
                     &format!("waiting for {detail}"),
-                    &mut queue,
-                    &mut console,
+                    queue,
+                    console_state,
                     capacity,
                 );
                 dispatch.release();
@@ -1596,7 +1521,7 @@ fn dispatch_console_command(
         if registry.resolve(&command.name).is_none() {
             let message = format!("unknown command `{}`", command.name);
             diag::warn!(Console, "{message}");
-            console.echo(message, capacity);
+            console_state.echo(message, capacity);
             return;
         }
         let sync = !command.background
@@ -1645,7 +1570,7 @@ fn dispatch_console_command(
                     .all(|b| b.is_ascii_alphanumeric() || b"_.-".contains(&b))
                 || command.args[0].is_empty()
             {
-                console.echo("usage: mark <label> (letters, digits, _, ., -)", capacity);
+                console_state.echo("usage: mark <label> (letters, digits, _, ., -)", capacity);
                 return;
             }
             *mark_sequence += 1;
@@ -1679,7 +1604,7 @@ fn dispatch_console_command(
             });
             diag::info!(Console, "{line}");
             println!("{line}");
-            console.echo(line, capacity);
+            console_state.echo(line, capacity);
             return;
         }
         if command.name == "wait" {
@@ -1689,7 +1614,7 @@ fn dispatch_console_command(
                     None => {
                         let message = format!("wait: {n}t needs an authority clock; not holding");
                         diag::warn!(Console, "{message}");
-                        console.echo(message, capacity);
+                        console_state.echo(message, capacity);
                     }
                 },
                 WaitKind::Seconds(secs) if secs <= 0.0 || !secs.is_finite() => {}
@@ -1887,22 +1812,21 @@ impl ConsoleLayout {
     }
 }
 
-fn handle_console_pointer(
-    mut state: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    font: Res<ui::native_ui::NativeUiFont>,
-    windows: Option<Res<WindowRuntime>>,
-    input: Res<InputFrame>,
-    time: Res<Time<Real>>,
-    mut clipboard: ResMut<NativeClipboard>,
-) {
+fn handle_console_pointer(frame: &FrameState, ui_state: &ui::UiState, console: &mut ConsoleDomain) {
+    let state = &mut console.state;
+    let settings = &console.settings;
+    let font = &ui_state.font;
+    let windows = frame.window.as_ref();
+    let input = &frame.input_frame;
+    let time = &frame.time_real;
+    let clipboard = &mut console.clipboard;
     let mouse = &input.mouse;
     state.clipboard_write = None;
     state.copy_source = None;
     if !state.open {
         state.prompt_sel_n = 0;
         state.prompt_drag = false;
-        clear_scrollback_selection(&mut state);
+        clear_scrollback_selection(state);
         return;
     }
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
@@ -1925,7 +1849,7 @@ fn handle_console_pointer(
             let [x, y, w, h] = layout.panel;
             if pos.x >= x && pos.x < x + w && pos.y >= y && pos.y < y + h {
                 if pos.y >= layout.prompt_y {
-                    clear_scrollback_selection(&mut state);
+                    clear_scrollback_selection(state);
                     state.prompt_drag = true;
                     let caret = layout.prompt_hit(pos.x, &state);
                     state.editor.move_to(caret, false);
@@ -2018,21 +1942,20 @@ fn rgba(color: Rgba) -> [f32; 4] {
     color.srgb_array()
 }
 
-fn update_console_ui(
-    state: Res<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    registry: Res<ConsoleRegistry>,
-    font: Res<ui::native_ui::NativeUiFont>,
-    windows: Option<Res<WindowRuntime>>,
-    mut ui: ResMut<ui::native_ui::NativeUi>,
-) {
+fn update_console_ui(frame: &FrameState, ui_state: &mut ui::UiState, console: &ConsoleDomain) {
+    let state = &console.state;
+    let settings = &console.settings;
+    let registry = &console.registry;
+    let font = &ui_state.font;
+    let windows = frame.window.as_ref();
+    let native_ui = &mut ui_state.native_ui;
     use ui::native_ui::canvas::Canvas;
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.set(ui::native_ui::UiCanvasSlot::Console, None);
+        native_ui.set(ui::native_ui::UiCanvasSlot::Console, None);
         return;
     };
     if !state.open {
-        ui.set(ui::native_ui::UiCanvasSlot::Console, None);
+        native_ui.set(ui::native_ui::UiCanvasSlot::Console, None);
         return;
     }
     let layout = ConsoleLayout::new(&state, &settings, window, &font);
@@ -2150,5 +2073,5 @@ fn update_console_ui(
             }
         }
     }
-    ui.set(ui::native_ui::UiCanvasSlot::Console, Some(std::sync::Arc::new(canvas)));
+    native_ui.set(ui::native_ui::UiCanvasSlot::Console, Some(std::sync::Arc::new(canvas)));
 }

@@ -150,7 +150,7 @@ pub(crate) fn drive_film_render(
     let playback = &mut replay.playback;
     let capture = &render.capture_queue;
     let requests = &render.capture_requests;
-    let pending_film = &mut anim.pending_film_output_frame;
+    let pending_film = &mut anim.pending_film_output;
     let audio = audio_state.runtime.as_ref();
     let clock = &mut frame.time_strategy;
     let mut keep = true;

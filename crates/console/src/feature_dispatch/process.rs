@@ -51,7 +51,7 @@ impl ConsoleTailRuntime {
         frame: &FrameState,
         net: &mut NetState,
         audio: &audio::AudioState,
-        session: &::session::SessionState,
+        session: &mut ::session::SessionState,
         console: &mut ConsoleDomain,
         code: Option<i32>,
     ) -> Option<i32> {
@@ -66,8 +66,8 @@ impl ConsoleTailRuntime {
         {
             leave_master(bridge);
         }
-        self.profile.save(net, session);
-        crate::local_account::save(net, console);
+        self.profile.save(frame, net, session);
+        crate::local_account::save(frame, net, session, console);
         if code.is_some() {
             silence_audio(audio);
             self.exit_processed = true;

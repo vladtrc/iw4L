@@ -362,9 +362,7 @@ fn entity_eq(world: &mut World, receiver: &Value, disabled: bool) -> Result<Valu
 }
 
 pub(crate) fn eq_disabled_entities(world: &World) -> Vec<u16> {
-    let Some(runtime) = Some(&world.round_script) else {
-        return Vec::new();
-    };
+    let runtime = &world.round_script;
     runtime
         .entities
         .iter()

@@ -227,8 +227,7 @@ fn set_script_dvar(world: &mut World, name: &str, value: &str) {
 
 fn set_dvar_source(world: &mut World, name: &str, value: &str, script: bool) {
     let name = name.to_ascii_lowercase();
-    let campaign = Some(&world.round_script)
-        .is_some_and(|runtime| runtime.profile == asset_core::RuntimeProfile::Campaign);
+    let campaign = world.round_script.profile == asset_core::RuntimeProfile::Campaign;
     let runtime = &mut world.match_script;
     let value = if runtime.local_presentation_dvars
         && let Some(setting) = crate::TargetBoxDvar::named(&name)
@@ -393,9 +392,7 @@ pub fn atof(text: &str) -> f64 {
 }
 
 pub(crate) fn campaign_shared_dvars(world: &World) -> Vec<(String, String)> {
-    if !Some(&world.round_script)
-        .is_some_and(|runtime| runtime.profile == asset_core::RuntimeProfile::Campaign)
-    {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return Vec::new();
     }
     world

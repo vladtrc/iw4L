@@ -24,8 +24,6 @@ pub(crate) struct StepRequest {
     pub(crate) input: TickInput,
     msec: i32,
     accepted_shots: Vec<crate::combat::AcceptedShot>,
-
-    output: Option<TickResult>,
 }
 
 pub(crate) fn run_frame(
@@ -37,23 +35,23 @@ pub(crate) fn run_frame(
     let _timing = perf::timing::SimulationTimer::start(tick.0);
     crate::script::preflight(ecs, tick)?;
     assert!(
-        !ecs.step_request.is_some(),
+        ecs.step_request.is_none(),
         "simulation already has a pending frame"
     );
+    let clamped_msec = msec.clamp(1, 200);
     ecs.step_request = Some(StepRequest {
         tick,
         input,
-        msec: msec.clamp(1, 200),
+        msec: clamped_msec,
         accepted_shots: Vec::new(),
-
-        output: None,
     });
     advance_time_system(ecs);
     crate::script::host::players::apply_streak_preparations(ecs);
     expire_transient_events_system(ecs);
     crate::script::apply_disconnects(ecs);
     crate::script::advance_mechanics(ecs);
-    crate::script::advance_scheduler(ecs, msec.clamp(1, 200) as f32 / 1000.0);
+    crate::script::advance_scheduler(ecs, clamped_msec as f32 / 1000.0);
+    let mut output = None;
     if ecs.round_script.fault.is_none() {
         apply_script_signals_system(ecs);
         apply_actions_system(ecs);
@@ -63,25 +61,24 @@ pub(crate) fn run_frame(
         crate::script::publish_projectile_launches(ecs);
         record_collision_state_system(ecs);
         run_entity_types_system(ecs);
-        dispatch_touches_system(ecs);
+        let input = std::mem::take(&mut ecs.step_request.as_mut().expect("step_request").input);
+        dispatch_touches_system(ecs, tick, &input);
         crate::script::sync_engine_events(ecs);
-        finalize_system(ecs);
+        finalize_system(ecs, tick, &input);
+        ecs.step_request.as_mut().expect("step_request").input = input;
         crate::script::host::look_at::update(ecs);
         crate::script::host::natives::iw4::deliver_local_presentation_dvars(ecs);
         apply_input_scoreboard(ecs);
         crate::campaign_reload::check_death(ecs, tick);
         crate::script::host::players::campaign_damage::feedback(ecs);
-        publish_snapshot_system(ecs);
+        output = Some(publish_snapshot_system(ecs, tick));
     }
-    let request = ecs.step_request.take()
-        .expect("simulation request missing");
+    let _request = ecs.step_request.take().expect("simulation request missing");
     if let Some(fault) = ecs.round_script.fault.as_ref() {
         return Err(fault.clone());
     }
     crate::campaign_checkpoint::process_pending(ecs);
-    Ok(request
-        .output
-        .expect("simulation frame did not publish a snapshot"))
+    Ok(output.expect("simulation frame did not publish a snapshot"))
 }
 
 fn apply_input_scoreboard(ecs: &mut World) {
@@ -664,10 +661,8 @@ fn run_entity_types_system(ecs: &mut World) {
     }
 }
 
-fn dispatch_touches_system(ecs: &mut World) {
+fn dispatch_touches_system(ecs: &mut World, tick: Tick, input: &TickInput) {
     let _span = perf::span_handle!("sim_touches", "iw4l.sim").enter();
-    let tick = ecs.step_request.as_ref().expect("step_request").tick;
-    let input = ecs.step_request.as_ref().expect("step_request").input.clone();
     let mut world = frame_world(ecs);
     let allow_move = world.phase() == MatchPhase::Playing;
     world.enter_kernel_phase(crate::gentity::KernelPhase::DispatchTouches);
@@ -701,9 +696,7 @@ fn dispatch_touches_system(ecs: &mut World) {
     }
 }
 
-fn finalize_system(ecs: &mut World) {
-    let tick = ecs.step_request.as_ref().expect("step_request").tick;
-    let input = ecs.step_request.as_ref().expect("step_request").input.clone();
+fn finalize_system(ecs: &mut World, tick: Tick, input: &TickInput) {
     let mut world = frame_world(ecs);
     world.enter_kernel_phase(crate::gentity::KernelPhase::Finalize);
     for command in &input.cmds {
@@ -729,8 +722,7 @@ fn finalize_system(ecs: &mut World) {
     );
 }
 
-fn publish_snapshot_system(ecs: &mut World) {
-    let tick = ecs.step_request.as_ref().expect("step_request").tick;
+fn publish_snapshot_system(ecs: &mut World, tick: Tick) -> TickResult {
     let mut world = frame_world(ecs);
     world.enter_kernel_phase(crate::gentity::KernelPhase::PublishSnapshot);
 
@@ -764,7 +756,7 @@ fn publish_snapshot_system(ecs: &mut World) {
 
     let request = ecs.step_request.as_mut().expect("step_request");
     let accepted_shots = std::mem::take(&mut request.accepted_shots);
-    request.output = Some(TickResult {
+    TickResult {
         accepted_shots,
         input: std::mem::take(&mut request.input),
         snapshot,
@@ -774,7 +766,7 @@ fn publish_snapshot_system(ecs: &mut World) {
         script_seats,
         script_exit_level,
         campaign_level,
-    });
+    }
 }
 
 fn emit_player_ticks(world: &FrameWorld, tick: Tick) {

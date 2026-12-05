@@ -1,5 +1,5 @@
 use frame::pose::{LocalPose, WorldPose, WorldPoseValue};
-use frame::render_runtime::NativeViewId;
+use render_contracts::native_camera::NativeViewId;
 use gpu_core::colour::Rgba;
 
 pub use render_contracts::camera_state::*;

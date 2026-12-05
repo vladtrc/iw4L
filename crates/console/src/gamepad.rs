@@ -1,26 +1,7 @@
-use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
+use frame::controller::{Gamepad, GamepadAxis, GamepadButton, GamepadEvent, PadId};
+use frame::{FrameState, UiMenuKey, UiMenuRequest};
 use glam::prelude::*;
-use frame::clock::prelude::*;
-use frame::controller::{Gamepad, GamepadAxis, GamepadButton, GamepadEvent, Gamepads, PadId};
-use frame::window::WindowRuntime;
-use frame::{UiMenuKey, UiMenuRequest};
 
-#[derive(SystemParam)]
-pub(crate) struct ActiveGamepad<'w> {
-    gamepads: Res<'w, Gamepads>,
-    active: Res<'w, frame::ActivePad>,
-}
-
-impl ActiveGamepad<'_> {
-    pub(crate) fn get(&self) -> Option<&Gamepad> {
-        self.active.0.and_then(|id| self.gamepads.get(id))
-    }
-
-    pub(crate) fn id(&self) -> Option<PadId> {
-        self.active.0
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Sticks {
@@ -93,21 +74,19 @@ pub(crate) struct PadActivity {
     buttons: std::collections::HashMap<(PadId, GamepadButton), f32>,
 }
 
-pub(crate) fn track_active_pad(
-    gamepads: Res<Gamepads>,
-    mut active: ResMut<frame::ActivePad>,
-    mut devices: ResMut<frame::InputDevices>,
-    settings: Res<frame::GameSettings>,
-    windows: Option<Res<WindowRuntime>>,
-    mut activity: Local<PadActivity>,
-) {
-    devices.focused = windows
-        .as_deref()
+pub(crate) fn track_active_pad(frame: &mut FrameState, activity: &mut PadActivity) {
+    let gamepads = &frame.gamepads;
+    let active = &mut frame.active_pad;
+    let devices = &mut frame.input_devices;
+    let settings = frame.settings.get();
+    devices.focused = frame
+        .window
+        .as_ref()
         .is_none_or(|runtime| runtime.window.focused);
     if active.0.is_some_and(|entity| !gamepads.contains(entity)) {
         active.0 = None;
     }
-    let PadActivity { axes, buttons } = &mut *activity;
+    let PadActivity { axes, buttons } = activity;
     axes.retain(|(entity, _), _| gamepads.contains(*entity));
     buttons.retain(|(entity, _), _| gamepads.contains(*entity));
     let mut connected = std::collections::HashSet::new();
@@ -175,23 +154,22 @@ const REPEAT_DELAY: f32 = 0.4;
 const REPEAT_EVERY: f32 = 0.12;
 
 pub(crate) fn drive_menus_with_pad(
-    gamepad: ActiveGamepad,
-    overlay: Res<frame::UiOverlayInput>,
-    script_menus: hud::MenuState<'_>,
-    (devices, console, capture): (
-        Res<frame::InputDevices>,
-        Res<crate::ConsoleState>,
-        Res<frame::UiBindingCapture>,
-    ),
-    time: Res<Time>,
-    mut requests: ResMut<frame::UiQueue<UiMenuRequest>>,
-    mut repeat: Local<Option<(UiMenuKey, f32)>>,
+    frame: &mut FrameState,
+    hud: &hud::HudState,
+    console_open: bool,
+    repeat: &mut Option<(UiMenuKey, f32)>,
 ) {
-    if !devices.focused || console.open || overlay.0 {
+    let script_menus = hud.menu_state();
+    let requests = &mut frame.ui_menu_request;
+    if !frame.input_devices.focused || console_open || frame.ui_overlay_input.0 {
         *repeat = None;
         return;
     }
-    let pad = gamepad.get().filter(|_| capture.command.is_none());
+    let pad = frame
+        .active_pad
+        .0
+        .and_then(|id| frame.gamepads.get(id))
+        .filter(|_| frame.ui_binding_capture.command.is_none());
     let Some(pad) = pad else {
         *repeat = None;
         return;
@@ -223,7 +201,7 @@ pub(crate) fn drive_menus_with_pad(
     } else {
         None
     };
-    let now = time.elapsed_secs();
+    let now = frame.time.elapsed_secs();
     let fire = match (direction, *repeat) {
         (Some(key), Some((held, next))) if key == held => {
             if now >= next {

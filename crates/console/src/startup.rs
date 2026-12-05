@@ -30,12 +30,11 @@ fn startup_commands_from(args: impl Iterator<Item = String>, env: Option<String>
         .collect()
 }
 
-#[derive(bevy_ecs::prelude::Resource)]
 pub(crate) struct StdinCommands(std::sync::Mutex<std::sync::mpsc::Receiver<String>>);
 
-pub(crate) fn install_stdin(world: &mut bevy_ecs::prelude::World) {
+pub(crate) fn spawn_stdin() -> Option<StdinCommands> {
     if std::env::var("IW4L_CONSOLE_STDIN").as_deref() != Ok("1") {
-        return;
+        return None;
     }
     let (sender, receiver) = std::sync::mpsc::sync_channel(256);
     std::thread::spawn(move || {
@@ -47,13 +46,10 @@ pub(crate) fn install_stdin(world: &mut bevy_ecs::prelude::World) {
             }
         }
     });
-    world.insert_resource(StdinCommands(std::sync::Mutex::new(receiver)));
+    Some(StdinCommands(std::sync::Mutex::new(receiver)))
 }
 
-pub(crate) fn drain_stdin(
-    input: Option<bevy_ecs::prelude::Res<StdinCommands>>,
-    mut queue: bevy_ecs::prelude::ResMut<crate::ConsoleQueue>,
-) {
+pub(crate) fn drain_stdin(input: Option<&StdinCommands>, queue: &mut crate::ConsoleQueue) {
     let Some(input) = input else { return };
     let Ok(receiver) = input.0.lock() else { return };
     for line in receiver.try_iter().take(256) {

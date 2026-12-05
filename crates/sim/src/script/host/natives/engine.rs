@@ -692,9 +692,8 @@ fn bind_match_data(
         return Err("match data definition takes one schema name".into());
     }
     let name = string(args, 0)?.replace('\\', "/").to_ascii_lowercase();
-    let store = Some(&world.persistent_data)
-        .ok_or("match data schema store is not installed")?;
-    let schema = store
+    let schema = world
+        .persistent_data
         .schemas()
         .get(&name)
         .cloned()

@@ -636,10 +636,10 @@ fn authored_flight_rules(
     {
         return None;
     }
-    let script = Some(&world.world_ref().match_script);
+    let script = &world.world_ref().match_script;
     Some(
         crate::projectile_flight::ProjectileFlightRules::default()
-            .with_dvars(|name| script?.dvars.get(name)?.trim().parse().ok()),
+            .with_dvars(|name| script.dvars.get(name)?.trim().parse().ok()),
     )
 }
 

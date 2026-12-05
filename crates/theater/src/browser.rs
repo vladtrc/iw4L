@@ -1,7 +1,8 @@
 use crate::native_controls::{Control, directional, hit};
-use frame::window::WindowRuntime;
+use frame::{AppScreen, FrameState};
+use glam::prelude::*;
 use gpu_core::wgpu as rr;
-use render_scene::{NativeDevice, NativeQueue};
+use render_scene::{NativeDevice, NativeQueue, RenderSceneState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;
@@ -11,13 +12,10 @@ use ui::native_ui::{
 };
 
 use async_task::Task;
-use bevy_ecs::prelude::*;
-use glam::prelude::*;
-use frame::{AppScreen, LaunchIdentity};
 use futures_lite::future;
 use replay::Playback;
 
-use crate::editor::{EditorAction, TheaterState};
+use crate::editor::{EditorAction, EditorState};
 use crate::project::inspect;
 
 #[derive(Clone)]
@@ -32,7 +30,7 @@ struct FilmEntry {
     modified: SystemTime,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct Browser {
     pub open: bool,
     pub(crate) actions: Vec<BrowserButton>,
@@ -60,17 +58,31 @@ pub(crate) enum BrowserButton {
     Unavailable,
 }
 
-pub(crate) fn register(world: &mut World) {
-    world.init_resource::<Browser>();
+pub(crate) fn run_browser_actions_and_scan(
+    frame: &mut FrameState,
+    browser: &mut Browser,
+    editor: &mut EditorState,
+) {
+    browser_actions(browser, editor, &mut frame.ui_menu_request);
+    scan_library(frame.launch_identity.as_ref().map(|id| id.get()), browser);
 }
 
-pub(crate) fn run_browser_actions_and_scan(world: &mut World) {
-    world.run_system_cached(browser_actions).unwrap();
-    world.run_system_cached(scan_library).unwrap();
-}
-
-pub(crate) fn run_draw_browser(world: &mut World) {
-    world.run_system_cached(draw_browser).unwrap();
+pub(crate) fn run_draw_browser(
+    frame: &mut FrameState,
+    scene: &RenderSceneState,
+    ui: &mut ui::UiState,
+    browser: &mut Browser,
+) {
+    draw_browser(
+        browser,
+        &ui.font,
+        scene.device(),
+        scene.queue(),
+        frame.window.as_ref(),
+        frame.screen,
+        &mut frame.ui_menu_request,
+        &mut ui.native_ui,
+    );
 }
 
 fn preview_bytes(path: &Path) -> Option<Vec<u8>> {
@@ -166,7 +178,7 @@ fn scan(root: PathBuf) -> Result<Vec<FilmEntry>, String> {
     Ok(entries)
 }
 
-fn scan_library(identity: Option<Res<LaunchIdentity>>, mut browser: ResMut<Browser>) {
+fn scan_library(identity: Option<&frame::LaunchIdentity>, browser: &mut Browser) {
     if !browser.open {
         return;
     }
@@ -197,9 +209,9 @@ fn scan_library(identity: Option<Res<LaunchIdentity>>, mut browser: ResMut<Brows
 }
 
 fn browser_actions(
-    mut browser: ResMut<Browser>,
-    mut editor: ResMut<TheaterState>,
-    mut menus: ResMut<frame::UiQueue<frame::UiMenuRequest>>,
+    browser: &mut Browser,
+    editor: &mut EditorState,
+    menus: &mut frame::UiQueue<frame::UiMenuRequest>,
 ) {
     if !browser.open {
         return;
@@ -308,23 +320,27 @@ fn control(
     controls.push(Control { rect, action });
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Explicit references replace World lookup."
+)]
 fn draw_browser(
-    mut browser: ResMut<Browser>,
-    font: Res<NativeUiFont>,
-    device: Option<Res<NativeDevice>>,
-    queue: Option<Res<NativeQueue>>,
-    windows: Option<Res<WindowRuntime>>,
-    screen: Res<AppScreen>,
-    mut menus: ResMut<frame::UiQueue<frame::UiMenuRequest>>,
-    mut ui: ResMut<NativeUi>,
+    browser: &mut Browser,
+    font: &NativeUiFont,
+    device: Option<&NativeDevice>,
+    queue: Option<&NativeQueue>,
+    windows: Option<&frame::window::WindowRuntime>,
+    screen: AppScreen,
+    menus: &mut frame::UiQueue<frame::UiMenuRequest>,
+    ui: &mut NativeUi,
 ) {
-    if !browser.open || *screen != AppScreen::MainMenu {
+    if !browser.open || screen != AppScreen::MainMenu {
         ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
         browser.controls.clear();
         browser.presented = None;
         return;
     }
-    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
+    let Some(window) = windows.map(|runtime| &runtime.window) else {
         ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
         browser.controls.clear();
         return;
@@ -334,7 +350,7 @@ fn draw_browser(
         ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
         return;
     }
-    let invalid_device = device.as_ref().is_some_and(|device| {
+    let invalid_device = device.is_some_and(|device| {
         browser
             .previews
             .iter()

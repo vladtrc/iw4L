@@ -300,9 +300,7 @@ pub(crate) fn launch_owned(
 }
 
 fn stable_owner(world: &FrameWorld, owner: crate::ProjectileOwner) -> bool {
-    let Some(runtime) = Some(&world.world_ref().round_script) else {
-        return false;
-    };
+    let runtime = &world.world_ref().round_script;
     match owner {
         crate::ProjectileOwner::Player { client, life } => world
             .client_meta(client)

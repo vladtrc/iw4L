@@ -1,7 +1,6 @@
-use crate::{CommandSpec, ConsoleRegistry};
-use bevy_ecs::prelude::*;
+use crate::{CommandSpec, ConsoleCommand, ConsoleDomain, ConsoleRegistry};
+use frame::{FrameState, UiMenuDvars};
 use tracing::warn;
-use frame::UiMenuDvars;
 use ui::frontend::maps::map_label;
 
 const OBJECTIVE_ROWS: usize = 8;
@@ -109,35 +108,38 @@ fn sort_story(levels: &mut [String]) {
     });
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub(crate) fn route(
-    mut commands: crate::ConsoleCommandReader,
-    mut called: MessageReader<frame::CampaignLevelCalled>,
-    identity: Option<Res<frame::LaunchIdentity>>,
-    mut transition: ResMut<session::SessionSwapRequest>,
-    mut dvars: ResMut<UiMenuDvars>,
-    mut levels: Local<Vec<String>>,
-    mut echo: crate::feature_dispatch::ConsoleEcho,
-    presented: Res<net::PresentedSnapshot>,
-    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
-    mut app_commands: Commands,
-    rules: Option<Res<frame::HostMatchRules>>,
+    commands: &[ConsoleCommand],
+    frame: &mut FrameState,
+    net: &net::NetState,
+    session: &mut session::SessionState,
+    console: &mut ConsoleDomain,
 ) {
-    for frame::CampaignLevelCalled(level) in called.read() {
+    let identity = frame.launch_identity.as_ref().map(|id| id.get());
+    let dvars = &mut frame.ui_menu_dvars;
+    for frame::CampaignLevelCalled(level) in frame
+        .campaign_level_called
+        .read(&mut console.campaign_level_cursor)
+    {
         if !level.is_empty()
-            && let Some(identity) = identity.as_deref()
+            && let Some(identity) = identity
         {
-            save_level(identity, level, &dvars, "");
+            save_level(identity, level, dvars, "");
         }
     }
-    for command in commands.read() {
+    let levels = &mut console.campaign_levels;
+    let transition = &mut session.session_swap_request;
+    let presented = &net.presented;
+    let strings = session.session_presentation.as_ref();
+    let mut echo = crate::feature_dispatch::ConsoleEcho::new(
+        &mut console.state,
+        &console.settings,
+        &mut console.line,
+    );
+    for command in commands {
         match command.name.as_str() {
             "ui_campaign" => {
                 *levels = identity
-                    .as_ref()
                     .map(|identity| {
                         campaign_levels(&asset_transport::GamesRoot(identity.games_root.clone()))
                     })
@@ -152,8 +154,7 @@ pub(crate) fn route(
                     );
                 }
                 let resume = identity
-                    .as_deref()
-                    .and_then(|identity| saved_level(identity, &mut dvars))
+                    .and_then(|identity| saved_level(identity, dvars))
                     .filter(|level| levels.contains(level));
                 dvars.set(
                     "ui_sp_current",
@@ -194,9 +195,7 @@ pub(crate) fn route(
                 for row in 0..OBJECTIVE_ROWS {
                     let text = rows
                         .get(row)
-                        .map(|row| {
-                            objective_line(row, strings.as_deref().map(|state| &state.strings))
-                        })
+                        .map(|row| objective_line(row, strings.map(|state| &state.strings)))
                         .unwrap_or_else(String::new);
                     dvars.set(&format!("ui_obj_{row}"), text);
                 }
@@ -211,8 +210,7 @@ pub(crate) fn route(
                 let level = match command.name.as_str() {
                     "ui_campaign_start" => row(command.args.first().map(String::as_str)),
                     "ui_campaign_resume" => identity
-                        .as_deref()
-                        .and_then(|identity| saved_level(identity, &mut dvars))
+                        .and_then(|identity| saved_level(identity, dvars))
                         .filter(|level| levels.contains(level)),
                     "ui_campaign_skill" => {
                         if let Some(skill) =
@@ -247,16 +245,16 @@ pub(crate) fn route(
                     echo.write(format!("menu: {error}"));
                     continue;
                 }
-                if let Some(identity) = identity.as_deref() {
+                if let Some(identity) = identity {
                     let level_mode = entry_dvars
                         .iter()
                         .find(|(name, _)| name == "ui_char_museum_mode")
                         .map_or("", |(_, value)| value.as_str());
-                    save_level(identity, &level, &dvars, level_mode);
+                    save_level(identity, &level, dvars, level_mode);
                 }
-                let mut next_rules = rules
-                    .as_deref()
-                    .cloned()
+                let mut next_rules = frame
+                    .host_match_rules
+                    .clone()
                     .unwrap_or_else(frame::HostMatchRules::default);
                 next_rules
                     .0
@@ -265,7 +263,7 @@ pub(crate) fn route(
                     "g_gameskill_player_1".into(),
                     dvars.get("g_gameskill_player_1").unwrap_or("1").to_owned(),
                 ));
-                app_commands.insert_resource(next_rules);
+                frame.host_match_rules = Some(next_rules);
                 echo.write(format!("menu: starting campaign {level}"));
             }
             _ => {}

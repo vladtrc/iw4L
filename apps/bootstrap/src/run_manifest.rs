@@ -3,10 +3,11 @@ mod identity;
 mod manifest;
 mod observations;
 
-use bevy_ecs::prelude::*;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
+
+use crate::engine_state::EngineState;
 
 struct Run {
     artifacts: PathBuf,
@@ -24,10 +25,10 @@ pub fn arm() {
     asset_transport::load_jobs::arm(enabled());
 }
 
-#[derive(Resource, Default)]
-struct ManifestRegistration {
-    announce: bool,
-    benchmark: bool,
+#[derive(Default)]
+pub(crate) struct ManifestRegistration {
+    pub(crate) announce: bool,
+    pub(crate) benchmark: bool,
 }
 
 #[derive(Default)]
@@ -40,32 +41,30 @@ pub(crate) struct ManifestRuntime {
 }
 
 impl ManifestRuntime {
-    pub(crate) fn take(world: &mut World) -> Self {
+    pub(crate) fn from_registration(registration: ManifestRegistration) -> Self {
         Self {
-            registration: world.remove_resource().unwrap_or_default(),
+            registration,
             ..Default::default()
         }
     }
 
-    pub(crate) fn update(&mut self, world: &mut World) {
+    pub(crate) fn update(&mut self, state: &mut EngineState) {
         if self.registration.announce {
-            facts::announce(&mut self.announced, world);
+            facts::announce(&mut self.announced, state);
         }
         if self.registration.benchmark {
-            facts::collect(world);
-            self.observe(world);
+            facts::collect(state);
+            self.observe(state);
         }
     }
 }
 
-pub fn announce_runtime(world: &mut World) {
-    world
-        .get_resource_or_insert_with(ManifestRegistration::default)
-        .announce = true;
+pub fn announce_runtime(state: &mut EngineState) {
+    state.manifest_registration.announce = true;
 }
 
 pub fn insert(
-    world: &mut World,
+    state: &mut EngineState,
     zone: &str,
     demo: Option<&str>,
     role: &str,
@@ -73,7 +72,7 @@ pub fn insert(
     progress: asset_transport::LoadProgress,
 ) {
     facts::workload(zone, demo, role);
-    facts::scheduling(world);
+    facts::scheduling(&state.config);
     identity::spawn(
         demo.map(Path::new),
         artifacts.parent().unwrap_or_else(|| Path::new(".")),
@@ -104,8 +103,9 @@ pub fn insert(
         return;
     }
     let _ = std::fs::remove_file(&screenshot);
-    world
-        .resource_mut::<render::diag::capture::CaptureQueue>()
+    state
+        .render
+        .capture_queue
         .push(render::diag::capture::CaptureRequest {
             path: screenshot,
             exit_after_capture: false,
@@ -117,9 +117,7 @@ pub fn insert(
     });
     // Exit hooks run in reverse registration order: observations precede the trace flush.
     diag::exit::at_exit(finish);
-    world
-        .get_resource_or_insert_with(ManifestRegistration::default)
-        .benchmark = true;
+    state.manifest_registration.benchmark = true;
 }
 
 pub fn finish() {
@@ -163,18 +161,17 @@ pub fn finish() {
 }
 
 impl ManifestRuntime {
-    fn observe(&mut self, world: &World) {
-        let scene = world.get_resource::<render_frontend::prepare::scene::world::WorldScene>();
-        let loading = world.get_resource::<frame::FrameValue<assets::LoadingScreen>>();
-        let screen = world.get_resource::<ui::AppScreen>();
-        let working = world.get_resource::<render::native_adapter::ColourWorkingSet>();
-        let spawned = scene.as_deref().is_some_and(|s| s.spawned);
-        let ingame = screen.is_some_and(|s| matches!(*s, ui::AppScreen::InGame));
-        let drawing = working
+    fn observe(&mut self, state: &EngineState) {
+        let spawned = state
+            .frontend
+            .world_scene
             .as_ref()
-            .is_some_and(|s| s.hits > 0 && s.pipeline_not_ready == 0);
-        let state = (loading.is_some(), spawned, ingame);
-        if self.last != Some(state) {
+            .is_some_and(|s| s.spawned);
+        let ingame = matches!(state.frame.screen, ui::AppScreen::InGame);
+        let drawing = state.render.colour_working_set.hits > 0
+            && state.render.colour_working_set.pipeline_not_ready == 0;
+        let load_state = (state.session.loading_screen.is_some(), spawned, ingame);
+        if self.last != Some(load_state) {
             let command_elapsed_ns = std::env::var("IW4L_BENCH_STARTED_NS")
                 .ok()
                 .and_then(|value| value.parse::<u128>().ok())
@@ -185,13 +182,13 @@ impl ManifestRuntime {
                         .and_then(|now| now.as_nanos().checked_sub(start))
                 })
                 .and_then(|elapsed| u64::try_from(elapsed).ok());
-            perf::instant!("load_state", "iw4l.frame", "loading" => state.0 as u64,
-            "spawned" => state.1 as u64, "ingame" => state.2 as u64,
+            perf::instant!("load_state", "iw4l.frame", "loading" => load_state.0 as u64,
+            "spawned" => load_state.1 as u64, "ingame" => load_state.2 as u64,
             "command_elapsed_ns" => command_elapsed_ns);
-            self.last = Some(state);
+            self.last = Some(load_state);
         }
         self.ready = if ingame && drawing { self.ready + 1 } else { 0 };
-        if !self.playable && spawned && !state.0 && self.ready >= 2 {
+        if !self.playable && spawned && !load_state.0 && self.ready >= 2 {
             perf::instant!("benchmark_playable", "iw4l.frame");
             self.playable = true;
         }

@@ -1,7 +1,8 @@
 //! Native scaled render target and fullscreen presentation. The camera bridge
 //! only publishes a view of the texture to the current camera implementation.
 use frame::FrameState;
-use frame::render_runtime::{NativeFrameLayer, NativeLayerFrame, NativeViewId};
+use render_contracts::layers::{NativeFrameLayer, NativeLayerFrame};
+use render_contracts::native_camera::NativeViewId;
 use glam::prelude::*;
 use gpu_core::colour::Rgba;
 use gpu_core::wgpu as rr;
@@ -33,18 +34,30 @@ pub struct ResolutionRuntime {
     scaled: Option<ScaledFrame>,
 }
 
-#[derive(Default)]
-pub struct ExtractedScaledTarget {
-    texture: Option<TextureHandle>,
-    present: Option<NativeViewId>,
-    blitter: Option<Blitter>,
+#[derive(Clone, Default)]
+pub struct ScaledTargetChannel(
+    std::sync::Arc<std::sync::Mutex<(Option<TextureHandle>, Option<NativeViewId>)>>,
+);
+
+impl ScaledTargetChannel {
+    pub fn update(&self, render: &RenderState, scene: &RenderSceneState) {
+        let mut slot = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        slot.0 = render.scaled_target_snapshot.clone();
+        slot.1 = scene.cameras.present.is_some().then_some(VIEW_ID_PRESENT);
+    }
+
+    pub fn layer(&self) -> ExtractedScaledTarget {
+        ExtractedScaledTarget {
+            channel: self.clone(),
+            blitter: None,
+        }
+    }
 }
 
-impl ExtractedScaledTarget {
-    pub fn transfer(&mut self, render: &RenderState, scene: &RenderSceneState) {
-        self.texture = render.scaled_target_snapshot.clone();
-        self.present = scene.cameras.present.is_some().then_some(VIEW_ID_PRESENT);
-    }
+#[derive(Default)]
+pub struct ExtractedScaledTarget {
+    channel: ScaledTargetChannel,
+    blitter: Option<Blitter>,
 }
 
 fn scaled_size(settings: &frame::GameSettings, window: UVec2) -> Option<UVec2> {
@@ -207,13 +220,17 @@ impl ResolutionRuntime {
 
 impl NativeFrameLayer for ExtractedScaledTarget {
     fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<rr::CommandEncoder> {
-        if self.present != Some(frame.id) {
+        let (texture, present) = {
+            let slot = self.channel.0.lock().unwrap_or_else(|e| e.into_inner());
+            (slot.0.clone(), slot.1)
+        };
+        if present != Some(frame.id) {
             return None;
         }
-        let texture = self.texture.as_ref()?;
+        let texture = texture?;
         Some(record_scaled_target(
             frame.target,
-            texture,
+            &texture,
             frame.device.wgpu_device(),
             &mut self.blitter,
         ))

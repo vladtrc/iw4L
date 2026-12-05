@@ -1,4 +1,2 @@
-//! Plain-Rust render-thread contract types.
-pub use render_contracts::layers::{NativeFrameLayer, NativeFrameLayers, NativeLayerFrame};
-pub use render_contracts::native_camera::{FrameCamera, NativeViewId};
+//! Plain-Rust scope boundary contract types.
 pub use runtime_contracts::scope::ScopeBoundaries;

@@ -7,9 +7,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "getcommandfromkey",
         |world, _, args| {
             let key = string(args, 0)?;
-            let bindings = Some(&world.local_key_bindings)
-                .ok_or("local key bindings unavailable")?;
-            Ok(Value::string(bindings.command_for_key(&key)))
+            Ok(Value::string(world.local_key_bindings.command_for_key(&key)))
         },
     );
     registry.register(
@@ -17,9 +15,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "getkeybinding",
         |world, _, args| {
             let command = string(args, 0)?;
-            let bindings = Some(&world.local_key_bindings)
-                .ok_or("local key bindings unavailable")?;
-            let keys = bindings.keys_for_command(&command);
+            let keys = world.local_key_bindings.keys_for_command(&command);
             let first = keys.first().map_or_else(
                 || "KEY_UNBOUND".into(),
                 |&key| crate::local_input::key_label(key),

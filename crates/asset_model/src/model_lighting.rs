@@ -1001,52 +1001,48 @@ pub fn build_smodel_lighting_samples_with_sight(
         return (Vec::new(), census);
     }
 
-    let worker_count = std::thread::available_parallelism().map_or(1, |count| count.get());
+    use rayon::prelude::*;
+
+    let worker_count = rayon::current_num_threads().max(1);
     let chunk_size = origins.len().div_ceil(worker_count);
 
-    let per_chunk = std::thread::scope(|scope| {
-        let mut workers = Vec::new();
-        for chunk in origins.chunks(chunk_size) {
-            workers.push(scope.spawn(move || {
-                let mut tiles = Vec::with_capacity(chunk.len());
-                let mut census = SmodelLightingCensus::default();
-                for &(authored_slot, lighting_origin) in chunk {
-                    let sight_clear =
-                        sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
-                    match sample_light_grid_with_sight(grid, lighting_origin, sight_clear) {
-                        Ok(sample) => {
-                            census.lit += 1;
-                            census.corners_needing_sight +=
-                                usize::from(sample.corners_needing_sight);
-                            census.corners_sight_suppressed +=
-                                usize::from(sample.corners_sight_suppressed);
-                            tiles.push(SmodelLightingSample {
-                                authored_slot,
-                                lighting_origin,
-                                tile_rgba: sample.tile,
-                                colors: sample.colors,
-                                packed_lighting: [
-                                    sample.compressed[0],
-                                    sample.compressed[1],
-                                    sample.compressed[2],
-                                    0xff,
-                                ],
-                                path: sample.path,
-                                lighting_sh: sample.lighting_sh,
-                                vertex_lighting: None,
-                            });
-                        }
-                        Err(reason) => census.record_block(reason),
+    let per_chunk: Vec<_> = origins
+        .par_chunks(chunk_size)
+        .map(|chunk| {
+            let mut tiles = Vec::with_capacity(chunk.len());
+            let mut census = SmodelLightingCensus::default();
+            for &(authored_slot, lighting_origin) in chunk {
+                let sight_clear =
+                    sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
+                match sample_light_grid_with_sight(grid, lighting_origin, sight_clear) {
+                    Ok(sample) => {
+                        census.lit += 1;
+                        census.corners_needing_sight +=
+                            usize::from(sample.corners_needing_sight);
+                        census.corners_sight_suppressed +=
+                            usize::from(sample.corners_sight_suppressed);
+                        tiles.push(SmodelLightingSample {
+                            authored_slot,
+                            lighting_origin,
+                            tile_rgba: sample.tile,
+                            colors: sample.colors,
+                            packed_lighting: [
+                                sample.compressed[0],
+                                sample.compressed[1],
+                                sample.compressed[2],
+                                0xff,
+                            ],
+                            path: sample.path,
+                            lighting_sh: sample.lighting_sh,
+                            vertex_lighting: None,
+                        });
                     }
+                    Err(reason) => census.record_block(reason),
                 }
-                (tiles, census)
-            }));
-        }
-        workers
-            .into_iter()
-            .map(|worker| worker.join().expect("asset worker panicked"))
-            .collect::<Vec<_>>()
-    });
+            }
+            (tiles, census)
+        })
+        .collect();
     let mut tiles = Vec::new();
     for (chunk_tiles, chunk_census) in per_chunk {
         tiles.extend(chunk_tiles);

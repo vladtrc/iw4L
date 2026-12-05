@@ -411,7 +411,7 @@ impl NetState {
         self.reliable_hub.clear();
         self.last_authority_roster = LastAuthorityRoster::default();
         self.authority_input_gate = AuthorityInputGate::default();
-        if let Some(world) = self.authority_world.as_mut() {
+        if let Some(mut world) = self.authority_world.take() {
             world.0.shutdown_game();
         }
         perf::instant!("sim_hold", "iw4l.sim", |ctx| {

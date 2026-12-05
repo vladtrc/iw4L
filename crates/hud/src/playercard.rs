@@ -367,7 +367,7 @@ impl PlayerCardDisplay<'_> {
         surface: &crate::surface::Hud2dSurface,
         cache: &mut PlayerCardCache,
         local_vars: &mut UiLocalVars,
-        mut messages: PlayerCardMessages<'_>,
+        messages: PlayerCardMessages<'_>,
         presentation: net::LocalPresentation<'_>,
         view: Option<&frame::ViewSubject>,
     ) {

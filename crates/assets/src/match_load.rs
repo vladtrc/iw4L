@@ -52,6 +52,10 @@ impl LoadRuntime {
         self.busy = true;
     }
 
+    pub fn finish_walk(&mut self) {
+        self.busy = false;
+    }
+
     pub fn clear_walk(&mut self) {
         self.busy = false;
         self.accepted = None;

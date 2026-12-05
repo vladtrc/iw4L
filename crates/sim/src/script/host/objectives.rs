@@ -11,8 +11,7 @@ const MAX_OBJECTIVES: i32 = 32;
 mod campaign;
 
 pub(crate) fn prepare_team_scores(world: &mut World, allies: i32, axis: i32) -> Result<(), String> {
-    let runtime = Some(&mut world.round_script)
-        .ok_or("score preparation requires an active match script")?;
+    let runtime = &mut world.round_script;
     if matches!(runtime.object_field(0, "gameended"), Value::Int(value) if value != 0) {
         return Err("score preparation requires a match that has not ended".into());
     }

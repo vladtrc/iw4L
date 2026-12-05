@@ -15,6 +15,7 @@ dpvs_iw4.workspace = true
 xmodel_runtime.workspace = true
 diag.workspace = true
 glam.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

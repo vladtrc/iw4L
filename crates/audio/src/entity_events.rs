@@ -7,7 +7,7 @@ use frame::EventJournal;
 use net::NetState;
 
 use crate::{
-    AudioState, Footstep, LandSound, PlayAlias, SoundBank, StepGait, WeaponSound, ent_from_number,
+    AudioState, Footstep, LandSound, PlayAlias, StepGait, WeaponSound, ent_from_number,
     footstep_aliases, gear_alias, gear_rattle_alias, land_aliases,
 };
 
