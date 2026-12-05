@@ -1,10 +1,14 @@
+use frame::pose::WorldPose;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
 use asset_game::MenuCatalog;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use frame::ScopeApp;
 use hud_iw4::*;
 use net::{CEntity, CEntityRuntime, FrameClock};
+use render_scene::camera_state::{Camera, Camera3d};
 
 use std::collections::HashMap;
 
@@ -33,9 +37,6 @@ impl OverheadPosedModelFrame {
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct OverheadPosedPlayerFramePublished;
-
-#[derive(Component)]
-pub(crate) struct OverheadNamesRaster;
 
 #[derive(Clone, Copy, Debug)]
 struct TargetBoxSettings {
@@ -91,7 +92,7 @@ pub(crate) fn register(app: &mut App) {
                 .after(OverheadPosedPlayerFramePublished)
                 .after(frame::ScreenEffectsPublished)
                 .after(crate::surface::update_hud_surface)
-                .before(crate::plugin::flush_overhead_names_tess)
+                .before(crate::plugin::flush_hud_frame)
                 .in_set(frame::LifeFrontPublished),
         );
 }
@@ -146,14 +147,14 @@ fn aimed_distance(eye: Vec3, forward: Vec3, origin: Vec3, head: Vec3) -> Option<
     (near <= far).then_some(near)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct OverheadNameDisplay<'w, 's> {
     slots: Res<'w, net::CEntitySlots>,
     posed_models: Res<'w, OverheadPosedModelFrame>,
     players: Query<'w, 's, (&'static CEntity, &'static CEntityRuntime)>,
     cg_clock: Res<'w, FrameClock>,
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, assets::PreparedLocalizedStrings>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<'w, frame::FrameValue<assets::SessionPresentation>>>,
     collision: Option<Res<'w, net::ClientCollision>>,
     pass: ResMut<'w, HudTessPass>,
     names: Query<'w, 's, &'static mut OverheadNameState>,
@@ -165,7 +166,7 @@ impl OverheadNameDisplay<'_, '_> {
         &mut self,
         presentation: net::LocalPresentation,
         surface: Res<crate::surface::Hud2dSurface>,
-        cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+        cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
         view: Res<frame::ViewSubject>,
         effects: Res<frame::ScreenEffectsView>,
     ) {
@@ -214,13 +215,14 @@ impl OverheadNameDisplay<'_, '_> {
                         .shellshock()
                         .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type),
                 ) != 0;
-            if !hidden && let Some(catalog) = self.catalog.as_deref() {
+            if !hidden && let Some(catalog) = self.catalog.as_deref().map(|content| &content.menus)
+            {
                 self.pass.overhead_names = crate::actor_overlay::draw(
                     overlay,
                     dvars,
                     &surface,
                     catalog,
-                    self.strings.as_deref(),
+                    self.strings.as_deref().map(|state| &state.strings),
                 );
             }
             return;
@@ -299,12 +301,17 @@ impl OverheadNameDisplay<'_, '_> {
             return;
         };
         let font_name = ui_get_font_handle(2, surface.scale_virtual_to_real()[1], 1.0);
-        let Some(font) = self.catalog.as_ref().and_then(|c| c.font(font_name)) else {
+        let Some(font) = self
+            .catalog
+            .as_deref()
+            .map(|content| &content.menus)
+            .and_then(|c| c.font(font_name))
+        else {
             diag::warn_once!(Ui, "fonts/hudsmallfont or its atlas is unavailable");
             return;
         };
         let eye = transform.translation();
-        let forward = *transform.forward();
+        let forward = transform.forward();
         let mut candidates = Vec::new();
         for (identity, runtime) in &self.players {
             if !runtime.in_next_snap()
@@ -465,7 +472,8 @@ impl OverheadNameDisplay<'_, '_> {
             let mut text_runs = vec![(name, x, pixel.y.round(), scale, color)];
             if let Some((icon, level)) = self
                 .catalog
-                .as_ref()
+                .as_deref()
+                .map(|content| &content.menus)
                 .and_then(|c| rank_presentation(c, rank, prestige))
             {
                 let text_size = font.pixel_height as f32 * scale;
@@ -544,7 +552,7 @@ impl OverheadNameDisplay<'_, '_> {
 fn update_overhead_names(
     presentation: net::LocalPresentation,
     surface: Res<crate::surface::Hud2dSurface>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
+    cameras: Query<(&Camera, &WorldPose), With<Camera3d>>,
     view: Res<frame::ViewSubject>,
     effects: Res<frame::ScreenEffectsView>,
     mut display: OverheadNameDisplay,
@@ -575,7 +583,7 @@ fn thermal_target_quads(
     local: sim::ClientId,
     now: i32,
     surface: &crate::surface::Hud2dSurface,
-    view: (&Camera, &GlobalTransform),
+    view: (&Camera, &WorldPose),
     players: &Query<(&CEntity, &CEntityRuntime)>,
     settings: &TargetBoxSettings,
 ) -> Vec<crate::draw2d::Draw2dQuad> {
@@ -674,7 +682,7 @@ fn vehicle_target_quads(
     snapshot: &sim::Snapshot,
     local: sim::ClientId,
     surface: &crate::surface::Hud2dSurface,
-    view: (&Camera, &GlobalTransform),
+    view: (&Camera, &WorldPose),
     entities: &Query<(&CEntity, &CEntityRuntime)>,
     posed: &OverheadPosedModelFrame,
     settings: &TargetBoxSettings,

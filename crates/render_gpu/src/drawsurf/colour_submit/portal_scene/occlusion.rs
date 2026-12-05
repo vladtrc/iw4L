@@ -1,8 +1,8 @@
 //! Readbacks are mapped on a later render frame, after submission. Pending
 //! buffers are never reused or waited for; saturation admits conservatively.
-use bevy::render::renderer::RenderDevice;
 use render_frame::portal_occlusion::PortalOcclusionFrame;
 use std::sync::mpsc::{self, Receiver};
+use wgpu::Device;
 
 pub(crate) struct QueryBatch {
     pub queries: wgpu::QuerySet,
@@ -27,7 +27,7 @@ pub(crate) struct PortalQueryGpu {
 impl PortalQueryGpu {
     pub fn begin(
         &mut self,
-        device: &RenderDevice,
+        device: &Device,
         context: Option<&PortalOcclusionFrame>,
         keys: Vec<Vec<u32>>,
     ) -> Option<QueryBatch> {
@@ -88,7 +88,7 @@ impl PortalQueryGpu {
             return Some(batch);
         }
         let bytes = keys.len() as u64 * 8;
-        let gpu = device.wgpu_device();
+        let gpu = device;
         Some(QueryBatch {
             queries: gpu.create_query_set(&wgpu::QuerySetDescriptor {
                 label: Some("portal visibility"),

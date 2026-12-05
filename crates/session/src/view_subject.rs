@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{LifeFrontPublished, PresentedPublished, ViewSubject};
 use net::{ClientSet, LocalPresentClient, PresentedSnapshot};
 
@@ -12,12 +13,12 @@ pub fn publish_view_subject(
         None => ViewSubject::None,
         Some(p) if !p.is_live_frame() => {
             let focus = u32::try_from(p.kill_cam_client_num).ok();
-            ViewSubject::Seat {
+            ViewSubject(frame::ViewSubjectValue::Seat {
                 viewer: local.0.0,
                 focus,
-            }
+            })
         }
-        Some(_) => ViewSubject::Own { client: local.0.0 },
+        Some(_) => ViewSubject(frame::ViewSubjectValue::Own { client: local.0.0 }),
     };
 }
 

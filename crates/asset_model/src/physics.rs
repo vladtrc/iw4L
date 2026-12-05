@@ -1,5 +1,5 @@
-use bevy::prelude::Vec3;
 use fastfile_iw4::{Ptr, XModelGeometry, ZonePtr, ZoneStream};
+use glam::Vec3;
 use xmodel_runtime::ModelMovementBrush;
 
 fn offset(stream: &ZoneStream<'_>, at: Ptr, field: usize) -> Option<Ptr> {

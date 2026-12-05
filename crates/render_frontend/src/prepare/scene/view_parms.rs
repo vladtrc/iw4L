@@ -1,3 +1,6 @@
+use frame::pose::LocalPose;
+use gpu_core::colour::Rgba;
+use render_scene::camera_state::{Camera, ClearColorConfig, Projection, Viewport};
 pub use render_scene::{
     LockPvsView, PortalRenderControls, PreparedSceneView, RLockPvs, RSubwindowDvar,
     RZnearDepthhackDvar, RZnearDvar, SceneViewProjection, SceneViewTarget, SmEnableDvar,
@@ -5,12 +8,12 @@ pub use render_scene::{
     prepare_scene_view,
 };
 
-use bevy::camera::Viewport;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 
 use crate::prepare::scene::camera::{FlyCamera, FpvLens};
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SceneViewStamp<'w> {
     view: ResMut<'w, PreparedSceneView>,
     lock_pvs: ResMut<'w, RLockPvs>,
@@ -20,7 +23,7 @@ pub(crate) struct SceneViewStamp<'w> {
     ),
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SceneViewFog<'w> {
     dvars: Res<'w, crate::assemble::drawsurf::fog::FogDvars>,
     map_fog: Option<Res<'w, crate::assemble::drawsurf::MapFrameFog>>,
@@ -28,7 +31,7 @@ pub(crate) struct SceneViewFog<'w> {
 }
 
 impl SceneViewFog<'_> {
-    fn clear_color(&self) -> bevy::camera::ClearColorConfig {
+    fn clear_color(&self) -> ClearColorConfig {
         match self
             .map_fog
             .as_ref()
@@ -38,11 +41,9 @@ impl SceneViewFog<'_> {
                 let rgb = f
                     .color_rgb
                     .map(|v| (v.clamp(0.0, 1.0) * 255.0 + 0.5).floor() / 255.0);
-                bevy::camera::ClearColorConfig::Custom(Color::linear_rgba(
-                    rgb[0], rgb[1], rgb[2], 1.0,
-                ))
+                ClearColorConfig::Custom(Rgba::linear_rgba(rgb[0], rgb[1], rgb[2], 1.0))
             }
-            _ => bevy::camera::ClearColorConfig::Default,
+            _ => ClearColorConfig::Default,
         }
     }
 
@@ -62,8 +63,8 @@ impl SceneViewStamp<'_> {
         fog: SceneViewFog,
         depthhack: Res<RZnearDepthhackDvar>,
         subwindow: Res<RSubwindowDvar>,
-        hosts: Query<(&Transform, &render_scene::CameraWorld), With<FlyCamera>>,
-        mut lenses: Query<(&Transform, &Projection, &mut Camera), With<FpvLens>>,
+        hosts: Query<(&LocalPose, &render_scene::CameraWorld), With<FlyCamera>>,
+        mut lenses: Query<(&LocalPose, &Projection, &mut Camera), With<FpvLens>>,
     ) {
         *self.view = PreparedSceneView::default();
         let Ok((parent, camera_world)) = hosts.single() else {
@@ -72,7 +73,7 @@ impl SceneViewStamp<'_> {
         let Ok((child, projection, mut camera)) = lenses.single_mut() else {
             return;
         };
-        let Projection::Perspective(persp) = projection else {
+        let Projection(render_scene::camera_state::ProjectionState::Perspective(persp)) = projection else {
             return;
         };
         let mut aspect = persp.aspect_ratio;
@@ -155,8 +156,8 @@ pub(crate) fn stamp_prepared_scene_view(
     fog: SceneViewFog,
     depthhack: Res<RZnearDepthhackDvar>,
     subwindow: Res<RSubwindowDvar>,
-    hosts: Query<(&Transform, &render_scene::CameraWorld), With<FlyCamera>>,
-    lenses: Query<(&Transform, &Projection, &mut Camera), With<FpvLens>>,
+    hosts: Query<(&LocalPose, &render_scene::CameraWorld), With<FlyCamera>>,
+    lenses: Query<(&LocalPose, &Projection, &mut Camera), With<FpvLens>>,
 ) {
     stamp.stamp(znear, fog, depthhack, subwindow, hosts, lenses);
 }

@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use frame::pose::LocalPose;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::FxSoundPublished;
 use fx::{FxMsec, set_presentation_clock};
 use net::{
@@ -51,7 +53,7 @@ pub fn register_fx_orchestration(app: &mut App) {
 }
 
 pub fn stamp_fx_camera_origin(
-    cameras: Query<&Transform, With<FlyCamera>>,
+    cameras: Query<&LocalPose, With<FlyCamera>>,
     mut origin: ResMut<FxCameraOrigin>,
 ) {
     origin.0 = cameras

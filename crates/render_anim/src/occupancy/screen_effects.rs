@@ -1,10 +1,10 @@
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{ScreenEffectsDvars, ScreenEffectsView, ViewSubject};
 use net::{FrameClock, LocalPresentation};
 use playerstate_iw4::{KillCamMode, get_viewmodel_weapon_index};
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ScreenEffectsComposer<'w> {
     clock: Res<'w, FrameClock>,
     base: Res<'w, ScreenEffectsDvars>,
@@ -16,7 +16,7 @@ impl ScreenEffectsComposer<'_> {
         &mut self,
         presentation: LocalPresentation,
         view: Res<ViewSubject>,
-        weapons: Option<Res<PreparedWeapons>>,
+        weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
         kick: Res<super::view_kick::SessionViewKick>,
         settings: Res<frame::GameSettings>,
     ) {
@@ -28,7 +28,7 @@ impl ScreenEffectsComposer<'_> {
             &presentation.presented,
             presentation.client_id(),
             view.in_killcam(),
-            weapons.as_deref(),
+            weapons.as_ref().map(|w| &w.value),
         ) else {
             return;
         };
@@ -98,7 +98,7 @@ impl ScreenEffectsComposer<'_> {
                                     w.registry().overlay_material_of(index).is_some(),
                                 ),
                                 overlay_reticle: f.overlay_reticle,
-                                ..default()
+                                ..Default::default()
                             },
                         );
                         Some(f.thermal_scope && zoom.active)
@@ -138,7 +138,7 @@ impl ScreenEffectsComposer<'_> {
         } else {
             0
         };
-        *self.output = ScreenEffectsView {
+        *self.output = ScreenEffectsView::wrap(frame::ScreenEffectsViewValue {
             ready: true,
             default_killcam_view: view.in_killcam()
                 && matches!(
@@ -155,14 +155,14 @@ impl ScreenEffectsComposer<'_> {
             } else {
                 shock_blend.max(thermal_blend)
             },
-        };
+        });
     }
 }
 
 pub(super) fn update(
     presentation: LocalPresentation,
     view: Res<ViewSubject>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     kick: Res<super::view_kick::SessionViewKick>,
     settings: Res<frame::GameSettings>,
     mut composer: ScreenEffectsComposer,

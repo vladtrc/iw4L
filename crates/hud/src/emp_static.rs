@@ -1,5 +1,4 @@
-use asset_game::MenuCatalog;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use playerstate_iw4::other_flags;
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate};
@@ -8,12 +7,9 @@ use crate::images::HudImageLoader;
 
 const EMP_STATIC_VIS: &str = "op 16 op 138 op 1";
 
-#[derive(Component)]
-pub(crate) struct EmpStaticRaster;
-
 pub(crate) fn update(
     surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<MenuCatalog>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
     presentation: net::LocalPresentation,
     view: Option<Res<frame::ViewSubject>>,
     mut pass: ResMut<HudTessPass>,
@@ -29,13 +25,17 @@ pub(crate) fn update(
     {
         return;
     }
-    let Some(item) = catalog.as_ref().and_then(|catalog| {
-        catalog
-            .get("hud_fullscreen")?
-            .items
-            .iter()
-            .find(|item| item.vis_exp == EMP_STATIC_VIS && !item.background.is_empty())
-    }) else {
+    let Some(item) = catalog
+        .as_deref()
+        .map(|content| &content.menus)
+        .and_then(|catalog| {
+            catalog
+                .get("hud_fullscreen")?
+                .items
+                .iter()
+                .find(|item| item.vis_exp == EMP_STATIC_VIS && !item.background.is_empty())
+        })
+    else {
         return;
     };
     let rect = surface.apply_rect(

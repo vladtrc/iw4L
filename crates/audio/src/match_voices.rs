@@ -1,7 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use asset_core::FamilyId;
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 
 pub(crate) fn voice_prefixes_for_zone(
     catalog: Option<&asset_game::MenuCatalog>,

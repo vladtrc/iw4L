@@ -1,12 +1,9 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{LifeStarted, UiDraw, ViewSubject};
 use net::FrameClock;
 
 use crate::draw2d::{Draw2dProvenance, Draw2dQuad};
 use crate::gpu_list::{HudTessPass, TessJob};
-
-#[derive(Component)]
-pub(crate) struct DamageDirectionRaster;
 
 #[derive(Clone, Copy, Default)]
 struct Hit {
@@ -27,11 +24,7 @@ pub(crate) struct DamageDirections {
     random: u32,
 }
 
-pub(crate) fn spawn(root: &mut ChildSpawnerCommands) {
-    crate::font_overlay::spawn_overlay(root, DamageDirectionRaster);
-}
-
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct DamageDirectionDisplay<'w, 's> {
     clock: Res<'w, FrameClock>,
     started: MessageReader<'w, 's, LifeStarted>,
@@ -47,7 +40,7 @@ impl DamageDirectionDisplay<'_, '_> {
         view: Res<ViewSubject>,
         ui_draw: Res<UiDraw>,
         aim: Res<net::ViewweaponAim>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     ) {
         self.pass.damage_direction = TessJob::Hide;
         let now = self.clock.time();
@@ -125,7 +118,7 @@ impl DamageDirectionDisplay<'_, '_> {
                                 weapons.registry().overlay_material_of(index).is_some(),
                             ),
                             overlay_reticle: facts.overlay_reticle,
-                            ..default()
+                            ..Default::default()
                         },
                     )
                     .active
@@ -225,7 +218,7 @@ pub(crate) fn update(
     view: Res<ViewSubject>,
     ui_draw: Res<UiDraw>,
     aim: Res<net::ViewweaponAim>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     mut display: DamageDirectionDisplay,
 ) {
     display.update(surface, presentation, view, ui_draw, aim, weapons);

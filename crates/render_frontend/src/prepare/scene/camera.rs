@@ -1,14 +1,18 @@
+use frame::pose::LocalPose;
 pub use render_scene::{FlyCamera, FpvLens, SimCamera, WorldCameraPose, transform_from_iw_view};
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
+use frame::clock::prelude::*;
+use frame::input::{InputFrame, KeyCode};
 
 pub(crate) fn fly_camera(
     time: Res<Time>,
-    keys: Res<ButtonInput<KeyCode>>,
+    input: Res<InputFrame>,
     sim_cam: Option<Res<SimCamera>>,
     level: Option<Res<net::ClientLevel>>,
     mut q: Query<(
-        &mut Transform,
+        &mut LocalPose,
         &mut FlyCamera,
         &mut render_scene::CameraWorld,
     )>,
@@ -33,16 +37,16 @@ pub(crate) fn fly_camera(
         let look = 1.6 * dt;
         let mut yaw_delta = 0.0;
         let mut pitch_delta = 0.0;
-        if keys.pressed(KeyCode::ArrowLeft) {
+        if input.keys.pressed(KeyCode::ArrowLeft) {
             yaw_delta += look;
         }
-        if keys.pressed(KeyCode::ArrowRight) {
+        if input.keys.pressed(KeyCode::ArrowRight) {
             yaw_delta -= look;
         }
-        if keys.pressed(KeyCode::ArrowUp) {
+        if input.keys.pressed(KeyCode::ArrowUp) {
             pitch_delta += look;
         }
-        if keys.pressed(KeyCode::ArrowDown) {
+        if input.keys.pressed(KeyCode::ArrowDown) {
             pitch_delta -= look;
         }
         let new_pitch = (cam.pitch + pitch_delta).clamp(-1.54, 1.54);
@@ -63,7 +67,7 @@ pub(crate) fn fly_camera(
 
         let mut movement = Vec3::ZERO;
         let forward = {
-            let f = *transform.forward();
+            let f = transform.forward();
             let flat = Vec3::new(f.x, f.y, 0.0);
             if flat.length_squared() > 1e-6 {
                 flat.normalize()
@@ -72,27 +76,27 @@ pub(crate) fn fly_camera(
             }
         };
         let right = Vec3::new(forward.y, -forward.x, 0.0);
-        if keys.pressed(KeyCode::KeyW) {
+        if input.keys.pressed(KeyCode::KeyW) {
             movement += forward;
         }
-        if keys.pressed(KeyCode::KeyS) {
+        if input.keys.pressed(KeyCode::KeyS) {
             movement -= forward;
         }
-        if keys.pressed(KeyCode::KeyD) {
+        if input.keys.pressed(KeyCode::KeyD) {
             movement += right;
         }
-        if keys.pressed(KeyCode::KeyA) {
+        if input.keys.pressed(KeyCode::KeyA) {
             movement -= right;
         }
-        if keys.pressed(KeyCode::KeyE) {
+        if input.keys.pressed(KeyCode::KeyE) {
             movement += Vec3::Z;
         }
-        if keys.pressed(KeyCode::KeyQ) {
+        if input.keys.pressed(KeyCode::KeyQ) {
             movement -= Vec3::Z;
         }
 
         if movement != Vec3::ZERO {
-            let sprint = if keys.pressed(KeyCode::ShiftLeft) {
+            let sprint = if input.keys.pressed(KeyCode::ShiftLeft) {
                 6.0
             } else {
                 1.0

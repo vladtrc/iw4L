@@ -1,6 +1,9 @@
+use frame::pose::LocalPose;
 use std::collections::BTreeSet;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use dpvs_iw4::{
     AabbNodeView, Bounds, CPlane, CellPortalGraph, PortalView, SurfRange, bounds_from_origin_axis,
     cell_caster_matrix_words, generate_shadow_map_caster_cells,
@@ -221,7 +224,7 @@ pub struct WorldScene {
 
     pub runtime_material_catalog: std::sync::Arc<crate::assemble::drawsurf::RuntimeMaterialCatalog>,
 
-    pub exact_material_images: Vec<Option<std::sync::Arc<Image>>>,
+    pub exact_material_images: Vec<Option<std::sync::Arc<asset_material::TextureData>>>,
     pub common_profile_id: u64,
     pub products_id: u64,
     pub exact_material_common: Vec<bool>,
@@ -234,7 +237,7 @@ pub struct WorldScene {
 
     pub exact_material_names: Vec<String>,
     pub lightmaps: Vec<Option<WorldLightmap>>,
-    pub reflection_probes: Vec<Option<Image>>,
+    pub reflection_probes: Vec<Option<asset_material::TextureData>>,
 
     pub reflection_probe_origins: Vec<[f32; 3]>,
 
@@ -280,7 +283,7 @@ pub struct WorldScene {
     pub(crate) portal_view: Option<render_frame::PortalView>,
     pub(crate) portal_surfaces: std::sync::Arc<[render_frame::PortalSurfaces]>,
 
-    pub model_lighting_image: Option<Handle<Image>>,
+    pub model_lighting_image: Option<render_scene::TextureHandle>,
     pub model_lighting_dims: Option<lighting_iw4::ModelLightingAtlasDims>,
 
     pub center: Vec3,
@@ -393,26 +396,13 @@ impl WorldScene {
     }
 }
 
-#[derive(Debug)]
-pub struct WorldLightmap {
-    pub primary_image: Option<Image>,
-    pub secondary_image: Option<Image>,
-
-    pub secondary_b_image: Option<Image>,
-    pub ambient_image: Image,
-    pub directional_image: Image,
-    pub sun_mask_image: Image,
-    pub ambient_source_name: String,
-    pub sun_mask_source_name: String,
-    pub ambient_size: UVec2,
-    pub sun_mask_size: UVec2,
-}
+pub use asset_world::WorldLightmap;
 
 #[derive(Debug)]
 pub struct WorldDrawGeometry {
     pub batches: Vec<WorldBatchGeometry>,
     pub lightmaps: Vec<Option<WorldLightmap>>,
-    pub reflection_probes: Vec<Option<Image>>,
+    pub reflection_probes: Vec<Option<asset_material::TextureData>>,
 
     pub packed_vertices: asset_world::WorldVertexPayload,
 
@@ -478,7 +468,7 @@ impl WorldStaticModelMesh {
 
 #[derive(Debug)]
 pub struct WorldStaticModelSurface {
-    pub mesh: Mesh,
+    pub mesh: asset_core::TriangleMesh,
 
     pub material: Option<assets::MaterialIndex>,
 
@@ -492,7 +482,7 @@ pub struct WorldStaticModelSurface {
 #[derive(Clone, Copy, Debug)]
 pub struct WorldStaticModelInstance {
     pub mesh: usize,
-    pub transform: Transform,
+    pub transform: LocalPose,
     pub origin: [f32; 3],
     pub axis: [[f32; 3]; 3],
     pub scale: f32,
@@ -536,18 +526,18 @@ pub struct WorldDynEntBrush {
     pub surface_count: u16,
 }
 
-pub(crate) fn transform_from_gfx_placement(origin: [f32; 3], quat: [f32; 4]) -> Transform {
+pub(crate) fn transform_from_gfx_placement(origin: [f32; 3], quat: [f32; 4]) -> LocalPose {
     let q = Quat::from_xyzw(quat[0], quat[1], quat[2], quat[3]);
     let rotation = if q.length_squared() > 1e-12 {
         q.normalize()
     } else {
         Quat::IDENTITY
     };
-    Transform {
+    LocalPose(frame::pose::LocalPoseValue {
         translation: Vec3::from_array(origin),
         rotation,
         scale: Vec3::ONE,
-    }
+    })
 }
 
 pub(crate) fn authored_bmodel_world_from_local(
@@ -650,7 +640,7 @@ pub(crate) fn posed_brush_bounds(
 
 #[derive(Debug)]
 pub struct WorldBatchGeometry {
-    pub mesh: Mesh,
+    pub mesh: asset_core::TriangleMesh,
     pub packed_indices: Vec<u32>,
 
     pub material: Option<assets::MaterialIndex>,
@@ -724,7 +714,7 @@ fn install_sun_effects(
 
 impl WorldScene {
     pub fn from_bounds(
-        mesh: Mesh,
+        mesh: asset_core::TriangleMesh,
         min: [f32; 3],
         max: [f32; 3],
         policy: asset_world::WorldDrawPolicy,
@@ -970,10 +960,7 @@ impl WorldScene {
             .collect();
 
         for batch in &mut scene.batches {
-            batch.mesh = Mesh::new(
-                bevy::render::mesh::PrimitiveTopology::TriangleList,
-                bevy::asset::RenderAssetUsages::MAIN_WORLD,
-            );
+            batch.mesh = asset_core::TriangleMesh::default();
             batch.packed_indices.clear();
         }
         scene.cull = Some(WorldCull {
@@ -1463,23 +1450,7 @@ pub fn world_scene_from_draw(
         .collect::<Vec<_>>();
 
     let lightmaps: Vec<Option<WorldLightmap>> = match draw.lightmap {
-        Ok(pages) => pages
-            .into_iter()
-            .map(|page| {
-                page.map(|lightmap| WorldLightmap {
-                    primary_image: lightmap.primary_image,
-                    secondary_image: lightmap.secondary_image,
-                    secondary_b_image: lightmap.secondary_b_image,
-                    ambient_image: lightmap.ambient_image,
-                    directional_image: lightmap.directional_image,
-                    sun_mask_image: lightmap.sun_mask_image,
-                    ambient_source_name: lightmap.ambient_source_name,
-                    sun_mask_source_name: lightmap.sun_mask_source_name,
-                    ambient_size: lightmap.ambient_size,
-                    sun_mask_size: lightmap.sun_mask_size,
-                })
-            })
-            .collect(),
+        Ok(pages) => pages,
         Err(_) => Vec::new(),
     };
 
@@ -1647,7 +1618,7 @@ pub fn world_scene_from_draw(
         .map(|placement| {
             placement.map(|placement| WorldStaticModelInstance {
                 mesh: placement.mesh,
-                transform: placement.transform,
+                transform: presentation_transform(placement.transform),
                 origin: placement.origin,
                 axis: placement.axis,
                 scale: placement.scale,
@@ -1672,7 +1643,7 @@ pub fn world_scene_from_draw(
                 id: placement.id,
                 authority_owner,
                 current_model: placement.current_model,
-                transform: placement.transform,
+                transform: presentation_transform(placement.transform),
                 lighting_origin: placement.lighting_origin,
                 dobj_state: placement.dobj_state,
                 metadata: placement.metadata,
@@ -1975,4 +1946,12 @@ pub(crate) fn cell_caster_bits(dpvs: &WorldDpvs, sun_dir: [f32; 3]) -> Vec<u32> 
     let mut bits = vec![0u32; cell_caster_matrix_words(dpvs.cell_count)];
     generate_shadow_map_caster_cells(&graph, view_dir, &mut bits);
     bits
+}
+
+fn presentation_transform(pose: asset_world::ModelTransform) -> LocalPose {
+    LocalPose(frame::pose::LocalPoseValue {
+        translation: pose.translation,
+        rotation: pose.rotation,
+        scale: pose.scale,
+    })
 }

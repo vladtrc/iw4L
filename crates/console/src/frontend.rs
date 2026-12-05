@@ -1,5 +1,6 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use frame::{UiMenuDvars, UiMenuRequest, UiPartyState};
 use ui::frontend::maps::{map_label, map_preview, pack_maps};
 use ui::frontend::rules::{MATCH_CONFIG, host_rules, seed_rules, selected_game};
@@ -110,27 +111,29 @@ fn change_page(page: &mut usize, command: &ConsoleCommand, len: usize) {
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn route(
-    mut events: MessageReader<ConsoleCommand>,
-    (mut returned, scope, match_scope): (
-        MessageReader<StateTransitionEvent<frame::MatchScope>>,
+    mut events: crate::ConsoleCommandReader,
+    (returned, mut returned_cursor, scope, match_scope): (
+        Res<frame::LifecycleEvents>,
+        Local<frame::TransitionCursor>,
         Res<session::ScopeControl>,
-        Res<State<frame::MatchScope>>,
+        Res<frame::LifecycleState>,
     ),
     mut commands: Commands,
     mut dvars: ResMut<UiMenuDvars>,
     mut party: ResMut<UiPartyState>,
-    mut menus: MessageWriter<UiMenuRequest>,
+    mut menus: ResMut<frame::UiQueue<UiMenuRequest>>,
     mut transition: ResMut<session::SessionSwapRequest>,
     (maps, identity): (Res<ui::MenuMapList>, Res<frame::LaunchIdentity>),
     presentation: Option<Res<ui::frontend::maps::MapPresentation>>,
     settings: Res<frame::GameSettings>,
-    localize: Option<Res<asset_game::LocalizeCatalog>>,
-    catalog: Option<Res<asset_game::MenuCatalog>>,
+    frontend: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
     mut services: LobbyServices,
     mut cheats: Option<ResMut<sim::HostCheats>>,
     mut state: Local<FrontendState>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
 ) {
+    let localize = frontend.as_deref().map(|content| &content.strings);
+    let catalog = frontend.as_deref().map(|content| &content.menus);
     if services.browser.is_none() {
         dvars.set("ui_master_status", "Master: Not connected");
     }
@@ -138,8 +141,8 @@ pub(crate) fn route(
     let mut returned_in_menu = false;
     let mut match_ended = true;
     let mut left_session = false;
-    for fact in returned
-        .read()
+    for fact in returned.scope
+        .read(&mut returned_cursor)
         .filter(|event| event.exited.is_some() && event.entered == Some(frame::MatchScope::Absent))
     {
         returned_from_world |= fact.exited == Some(frame::MatchScope::Live);
@@ -278,7 +281,7 @@ pub(crate) fn route(
                             {
                                 if state.public
                                     || (party.in_lobby && !party.is_host)
-                                    || *match_scope.get() != frame::MatchScope::Absent
+                                    || match_scope.scope != frame::MatchScope::Absent
                                 {
                                     return Err("Change asset families in a private host lobby before starting the match".into());
                                 }
@@ -348,7 +351,7 @@ pub(crate) fn route(
                     if !party.in_lobby
                         || !party.is_host
                         || state.public
-                        || *match_scope.get() != frame::MatchScope::Absent
+                        || match_scope.scope != frame::MatchScope::Absent
                     {
                         return Err(
                             "Change asset families in a private host lobby before making it public"
@@ -419,7 +422,7 @@ pub(crate) fn route(
                         .ok_or("Invalid singleplayer mode")?;
                     state.sp_page = 0;
                     state.sp_hover = 0;
-                    menus.write(UiMenuRequest::Focus {
+                    menus.write(frame::UiMenuRequestValue::Focus {
                         menu: "singleplayer".into(),
                         item: format!("sp_mode_{}", state.sp_mode),
                     });
@@ -458,7 +461,7 @@ pub(crate) fn route(
                     if party.active || state.public {
                         return Err("Leave the multiplayer lobby before starting campaign".into());
                     }
-                    if *match_scope.get() != frame::MatchScope::Absent {
+                    if match_scope.scope != frame::MatchScope::Absent {
                         return Err("Return to the main menu before starting campaign".into());
                     }
                     let entry_dvars: Vec<_> = asset_game::campaign_entry_dvars(zone)
@@ -965,13 +968,13 @@ pub(crate) fn route(
                 state.browser_page = index / PAGE_SIZE;
                 let row = index % PAGE_SIZE;
                 if focused_row != Some(row) {
-                    menus.write(UiMenuRequest::Focus {
+                    menus.write(frame::UiMenuRequestValue::Focus {
                         menu: "find_lobbies".into(),
                         item: format!("row{row}"),
                     });
                 }
             } else {
-                menus.write(UiMenuRequest::Focus {
+                menus.write(frame::UiMenuRequestValue::Focus {
                     menu: "find_lobbies".into(),
                     item: "back".into(),
                 });

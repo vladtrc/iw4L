@@ -1,6 +1,6 @@
-use bevy::platform::collections::HashMap;
+use frame::collections::HashMap;
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ModelLightingOwner {
@@ -82,10 +82,7 @@ impl ResolvedModelLightingTable {
         self.by_owner.remove(&owner);
     }
 
-    pub fn retain_glass(
-        &mut self,
-        live: &bevy::platform::collections::HashSet<ModelLightingOwner>,
-    ) {
+    pub fn retain_glass(&mut self, live: &frame::collections::HashSet<ModelLightingOwner>) {
         self.by_owner.retain(|owner, _| {
             !matches!(owner, ModelLightingOwner::Glass(_)) || live.contains(owner)
         });

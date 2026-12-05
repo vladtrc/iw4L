@@ -1,4 +1,3 @@
-use bevy::tasks::{ComputeTaskPool, TaskPool};
 use fastfile_iw4::{GfxLightGridGeometry, GfxWorldGeometry, ZoneStream};
 use lighting_iw4::{
     GFX_STATIC_MODEL_INST_SIZE, GfxLightGridEntry, LIGHT_GRID_ATPOINT_EMPTY_PRIMARY,
@@ -1002,12 +1001,13 @@ pub fn build_smodel_lighting_samples_with_sight(
         return (Vec::new(), census);
     }
 
-    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
-    let chunk_size = origins.len().div_ceil(pool.thread_num().max(1)).max(1);
+    let worker_count = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let chunk_size = origins.len().div_ceil(worker_count);
 
-    let per_chunk = pool.scope(|scope| {
+    let per_chunk = std::thread::scope(|scope| {
+        let mut workers = Vec::new();
         for chunk in origins.chunks(chunk_size) {
-            scope.spawn(async move {
+            workers.push(scope.spawn(move || {
                 let mut tiles = Vec::with_capacity(chunk.len());
                 let mut census = SmodelLightingCensus::default();
                 for &(authored_slot, lighting_origin) in chunk {
@@ -1040,8 +1040,12 @@ pub fn build_smodel_lighting_samples_with_sight(
                     }
                 }
                 (tiles, census)
-            });
+            }));
         }
+        workers
+            .into_iter()
+            .map(|worker| worker.join().expect("asset worker panicked"))
+            .collect::<Vec<_>>()
     });
     let mut tiles = Vec::new();
     for (chunk_tiles, chunk_census) in per_chunk {

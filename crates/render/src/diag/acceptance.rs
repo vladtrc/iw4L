@@ -2,11 +2,13 @@ use std::fs::{File, OpenOptions};
 use std::io::Write;
 use std::path::PathBuf;
 
-use bevy::prelude::*;
-use bevy::render::view::screenshot::{Screenshot, save_to_disk};
-use bevy::time::Real;
-use bevy::window::PresentMode;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::clock::Real;
+use frame::clock::prelude::*;
+use frame::window::PresentMode;
 use net::ClientSet;
+use crate::NativeCaptureRequests;
 use serde::{Deserialize, Serialize};
 
 use render_frontend::prepare::scene::camera::SimCamera;
@@ -188,14 +190,14 @@ pub fn register_acceptance_systems(app: &mut App) {
 fn acceptance_prepare(
     run: Res<AcceptanceRun>,
     mut state: ResMut<AcceptanceState>,
-    has_world: Res<State<frame::MatchScope>>,
+    has_world: Res<frame::LifecycleState>,
     scene: Res<WorldScene>,
     mut sim_cam: Option<ResMut<SimCamera>>,
 ) {
     if state.phase != Phase::WaitWorld {
         return;
     }
-    if !(*has_world.get() == frame::MatchScope::Live) {
+    if !(has_world.scope == frame::MatchScope::Live) {
         return;
     }
     if scene.intermission_view.is_none() {
@@ -286,17 +288,17 @@ fn acceptance_sample(
 }
 
 fn acceptance_capture_and_exit(
-    mut commands: Commands,
+    requests: Res<NativeCaptureRequests>,
     run: Res<AcceptanceRun>,
     mut state: ResMut<AcceptanceState>,
-    mut exit: MessageWriter<AppExit>,
+    exit: Res<frame::ExitRequests>,
 ) {
     if state.phase == Phase::Failed {
         if let Some(reason) = &state.fail_reason {
             let path = run.artifact_dir.join("FAILURE.txt");
             let _ = std::fs::write(&path, format!("{reason}\n"));
         }
-        exit.write(AppExit::from_code(2));
+        exit.request(2);
         state.phase = Phase::Done;
         return;
     }
@@ -312,9 +314,19 @@ fn acceptance_capture_and_exit(
         }
         let png = run.artifact_dir.join("acceptance.png");
         diag::info!(World, "acceptance: screenshot {}", png.display());
-        commands
-            .spawn(Screenshot::primary_window())
-            .observe(save_to_disk(png));
+        requests.enqueue(move |result| {
+            let result = result.and_then(|frame| {
+                let image = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)
+                    .ok_or("invalid RGBA readback")?;
+                image::DynamicImage::ImageRgba8(image)
+                    .into_rgb8()
+                    .save(&png)
+                    .map_err(|error| error.to_string())
+            });
+            if let Err(error) = result {
+                diag::error!(World, "acceptance: screenshot failed: {error}");
+            }
+        });
         state.capture_armed = true;
         state.capture_wait = 0;
         return;
@@ -323,7 +335,7 @@ fn acceptance_capture_and_exit(
 
     if state.capture_wait >= 30 {
         state.phase = Phase::Done;
-        exit.write(AppExit::Success);
+        exit.request(0);
     }
 }
 

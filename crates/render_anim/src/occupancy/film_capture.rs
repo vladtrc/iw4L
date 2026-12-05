@@ -1,6 +1,9 @@
-use bevy::prelude::*;
+use frame::pose::LocalPose;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use net::{LocalPresentClient, PresentedSnapshot};
 use render_frame::skinning::PackedSkinJob;
+use render_scene::camera_state::Projection;
 use render_scene::{FlyCamera, FpvLens, SmodelPassMaterial};
 use serde_json::{Value, json};
 use std::{
@@ -13,18 +16,18 @@ pub struct State {
     tick: Option<u32>,
     seen: HashSet<String>,
 }
-fn texture(
-    dir: &Path,
-    images: &Assets<Image>,
-    m: &SmodelPassMaterial,
-    seen: &mut HashSet<String>,
-) -> Option<String> {
+fn texture(dir: &Path, m: &SmodelPassMaterial, seen: &mut HashSet<String>) -> Option<String> {
     let handle = m.color.as_ref()?;
-    let tag =
-        format!("texture-{:?}", handle.id()).replace(|c: char| !c.is_ascii_alphanumeric(), "_");
+    use std::hash::{DefaultHasher, Hash, Hasher};
+    let mut hash = DefaultHasher::new();
+    handle.hash(&mut hash);
+    let tag = format!("texture-{:016x}", hash.finish());
     if !seen.contains(&tag) {
-        let image = images.get(handle)?;
-        let (w, h, pix) = asset_material::decoded_image_top_level_rgba8(image).ok()?;
+        let (w, h, pix) = asset_material::decode_texture_top_level_rgba8(
+            &handle.descriptor(),
+            handle.retained_texels.as_deref(),
+        )
+        .ok()?;
         let mut f = w.to_le_bytes().to_vec();
         f.extend(h.to_le_bytes());
         f.extend(pix);
@@ -36,7 +39,6 @@ fn texture(
 struct PacketWriter<'a> {
     dir: &'a Path,
     tess: &'a render_scene::TessMaterials,
-    images: &'a Assets<Image>,
     seen: &'a mut HashSet<String>,
 }
 
@@ -77,7 +79,7 @@ impl PacketWriter<'_> {
                 .collect::<Vec<_>>();
             let textures: Vec<_> = mats
                 .iter()
-                .map(|material| texture(self.dir, self.images, material, self.seen))
+                .map(|material| texture(self.dir, material, self.seen))
                 .collect();
             let desc = json!({
                 "materials": bindings,
@@ -160,7 +162,7 @@ impl PacketWriter<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct CaptureScene<'w> {
     presented: Option<Res<'w, PresentedSnapshot>>,
     local: Option<Res<'w, LocalPresentClient>>,
@@ -170,13 +172,12 @@ pub(super) struct CaptureScene<'w> {
     scripted: Option<Res<'w, crate::ScriptModelDrawPlan>>,
     missiles: Option<Res<'w, crate::MissileDrawPlan>>,
     tess: Option<Res<'w, render_scene::TessMaterials>>,
-    images: Res<'w, Assets<Image>>,
     view: Option<Res<'w, render_scene::PreparedSceneView>>,
 }
 
 pub(super) fn capture(
     scene: CaptureScene,
-    cameras: Query<(&Transform, Option<&Projection>), With<FlyCamera>>,
+    cameras: Query<(&LocalPose, Option<&Projection>), With<FlyCamera>>,
     lenses: Query<&Projection, With<FpvLens>>,
     output: Query<&crate::FilmOutputFrame, Added<crate::FilmOutputFrame>>,
     mut state: Local<State>,
@@ -193,7 +194,6 @@ pub(super) fn capture(
         scripted,
         missiles,
         tess,
-        images,
         view,
     } = scene;
     let (Some(p), Some(local), Some(fpv), Ok((cam, proj))) =
@@ -218,14 +218,13 @@ pub(super) fn capture(
     state.tick = Some(tick);
     fs::create_dir_all(&dir).unwrap();
     let fov = |p: Option<&Projection>| match p {
-        Some(Projection::Perspective(a)) => Some(a.fov),
+        Some(Projection(render_scene::camera_state::ProjectionState::Perspective(a))) => Some(a.fov),
         _ => None,
     };
     let mut doc = json!({"tick":tick,"cmdtime":ps.command_time,"weapon":ps.weapon,"weapAnim":ps.weap_anim,"weaponstate":ps.weaponstate_primary,"origin":ps.origin,"angles":ps.viewangles,"camera":view.as_ref().filter(|v|v.ready).map(|v|v.view_from_world.inverse()).unwrap_or_else(||cam.to_matrix()).to_cols_array_2d(),"world":view.as_ref().map(|v|v.physical_world),"projection":view.as_ref().filter(|v|v.ready).map(|v|v.fov).or_else(||fov(proj)),"fpv_projection":fov(lenses.iter().next()),"fpv_visible":fpv.visible,"fpv_placement":fpv.world_from_local.to_cols_array_2d()});
     let mut writer = PacketWriter {
         dir: &dir,
         tess: &tess,
-        images: &images,
         seen: &mut state.seen,
     };
     if fpv.visible {

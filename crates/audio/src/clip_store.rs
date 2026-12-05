@@ -7,7 +7,8 @@ use std::time::Instant;
 use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
 use assets::NamespaceSoundIwd;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
 use crate::media::PcmBuffer;
 use crate::media_queue::{ClipJob, MediaJobQueue, MediaPriority, QueueRefusal};

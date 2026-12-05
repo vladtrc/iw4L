@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 
 use crate::ConsoleEditor;
 
@@ -21,8 +22,6 @@ impl Default for ConsoleSettings {
     }
 }
 
-pub use ui::GameUiFont as ConsoleFont;
-
 #[derive(Resource, Default)]
 pub struct ConsoleState {
     pub open: bool,
@@ -44,6 +43,10 @@ pub struct ConsoleState {
     pub scroll_focus: usize,
 
     pub scroll_gesture: bool,
+    pub(super) prompt_drag: bool,
+    pub(super) click_position: Option<Vec2>,
+    pub(super) click_time: f64,
+    pub(super) click_count: usize,
 
     pub clipboard_write: Option<bool>,
 

@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq)]
 pub struct ClientRealtime {

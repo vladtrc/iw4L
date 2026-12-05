@@ -1,4 +1,3 @@
-use bevy::prelude::Resource;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DependencyRole {
     Authority,
@@ -20,17 +19,17 @@ pub struct PreparedDependency {
     pub available: bool,
 }
 
-#[derive(Clone, Debug, Resource)]
+#[derive(Clone, Debug)]
 pub struct PreparedCapabilities {
     pub version: u32,
-    pub products: frame::WorldProducts,
+    pub products: runtime_contracts::WorldProducts,
     pub dependencies: Vec<PreparedDependency>,
     pub script_fx: std::collections::BTreeSet<String>,
 }
 
 impl PreparedCapabilities {
     pub fn from_content(
-        products: frame::WorldProducts,
+        products: runtime_contracts::WorldProducts,
         fx: &asset_game::FxDefinitions,
         references: impl IntoIterator<Item = (String, String)>,
         inputs: asset_game::WeaponPresentationInputs<'_>,
@@ -87,7 +86,7 @@ impl PreparedCapabilities {
             script_fx,
         }
     }
-    pub fn validate(&self, role: frame::RuntimeRole) -> Result<(), String> {
+    pub fn validate(&self, role: runtime_contracts::RuntimeRole) -> Result<(), String> {
         for dependency in &self.dependencies {
             let required_role = match dependency.role {
                 DependencyRole::Authority => role.runs_authority(),

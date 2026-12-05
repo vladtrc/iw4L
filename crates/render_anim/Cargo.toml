@@ -6,6 +6,10 @@ license.workspace = true
 description = "Presented DObj, FPV, body, item, missile, and script-model producers."
 
 [dependencies]
+glam.workspace = true
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+gpu_core.workspace = true
 serde_json.workspace = true
 anim_iw4.workspace = true
 asset_anim.workspace = true
@@ -36,7 +40,6 @@ render_scene.workspace = true
 sim.workspace = true
 weapon_iw4.workspace = true
 xmodel_runtime.workspace = true
-bevy.workspace = true
 bytemuck = { version = "1", features = ["derive"] }
 
 [lints]

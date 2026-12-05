@@ -1,8 +1,7 @@
-use bevy::prelude::*;
-use bevy::render::render_resource::*;
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-use bevy::render::texture::GpuImage;
+use gpu_core::texture::NativeTexture;
 use render_material::{MaterialGenerationId, MaterialRefusal, rebind_stable_material};
+use render_contracts::NativeDevice;
+use wgpu::*;
 
 use super::gpu_prepare::{ConstantPackRefusal, split_bind_layout};
 use super::postfx::ExtractedBlood;
@@ -21,17 +20,18 @@ pub(super) enum BloodGpuRefusal {
     PortMismatch,
     Constants(ConstantPackRefusal),
     SamplerSlots,
+    Pipeline(String),
 }
 
 pub(super) struct BloodPortGpu {
     generation: MaterialGenerationId,
     format: TextureFormat,
     blood: ExtractedBlood,
-    pub(super) pipeline: CachedRenderPipelineId,
+    pub(super) pipeline: RenderPipeline,
     pub(super) constants: BindGroup,
-    textures_layout: BindGroupLayoutDescriptor,
+    textures_layout: BindGroupLayout,
     arena: Buffer,
-    textures: Option<((TextureViewId, TextureViewId), BindGroup)>,
+    textures: Option<((TextureView, TextureView), BindGroup)>,
 }
 
 impl BloodPortGpu {
@@ -42,9 +42,9 @@ impl BloodPortGpu {
     pub(super) fn create(
         blood: &ExtractedBlood,
         format: TextureFormat,
-        device: &RenderDevice,
-        cache: &PipelineCache,
+        device: &NativeDevice,
     ) -> Result<Self, BloodGpuRefusal> {
+        let device = device.wgpu_device();
         let port = &blood.film.port;
         let state = super::state::GfxPassState::from_prepared(blood.film.shell.passes()[0].state());
         if let Some(fields) = state.unsupported_host_fields() {
@@ -65,27 +65,30 @@ impl BloodPortGpu {
         }
         let size = (port.module().vertex_constant_len + port.module().pixel_constant_len) * 16
             + d3d9_sm3::texture_slot_rows(port.module().sampler_count) * 16;
+        let scope = device.push_error_scope(ErrorFilter::Validation);
         let (constant_entries, texture_entries) = split_bind_layout(port.wgpu_layout());
         let constants_layout = super::colour_submit::bind_group_layout_from_entries(
             "iw4_blood_constants",
             &constant_entries,
             false,
-        );
+        )
+        .create(device);
         let textures_layout = super::colour_submit::bind_group_layout_from_entries(
             "iw4_blood_textures",
             &texture_entries,
             false,
-        );
+        )
+        .create(device);
         let arena = device.create_buffer(&BufferDescriptor {
             label: Some("iw4_blood_constant_arena"),
             size: size as u64,
             usage: BufferUsages::STORAGE | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let constants = device.create_bind_group(
-            "iw4_blood_constants",
-            &cache.get_bind_group_layout(&constants_layout),
-            &[BindGroupEntry {
+        let constants = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("iw4_blood_constants"),
+            layout: &constants_layout,
+            entries: &[BindGroupEntry {
                 binding: 0,
                 resource: BindingResource::Buffer(BufferBinding {
                     buffer: &arena,
@@ -93,38 +96,52 @@ impl BloodPortGpu {
                     size: None,
                 }),
             }],
-        );
+        });
         let host_state = state.apply_change_state_0_host(false);
-        let pipeline = cache.queue_render_pipeline(RenderPipelineDescriptor {
-            label: Some("iw4_blood".into()),
-            layout: vec![constants_layout, textures_layout.clone()],
+        let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: Some("iw4_blood"),
+            bind_group_layouts: &[Some(&constants_layout), Some(&textures_layout)],
             immediate_size: 0,
+        });
+        let shader = device.create_shader_module(ShaderModuleDescriptor {
+            label: Some("iw4_blood"),
+            source: ShaderSource::Wgsl(port.module().source.as_str().into()),
+        });
+        let buffers: Vec<_> = vertex_layouts
+            .iter()
+            .map(|layout| Some(layout.as_wgpu()))
+            .collect();
+        let pipeline = device.create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("iw4_blood"),
+            layout: Some(&layout),
             vertex: VertexState {
-                shader: blood.film.shader.clone(),
-                shader_defs: Vec::new(),
-                constants: Vec::new(),
-                entry_point: Some(PASS_VERTEX_ENTRY.into()),
-                buffers: vertex_layouts,
+                module: &shader,
+                entry_point: Some(PASS_VERTEX_ENTRY),
+                buffers: &buffers,
+                compilation_options: Default::default(),
             },
             fragment: Some(FragmentState {
-                shader: blood.film.shader.clone(),
-                shader_defs: Vec::new(),
-                constants: Vec::new(),
-                entry_point: Some(PASS_FRAGMENT_ENTRY.into()),
-                targets: vec![Some(ColorTargetState {
+                module: &shader,
+                entry_point: Some(PASS_FRAGMENT_ENTRY),
+                targets: &[Some(ColorTargetState {
                     format,
                     blend: host_state.blend.blend_state(),
                     write_mask: host_state.colour_writes(),
                 })],
+                compilation_options: Default::default(),
             }),
             primitive: super::colour_submit::exact_primitive_state(
                 host_state.cull,
                 host_state.line_fill,
             ),
             depth_stencil: None,
-            multisample: default(),
-            zero_initialize_workgroup_memory: false,
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
         });
+        if let Some(error) = futures_lite::future::block_on(scope.pop()) {
+            return Err(BloodGpuRefusal::Pipeline(error.to_string()));
+        }
         Ok(Self {
             generation: blood.film.generation,
             format,
@@ -139,7 +156,7 @@ impl BloodPortGpu {
 
     pub(super) fn upload(
         &self,
-        queue: &RenderQueue,
+        queue: &Queue,
         surface_w: f32,
         surface_h: f32,
     ) -> Result<(), BloodGpuRefusal> {
@@ -170,12 +187,11 @@ impl BloodPortGpu {
     pub(super) fn textures(
         &mut self,
         table: &mut super::texture_table::ExactTextureTable,
-        device: &RenderDevice,
-        cache: &PipelineCache,
-        color: &GpuImage,
-        mask: &GpuImage,
+        device: &NativeDevice,
+        color: &NativeTexture,
+        mask: &NativeTexture,
     ) -> BindGroup {
-        let key = (color.texture_view.id(), mask.texture_view.id());
+        let key = (color.view.clone(), mask.view.clone());
         if self
             .textures
             .as_ref()
@@ -183,9 +199,9 @@ impl BloodPortGpu {
         {
             let group = table.views_bind_group(
                 device,
-                &cache.get_bind_group_layout(&self.textures_layout),
+                &self.textures_layout,
                 "iw4_blood_textures",
-                &[&color.texture_view, &mask.texture_view],
+                &[&color.view, &mask.view],
                 &[&color.sampler, &mask.sampler],
             );
             self.textures = Some((key, group));

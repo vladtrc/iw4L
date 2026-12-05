@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
 #[derive(Message, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ExitLevelCalled;

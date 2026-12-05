@@ -3,6 +3,7 @@ mod atlas;
 mod campaign_reload;
 mod match_load;
 pub use atlas::replace_clip as prepare_scene_collision;
+pub use match_load::{MapLoadApproval, LoadTaskRuntime};
 pub mod readiness;
 pub use net::LocalAccount;
 pub use readiness::SessionReadinessPolicy;
@@ -24,7 +25,7 @@ pub use content_manifest::{
 };
 
 pub use lifecycle::{
-    LiveWorldIdentity, SessionSwapRequest, SessionSwapResult, SessionSwapTarget, TeardownRequest,
+    LiveWorldIdentity, RetirementRuntime, SessionSwapRequest, SessionSwapResult, SessionSwapTarget, TeardownRequest,
 };
 pub use loadout::{
     AuthoritativeClassProjection, ClassRow, perk_catalog_id, project_class, resolve_class_weapon,
@@ -38,7 +39,7 @@ pub use plugin::SessionPlugin;
 pub use startup::{PendingConsoleLines, StartupCommands};
 
 mod scope_control;
-pub use scope_control::ScopeControl;
+pub use scope_control::{ScopeControl, resolve_scope};
 
 pub use match_apply::{
     CampaignSimulationOptions, PreparedSimulation, SimulationOptions, prepare_campaign_simulation,

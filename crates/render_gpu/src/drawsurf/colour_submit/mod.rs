@@ -1,29 +1,24 @@
 use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
+use render_contracts::NativeRenderContext as RenderContext;
+use render_contracts::{NativeDevice, NativeQueue};
+use render_contracts::{NativeMsaa, NativeView};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
-use bevy::core_pipeline::upscaling::ViewUpscalingPipeline;
-use bevy::core_pipeline::{Core3d, Core3dSystems};
-use bevy::mesh::VertexBufferLayout;
-use bevy::platform::collections::{HashMap, HashSet};
-use bevy::prelude::*;
-use bevy::render::diagnostic::RecordDiagnostics;
-use bevy::render::render_resource::binding_types::{
-    sampler, storage_buffer_read_only, texture_2d, texture_3d, texture_cube, uniform_buffer_sized,
+use glam::prelude::*;
+use runtime_contracts::collections::{HashMap, HashSet};
+use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use gpu_core::timing::RecordDiagnostics;
+use render_contracts::FrameViewTarget as ViewTarget;
+use wgpu::{BindGroup, Buffer};
+use wgpu::{
+    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CompareFunction, DepthBiasState,
+    DepthStencilState, Face, FrontFace, MultisampleState, PolygonMode, PrimitiveState,
+    SamplerBindingType, ShaderStages, TextureFormat, TextureSampleType, VertexAttribute,
+    VertexFormat, VertexStepMode,
 };
-use bevy::render::render_resource::{
-    BindGroup, BindGroupLayoutDescriptor, Buffer, BufferDescriptor, BufferUsages, ColorTargetState,
-    ColorWrites, CompareFunction, DepthBiasState, DepthStencilState, Face, FrontFace,
-    MultisampleState, PipelineCache, PolygonMode, PrimitiveState, SamplerBindingType, ShaderStages,
-    SpecializedRenderPipelines, TextureFormat, TextureSampleType, TextureView,
-    TextureViewDescriptor, VertexAttribute, VertexFormat, VertexStepMode,
-};
-use bevy::render::renderer::{RenderContext, RenderDevice, RenderQueue, ViewQuery};
-use bevy::render::view::{ExtractedView, Msaa, ViewTarget};
-use bevy::render::{Render, RenderSystems};
 
 use super::ExtractedRenderFrameProducts;
 use super::backend::{
@@ -119,12 +114,10 @@ mod smodel_skinned;
 
 pub use pipeline::cached_lighting_port_variant;
 
-#[derive(bevy::ecs::system::SystemParam)]
 struct SkinningDispatch<'w> {
-    skin: ResMut<'w, skinning::SkinGpu>,
-    pending: ResMut<'w, bevy::render::renderer::PendingCommandBuffers>,
-    support: Res<'w, crate::SkinSupport>,
-    failure: ResMut<'w, render_scene::SkinFailure>,
+    skin: &'w mut skinning::SkinGpu,
+    support: &'w crate::SkinSupport,
+    failure: &'w mut render_contracts::SkinFailure,
 }
 
 impl SkinningDispatch<'_> {
@@ -132,14 +125,15 @@ impl SkinningDispatch<'_> {
         &mut self,
         jobs: &[render_frame::skinning::PackedSkinJob],
         output: &residency::GpuStream,
-        device: &RenderDevice,
+        device: &NativeDevice,
+        pending: &mut gpu_core::commands::CommandBatch,
     ) {
         let skinned = self.skin.dispatch(
             jobs,
             output.buffer(),
             output.len(),
             device,
-            &mut self.pending,
+            pending,
             self.support.resident_budget,
         );
         let limits = device.limits();
@@ -182,30 +176,23 @@ impl SkinningDispatch<'_> {
 }
 
 fn upload_exact_geometry(
-    frame: Res<PublishedRenderFrame>,
-    mut geometry: ResMut<ExactColourGeometry>,
-    mut smodel_cache_gpu: ResMut<SmodelCacheGpu>,
-    mut census: ResMut<ExactColourSubmitCensus>,
-    mut skinning: SkinningDispatch,
-    device: Res<RenderDevice>,
-    queue: Res<RenderQueue>,
+    pending: &mut gpu_core::commands::CommandBatch,
+    frame: &PublishedRenderFrame,
+    geometry: &mut ExactColourGeometry,
+    smodel_cache_gpu: &mut SmodelCacheGpu,
+    census: &mut ExactColourSubmitCensus,
+    mut skinning: SkinningDispatch<'_>,
+    device: &NativeDevice,
+    queue: &NativeQueue,
 ) {
-    let result = geometry::upload_exact_geometry(
-        &frame,
-        &mut geometry,
-        &mut smodel_cache_gpu,
-        &device,
-        &queue,
-    );
-    skinning.run(&frame.skin_jobs, &geometry.xmodel.vertex, &device);
-    if let Some(kind) = result.code_mesh_gpu_kind {
-        census.preparation.code_mesh_gpu_kind = Some(kind);
-    }
+    let result = geometry::upload_exact_geometry(frame, geometry, smodel_cache_gpu, device, queue);
+    skinning.run(&frame.skin_jobs, &geometry.xmodel.vertex, device, pending);
+    if let Some(kind) = result.code_mesh_gpu_kind { census.preparation.code_mesh_gpu_kind = Some(kind); }
 }
 
 pub const NEUTRAL_VERTEX_LIGHTING: [u8; 4] = [45, 45, 45, 255];
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct ExactColourPipeline {
     generation: MaterialGenerationId,
     ports: Vec<ExactColourPortGpu>,
@@ -227,8 +214,8 @@ impl ExactColourPipeline {
 }
 
 struct ExactColourPortGpu {
-    constants_layout: BindGroupLayoutDescriptor,
-    textures_layout: BindGroupLayoutDescriptor,
+    constants_layout: gpu_core::pipeline::BindingLayout,
+    textures_layout: gpu_core::pipeline::BindingLayout,
     vertex_buffers: Vec<VertexBufferLayout>,
     cached_source: Option<Arc<str>>,
     clipped_sources: [std::sync::OnceLock<Arc<d3d9_sm3::PassWgsl>>; 4],
@@ -246,7 +233,7 @@ mod binding;
 use binding::{BoundTextureKey, ColourBindingLanes};
 pub(super) use binding::{ExactColourBindingCache, ExactShadowBindingCache};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ExactPipelineKickCache {
     current: Vec<ExactPipelineSlot>,
     scheduled: HashSet<ExactColourPipelineKey>,
@@ -256,7 +243,7 @@ pub(super) struct ExactPipelineKickCache {
     portal_mode: Option<d3d9_sm3::ExitClipMode>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct ExactConstantArena {
     generation: MaterialGenerationId,
     gpu: [GpuConstantArena; COLOUR_PREPARE_LANES],
@@ -291,48 +278,6 @@ fn exact_colour_target_format(target: TextureFormat, srgb_write: bool) -> Textur
     }
 }
 
-struct ExactColourTargetViews {
-    main_raw: TextureView,
-    main_srgb: TextureView,
-    sampled_raw: Option<TextureView>,
-    sampled_srgb: Option<TextureView>,
-}
-
-impl ExactColourTargetViews {
-    fn new(target: &ViewTarget) -> Self {
-        let raw_format = target.main_texture_format();
-        let srgb_format = raw_format.add_srgb_suffix();
-        Self {
-            main_raw: target.main_texture_view().clone(),
-            main_srgb: target.main_texture().create_view(&TextureViewDescriptor {
-                label: Some("iw4_exact_colour_main_srgb"),
-                format: Some(srgb_format),
-                ..Default::default()
-            }),
-            sampled_raw: target.sampled_main_texture_view().cloned(),
-            sampled_srgb: target.sampled_main_texture().map(|texture| {
-                texture.create_view(&TextureViewDescriptor {
-                    label: Some("iw4_exact_colour_sampled_srgb"),
-                    format: Some(srgb_format),
-                    ..Default::default()
-                })
-            }),
-        }
-    }
-
-    fn attachment_views(&self, srgb_write: bool) -> (&TextureView, Option<&TextureView>) {
-        let (main, sampled) = if srgb_write {
-            (&self.main_srgb, self.sampled_srgb.as_ref())
-        } else {
-            (&self.main_raw, self.sampled_raw.as_ref())
-        };
-        match sampled {
-            Some(sampled) => (sampled, Some(main)),
-            None => (main, None),
-        }
-    }
-}
-
 fn exact_fragment_entry(
     target: TextureFormat,
     forward_z: bool,
@@ -349,7 +294,7 @@ fn exact_fragment_entry(
 fn exact_pipeline_plan(
     ports: &ExactColourPipeline,
     registry: &ExactPipelineRegistry,
-    device: &RenderDevice,
+    device: &NativeDevice,
     key: ExactColourPipelineKey,
 ) -> (ExactModuleSource, ExactPipelinePlan) {
     let port = ports
@@ -477,7 +422,7 @@ fn exact_pipeline_plan(
         textures_layout: registry.bind_group_layout(device, &port.textures_layout),
         exit_clip_layout: key
             .exit_clip
-            .map(|_| portal_scene::exit_plane_layout(device)),
+            .map(|_| portal_scene::exit_plane_layout(device.wgpu_device())),
     };
     (source, plan)
 }
@@ -485,7 +430,7 @@ fn exact_pipeline_plan(
 fn request_exact_pipeline(
     registry: &mut ExactPipelineRegistry,
     ports: &ExactColourPipeline,
-    device: &RenderDevice,
+    device: &NativeDevice,
     key: ExactColourPipelineKey,
 ) -> ExactPipelineSlot {
     if let Some(slot) = registry.slot(&key) {
@@ -670,7 +615,7 @@ fn colour_census_ms(start: Option<Instant>) -> Option<f32> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WorldPretessKey {
-    world_products: frame::WorldProducts,
+    world_products: runtime_contracts::WorldProducts,
     geometry_generation: MaterialGenerationId,
     world_run_revision: u64,
     colour_world: u64,
@@ -776,7 +721,7 @@ fn world_pretess_key(
     light: &FrameProduct,
     emissive: &FrameProduct,
     run_surfs: &[u16],
-    world_products: frame::WorldProducts,
+    world_products: runtime_contracts::WorldProducts,
     geometry_generation: MaterialGenerationId,
     world_run_revision: u64,
 ) -> WorldPretessKey {
@@ -790,7 +735,7 @@ fn world_pretess_key(
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct CameraPrepareState {
     active: bool,
     samples: u32,
@@ -831,7 +776,7 @@ pub fn bind_group_layout_from_entries(
     label: &'static str,
     entries: &[WgpuBindLayoutEntry],
     dynamic_uniforms: bool,
-) -> BindGroupLayoutDescriptor {
+) -> gpu_core::pipeline::BindingLayout {
     let mut built = Vec::with_capacity(entries.len());
     for entry in entries {
         let visibility = match entry.visibility {
@@ -839,31 +784,48 @@ pub fn bind_group_layout_from_entries(
             WgpuShaderVisibility::Fragment => ShaderStages::FRAGMENT,
             WgpuShaderVisibility::VertexFragment => ShaderStages::VERTEX_FRAGMENT,
         };
-        let builder = match entry.kind {
-            WgpuBindingKind::UniformBuffer { min_size } => {
-                uniform_buffer_sized(dynamic_uniforms, NonZeroU64::new(min_size))
-                    .visibility(visibility)
-            }
-            WgpuBindingKind::ReadOnlyStorageBuffer => {
-                storage_buffer_read_only::<[u32; 4]>(false).visibility(visibility)
-            }
-            WgpuBindingKind::TextureArray { dimension, count } => {
-                let sample = TextureSampleType::Float { filterable: true };
-                match dimension {
-                    super::SamplerTextureDimension::D2 => texture_2d(sample),
-                    super::SamplerTextureDimension::Cube => texture_cube(sample),
-                    super::SamplerTextureDimension::D3 => texture_3d(sample),
-                }
-                .visibility(visibility)
-                .count(texture_table::array_count(count))
-            }
-            WgpuBindingKind::SamplerArray { count } => sampler(SamplerBindingType::Filtering)
-                .visibility(visibility)
-                .count(texture_table::array_count(count)),
+        let (ty, count) = match entry.kind {
+            WgpuBindingKind::UniformBuffer { min_size } => (
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: dynamic_uniforms,
+                    min_binding_size: NonZeroU64::new(min_size),
+                },
+                None,
+            ),
+            WgpuBindingKind::ReadOnlyStorageBuffer => (
+                wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: NonZeroU64::new(16),
+                },
+                None,
+            ),
+            WgpuBindingKind::TextureArray { dimension, count } => (
+                wgpu::BindingType::Texture {
+                    sample_type: TextureSampleType::Float { filterable: true },
+                    view_dimension: match dimension {
+                        super::SamplerTextureDimension::D2 => wgpu::TextureViewDimension::D2,
+                        super::SamplerTextureDimension::Cube => wgpu::TextureViewDimension::Cube,
+                        super::SamplerTextureDimension::D3 => wgpu::TextureViewDimension::D3,
+                    },
+                    multisampled: false,
+                },
+                Some(texture_table::array_count(count)),
+            ),
+            WgpuBindingKind::SamplerArray { count } => (
+                wgpu::BindingType::Sampler(SamplerBindingType::Filtering),
+                Some(texture_table::array_count(count)),
+            ),
         };
-        built.push(builder.build(u32::from(entry.binding), visibility));
+        built.push(wgpu::BindGroupLayoutEntry {
+            binding: u32::from(entry.binding),
+            visibility,
+            ty,
+            count,
+        });
     }
-    BindGroupLayoutDescriptor::new(label, &built)
+    gpu_core::pipeline::BindingLayout::new(label, &built)
 }
 
 pub fn vertex_layouts_from_contract(
@@ -961,7 +923,7 @@ fn publish_this_frame_sun_shadow_view(
     products: &ExtractedRenderFrameProducts,
     uploaded: &mut RuntimeUploadedImageRegistry,
     shadowmap: &mut ShadowmapSunGpu,
-    device: &RenderDevice,
+    device: &NativeDevice,
 ) -> bool {
     let sun = products.0.product(FrameProductKind::SunShadow);
     if sun.ordered_draws.is_empty() {
@@ -1006,7 +968,7 @@ fn publish_this_frame_spot_shadow_views(
     products: &ExtractedRenderFrameProducts,
     uploaded: &mut RuntimeUploadedImageRegistry,
     shadowmap: &mut ShadowmapSpotGpu,
-    device: &RenderDevice,
+    device: &NativeDevice,
 ) -> bool {
     let spot = products.0.product(FrameProductKind::SpotShadow);
     if spot.spot_slots.is_empty() {
@@ -1031,7 +993,7 @@ fn drawsurf_object_id(key: u64) -> u16 {
     dpvs_iw4::GfxDrawSurf::from_packed(key).object_id()
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FocusedOwnerSubmitState {
     emitted_frame_id: u64,
 }
@@ -1256,8 +1218,8 @@ fn as_u32(n: usize) -> u32 {
 }
 
 fn world_pretess_dest_ib(
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
     reuse: Option<Buffer>,
     indices: &[u32],
 ) -> Option<Buffer> {
@@ -1268,7 +1230,7 @@ fn world_pretess_dest_ib(
     let need = padded_upload_len(bytes.len()) as u64;
     let buf = match reuse {
         Some(existing) if existing.size() >= need => existing,
-        _ => device.create_buffer(&BufferDescriptor {
+        _ => device.wgpu_device().create_buffer(&BufferDescriptor {
             label: Some("iw4_world_pretess_dest_ib"),
             size: need,
             usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
@@ -1938,7 +1900,7 @@ impl ExactPrepare<'_> {
 }
 
 fn texture_slot_words(
-    device: &RenderDevice,
+    device: &NativeDevice,
     table: &mut ExactTextureTable,
     textures: &[UploadedTextureBind],
 ) -> Result<Arc<[u32]>, GpuSubmitRefusal> {
@@ -1990,7 +1952,7 @@ struct ExactPrepare<'a> {
     pretess: Option<&'a CameraWorldPretess>,
     pipeline_res: &'a ExactColourPipeline,
     registry: &'a ExactPipelineRegistry,
-    device: &'a RenderDevice,
+    device: &'a NativeDevice,
     uploaded: &'a RuntimeUploadedImageRegistry,
 
     spot_shadow_select: Option<u8>,
@@ -2476,7 +2438,7 @@ struct WorldPretessLayout {
     epoch: u64,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct CameraWorldPretess {
     layout: Option<WorldPretessLayout>,
 
@@ -2516,7 +2478,7 @@ fn exact_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) 
         && prev.port == next.port
         && same_packed_constants(prev, next)
         && prev.portal_tag == next.portal_tag
-        && prev.slice_clip.as_ref().map(|g| g.id()) == next.slice_clip.as_ref().map(|g| g.id())
+        && prev.slice_clip.as_deref() == next.slice_clip.as_deref()
         && same_texture_slots(prev, next)
         && prev.depth_min == next.depth_min
         && prev.depth_max == next.depth_max
@@ -3018,16 +2980,21 @@ impl ExactPrepare<'_> {
                 .ok_or(GpuSubmitRefusal::PortalSliceCameraMissing)?;
             let key = std::array::from_fn(|i| planes[i / 4][i % 4].to_bits());
             Some(Arc::clone(self.slice_groups.entry(key).or_insert_with(
-                || Arc::new(portal_scene::clip_planes_group(self.device, planes)),
+                || {
+                    Arc::new(portal_scene::clip_planes_group(
+                        self.device.wgpu_device(),
+                        planes,
+                    ))
+                },
             )))
         } else {
             None
         };
         let exit_clip = if target.forward_z {
             self.slice_plane
-                .map(|_| portal_scene::exit_clip_mode(self.device))
+                .map(|_| portal_scene::exit_clip_mode(self.device.wgpu_device()))
         } else if slice_clip.is_some() {
-            Some(portal_scene::exit_clip_mode(self.device))
+            Some(portal_scene::exit_clip_mode(self.device.wgpu_device()))
         } else {
             self.portal_view
                 .and_then(|tag| tag.checked_sub(1).map(|view| (tag, view)))
@@ -3042,7 +3009,7 @@ impl ExactPrepare<'_> {
                         .map(|_| tag)
                 })
                 .and_then(|tag| {
-                    let mode = portal_scene::exit_clip_mode(self.device);
+                    let mode = portal_scene::exit_clip_mode(self.device.wgpu_device());
                     if mode == d3d9_sm3::ExitClipMode::FragmentDiscard
                         && portal_scene::exit_class(self.extracted, tag, &kind)
                             == portal_scene::ExitClass::Inside
@@ -3210,7 +3177,9 @@ impl ExactPrepare<'_> {
     }
 }
 
-fn texture_table_layout(pipeline: &ExactColourPipeline) -> Option<&BindGroupLayoutDescriptor> {
+fn texture_table_layout(
+    pipeline: &ExactColourPipeline,
+) -> Option<&gpu_core::pipeline::BindingLayout> {
     pipeline.ports.first().map(|port| &port.textures_layout)
 }
 
@@ -3218,7 +3187,7 @@ fn prepare_constant_bases<'a>(
     draws: &mut [PreparedExactDraw],
     packed: &mut ArenaPack,
     pipeline: &'a ExactColourPipeline,
-) -> Option<&'a BindGroupLayoutDescriptor> {
+) -> Option<&'a gpu_core::pipeline::BindingLayout> {
     for draw in draws.iter_mut() {
         if draw.constant_base.is_none()
             && let Some(ref constants) = draw.constants
@@ -3239,68 +3208,61 @@ fn prepare_constant_bases<'a>(
         .find_map(|draw| pipeline.get(draw.port).map(|port| &port.constants_layout))
 }
 
-pub(super) fn register(app: &mut App) {
-    super::floatz::register(app);
-    let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) else {
-        return;
-    };
-    render_app
-        .init_resource::<ExactColourGeometry>()
-        .init_resource::<skinning::SkinGpu>()
-        .init_resource::<super::resolved_scene::ResolvedScene>()
-        .init_resource::<SmodelCacheGpu>()
-        .init_resource::<ExactColourPipeline>()
-        .init_resource::<ExactColourBindingCache>()
-        .init_resource::<ExactShadowBindingCache>()
-        .init_resource::<ExactTextureTable>()
-        .init_resource::<ShadowTextureTable>()
-        .init_resource::<SceneTextureTables>()
-        .init_resource::<ExactPipelineKickCache>()
-        .init_resource::<ExactPipelineRegistry>()
-        .init_resource::<ExactConstantArena>()
-        .init_resource::<ExactColourSubmitCensus>()
-        .init_resource::<ShadowmapSunGpu>()
-        .init_resource::<ShadowmapSpotGpu>()
-        .init_resource::<ShadowmapSunArena>()
-        .init_resource::<ShadowmapSpotArena>()
-        .init_resource::<ColourSubmitScratch>()
-        .init_resource::<ShadowSubmitScratch>()
-        .init_resource::<CameraPrepareState>()
-        .init_resource::<CameraWorldPretess>()
-        .init_resource::<prepare_camera::InstalledColourPass>()
-        .init_resource::<indirect::ExactIndirectDraws>()
-        .init_resource::<ResidentShadowStaticDraws>()
-        .add_systems(
-            Render,
-            (
-                pipeline::init_or_update_pipeline.in_set(RenderSystems::PrepareAssets),
-                upload_exact_geometry.in_set(RenderSystems::PrepareResources),
-                skinning::retire_submitted_buffers
-                    .after(RenderSystems::Render)
-                    .before(RenderSystems::Cleanup),
-                pipeline::kick_extracted_colour_pipelines.in_set(RenderSystems::Prepare),
-                prepare_camera::install_shared_colour_pass
-                    .in_set(RenderSystems::Prepare)
-                    .after(upload_exact_geometry)
-                    .after(super::scene_depth::prepare_scene_depth)
-                    .after(pipeline::kick_extracted_colour_pipelines)
-                    .after(super::gpu_resources::prepare_uploaded_image_registry),
-                prepare_camera::prepare_colour_lanes
-                    .in_set(RenderSystems::Prepare)
-                    .after(prepare_camera::install_shared_colour_pass),
-            ),
-        )
-        .add_systems(
-            Core3d,
-            (
-                record::draw_exact_colour
-                    .in_set(Core3dSystems::MainPass)
-                    .in_set(super::draw::ExactColourDrawSet)
-                    .after(main_opaque_pass_3d),
-                diagnostics::copy_submit_prepare_ms.after(super::draw::ExactColourDrawSet),
-            ),
-        );
+#[derive(Default)]
+struct ColourState {
+    geometry: ExactColourGeometry,
+    skin: skinning::SkinGpu,
+    resolved_scene: super::resolved_scene::ResolvedScene,
+    smodel_cache_gpu: SmodelCacheGpu,
+    pipeline: ExactColourPipeline,
+    binding_cache: ExactColourBindingCache,
+    shadow_binding: ExactShadowBindingCache,
+    shadow_table: ShadowTextureTable,
+    texture_table: SceneTextureTables,
+    kicked: ExactPipelineKickCache,
+    registry: ExactPipelineRegistry,
+    constant_arena: ExactConstantArena,
+    shadowmap: ShadowmapSunGpu,
+    spotmap: ShadowmapSpotGpu,
+    shadow_arena: ShadowmapSunArena,
+    spot_arena: ShadowmapSpotArena,
+    scratch: ColourSubmitScratch,
+    shadow_scratch: ShadowSubmitScratch,
+    cam: CameraPrepareState,
+    pretess: CameraWorldPretess,
+    installed: prepare_camera::InstalledColourPass,
+    indirect: indirect::ExactIndirectDraws,
+    static_draws: ResidentShadowStaticDraws,
 }
+
+#[derive(Default)]
+struct ColourPass { state: ColourState }
+impl super::NativeScenePass for ColourPass {
+    fn reset(&mut self) {
+        self.state.registry = Default::default();
+        self.state.scratch = Default::default();
+        self.state.shadow_scratch = Default::default();
+        self.state.binding_cache = Default::default();
+        self.state.shadow_binding = Default::default();
+        self.state.kicked = Default::default();
+    }
+    fn prepare_assets(&mut self, shared: &mut super::NativeRenderShared) { pipeline::init_or_update_pipeline(Some(&shared.installed_world), &mut self.state.pipeline); }
+    fn upload(&mut self, shared: &mut super::NativeRenderShared, gpu: &render_contracts::device::NativeGpuHandles, pending: &mut gpu_core::commands::CommandBatch) {
+        upload_exact_geometry(pending, &shared.frame, &mut self.state.geometry, &mut self.state.smodel_cache_gpu, &mut shared.census, SkinningDispatch { skin: &mut self.state.skin, support: &shared.skin_support, failure: &mut shared.skin_failure }, &gpu.device, &gpu.queue);
+    }
+    fn prepare(&mut self, shared: &mut super::NativeRenderShared, views: &render_contracts::native_camera::NativeFrameViews, gpu: &render_contracts::device::NativeGpuHandles) {
+        pipeline::kick_extracted_colour_pipelines(views, Some(&shared.frame), &gpu.device, &mut self.state.registry, &self.state.pipeline, &mut self.state.kicked, &mut shared.warmup);
+        prepare_camera::install_shared_colour_pass(views, &shared.frame, &gpu.device, &mut shared.uploaded, &mut self.state, &shared.postfx, shared.floatz.as_mut().expect("native depth resolve"));
+        prepare_camera::prepare_colour_lanes(views, &shared.frame, &mut self.state, &mut shared.census, gpu, &shared.uploaded);
+    }
+    fn record(&mut self, shared: &mut super::NativeRenderShared, _id: render_contracts::native_camera::NativeViewId, view: &render_contracts::native_camera::FrameCamera, context: &mut RenderContext, gpu: &render_contracts::device::NativeGpuHandles) {
+        record::draw_exact_colour(shared, &mut self.state, view, context, gpu);
+        diagnostics::copy_submit_prepare_ms(&shared.census, shared.stages.as_ref());
+    }
+    fn retire(&mut self, queue: &NativeQueue) { skinning::retire_submitted_buffers(&mut self.state.skin, queue); }
+}
+
+pub(super) fn new_pass() -> Box<dyn super::NativeScenePass> { Box::new(ColourPass::default()) }
 
 /// The atlas world tag of a draw (`render_frame::PortalView::surface_tag`):
 /// its world plus one, or 0 for a draw of no world.

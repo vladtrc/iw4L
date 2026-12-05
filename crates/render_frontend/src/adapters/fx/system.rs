@@ -1,11 +1,16 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
+use render_scene::TextureHandle;
+use render_scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use asset_game::{FxDefinitions, OwnedFxVisual, lookup_fx_color_image};
 use assets::PreparedWeapons;
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use glam::prelude::*;
 use dpvs_iw4::pack_mark_mesh_draw_surf;
 use entity_iw4::{is_left_hand_fire_event, is_weapon_fire_last_shot_event};
 use frame::ViewSubject;
@@ -166,13 +171,23 @@ pub(crate) fn register_combat_fx_systems(app: &mut App) {
         .add_observer(explosion)
         .add_observer(retire_entity_bolts)
         .scoped::<ScriptFxRows>(frame::Timeline::Live)
-        .add_systems(
-            OnEnter(frame::Timeline::Live),
-            reset_timeline_fx.after(frame::ScopeSet::Install),
+        .on_scope_enter(
+            frame::Timeline::Live,
+            frame::ScopeEnterPhase::Derive,
+            |world| {
+                world
+                    .run_system_cached(reset_timeline_fx)
+                    .expect("lifecycle reset_timeline_fx");
+            },
         )
-        .add_systems(
-            OnEnter(frame::Timeline::Killcam),
-            reset_timeline_fx.after(frame::ScopeSet::Install),
+        .on_scope_enter(
+            frame::Timeline::Killcam,
+            frame::ScopeEnterPhase::Derive,
+            |world| {
+                world
+                    .run_system_cached(reset_timeline_fx)
+                    .expect("lifecycle reset_timeline_fx");
+            },
         )
         .scoped::<PendingTagFx>(frame::Timeline::Live)
         .add_observer(play_fx)
@@ -308,7 +323,7 @@ impl TagLaserLights<'_, '_> {
 }
 
 fn boot_createfx_oneshots(
-    emitters: Option<Res<asset_audio::CreateFxOneshotEmitters>>,
+    emitters: Option<Res<audio::CreateFxOneshotEmitters>>,
     runtime: FxRuntimeAccess,
     mut cursor: ResMut<FxJournalCursor>,
     fx_world: FxSceneAccess,
@@ -576,28 +591,31 @@ struct FxPresentEnv<'w> {
 
 #[derive(SystemParam)]
 struct EntityMarkGeneration<'w, 's> {
-    models: Option<Res<'w, asset_world::MapXModelSceneCatalog>>,
+    models: Option<Res<'w, frame::FrameValue<assets::PreparedSceneModels>>>,
     owners: Query<
         'w,
         's,
         (
             &'static crate::prepare::scene::world::WorldScriptModelInstance,
-            &'static Transform,
-            &'static Visibility,
+            &'static LocalPose,
+            &'static SceneVisibility,
         ),
     >,
-    xanims: Option<Res<'w, assets::PreparedXAnims>>,
+    xanims: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
 }
 
 impl EntityMarkGeneration<'_, '_> {
     fn generate(&self, host: &mut FxSystemHost, fx_world: &FxSceneAccess) {
-        if let (Some(scene), Some(models)) = (fx_world.scene(), self.models.as_deref()) {
+        if let (Some(scene), Some(models)) = (
+            fx_world.scene(),
+            self.models.as_deref().map(|prepared| &prepared.0),
+        ) {
             super::entity_mark::generate(
                 host,
                 scene,
                 fx_world.marks(),
                 &self.owners,
-                self.xanims.as_deref(),
+                self.xanims.as_deref().map(|state| &state.animations),
                 models,
             );
         }
@@ -616,7 +634,7 @@ struct FxFrameGenerator<'w> {
 impl FxFrameGenerator<'_> {
     fn generate(
         &mut self,
-        cam_q: Query<&Transform, With<FlyCamera>>,
+        cam_q: Query<&LocalPose, With<FlyCamera>>,
         fx_world: FxSceneAccess,
         lasers: &mut TagLaserLights,
         marks: &EntityMarkGeneration,
@@ -628,7 +646,7 @@ impl FxFrameGenerator<'_> {
                 _present_span: present_span,
             };
         };
-        let cam_tf = cam_q.iter().next().copied().unwrap_or(Transform::IDENTITY);
+        let cam_tf = cam_q.iter().next().copied().unwrap_or(LocalPose::IDENTITY);
         lasers.queue(cam_tf.translation.to_array());
         self.host.0.generate_world_mark_verts();
         marks.generate(&mut self.host.0, &fx_world);
@@ -690,8 +708,8 @@ impl FxFrameGenerator<'_> {
 }
 
 fn generate_fx_transaction(
-    _main_thread: bevy::ecs::system::NonSendMarker,
-    cam_q: Query<&Transform, With<FlyCamera>>,
+    _main_thread: bevy_ecs::system::NonSendMarker,
+    cam_q: Query<&LocalPose, With<FlyCamera>>,
     fx_world: FxSceneAccess,
     mut lasers: TagLaserLights,
     marks: EntityMarkGeneration,
@@ -912,7 +930,7 @@ fn commit_fx_transaction(
                     let dist = delta.length();
                     dist_min = dist_min.min(dist);
                     dist_max = dist_max.max(dist);
-                    if delta.dot(*cam_fwd) > 0.0 {
+                    if delta.dot(cam_fwd) > 0.0 {
                         in_front = in_front.saturating_add(1);
                     } else {
                         behind = behind.saturating_add(1);
@@ -1219,7 +1237,7 @@ fn commit_fx_transaction(
             &out,
             &batches,
             cam_origin,
-            *cam_fwd,
+            cam_fwd,
             dump_req.radius,
             &spark_plan,
             env.outdoor.as_ref().and_then(|o| o.image).map(|id| id.0),
@@ -1230,7 +1248,7 @@ fn commit_fx_transaction(
             &out.sprites,
             &out.spark_clouds,
             cam_origin,
-            *cam_fwd,
+            cam_fwd,
             dump_req.radius,
         );
         cursor.draw_logged = true;
@@ -1262,10 +1280,10 @@ impl FxPresentEnv<'_> {
             return;
         };
         let scene_atlas = scene.and_then(|world| {
-            Some(WorldModelLightingAtlas {
+            Some(WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue {
                 image: world.model_lighting_image.clone()?,
                 dims: world.model_lighting_dims?,
-            })
+            }))
         });
         let Some(_) = atlas.or(scene_atlas.as_ref()) else {
             plan.skipped_no_lighting = plan.generated;
@@ -1750,7 +1768,7 @@ pub(crate) enum FxPresentSkip {
 
 pub(crate) enum FxCodeMeshBind {
     Ready {
-        color: Option<Handle<Image>>,
+        color: Option<TextureHandle>,
         sort_key: u8,
         ordinal: u32,
     },
@@ -1980,31 +1998,31 @@ fn runtime_material_for_bind<'a>(
     catalog.material_for_name(bind)
 }
 
-fn sprite_transform(sprite: &FxSpriteInstance, cam: &Transform) -> Transform {
+fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
     let spin = Quat::from_rotation_z(sprite.rotation_rad);
     if sprite.elem_type == 0 {
-        Transform {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(sprite.origin),
             rotation: cam.rotation * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        }
+        })
     } else if sprite.elem_type == 2 {
         let origin = tail_anchor_origin(sprite.origin, sprite.vel_dir, sprite.size1);
         let cam_o = cam.translation.to_array();
         let Some(axes) = tail_sprite_axes(sprite.vel_dir, cam_o, origin) else {
-            return Transform {
+            return LocalPose(frame::pose::LocalPoseValue {
                 translation: Vec3::from_array(origin),
                 rotation: cam.rotation,
                 scale: Vec3::ZERO,
-            };
+            });
         };
 
         let right = Vec3::from_array(axes[0]).normalize_or_zero();
         let up = Vec3::from_array(axes[1]).normalize_or_zero();
         let forward = Vec3::from_array(axes[2]).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        Transform {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_mat3(&mat) * spin,
             scale: Vec3::new(
@@ -2012,18 +2030,18 @@ fn sprite_transform(sprite: &FxSpriteInstance, cam: &Transform) -> Transform {
                 tail_sprite_full_extent(sprite.size1),
                 1.0,
             ),
-        }
+        })
     } else {
         let right = Vec3::from_array(sprite.axis[1]).normalize_or_zero();
         let up = Vec3::from_array(sprite.axis[2]).normalize_or_zero();
         let forward = right.cross(up).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        Transform {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(sprite.origin),
             rotation: Quat::from_mat3(&mat) * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        }
+        })
     }
 }
 
@@ -2038,7 +2056,7 @@ fn publish_weapon_fire(
     local: Res<LocalPresentClient>,
     presented: Res<PresentedSnapshot>,
     (view, settings): (Res<ViewSubject>, Res<frame::GameSettings>),
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     sound_output: WeaponSoundOutput,
     prediction: Res<ClientPredictionState>,
     mut flames: Option<ResMut<Messages<audio::FlameFire>>>,
@@ -2066,9 +2084,9 @@ fn publish_weapon_fire(
     }
     pending.write(WeaponFireFx(*fire));
     let eyes = match *view {
-        ViewSubject::Seat {
+        ViewSubject(frame::ViewSubjectValue::Seat {
             focus: Some(focus), ..
-        } => i32::try_from(focus).unwrap_or(0),
+        }) => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let player = if view.in_killcam() {
@@ -2213,7 +2231,7 @@ fn drain_weapon_fire_fx(
     (local, mut occurrences): (Res<LocalPresentClient>, ResMut<PresentedFireFx>),
     presented: Res<PresentedSnapshot>,
     view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     runtime: FxRuntimeAccess,
     journal: FxCombatJournal,
     (mut ping_bus, mut flames): (
@@ -2242,9 +2260,9 @@ fn drain_weapon_fire_fx(
             .and_then(|weapons| weapons.registry().combat_fx_of(fire.event.payload.weapon));
 
         let eyes = match *view {
-            ViewSubject::Seat {
+            ViewSubject(frame::ViewSubjectValue::Seat {
                 focus: Some(focus), ..
-            } => i32::try_from(focus).unwrap_or(0),
+            }) => i32::try_from(focus).unwrap_or(0),
             _ => i32::try_from(local.0.0).unwrap_or(0),
         };
         let gate = PlayerDrawGate {
@@ -2430,7 +2448,7 @@ fn eject_brass(
         Res<frame::GameSettings>,
     ),
     mut occurrences: ResMut<PresentedFireFx>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     runtime: FxRuntimeAccess,
     journal: FxCombatJournal,
     fx_world: FxSceneAccess,
@@ -2508,8 +2526,8 @@ fn eject_brass(
 )]
 fn tick_missile_present_state(
     occupancy: Option<Res<crate::adapters::anim::missile::MissileOccupancy>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     runtime: FxRuntimeAccess,
     mut commands: Commands,
     slots: Res<CEntitySlots>,
@@ -2541,6 +2559,7 @@ fn tick_missile_present_state(
     };
     let Some(meshes) = projectile_meshes
         .as_deref()
+        .map(|state| &state.projectiles)
         .map(|prepared| &prepared.0)
         .filter(|catalog| !catalog.is_empty())
     else {
@@ -2632,7 +2651,7 @@ fn tick_missile_present_state(
 
 fn explosion(
     explosion: On<net::EntityExplosion>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     sound_output: WeaponSoundOutput,
     runtime: FxRuntimeAccess,
     impact_fx: Option<Res<PreparedImpactFx>>,
@@ -3272,9 +3291,9 @@ fn melee_blood(
         return;
     };
     let eyes = match *view {
-        ViewSubject::Seat {
+        ViewSubject(frame::ViewSubjectValue::Seat {
             focus: Some(focus), ..
-        } => i32::try_from(focus).unwrap_or(0),
+        }) => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let gate = PlayerDrawGate {

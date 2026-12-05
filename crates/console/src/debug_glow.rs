@@ -1,6 +1,7 @@
 use crate::ConsoleRegistry;
 use crate::debug_scalar::debug_scalars;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::assemble::drawsurf::dof::GlowDvars;
 
 debug_scalars! {

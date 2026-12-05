@@ -35,7 +35,7 @@ pub struct PreparedWorld {
 
     pub impact_fx: Option<asset_game::OwnedFxImpactTable>,
     pub family_impact_fx: Vec<asset_game::OwnedFxImpactTable>,
-    pub reflection_probe_images: Vec<Option<bevy::prelude::Image>>,
+    pub reflection_probe_images: Vec<Option<asset_material::TextureData>>,
     pub intermission_view: Option<IntermissionView>,
 
     pub exp_fog: Option<asset_world::ExpFog>,

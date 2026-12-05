@@ -1,8 +1,8 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use net::{ActionEnqueueError, ClientActionInbox, LookState, look_angles_from_degrees};
 use sim::{ClientAction, ClientId};
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ClientActionTarget<'w> {
     inbox: Option<ResMut<'w, ClientActionInbox>>,
     look: ResMut<'w, LookState>,

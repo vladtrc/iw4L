@@ -1,8 +1,10 @@
 use frame::ScopeApp;
+use render_scene::TextureHandle;
 use render_scene::{SkinFailure, WorldPresentAck};
 
-use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use gpu_core::wgpu::TextureFormat;
 
 use crate::prepare::scene::world::WorldScene;
 use frame::LaunchReport;
@@ -11,9 +13,9 @@ use render_fx::{HostFxSystem, PreparedFxCatalog, PreparedTracers};
 pub(crate) use super::world_gpu::WorldGpuReady;
 
 type TessImageSlices<'a> = (
-    &'a [Option<Handle<Image>>],
+    &'a [Option<TextureHandle>],
     &'a [Option<crate::assemble::drawsurf::RuntimeLightmapHandles>],
-    &'a [Option<Handle<Image>>],
+    &'a [Option<TextureHandle>],
 );
 
 fn hist_u8(values: impl IntoIterator<Item = u8>) -> String {
@@ -148,18 +150,6 @@ impl WorldSpawnJob {
             WorldSpawnPhase::Unarmed | WorldSpawnPhase::Yield | WorldSpawnPhase::Programs
         )
     }
-
-    pub fn request_pending_shaders(
-        &mut self,
-        shaders: &[bevy::asset::AssetId<bevy::shader::Shader>],
-    ) {
-        if !self.admit.has_pending() {
-            return;
-        }
-        for id in shaders {
-            self.admit.request_if_pending(*id);
-        }
-    }
 }
 
 #[expect(
@@ -168,11 +158,11 @@ impl WorldSpawnJob {
 )]
 pub(crate) fn spawn_world(
     mut commands: Commands,
-    load: Option<Res<assets::MapLoadProcess>>,
+    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     mut scene: ResMut<WorldScene>,
-    mut images: ResMut<Assets<Image>>,
+    device: Res<render_scene::NativeDevice>,
+    queue: Res<render_scene::NativeQueue>,
     mut common_images: ResMut<super::world_images::ResidentGpuImages>,
-    shaders: Res<Assets<bevy::shader::Shader>>,
     mut job: ResMut<WorldSpawnJob>,
     mut tess: ResMut<render_scene::TessMaterials>,
     mut fx_host: Option<ResMut<HostFxSystem>>,
@@ -193,6 +183,7 @@ pub(crate) fn spawn_world(
     // the same way this one does.
     let progress = load
         .as_deref()
+        .and_then(|state| state.process.as_ref())
         .filter(|process| !process.is_complete())
         .map(|process| process.progress.clone());
     let paced = progress.is_some();
@@ -291,7 +282,8 @@ pub(crate) fn spawn_world(
         let byte_budget = byte_budget.min(super::world_images::MAX_IMAGE_BYTES_PER_SLICE);
         let bytes_before = job.images.handed_bytes;
         let finished = job.images.until(
-            &mut images,
+            &device,
+            &queue,
             &mut common_images,
             deadline,
             max_this_frame,
@@ -300,7 +292,7 @@ pub(crate) fn spawn_world(
         job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         diag::info!(
             World,
-            "world spawn slice: phase=images done={}/{} skipped={} reused_handles={}/{}B common_reused={}/{}B {:.1}ms gap={gap_ms:.1}ms handed_bytes={} total_handed={} byte_budget={} largest_step={:.1}ms/{}B (budget 40ms; bytes are handed to Assets<Image>, not copied to the GPU; a reused handle is a slot whose variant was already an asset)",
+            "world spawn slice: phase=images done={}/{} skipped={} reused_handles={}/{}B common_reused={}/{}B {:.1}ms gap={gap_ms:.1}ms handed_bytes={} total_handed={} byte_budget={} largest_step={:.1}ms/{}B (budget 40ms; bytes submitted to the native GPU queue; reused handles retain the same texture)",
             job.images.done,
             job.images.total,
             job.images.skipped,
@@ -372,7 +364,6 @@ pub(crate) fn spawn_world(
             ));
             scene.exact_opcode = top_unknown_opcode(&job.compile.world_causes)
                 .or_else(|| top_unknown_opcode(&job.compile.packed_causes));
-            job.admit.reserve_shaders(&shaders);
             job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
             diag::info!(
                 World,
@@ -384,11 +375,10 @@ pub(crate) fn spawn_world(
                 return;
             }
         }
-        let (programs, exact_shaders) = job.admit.take_generation();
+        let programs = job.admit.take_generation();
         let generation = crate::assemble::drawsurf::admit_material_generation(
             scene.runtime_material_catalog.clone(),
             programs,
-            exact_shaders,
             profile
                 .as_ref()
                 .map_or(Default::default(), |profile| profile.0),
@@ -404,7 +394,7 @@ pub(crate) fn spawn_world(
             });
         };
         {
-            let value = scene.map_xmodel_scene_assets.clone();
+            let value = frame::FrameValue::wrap(assets::PreparedSceneModels(scene.map_xmodel_scene_assets.clone()));
             commands.queue(move |world: &mut World| {
                 frame::scope::insert(world, value, frame::MatchScope::Live);
             });
@@ -749,7 +739,6 @@ pub(crate) fn spawn_world(
         super::world_plan::install(
             &mut commands,
             &scene,
-            &images,
             &job.images,
             tracers.as_deref(),
             fx_catalog.as_deref(),
@@ -774,9 +763,10 @@ pub(crate) fn spawn_world(
 
 pub(crate) fn spawn_world_finish(
     mut commands: Commands,
-    load: Option<Res<assets::MapLoadProcess>>,
+    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     mut scene: ResMut<WorldScene>,
-    mut images: ResMut<Assets<Image>>,
+    device: Res<render_scene::NativeDevice>,
+    queue: Res<render_scene::NativeQueue>,
     mut job: ResMut<WorldSpawnJob>,
     mut tess: ResMut<render_scene::TessMaterials>,
     fx_models: Option<Res<render_fx::PreparedFxModels>>,
@@ -786,6 +776,7 @@ pub(crate) fn spawn_world_finish(
     }
     let progress = load
         .as_deref()
+        .and_then(|state| state.process.as_ref())
         .filter(|process| !process.is_complete())
         .map(|process| process.progress.clone());
     let paced = progress.is_some();
@@ -793,7 +784,8 @@ pub(crate) fn spawn_world_finish(
     super::world_occupancy::place(
         &mut commands,
         &mut scene,
-        &mut images,
+        &device,
+        &queue,
         job.images.exact_handles().to_vec(),
         job.images.probe_handles().to_vec(),
         job.images.lightmap_handles().to_vec(),
@@ -865,9 +857,6 @@ fn record_first_world_frame(
 }
 
 #[derive(Resource, Default)]
-struct ExtractedWorldPresent(bool);
-
-#[derive(Resource, Default)]
 struct SkinLimitsChecked(Option<u64>);
 
 fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms: f32) {
@@ -916,10 +905,8 @@ fn check_skin_support(
     support: Option<Res<render_scene::SkinSupport>>,
     scene: Option<ResMut<WorldScene>>,
     products: (
-        Option<Res<assets::PreparedBodies>>,
-        Option<Res<assets::PreparedFpvMeshes>>,
-        Option<Res<assets::PreparedWorldWeapons>>,
-        Option<Res<assets::PreparedWeapons>>,
+        Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+        Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     ),
     mut checked: ResMut<SkinLimitsChecked>,
     mut failure: ResMut<SkinFailure>,
@@ -936,7 +923,13 @@ fn check_skin_support(
             scene.readiness.state = frame::ReadinessState::Pending;
             return;
         };
-        let (Some(bodies), Some(fpv), Some(weapons), Some(registry)) = products else {
+        let (models, registry) = products;
+        let (Some(bodies), Some(fpv), Some(weapons), Some(registry)) = (
+            models.as_deref().map(|state| &state.bodies),
+            models.as_deref().map(|state| &state.fpv_meshes),
+            models.as_deref().map(|state| &state.world_weapons),
+            registry,
+        ) else {
             scene.readiness.state = frame::ReadinessState::Pending;
             return;
         };
@@ -1053,53 +1046,13 @@ pub(crate) fn register_world_gpu_ready(app: &mut App) {
     // Not match-scoped: the common set outlives every match, and so must the
     // textures made from it, or each load copies and uploads them again.
     app.init_resource::<super::world_images::ResidentGpuImages>();
-    app.add_systems(
-        Update,
-        supply_requested_shaders
-            .in_set(frame::InMatch)
-            .in_set(frame::ClientSet::Present)
-            .before(spawn_world),
-    );
-    let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) else {
+    let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app.world_mut()) else {
         return;
     };
-    render_app.init_resource::<ExtractedWorldPresent>();
-    render_app.add_systems(
-        bevy::render::ExtractSchedule,
-        (
-            super::world_gpu::extract_images_ready,
-            extract_world_present,
-        ),
-    );
-    render_app.add_systems(
-        bevy::render::Render,
-        acknowledge_world_present
-            .after(bevy::render::RenderSystems::Render)
-            .before(bevy::render::RenderSystems::Cleanup),
-    );
+    render_app.driver_mut().transfer_world = Some(transfer_world);
 }
 
-fn extract_world_present(
-    main_world: Res<bevy::render::MainWorld>,
-    mut extracted: ResMut<ExtractedWorldPresent>,
-) {
-    extracted.0 = main_world
-        .get_resource::<WorldScene>()
-        .is_some_and(|scene| scene.spawned && scene.readiness.is_ready());
-}
-
-fn acknowledge_world_present(
-    extracted: Res<ExtractedWorldPresent>,
-    mut ack: ResMut<WorldPresentAck>,
-) {
-    if extracted.0 && ack.at.is_none() {
-        ack.at = Some(std::time::Instant::now());
-    }
-}
-
-fn supply_requested_shaders(
-    mut job: ResMut<WorldSpawnJob>,
-    mut shaders: ResMut<Assets<bevy::shader::Shader>>,
-) {
-    job.admit.supply(&mut shaders);
+fn transfer_world(main_world: &mut World, device: &render_scene::NativeDeviceValue) -> bool {
+    super::world_gpu::extract_images_ready(main_world, device);
+    main_world.get_resource::<WorldScene>().is_some_and(|scene| scene.spawned && scene.readiness.is_ready())
 }

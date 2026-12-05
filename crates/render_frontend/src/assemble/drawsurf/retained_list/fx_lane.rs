@@ -6,7 +6,7 @@ use crate::assemble::drawsurf::tess::glass::GfxGlassMeshPlan;
 use crate::assemble::drawsurf::tess::mark::{GfxMarkMeshPlan, mark_mesh_surface_samplers};
 use crate::assemble::drawsurf::tess::particle_cloud::FxParticleCloudPlan;
 use crate::prepare::scene::world::WorldScene;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use dpvs_iw4::{
     pack_code_mesh_draw_surf, pack_glass_mesh_draw_surf, pack_mark_mesh_draw_surf,
     pack_particle_cloud_draw_surf,
@@ -272,7 +272,7 @@ fn mix_fx_payload_revision(
     id
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MarkLightingSource<'w, 's> {
     mark_owners: Query<
         'w,

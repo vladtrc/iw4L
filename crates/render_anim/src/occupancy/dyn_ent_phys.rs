@@ -1,8 +1,11 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 
 use crate::occupancy::dyn_ent::xmodel_phys_hull;
 use asset_world::ClipCollision;
@@ -94,14 +97,14 @@ pub fn step_phys_world0(
     clip: Res<DynEntPhysClip>,
     atlas: Option<Res<super::killcam::AtlasClips>>,
     clock: Option<Res<FrameClock>>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     mut impulses: MessageReader<DynEntPhysImpulse>,
     mut instances: Query<
-        (Entity, &mut WorldDynEntInstance, &mut Transform),
+        (Entity, &mut WorldDynEntInstance, &mut LocalPose),
         With<DynEntModelEntity>,
     >,
 ) {
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     for impulse in impulses.read() {
         let Ok((entity, inst, transform)) = instances.get(impulse.entity) else {
             continue;

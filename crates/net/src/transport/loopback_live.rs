@@ -1,4 +1,4 @@
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use sim::{ClientId, Snapshot};
 
 use crate::client::predict::CmdSeq;

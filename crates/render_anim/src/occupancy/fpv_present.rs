@@ -1,10 +1,16 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
+use frame::window::WindowRuntime;
+use render_scene::camera_state::SceneVisibility;
 use std::borrow::Cow;
 use std::sync::Arc;
 
 use anim_iw4::{DOBJ_RADIUS_PARENT_ROOT, compute_bounds_radius};
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use frame::{LifeFrontPublished, PresentedPublished, ViewSubject, WorkerCmdSet};
 use math_iw4::vec3_length;
 use net::{ClientSet, FrameClock, LocalPresentClient, PresentedSnapshot, ViewweaponAim};
@@ -331,9 +337,9 @@ pub fn spawn_pending_fpv(
         parent.spawn((
             FpvViewmodel,
             FpvPlacementRoot,
-            DespawnOnExit(frame::MatchScope::Live),
-            Transform::IDENTITY,
-            Visibility::Visible,
+            frame::ScopedEntity(frame::MatchScope::Live),
+            LocalPose::IDENTITY,
+            SceneVisibility::Visible,
         ));
     });
 
@@ -464,7 +470,7 @@ pub fn occupy_fpv_scene(
     owners: FpvOwnerInputs,
 ) {
     let (view, settings) = view_settings;
-    let fpv_meshes = owners.meshes.as_ref();
+    let fpv_meshes = owners.meshes();
     if presented.viewweapon_player(local.0).is_none()
         || presented_is_third_person(
             &presented,
@@ -557,7 +563,7 @@ pub fn tick_fpv_viewmodel(
     view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
 ) {
     let (view, settings) = view_settings;
-    let fpv_meshes = owners.meshes.as_ref();
+    let fpv_meshes = owners.meshes();
     let table = prepared.table().map(|table| &**table);
     pending_notes.batch = None;
     bolts.clear();
@@ -897,7 +903,7 @@ fn skin_fpv_geometry(
     mut fpv_plan: ResMut<crate::FpvDrawPlan>,
     mut status: ResMut<FpvStatusGap>,
     mut lenses: Query<
-        &mut Transform,
+        &mut LocalPose,
         (
             With<FpvLens>,
             Without<RemotePlayer>,
@@ -905,7 +911,7 @@ fn skin_fpv_geometry(
         ),
     >,
 ) {
-    let fpv_meshes = owners.meshes.as_ref();
+    let fpv_meshes = owners.meshes();
     fpv_plan.drawgun = product.drawgun;
     let handle = fpv_plan.lighting_handle;
     match &product.kind {
@@ -983,7 +989,7 @@ fn skin_fpv_geometry(
                 idle_sampled: frame.idle_sampled,
             });
             for mut lens_tf in &mut lenses {
-                *lens_tf = Transform::from_matrix(frame.lens);
+                *lens_tf = LocalPose::from_matrix(frame.lens);
             }
         }
     }
@@ -994,8 +1000,8 @@ fn skin_fpv_geometry(
 /// geometry.
 pub fn stamp_fpv_placement_matrix(
     mut fpv_plan: ResMut<crate::FpvDrawPlan>,
-    cameras: Query<&Transform, (With<FlyCamera>, Without<FpvPlacementRoot>)>,
-    roots: Query<&Transform, With<FpvPlacementRoot>>,
+    cameras: Query<&LocalPose, (With<FlyCamera>, Without<FpvPlacementRoot>)>,
+    roots: Query<&LocalPose, With<FpvPlacementRoot>>,
 ) {
     let (Ok(cam), Ok(local)) = (cameras.single(), roots.single()) else {
         fpv_plan.placement_ok = false;
@@ -1076,7 +1082,7 @@ pub struct FpvPlacement<'w, 's> {
     roots: Query<
         'w,
         's,
-        &'static mut Transform,
+        &'static mut LocalPose,
         (
             With<FpvPlacementRoot>,
             Without<RemotePlayer>,
@@ -1090,7 +1096,7 @@ impl FpvPlacement<'_, '_> {
     fn apply(
         &mut self,
         presentation: net::LocalPresentation,
-        windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+        windows: Option<Res<WindowRuntime>>,
         view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
     ) {
         let (view, settings) = view_settings;
@@ -1248,7 +1254,7 @@ impl FpvPlacement<'_, '_> {
             overlay_reticle,
         );
         let xhair = if self.kick.horiz_fov_deg > 0.0 {
-            if let Ok(window) = windows.single() {
+            if let Some(window) = windows.as_deref().map(|runtime| &runtime.window) {
                 let height = window.height().max(1.0);
                 let aspect = window.width() / height;
                 let (tan_x, tan_y) = tan_half_fov(self.kick.horiz_fov_deg, aspect);
@@ -1289,11 +1295,11 @@ impl FpvPlacement<'_, '_> {
             .map(|atlas| &atlas.space);
         let scene_pose = render_scene::place_simulation_transform(
             space,
-            Transform {
+            LocalPose(frame::pose::LocalPoseValue {
                 translation: Vec3::from_array(pose_origin),
                 rotation: Quat::from_array(pose_quat),
                 ..Default::default()
-            },
+            }),
         );
         let pose_origin = scene_pose.translation.to_array();
         let pose_quat = scene_pose.rotation.to_array();
@@ -1315,7 +1321,7 @@ impl FpvPlacement<'_, '_> {
 
 pub fn apply_fpv_placement(
     presentation: net::LocalPresentation,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
+    windows: Option<Res<WindowRuntime>>,
     view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
     mut placement: FpvPlacement,
 ) {
@@ -1340,9 +1346,6 @@ fn publish_fpv_notetracks(
 }
 
 pub fn register_fpv_present_systems(app: &mut App) {
-    if std::env::var_os("IW4L_FILM_CAPTURE").is_some() {
-        app.add_systems(PostUpdate, super::film_capture::capture);
-    }
     app.scoped::<frame::ScreenEffectsView>(frame::MatchScope::Live)
         .init_app::<frame::ScreenEffectsDvars>()
         .add_systems(

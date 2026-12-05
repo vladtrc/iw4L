@@ -1,7 +1,9 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
-use bevy::tasks::{Task, futures_lite::future};
+use async_task::Task;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use frame::ScopeApp;
+use futures_lite::future;
 use net::{
     AUTHORITY_MS, AuthorityClock, AuthorityWorld, ClientActionInbox, ClientCommandInbox,
     LocalPresentClient, ReliableEventHub, authority_should_tick, look_angles_from_degrees,
@@ -72,12 +74,12 @@ impl Plugin for BotsPlugin {
 fn fill_bots_from_rules(
     mut roster: ResMut<BotRoster>,
     mut queue: ResMut<BotAddQueue>,
-    installed: Option<Res<State<frame::MatchScope>>>,
+    installed: Option<Res<frame::LifecycleState>>,
     rules: Option<Res<frame::HostMatchRules>>,
     world: Option<Res<AuthorityWorld>>,
 ) {
     if roster.rules_filled
-        || !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live)
+        || !installed.is_some_and(|installed| installed.scope == frame::MatchScope::Live)
     {
         return;
     }
@@ -167,14 +169,14 @@ fn evict_bots_claiming_local_client(mut roster: ResMut<BotRoster>, local: Res<Lo
 fn boot_bots(
     mut roster: ResMut<BotRoster>,
     mut actions: ResMut<ClientActionInbox>,
-    installed: Option<Res<State<frame::MatchScope>>>,
+    installed: Option<Res<frame::LifecycleState>>,
     world: Option<ResMut<AuthorityWorld>>,
     local: Res<LocalPresentClient>,
 ) {
     let Some(mut world) = world else {
         return;
     };
-    if !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live) {
+    if !installed.is_some_and(|installed| installed.scope == frame::MatchScope::Live) {
         return;
     }
     let seed = roster.seed;
@@ -439,24 +441,28 @@ fn think_bots(mut p: ThinkBots) {
 
 fn prepare_navigation(
     world: Option<Res<AuthorityWorld>>,
-    installed: Option<Res<State<frame::MatchScope>>>,
+    installed: Option<Res<frame::LifecycleState>>,
     role: Res<RuntimeRole>,
     mut nav: ResMut<BotNav>,
     mut ready: ResMut<BotNavigationReady>,
-    load: Option<Res<assets::MapLoadProcess>>,
+    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
 ) {
     ready.0 = frame::WorldReadiness::new(frame::ReadinessState::Pending);
     if !matches!(*role, RuntimeRole::Listen | RuntimeRole::Dedicated) {
         ready.0.state = frame::ReadinessState::Ready;
         return;
     }
-    if !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live) {
+    if !installed.is_some_and(|installed| installed.scope == frame::MatchScope::Live) {
         return;
     }
     let Some(world) = world else {
         return;
     };
-    if refresh_nav(&world.0, &mut nav, load.as_deref()) {
+    if refresh_nav(
+        &world.0,
+        &mut nav,
+        load.as_deref().and_then(|state| state.process.as_ref()),
+    ) {
         ready.0.state = frame::ReadinessState::Ready;
     }
 }
@@ -518,7 +524,7 @@ fn refresh_nav(world: &SimWorld, nav: &mut BotNav, load: Option<&assets::MapLoad
     let generation = nav.graph.generation.wrapping_add(1);
     nav.pending = Some((
         digest,
-        assets::load_pool().spawn(async move {
+        assets::spawn_load(async move {
             let mut graph = navigation_for(&collision, bounds, &seeds, digest);
             if let Some(atlas) = &atlas {
                 for (world_id, world) in atlas.worlds.iter().enumerate().skip(1) {

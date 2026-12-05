@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use dpvs_iw4::CPlane;
 
 #[derive(Resource, Clone, Debug, Default)]
@@ -35,7 +35,7 @@ pub struct PublishedCellVis {
 }
 
 #[derive(Component)]
-#[require(bevy::prelude::DespawnOnExit<frame::MatchScope> = bevy::prelude::DespawnOnExit(frame::MatchScope::Live))]
+#[require(frame::ScopedEntity<frame::MatchScope> = frame::ScopedEntity(frame::MatchScope::Live))]
 pub struct DynEntModelEntity;
 
 #[derive(Clone, Debug, Default)]

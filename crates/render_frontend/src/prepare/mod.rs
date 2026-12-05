@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 use frame::{ModelLightingSeated, WorkerCmdSet};
 use net::ClientSet;
@@ -214,9 +215,14 @@ impl Plugin for RenderPreparePlugin {
             )
             ;
 
-        app.add_systems(
-            OnEnter(frame::MatchScope::Live),
-            (publish_dyn_atpoint_lookup).in_set(frame::ScopeSet::Derive),
+        app.on_scope_enter(
+            frame::MatchScope::Live,
+            frame::ScopeEnterPhase::Derive,
+            |world| {
+                world
+                    .run_system_cached(publish_dyn_atpoint_lookup)
+                    .expect("lifecycle publish_dyn_atpoint_lookup");
+            },
         );
         register_world_gpu_ready(app);
         crate::prepare::scene::cell_frustum_cmds::register_cell_frustum_cmds(app);

@@ -1,5 +1,7 @@
-use crate::{CommandSpec, ConsoleCommand, ConsoleRegistry};
-use bevy::prelude::*;
+use crate::{CommandSpec, ConsoleRegistry};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use tracing::warn;
 use frame::UiMenuDvars;
 use ui::frontend::maps::map_label;
 
@@ -113,7 +115,7 @@ fn sort_story(levels: &mut [String]) {
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut called: MessageReader<frame::CampaignLevelCalled>,
     identity: Option<Res<frame::LaunchIdentity>>,
     mut transition: ResMut<session::SessionSwapRequest>,
@@ -121,7 +123,7 @@ pub(crate) fn route(
     mut levels: Local<Vec<String>>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
     presented: Res<net::PresentedSnapshot>,
-    strings: Option<Res<assets::PreparedLocalizedStrings>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     mut app_commands: Commands,
     rules: Option<Res<frame::HostMatchRules>>,
 ) {
@@ -193,7 +195,9 @@ pub(crate) fn route(
                 for row in 0..OBJECTIVE_ROWS {
                     let text = rows
                         .get(row)
-                        .map(|row| objective_line(row, strings.as_deref()))
+                        .map(|row| {
+                            objective_line(row, strings.as_deref().map(|state| &state.strings))
+                        })
                         .unwrap_or_else(String::new);
                     dvars.set(&format!("ui_obj_{row}"), text);
                 }

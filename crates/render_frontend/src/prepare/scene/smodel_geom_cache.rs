@@ -2,8 +2,8 @@ use crate::assemble::drawsurf::tess::smodel::{SmodelGpuPlan, smodel_camera_lod};
 use crate::prepare::scene::cull::StaticModelCullView;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use crate::prepare::scene::world::WorldScene;
-use bevy::platform::collections::{HashMap, HashSet};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::collections::{HashMap, HashSet};
 use lighting_iw4::{
     CacheStaticModelSurface, SMC_BANK_N, SMC_CACHE_INDEX_LODS, SMC_CLASS_N, SMC_INDEX_U16_N,
     SMC_LEAF_N, SMC_LINK_N, SMC_TREE_N, SmcAllocatorStorage, SmcCachedVertLighting,
@@ -149,10 +149,10 @@ impl WorldStaticModelCache {
             indices: vec![0; SMC_INDEX_U16_N],
             pending_vb: Vec::new(),
             pending_ib: Vec::new(),
-            index_baked: HashSet::new(),
-            draw_ranges: HashMap::new(),
-            index_runs: HashMap::new(),
-            pending_skin: HashMap::new(),
+            index_baked: HashSet::default(),
+            draw_ranges: HashMap::default(),
+            index_runs: HashMap::default(),
+            pending_skin: HashMap::default(),
         };
         this.with_smc(|smc| smc.clear(0));
         this

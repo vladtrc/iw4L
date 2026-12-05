@@ -1,19 +1,18 @@
-use bevy::platform::collections::HashMap;
-use bevy::prelude::Resource;
+use runtime_contracts::collections::HashMap;
 use render_frame::TextureBindIdentity;
 use render_material::MaterialGenerationId;
 use std::sync::Arc;
 
 pub(super) type ColourBindingLanes = [HashMap<BoundTextureKey, Arc<[u32]>>; 4];
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ExactColourBindingCache {
     pub(super) generation: MaterialGenerationId,
     views_revision: u64,
     pub(super) textures: ColourBindingLanes,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ExactShadowBindingCache {
     pub(super) generation: MaterialGenerationId,
     views_revision: u64,

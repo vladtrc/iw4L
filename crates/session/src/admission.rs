@@ -1,5 +1,6 @@
 use assets::LoadingScreen;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 use frame::{AppScreen, ClientSet, RuntimeRole};
 use net::{AuthorityLoadHold, ClientAdmission, SignonPhase, SignonState};
@@ -7,7 +8,7 @@ use render_frontend::prepare::scene::world::WorldScene;
 
 use crate::LiveWorldIdentity;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct PresentationReadinessSources<'w> {
     briefing: Option<Res<'w, frame::LoadCinematicPlaying>>,
     scene: Option<Res<'w, WorldScene>>,
@@ -16,7 +17,7 @@ pub struct PresentationReadinessSources<'w> {
     navigation: Option<Res<'w, frame::BotNavigationReady>>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct AdmissionPublisher<'w> {
     signon: ResMut<'w, SignonState>,
     admission: ResMut<'w, ClientAdmission>,
@@ -43,7 +44,7 @@ impl AdmissionPublisher<'_> {
     fn publish(
         mut self,
         role: Res<RuntimeRole>,
-        has_world: Option<Res<State<frame::MatchScope>>>,
+        has_world: Option<Res<frame::LifecycleState>>,
         sources: PresentationReadinessSources,
     ) {
         if let (Some(live), Some(installed)) = (self.live.as_mut(), self.admission.core.installed())
@@ -58,7 +59,7 @@ impl AdmissionPublisher<'_> {
             }
             live.match_key = installed;
         }
-        let installed = has_world.is_some_and(|world| *world.get() == frame::MatchScope::Live)
+        let installed = has_world.is_some_and(|world| world.scope == frame::MatchScope::Live)
             && self
                 .live
                 .as_ref()
@@ -127,7 +128,7 @@ impl AdmissionPublisher<'_> {
 pub fn update_admission(
     publisher: AdmissionPublisher,
     role: Res<RuntimeRole>,
-    has_world: Option<Res<State<frame::MatchScope>>>,
+    has_world: Option<Res<frame::LifecycleState>>,
     sources: PresentationReadinessSources,
 ) {
     publisher.publish(role, has_world, sources);
@@ -135,12 +136,12 @@ pub fn update_admission(
 
 pub fn drive_class_select_screen(
     mut screen: ResMut<AppScreen>,
-    mut loading: Option<ResMut<LoadingScreen>>,
-    mut load: Option<ResMut<assets::MapLoadProcess>>,
+    mut loading: Option<ResMut<frame::FrameValue<LoadingScreen>>>,
+    mut load: Option<ResMut<frame::FrameValue<assets::LoadRuntime>>>,
     signon: Res<SignonState>,
-    has_world: Option<Res<State<frame::MatchScope>>>,
+    has_world: Option<Res<frame::LifecycleState>>,
 ) {
-    let world_installed = has_world.is_some_and(|world| *world.get() == frame::MatchScope::Live);
+    let world_installed = has_world.is_some_and(|world| world.scope == frame::MatchScope::Live);
     let admitted = signon.may_select_class();
     if signon.phase.is_failed() {
         if let Some(loading) = loading.as_deref_mut()
@@ -149,7 +150,7 @@ pub fn drive_class_select_screen(
         {
             loading.fail(reason.to_string());
         }
-        if let Some(load) = load.as_deref_mut() {
+        if let Some(load) = load.as_deref_mut().and_then(|state| state.process.as_mut()) {
             load.fail();
         }
         if matches!(*screen, AppScreen::ClassSelect | AppScreen::InGame) {
@@ -161,13 +162,15 @@ pub fn drive_class_select_screen(
         // Local preparation can be finished long before the session says this
         // client may continue. That wait is the load's own row, so the table
         // can say what is holding it rather than showing everything green.
-        if world_installed && let Some(load) = load.as_deref_mut() {
+        if world_installed
+            && let Some(load) = load.as_deref_mut().and_then(|state| state.process.as_mut())
+        {
             load.await_admission();
         }
         return;
     }
     // The load ends here, with or without a screen over it.
-    if let Some(load) = load.as_deref_mut() {
+    if let Some(load) = load.as_deref_mut().and_then(|state| state.process.as_mut()) {
         load.finish();
     }
     // The overlay comes down on its own terms, the class-select hop on the

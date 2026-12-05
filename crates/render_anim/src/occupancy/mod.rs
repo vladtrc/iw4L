@@ -21,3 +21,10 @@ pub use fpv_present::{
 pub use remote_body::{RemoteFxBolts, RemotePlayer};
 pub use script_model::{RenderFocus, ScriptModelDrawSet, ScriptModelSkinSet};
 pub use view_kick::{GunOffset, PendingViewHurt, sync_camera_from_presented};
+
+/// Schedule adapter retained until film capture's scene queries have native owners.
+pub fn capture_film_frame(world: &mut bevy_ecs::world::World) {
+    if std::env::var_os("IW4L_FILM_CAPTURE").is_some() {
+        world.run_system_cached(film_capture::capture).expect("film capture");
+    }
+}

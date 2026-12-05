@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::clock::prelude::*;
 use frame::ScopeApp;
 use frame::{RuntimeRole, SessionSwapApplied};
 use net::{
@@ -122,7 +124,11 @@ impl Plugin for ReplayPlugin {
             .init_resource::<ReplayDiagnostics>()
             .init_resource::<PendingReplayArm>()
             .scoped::<ClipRing>(frame::MatchScope::Live)
-            .add_systems(OnEnter(frame::MatchScope::Absent), cancel_pending_playback);
+            .on_scope_enter(
+                frame::MatchScope::Absent,
+                frame::ScopeEnterPhase::Derive,
+                cancel_pending_playback,
+            );
         let role = app.world().get_resource::<RuntimeRole>().copied();
         if role.is_some_and(|role| role.runs_authority() || role == RuntimeRole::Replay) {
             app.add_systems(
@@ -155,14 +161,11 @@ impl Plugin for ReplayPlugin {
     }
 }
 
-fn cancel_pending_playback(
-    mut transitions: MessageReader<StateTransitionEvent<frame::MatchScope>>,
-    mut pending: ResMut<PendingReplayArm>,
-) {
-    for transition in transitions.read() {
-        if transition.exited.is_some() && transition.entered == Some(frame::MatchScope::Absent) {
-            *pending = Default::default();
-        }
+fn cancel_pending_playback(world: &mut World) {
+    if world.resource::<frame::LifecycleEvents>().scope.latest().is_some_and(|transition| {
+        transition.exited.is_some() && transition.entered == Some(frame::MatchScope::Absent)
+    }) {
+        *world.resource_mut::<PendingReplayArm>() = Default::default();
     }
 }
 
@@ -192,8 +195,8 @@ fn sync_theater_occupancy(
         pending.in_place = false;
         commands.queue(|world: &mut World| {
             world
-                .resource_mut::<NextState<frame::Timeline>>()
-                .set(frame::Timeline::Live);
+                .resource_mut::<frame::LifecycleRequests>()
+                .request_timeline(frame::Timeline::Live);
         });
         return;
     }

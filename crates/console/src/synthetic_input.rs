@@ -2,7 +2,7 @@ use input_iw4::{command_id_lookup, command_name};
 
 use std::collections::BTreeSet;
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 
 #[derive(Resource, Debug, Default, Clone)]
 pub struct ConsoleInputState {

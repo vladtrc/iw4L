@@ -1,16 +1,15 @@
+use render_contracts::NativeDevice;
 use std::sync::{Arc, Mutex};
 
-use bevy::mesh::VertexBufferLayout;
-use bevy::platform::collections::HashMap;
-use bevy::prelude::Resource;
-use bevy::render::render_resource::{
-    BindGroupLayout, BindGroupLayoutDescriptor, ColorTargetState, DepthStencilState,
-    MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState,
-    RawFragmentState, RawRenderPipelineDescriptor, RawVertexBufferLayout, RawVertexState,
-    RenderPipeline, ShaderModule, ShaderModuleDescriptor, ShaderSource,
+use async_task::Task;
+use futures_lite::future;
+use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use std::collections::HashMap;
+use wgpu::{
+    ColorTargetState, DepthStencilState, FragmentState, MultisampleState,
+    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, RenderPipelineDescriptor,
+    ShaderModule, ShaderModuleDescriptor, ShaderSource, VertexState,
 };
-use bevy::render::renderer::RenderDevice;
-use bevy::tasks::{Task, futures_lite::future};
 
 use super::sm3_wgsl::{PASS_VERTEX_ENTRY, ValidatedPassWgsl};
 use render_material::PortId;
@@ -46,9 +45,9 @@ pub(super) struct ExactPipelinePlan {
     pub(super) primitive: PrimitiveState,
     pub(super) depth_stencil: DepthStencilState,
     pub(super) multisample: MultisampleState,
-    pub(super) constants_layout: BindGroupLayout,
-    pub(super) textures_layout: BindGroupLayout,
-    pub(super) exit_clip_layout: Option<BindGroupLayout>,
+    pub(super) constants_layout: wgpu::BindGroupLayout,
+    pub(super) textures_layout: wgpu::BindGroupLayout,
+    pub(super) exit_clip_layout: Option<wgpu::BindGroupLayout>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -56,16 +55,16 @@ pub(super) struct ExactPipelineSlot(u32);
 
 enum SlotState {
     Building,
-    Ready(RenderPipeline),
+    Ready(wgpu::RenderPipeline),
 }
 
 struct PortBuild {
     module: ModuleKey,
     created: Option<Arc<ShaderModule>>,
-    pipelines: Vec<(ExactPipelineSlot, RenderPipeline)>,
+    pipelines: Vec<(ExactPipelineSlot, wgpu::RenderPipeline)>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ExactPipelineRegistry {
     slots: Vec<SlotState>,
     by_key: HashMap<super::colour_submit::ExactColourPipelineKey, ExactPipelineSlot>,
@@ -80,13 +79,13 @@ pub(super) struct ExactPipelineRegistry {
     >,
     jobs: Vec<Task<PortBuild>>,
 
-    layouts: Mutex<HashMap<BindGroupLayoutDescriptor, BindGroupLayout>>,
+    layouts: Mutex<HashMap<gpu_core::pipeline::BindingLayout, wgpu::BindGroupLayout>>,
 
     discovered: Mutex<Vec<super::colour_submit::ExactColourPipelineKey>>,
 
     portal_masks: Mutex<
         HashMap<
-            (bevy::render::render_resource::TextureFormat, u32),
+            (wgpu::TextureFormat, u32),
             Arc<super::colour_submit::portal_scene::PortalMaskPipelines>,
         >,
     >,
@@ -97,23 +96,21 @@ pub(super) struct ExactPipelineRegistry {
 impl ExactPipelineRegistry {
     pub(super) fn bind_group_layout(
         &self,
-        device: &RenderDevice,
-        descriptor: &BindGroupLayoutDescriptor,
-    ) -> BindGroupLayout {
+        device: &NativeDevice,
+        descriptor: &gpu_core::pipeline::BindingLayout,
+    ) -> wgpu::BindGroupLayout {
         self.layouts
             .lock()
             .expect("exact pipeline layout cache is never poisoned")
             .entry(descriptor.clone())
-            .or_insert_with_key(|descriptor| {
-                device.create_bind_group_layout(descriptor.label.as_ref(), &descriptor.entries)
-            })
+            .or_insert_with_key(|descriptor| descriptor.create(device.wgpu_device()))
             .clone()
     }
 
     pub(super) fn portal_masks(
         &self,
-        device: &RenderDevice,
-        format: bevy::render::render_resource::TextureFormat,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
         samples: u32,
     ) -> Arc<super::colour_submit::portal_scene::PortalMaskPipelines> {
         self.portal_masks
@@ -153,7 +150,7 @@ impl ExactPipelineRegistry {
         self.by_key.get(key).copied()
     }
 
-    pub(super) fn ready(&self, slot: ExactPipelineSlot) -> Option<&RenderPipeline> {
+    pub(super) fn ready(&self, slot: ExactPipelineSlot) -> Option<&wgpu::RenderPipeline> {
         match self.slots.get(slot.0 as usize) {
             Some(SlotState::Ready(pipeline)) => Some(pipeline),
             _ => None,
@@ -192,18 +189,17 @@ impl ExactPipelineRegistry {
         slot
     }
 
-    pub(super) fn flush(&mut self, device: &RenderDevice) {
+    pub(super) fn flush(&mut self, device: &NativeDevice) {
         if self.queued.is_empty() {
             return;
         }
 
-        let pool = assets::load_pool();
         for (module, (source, plans)) in self.queued.drain() {
-            let device = device.clone();
+            let device = device.wgpu_device().clone();
             let existing = self.modules.get(&module).cloned();
-            self.jobs.push(
-                pool.spawn(async move { build_port(&device, module, source, existing, plans) }),
-            );
+            self.jobs.push(runtime_contracts::workers::spawn_load(async move {
+                build_port(&device, module, source, existing, plans)
+            }));
         }
     }
 
@@ -235,7 +231,7 @@ impl ExactPipelineRegistry {
 }
 
 fn build_port(
-    device: &RenderDevice,
+    device: &wgpu::Device,
     module: ModuleKey,
     source: ExactModuleSource,
     existing: Option<Arc<ShaderModule>>,
@@ -256,12 +252,10 @@ fn build_port(
         Some(shader) => (shader, None),
         None => {
             let wgsl = source.wgsl();
-            let shader = Arc::new(device.create_and_validate_shader_module(
-                ShaderModuleDescriptor {
-                    label: Some(&label),
-                    source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(wgsl)),
-                },
-            ));
+            let shader = Arc::new(device.create_shader_module(ShaderModuleDescriptor {
+                label: Some(&label),
+                source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(wgsl)),
+            }));
             (shader.clone(), Some(shader))
         }
     };
@@ -277,44 +271,38 @@ fn build_port(
 }
 
 fn build_pipeline(
-    device: &RenderDevice,
+    device: &wgpu::Device,
     shader: &ShaderModule,
     plan: &ExactPipelinePlan,
-) -> RenderPipeline {
-    let mut layouts = vec![Some(&*plan.constants_layout), Some(&*plan.textures_layout)];
+) -> wgpu::RenderPipeline {
+    let mut layouts = vec![Some(&plan.constants_layout), Some(&plan.textures_layout)];
     if let Some(exit) = plan.exit_clip_layout.as_ref() {
-        layouts.push(Some(&**exit));
+        layouts.push(Some(exit));
     }
     let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some(&plan.label),
         bind_group_layouts: &layouts,
         immediate_size: 0,
     });
-    let buffers: Vec<Option<RawVertexBufferLayout>> = plan
+    let buffers: Vec<Option<wgpu::VertexBufferLayout>> = plan
         .vertex_buffers
         .iter()
-        .map(|buffer| {
-            Some(RawVertexBufferLayout {
-                array_stride: buffer.array_stride,
-                attributes: &buffer.attributes,
-                step_mode: buffer.step_mode,
-            })
-        })
+        .map(|buffer| Some(buffer.as_wgpu()))
         .collect();
     let compilation_options = PipelineCompilationOptions {
         constants: &[],
         zero_initialize_workgroup_memory: false,
     };
-    device.create_render_pipeline(&RawRenderPipelineDescriptor {
+    device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(&plan.label),
         layout: Some(&layout),
-        vertex: RawVertexState {
+        vertex: VertexState {
             module: shader,
             entry_point: Some(PASS_VERTEX_ENTRY),
             buffers: &buffers,
             compilation_options: compilation_options.clone(),
         },
-        fragment: Some(RawFragmentState {
+        fragment: Some(FragmentState {
             module: shader,
             entry_point: Some(&plan.fragment_entry),
             targets: &plan.targets,

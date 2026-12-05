@@ -11,12 +11,13 @@ mod gpu_resources;
 mod hud_blood;
 mod iw_tess;
 mod model_lighting_tiles;
+mod native_shared;
+pub use native_shared::{NativeRenderShared, NativeScenePass, NativeScenePasses};
 mod postfx;
 mod postfx_dof;
 mod products;
 mod resolved_scene;
 pub(crate) mod scene_depth;
-pub(crate) mod scope;
 mod script_grade;
 mod shadowmap_spot_gpu;
 mod shadowmap_sun_gpu;
@@ -61,10 +62,13 @@ pub use colour_submit::{
     cached_lighting_port_variant, colour_ports_static, dump_shader_program_names,
     dump_sorted_material_names, surface_bounds, vertex_layouts_from_contract,
 };
-pub(crate) use draw::register_drawsurf_render;
+pub(crate) use draw::{
+    initialize_drawsurf, prepare_drawsurf_assets, prepare_drawsurf_frame, new_drawsurf_passes,
+    retire_drawsurf_frame,
+};
 pub use geometry_diagnostic::{ExtractedDiagnosticGeometry, geometry_diagnostic_enabled};
 pub use gpu_resources::*;
-pub use model_lighting_tiles::{ModelLightingTileUpload, ModelLightingTileUploads};
+pub(crate) use model_lighting_tiles::ModelLightingTileUploads;
 pub use postfx::{ExtractedBlood, ExtractedFilm, ExtractedPostFx};
 pub use postfx_dof::{DepthOfField, DofFrame, GLOW_APPLY_MATERIAL, GLOW_SETUP_MATERIAL, GlowFrame};
 pub use shadowmap_spot_gpu::*;

@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 use std::time::Duration;
 
-use asset_game::MenuCatalog;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use net::LastAdoptedSnapshot;
 use net::transport::udp_session::UdpClientLink;
 
@@ -13,17 +12,14 @@ use crate::images::HudImages;
 
 const SHOW_AFTER: Duration = Duration::from_millis(1000);
 
-#[derive(Component)]
-pub(crate) struct ConnectionNoticeRaster;
-
 pub(crate) fn update(
     surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<MenuCatalog>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
     link: Option<Res<UdpClientLink>>,
     adopted: Option<Res<LastAdoptedSnapshot>>,
     mut pass: ResMut<HudTessPass>,
     mut hud_images: ResMut<HudImages>,
-    mut images: ResMut<Assets<Image>>,
+    gpu: crate::images::HudGpuAccess,
 ) {
     pass.connection_notice = TessJob::Hide;
     if !surface.is_ready() || !link.is_some_and(|link| link.has_entered_match()) {
@@ -35,7 +31,7 @@ pub(crate) fn update(
     else {
         return;
     };
-    let Some(catalog) = catalog.as_ref() else {
+    let Some(catalog) = catalog.as_deref().map(|content| &content.menus) else {
         return;
     };
     let Some(item) = catalog
@@ -97,7 +93,7 @@ pub(crate) fn update(
     let (quads, _) = tessellate_fonts(&list, &fonts);
     if !quads.is_empty()
         && hud_images
-            .get(HUD_CHROME_NAMESPACE, &material, &mut images)
+            .get_native(HUD_CHROME_NAMESPACE, &material, &gpu)
             .is_some()
     {
         pass.connection_notice = TessJob::Quads(quads);

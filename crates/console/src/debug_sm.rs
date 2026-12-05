@@ -1,7 +1,8 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::prepare::scene::view_parms::{SmEnableDvar, SmSunEnableDvar};
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_sm_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("sm_enable").is_none() {
@@ -17,7 +18,7 @@ pub(crate) fn register_sm_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_sm_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     mut line: ResMut<ConsoleLine>,

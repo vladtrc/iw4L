@@ -5,7 +5,9 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use tracing::warn;
 use session::LocalAccount;
 use sim::{AccountId, AccountSnapshot, PLAYER_DATA_BUFFER_BYTES};
 
@@ -151,11 +153,11 @@ pub(crate) fn save(
 }
 
 pub(crate) fn route_unlock_commands(
-    mut commands: MessageReader<crate::ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut echo: crate::feature_dispatch::ConsoleEcho,
     (screen, world, role): (
         Res<frame::AppScreen>,
-        Res<State<frame::MatchScope>>,
+        Res<frame::LifecycleState>,
         Res<frame::RuntimeRole>,
     ),
     (account, mut authority): (
@@ -177,7 +179,7 @@ pub(crate) fn route_unlock_commands(
             }
         };
         if *screen != frame::AppScreen::MainMenu
-            || *world.get() == frame::MatchScope::Live
+            || world.scope == frame::MatchScope::Live
             || !matches!(
                 *role,
                 frame::RuntimeRole::Listen | frame::RuntimeRole::Client

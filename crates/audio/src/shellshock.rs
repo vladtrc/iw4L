@@ -1,5 +1,5 @@
 use asset_core::FamilyId;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{AppScreen, LifeEnded};
 use hud_iw4::shellshock_remaining_ms;
 use net::{FrameClock, LocalPresentClient, PresentedSnapshot};
@@ -15,7 +15,7 @@ pub(crate) struct ShellshockSources {
     was_active: bool,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ShellshockPlayer<'w> {
     bank: Option<Res<'w, SoundBank>>,
     runtime: Res<'w, crate::AudioRuntime>,

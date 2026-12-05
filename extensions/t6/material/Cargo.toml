@@ -8,7 +8,6 @@ license.workspace = true
 asset_core.workspace = true
 asset_iw4.workspace = true
 asset_material.workspace = true
-bevy.workspace = true
 d3d9_sm3.workspace = true
 dxbc_sm5.workspace = true
 fastfile_iw4.workspace = true

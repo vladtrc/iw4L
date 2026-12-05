@@ -1,18 +1,16 @@
-use bevy::prelude::*;
-use bevy::render::render_resource::{
+use wgpu::{
     CommandEncoder, Texture, TextureDescriptor, TextureDimension, TextureUsages, TextureView,
     TextureViewDescriptor,
 };
-use bevy::render::renderer::RenderDevice;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ResolvedScene {
-    target: Option<Texture>,
+    target: Option<wgpu::Texture>,
     view: Option<TextureView>,
 }
 
 impl ResolvedScene {
-    pub fn ensure(&mut self, device: &RenderDevice, source: &Texture) -> (TextureView, bool) {
+    pub fn ensure(&mut self, device: &wgpu::Device, source: &Texture) -> (TextureView, bool) {
         let format = source.format().remove_srgb_suffix();
         let changed = self
             .target

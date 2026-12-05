@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use asset_game::{OwnedTracerDef, TracerDefinitions};
 use assets::{AssetEdge, TracerSpace};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use entity_iw4::{Trajectory, evaluate_trajectory};
 use fx::{
     FxMsec, LE_MOVING_TRACER, LE_TR_LINEAR, LocalEntityPool, LocalEntitySlot, tracer_travel_msec,

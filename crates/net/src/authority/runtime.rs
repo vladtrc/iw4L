@@ -1,6 +1,6 @@
-use bevy::app::{RunFixedMainLoop, RunFixedMainLoopSystems};
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use frame::ScopeApp;
 use std::collections::HashMap;
 
@@ -227,7 +227,10 @@ fn begin_fixed_span(mut open: ResMut<FixedSpanOpen>) {
     }
 }
 
-fn end_fixed_span(mut open: ResMut<FixedSpanOpen>) {
+pub fn end_fixed_span(world: &mut World) {
+    let Some(mut open) = world.get_resource_mut::<FixedSpanOpen>() else {
+        return;
+    };
     if open.0 {
         perf::span!("FixedUpdate", "iw4l.sim", end);
         open.0 = false;
@@ -299,7 +302,7 @@ fn apply_connection_faults(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct ActionTransactionScope<'w> {
     actions: ResMut<'w, ClientActionInbox>,
     reliable: ResMut<'w, crate::ReliableEventHub>,
@@ -1074,13 +1077,10 @@ pub fn register_listen_runtime(app: &mut App) {
         );
         crate::client::presentation::entities::register_authority_entities(app);
     }
-    app.add_systems(
-        RunFixedMainLoop,
-        end_fixed_span.in_set(RunFixedMainLoopSystems::AfterFixedMainLoop),
-    );
-    app.add_systems(
-        OnExit(frame::MatchScope::Live),
-        release_authority.in_set(frame::ScopeSet::Release),
-    );
+    app.on_scope_exit(frame::MatchScope::Live, |world| {
+        world
+            .run_system_cached(release_authority)
+            .expect("lifecycle release_authority");
+    });
     register_authority_phase_seams(app);
 }

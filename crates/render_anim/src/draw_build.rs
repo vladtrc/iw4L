@@ -1,5 +1,5 @@
 use crate::geometry::{append_mesh, install_retained_packed};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use render_material::{RuntimeMaterialCatalog, SortedMaterialOrdinal};
 use render_scene::{SmodelPassMaterial, WorldModelLightingAtlas};
 
@@ -94,7 +94,7 @@ pub fn bound_lit_xmodel_pass_material(
 pub fn authored_lit_xmodel_pass_material(
     lighting: &WorldModelLightingAtlas,
     catalog: &RuntimeMaterialCatalog,
-    image_handles: &[Option<Handle<Image>>],
+    image_handles: &[Option<render_scene::TextureHandle>],
     authored: assets::MaterialIndex,
 ) -> Option<SmodelPassMaterial> {
     use lighting_iw4::{
@@ -112,7 +112,6 @@ pub fn authored_lit_xmodel_pass_material(
         specular: maps.specular,
         probe: None,
         atlas: Some(lighting.image.clone()),
-        alpha_mode: maps.alpha_mode,
         draw_mode: maps.draw_mode,
         cull_mode: maps.cull_mode,
         env_map_parms: maps.env_map_parms,
@@ -144,7 +143,6 @@ fn lit_xmodel_pass_material(
         specular: None,
         probe: None,
         atlas: Some(lighting.image.clone()),
-        alpha_mode: AlphaMode::Opaque,
         draw_mode: None,
         cull_mode: None,
         env_map_parms: [0.0; 4],

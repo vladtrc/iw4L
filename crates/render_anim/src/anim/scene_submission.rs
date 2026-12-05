@@ -1,6 +1,7 @@
 use std::{collections::HashMap, sync::Arc};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
 #[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct AnimSceneSubmit;

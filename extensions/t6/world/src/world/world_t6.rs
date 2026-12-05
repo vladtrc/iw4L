@@ -1,4 +1,5 @@
 use crate::model::packed_vertex::repack_vertex_t6;
+use asset_core::TriangleMesh;
 use asset_material::WORLD_LAYER_HOST_STRIDE;
 use asset_world::world_draw::*;
 use asset_world::{SurfaceCastsSunShadow, WorldMeshStats, world_capture_from_casters};
@@ -976,7 +977,7 @@ pub fn static_model_placements(
     world: &LoadedAsset,
     mut mesh_of: impl FnMut(Ptr) -> Option<usize>,
 ) -> Result<Vec<Option<asset_world::StaticModelPlacement>>, String> {
-    use bevy::math::{Mat3, Quat, Vec3};
+    use glam::{Mat3, Quat, Vec3};
     let r = Reader(load);
     let count = Reader::word(&world.header, 784)?;
     if count == 0 {
@@ -1002,7 +1003,7 @@ pub fn static_model_placements(
         );
         out.push(Some(asset_world::StaticModelPlacement {
             mesh,
-            transform: bevy::prelude::Transform {
+            transform: asset_world::ModelTransform {
                 translation: Vec3::from_array(origin),
                 rotation: Quat::from_mat3(&basis),
                 scale: Vec3::splat(scale),
@@ -1173,9 +1174,6 @@ pub fn model_mesh(
     model: crate::model::model_skel_t6::T6Model<'_>,
     skel: asset_model::ModelSkel,
 ) -> Result<asset_world::ModelMesh, String> {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::prelude::Mesh;
-    use bevy::render::mesh::{Indices, PrimitiveTopology};
     let mut surfaces = Vec::new();
     for (surface, &(first, count)) in skel.surface_vertex_ranges.iter().enumerate() {
         let end = first
@@ -1197,33 +1195,24 @@ pub fn model_mesh(
                 .ok_or("T6 model index outside surface")?;
             indices.push(local as u32);
         }
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_POSITION,
-            skel.positions[first..end].to_vec(),
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_NORMAL,
-            skel.normals()
-                .skip(first)
-                .take(end - first)
-                .collect::<Vec<_>>(),
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_COLOR,
-            skel.colors()
-                .skip(first)
-                .take(end - first)
-                .collect::<Vec<_>>(),
-        );
-        mesh.insert_attribute(
-            Mesh::ATTRIBUTE_UV_0,
-            skel.uvs().skip(first).take(end - first).collect::<Vec<_>>(),
-        );
-        mesh.insert_indices(Indices::U32(indices));
+        let mesh = TriangleMesh {
+            positions: skel.positions[first..end].to_vec(),
+            normals: Some(
+                skel.normals()
+                    .skip(first)
+                    .take(end - first)
+                    .collect::<Vec<_>>(),
+            ),
+            colors: Some(
+                skel.colors()
+                    .skip(first)
+                    .take(end - first)
+                    .collect::<Vec<_>>(),
+            ),
+            uv0: Some(skel.uvs().skip(first).take(end - first).collect::<Vec<_>>()),
+            indices,
+            ..TriangleMesh::default()
+        };
         surfaces.push(asset_world::model_mesh::ModelSurfaceDraw {
             mesh,
             material: skel

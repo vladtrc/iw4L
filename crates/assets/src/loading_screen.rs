@@ -1,11 +1,8 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use bevy::prelude::Resource;
-
 use asset_transport::progress::LoadProgress;
 
-#[derive(Resource)]
 pub struct LoadingScreen {
     pub progress: LoadProgress,
     pub(crate) title: String,
@@ -112,7 +109,7 @@ impl LoadingScreen {
     }
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct LoadingPreviewSource {
     pub path: PathBuf,
     pub map_name: String,

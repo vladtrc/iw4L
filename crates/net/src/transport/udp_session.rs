@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use master_protocol::MemberId;
 use playerstate_iw4::UserCmd;
 use sim::{ClientAction, ClientId, Snapshot, Tick};

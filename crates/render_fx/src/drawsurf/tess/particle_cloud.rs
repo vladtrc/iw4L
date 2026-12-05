@@ -1,6 +1,8 @@
+use render_scene::TextureHandle;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use fx_iw4::{
     FX_PARTICLE_CLOUD_FLAG_SPARK, FX_PARTICLE_CLOUD_GRID_X, FX_PARTICLE_CLOUD_GRID_Y,
     FX_PARTICLE_CLOUD_GRID_Z, FX_PARTICLE_CLOUD_INDICES_PER_CELL, FX_PARTICLE_CLOUD_TEMPLATE_CELLS,
@@ -107,7 +109,7 @@ impl FxParticleCloudPlan {
 
     pub fn begin_material_draw(
         &mut self,
-        color: Option<Handle<Image>>,
+        color: Option<TextureHandle>,
         sort_key: u8,
         material_sorted_index: Option<u32>,
         clouds: [GfxParticleCloud; 3],
@@ -133,7 +135,7 @@ impl FxParticleCloudPlan {
 
     pub fn begin_custom_draw(
         &mut self,
-        color: Option<Handle<Image>>,
+        color: Option<TextureHandle>,
         sort_key: u8,
         material_sorted_index: Option<u32>,
         cloud: GfxParticleCloud,

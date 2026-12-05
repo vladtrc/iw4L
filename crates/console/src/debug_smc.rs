@@ -1,7 +1,8 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::prepare::scene::smodel_geom_cache::SmcEnableDvar;
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_smc_enable_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("r_smc_enable").is_none() {
@@ -13,7 +14,7 @@ pub(crate) fn register_smc_enable_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_smc_enable_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     mut line: ResMut<ConsoleLine>,

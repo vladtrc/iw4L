@@ -1,13 +1,14 @@
 use std::path::{Component, Path, PathBuf};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::LaunchIdentity;
 use render::diag::capture::{CaptureQueue, CaptureRequest};
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleSettings, ConsoleState};
 
 pub(crate) fn route_capture_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut output: (
         ResMut<ConsoleState>,
         Res<ConsoleSettings>,
@@ -15,7 +16,7 @@ pub(crate) fn route_capture_commands(
     ),
     identity: Option<Res<LaunchIdentity>>,
     mut capture: Option<ResMut<CaptureQueue>>,
-    mut exit: MessageWriter<AppExit>,
+    exit: Res<frame::ExitRequests>,
 ) {
     let (console, settings, line) = &mut output;
     let capacity = settings.log_capacity;
@@ -103,7 +104,7 @@ pub(crate) fn route_capture_commands(
                         line,
                     );
                 }
-                exit.write(AppExit::Success);
+                exit.request(0);
             }
 
             "finish_run" => {
@@ -118,7 +119,7 @@ pub(crate) fn route_capture_commands(
                         line,
                     );
                 } else {
-                    exit.write(AppExit::Success);
+                    exit.request(0);
                 }
             }
             _ => {}

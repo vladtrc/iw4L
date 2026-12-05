@@ -1,15 +1,14 @@
+use asset_material::TextureData;
 use asset_model::{normalize_or_up, unpack_color, unpack_unit_vec};
 use asset_world::world_draw::make_nonempty_material_batches;
 
 use asset_iw4::size as iw4_sz;
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
-use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
 use dpvs_iw4::{AABB_NODE_STRIDE, AabbNodeView, Bounds, CPlane, SurfRange};
 use ext_t5_fastfile::size as t5_sz;
 use ext_t5_fastfile::{GfxWorldGeometry, ZonePtr, ZoneStream};
 use fastfile_iw4::Ptr as Iw4Ptr;
+use glam::UVec2;
+use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use asset_material::MaterialCatalog;
 use asset_world::world_draw::{
@@ -563,7 +562,7 @@ const T5_MATERIAL_GAME_FLAG_SKY: u8 = 8;
 pub fn build_t5_world_mesh(
     s: &ZoneStream<'_>,
     geometry: GfxWorldGeometry,
-) -> Result<(Mesh, WorldMeshStats), WorldMeshError> {
+) -> Result<(asset_core::TriangleMesh, WorldMeshStats), WorldMeshError> {
     let (draw, _) = build_t5_world_draw(s, geometry, MaterialCatalog::default())?;
     let Some(batch) = draw.batches.into_iter().next() else {
         return Err(WorldMeshError::NoGeometry);
@@ -1062,7 +1061,7 @@ fn decode_t5_lightmap(
     let mut secondary_rgba = Vec::with_capacity(ambient_rgba.len() + directional_rgba.len());
     secondary_rgba.extend_from_slice(&ambient_rgba);
     secondary_rgba.extend_from_slice(&directional_rgba);
-    let mut secondary_image = Image::new(
+    let mut secondary_image = TextureData::new(
         Extent3d {
             width: u32::from(secondary.width),
             height: u32::from(secondary.height),
@@ -1071,10 +1070,10 @@ fn decode_t5_lightmap(
         TextureDimension::D2,
         secondary_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    secondary_image.sampler = ImageSampler::linear();
-    let mut ambient_image = Image::new(
+    secondary_image.sampler = Some(asset_material::linear_sampler());
+    let mut ambient_image = TextureData::new(
         Extent3d {
             width: u32::from(secondary.width),
             height: page_height as u32,
@@ -1083,10 +1082,10 @@ fn decode_t5_lightmap(
         TextureDimension::D2,
         ambient_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    ambient_image.sampler = ImageSampler::linear();
-    let mut directional_image = Image::new(
+    ambient_image.sampler = Some(asset_material::linear_sampler());
+    let mut directional_image = TextureData::new(
         Extent3d {
             width: u32::from(secondary.width),
             height: page_height as u32,
@@ -1095,9 +1094,9 @@ fn decode_t5_lightmap(
         TextureDimension::D2,
         directional_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    directional_image.sampler = ImageSampler::linear();
+    directional_image.sampler = Some(asset_material::linear_sampler());
     let ambient_source_name = secondary
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -1144,7 +1143,7 @@ fn decode_t5_lightmap(
         }
     }
 
-    let mut primary_image = Image::new(
+    let mut primary_image = TextureData::new(
         Extent3d {
             width: u32::from(primary.width),
             height: u32::from(primary.height),
@@ -1153,9 +1152,9 @@ fn decode_t5_lightmap(
         TextureDimension::D2,
         rgba.clone(),
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    primary_image.sampler = ImageSampler::linear();
+    primary_image.sampler = Some(asset_material::linear_sampler());
 
     let luma: Vec<u8> = rgba
         .as_chunks::<4>()
@@ -1165,7 +1164,7 @@ fn decode_t5_lightmap(
             ((u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) / 256) as u8
         })
         .collect();
-    let mut sun_mask_image = Image::new(
+    let mut sun_mask_image = TextureData::new(
         Extent3d {
             width: u32::from(primary.width),
             height: u32::from(primary.height),
@@ -1174,9 +1173,9 @@ fn decode_t5_lightmap(
         TextureDimension::D2,
         luma,
         TextureFormat::R8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    sun_mask_image.sampler = ImageSampler::linear();
+    sun_mask_image.sampler = Some(asset_material::linear_sampler());
     let sun_mask_source_name = primary
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -1212,7 +1211,7 @@ fn decode_t5_lightmap(
             needed,
             have: secondary_b.source_len,
         })?;
-    let mut secondary_b_image = Image::new(
+    let mut secondary_b_image = TextureData::new(
         Extent3d {
             width: secondary_b.width.into(),
             height: secondary_b.height.into(),
@@ -1221,9 +1220,9 @@ fn decode_t5_lightmap(
         TextureDimension::D2,
         bytes.to_vec(),
         TextureFormat::Rg16Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    secondary_b_image.sampler = ImageSampler::linear();
+    secondary_b_image.sampler = Some(asset_material::linear_sampler());
 
     Ok(WorldLightmap {
         primary_image: Some(primary_image),

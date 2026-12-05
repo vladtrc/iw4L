@@ -1,7 +1,8 @@
-use bevy::prelude::{Entity, Message, Resource};
+use crate::controller::PadId;
+use bevy_ecs::prelude::{Message, Resource};
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ActivePad(pub Option<Entity>);
+pub struct ActivePad(pub Option<PadId>);
 
 #[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InputDevices {

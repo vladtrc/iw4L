@@ -3,7 +3,8 @@ use crate::cue::CueHandle;
 use crate::cue_execution::CueTrigger;
 use crate::playback::TrackedCuePlayback;
 use crate::{SoundBank, SoundClass};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 
 #[derive(Resource, Default)]
@@ -15,7 +16,7 @@ pub(crate) struct ScriptMusicPlayback {
 pub(crate) fn update_script_music(
     ready: Res<crate::AudioReady>,
     mut cues: TrackedCuePlayback,
-    loading: Option<Res<assets::LoadingScreen>>,
+    loading: Option<Res<frame::FrameValue<assets::LoadingScreen>>>,
     mut events: MessageReader<net::SvcScriptAudio>,
     bank: Option<Res<SoundBank>>,
     mut playback: ResMut<ScriptMusicPlayback>,

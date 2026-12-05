@@ -1,8 +1,10 @@
-use bevy::platform::collections::HashSet;
+use frame::collections::HashSet;
 use frame::ScopeApp;
 
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use glam::prelude::*;
 use dpvs_iw4::{
     Bounds, DpvsPlanes, GFX_CFG_ENT_COUNT, dyn_brush_scene_list_admits, dyn_ent_in_cell,
     filter_bmodel_into_cells, filter_dyn_ent_into_cells, msb_iter, scene_ent_cell_bits_len,
@@ -308,7 +310,7 @@ pub(crate) fn exec_cell_dyn_brush_cmds(
     let Some(cull) = scene.cull.as_mut() else {
         return;
     };
-    let mut already = HashSet::new();
+    let mut already = HashSet::default();
     for item in &cull.draws.items {
         for offset in 0..item.run {
             already.insert(item.surf.saturating_add(offset));
@@ -383,7 +385,7 @@ fn size_scene_ent_cell_bits(scene: Option<Res<WorldScene>>, mut bits: ResMut<Sce
 #[derive(Default)]
 struct SceneEntCellCache {
     tree: (usize, usize),
-    by_ent: bevy::platform::collections::HashMap<u32, ([u32; 6], Vec<u32>)>,
+    by_ent: frame::collections::HashMap<u32, ([u32; 6], Vec<u32>)>,
     linked: HashSet<u32>,
 }
 

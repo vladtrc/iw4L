@@ -1,7 +1,8 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use sim::ClientAction;
 
-use crate::{ConsoleCommand, ConsoleRegistry};
+use crate::{ConsoleRegistry};
 
 #[derive(Resource, Default)]
 pub(crate) struct SavedPosition {
@@ -27,7 +28,7 @@ pub(crate) fn register_saved_position_commands(registry: &mut ConsoleRegistry) {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SavedPositionLoader<'w> {
     authority: Option<Res<'w, net::AuthorityWorld>>,
     actions: crate::client_actions::ClientActionTarget<'w>,
@@ -69,7 +70,7 @@ impl SavedPositionLoader<'_> {
 }
 
 pub(crate) fn route_saved_position_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut lives: MessageReader<frame::LifeStarted>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
     mut position: ResMut<SavedPosition>,

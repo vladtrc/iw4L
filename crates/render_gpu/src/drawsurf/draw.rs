@@ -1,35 +1,62 @@
-use bevy::prelude::*;
-use bevy::render::{Render, RenderApp, RenderSystems};
+use super::{NativeRenderShared, NativeScenePasses};
+use render_contracts::device::NativeGpuHandles;
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) struct ExactColourDrawSet;
-
-pub(crate) fn register_drawsurf_render(app: &mut App) {
-    let Some(render_app) = app.get_sub_app_mut(RenderApp) else {
-        diag::warn!(
-            World,
-            "drawsurf: RenderApp missing — exact Colour execution cannot be extracted"
-        );
-        return;
-    };
-
-    render_app
-        .init_resource::<super::colour_submit::FocusedOwnerSubmitState>()
-        .init_resource::<super::gpu_resources::ExtractedRuntimeImageHandles>()
-        .init_resource::<super::gpu_resources::RuntimeUploadedImageRegistry>()
-        .add_systems(
-            Render,
-            super::gpu_resources::prepare_uploaded_image_registry
-                .in_set(RenderSystems::PrepareResources),
-        );
-    render_app.add_systems(
-        Render,
-        super::scene_depth::prepare_scene_depth.in_set(RenderSystems::PrepareResources),
+pub(crate) fn new_drawsurf_passes() -> NativeScenePasses {
+    NativeScenePasses {
+        scene: Some(super::colour_submit::new_pass()),
+        geometry_diagnostic: super::geometry_diagnostic::geometry_diagnostic_enabled()
+            .then(super::geometry_diagnostic::new_pass),
+        sun: Some(super::sun_effects::new_pass()),
+        effects: Some(super::postfx::new_pass()),
+        hud: Some(super::iw_tess::new_pass()),
+    }
+}
+pub(crate) fn initialize_drawsurf(shared: &mut NativeRenderShared, gpu: &NativeGpuHandles) {
+    shared.floatz = Some(super::floatz::new_resolve(&gpu.device));
+}
+pub(crate) fn prepare_drawsurf_assets(
+    shared: &mut NativeRenderShared,
+    passes: &mut NativeScenePasses,
+) {
+    if let Some(scene) = passes.scene.as_mut() {
+        scene.prepare_assets(shared);
+    }
+}
+pub(crate) fn prepare_drawsurf_frame(
+    shared: &mut NativeRenderShared,
+    views: &render_contracts::native_camera::NativeFrameViews,
+    tiles: &mut super::ModelLightingTileUploads,
+    passes: &mut NativeScenePasses,
+    gpu: &NativeGpuHandles,
+    pending: &mut gpu_core::commands::CommandBatch,
+) {
+    super::gpu_resources::prepare_uploaded_image_registry(
+        &gpu.device,
+        Some(&shared.image_handles),
+        &mut shared.uploaded,
     );
-    super::colour_submit::register(app);
-    super::sun_effects::register(app);
-    super::postfx::register(app);
-    super::iw_tess::register(app);
-    super::model_lighting_tiles::register(app);
-    super::geometry_diagnostic::register(app);
+    if let Some(scene) = passes.scene.as_mut() {
+        scene.upload(shared, gpu, pending);
+    }
+    tiles.upload(&gpu.device, &gpu.queue);
+    if let Some(hud) = passes.hud.as_mut() {
+        hud.prepare(shared, views, gpu);
+    }
+    if let Some(diagnostic) = passes.geometry_diagnostic.as_mut() {
+        diagnostic.prepare(shared, views, gpu);
+    }
+    if let Some(effects) = passes.effects.as_mut() {
+        effects.prepare(shared, views, gpu);
+    }
+    if let Some(scene) = passes.scene.as_mut() {
+        scene.prepare(shared, views, gpu);
+    }
+}
+pub(crate) fn retire_drawsurf_frame(
+    passes: &mut NativeScenePasses,
+    queue: &render_contracts::NativeQueue,
+) {
+    if let Some(scene) = passes.scene.as_mut() {
+        scene.retire(queue);
+    }
 }

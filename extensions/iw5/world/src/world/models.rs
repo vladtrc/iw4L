@@ -1,9 +1,8 @@
+use asset_core::TriangleMesh;
 use asset_material::{AssetPointerIdentity, MaterialCatalog};
 use asset_model::{normalize_or_up, unpack_color, unpack_packed_tex_coords, unpack_unit_vec};
 use asset_world::*;
-use bevy::asset::RenderAssetUsages;
-use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
+
 use lighting_iw4::GFX_STATIC_MODEL_DRAW_INST_FLAGS;
 pub fn build_iw5_static_model_instances(
     stream: &ext_iw5_fastfile::ZoneStream<'_>,
@@ -157,15 +156,14 @@ pub fn build_iw5_xmodel_mesh(
             indices.push(u32::from(index));
         }
 
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-        );
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-        mesh.insert_indices(Indices::U32(indices));
+        let mesh = TriangleMesh {
+            positions,
+            normals: Some(normals),
+            uv0: Some(uvs),
+            colors: Some(colors),
+            indices,
+            ..TriangleMesh::default()
+        };
 
         let material = geometry.material_handles.and_then(|handles| {
             let slot = AssetPointerIdentity {

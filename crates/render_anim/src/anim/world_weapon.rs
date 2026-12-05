@@ -1,7 +1,7 @@
 use asset_game::{WeaponHandle, WeaponRegistry};
 use asset_model::{WorldWeaponCatalog, WorldWeaponEntry};
 use assets::{PreparedWeapons, PreparedWorldWeapons, WorldWeaponIndex};
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use std::collections::HashMap;
 use std::sync::Arc;
 use xmodel_runtime::{Attach, DObj, ModelPoseSrc};

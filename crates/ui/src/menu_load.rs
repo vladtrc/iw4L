@@ -1,15 +1,17 @@
-use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
+use async_task::Task;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ClientSet;
+use frame::window::WindowRuntime;
+use futures_lite::future;
 
 use asset_game::{LocalizeCatalog, load_localized_strings_for_zone};
 use asset_transport::{
     GamesRoot, LoadProgress, find_runtime_common_mp, find_zone_file, list_mp_map_packs,
 };
-use assets::{LoadingPreviewSource, MatchLoadRequest};
+use assets::LoadingPreviewSource;
 
 use crate::classes::select::ClassSelectOverlayOpen;
-use crate::layers::{UiLayer, UiLayers};
 use crate::loading::{
     LoadingCamera, LoadingRoot, LoadingScreen, OverlayUiCamera, dismiss_loading_overlay,
 };
@@ -28,14 +30,14 @@ fn launch_report(
     common_mp: Result<std::path::PathBuf, String>,
     zone_ff: Result<std::path::PathBuf, String>,
 ) -> LaunchReport {
-    LaunchReport {
+    LaunchReport::wrap(frame::LaunchReportValue {
         zone,
         common_mp,
         zone_ff,
         sim_gap: "map loading has not reached clipmap yet".into(),
         prediction_metrics: None,
         world_report: vec!["queued background zone walk".into()],
-    }
+    })
 }
 
 fn resolve_zone(games: &asset_transport::GamesRoot, requested: &str) -> ResolveZoneOutput {
@@ -77,11 +79,11 @@ fn insert_loading_chrome(
 ) {
     diag::info!(Ui, "loading: map={zone} mode={}", mode.token());
     commands.insert_resource(
-        LoadingScreen::new(progress, title, mode.display_name().to_owned())
-            .with_worlds(worlds.iter().map(|world| world.title.clone()).collect()),
+        frame::FrameValue::wrap(LoadingScreen::new(progress, title, mode.display_name().to_owned())
+            .with_worlds(worlds.iter().map(|world| world.title.clone()).collect())),
     );
     if let Ok(path) = zone_ff {
-        commands.insert_resource(LoadingPreviewSource {
+        commands.insert_resource(frame::FrameValue::wrap(LoadingPreviewSource {
             path,
             map_name: zone.to_owned(),
             more: worlds
@@ -89,16 +91,11 @@ fn insert_loading_chrome(
                 .skip(1)
                 .filter_map(|world| Some((world.zone_ff?, world.zone)))
                 .collect(),
-        });
+        }));
     }
-    commands.insert_resource({
-        let mut layers = UiLayers::default();
-        layers.show_only([UiLayer::Loading, UiLayer::Overlay]);
-        layers
-    });
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct MenuScreenTransition<'w> {
     class_overlay: ResMut<'w, ClassSelectOverlayOpen>,
     app_screen: ResMut<'w, AppScreen>,
@@ -111,12 +108,12 @@ impl MenuScreenTransition<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SessionLoadingOverlay<'w, 's> {
     commands: Commands<'w, 's>,
     menu_screen: MenuScreenTransition<'w>,
     identity: Option<ResMut<'w, LaunchIdentity>>,
-    window: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
+    window: Option<ResMut<'w, WindowRuntime>>,
 }
 
 impl SessionLoadingOverlay<'_, '_> {
@@ -124,8 +121,8 @@ impl SessionLoadingOverlay<'_, '_> {
         mut self,
         mut approved: MessageReader<MapLoadApproved>,
         mode: Option<Res<sim::HostGameModeSelection>>,
-        loading: Option<Res<LoadingScreen>>,
-        request: Option<Res<MatchLoadRequest>>,
+        loading: Option<Res<frame::FrameValue<LoadingScreen>>>,
+        request: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
         transition: Res<session::SessionSwapRequest>,
     ) {
         let Some(fact) = approved.read().last() else {
@@ -155,12 +152,17 @@ impl SessionLoadingOverlay<'_, '_> {
         }
         let probe = launch_report(zone.clone(), common_mp, zone_ff.clone());
         let progress = request
-            .as_ref()
+            .as_deref()
+            .and_then(|state| state.request.as_ref())
             .map(|r| r.progress.clone())
             .unwrap_or_else(LoadProgress::default);
 
         identity.zone = zone.clone();
-        if let Ok(mut window) = self.window.single_mut() {
+        if let Some(window) = self
+            .window
+            .as_deref_mut()
+            .map(|runtime| &mut runtime.window)
+        {
             window.title = format!("iw4l — {zone}");
         }
         self.menu_screen.show(AppScreen::Loading);
@@ -184,8 +186,8 @@ pub(crate) fn begin_load_from_session(
     overlay: SessionLoadingOverlay,
     approved: MessageReader<MapLoadApproved>,
     mode: Option<Res<sim::HostGameModeSelection>>,
-    loading: Option<Res<LoadingScreen>>,
-    request: Option<Res<MatchLoadRequest>>,
+    loading: Option<Res<frame::FrameValue<LoadingScreen>>>,
+    request: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     transition: Res<session::SessionSwapRequest>,
 ) {
     overlay.begin(approved, mode, loading, request, transition);
@@ -197,15 +199,16 @@ pub(crate) fn begin_load_from_session(
 )]
 pub(crate) fn restore_menu_on_return(
     mut commands: Commands,
-    mut returned: MessageReader<StateTransitionEvent<frame::MatchScope>>,
+    returned: Res<frame::LifecycleEvents>,
+    mut returned_cursor: Local<frame::TransitionCursor>,
     mut menu_screen: MenuScreenTransition,
     mut maps: ResMut<MenuMapList>,
     identity: Option<Res<LaunchIdentity>>,
     chrome: Query<Entity, Or<(With<LoadingRoot>, With<LoadingCamera>)>>,
     overlay_cams: Query<Entity, With<OverlayUiCamera>>,
 ) {
-    if !returned
-        .read()
+    if !returned.scope
+        .read(&mut returned_cursor)
         .any(|event| event.exited.is_some() && event.entered == Some(frame::MatchScope::Absent))
     {
         return;
@@ -222,68 +225,46 @@ pub(crate) fn restore_menu_on_return(
     diag::lifecycle_boundary("menu_interactive", "");
 }
 
-#[derive(Resource)]
-struct MenuStringsPrepare(Task<Option<LocalizeCatalog>>);
-
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn start_menu_strings_prepare(
-    loc: Res<LocalizeCatalog>,
-    running: Option<Res<MenuStringsPrepare>>,
-    root: Option<Res<crate::UiAssetRoot>>,
-    loading: (
-        Option<Res<assets::MatchLoadBusy>>,
-        Option<Res<MatchLoadRequest>>,
-        Option<Res<assets::MatchLoadAccepted>>,
-    ),
-    scope: Res<State<frame::MatchScope>>,
-    mut commands: Commands,
-) {
-    if !loc.is_empty() || running.is_some() {
-        return;
-    }
-    let (busy, request, accepted) = loading;
-    if busy.is_some_and(|busy| busy.0)
-        || request.is_some()
-        || accepted.is_some()
-        || *scope.get() == frame::MatchScope::Loading
-    {
-        return;
-    }
-    let Some(root) = root.as_ref().and_then(|root| root.0.clone()) else {
-        return;
-    };
-    let task = AsyncComputeTaskPool::get().spawn(async move {
-        match load_localized_strings_for_zone(&GamesRoot(root), "iw4:code_post_gfx_mp") {
-            Ok(catalog) => Some(catalog),
-            Err(error) => {
-                diag::warn!(Ui, "menu: localize: {error}");
-                None
-            }
-        }
-    });
-    commands.insert_resource(MenuStringsPrepare(task));
+#[derive(Default)]
+pub struct MenuStringsRuntime {
+    task: Option<Task<Option<LocalizeCatalog>>>,
 }
 
-fn install_menu_strings_prepare(
-    mut prepare: Option<ResMut<MenuStringsPrepare>>,
-    mut loc: ResMut<LocalizeCatalog>,
-    mut commands: Commands,
-) {
-    let Some(prepare) = prepare.as_deref_mut() else {
-        return;
-    };
-    let Some(built) = future::block_on(future::poll_once(&mut prepare.0)) else {
-        return;
-    };
-    commands.remove_resource::<MenuStringsPrepare>();
-    let Some(built) = built else {
-        return;
-    };
-    diag::info!(Ui, "menu: {} localize keys resident", built.len());
-    *loc = built;
+impl MenuStringsRuntime {
+    pub fn update(&mut self, world: &mut World) {
+        let Some(loc) = world.get_resource::<frame::FrameValue<assets::FrontendContent>>() else {
+            return;
+        };
+        if loc.strings.is_empty()
+            && self.task.is_none()
+            && !world.get_resource::<frame::FrameValue<assets::LoadRuntime>>()
+                .is_some_and(|state| state.pending())
+            && world.get_resource::<frame::LifecycleState>()
+                .is_some_and(|scope| scope.scope != frame::MatchScope::Loading)
+            && let Some(root) = world.get_resource::<crate::UiAssetRoot>().and_then(|root| root.0.clone())
+        {
+            self.task = Some(assets::spawn_load(async move {
+                match load_localized_strings_for_zone(&GamesRoot(root), "iw4:code_post_gfx_mp") {
+                    Ok(catalog) => Some(catalog),
+                    Err(error) => {
+                        diag::warn!(Ui, "menu: localize: {error}");
+                        None
+                    }
+                }
+            }));
+        }
+        let Some(task) = self.task.as_mut() else {
+            return;
+        };
+        let Some(built) = future::block_on(future::poll_once(task)) else {
+            return;
+        };
+        self.task = None;
+        if let Some(built) = built {
+            diag::info!(Ui, "menu: {} localize keys resident", built.len());
+            world.resource_mut::<frame::FrameValue<assets::FrontendContent>>().strings = built;
+        }
+    }
 }
 
 pub(crate) fn register_menu_load_systems(app: &mut App) {
@@ -292,11 +273,8 @@ pub(crate) fn register_menu_load_systems(app: &mut App) {
         (
             begin_load_from_session,
             restore_menu_on_return.after(begin_load_from_session),
-            start_menu_strings_prepare,
-            install_menu_strings_prepare.after(start_menu_strings_prepare),
         )
-            .after(assets::MapLoadApproval)
-            .before(assets::MatchLoadDispatch)
+            .after(session::MapLoadApproval)
             .in_set(ClientSet::Load),
     );
 }

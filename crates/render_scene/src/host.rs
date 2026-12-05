@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use dpvs_iw4::set_scene_ent_part_bit;
 use lighting_iw4::{
     SPOT_SHADOW_ENTITY_ORIGIN_TRACK_ENTS, SPOT_SHADOW_ENTITY_RELINK_THRESH_SQ, SpotShadowSceneSlot,

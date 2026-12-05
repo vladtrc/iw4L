@@ -1,3 +1,5 @@
+use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
+use render_scene::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -6,11 +8,9 @@ use asset_core::FamilyId;
 use asset_game::{BloodOverlayAssets, HUD_CHROME_MENUS, MenuCatalog};
 use asset_material::{TS_2D, TS_COLOR_MAP};
 use assets::{NamespaceTrees, SessionCompass};
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
-use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+use bevy_ecs::prelude::*;
 use gamemode_iw4::DAMAGE_FEEDBACK_SHADER;
+use gpu_core::wgpu::{Extent3d, TextureDimension, TextureFormat};
 use hud_iw4::{COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_RADAR_LINE_IMAGE};
 
 pub const HUD_CHROME_NAMESPACE: FamilyId = FamilyId::IW4;
@@ -53,8 +53,6 @@ impl HudSampling {
 }
 
 type IwdKey = (FamilyId, String, HudSampling, Option<u8>);
-
-type ZoneKey = (String, HudSampling, Option<u8>);
 
 type CachedRgba = Option<(u32, u32, Vec<u8>)>;
 
@@ -113,33 +111,8 @@ fn blood_material_binding(
     })
 }
 
-fn make_image(
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
-    sampling: HudSampling,
-    sampler: Option<u8>,
-) -> Image {
-    let mut image = Image::new(
-        Extent3d {
-            width,
-            height,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        rgba,
-        sampling.texture_format(),
-        RenderAssetUsages::default(),
-    );
-    if let Some(state) = sampler {
-        image.sampler = ImageSampler::Descriptor(asset_material::sampler_from_iw4(state, 1, false));
-    }
-    image
-}
-
 #[derive(Resource, Default)]
 pub struct HudImages {
-    controller_icons: HashMap<String, Handle<Image>>,
     ui_images: asset_material::UiImagePublication,
     games_root: PathBuf,
 
@@ -147,10 +120,9 @@ pub struct HudImages {
     adopted_zone: Option<PathBuf>,
 
     map_namespace: Option<FamilyId>,
-    by_name: HashMap<IwdKey, Option<Handle<Image>>>,
+    native_images: HashMap<IwdKey, Option<TextureHandle>>,
     rgba_by_name: HashMap<(FamilyId, String), CachedRgba>,
     zone_rgba: HashMap<String, (u32, u32, Arc<Vec<u8>>)>,
-    zone_handles: HashMap<ZoneKey, Handle<Image>>,
     zone_image_name: HashMap<String, String>,
     material_images: HashMap<String, String>,
     zone_states: HashMap<String, Option<render_material::CompiledPassState>>,
@@ -163,15 +135,57 @@ pub struct HudImages {
     iwd_warmed: bool,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+/// Device and queue access for the native HUD texture publication.
+#[derive(bevy_ecs::system::SystemParam)]
+pub struct HudGpuAccess<'w> {
+    device: Res<'w, NativeDevice>,
+    queue: Res<'w, NativeQueue>,
+}
+
+impl HudGpuAccess<'_> {
+    pub(crate) fn upload(
+        &self,
+        width: u32,
+        height: u32,
+        rgba: Vec<u8>,
+        sampling: HudSampling,
+        sampler: Option<u8>,
+    ) -> TextureHandle {
+        let data = asset_material::TextureData::new(
+            Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            TextureDimension::D2,
+            rgba,
+            sampling.texture_format(),
+            false,
+        );
+        NativeTexture::upload(
+            self.device.wgpu_device(),
+            &self.queue,
+            TextureUpload {
+                descriptor: data.texture_descriptor,
+                data: data.data,
+                data_order: data.data_order,
+                view: data.texture_view_descriptor,
+                sampler: sampler.map(|state| asset_material::sampler_from_iw4(state, 1, false)),
+                retain_cpu: false,
+            },
+        )
+    }
+}
+
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct HudImageLoader<'w> {
     cache: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: HudGpuAccess<'w>,
 }
 
 impl HudImageLoader<'_> {
-    pub(crate) fn load(&mut self, namespace: FamilyId, material: &str) -> Option<Handle<Image>> {
-        self.cache.get(namespace, material, &mut self.images)
+    pub(crate) fn load(&mut self, namespace: FamilyId, material: &str) -> Option<TextureHandle> {
+        self.cache.get_native(namespace, material, &self.gpu)
     }
 
     pub(crate) fn zone_image_name(&self, material: &str) -> Option<&str> {
@@ -189,7 +203,7 @@ impl HudImages {
             return;
         }
         self.ui_images = publication.clone();
-        self.by_name.clear();
+        self.native_images.clear();
         self.rgba_by_name.clear();
         self.iwd_warmed = false;
     }
@@ -201,7 +215,7 @@ impl HudImages {
         self.games_root = root.to_path_buf();
         self.trees = NamespaceTrees::discover(&asset_transport::GamesRoot(self.games_root.clone()));
         self.adopted_zone = None;
-        self.by_name.clear();
+        self.native_images.clear();
         self.rgba_by_name.clear();
         self.zone_uploaded = false;
         self.iwd_warmed = false;
@@ -223,7 +237,7 @@ impl HudImages {
         }
         self.trees = trees;
         self.map_namespace = Some(namespace);
-        self.by_name.clear();
+        self.native_images.clear();
         self.rgba_by_name.clear();
         self.iwd_warmed = false;
         self.log_trees();
@@ -245,7 +259,6 @@ impl HudImages {
 
     pub fn clear_zone_catalog(&mut self) {
         self.zone_rgba.clear();
-        self.zone_handles.clear();
         self.zone_image_name.clear();
         self.material_images.clear();
         self.zone_states.clear();
@@ -255,7 +268,7 @@ impl HudImages {
         self.zone_installed = false;
         self.zone_identity = None;
         self.zone_uploaded = false;
-        self.by_name.clear();
+        self.native_images.clear();
         self.rgba_by_name.clear();
         self.iwd_warmed = false;
     }
@@ -336,8 +349,7 @@ impl HudImages {
                 .insert(key.clone(), (atlas.width, atlas.height, atlas.rgba.clone()));
             self.zone_image_name
                 .insert(key.clone(), atlas.image.clone());
-            self.zone_handles.retain(|(name, _, _), _| name != key);
-            self.by_name.retain(|(_, name, _, _), _| name != key);
+            self.native_images.retain(|(_, name, _, _), _| name != key);
             self.rgba_by_name.retain(|(_, name), _| name != key);
         }
     }
@@ -380,21 +392,12 @@ impl HudImages {
         }
     }
 
-    pub fn get(
-        &mut self,
-        ns: FamilyId,
-        name: &str,
-        images: &mut Assets<Image>,
-    ) -> Option<Handle<Image>> {
-        self.get_sampled(ns, name, HudSampling::Color, images)
-    }
-
     pub(crate) fn get_native(
         &mut self,
         ns: FamilyId,
         name: &str,
-        images: &mut Assets<Image>,
-    ) -> Option<Handle<Image>> {
+        gpu: &HudGpuAccess,
+    ) -> Option<TextureHandle> {
         let srgb = ns == HUD_CHROME_NAMESPACE
             && self
                 .zone_srgb_reads
@@ -404,7 +407,7 @@ impl HudImages {
         let sampler = (ns == HUD_CHROME_NAMESPACE)
             .then(|| self.zone_samplers.get(&cache_key(name)).copied())
             .flatten();
-        self.get_sampled_with_sampler(
+        self.get_sampled_native(
             ns,
             name,
             if srgb {
@@ -413,61 +416,56 @@ impl HudImages {
                 HudSampling::Data
             },
             sampler,
-            images,
+            gpu,
         )
     }
 
-    pub fn get_sampled(
-        &mut self,
-        ns: FamilyId,
-        name: &str,
-        sampling: HudSampling,
-        images: &mut Assets<Image>,
-    ) -> Option<Handle<Image>> {
-        self.get_sampled_with_sampler(ns, name, sampling, None, images)
-    }
-
-    pub(crate) fn get_sampled_with_sampler(
+    pub(crate) fn get_sampled_native(
         &mut self,
         ns: FamilyId,
         name: &str,
         sampling: HudSampling,
         sampler: Option<u8>,
-        images: &mut Assets<Image>,
-    ) -> Option<Handle<Image>> {
-        if let Some(icon) = frame::ControllerIcon::ALL
+        gpu: &HudGpuAccess,
+    ) -> Option<TextureHandle> {
+        let icon = frame::ControllerIcon::ALL
             .into_iter()
-            .find(|icon| icon.material() == name)
-        {
-            let handle = self
-                .controller_icons
-                .entry(name.to_owned())
-                .or_insert_with(|| {
-                    images.add(make_image(
-                        crate::controller_icons::SIZE,
-                        crate::controller_icons::SIZE,
-                        crate::controller_icons::rasterize(icon),
-                        HudSampling::Color,
-                        None,
-                    ))
-                });
-            return Some(handle.clone());
-        }
+            .find(|icon| icon.material() == name);
+        let (sampling, sampler) = if icon.is_some() {
+            (HudSampling::Color, None)
+        } else {
+            (sampling, sampler)
+        };
         let key = iwd_key(ns, name, sampling, sampler);
-        if ns == HUD_CHROME_NAMESPACE && self.zone_states.get(&key.1) == Some(&None) {
+        if icon.is_none()
+            && ns == HUD_CHROME_NAMESPACE
+            && self.zone_states.get(&key.1) == Some(&None)
+        {
             return None;
         }
-        if let Some(cached) = self.by_name.get(&key) {
+        if let Some(cached) = self.native_images.get(&key)
+            && cached
+                .as_ref()
+                .is_none_or(|image| image.belongs_to(gpu.device.wgpu_device()))
+        {
             return cached.clone();
         }
-        if ns == HUD_CHROME_NAMESPACE
-            && let Some(handle) = self.upload_zone(name, sampling, sampler, images)
+        let decoded = if let Some(icon) = icon {
+            Some((
+                crate::controller_icons::SIZE,
+                crate::controller_icons::SIZE,
+                crate::controller_icons::rasterize(icon),
+            ))
+        } else if ns == HUD_CHROME_NAMESPACE
+            && let Some((w, h, rgba)) = self.zone_lookup(name)
         {
-            return Some(handle);
-        }
-        let decoded = self.decode_iwd(ns, name, sampling, sampler, images);
-        self.by_name.insert(key, decoded.clone());
-        decoded
+            Some((w, h, rgba.as_ref().clone()))
+        } else {
+            self.decode_iwd_rgba(ns, name)
+        };
+        let uploaded = decoded.map(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
+        self.native_images.insert(key, uploaded.clone());
+        uploaded
     }
 
     pub fn ensure_rgba(&mut self, ns: FamilyId, name: &str) {
@@ -498,11 +496,11 @@ impl HudImages {
 
     pub fn warm_present_stems(
         &mut self,
-        images: &mut Assets<Image>,
+        gpu: &HudGpuAccess,
         catalog: Option<&MenuCatalog>,
         compass: Option<&SessionCompass>,
     ) {
-        self.upload_pending_zone(images);
+        self.upload_pending_zone(gpu);
         if self.iwd_warmed {
             return;
         }
@@ -518,7 +516,7 @@ impl HudImages {
         for (name, sampling, sampler) in [
             (
                 blood_assets.color,
-                HudSampling::Color,
+                HudSampling::Data,
                 blood.map(|b| b.color_sampler),
             ),
             (
@@ -534,25 +532,19 @@ impl HudImages {
             (COMPASS_ENEMY_FIRING_PING_IMAGE, HudSampling::Color, None),
             (COMPASS_RADAR_LINE_IMAGE, HudSampling::Color, None),
         ] {
-            let _ = self.get_sampled_with_sampler(
-                HUD_CHROME_NAMESPACE,
-                name,
-                sampling,
-                sampler,
-                images,
-            );
+            let _ = self.get_sampled_native(HUD_CHROME_NAMESPACE, name, sampling, sampler, gpu);
         }
         if let Some(compass) = compass
             && let Some(name) = compass.declaration.image.as_deref()
             && let Some(ns) = self.map_namespace
         {
-            let _ = self.get(ns, name, images);
+            let _ = self.get_native(ns, name, gpu);
             self.ensure_rgba(ns, name);
         }
         if let Some(catalog) = catalog {
             for font in catalog.fonts.values() {
                 if !font.material.is_empty() {
-                    let _ = self.get(HUD_CHROME_NAMESPACE, &font.material, images);
+                    let _ = self.get_native(HUD_CHROME_NAMESPACE, &font.material, gpu);
                 }
             }
             for menu_name in HUD_CHROME_MENUS {
@@ -560,11 +552,11 @@ impl HudImages {
                     continue;
                 };
                 if !menu.window_background.is_empty() {
-                    let _ = self.get(HUD_CHROME_NAMESPACE, &menu.window_background, images);
+                    let _ = self.get_native(HUD_CHROME_NAMESPACE, &menu.window_background, gpu);
                 }
                 for item in &menu.items {
                     if !item.background.is_empty() {
-                        let _ = self.get(HUD_CHROME_NAMESPACE, &item.background, images);
+                        let _ = self.get_native(HUD_CHROME_NAMESPACE, &item.background, gpu);
                     }
                 }
             }
@@ -572,7 +564,7 @@ impl HudImages {
         self.iwd_warmed = true;
     }
 
-    fn upload_pending_zone(&mut self, images: &mut Assets<Image>) {
+    fn upload_pending_zone(&mut self, gpu: &HudGpuAccess) {
         if self.zone_uploaded || !self.zone_installed {
             return;
         }
@@ -591,22 +583,9 @@ impl HudImages {
             } else {
                 None
             };
-            let _ = self.upload_zone(&key, sampling, sampler, images);
+            let _ = self.get_sampled_native(HUD_CHROME_NAMESPACE, &key, sampling, sampler, gpu);
         }
         self.zone_uploaded = true;
-    }
-
-    fn decode_iwd(
-        &self,
-        ns: FamilyId,
-        name: &str,
-        sampling: HudSampling,
-        sampler: Option<u8>,
-        images: &mut Assets<Image>,
-    ) -> Option<Handle<Image>> {
-        self.decode_iwd_rgba(ns, name).map(|(width, height, rgba)| {
-            images.add(make_image(width, height, rgba, sampling, sampler))
-        })
     }
 
     fn decode_iwd_rgba(&self, ns: FamilyId, name: &str) -> CachedRgba {
@@ -637,28 +616,5 @@ impl HudImages {
 
     fn zone_lookup(&self, name: &str) -> Option<(u32, u32, Arc<Vec<u8>>)> {
         self.zone_rgba.get(&cache_key(name)).cloned()
-    }
-
-    fn upload_zone(
-        &mut self,
-        name: &str,
-        sampling: HudSampling,
-        sampler: Option<u8>,
-        images: &mut Assets<Image>,
-    ) -> Option<Handle<Image>> {
-        let key = (cache_key(name), sampling, sampler);
-        if let Some(handle) = self.zone_handles.get(&key) {
-            return Some(handle.clone());
-        }
-        let (width, height, rgba) = self.zone_lookup(name)?;
-        let handle = images.add(make_image(
-            width,
-            height,
-            rgba.as_ref().clone(),
-            sampling,
-            sampler,
-        ));
-        self.zone_handles.insert(key, handle.clone());
-        Some(handle)
     }
 }

@@ -1,6 +1,7 @@
 use std::time::Instant;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
 use crate::schedule::ClientSet;
 use frame::ClientEdge;

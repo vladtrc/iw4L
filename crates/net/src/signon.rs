@@ -1,5 +1,5 @@
-use bevy::prelude::DetectChanges;
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::DetectChanges;
+use bevy_ecs::prelude::Resource;
 use frame::{AdmissionKey, InstalledMatch, MatchKey, RuntimeRole};
 use sim::ClientId;
 
@@ -262,10 +262,10 @@ pub fn live_match_key(bridge: Option<&MasterBridge>) -> MatchKey {
 }
 
 pub fn drive_client_admission_facts(
-    mut admission: bevy::prelude::ResMut<ClientAdmission>,
-    installed: Option<bevy::prelude::Res<InstalledMatch>>,
-    link: Option<bevy::prelude::Res<UdpClientLink>>,
-    bridge: Option<bevy::prelude::Res<MasterBridge>>,
+    mut admission: bevy_ecs::prelude::ResMut<ClientAdmission>,
+    installed: Option<bevy_ecs::prelude::Res<InstalledMatch>>,
+    link: Option<bevy_ecs::prelude::Res<UdpClientLink>>,
+    bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
 ) {
     let previous_install = admission.core.installed();
     if let Some(fact) = installed.filter(|fact| fact.is_added()) {
@@ -328,13 +328,13 @@ impl SignonBridgeObservation {
 }
 
 pub fn drive_signon(
-    dvars: bevy::prelude::Res<frame::UiMenuDvars>,
-    mut signon: bevy::prelude::ResMut<SignonState>,
-    mut admission: bevy::prelude::ResMut<ClientAdmission>,
-    role: bevy::prelude::Res<RuntimeRole>,
-    link: Option<bevy::prelude::Res<UdpClientLink>>,
-    bridge: Option<bevy::prelude::Res<MasterBridge>>,
-    mut observation: bevy::prelude::Local<SignonBridgeObservation>,
+    dvars: bevy_ecs::prelude::Res<frame::UiMenuDvars>,
+    mut signon: bevy_ecs::prelude::ResMut<SignonState>,
+    mut admission: bevy_ecs::prelude::ResMut<ClientAdmission>,
+    role: bevy_ecs::prelude::Res<RuntimeRole>,
+    link: Option<bevy_ecs::prelude::Res<UdpClientLink>>,
+    bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
+    mut observation: bevy_ecs::prelude::Local<SignonBridgeObservation>,
 ) {
     if dvars.get("ui_password_pending") == Some("1") {
         return;
@@ -404,28 +404,28 @@ pub fn drive_signon(
     signon.set_phase(next);
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub struct MapLoadReporter<'w, 's> {
-    hold: Option<bevy::prelude::Res<'w, crate::AuthorityLoadHold>>,
-    defer: Option<bevy::prelude::Res<'w, DeferHostWorldReady>>,
-    sent: bevy::prelude::Local<'s, Option<(u64, u32)>>,
-    deferred: bevy::prelude::Local<'s, bool>,
-    withheld: bevy::prelude::Local<'s, bool>,
+    hold: Option<bevy_ecs::prelude::Res<'w, crate::AuthorityLoadHold>>,
+    defer: Option<bevy_ecs::prelude::Res<'w, DeferHostWorldReady>>,
+    sent: bevy_ecs::prelude::Local<'s, Option<(u64, u32)>>,
+    deferred: bevy_ecs::prelude::Local<'s, bool>,
+    withheld: bevy_ecs::prelude::Local<'s, bool>,
 }
 
 impl MapLoadReporter<'_, '_> {
     fn drive(
         mut self,
-        bridge: Option<bevy::prelude::Res<MasterBridge>>,
-        descriptor: Option<bevy::prelude::Res<crate::MatchDescriptor>>,
-        has_world: Option<bevy::prelude::Res<bevy::prelude::State<frame::MatchScope>>>,
-        admission: Option<bevy::prelude::Res<ClientAdmission>>,
-        signon: bevy::prelude::Res<SignonState>,
+        bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
+        descriptor: Option<bevy_ecs::prelude::Res<crate::MatchDescriptor>>,
+        has_world: Option<bevy_ecs::prelude::Res<frame::LifecycleState>>,
+        admission: Option<bevy_ecs::prelude::Res<ClientAdmission>>,
+        signon: bevy_ecs::prelude::Res<SignonState>,
     ) {
         let Some(bridge) = bridge else {
             return;
         };
-        let installed = has_world.is_some_and(|world| *world.get() == frame::MatchScope::Live);
+        let installed = has_world.is_some_and(|world| world.scope == frame::MatchScope::Live);
         let hold = self.hold.is_some_and(|hold| hold.0);
         let live = live_match_key(Some(&bridge));
         let belongs = admission.as_ref().is_some_and(|admission| {
@@ -542,20 +542,20 @@ impl MapLoadReporter<'_, '_> {
 
 pub fn drive_map_loaded(
     reporter: MapLoadReporter,
-    bridge: Option<bevy::prelude::Res<MasterBridge>>,
-    descriptor: Option<bevy::prelude::Res<crate::MatchDescriptor>>,
-    has_world: Option<bevy::prelude::Res<bevy::prelude::State<frame::MatchScope>>>,
-    admission: Option<bevy::prelude::Res<ClientAdmission>>,
-    signon: bevy::prelude::Res<SignonState>,
+    bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
+    descriptor: Option<bevy_ecs::prelude::Res<crate::MatchDescriptor>>,
+    has_world: Option<bevy_ecs::prelude::Res<frame::LifecycleState>>,
+    admission: Option<bevy_ecs::prelude::Res<ClientAdmission>>,
+    signon: bevy_ecs::prelude::Res<SignonState>,
 ) {
     reporter.drive(bridge, descriptor, has_world, admission, signon);
 }
 
 pub fn drive_match_boundary(
-    mut hub: Option<bevy::prelude::ResMut<crate::transport::udp_session::UdpAuthorityHub>>,
-    mut link: Option<bevy::prelude::ResMut<UdpClientLink>>,
-    bridge: Option<bevy::prelude::Res<MasterBridge>>,
-    mut live: bevy::prelude::Local<bool>,
+    mut hub: Option<bevy_ecs::prelude::ResMut<crate::transport::udp_session::UdpAuthorityHub>>,
+    mut link: Option<bevy_ecs::prelude::ResMut<UdpClientLink>>,
+    bridge: Option<bevy_ecs::prelude::Res<MasterBridge>>,
+    mut live: bevy_ecs::prelude::Local<bool>,
 ) {
     let in_match = bridge
         .as_ref()
@@ -573,9 +573,9 @@ pub fn drive_match_boundary(
 }
 
 pub(crate) fn release_match_protocol(
-    mut admission: bevy::prelude::ResMut<ClientAdmission>,
-    mut hub: Option<bevy::prelude::ResMut<crate::transport::udp_session::UdpAuthorityHub>>,
-    mut link: Option<bevy::prelude::ResMut<UdpClientLink>>,
+    mut admission: bevy_ecs::prelude::ResMut<ClientAdmission>,
+    mut hub: Option<bevy_ecs::prelude::ResMut<crate::transport::udp_session::UdpAuthorityHub>>,
+    mut link: Option<bevy_ecs::prelude::ResMut<UdpClientLink>>,
 ) {
     admission.core.retire_match();
     if let Some(hub) = hub.as_mut() {

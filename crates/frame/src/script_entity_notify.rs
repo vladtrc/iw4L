@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 
 #[derive(EntityEvent, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BeginKillcam {

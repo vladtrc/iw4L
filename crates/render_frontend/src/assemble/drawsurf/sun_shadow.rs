@@ -1,4 +1,4 @@
-use bevy::prelude::DetectChangesMut;
+use bevy_ecs::prelude::DetectChangesMut;
 
 pub use super::sun_shadow_clip::{
     SunShadowClipInput, SunShadowFrustumRays, sun_shadow_clip_planes, sun_shadow_frustum_rays,
@@ -152,10 +152,10 @@ pub fn sun_shadowmap_pixel_adjust(profile: SunShadowAtlasProfile) -> [f32; 4] {
 }
 
 pub fn sun_shadow_lookup_matrix(
-    view_projection: bevy::math::Mat4,
+    view_projection: glam::Mat4,
     partition_fraction: [f32; 4],
     profile: SunShadowAtlasProfile,
-) -> bevy::math::Mat4 {
+) -> glam::Mat4 {
     let partition = profile.partition_size() as f32;
     let atlas_width = profile.atlas_width() as f32;
     let atlas_columns = profile.atlas_columns() as f32;
@@ -176,7 +176,7 @@ pub fn sun_shadow_lookup_matrix(
         out[2][i] = vp_2i;
         out[3][i] = partition_fraction[i];
     }
-    bevy::math::Mat4::from_cols_array_2d(&out)
+    glam::Mat4::from_cols_array_2d(&out)
 }
 
 pub const SUN_SHADOW_STAND_EYE_TO_FEET: f32 = 60.0;
@@ -203,22 +203,22 @@ pub fn sun_shadow_forward_from_light_dir(dir: [f32; 3]) -> [f32; 3] {
 pub const SUN_AXIS_HELPER_Z_MAX: f32 = 0.9;
 
 pub fn sun_shadow_packed_axes_from_light_dir(dir: [f32; 3]) -> [[f32; 3]; 3] {
-    let dir = bevy::math::Vec3::from_array(dir);
+    let dir = glam::Vec3::from_array(dir);
     let dir = if dir.length_squared() > 1e-12 {
         dir.normalize()
     } else {
-        bevy::math::Vec3::Z
+        glam::Vec3::Z
     };
     let helper = if dir.z.abs() <= SUN_AXIS_HELPER_Z_MAX {
-        bevy::math::Vec3::Z
+        glam::Vec3::Z
     } else {
-        bevy::math::Vec3::X
+        glam::Vec3::X
     };
     let axis0 = helper.cross(dir);
     let axis0 = if axis0.length_squared() > 1e-12 {
         axis0.normalize()
     } else {
-        bevy::math::Vec3::X
+        glam::Vec3::X
     };
     let axis1 = dir.cross(axis0);
     [axis0.to_array(), axis1.to_array(), dir.to_array()]
@@ -231,25 +231,25 @@ pub fn sun_axes_from_dir(direction: [f32; 3]) -> [[f32; 3]; 3] {
 
 pub fn sun_axes_from_light_dir(dir: [f32; 3]) -> [[f32; 3]; 3] {
     let packed = sun_shadow_packed_axes_from_light_dir(dir);
-    let axis0 = bevy::math::Vec3::from_array(packed[0]);
-    let axis1 = bevy::math::Vec3::from_array(packed[1]);
-    let axis2 = bevy::math::Vec3::from_array(packed[2]);
+    let axis0 = glam::Vec3::from_array(packed[0]);
+    let axis1 = glam::Vec3::from_array(packed[1]);
+    let axis2 = glam::Vec3::from_array(packed[2]);
     [(-axis2).to_array(), (-axis0).to_array(), axis1.to_array()]
 }
 
 pub fn sun_shadow_view_matrix(
     sun_axes: [[f32; 3]; 3],
     snapped_sun_proj: [f32; 2],
-) -> bevy::math::Mat4 {
-    let right = bevy::math::Vec3::from_array(sun_axes[1]);
-    let up = bevy::math::Vec3::from_array(sun_axes[2]);
-    let forward = bevy::math::Vec3::from_array(sun_axes[0]);
+) -> glam::Mat4 {
+    let right = glam::Vec3::from_array(sun_axes[1]);
+    let up = glam::Vec3::from_array(sun_axes[2]);
+    let forward = glam::Vec3::from_array(sun_axes[0]);
     let x = -right;
-    bevy::math::Mat4::from_cols(
-        bevy::math::Vec4::new(x.x, up.x, forward.x, 0.0),
-        bevy::math::Vec4::new(x.y, up.y, forward.y, 0.0),
-        bevy::math::Vec4::new(x.z, up.z, forward.z, 0.0),
-        bevy::math::Vec4::new(-snapped_sun_proj[0], -snapped_sun_proj[1], 0.0, 1.0),
+    glam::Mat4::from_cols(
+        glam::Vec4::new(x.x, up.x, forward.x, 0.0),
+        glam::Vec4::new(x.y, up.y, forward.y, 0.0),
+        glam::Vec4::new(x.z, up.z, forward.z, 0.0),
+        glam::Vec4::new(-snapped_sun_proj[0], -snapped_sun_proj[1], 0.0, 1.0),
     )
 }
 
@@ -258,16 +258,16 @@ pub fn sun_shadow_ortho_projection(
     sample_size: f32,
     near_clip: f32,
     far_clip: f32,
-) -> bevy::math::Mat4 {
+) -> glam::Mat4 {
     let extents = sample_size * SUN_SHADOW_SAMPLE_EXTENT_PIXELS;
     let m00 = 2.0 / extents;
     let m22 = sun_shadow_projection_m22(near_clip, far_clip);
     let m32 = sun_shadow_projection_m32(near_clip, far_clip);
-    bevy::math::Mat4::from_cols(
-        bevy::math::Vec4::new(m00, 0.0, 0.0, 0.0),
-        bevy::math::Vec4::new(0.0, m00, 0.0, 0.0),
-        bevy::math::Vec4::new(0.0, 0.0, m22, 0.0),
-        bevy::math::Vec4::new(snapped_clip[0], snapped_clip[1], m32, 1.0),
+    glam::Mat4::from_cols(
+        glam::Vec4::new(m00, 0.0, 0.0, 0.0),
+        glam::Vec4::new(0.0, m00, 0.0, 0.0),
+        glam::Vec4::new(0.0, 0.0, m22, 0.0),
+        glam::Vec4::new(snapped_clip[0], snapped_clip[1], m32, 1.0),
     )
 }
 
@@ -282,9 +282,9 @@ pub fn sun_shadow_projection_m32(near_clip: f32, far_clip: f32) -> f32 {
 }
 
 pub fn view_org_in_sun_proj(origin: [f32; 3], sun_axes: [[f32; 3]; 3]) -> [f32; 2] {
-    let o = bevy::math::Vec3::from_array(origin);
-    let right = bevy::math::Vec3::from_array(sun_axes[1]);
-    let up = bevy::math::Vec3::from_array(sun_axes[2]);
+    let o = glam::Vec3::from_array(origin);
+    let right = glam::Vec3::from_array(sun_axes[1]);
+    let up = glam::Vec3::from_array(sun_axes[2]);
     [-o.dot(right), o.dot(up)]
 }
 
@@ -305,7 +305,7 @@ pub fn scene_extents_along_dir(forward: [f32; 3], mid: [f32; 3], half: [f32; 3])
     (center - extent, center + extent)
 }
 
-pub fn tan_half_fov_from_clip(clip_from_view: bevy::math::Mat4) -> (f32, f32) {
+pub fn tan_half_fov_from_clip(clip_from_view: glam::Mat4) -> (f32, f32) {
     let tx = if clip_from_view.x_axis.x.abs() > 1e-12 {
         1.0 / clip_from_view.x_axis.x
     } else {
@@ -341,9 +341,9 @@ struct SunShadowProjectionFit {
 /// The four corner rays of the camera frustum, in the winding the arc
 /// classification expects: adjacent indices share a frustum edge.
 fn sun_shadow_corner_rays(camera: SunShadowCamera) -> [[f32; 3]; 4] {
-    let fwd = bevy::math::Vec3::from_array(camera.forward);
-    let right = bevy::math::Vec3::from_array(camera.right);
-    let up = bevy::math::Vec3::from_array(camera.up);
+    let fwd = glam::Vec3::from_array(camera.forward);
+    let right = glam::Vec3::from_array(camera.right);
+    let up = glam::Vec3::from_array(camera.up);
     let mut rays = [[0.0f32; 3]; 4];
     for (index, (sx, sy)) in [(1.0, 1.0), (-1.0, 1.0), (-1.0, -1.0), (1.0, -1.0)]
         .into_iter()
@@ -365,11 +365,11 @@ fn sun_shadow_projection_fit(
     view_forward: [f32; 3],
     pixels_per_tile: f32,
 ) -> SunShadowProjectionFit {
-    let fwd = bevy::math::Vec3::from_array(view_forward);
+    let fwd = glam::Vec3::from_array(view_forward);
     let min_forward_dot = rays
         .world_rays
         .iter()
-        .map(|ray| bevy::math::Vec3::from_array(*ray).dot(fwd))
+        .map(|ray| glam::Vec3::from_array(*ray).dot(fwd))
         .fold(f32::INFINITY, f32::min);
     let mins = rays.mins;
     let maxs = rays.maxs;
@@ -470,9 +470,9 @@ pub fn forced_fallback_frame(
     let (near_clip, far_clip) = scene_extents_along_dir(axes[0], world_mid, world_half);
     let first_view = sun_shadow_view_matrix(axes, snapped[0]);
     let mut partitions = [SunShadowPartition {
-        clip_from_world: bevy::math::Mat4::IDENTITY,
+        clip_from_world: glam::Mat4::IDENTITY,
         view: first_view,
-        projection: bevy::math::Mat4::IDENTITY,
+        projection: glam::Mat4::IDENTITY,
         polygon_offset: [0.0; 4],
         viewport: SunShadowViewport {
             x: 0,
@@ -527,7 +527,7 @@ pub fn forced_fallback_frame(
     }
 
     let receiver_clip = partitions[0].clip_from_world
-        * bevy::math::Mat4::from_translation(bevy::math::Vec3::from_array(view_origin));
+        * glam::Mat4::from_translation(glam::Vec3::from_array(view_origin));
 
     let partition_fraction = [
         partition_fraction_world[0],
@@ -563,15 +563,15 @@ pub fn sun_shadow_frame_for_view(
     sample_near: f32,
 ) -> SunShadowForcedFrame {
     let world = prepared.view_from_world.inverse();
-    let axis = |local: bevy::math::Vec3| world.transform_vector3(local).normalize_or_zero();
+    let axis = |local: glam::Vec3| world.transform_vector3(local).normalize_or_zero();
     let (tan_half_fov_x, tan_half_fov_y) = tan_half_fov_from_clip(prepared.clip_from_view);
     forced_fallback_frame(
         sun_shadow_forward_from_light_dir(light_direction),
         SunShadowCamera {
             origin: prepared.eye.to_array(),
-            forward: axis(bevy::math::Vec3::NEG_Z).to_array(),
-            right: axis(bevy::math::Vec3::X).to_array(),
-            up: axis(bevy::math::Vec3::Y).to_array(),
+            forward: axis(glam::Vec3::NEG_Z).to_array(),
+            right: axis(glam::Vec3::X).to_array(),
+            up: axis(glam::Vec3::Y).to_array(),
             tan_half_fov_x,
             tan_half_fov_y,
             z_near: prepared.near,
@@ -583,13 +583,13 @@ pub fn sun_shadow_frame_for_view(
 }
 
 pub(crate) fn publish_sun_shadow_frame(
-    dir_light: Option<bevy::prelude::Res<crate::prepare::scene::world::MapDirPrimaryLight>>,
-    prepared: bevy::prelude::Res<crate::prepare::scene::view_parms::PreparedSceneView>,
-    scene: Option<bevy::prelude::Res<crate::prepare::scene::world::WorldScene>>,
-    shadows: bevy::prelude::Res<render_scene::SmEnableDvar>,
-    sun_shadows: bevy::prelude::Res<render_scene::SmSunEnableDvar>,
-    mut published: bevy::prelude::ResMut<render_scene::PreparedSunShadowFrame>,
-    mut previous_world: bevy::prelude::Local<Option<usize>>,
+    dir_light: Option<bevy_ecs::prelude::Res<crate::prepare::scene::world::MapDirPrimaryLight>>,
+    prepared: bevy_ecs::prelude::Res<crate::prepare::scene::view_parms::PreparedSceneView>,
+    scene: Option<bevy_ecs::prelude::Res<crate::prepare::scene::world::WorldScene>>,
+    shadows: bevy_ecs::prelude::Res<render_scene::SmEnableDvar>,
+    sun_shadows: bevy_ecs::prelude::Res<render_scene::SmSunEnableDvar>,
+    mut published: bevy_ecs::prelude::ResMut<render_scene::PreparedSunShadowFrame>,
+    mut previous_world: bevy_ecs::prelude::Local<Option<usize>>,
 ) {
     let enabled = prepared.ready
         && shadows.enabled.unwrap_or(lighting_iw4::SM_ENABLE_DEFAULT)

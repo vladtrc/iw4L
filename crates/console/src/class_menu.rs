@@ -1,5 +1,6 @@
 use asset_core::FamilyId;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{UiMenuDvars, UiMenuRequest};
 use ui::classes::display::{category_label, class_name, label, localized, preview_image};
 use ui::{ClassEditRow, ClassLoadoutCatalog, ClassPickerFolder, SessionClassStore};
@@ -225,7 +226,7 @@ fn open_class_setup(
     state: &mut ClassMenuState,
     store: &mut SessionClassStore,
     player_data: &sim::LocalPlayerData,
-    menus: &mut MessageWriter<UiMenuRequest>,
+    menus: &mut ResMut<frame::UiQueue<UiMenuRequest>>,
 ) {
     if !player_data.custom_class_available(store.selected) {
         store.selected = 0;
@@ -234,7 +235,7 @@ fn open_class_setup(
     menus.write(UiMenuRequest::Open("class_setup".into()));
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ClassEditor<'w, 's> {
     state: Local<'s, ClassMenuState>,
     store: ResMut<'w, SessionClassStore>,
@@ -244,21 +245,22 @@ pub(crate) struct ClassEditor<'w, 's> {
 }
 
 pub(crate) fn route(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut editor: ClassEditor,
     loading: Option<Res<frame::FrontendContentLoading>>,
     menu_state: hud::MenuState,
     loc: (
-        Res<asset_game::LocalizeCatalog>,
-        Option<Res<assets::PreparedLocalizedStrings>>,
+        Res<frame::FrameValue<assets::FrontendContent>>,
+        Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     ),
-    mut menus: MessageWriter<UiMenuRequest>,
+    mut menus: ResMut<frame::UiQueue<UiMenuRequest>>,
     mut echo: crate::feature_dispatch::ConsoleEcho,
 ) {
     let (shell_loc, prepared_loc) = loc;
     let loc = prepared_loc
-        .as_ref()
-        .map_or(&*shell_loc, |strings| &strings.0);
+        .as_deref()
+        .map(|state| &state.strings)
+        .map_or(&shell_loc.strings, |strings| &strings.0);
     if loading.is_none() && menu_state.is_some_and(|menus| menus.is_open("class_loading")) {
         menus.write(UiMenuRequest::Close("class_loading".into()));
         if let Some(reason) = editor.catalog.progression_lock("cac", &editor.player_data) {

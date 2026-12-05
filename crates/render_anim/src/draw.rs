@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use render_frame::SmodelVertex;
 use render_scene::{SmodelPassMaterial, XModelSurfaceDraw};
 

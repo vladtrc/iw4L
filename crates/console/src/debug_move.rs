@@ -1,38 +1,17 @@
 use crate::plugin::WaitKind;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::clock::prelude::*;
+use frame::window::WindowRuntime;
 use net::PresentedSnapshot;
 use sim::{ClientAction, ClientLifecycle, MatchPhase, SpawnPick};
-use ui::UiLayer;
+use ui::native_ui::{
+    NativeUi, NativeUiFont,
+    canvas::{Canvas, text_width},
+};
 
 use crate::feature_dispatch::DebugPosOverlay;
-use crate::{ConsoleCommand, ConsoleDispatch, ConsoleLine, ConsoleRegistry, plugin::WaitMovePose};
-
-#[derive(Component)]
-pub(crate) struct ShowposHud;
-
-pub(crate) fn spawn_showpos_hud(commands: &mut Commands, font: Handle<Font>) {
-    commands.spawn((
-        ShowposHud,
-        UiLayer::Overlay,
-        Visibility::Hidden,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(12),
-            top: px(12),
-            padding: UiRect::all(px(6)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.72)),
-        GlobalZIndex(19_000),
-        Text::new(""),
-        TextFont {
-            font: font.into(),
-            font_size: FontSize::Px(14.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.95, 0.85, 0.40)),
-    ));
-}
+use crate::{ConsoleDispatch, ConsoleLine, ConsoleRegistry, plugin::WaitMovePose};
 
 pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("showpos").is_none() {
@@ -110,7 +89,7 @@ pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_debug_move_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut echo: crate::feature_dispatch::ConsoleEcho,
     mut debug_pos: ResMut<DebugPosOverlay>,
     presentation: net::LocalPresentation,
@@ -512,21 +491,30 @@ pub(crate) fn update_showpos_overlay(
     time: Res<Time>,
     actions: Res<net::ClientActionInput>,
     mut line: ResMut<ConsoleLine>,
-    mut hud: Query<(&mut Text, &mut Visibility), With<ShowposHud>>,
+    mut ui: ResMut<NativeUi>,
+    font: Res<NativeUiFont>,
+    windows: Option<Res<WindowRuntime>>,
 ) {
     let net::LocalPresentation { presented, local } = player;
     if !debug_pos.0 {
-        for (_, mut vis) in &mut hud {
-            *vis = Visibility::Hidden;
-        }
+        ui.set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
         return;
     }
     let text = format_showpos_live(&presented, local.0, clock.tick, &time, &actions);
     line.0 = text.clone();
-    for (mut hud_text, mut vis) in &mut hud {
-        *vis = Visibility::Visible;
-        **hud_text = text.clone();
-    }
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
+        ui.set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
+        return;
+    };
+    let mut canvas = Canvas::new(window.width(), window.height());
+    let width = text_width(&font.0, 14., &text) + 12.;
+    canvas.rect([12., 12., width, 26.], [0.02, 0.03, 0.04, 0.72]);
+    canvas.text([18., 18.], 14., [0.95, 0.85, 0.40, 1.], text);
+    ui.set(ui::native_ui::UiCanvasSlot::Diagnostics, Some(std::sync::Arc::new(canvas)));
+}
+
+pub(crate) fn clear_showpos_overlay(mut ui: ResMut<NativeUi>) {
+    ui.set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
 }
 
 fn alive(presented: &PresentedSnapshot, id: sim::ClientId) -> bool {

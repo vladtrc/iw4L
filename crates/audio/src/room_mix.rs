@@ -4,7 +4,8 @@ use std::sync::{
 };
 
 use crate::render_core::{QUANTUM, SAMPLE_RATE};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 
 #[derive(Clone, Copy)]

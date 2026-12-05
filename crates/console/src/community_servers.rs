@@ -1,6 +1,7 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct CommunityServerPicker<'w, 's> {
     dvars: ResMut<'w, frame::UiMenuDvars>,
     choice: Local<'s, Option<String>>,
@@ -12,11 +13,11 @@ pub(crate) struct CommunityServerPicker<'w, 's> {
 impl CommunityServerPicker<'_, '_> {
     fn update(
         mut self,
-        mut events: MessageReader<crate::ConsoleCommand>,
+        mut events: crate::ConsoleCommandReader,
         servers: Res<ui::CommunityServers>,
         counts: Option<Res<net::CommunityPlayerCounts>>,
         (screen, party): (Res<frame::AppScreen>, Res<frame::UiPartyState>),
-        mut exit: MessageWriter<AppExit>,
+        exit: Res<frame::ExitRequests>,
         mut echo: crate::feature_dispatch::ConsoleEcho,
     ) {
         let mut refresh = self.dvars.choices("ui_community_server").is_none();
@@ -73,7 +74,7 @@ impl CommunityServerPicker<'_, '_> {
                             Ok(()) => {
                                 *self.restarting = true;
                                 diag::lifecycle_boundary("quit_requested", " via=community_switch");
-                                exit.write(AppExit::Success);
+                                exit.request(0);
                             }
                             Err(cause) => {
                                 echo.write(format!("Community switch: {cause}"));
@@ -120,11 +121,11 @@ impl CommunityServerPicker<'_, '_> {
 
 pub(crate) fn community_server_menu(
     picker: CommunityServerPicker,
-    events: MessageReader<crate::ConsoleCommand>,
+    events: crate::ConsoleCommandReader,
     servers: Res<ui::CommunityServers>,
     counts: Option<Res<net::CommunityPlayerCounts>>,
     menu: (Res<frame::AppScreen>, Res<frame::UiPartyState>),
-    exit: MessageWriter<AppExit>,
+    exit: Res<frame::ExitRequests>,
     echo: crate::feature_dispatch::ConsoleEcho,
 ) {
     picker.update(events, servers, counts, menu, exit, echo);

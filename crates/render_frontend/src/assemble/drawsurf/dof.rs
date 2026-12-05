@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 
 const AUTOFOCUS_CLIPMASK: u32 = 0x0080_6c31;
@@ -136,7 +137,7 @@ fn update_dof(
     dvars: Res<DofDvars>,
     presented: Res<net::PresentedSnapshot>,
     local: Res<net::LocalPresentClient>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     clock: Res<net::FrameClock>,
     mut frame: ResMut<DofFrame>,
     mut scene: ResMut<DepthOfField>,

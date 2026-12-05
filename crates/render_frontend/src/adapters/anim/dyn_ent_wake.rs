@@ -1,9 +1,13 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
+use render_scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
 use std::time::Instant;
 
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use glam::prelude::*;
 use entity_iw4::EntityEventKind;
 
 use crate::adapters::anim::dyn_ent::xmodel_radius;
@@ -183,11 +187,11 @@ impl DynEntWakeBroadphase {
 }
 
 pub(crate) fn rebuild_dyn_ent_wake_broadphase(
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
+    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
 ) {
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     broadphase.rebuild(instances.iter().map(|(entity, inst, transform)| {
         let radius = can_wake(inst)
             .map(|_| xmodel_radius(catalog, &inst.current_model).max(1.0))
@@ -401,8 +405,8 @@ struct DynEntBlast {
 struct DynEntTarget<'a> {
     entity: Entity,
     inst: &'a mut WorldDynEntInstance,
-    transform: &'a Transform,
-    visibility: &'a mut Visibility,
+    transform: &'a LocalPose,
+    visibility: &'a mut SceneVisibility,
 }
 
 impl DynEntTarget<'_> {
@@ -421,7 +425,7 @@ impl DynEntTarget<'_> {
 
         inst.dead = true;
         inst.health = 0;
-        *visibility = Visibility::Hidden;
+        *visibility = SceneVisibility::Hidden;
         phys.destroy_body(entity);
         let Some(name) = inst.destroy_fx.as_deref() else {
             return;
@@ -505,8 +509,8 @@ pub(crate) struct DynEntDamageTargets<'w, 's> {
         (
             Entity,
             &'static mut WorldDynEntInstance,
-            &'static Transform,
-            &'static mut Visibility,
+            &'static LocalPose,
+            &'static mut SceneVisibility,
         ),
         With<DynEntModelEntity>,
     >,
@@ -520,7 +524,7 @@ pub(crate) struct DynEntDamageTargets<'w, 's> {
 
 pub(crate) fn on_entity_explosion(
     explosion: On<EntityExplosion>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
     targets: DynEntDamageTargets,
 ) {
@@ -630,8 +634,8 @@ fn closest_segment_hit(
         (
             Entity,
             &mut WorldDynEntInstance,
-            &Transform,
-            &mut Visibility,
+            &LocalPose,
+            &mut SceneVisibility,
         ),
         With<DynEntModelEntity>,
     >,
@@ -686,8 +690,8 @@ impl DynEntSegmentHit {
             (
                 Entity,
                 &mut WorldDynEntInstance,
-                &Transform,
-                &mut Visibility,
+                &LocalPose,
+                &mut SceneVisibility,
             ),
             With<DynEntModelEntity>,
         >,
@@ -727,8 +731,8 @@ impl DynEntSegmentHit {
 
 pub(crate) fn hit_dyn_ents_from_pellets(
     mut hits: MessageReader<net::AcceptedImpact>,
-    weapons: Option<Res<PreparedWeapons>>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
     targets: DynEntDamageTargets,
 ) {
@@ -742,7 +746,7 @@ pub(crate) fn hit_dyn_ents_from_pellets(
         entity_marks,
     } = targets;
 
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     let fx = fx.as_deref();
     let scene = scene.as_deref();
     let marks = entity_marks.as_ref();
@@ -835,8 +839,8 @@ pub(crate) fn hit_dyn_ents_from_pellets(
 
 pub(crate) fn on_entity_event_sound(
     sound: On<EntityEventSound>,
-    weapons: Option<Res<PreparedWeapons>>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     mut broadphase: ResMut<DynEntWakeBroadphase>,
     targets: DynEntDamageTargets,
 ) {
@@ -857,7 +861,7 @@ pub(crate) fn on_entity_event_sound(
     let payload = sound.event.payload;
     let start = Vec3::from_array(payload.origin2);
     let end = Vec3::from_array(payload.origin);
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     let host = host.as_deref_mut();
     let fx = fx.as_deref();
     let scene = scene.as_deref();
@@ -875,8 +879,8 @@ pub(crate) fn on_entity_event_sound(
 pub(crate) fn wake_player_overlap(
     prediction: Option<Res<ClientPredictionState>>,
     world: Res<DynEntPhysWorld>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
+    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
     mut impulses: MessageWriter<DynEntPhysImpulse>,
 ) {
     let Some(ps) = prediction.as_ref().and_then(|p| p.0.predicted_local()) else {
@@ -889,7 +893,7 @@ pub(crate) fn wake_player_overlap(
     let origin = Vec3::from_array(ps.origin);
     let mins = origin + PLAYER_MINS;
     let maxs = origin + PLAYER_MAXS;
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     for (entity, inst, transform) in &instances {
         if inst.ty != asset_world::DynEntType::Clutter || world.is_awake(entity) {
             continue;
@@ -910,7 +914,7 @@ pub(crate) fn wake_player_overlap(
 
 fn on_physics_sphere(
     sphere: On<EntityPhysicsSphere>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
     mut impulses: MessageWriter<DynEntPhysImpulse>,
 ) {
     if !sphere.origin.iter().all(|v| v.is_finite())
@@ -947,7 +951,7 @@ fn on_physics_sphere(
 
 #[derive(Resource, Default)]
 struct DynEntPresentationCheckpoint {
-    initial: HashMap<Entity, (WorldDynEntInstance, Transform, Visibility)>,
+    initial: HashMap<Entity, (WorldDynEntInstance, LocalPose, SceneVisibility)>,
 }
 
 fn reconstruct_dyn_ent_presentation(
@@ -957,8 +961,8 @@ fn reconstruct_dyn_ent_presentation(
         (
             Entity,
             &mut WorldDynEntInstance,
-            &mut Transform,
-            &mut Visibility,
+            &mut LocalPose,
+            &mut SceneVisibility,
         ),
         With<DynEntModelEntity>,
     >,

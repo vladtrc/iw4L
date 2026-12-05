@@ -1,15 +1,15 @@
+use asset_core::TriangleMesh;
+use asset_material::TextureData;
 use std::collections::HashMap;
 
 use asset_iw4::size as sz;
-use bevy::asset::RenderAssetUsages;
-use bevy::image::ImageSampler;
-use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+
 use dpvs_iw4::{
     AabbNodeView, Bounds, CPlane, SurfRange, custom_index_from_info_game_flags,
     surface_casts_sun_shadow_bit,
 };
+use glam::UVec2;
+use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
 
 use crate::world_mesh::{
     BoundsTable, WorldMeshError, WorldMeshStats, normalize_or_up, unpack_color, unpack_unit_vec,
@@ -419,7 +419,7 @@ pub struct WorldSunLight {
 
 #[derive(Clone, Debug)]
 pub struct WorldBatch {
-    pub mesh: Mesh,
+    pub mesh: TriangleMesh,
     pub packed_indices: Vec<u32>,
     pub material: Option<usize>,
     pub lightmapped: bool,
@@ -431,15 +431,15 @@ pub struct WorldBatch {
 
 #[derive(Clone, Debug)]
 pub struct WorldLightmap {
-    pub primary_image: Option<Image>,
+    pub primary_image: Option<TextureData>,
 
-    pub secondary_image: Option<Image>,
+    pub secondary_image: Option<TextureData>,
 
-    pub secondary_b_image: Option<Image>,
+    pub secondary_b_image: Option<TextureData>,
 
-    pub ambient_image: Image,
-    pub directional_image: Image,
-    pub sun_mask_image: Image,
+    pub ambient_image: TextureData,
+    pub directional_image: TextureData,
+    pub sun_mask_image: TextureData,
     pub ambient_source_name: String,
     pub sun_mask_source_name: String,
     pub ambient_size: UVec2,
@@ -1139,19 +1139,16 @@ fn make_mesh(
     texture_uvs: Vec<[f32; 2]>,
     lightmap_uvs: Vec<[f32; 2]>,
     indices: Vec<u32>,
-) -> Mesh {
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, tangents);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, texture_uvs);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, lightmap_uvs);
-    mesh.insert_indices(Indices::U32(indices));
-    mesh
+) -> TriangleMesh {
+    TriangleMesh {
+        positions,
+        normals: Some(normals),
+        tangents: Some(tangents),
+        colors: Some(colors),
+        uv0: Some(texture_uvs),
+        uv1: Some(lightmap_uvs),
+        indices,
+    }
 }
 
 fn decode_brush_models(
@@ -1305,7 +1302,7 @@ fn decode_lightmap_images(
             *byte = if index % 4 == 3 { 128 } else { 96 };
         }
     }
-    let mut secondary_image = Image::new(
+    let mut secondary_image = TextureData::new(
         Extent3d {
             width: u32::from(image.width),
             height: u32::from(image.height),
@@ -1314,10 +1311,10 @@ fn decode_lightmap_images(
         TextureDimension::D2,
         secondary_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    secondary_image.sampler = ImageSampler::linear();
-    let mut ambient_image = Image::new(
+    secondary_image.sampler = Some(asset_material::linear_sampler());
+    let mut ambient_image = TextureData::new(
         Extent3d {
             width: u32::from(image.width),
             height: page_height as u32,
@@ -1326,10 +1323,10 @@ fn decode_lightmap_images(
         TextureDimension::D2,
         ambient_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    ambient_image.sampler = ImageSampler::linear();
-    let mut directional_image = Image::new(
+    ambient_image.sampler = Some(asset_material::linear_sampler());
+    let mut directional_image = TextureData::new(
         Extent3d {
             width: u32::from(image.width),
             height: page_height as u32,
@@ -1338,9 +1335,9 @@ fn decode_lightmap_images(
         TextureDimension::D2,
         directional_rgba,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    directional_image.sampler = ImageSampler::linear();
+    directional_image.sampler = Some(asset_material::linear_sampler());
     let ambient_source_name = image
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -1371,7 +1368,7 @@ fn decode_lightmap_images(
             have: primary.source_len,
         })?;
     let mask_source = primary_mask_payload(mask_source, primary.width, primary.height)?;
-    let mut primary_image = Image::new(
+    let mut primary_image = TextureData::new(
         Extent3d {
             width: u32::from(primary.width),
             height: u32::from(primary.height),
@@ -1380,9 +1377,9 @@ fn decode_lightmap_images(
         TextureDimension::D2,
         mask_source.to_vec(),
         TextureFormat::R8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
-    primary_image.sampler = ImageSampler::linear();
+    primary_image.sampler = Some(asset_material::linear_sampler());
     let sun_mask_image = primary_image.clone();
     let sun_mask_source_name = primary
         .name
@@ -2194,17 +2191,15 @@ pub fn make_nonempty_material_batches(
         .into_iter()
         .map(|batch| {
             let packed_indices = batch.indices.clone();
-            let mut mesh = Mesh::new(
-                PrimitiveTopology::TriangleList,
-                RenderAssetUsages::default(),
-            );
-            mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, batch.positions);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, batch.normals);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_TANGENT, batch.tangents);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, batch.colors);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, batch.texture_uvs);
-            mesh.insert_attribute(Mesh::ATTRIBUTE_UV_1, batch.lightmap_uvs);
-            mesh.insert_indices(Indices::U32(batch.indices));
+            let mesh = TriangleMesh {
+                positions: batch.positions,
+                normals: Some(batch.normals),
+                tangents: Some(batch.tangents),
+                colors: Some(batch.colors),
+                uv0: Some(batch.texture_uvs),
+                uv1: Some(batch.lightmap_uvs),
+                indices: batch.indices,
+            };
             WorldBatch {
                 mesh,
                 packed_indices,

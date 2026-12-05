@@ -1,11 +1,12 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::{
     assemble::drawsurf::{dof::GlowDvars, film_vision_view::FilmVisionView},
     prepare::scene::{view_parms::PreparedSceneView, world::WorldScene},
 };
 
 use crate::feature_dispatch::ConsoleEcho;
-use crate::{ConsoleCommand, ConsoleRegistry};
+use crate::{ConsoleRegistry};
 
 pub(crate) fn register(registry: &mut ConsoleRegistry) {
     registry.register(
@@ -19,7 +20,7 @@ pub(crate) fn register(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     scene: Res<WorldScene>,
     view: Res<PreparedSceneView>,
     clock: Res<net::FrameClock>,

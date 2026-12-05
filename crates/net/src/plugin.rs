@@ -1,4 +1,6 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::clock::prelude::*;
 use frame::ScopeApp;
 
 use crate::authority::inbox::{AuthorityClock, ClientActionInbox, ClientCommandInbox};
@@ -46,14 +48,17 @@ impl Plugin for NetPlugin {
         if !app.is_plugin_added::<frame::ScopePlugin>() {
             app.add_plugins(frame::ScopePlugin);
         }
-        app.add_systems(
-            OnExit(frame::MatchScope::Live),
-            crate::signon::release_match_protocol.in_set(frame::ScopeSet::Release),
-        );
-        app.add_systems(
-            OnEnter(frame::MatchScope::Live),
-            |role: Res<RuntimeRole>, mut actions: ResMut<ClientActionInbox>| {
-                *actions = if *role == RuntimeRole::Client {
+        app.on_scope_exit(frame::MatchScope::Live, |world| {
+            world
+                .run_system_cached(crate::signon::release_match_protocol)
+                .expect("lifecycle release_match_protocol");
+        });
+        app.on_scope_enter(
+            frame::MatchScope::Live,
+            frame::ScopeEnterPhase::Derive,
+            |world| {
+                let remote = *world.resource::<RuntimeRole>() == RuntimeRole::Client;
+                *world.resource_mut::<ClientActionInbox>() = if remote {
                     ClientActionInbox::remote()
                 } else {
                     ClientActionInbox::default()
@@ -65,7 +70,6 @@ impl Plugin for NetPlugin {
             .init_resource::<PresentedSnapshot>()
             .init_resource::<LocalPresentClient>()
             .init_resource::<crate::MasterMatchStart>();
-        app.add_systems(Last, crate::time_scale::apply_time_scale);
         {
             configure_authority_sets(app);
             app.scoped::<AuthorityClock>(frame::MatchScope::Live)

@@ -1,7 +1,8 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_fx::{FxMarkDvars, HostFxSystem};
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_fx_mark_commands(registry: &mut ConsoleRegistry) {
     for (name, usage) in [
@@ -26,7 +27,7 @@ pub(crate) fn register_fx_mark_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_fx_mark_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     mut line: ResMut<ConsoleLine>,

@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 
-use asset_game::MenuCatalog;
 use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use hud_iw4::{
     CG_OWNERDRAW_MANTLE, HINT_MANTLE_MATERIAL, KEY_UNBOUND, PLATFORM_MANTLE,
     default_mp_key_binding, draw_mantle_hint_layout, draw_mantle_hint_visible, hint_replace_bind,
@@ -11,17 +10,10 @@ use hud_iw4::{
 
 use crate::chrome::ui_text_width;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
-use crate::font_overlay;
 use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImageLoader;
 
 const HUD_FULLSCREEN: &str = "hud_fullscreen";
-
-#[derive(Component)]
-pub(crate) struct MantleHintRaster;
-pub(crate) fn spawn_mantle_hint(root: &mut ChildSpawnerCommands) {
-    font_overlay::spawn_overlay(root, MantleHintRaster);
-}
 
 fn hide(pass: &mut HudTessPass) {
     pass.mantle_hint = TessJob::Hide;
@@ -40,8 +32,8 @@ fn bind_letter(strings: &PreparedLocalizedStrings) -> Option<String> {
 
 pub(crate) fn update_mantle_hint(
     surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<MenuCatalog>>,
-    strings: Option<Res<PreparedLocalizedStrings>>,
+    catalog: Option<Res<frame::FrameValue<assets::FrontendContent>>>,
+    strings: Option<Res<frame::FrameValue<assets::SessionPresentation>>>,
     presentation: net::LocalPresentation,
     mut hud_images: HudImageLoader,
     mut pass: ResMut<HudTessPass>,
@@ -58,7 +50,7 @@ pub(crate) fn update_mantle_hint(
         hide(&mut pass);
         return;
     }
-    let Some(catalog) = catalog.as_ref() else {
+    let Some(catalog) = catalog.as_deref().map(|content| &content.menus) else {
         diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
         hide(&mut pass);
         return;
@@ -78,7 +70,7 @@ pub(crate) fn update_mantle_hint(
         return;
     };
 
-    let Some(strings) = strings.as_ref() else {
+    let Some(strings) = strings.as_deref().map(|state| &state.strings) else {
         diag::warn_once!(Ui, "no localized string table is loaded");
         hide(&mut pass);
         return;

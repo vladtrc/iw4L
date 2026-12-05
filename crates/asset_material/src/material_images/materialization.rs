@@ -1,14 +1,12 @@
 use super::decode::{CubemapFaces, DecodedMips, MipStorage};
 use super::sampler_from_iw4;
-use bevy::asset::RenderAssetUsages;
-use bevy::image::{ImageAddressMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::prelude::Image;
-use bevy::render::render_resource::{
-    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
-};
+use crate::TextureData;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use wgpu_types::{
+    Extent3d, TextureDimension, TextureFormat, TextureViewDescriptor, TextureViewDimension,
+};
 
 static RESIDENT_PAYLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
 pub(super) fn resident_payload_bytes() -> u64 {
@@ -22,7 +20,7 @@ enum PayloadData {
 
 struct PreparedMip {
     mips: DecodedMips,
-    images: Vec<(WrapRecipe, Arc<Image>)>,
+    images: Vec<(WrapRecipe, Arc<TextureData>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -192,7 +190,7 @@ impl Drop for Flight {
     }
 }
 
-pub(super) fn wrap_payload(payload: &PreparedPayload, wrap: WrapRecipe) -> Arc<Image> {
+pub(super) fn wrap_payload(payload: &PreparedPayload, wrap: WrapRecipe) -> Arc<TextureData> {
     match &payload.data {
         PayloadData::Cubemap { size, faces } => Arc::new(pack_material_cubemap(
             *size,
@@ -206,7 +204,7 @@ pub(super) fn wrap_payload(payload: &PreparedPayload, wrap: WrapRecipe) -> Arc<I
                     || (image.texture_descriptor.format
                         == texture_format(state.mips.layout().storage, wrap.linear())
                         && image.sampler
-                            == ImageSampler::Descriptor(sampler_from_iw4(
+                            == Some(sampler_from_iw4(
                                 wrap.sampler_state,
                                 state.mips.layout().levels,
                                 wrap.alpha_test_color,
@@ -249,10 +247,10 @@ pub(super) fn texture_format(storage: MipStorage, linear: bool) -> TextureFormat
     }
 }
 
-pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> Image {
+pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> TextureData {
     let format = texture_format(mips.layout().storage, wrap.linear());
     let levels = mips.layout().levels;
-    let mut image = Image::new_uninit(
+    let mut image = TextureData::new_uninit(
         Extent3d {
             width: mips.layout().width,
             height: mips.layout().height,
@@ -260,11 +258,11 @@ pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> 
         },
         TextureDimension::D2,
         format,
-        RenderAssetUsages::RENDER_WORLD,
+        false,
     );
     image.texture_descriptor.mip_level_count = levels;
     image.data = Some(data);
-    image.sampler = ImageSampler::Descriptor(sampler_from_iw4(
+    image.sampler = Some(sampler_from_iw4(
         wrap.sampler_state,
         levels,
         wrap.alpha_test_color,
@@ -272,16 +270,16 @@ pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> 
     image
 }
 
-pub(super) fn pack_material_cubemap(size: u32, faces: &CubemapFaces, srgb: bool) -> Image {
+pub(super) fn pack_material_cubemap(size: u32, faces: &CubemapFaces, srgb: bool) -> TextureData {
     let mut pixels = Vec::with_capacity(6 * size as usize * size as usize * 4);
     for face in faces {
         pixels.extend_from_slice(face);
     }
-    let mut image = Image::new(
+    let mut image = TextureData::new(
         Extent3d {
             width: size,
-            height: size * 6,
-            depth_or_array_layers: 1,
+            height: size,
+            depth_or_array_layers: 6,
         },
         TextureDimension::D2,
         pixels,
@@ -290,23 +288,20 @@ pub(super) fn pack_material_cubemap(size: u32, faces: &CubemapFaces, srgb: bool)
         } else {
             TextureFormat::Rgba8Unorm
         },
-        RenderAssetUsages::RENDER_WORLD,
+        false,
     );
-    image
-        .reinterpret_stacked_2d_as_array(6)
-        .expect("six equal cubemap faces");
     image.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::Cube),
         ..Default::default()
     });
-    let mut sampler = ImageSamplerDescriptor::linear();
-    sampler.address_mode_u = ImageAddressMode::ClampToEdge;
-    sampler.address_mode_v = ImageAddressMode::ClampToEdge;
-    sampler.address_mode_w = ImageAddressMode::ClampToEdge;
-    image.sampler = ImageSampler::Descriptor(sampler);
+    let mut sampler = crate::linear_sampler();
+    sampler.address_mode_u = wgpu_types::AddressMode::ClampToEdge;
+    sampler.address_mode_v = wgpu_types::AddressMode::ClampToEdge;
+    sampler.address_mode_w = wgpu_types::AddressMode::ClampToEdge;
+    image.sampler = Some(sampler);
     image
 }
 
-pub(super) fn image_bytes(image: &Image) -> u64 {
+pub(super) fn image_bytes(image: &TextureData) -> u64 {
     image.data.as_ref().map_or(0, Vec::len) as u64
 }

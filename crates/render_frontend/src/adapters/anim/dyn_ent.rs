@@ -5,7 +5,8 @@ pub use render_anim::occupancy::dyn_ent::{
 };
 pub use render_anim::{DynEntPhysClip, DynEntPhysWorld};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::{WORKER_CMD_CELL_DYN_MODEL, WorkerCmdBusyInput};
 
 use crate::prepare::scene::smodel_geom_cache::FrontendWorkerCmds;

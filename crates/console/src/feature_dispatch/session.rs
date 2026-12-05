@@ -1,16 +1,17 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
-use crate::{ConsoleCommand, ConsoleDispatch};
+use crate::{ConsoleDispatch};
 
 use super::echo::ConsoleEcho;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SessionCommandTarget<'w> {
-    scope: Res<'w, State<frame::MatchScope>>,
+    scope: Res<'w, frame::LifecycleState>,
     profile: Option<Res<'w, frame::MatchRuntimeProfile>>,
     identity: Res<'w, frame::LaunchIdentity>,
     role: Res<'w, frame::RuntimeRole>,
-    merged: Option<Res<'w, assets::MergedMap>>,
+    merged: Option<Res<'w, frame::FrameValue<assets::MergedMap>>>,
     playback: Option<Res<'w, ::replay::ReplayPlayback>>,
     bridge: Option<Res<'w, net::MasterBridge>>,
     manifest: Option<Res<'w, ::session::SessionContentManifest>>,
@@ -18,7 +19,7 @@ pub(crate) struct SessionCommandTarget<'w> {
 
 impl SessionCommandTarget<'_> {
     fn restart_zone(&self) -> Option<String> {
-        if *self.scope.get() == frame::MatchScope::Live
+        if self.scope.scope == frame::MatchScope::Live
             && let Some(merged) = &self.merged
         {
             return Some(merged.recording_name().into());
@@ -27,7 +28,7 @@ impl SessionCommandTarget<'_> {
             .as_ref()
             .and_then(|manifest| match &manifest.map {
                 ::session::ManifestFact::Known(map)
-                    if (*self.scope.get() == frame::MatchScope::Live) =>
+                    if (self.scope.scope == frame::MatchScope::Live) =>
                 {
                     Some(format!("{}:{}", map.namespace.as_str(), map.name))
                 }
@@ -36,7 +37,7 @@ impl SessionCommandTarget<'_> {
     }
 
     fn can_leave(&self, transition: &::session::SessionSwapRequest) -> bool {
-        (*self.scope.get() == frame::MatchScope::Live)
+        (self.scope.scope == frame::MatchScope::Live)
             || self.playback.is_some()
             || transition.is_pending()
             || self.bridge.is_some()
@@ -44,7 +45,7 @@ impl SessionCommandTarget<'_> {
 }
 
 pub(crate) fn route_session_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut echo: ConsoleEcho,
     mut transition: ResMut<::session::SessionSwapRequest>,
     target: SessionCommandTarget,

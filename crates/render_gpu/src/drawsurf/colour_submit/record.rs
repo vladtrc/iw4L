@@ -1,53 +1,48 @@
+use render_contracts::native_camera::FrameCamera;
 use super::encode::{ColourPassInputs, RecordMesh};
 use super::*;
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct ColourFrameSource<'w> {
-    frame: Res<'w, PublishedRenderFrame>,
-    support: Res<'w, crate::SkinSupport>,
-    skin_failure: Res<'w, render_scene::SkinFailure>,
-    geometry: Res<'w, ExactColourGeometry>,
-    smodel_cache_gpu: Res<'w, SmodelCacheGpu>,
-    pretess: Res<'w, CameraWorldPretess>,
+    frame: &'w PublishedRenderFrame,
+    support: &'w crate::SkinSupport,
+    skin_failure: &'w render_contracts::SkinFailure,
+    geometry: &'w ExactColourGeometry,
+    smodel_cache_gpu: &'w SmodelCacheGpu,
+    pretess: &'w CameraWorldPretess,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct ColourPassBindings<'w> {
-    pipeline: Res<'w, ExactColourPipeline>,
-    registry: Res<'w, ExactPipelineRegistry>,
-    cache: Res<'w, PipelineCache>,
-    device: Res<'w, RenderDevice>,
-    queue: Res<'w, RenderQueue>,
-    adapter: Res<'w, bevy::render::renderer::RenderAdapter>,
-    binding_cache: Res<'w, ExactColourBindingCache>,
-    constant_arena: Res<'w, ExactConstantArena>,
+    pipeline: &'w ExactColourPipeline,
+    registry: &'w ExactPipelineRegistry,
+    device: &'w NativeDevice,
+    queue: &'w NativeQueue,
+    adapter: &'w render_contracts::NativeAdapter,
+    binding_cache: &'w ExactColourBindingCache,
+    constant_arena: &'w ExactConstantArena,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct ColourShadowRecorder<'w> {
-    shadow_binding: Res<'w, ExactShadowBindingCache>,
-    shadow_arena: Res<'w, ShadowmapSunArena>,
-    spot_arena: Res<'w, ShadowmapSpotArena>,
-    static_draws: Res<'w, ResidentShadowStaticDraws>,
-    shadow_scratch: ResMut<'w, ShadowSubmitScratch>,
-    shadow_table: ResMut<'w, ShadowTextureTable>,
+    shadow_binding: &'w ExactShadowBindingCache,
+    shadow_arena: &'w ShadowmapSunArena,
+    spot_arena: &'w ShadowmapSpotArena,
+    static_draws: &'w ResidentShadowStaticDraws,
+    shadow_scratch: &'w mut ShadowSubmitScratch,
+    shadow_table: &'w mut ShadowTextureTable,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct ColourSubmitAccounting<'w> {
-    census: ResMut<'w, ExactColourSubmitCensus>,
-    focus_submit: ResMut<'w, FocusedOwnerSubmitState>,
-    working_set: ResMut<'w, crate::ColourWorkingSet>,
+    census: &'w mut ExactColourSubmitCensus,
+    focus_submit: &'w mut FocusedOwnerSubmitState,
+    working_set: &'w mut crate::ColourWorkingSet,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(super) struct ColourPassRecorder<'w> {
-    cam: ResMut<'w, CameraPrepareState>,
-    scratch: ResMut<'w, ColourSubmitScratch>,
-    indirect: ResMut<'w, super::indirect::ExactIndirectDraws>,
-    floatz: ResMut<'w, ExactFloatZResolve>,
-    resolved_scene: Res<'w, super::super::resolved_scene::ResolvedScene>,
-    texture_table: ResMut<'w, SceneTextureTables>,
+    cam: &'w mut CameraPrepareState,
+    scratch: &'w mut ColourSubmitScratch,
+    indirect: &'w mut super::indirect::ExactIndirectDraws,
+    floatz: &'w mut ExactFloatZResolve,
+    resolved_scene: &'w super::super::resolved_scene::ResolvedScene,
+    texture_table: &'w mut SceneTextureTables,
 }
 
 impl ColourFrameSource<'_> {
@@ -62,8 +57,8 @@ impl ColourPassBindings<'_> {
     fn has_ports(&self) -> bool {
         !self.pipeline.ports.is_empty()
     }
-    fn texture_layout(&self) -> &BindGroupLayoutDescriptor {
-        texture_table_layout(self.pipeline.as_ref()).expect("ports are non-empty above")
+    fn texture_layout(&self) -> &gpu_core::pipeline::BindingLayout {
+        texture_table_layout(self.pipeline).expect("ports are non-empty above")
     }
 }
 
@@ -105,17 +100,12 @@ impl ColourShadowRecorder<'_> {
 impl ColourPassRecorder<'_> {
     fn record(
         mut self,
-        view: ViewQuery<(
-            &ViewTarget,
-            &SceneDepthTexture,
-            &ExtractedView,
-            Option<&Msaa>,
-        )>,
+        view: &FrameCamera,
         source: ColourFrameSource,
         bindings: ColourPassBindings,
         mut shadow: ColourShadowRecorder,
         mut accounting: ColourSubmitAccounting,
-        mut context: RenderContext,
+        context: &mut RenderContext,
     ) {
         if source.skin_refused() {
             return;
@@ -216,7 +206,7 @@ impl ColourPassRecorder<'_> {
             sun: sun_submit,
             spot: spot_submit,
             submit_started: sun_submit_started,
-        } = shadow.record(&bindings, &source.geometry, &mut context, census_on);
+        } = shadow.record(&bindings, &source.geometry, context, census_on);
         let mut record_n = sun_submit.record_n;
         record_n.add(spot_submit.record_n);
         perf::counter!(
@@ -292,7 +282,10 @@ impl ColourPassRecorder<'_> {
             );
             return;
         }
-        let (target, depth, extracted_view, _msaa) = view.into_inner();
+        let (Some(target), Some(depth)) = (view.target.as_ref(), view.depth.as_ref()) else {
+            return;
+        };
+        let extracted_view = &view.view;
         if !self.cam.active {
             accounting.focus_submit.emit(
                 products,
@@ -408,12 +401,23 @@ impl ColourPassRecorder<'_> {
                 &bindings.queue,
             );
             let exec_frame = &extracted.frame.exec_frame;
+            // Only this adapter sees the camera implementation. All recorded
+            // pass groups below share one native surface and load state.
+            let native_target = gpu_core::texture::ColourSurface::new(
+                target.main_texture(),
+                target.main_texture_view(),
+                target
+                    .sampled_main_texture()
+                    .zip(target.sampled_main_texture_view()),
+                target.get_color_attachment().ops,
+            );
+            let target = &native_target;
             let Some(effect_depth) = self.floatz.effect_view().cloned() else {
                 return;
             };
             let colour_input = ColourPassInputs {
                 effect_depth: &effect_depth,
-                device: &bindings.device,
+                device: bindings.device.wgpu_device(),
                 depth,
                 viewport: extracted_view.viewport.as_vec4().to_array(),
                 geometry: geometry::record_geometry(
@@ -492,16 +496,11 @@ impl ColourPassRecorder<'_> {
             let gpu_span = diagnostics.time_span(encoder, GPU_SPAN_COLOUR);
             self.floatz.clear_effect_depth(encoder);
             let mut resolve_failures = 0u32;
-            let mut resolve = |encoder: &mut bevy::render::render_resource::CommandEncoder| {
+            let mut resolve = |encoder: &mut wgpu::CommandEncoder| {
                 if needs_floatz {
                     let span = diagnostics
                         .time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_FLOATZ);
-                    let ready = floatz::resolve_depth(
-                        encoder,
-                        &bindings.cache,
-                        &bindings.device,
-                        &self.floatz,
-                    );
+                    let ready = floatz::resolve_depth(encoder, &self.floatz);
                     span.end(encoder);
                     if !ready {
                         resolve_failures += 1;
@@ -521,14 +520,14 @@ impl ColourPassRecorder<'_> {
                 target,
                 binds: table_binds,
                 draws: &prepared,
-                samples: _msaa.map_or(1, |m| m.samples()),
+                samples: view.msaa.samples(),
                 diagnostics,
             }
             .record(encoder, exec_frame, &mut resolve);
             if needs_floatz {
                 let span =
                     diagnostics.time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_FLOATZ);
-                if floatz::resolve_depth(encoder, &bindings.cache, &bindings.device, &self.floatz) {
+                if floatz::resolve_depth(encoder, &self.floatz) {
                     floatz_blit = 1;
                     self.floatz.resolved_frame = Some(products.0.frame_id);
                 } else {
@@ -767,19 +766,11 @@ impl ColourPassRecorder<'_> {
     }
 }
 
-pub(super) fn draw_exact_colour(
-    view: ViewQuery<(
-        &ViewTarget,
-        &SceneDepthTexture,
-        &ExtractedView,
-        Option<&Msaa>,
-    )>,
-    source: ColourFrameSource,
-    bindings: ColourPassBindings,
-    shadow: ColourShadowRecorder,
-    accounting: ColourSubmitAccounting,
-    recorder: ColourPassRecorder,
-    context: RenderContext,
-) {
+pub(super) fn draw_exact_colour(shared: &mut super::super::NativeRenderShared, state: &mut super::ColourState, view: &FrameCamera, context: &mut RenderContext, gpu: &render_contracts::device::NativeGpuHandles) {
+    let source = ColourFrameSource { frame: &shared.frame, support: &shared.skin_support, skin_failure: &shared.skin_failure, geometry: &state.geometry, smodel_cache_gpu: &state.smodel_cache_gpu, pretess: &state.pretess };
+    let bindings = ColourPassBindings { pipeline: &state.pipeline, registry: &state.registry, device: &gpu.device, queue: &gpu.queue, adapter: &gpu.adapter, binding_cache: &state.binding_cache, constant_arena: &state.constant_arena };
+    let shadow = ColourShadowRecorder { shadow_binding: &state.shadow_binding, shadow_arena: &state.shadow_arena, spot_arena: &state.spot_arena, static_draws: &state.static_draws, shadow_scratch: &mut state.shadow_scratch, shadow_table: &mut state.shadow_table };
+    let accounting = ColourSubmitAccounting { census: &mut shared.census, focus_submit: &mut shared.focus_submit, working_set: &mut shared.working_set };
+    let recorder = ColourPassRecorder { cam: &mut state.cam, scratch: &mut state.scratch, indirect: &mut state.indirect, floatz: shared.floatz.as_mut().expect("native depth resolve"), resolved_scene: &state.resolved_scene, texture_table: &mut state.texture_table };
     recorder.record(view, source, bindings, shadow, accounting, context);
 }

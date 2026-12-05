@@ -1,10 +1,11 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
 use render_frontend::prepare::scene::view_parms::{
     PreparedSceneView, RLockPvs, RSubwindowDvar, RZnearDepthhackDvar, RZnearDvar,
 };
 
-use crate::{ConsoleCommand, ConsoleRegistry};
+use crate::{ConsoleRegistry};
 
 pub(crate) fn register_view_proj_commands(registry: &mut ConsoleRegistry) {
     for (name, usage) in [
@@ -62,7 +63,7 @@ pub(crate) struct ViewProjectionControls<'w> {
 }
 
 pub(crate) fn route_view_proj_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut output: crate::feature_dispatch::ConsoleEcho,
     controls: ViewProjectionControls,
     prepared: Res<PreparedSceneView>,

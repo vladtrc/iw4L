@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use frame::clock::prelude::*;
 use entity_iw4::Trajectory;
 use sim::{FireCause, ProjectileOwner, ProjectileState};
 use std::time::Duration;
@@ -103,7 +104,7 @@ pub(crate) fn spawn_predicted_projectile(
             cause,
             timeout: Timer::new(timeout, TimerMode::Once),
         },
-        DespawnOnExit(frame::Timeline::Live),
+        frame::ScopedEntity(frame::Timeline::Live),
     ));
 }
 

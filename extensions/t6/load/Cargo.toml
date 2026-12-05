@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+rayon.workspace = true
 anim_iw4.workspace = true
 asset_anim.workspace = true
 asset_audio.workspace = true
@@ -16,7 +17,8 @@ asset_model.workspace = true
 asset_transport.workspace = true
 asset_world.workspace = true
 assets.workspace = true
-bevy.workspace = true
+glam.workspace = true
+wgpu-types.workspace = true
 ext_t6_audio.workspace = true
 ext_t6_fastfile.workspace = true
 ext_t6_gameplay.workspace = true

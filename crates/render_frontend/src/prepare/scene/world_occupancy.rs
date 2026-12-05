@@ -1,7 +1,11 @@
-use bevy::core_pipeline::tonemapping::Tonemapping;
-use bevy::prelude::*;
-use bevy::render::render_resource::TextureUsages;
-use bevy::render::view::Msaa;
+use frame::pose::LocalPose;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
+use render_scene::NativeMsaa;
+use render_scene::TextureHandle;
+use render_scene::camera_state::SceneVisibility;
+use render_scene::camera_state::{Camera3d, PerspectiveProjection, Projection};
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 use crate::prepare::scene::camera::{FlyCamera, FpvLens, transform_from_iw_view};
@@ -17,9 +21,10 @@ pub(crate) fn camera_far_inches(radius: f32) -> f32 {
 pub fn place(
     commands: &mut Commands,
     scene: &mut WorldScene,
-    images: &mut Assets<Image>,
-    exact_material_handles: Vec<Option<Handle<Image>>>,
-    reflection_probe_handles: Vec<Option<Handle<Image>>>,
+    device: &render_scene::NativeDevice,
+    queue: &render_scene::NativeQueue,
+    exact_material_handles: Vec<Option<TextureHandle>>,
+    reflection_probe_handles: Vec<Option<TextureHandle>>,
     lightmap_handles: Vec<Option<RuntimeLightmapHandles>>,
 ) {
     let _batches = std::mem::take(&mut scene.batches);
@@ -31,7 +36,11 @@ pub fn place(
     let dyn_ent_brush_n = scene.dyn_ent_brush_n;
     let model_lighting_atlas = if scene.light_grid.is_some() {
         lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS).map(|dims| {
-            crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas::new(images, dims)
+            crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas::new(
+                device.wgpu_device(),
+                queue,
+                dims,
+            )
         })
     } else {
         None
@@ -105,7 +114,7 @@ pub fn place(
             let parent = commands
                 .spawn((
                     instance.transform,
-                    Visibility::Hidden,
+                    SceneVisibility::Hidden,
                     crate::prepare::scene::cull::StaticModelEntity,
                 ))
                 .id();
@@ -202,7 +211,7 @@ pub fn place(
         }
         let transform = instance.transform;
         let gameobject = instance.metadata.gameobject.clone();
-        let visibility = Visibility::Inherited;
+        let visibility = SceneVisibility::Visible;
         let mut entity = commands.spawn((
             transform,
             visibility,
@@ -235,7 +244,7 @@ pub fn place(
         let transform = instance.transform;
         commands.spawn((
             transform,
-            Visibility::Inherited,
+            SceneVisibility::Visible,
             crate::prepare::scene::cull::DynEntModelEntity,
             instance,
         ));
@@ -249,7 +258,7 @@ pub fn place(
     );
 
     {
-        let value = map_xmodel_scene_assets;
+        let value = frame::FrameValue::wrap(assets::PreparedSceneModels(map_xmodel_scene_assets));
         commands.queue(move |world: &mut World| {
             frame::scope::insert(world, value, frame::MatchScope::Live);
         });
@@ -301,7 +310,7 @@ pub fn place(
                 scene.radius * 0.06,
             );
         let target = scene.center + Vec3::new(0.0, scene.radius * 0.2, 0.0);
-        let mut transform = Transform::from_translation(eye);
+        let mut transform = LocalPose::from_translation(eye);
         transform.look_at(target, Vec3::Z);
         transform
     };
@@ -323,28 +332,21 @@ pub fn place(
                 },
             },
             audio::AmbientListener,
-            Visibility::Inherited,
+            SceneVisibility::Visible,
         ))
         .id();
     let lens = commands.spawn((
         FpvLens,
-        Camera3d {
-            depth_texture_usages: (TextureUsages::RENDER_ATTACHMENT
-                | TextureUsages::TEXTURE_BINDING)
-                .into(),
-            ..default()
-        },
+        Camera3d::default(),
         frame::DisplayEncodedCamera,
-        Tonemapping::None,
-        bevy::render::view::DebandDither::Disabled,
-        Msaa::Off,
-        Transform::IDENTITY,
-        Projection::Perspective(PerspectiveProjection {
+        NativeMsaa::Off,
+        LocalPose::IDENTITY,
+        Projection(render_scene::camera_state::ProjectionState::Perspective(PerspectiveProjection {
             fov: horizontal_to_vertical_fov_deg(CG_FOV_DEFAULT).to_radians(),
             near,
             far,
-            ..default()
-        }),
+            ..Default::default()
+        })),
     ));
     let lens_id = lens.id();
     commands.entity(host_id).add_child(lens_id);

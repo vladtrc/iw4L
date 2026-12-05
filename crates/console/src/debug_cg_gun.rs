@@ -1,7 +1,8 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::adapters::anim::view_kick::GunOffset;
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
 
 pub(crate) fn register_cg_gun_commands(registry: &mut ConsoleRegistry) {
     for (name, axis) in [
@@ -19,7 +20,7 @@ pub(crate) fn register_cg_gun_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_cg_gun_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     mut line: ResMut<ConsoleLine>,

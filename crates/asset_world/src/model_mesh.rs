@@ -1,12 +1,11 @@
+use asset_core::TriangleMesh;
 use std::borrow::Borrow;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use asset_iw4::size as sz;
 pub use asset_model::{ModelKind, model_kind};
-use bevy::asset::RenderAssetUsages;
-use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
+
 use fastfile_iw4::{GfxWorldGeometry, Ptr, XModelGeometry, ZoneError, ZonePtr, ZoneStream};
 use lighting_iw4::GFX_STATIC_MODEL_DRAW_INST_FLAGS;
 
@@ -120,12 +119,8 @@ pub fn census_rgba_f32(colors: &[[f32; 4]]) -> VertexColorStats {
     stats.finish()
 }
 
-pub fn census_mesh_vertex_colors(mesh: &Mesh) -> Option<VertexColorStats> {
-    let values = mesh.attribute(Mesh::ATTRIBUTE_COLOR)?;
-    let colors = match values {
-        bevy::render::mesh::VertexAttributeValues::Float32x4(v) => v.as_slice(),
-        _ => return None,
-    };
+pub fn census_mesh_vertex_colors(mesh: &TriangleMesh) -> Option<VertexColorStats> {
+    let colors = mesh.colors.as_deref()?;
     Some(census_rgba_f32(colors))
 }
 
@@ -210,7 +205,7 @@ pub fn format_vertex_color_stats(stats: &VertexColorStats) -> String {
 
 #[derive(Clone, Debug)]
 pub struct ModelSurfaceDraw {
-    pub mesh: Mesh,
+    pub mesh: TriangleMesh,
 
     pub material: Option<usize>,
 
@@ -302,7 +297,7 @@ pub struct StaticModelInstance {
 #[derive(Clone, Copy, Debug)]
 pub struct StaticModelPlacement {
     pub mesh: usize,
-    pub transform: Transform,
+    pub transform: crate::ModelTransform,
 
     pub origin: [f32; 3],
     pub axis: [[f32; 3]; 3],
@@ -341,7 +336,7 @@ pub enum MapXModelSceneAsset {
     },
 }
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct MapXModelSceneCatalog {
     assets: BTreeMap<MapXModelAssetKey, MapXModelSceneAsset>,
 
@@ -638,7 +633,7 @@ pub struct ScriptModelSceneInstance {
     pub world: asset_core::atlas::WorldId,
     pub id: crate::ScriptModelId,
     pub current_model: MapXModelAssetKey,
-    pub transform: Transform,
+    pub transform: crate::ModelTransform,
 
     pub lighting_origin: [f32; 3],
     pub dobj_state: xmodel_runtime::DObjSemanticState,
@@ -871,15 +866,14 @@ fn decode_iw4_xsurfaces(
             indices.push(u32::from(index));
         }
 
-        let mut mesh = Mesh::new(
-            PrimitiveTopology::TriangleList,
-            RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
-        );
-        mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_UV_0, uvs);
-        mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-        mesh.insert_indices(Indices::U32(indices));
+        let mesh = TriangleMesh {
+            positions,
+            normals: Some(normals),
+            uv0: Some(uvs),
+            colors: Some(colors),
+            indices,
+            ..TriangleMesh::default()
+        };
 
         let handle_slot = handle_base.saturating_add(surface_index);
         let material = if handle_slot < handle_count {

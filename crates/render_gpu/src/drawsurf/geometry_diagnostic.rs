@@ -1,28 +1,17 @@
-use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
-use std::collections::HashSet;
+use super::{NativeRenderShared, NativeScenePass};
+use crate::drawsurf::scene_depth::SCENE_DEPTH_FORMAT;
+use render_contracts::device::NativeGpuHandles;
+use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
+use render_contracts::NativeDevice;
+use render_contracts::NativeRenderContext as RenderContext;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use bevy::core_pipeline::core_3d::main_opaque_pass_3d;
-use bevy::core_pipeline::{Core3d, Core3dSystems};
-use bevy::mesh::VertexBufferLayout;
-use bevy::prelude::*;
-use bevy::render::RenderStartup;
-use bevy::render::render_resource::binding_types::uniform_buffer;
-use bevy::render::render_resource::{
-    BindGroup, BindGroupEntries, BindGroupLayoutDescriptor, BindGroupLayoutEntries, Buffer,
-    BufferInitDescriptor, BufferUsages, CachedRenderPipelineId, ColorTargetState, ColorWrites,
-    CompareFunction, DepthStencilState, FragmentState, FrontFace, IndexFormat, MultisampleState,
-    PipelineCache, PrimitiveState, RenderPipelineDescriptor, ShaderStages,
-    SpecializedRenderPipeline, SpecializedRenderPipelines, StoreOp, TextureFormat, VertexAttribute,
-    VertexFormat, VertexState, VertexStepMode,
-};
-use bevy::render::renderer::{RenderContext, RenderDevice, ViewQuery};
-use bevy::render::view::{
-    ExtractedView, Msaa, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
-};
-use bevy::render::{Render, RenderSystems};
-use bevy::shader::Shader;
+use glam::prelude::Mat4;
+use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use wgpu::util::{BufferInitDescriptor, DeviceExt};
+use wgpu::*;
 
 use super::depth_range::{
     GFX_DEPTH_RANGE_VIEWMODEL, depth_range_type_for_draw, reverse_z_viewport_depth,
@@ -32,8 +21,6 @@ use render_frame::{
     FrameProductKind, RetainedDrawItem, RetainedDrawKind, SmodelVertex, WorldVertex,
 };
 use render_material::MaterialGenerationId;
-
-const SHADER_PATH: &str = "embedded://render_gpu/drawsurf/geometry_diagnostic.wesl";
 
 fn geometry_diagnostic_covers(kind: &RetainedDrawKind, key: u64) -> bool {
     !matches!(
@@ -100,7 +87,7 @@ fn diagnostic_would_draw(item: &RetainedDrawItem, ready: bool, submitted: &HashS
     geometry_diagnostic_covers(&item.kind, item.key)
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ExtractedDiagnosticGeometry {
     pub generation: MaterialGenerationId,
     pub overlay_gpu_wait: bool,
@@ -123,7 +110,7 @@ struct DiagnosticSmodelInstance {
     world_from_local: [[f32; 4]; 4],
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct DiagnosticGeometry {
     generation: MaterialGenerationId,
     world_vertex: Option<Buffer>,
@@ -146,10 +133,10 @@ struct DiagnosticGeometry {
     g0_world_surfs: Vec<u16>,
 }
 
-#[derive(Resource)]
 struct DiagnosticPipeline {
-    view_layout: BindGroupLayoutDescriptor,
-    shader: Handle<Shader>,
+    view_layout: BindGroupLayout,
+    shader: ShaderModule,
+    pipelines: HashMap<DiagnosticPipelineKey, RenderPipeline>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -166,68 +153,78 @@ enum DiagnosticTess {
     XModel,
 }
 
-impl SpecializedRenderPipeline for DiagnosticPipeline {
-    type Key = DiagnosticPipelineKey;
-
-    fn specialize(&self, key: Self::Key) -> RenderPipelineDescriptor {
-        RenderPipelineDescriptor {
-            label: Some("iw4_geometry_diagnostic".into()),
-            layout: vec![self.view_layout.clone()],
-            immediate_size: 0,
-            vertex: VertexState {
-                shader: self.shader.clone(),
-                shader_defs: Vec::new(),
-                constants: Vec::new(),
-                entry_point: Some(match key.tess {
-                    DiagnosticTess::World => "vertex".into(),
-                    DiagnosticTess::Smodel | DiagnosticTess::XModel => "vertex_smodel".into(),
-                }),
-                buffers: match key.tess {
+impl DiagnosticPipeline {
+    fn pipeline(&mut self, device: &Device, key: DiagnosticPipelineKey) -> RenderPipeline {
+        self.pipelines
+            .entry(key)
+            .or_insert_with(|| {
+                let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+                    label: Some("iw4_geometry_diagnostic"),
+                    bind_group_layouts: &[Some(&self.view_layout)],
+                    immediate_size: 0,
+                });
+                let owned = match key.tess {
                     DiagnosticTess::World => vec![world_vertex_layout()],
                     DiagnosticTess::Smodel | DiagnosticTess::XModel => {
                         vec![smodel_vertex_layout(), smodel_instance_layout()]
                     }
-                },
-            },
-            fragment: Some(FragmentState {
-                shader: self.shader.clone(),
-                shader_defs: Vec::new(),
-                constants: Vec::new(),
-                entry_point: Some("fragment".into()),
-                targets: vec![Some(ColorTargetState {
-                    format: key.target,
-                    blend: None,
-                    write_mask: ColorWrites::ALL,
-                })],
-            }),
-            primitive: PrimitiveState {
-                front_face: FrontFace::Cw,
-                cull_mode: None,
-                ..Default::default()
-            },
-            depth_stencil: Some(DepthStencilState {
-                format: SCENE_DEPTH_FORMAT,
-                depth_write_enabled: Some(true),
-                depth_compare: Some(CompareFunction::GreaterEqual),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: MultisampleState {
-                count: key.samples,
-                ..Default::default()
-            },
-            zero_initialize_workgroup_memory: false,
-        }
+                };
+                let buffers: Vec<_> = owned.iter().map(|layout| Some(layout.as_wgpu())).collect();
+                device.create_render_pipeline(&RenderPipelineDescriptor {
+                    label: Some("iw4_geometry_diagnostic"),
+                    layout: Some(&layout),
+                    vertex: VertexState {
+                        module: &self.shader,
+                        entry_point: Some(match key.tess {
+                            DiagnosticTess::World => "vertex",
+                            DiagnosticTess::Smodel | DiagnosticTess::XModel => "vertex_smodel",
+                        }),
+                        buffers: &buffers,
+                        compilation_options: Default::default(),
+                    },
+                    fragment: Some(FragmentState {
+                        module: &self.shader,
+                        entry_point: Some("fragment"),
+                        targets: &[Some(ColorTargetState {
+                            format: key.target,
+                            blend: None,
+                            write_mask: ColorWrites::ALL,
+                        })],
+                        compilation_options: Default::default(),
+                    }),
+                    primitive: PrimitiveState {
+                        front_face: FrontFace::Cw,
+                        cull_mode: None,
+                        ..Default::default()
+                    },
+                    depth_stencil: Some(DepthStencilState {
+                        format: SCENE_DEPTH_FORMAT,
+                        depth_write_enabled: Some(true),
+                        depth_compare: Some(CompareFunction::GreaterEqual),
+                        stencil: Default::default(),
+                        bias: Default::default(),
+                    }),
+                    multisample: MultisampleState {
+                        count: key.samples,
+                        ..Default::default()
+                    },
+                    multiview_mask: None,
+                    cache: None,
+                })
+            })
+            .clone()
     }
 }
 
-#[derive(Component)]
 struct DiagnosticViewBindGroup {
     bind_group: BindGroup,
-    world_pipeline: CachedRenderPipelineId,
-    smodel_pipeline: CachedRenderPipelineId,
-    xmodel_pipeline: CachedRenderPipelineId,
+    world_pipeline: RenderPipeline,
+    smodel_pipeline: RenderPipeline,
+    xmodel_pipeline: RenderPipeline,
 }
+
+#[derive(Default)]
+struct DiagnosticViewBindings(std::collections::BTreeMap<NativeViewId, DiagnosticViewBindGroup>);
 
 fn world_vertex_layout() -> VertexBufferLayout {
     VertexBufferLayout {
@@ -311,23 +308,35 @@ fn smodel_instance_layout() -> VertexBufferLayout {
     }
 }
 
-fn init_pipeline(mut commands: Commands, asset_server: Res<AssetServer>) {
-    commands.insert_resource(DiagnosticPipeline {
-        view_layout: BindGroupLayoutDescriptor::new(
-            "iw4_geometry_diagnostic_view",
-            &BindGroupLayoutEntries::sequential(
-                ShaderStages::VERTEX_FRAGMENT,
-                (uniform_buffer::<ViewUniform>(true),),
-            ),
-        ),
-        shader: asset_server.load(SHADER_PATH),
-    });
+impl DiagnosticPipeline {
+    fn new(device: &Device) -> Self {
+        Self {
+            view_layout: device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+                label: Some("iw4_geometry_diagnostic_view"),
+                entries: &[BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: ShaderStages::VERTEX_FRAGMENT,
+                    ty: BindingType::Buffer {
+                        ty: BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: std::num::NonZeroU64::new(64),
+                    },
+                    count: None,
+                }],
+            }),
+            shader: device.create_shader_module(ShaderModuleDescriptor {
+                label: Some("iw4_geometry_diagnostic"),
+                source: ShaderSource::Wgsl(include_str!("geometry_diagnostic.wgsl").into()),
+            }),
+            pipelines: HashMap::new(),
+        }
+    }
 }
 
 fn upload_geometry(
-    source: Res<ExtractedDiagnosticGeometry>,
-    mut geometry: ResMut<DiagnosticGeometry>,
-    device: Res<RenderDevice>,
+    source: &ExtractedDiagnosticGeometry,
+    geometry: &mut DiagnosticGeometry,
+    device: &NativeDevice,
 ) {
     if !geometry_diagnostic_enabled() {
         return;
@@ -363,29 +372,37 @@ fn upload_geometry(
         geometry.smodel_vertex_count = source.smodel_vertices.len();
         geometry.smodel_index_count = source.smodel_indices.len();
         if !source.world_vertices.is_empty() && !source.world_indices.is_empty() {
-            geometry.world_vertex = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_geometry_diagnostic_world_vb"),
-                contents: bytemuck::cast_slice(source.world_vertices.as_slice()),
-                usage: BufferUsages::VERTEX,
-            }));
-            geometry.world_index = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_geometry_diagnostic_world_ib"),
-                contents: bytemuck::cast_slice(source.world_indices.as_slice()),
-                usage: BufferUsages::INDEX,
-            }));
+            geometry.world_vertex = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_geometry_diagnostic_world_vb"),
+                    contents: bytemuck::cast_slice(source.world_vertices.as_slice()),
+                    usage: BufferUsages::VERTEX,
+                },
+            ));
+            geometry.world_index = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_geometry_diagnostic_world_ib"),
+                    contents: bytemuck::cast_slice(source.world_indices.as_slice()),
+                    usage: BufferUsages::INDEX,
+                },
+            ));
             geometry.world_surface_ranges = Arc::clone(&source.world_surface_ranges);
         }
         if !source.smodel_vertices.is_empty() && !source.smodel_indices.is_empty() {
-            geometry.smodel_vertex = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_geometry_diagnostic_smodel_vb"),
-                contents: bytemuck::cast_slice(source.smodel_vertices.as_slice()),
-                usage: BufferUsages::VERTEX,
-            }));
-            geometry.smodel_index = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_geometry_diagnostic_smodel_ib"),
-                contents: bytemuck::cast_slice(source.smodel_indices.as_slice()),
-                usage: BufferUsages::INDEX,
-            }));
+            geometry.smodel_vertex = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_geometry_diagnostic_smodel_vb"),
+                    contents: bytemuck::cast_slice(source.smodel_vertices.as_slice()),
+                    usage: BufferUsages::VERTEX,
+                },
+            ));
+            geometry.smodel_index = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_geometry_diagnostic_smodel_ib"),
+                    contents: bytemuck::cast_slice(source.smodel_indices.as_slice()),
+                    usage: BufferUsages::INDEX,
+                },
+            ));
             geometry.smodel_surface_ranges = Arc::clone(&source.smodel_surface_ranges);
         }
     }
@@ -403,16 +420,20 @@ fn upload_geometry(
         geometry.xmodel_index_count = source.xmodel_indices.len();
         geometry.xmodel_revision = source.xmodel_revision;
         if !source.xmodel_vertices.is_empty() && !source.xmodel_indices.is_empty() {
-            geometry.xmodel_vertex = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_geometry_diagnostic_xmodel_vb"),
-                contents: bytemuck::cast_slice(source.xmodel_vertices.as_slice()),
-                usage: BufferUsages::VERTEX,
-            }));
-            geometry.xmodel_index = Some(device.create_buffer_with_data(&BufferInitDescriptor {
-                label: Some("iw4_geometry_diagnostic_xmodel_ib"),
-                contents: bytemuck::cast_slice(source.xmodel_indices.as_slice()),
-                usage: BufferUsages::INDEX,
-            }));
+            geometry.xmodel_vertex = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_geometry_diagnostic_xmodel_vb"),
+                    contents: bytemuck::cast_slice(source.xmodel_vertices.as_slice()),
+                    usage: BufferUsages::VERTEX,
+                },
+            ));
+            geometry.xmodel_index = Some(device.wgpu_device().create_buffer_init(
+                &BufferInitDescriptor {
+                    label: Some("iw4_geometry_diagnostic_xmodel_ib"),
+                    contents: bytemuck::cast_slice(source.xmodel_indices.as_slice()),
+                    usage: BufferUsages::INDEX,
+                },
+            ));
             geometry.xmodel_surface_ranges = Arc::clone(&source.xmodel_surface_ranges);
         }
     }
@@ -420,67 +441,62 @@ fn upload_geometry(
 }
 
 fn prepare_views(
-    mut commands: Commands,
-    pipeline: Option<Res<DiagnosticPipeline>>,
-    mut specialized: ResMut<SpecializedRenderPipelines<DiagnosticPipeline>>,
-    cache: Res<PipelineCache>,
-    device: Res<RenderDevice>,
-    uniforms: Res<ViewUniforms>,
-    views: Query<(Entity, &ExtractedView, &Msaa)>,
+    views: &NativeFrameViews,
+    bindings: &mut DiagnosticViewBindings,
+    pipeline: &mut DiagnosticPipeline,
+    device: &NativeDevice,
 ) {
     if !geometry_diagnostic_enabled() {
         return;
     }
-    let (Some(pipeline), Some(binding)) = (pipeline, uniforms.uniforms.binding()) else {
-        return;
-    };
-    for (entity, view, msaa) in &views {
-        let world_pipeline = specialized.specialize(
-            &cache,
-            &pipeline,
-            DiagnosticPipelineKey {
-                target: view.target_format,
-                samples: msaa.samples(),
-                tess: DiagnosticTess::World,
-            },
-        );
-        let smodel_pipeline = specialized.specialize(
-            &cache,
-            &pipeline,
-            DiagnosticPipelineKey {
-                target: view.target_format,
-                samples: msaa.samples(),
-                tess: DiagnosticTess::Smodel,
-            },
-        );
-        let xmodel_pipeline = specialized.specialize(
-            &cache,
-            &pipeline,
-            DiagnosticPipelineKey {
-                target: view.target_format,
-                samples: msaa.samples(),
-                tess: DiagnosticTess::XModel,
-            },
-        );
-        let bind_group = device.create_bind_group(
-            "iw4_geometry_diagnostic_view",
-            &cache.get_bind_group_layout(&pipeline.view_layout),
-            &BindGroupEntries::single(binding.clone()),
-        );
-        commands.entity(entity).insert(DiagnosticViewBindGroup {
-            bind_group,
-            world_pipeline,
-            smodel_pipeline,
-            xmodel_pipeline,
+    let device = device.wgpu_device();
+    bindings.0.clear();
+    for (&id, frame) in views {
+        let view = &frame.view;
+        let msaa = &frame.msaa;
+        let mut make = |tess| {
+            pipeline.pipeline(
+                device,
+                DiagnosticPipelineKey {
+                    target: view.target_format,
+                    samples: msaa.samples(),
+                    tess,
+                },
+            )
+        };
+        let world_pipeline = make(DiagnosticTess::World);
+        let smodel_pipeline = make(DiagnosticTess::Smodel);
+        let xmodel_pipeline = smodel_pipeline.clone();
+        let clip = view.clip_from_world;
+        let uniform = device.create_buffer_init(&BufferInitDescriptor {
+            label: Some("geometry diagnostic view matrix"),
+            contents: bytemuck::cast_slice(&clip.to_cols_array()),
+            usage: BufferUsages::UNIFORM,
         });
+        let bind_group = device.create_bind_group(&BindGroupDescriptor {
+            label: Some("iw4_geometry_diagnostic_view"),
+            layout: &pipeline.view_layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: uniform.as_entire_binding(),
+            }],
+        });
+        bindings.0.insert(
+            id,
+            DiagnosticViewBindGroup {
+                bind_group,
+                world_pipeline,
+                smodel_pipeline,
+                xmodel_pipeline,
+            },
+        );
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 struct DiagnosticFrameInputs<'w> {
-    submitted: Option<Res<'w, super::colour_submit::ExactColourSubmitCensus>>,
-    extracted: Option<Res<'w, ExtractedDiagnosticGeometry>>,
-    slot: Option<Res<'w, SharedRenderStagesSlot>>,
+    submitted: Option<&'w super::colour_submit::ExactColourSubmitCensus>,
+    extracted: Option<&'w ExtractedDiagnosticGeometry>,
+    slot: Option<&'w SharedRenderStagesSlot>,
 }
 
 impl DiagnosticFrameInputs<'_> {
@@ -521,22 +537,17 @@ impl DiagnosticFrameInputs<'_> {
 }
 
 fn draw_geometry_diagnostic(
-    view: ViewQuery<(
-        &ViewTarget,
-        &SceneDepthTexture,
-        &ExtractedView,
-        &ViewUniformOffset,
-        &DiagnosticViewBindGroup,
-    )>,
-    colour_frame: Res<super::PublishedRenderFrame>,
-    geometry: Res<DiagnosticGeometry>,
-    cache: Res<PipelineCache>,
-    mut context: RenderContext,
+    id: NativeViewId,
+    view: &FrameCamera,
+    context: &mut RenderContext,
+    bindings: &DiagnosticViewBindings,
+    colour_frame: &super::PublishedRenderFrame,
+    geometry: &DiagnosticGeometry,
     inputs: DiagnosticFrameInputs,
-    mut scratch: Local<DiagnosticDrawState>,
+    scratch: &mut DiagnosticDrawState,
 ) {
     let products = &colour_frame.frame_products;
-    let Some(mut stamp) = inputs.prepare(&mut scratch) else {
+    let Some(mut stamp) = inputs.prepare(scratch) else {
         return;
     };
     let colour = products.0.product(FrameProductKind::Colour);
@@ -577,13 +588,17 @@ fn draw_geometry_diagnostic(
     if draws.is_empty() {
         return;
     }
-    let (target, depth, extracted_view, view_offset, view_bind) = view.into_inner();
-    let world_pipeline = cache.get_render_pipeline(view_bind.world_pipeline);
-    let smodel_pipeline = cache.get_render_pipeline(view_bind.smodel_pipeline);
-    let xmodel_pipeline = cache.get_render_pipeline(view_bind.xmodel_pipeline);
-    if world_pipeline.is_none() && smodel_pipeline.is_none() && xmodel_pipeline.is_none() {
+    let (Some(target), Some(depth), Some(view_bind)) = (
+        view.target.as_ref(),
+        view.depth.as_ref(),
+        bindings.0.get(&id),
+    ) else {
         return;
-    }
+    };
+    let extracted_view = &view.view;
+    let world_pipeline = Some(&view_bind.world_pipeline);
+    let smodel_pipeline = Some(&view_bind.smodel_pipeline);
+    let xmodel_pipeline = Some(&view_bind.xmodel_pipeline);
     smodel_instances.clear();
     smodel_instances.extend(draws.iter().map(|(item, _)| match item.kind {
         RetainedDrawKind::Smodel {
@@ -601,7 +616,8 @@ fn draw_geometry_diagnostic(
     let smodel_instance_buffer = (!smodel_instances.is_empty()).then(|| {
         context
             .render_device()
-            .create_buffer_with_data(&BufferInitDescriptor {
+            .wgpu_device()
+            .create_buffer_init(&BufferInitDescriptor {
                 label: Some("iw4_geometry_diagnostic_smodel_instances"),
                 contents: bytemuck::cast_slice(smodel_instances.as_slice()),
                 usage: BufferUsages::VERTEX,
@@ -609,8 +625,9 @@ fn draw_geometry_diagnostic(
     });
     let attachments = [Some(target.get_color_attachment())];
     stamp.pass = 1;
-    let mut pass =
-        context.begin_tracked_render_pass(bevy::render::render_resource::RenderPassDescriptor {
+    let mut pass = context
+        .command_encoder()
+        .begin_render_pass(&wgpu::RenderPassDescriptor {
             label: Some("iw4_geometry_diagnostic_pass"),
             color_attachments: &attachments,
             depth_stencil_attachment: Some(depth.get_attachment(StoreOp::Store)),
@@ -618,7 +635,7 @@ fn draw_geometry_diagnostic(
             occlusion_query_set: None,
             multiview_mask: None,
         });
-    pass.set_bind_group(0, &view_bind.bind_group, &[view_offset.offset]);
+    pass.set_bind_group(0, &view_bind.bind_group, &[]);
     let mut bound_tess = None;
     let mut bound_depth = None;
     let viewport = extracted_view.viewport;
@@ -657,7 +674,7 @@ fn draw_geometry_diagnostic(
                     continue;
                 };
                 if bound_tess != Some(DiagnosticTess::World) {
-                    pass.set_render_pipeline(pipeline);
+                    pass.set_pipeline(pipeline);
                     pass.set_vertex_buffer(0, vertex.slice(..));
                     pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
                     bound_tess = Some(DiagnosticTess::World);
@@ -684,7 +701,7 @@ fn draw_geometry_diagnostic(
                     continue;
                 };
                 if bound_tess != Some(DiagnosticTess::Smodel) {
-                    pass.set_render_pipeline(pipeline);
+                    pass.set_pipeline(pipeline);
                     pass.set_vertex_buffer(0, vertex.slice(..));
                     pass.set_vertex_buffer(1, instance_buffer.slice(..));
                     pass.set_index_buffer(index_buffer.slice(..), IndexFormat::Uint32);
@@ -718,7 +735,7 @@ fn draw_geometry_diagnostic(
                     continue;
                 };
                 if bound_tess != Some(DiagnosticTess::XModel) {
-                    pass.set_render_pipeline(pipeline);
+                    pass.set_pipeline(pipeline);
                     pass.set_vertex_buffer(0, vertex.slice(..));
                     pass.set_vertex_buffer(1, instance_buffer.slice(..));
                     pass.set_index_buffer(index_buffer.slice(..), IndexFormat::Uint32);
@@ -787,31 +804,88 @@ fn draw_geometry_diagnostic(
     }
 }
 
-pub(super) fn register(app: &mut App) {
-    if !geometry_diagnostic_enabled() {
-        return;
+#[derive(Default)]
+struct DiagnosticPass {
+    geometry: DiagnosticGeometry,
+    bindings: DiagnosticViewBindings,
+    pipeline: Option<DiagnosticPipeline>,
+    scratch: DiagnosticDrawState,
+}
+impl NativeScenePass for DiagnosticPass {
+    fn initialize(&mut self, gpu: &NativeGpuHandles) {
+        self.pipeline = Some(DiagnosticPipeline::new(gpu.device.wgpu_device()));
     }
-    bevy::asset::embedded_asset!(app, "geometry_diagnostic.wesl");
-    let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) else {
-        return;
-    };
-    render_app
-        .init_resource::<ExtractedDiagnosticGeometry>()
-        .init_resource::<DiagnosticGeometry>()
-        .init_resource::<SpecializedRenderPipelines<DiagnosticPipeline>>()
-        .add_systems(RenderStartup, init_pipeline)
-        .add_systems(
-            Render,
-            (
-                upload_geometry.in_set(RenderSystems::PrepareResources),
-                prepare_views.in_set(RenderSystems::PrepareBindGroups),
-            ),
-        )
-        .add_systems(
-            Core3d,
-            draw_geometry_diagnostic
-                .in_set(Core3dSystems::MainPass)
-                .after(main_opaque_pass_3d)
-                .after(super::draw::ExactColourDrawSet),
+    fn prepare(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        views: &NativeFrameViews,
+        gpu: &NativeGpuHandles,
+    ) {
+        upload_geometry(&shared.diagnostic, &mut self.geometry, &gpu.device);
+        if let Some(pipeline) = self.pipeline.as_mut() {
+            prepare_views(views, &mut self.bindings, pipeline, &gpu.device);
+        }
+    }
+    fn record(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        id: NativeViewId,
+        view: &FrameCamera,
+        context: &mut RenderContext,
+        _gpu: &NativeGpuHandles,
+    ) {
+        let inputs = DiagnosticFrameInputs {
+            submitted: Some(&shared.census),
+            extracted: Some(&shared.diagnostic),
+            slot: shared.stages.as_ref(),
+        };
+        draw_geometry_diagnostic(
+            id,
+            view,
+            context,
+            &self.bindings,
+            &shared.frame,
+            &self.geometry,
+            inputs,
+            &mut self.scratch,
         );
+    }
+}
+
+pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
+    Box::new(DiagnosticPass::default())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a native GPU adapter"]
+    fn native_diagnostic_pipeline_specializations_create() {
+        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
+        let adapter = futures_lite::future::block_on(
+            instance.request_adapter(&RequestAdapterOptions::default()),
+        )
+        .expect("GPU adapter");
+        let (device, _queue) =
+            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
+                .expect("GPU device");
+        let scope = device.push_error_scope(ErrorFilter::Validation);
+        let mut registry = DiagnosticPipeline::new(&device);
+        for tess in [DiagnosticTess::World, DiagnosticTess::Smodel] {
+            let key = DiagnosticPipelineKey {
+                target: TextureFormat::Rgba8Unorm,
+                samples: 1,
+                tess,
+            };
+            assert_eq!(
+                registry.pipeline(&device, key),
+                registry.pipeline(&device, key)
+            );
+        }
+        assert_eq!(registry.pipelines.len(), 2);
+        let error = futures_lite::future::block_on(scope.pop());
+        assert!(error.is_none(), "{error:?}");
+    }
 }

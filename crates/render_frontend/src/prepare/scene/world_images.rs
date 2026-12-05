@@ -1,16 +1,19 @@
+use render_scene::TextureHandle;
+use render_scene::{NativeDevice, NativeQueue};
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use asset_material::TextureData;
+use bevy_ecs::prelude::*;
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 
 use super::world::WorldScene;
 
 type TessImageSlices<'a> = (
-    &'a [Option<Handle<Image>>],
+    &'a [Option<TextureHandle>],
     &'a [Option<RuntimeLightmapHandles>],
-    &'a [Option<Handle<Image>>],
+    &'a [Option<TextureHandle>],
 );
 
 pub(crate) const IMAGE_BYTES_PER_OVERLAY_FRAME: u64 = 32 * 1024 * 1024;
@@ -86,7 +89,7 @@ fn probe_debug_mode() -> Option<ProbeDebug> {
     })
 }
 
-fn paint_probe_debug(image: &mut Image, mode: ProbeDebug) {
+fn paint_probe_debug(image: &mut TextureData, mode: ProbeDebug) {
     let size = image.texture_descriptor.size.width;
     let levels = image.texture_descriptor.mip_level_count;
     let Some(data) = image.data.as_mut() else {
@@ -133,7 +136,7 @@ fn paint_probe_debug(image: &mut Image, mode: ProbeDebug) {
     }
 }
 
-fn image_bytes(image: &Image) -> u64 {
+fn image_bytes(image: &TextureData) -> u64 {
     image
         .data
         .as_ref()
@@ -158,7 +161,7 @@ fn lightmap_page_bytes(page: &super::world::WorldLightmap) -> u64 {
 #[derive(Resource, Default)]
 pub struct ResidentGpuImages {
     profile_id: u64,
-    by_variant: std::collections::HashMap<asset_material::ImageVariantId, Handle<Image>>,
+    by_variant: std::collections::HashMap<asset_material::ImageVariantId, TextureHandle>,
 }
 
 impl ResidentGpuImages {
@@ -172,10 +175,10 @@ impl ResidentGpuImages {
     fn get_live(
         &mut self,
         variant: asset_material::ImageVariantId,
-        images: &Assets<Image>,
-    ) -> Option<Handle<Image>> {
+        device: &NativeDevice,
+    ) -> Option<TextureHandle> {
         let handle = self.by_variant.get(&variant)?;
-        if images.get(handle.id()).is_some() {
+        if handle.belongs_to(device.wgpu_device()) {
             Some(handle.clone())
         } else {
             self.by_variant.remove(&variant);
@@ -188,10 +191,8 @@ impl ResidentGpuImages {
 pub struct WorldImageUpload {
     pub done: u32,
     pub total: u32,
-    /// Bytes handed to `Assets<Image>`. **Not** bytes on the GPU: the asset
-    /// server takes the image here, the render world turns it into a texture
-    /// some frames later, and the driver copies it later still. Calling this
-    /// "uploaded" is how a handoff rate gets reported as a transfer rate.
+    /// Bytes submitted to the native GPU upload queue. The driver may complete
+    /// the copies later; this is not a GPU throughput measurement.
     ///
     /// A slot that takes another slot's handle hands nothing over and is not
     /// in here; its bytes are `reused_handle_bytes`.
@@ -211,16 +212,16 @@ pub struct WorldImageUpload {
     pub pipeline_world_materials: Arc<std::collections::HashSet<u16>>,
 
     pub pipeline_smodel_materials: Arc<std::collections::HashSet<u16>>,
-    exact_images: Vec<Option<Arc<Image>>>,
+    exact_images: Vec<Option<Arc<TextureData>>>,
     exact_variants: Vec<Option<asset_material::ImageVariantId>>,
     /// One asset per prepared variant. Two catalog slots that hold the same
     /// variant hold byte-identical images with the same sampler and colour
-    /// space; giving each its own `Assets<Image>` entry uploads the same
+    /// space; allocating each separately uploads the same
     /// texture twice and keeps two copies of it resident, so the second slot
     /// takes a clone of the first one's handle and drops its own copy.
-    exact_by_variant: std::collections::HashMap<asset_material::ImageVariantId, Handle<Image>>,
+    exact_by_variant: std::collections::HashMap<asset_material::ImageVariantId, TextureHandle>,
     // Weak headers prevent pointer reuse without retaining pixel buffers.
-    exact_by_image: std::collections::HashMap<usize, (std::sync::Weak<Image>, Handle<Image>)>,
+    exact_by_image: std::collections::HashMap<usize, (std::sync::Weak<TextureData>, TextureHandle)>,
     /// Slots that took another slot's handle, and the bytes that saved.
     pub reused_handles: u32,
     pub reused_handle_bytes: u64,
@@ -230,12 +231,12 @@ pub struct WorldImageUpload {
     /// rest of `handed_bytes` was moved.
     pub copied: u32,
     pub copied_bytes: u64,
-    exact_handles: Vec<Option<Handle<Image>>>,
+    exact_handles: Vec<Option<TextureHandle>>,
     exact_common: Vec<bool>,
     common_profile_id: u64,
     exact_at: usize,
-    probes: Vec<Option<Image>>,
-    probe_handles: Vec<Option<Handle<Image>>>,
+    probes: Vec<Option<TextureData>>,
+    probe_handles: Vec<Option<TextureHandle>>,
     probe_at: usize,
     lightmaps: Vec<Option<super::world::WorldLightmap>>,
     lightmap_handles: Vec<Option<RuntimeLightmapHandles>>,
@@ -257,11 +258,11 @@ impl WorldImageUpload {
         )
     }
 
-    pub fn exact_handles(&self) -> &[Option<Handle<Image>>] {
+    pub fn exact_handles(&self) -> &[Option<TextureHandle>] {
         &self.exact_handles
     }
 
-    pub fn probe_handles(&self) -> &[Option<Handle<Image>>] {
+    pub fn probe_handles(&self) -> &[Option<TextureHandle>] {
         &self.probe_handles
     }
 
@@ -409,7 +410,8 @@ impl WorldImageUpload {
 
     pub fn until(
         &mut self,
-        images: &mut Assets<Image>,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         common: &mut ResidentGpuImages,
         deadline: Option<std::time::Instant>,
         max_this_frame: u32,
@@ -472,7 +474,7 @@ impl WorldImageUpload {
                 // the same sampler, and a second `add` is a second texture.
                 let Some(variant) = variant else {
                     let weak = Arc::downgrade(&image);
-                    let handle = images.add(self.take_texels(image));
+                    let handle = upload_native_image(device, queue, self.take_texels(image));
                     self.exact_by_image.insert(identity, (weak, handle.clone()));
                     return handle;
                 };
@@ -482,7 +484,7 @@ impl WorldImageUpload {
                     }
                     self.reused_handles = self.reused_handles.saturating_add(1);
                     self.reused_handle_bytes = self.reused_handle_bytes.saturating_add(bytes);
-                    // Nothing was handed to the asset server: the slot took a
+                    // Nothing was handed to the upload queue: the slot took a
                     // handle that already existed.
                     handed = 0;
                     self.exact_by_image
@@ -491,7 +493,7 @@ impl WorldImageUpload {
                 }
                 if common_owned
                     && self.common_profile_id != 0
-                    && let Some(handle) = common.get_live(variant, images)
+                    && let Some(handle) = common.get_live(variant, device)
                 {
                     self.reused_handles = self.reused_handles.saturating_add(1);
                     self.reused_handle_bytes = self.reused_handle_bytes.saturating_add(bytes);
@@ -504,7 +506,7 @@ impl WorldImageUpload {
                     return handle;
                 }
                 let weak = Arc::downgrade(&image);
-                let handle = images.add(self.take_texels(image));
+                let handle = upload_native_image(device, queue, self.take_texels(image));
                 self.exact_by_image.insert(identity, (weak, handle.clone()));
                 if common_owned && self.common_profile_id != 0 {
                     common.by_variant.insert(variant, handle.clone());
@@ -531,7 +533,7 @@ impl WorldImageUpload {
                 if let Some(mode) = probe_debug_mode() {
                     paint_probe_debug(&mut image, mode);
                 }
-                images.add(image)
+                upload_native_image(device, queue, image)
             });
             self.note_step(step.elapsed(), bytes);
             self.probe_at += 1;
@@ -559,12 +561,26 @@ impl WorldImageUpload {
                     lightmap.sun_mask_size.y
                 );
                 RuntimeLightmapHandles {
-                    primary: lightmap.primary_image.map(|image| images.add(image)),
-                    secondary: lightmap.secondary_image.map(|image| images.add(image)),
-                    secondary_b: lightmap.secondary_b_image.map(|image| images.add(image)),
-                    ambient_diagnostic: images.add(lightmap.ambient_image),
-                    directional_diagnostic: images.add(lightmap.directional_image),
-                    sun_mask_diagnostic: images.add(lightmap.sun_mask_image),
+                    primary: lightmap
+                        .primary_image
+                        .map(|image| upload_native_image(device, queue, image)),
+                    secondary: lightmap
+                        .secondary_image
+                        .map(|image| upload_native_image(device, queue, image)),
+                    secondary_b: lightmap
+                        .secondary_b_image
+                        .map(|image| upload_native_image(device, queue, image)),
+                    ambient_diagnostic: upload_native_image(device, queue, lightmap.ambient_image),
+                    directional_diagnostic: upload_native_image(
+                        device,
+                        queue,
+                        lightmap.directional_image,
+                    ),
+                    sun_mask_diagnostic: upload_native_image(
+                        device,
+                        queue,
+                        lightmap.sun_mask_image,
+                    ),
                 }
             });
             // One lightmap page is six adds and they cannot be split, so the
@@ -591,7 +607,7 @@ impl WorldImageUpload {
     /// The texels themselves when this slot holds the last reference, which a
     /// map-owned image does once the scene is built; a copy only when someone
     /// else still holds them (the common set, or a second slot of this map).
-    fn take_texels(&mut self, image: Arc<Image>) -> Image {
+    fn take_texels(&mut self, image: Arc<TextureData>) -> TextureData {
         Arc::try_unwrap(image).unwrap_or_else(|shared| {
             self.copied = self.copied.saturating_add(1);
             self.copied_bytes = self.copied_bytes.saturating_add(image_bytes(&shared));
@@ -628,4 +644,23 @@ fn reachable_exact_image_slots(
         ids.extend(0..names.len() as u32);
     }
     ids
+}
+
+fn upload_native_image(
+    device: &NativeDevice,
+    queue: &NativeQueue,
+    texture: TextureData,
+) -> TextureHandle {
+    gpu_core::texture::NativeTexture::upload(
+        device.wgpu_device(),
+        queue,
+        gpu_core::texture::TextureUpload {
+            descriptor: texture.texture_descriptor,
+            data: texture.data,
+            data_order: texture.data_order,
+            view: texture.texture_view_descriptor,
+            sampler: texture.sampler,
+            retain_cpu: texture.retain_cpu || std::env::var_os("IW4L_FILM_CAPTURE").is_some(),
+        },
+    )
 }

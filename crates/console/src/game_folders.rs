@@ -3,7 +3,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use asset_core::{FamilyId, game_folder_families, game_folder_family};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use tracing::warn;
 
 fn settings_key(game: FamilyId) -> String {
     format!(
@@ -138,7 +140,7 @@ fn folder_line(games_root: Option<&Path>, game: FamilyId, folder: &str) -> Strin
 }
 
 pub(crate) fn game_folder_menu(
-    mut events: MessageReader<crate::ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     picks: Res<FolderPicks>,
     mut settings: ResMut<frame::GameSettings>,
     mut dvars: ResMut<frame::UiMenuDvars>,

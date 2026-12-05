@@ -6,10 +6,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use bevy::{
-    prelude::{Mat3, Quat, Vec3},
-    render::mesh::{Indices, PrimitiveTopology, VertexAttributeValues},
-};
+use glam::{Mat3, Quat, Vec3};
 use serde_json::{Map, Value, json};
 
 use crate::PreparedWorld;
@@ -431,21 +428,18 @@ impl GltfBuilder {
 
     fn primitive(
         &mut self,
-        mesh: &bevy::prelude::Mesh,
+        mesh: &asset_core::TriangleMesh,
         material: usize,
     ) -> Result<Value, &'static str> {
-        if mesh.primitive_topology() != PrimitiveTopology::TriangleList {
-            return Err("GeometryTopologyUnsupported");
-        }
-        let positions = required_f32x3(mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_POSITION))?;
+        let positions = &mesh.positions;
         if positions.is_empty() {
             return Err("GeometryAttributeMissing");
         }
-        let indices = mesh.indices().ok_or("GeometryIndexMissing")?;
+        let indices = &mesh.indices;
         if indices.is_empty() || indices.len() % 3 != 0 {
             return Err("GeometryIndexInvalid");
         }
-        if indices.iter().any(|index| index >= positions.len()) {
+        if !mesh.indices_in_range() {
             return Err("GeometryIndexOutOfRange");
         }
 
@@ -463,8 +457,7 @@ impl GltfBuilder {
             json!(self.vec3_accessor(&positions, true)),
         );
 
-        if let Some(values) = optional_f32x3(mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_NORMAL))?
-        {
+        if let Some(values) = mesh.normals.as_deref() {
             require_count(values.len(), positions.len())?;
             let mut converted = Vec::with_capacity(values.len());
             for &value in values {
@@ -475,9 +468,7 @@ impl GltfBuilder {
                 json!(self.vec3_accessor(&converted, false)),
             );
         }
-        if let Some(values) =
-            optional_f32x4(mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_TANGENT))?
-        {
+        if let Some(values) = mesh.tangents.as_deref() {
             require_count(values.len(), positions.len())?;
             let mut converted = Vec::with_capacity(values.len());
             for &[x, y, z, w] in values {
@@ -489,15 +480,14 @@ impl GltfBuilder {
             }
             attributes.insert("TANGENT".into(), json!(self.vec4_accessor(&converted)));
         }
-        if let Some(values) = optional_f32x2(mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_UV_0))? {
+        if let Some(values) = mesh.uv0.as_deref() {
             require_count(values.len(), positions.len())?;
             if !values.iter().flatten().all(|value| value.is_finite()) {
                 return Err("GeometryNonFinite");
             }
             attributes.insert("TEXCOORD_0".into(), json!(self.vec2_accessor(values)));
         }
-        if let Some(values) = optional_f32x4(mesh.attribute(bevy::prelude::Mesh::ATTRIBUTE_COLOR))?
-        {
+        if let Some(values) = mesh.colors.as_deref() {
             require_count(values.len(), positions.len())?;
             if !values.iter().flatten().all(|value| value.is_finite()) {
                 return Err("GeometryNonFinite");
@@ -505,10 +495,7 @@ impl GltfBuilder {
             attributes.insert("COLOR_0".into(), json!(self.vec4_accessor(values)));
         }
 
-        let mut index_values = match indices {
-            Indices::U16(values) => values.iter().map(|&value| u32::from(value)).collect(),
-            Indices::U32(values) => values.clone(),
-        };
+        let mut index_values = indices.clone();
         // Game surfaces use clockwise front faces. glTF uses counterclockwise.
         for triangle in index_values.as_chunks_mut::<3>().0 {
             triangle.swap(1, 2);
@@ -1025,40 +1012,6 @@ fn vec3_bounds(values: &[[f32; 3]]) -> ([f32; 3], [f32; 3]) {
         }
     }
     (min, max)
-}
-
-fn required_f32x3(values: Option<&VertexAttributeValues>) -> Result<&[[f32; 3]], &'static str> {
-    optional_f32x3(values)?.ok_or("GeometryAttributeMissing")
-}
-
-fn optional_f32x2(
-    values: Option<&VertexAttributeValues>,
-) -> Result<Option<&[[f32; 2]]>, &'static str> {
-    match values {
-        Some(VertexAttributeValues::Float32x2(values)) => Ok(Some(values)),
-        Some(_) => Err("GeometryAttributeFormatUnsupported"),
-        None => Ok(None),
-    }
-}
-
-fn optional_f32x3(
-    values: Option<&VertexAttributeValues>,
-) -> Result<Option<&[[f32; 3]]>, &'static str> {
-    match values {
-        Some(VertexAttributeValues::Float32x3(values)) => Ok(Some(values)),
-        Some(_) => Err("GeometryAttributeFormatUnsupported"),
-        None => Ok(None),
-    }
-}
-
-fn optional_f32x4(
-    values: Option<&VertexAttributeValues>,
-) -> Result<Option<&[[f32; 4]]>, &'static str> {
-    match values {
-        Some(VertexAttributeValues::Float32x4(values)) => Ok(Some(values)),
-        Some(_) => Err("GeometryAttributeFormatUnsupported"),
-        None => Ok(None),
-    }
 }
 
 fn require_count(got: usize, expected: usize) -> Result<(), &'static str> {

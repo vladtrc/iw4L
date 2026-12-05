@@ -3,7 +3,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::sync::Arc;
 
-use bevy::prelude::Resource;
 use fastfile_iw4::{
     AssetLinkSink, AssetSink, AssetType, FontCapture, GlyphCapture, MenuDefCapture, MenuItemLayout,
     MenuRectCapture, MenuScriptKind, Ptr, ScriptStrings, ZonePtr, ZoneStream, block_is_aliasable,
@@ -299,7 +298,7 @@ pub struct ZoneUiImage {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ImageProductRevision(pub u64);
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct MenuCatalog {
     image_revision: std::sync::OnceLock<ImageProductRevision>,
     pub menus: BTreeMap<String, MenuDef>,
@@ -698,9 +697,6 @@ pub fn load_ui_menu_catalog(games: &GamesRoot) -> (MenuCatalog, Vec<String>) {
 pub fn load_menu_catalog(path: &Path) -> Result<MenuCatalog, String> {
     load_menu_catalog_with_iwd(path, None)
 }
-
-#[derive(Resource, Clone)]
-pub struct CampaignHudCatalog(pub Arc<MenuCatalog>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BloodOverlayAssets {

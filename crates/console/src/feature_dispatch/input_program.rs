@@ -1,9 +1,10 @@
 use super::ConsoleEcho;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use serde_json::{Value, json};
 use sim::input_program::InputProgram;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct InputProgramInstaller<'w> {
     prediction: ResMut<'w, net::ClientPredictionState>,
     pending: ResMut<'w, net::PendingClientSends>,
@@ -24,12 +25,12 @@ impl InputProgramInstaller<'_> {
 }
 
 pub(crate) fn route_input_program(
-    mut events: MessageReader<crate::ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut authority: Option<ResMut<net::AuthorityWorld>>,
     role: Res<frame::RuntimeRole>,
     local: Res<net::LocalPresentClient>,
     mut installer: InputProgramInstaller,
-    weapons: Option<Res<assets::PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     mut echo: ConsoleEcho,
 ) {
     for cmd in events.read().filter(|cmd| cmd.name == "input_program") {
@@ -112,7 +113,7 @@ pub(crate) fn route_input_program(
                 }
                 ["dump", path] => {
                     let run = world.input_program().ok_or("no input program")?;
-                    let report = actor_report(world, weapons.as_deref(), run);
+                    let report = actor_report(world, weapons.as_ref().map(|w| &w.value), run);
                     std::fs::write(
                         path,
                         serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,

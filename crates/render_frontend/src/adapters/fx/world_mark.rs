@@ -976,7 +976,7 @@ fn stage_one_smodel(
     mark_bits: Option<u32>,
     clip: &mut MarkClipScratch,
 ) -> Option<(marks_iw4::MarkWorldStaging, u32)> {
-    use bevy::prelude::Vec3;
+    use glam::prelude::Vec3;
     let axis = projection.axis;
 
     let (mins, maxs) = marks_iw4::mark_model_local_box(
@@ -1134,8 +1134,8 @@ fn stage_one_smodel(
     Some((staging, surf_keep))
 }
 
-fn xform_normal(tf: bevy::prelude::Transform, n: Option<[f32; 3]>) -> [f32; 3] {
-    use bevy::prelude::Vec3;
+fn xform_normal(tf: frame::pose::LocalPose, n: Option<[f32; 3]>) -> [f32; 3] {
+    use glam::prelude::Vec3;
     let nrm = n.unwrap_or([0.0, 0.0, 1.0]);
     let w = tf.rotation.mul_vec3(Vec3::from(nrm));
     let len = w.length();

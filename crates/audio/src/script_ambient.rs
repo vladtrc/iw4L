@@ -4,7 +4,7 @@ use crate::cue::CueHandle;
 use crate::cue_execution::CueTrigger;
 use crate::playback::TrackedCuePlayback;
 use crate::{SoundBank, SoundClass};
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 
 #[derive(Resource, Default)]
 pub(crate) struct ScriptAmbientPlayback {
@@ -13,7 +13,7 @@ pub(crate) struct ScriptAmbientPlayback {
     voices: Vec<CueHandle>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct ScriptAmbientPlayer<'w> {
     bank: Option<Res<'w, SoundBank>>,
     cues: TrackedCuePlayback<'w>,
@@ -108,7 +108,7 @@ impl ScriptAmbientPlayer<'_> {
 
 pub(crate) fn update_script_ambient(
     ready: Res<crate::AudioReady>,
-    loading: Option<Res<assets::LoadingScreen>>,
+    loading: Option<Res<frame::FrameValue<assets::LoadingScreen>>>,
     presented: Option<Res<net::PresentedSnapshot>>,
     clock: Option<Res<net::FrameClock>>,
     local: Res<net::LocalPresentClient>,

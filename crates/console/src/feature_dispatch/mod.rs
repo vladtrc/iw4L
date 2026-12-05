@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use bots::{
     BotAddQueue, BotFireQueue, BotHold, BotRoster, BotTpQueue, BotTpRequest, BotTpTarget,
     BotTpWhere,
@@ -8,7 +9,7 @@ use net::ClientActionInbox;
 use render_frontend::adapters::anim::view_kick::PendingViewHurt;
 use sim::{ClientAction, ClientId};
 
-use crate::{ConsoleCommand, ConsoleDispatch, ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::{ConsoleDispatch, ConsoleLine, ConsoleSettings, ConsoleState};
 
 mod capture;
 mod clip_inputs;
@@ -28,7 +29,7 @@ pub(crate) use echo::ConsoleEcho;
 pub(crate) use film::drive_film_render;
 pub(crate) use hitvol::route_hitvol_commands;
 pub(crate) use input_program::route_input_program;
-pub(crate) use process::{exit_process, request_exit};
+pub use process::{ConsoleTailRuntime, finish_exit};
 pub(crate) use replay::route_replay_commands;
 pub(crate) use session::route_session_commands;
 pub(crate) use sound::route_sound_commands;
@@ -40,7 +41,7 @@ pub(crate) use ui::route_ui_commands;
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn route_debug_feature_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut output: (
         ResMut<ConsoleState>,
         Res<ConsoleSettings>,
@@ -53,7 +54,7 @@ pub(crate) fn route_debug_feature_commands(
         ResMut<BotFireQueue>,
     ),
     (weapons, mut inbox, mut roster): (
-        Option<Res<assets::PreparedWeapons>>,
+        Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
         Option<ResMut<ClientActionInbox>>,
         Option<ResMut<BotRoster>>,
     ),

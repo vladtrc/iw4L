@@ -5,8 +5,8 @@ use std::{
 };
 
 use asset_iw4::size as sz;
-use bevy::prelude::{Quat, Vec3};
 use fastfile_iw4::{Ptr, ScriptStrings, XModelGeometry, ZonePtr, ZoneStream};
+use glam::{Quat, Vec3};
 
 use crate::{
     ModelKind, dobj::ModelPoseSrc, fpv_catalog::TagViewBind, model_kind, normalize_or_up,
@@ -294,9 +294,9 @@ pub struct BoneBind {
 }
 
 impl BoneBind {
-    pub fn to_mat4(self) -> bevy::math::Mat4 {
+    pub fn to_mat4(self) -> glam::Mat4 {
         let q = Quat::from_xyzw(self.quat[0], self.quat[1], self.quat[2], self.quat[3]);
-        bevy::math::Mat4::from_rotation_translation(q, Vec3::from_array(self.trans))
+        glam::Mat4::from_rotation_translation(q, Vec3::from_array(self.trans))
     }
 }
 

@@ -1,6 +1,12 @@
 pub mod args;
 mod frame_owner;
 mod launch;
+mod native_controllers;
+mod native_exit;
+mod native_frame_spans;
+mod native_messages;
+mod native_render_worker;
+mod native_window;
 mod plugins;
 pub mod run_manifest;
 mod showcase;
@@ -30,3 +36,6 @@ pub fn initialize_runtime() {
 }
 
 pub const FONT_LICENSE: (&str, &str) = ("OFL-OpenMono.txt", ui::FONT_LICENSE);
+
+#[doc(hidden)]
+pub use native_window::smoke_native_window;

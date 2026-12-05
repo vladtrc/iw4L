@@ -8,22 +8,23 @@ use super::{
     ExactShadowBindingCache, ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct,
     FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, Instant,
     MaterialExecView, MaterialGenerationId, MaterialRunExecutor, ModelIndexRingCopyRefuse,
-    ModelIndexStream, PackDraw, PackedArenaUpdate, PackedCodeConstantLane, PackedCodeConstants,
-    PassConstantBuffers, PrepareCost, PrepareTextureTables, PreparedExactDraw,
-    PublishedRenderFrame, RecordCensus, RenderContext, RenderDevice, RenderQueue, RetainedDrawItem,
-    RetainedDrawKind, RunPackCache, RuntimeCodeSources, RuntimeShaderStage,
+    ModelIndexStream, NativeDevice, NativeQueue, PackDraw, PackedArenaUpdate,
+    PackedCodeConstantLane, PackedCodeConstants, PassConstantBuffers, PrepareCost,
+    PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame, RecordCensus, RenderContext,
+    RetainedDrawItem, RetainedDrawKind, RunPackCache, RuntimeCodeSources, RuntimeShaderStage,
     RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT,
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, SamplerTable, ShadowTextureTable,
     ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush, SunShadowPartition, TableEpoch, TechType,
-    TextureView, append_constant_span, as_u32, coalesce_indexed_runs, draw_spot_shadow_map,
+    append_constant_span, as_u32, coalesce_indexed_runs, draw_spot_shadow_map,
     draw_sun_shadow_map_forced, encode, ensure_shadowmap_spot_targets, ensure_shadowmap_sun_target,
     exec_tables, geometry, overlay_packed_code_on_banks, prepare_constant_bases,
     prim_args_from_world_flush, prim_args_u32_index_span, rank_count_map, same_texture_slots,
     smodel_skinned, texture_table_layout,
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
-use bevy::prelude::{Mat4, Resource, Vec3};
-use bevy::render::diagnostic::RecordDiagnostics;
+use glam::prelude::{Mat4, Vec3};
+use gpu_core::timing::RecordDiagnostics;
+use wgpu::TextureView;
 
 pub(super) fn open_shadow_table_epoch(
     binding_cache: &mut ExactShadowBindingCache,
@@ -41,13 +42,13 @@ pub(super) fn open_shadow_table_epoch(
     binding_cache.open_epoch(generation, uploaded.views_revision());
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowmapSunArena {
     generation: MaterialGenerationId,
     gpu: [GpuConstantArena; crate::drawsurf::SUN_SHADOW_PARTITION_COUNT as usize],
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowmapSpotArena {
     generation: MaterialGenerationId,
     gpu: GpuConstantArena,
@@ -62,7 +63,7 @@ struct ShadowExecScratch {
     pack_draws: Vec<PackDraw>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ShadowSubmitScratch {
     sun_exec: ShadowExecScratch,
     spot_exec: ShadowExecScratch,
@@ -354,7 +355,7 @@ fn replace_static_shadow_owners(
     );
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ResidentShadowStaticDraws {
     generation: Option<u64>,
     world: [Vec<Option<ShadowmapSunFlushGpu>>; 2],
@@ -479,7 +480,7 @@ impl ResidentSunCommands {
         self.placement_index.clear();
         self.bytes.clear();
         self.refused = 0;
-        let mut seen = HashMap::new();
+        let mut seen = HashMap::default();
         let mut world_draws = Vec::new();
         let mut smodel_draws = Vec::new();
         for flush in world.iter().flatten() {
@@ -906,7 +907,7 @@ struct PreparedSpotSlot {
 #[derive(Default)]
 struct PreparedSpotWork {
     generation: MaterialGenerationId,
-    clear_pipeline: Option<bevy::render::render_resource::RenderPipeline>,
+    clear_pipeline: Option<wgpu::RenderPipeline>,
     miss: u32,
     miss_rows: BTreeMap<String, u32>,
     all_prepared: Vec<PreparedExactDraw>,
@@ -952,7 +953,7 @@ impl SpotShadowContent {
     fn overlaps(&self, other: &Self) -> bool {
         let a = self.viewport;
         let b = other.viewport;
-        self.target.id() == other.target.id()
+        self.target == other.target
             && a.x < b.x + b.width
             && b.x < a.x + a.width
             && a.y < b.y + b.height
@@ -962,7 +963,7 @@ impl SpotShadowContent {
         let a = self.viewport;
         let b = other.viewport;
         self.light == other.light
-            && self.target.id() == other.target.id()
+            && self.target == other.target
             && [a.x, a.y, a.width, a.height] == [b.x, b.y, b.width, b.height]
             && self.generation == other.generation
             && Arc::ptr_eq(&self.geometry, &other.geometry)
@@ -1097,8 +1098,8 @@ pub(super) struct ShadowLane<'a> {
     pub geometry: &'a ExactColourGeometry,
     pub pipeline: &'a ExactColourPipeline,
     pub registry: &'a ExactPipelineRegistry,
-    pub device: &'a RenderDevice,
-    pub queue: &'a RenderQueue,
+    pub device: &'a NativeDevice,
+    pub queue: &'a NativeQueue,
     pub uploaded: &'a RuntimeUploadedImageRegistry,
     pub binding_cache: &'a mut ExactShadowBindingCache,
     pub shadow_table: &'a mut ShadowTextureTable,
@@ -1188,7 +1189,7 @@ impl ShadowLane<'_> {
         };
         let mut miss = 0u32;
         let mut miss_rows = BTreeMap::<String, u32>::new();
-        let mut overlay_intern = ShadowOverlayIntern::new();
+        let mut overlay_intern = ShadowOverlayIntern::default();
         let mut all_prepared = Vec::new();
         let mut prepared_slots = Vec::new();
 
@@ -1999,7 +2000,7 @@ impl ShadowLane<'_> {
             }
             let refused_before = plan.refused;
             let mut xmodel_draws = Vec::with_capacity(xmodel_gpu.len());
-            let mut xmodel_seen = HashMap::new();
+            let mut xmodel_seen = HashMap::default();
             for flush in &xmodel_gpu {
                 plan.push_flush(flush, &mut xmodel_seen, &mut xmodel_draws);
             }
@@ -2011,7 +2012,7 @@ impl ShadowLane<'_> {
             }
             coalesce_shadow_draws(&mut xmodel_draws);
             let mut skinned_draws = Vec::with_capacity(skinned_gpu.len());
-            let mut skinned_seen = HashMap::new();
+            let mut skinned_seen = HashMap::default();
             for flush in &skinned_gpu {
                 plan.push_flush(flush, &mut skinned_seen, &mut skinned_draws);
             }
@@ -2143,16 +2144,16 @@ impl ShadowmapSpotArena {
     }
 }
 
-pub(super) struct ShadowRecorder<'a, 'w, 's> {
+pub(super) struct ShadowRecorder<'a> {
     pub(super) pipeline: &'a ExactColourPipeline,
     pub(super) registry: &'a ExactPipelineRegistry,
     pub(super) geometry: &'a ExactColourGeometry,
-    pub(super) device: &'a RenderDevice,
+    pub(super) device: &'a NativeDevice,
     pub(super) table: &'a mut ExactTextureTable,
-    pub(super) context: &'a mut RenderContext<'w, 's>,
+    pub(super) context: &'a mut RenderContext,
 }
 
-impl ShadowRecorder<'_, '_, '_> {
+impl ShadowRecorder<'_> {
     fn record_shadowmap_spot(
         &mut self,
         mut work: PreparedSpotWork,
@@ -2205,7 +2206,7 @@ impl ShadowRecorder<'_, '_, '_> {
                 && work
                     .prepared_slots
                     .iter()
-                    .any(|slot| slot.color_view.id() == entry.target.id())
+                    .any(|slot| slot.color_view == entry.target)
         });
         for slot in &mut work.prepared_slots {
             if slot
@@ -2223,7 +2224,7 @@ impl ShadowRecorder<'_, '_, '_> {
                 } else {
                     let a = entry.viewport;
                     let b = slot.envelope.viewport;
-                    entry.target.id() != slot.color_view.id()
+                    entry.target != slot.color_view
                         || a.x >= b.x + b.width
                         || b.x >= a.x + a.width
                         || a.y >= b.y + b.height
@@ -2236,7 +2237,6 @@ impl ShadowRecorder<'_, '_, '_> {
             let result = record_shadowmap_draws(
                 encoder,
                 ShadowPassInputs {
-                    device,
                     registry,
                     geometry: geometry::shadow_record_geometry(
                         geometry,
@@ -2329,7 +2329,6 @@ impl ShadowRecorder<'_, '_, '_> {
                 let result = record_shadowmap_draws(
                     encoder,
                     ShadowPassInputs {
-                        device,
                         registry,
                         geometry: geometry::shadow_record_geometry(
                             geometry,
@@ -2371,8 +2370,8 @@ impl ShadowRecorder<'_, '_, '_> {
 impl ShadowSubmitScratch {
     pub(super) fn record(
         &mut self,
-        mut recorder: ShadowRecorder<'_, '_, '_>,
-        queue: &RenderQueue,
+        mut recorder: ShadowRecorder<'_>,
+        queue: &NativeQueue,
         sun_arena: &ShadowmapSunArena,
         spot_arena: &ShadowmapSpotArena,
         static_draws: &ResidentShadowStaticDraws,
@@ -2414,8 +2413,8 @@ pub(super) struct ShadowSubmitResult {
 fn prepare_shadow_slice(
     draw: &mut PreparedExactDraw,
     clip_from_world: Mat4,
-    device: &RenderDevice,
-    groups: &mut HashMap<[u32; 28], Arc<bevy::render::render_resource::BindGroup>>,
+    device: &NativeDevice,
+    groups: &mut HashMap<[u32; 28], Arc<wgpu::BindGroup>>,
 ) {
     if let Some(plane) = draw.slice_world {
         let planes = super::portal_scene::entity_clip_uniform(
@@ -2427,7 +2426,10 @@ fn prepare_shadow_slice(
         );
         let key = std::array::from_fn(|i| planes[i / 4][i % 4].to_bits());
         draw.slice_clip = Some(Arc::clone(groups.entry(key).or_insert_with(|| {
-            Arc::new(super::portal_scene::clip_planes_group(device, planes))
+            Arc::new(super::portal_scene::clip_planes_group(
+                device.wgpu_device(),
+                planes,
+            ))
         })));
     }
 }

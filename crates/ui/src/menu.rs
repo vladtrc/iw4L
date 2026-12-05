@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ClientSet;
 
 use crate::classes::store::{
@@ -40,12 +41,10 @@ impl Plugin for MenuPlugin {
             .init_resource::<crate::SessionClassStore>()
             .init_resource::<ClassStoreFile>()
             .init_resource::<frame::HostClassLoadouts>()
-            .init_resource::<asset_game::MenuCatalog>()
-            .init_resource::<asset_game::LocalizeCatalog>()
+            .init_resource::<frame::FrameValue<assets::FrontendContent>>()
             .add_systems(
                 Update,
                 (
-                    crate::options::apply_window_settings,
                     load_class_store,
                     crate::barracks::load_profile,
                     crate::barracks::save_profile,

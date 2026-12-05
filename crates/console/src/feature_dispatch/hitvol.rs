@@ -1,12 +1,12 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use net::AuthorityWorld;
 
-use crate::ConsoleCommand;
 
 use super::echo::ConsoleEcho;
 
 pub(crate) fn route_hitvol_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut echo: ConsoleEcho,
     authority: Option<Res<AuthorityWorld>>,
 ) {

@@ -1,8 +1,12 @@
+use frame::pose::WorldPose;
+use render_scene::TextureHandle;
+use render_scene::camera_state::{Camera, Projection};
 use std::collections::HashSet;
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_PACKED_VERTEX;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use fx_iw4::{
     FX_GLASS_SHARD_LIFETIME_MSEC, FX_GLASS_SHARD_VERT_MAX, FX_GLASS_STATE_FLAG_DAMAGED,
     glass_decode_geo, glass_def_color_rgba, glass_emit_slab, glass_piece_verts, glass_place_origin,
@@ -203,7 +207,7 @@ impl GfxGlassMeshPlan {
         &mut self,
         glass: &asset_world::FxGlassReset,
         catalog: &RuntimeMaterialCatalog,
-        colors: &std::collections::HashMap<usize, Handle<Image>>,
+        colors: &std::collections::HashMap<usize, TextureHandle>,
         applied: &[(u32, u8)],
         host: Option<&fx::FxGlassSystemHost>,
     ) {
@@ -704,7 +708,7 @@ pub(crate) fn apply_cg_glass_tess(
 pub(crate) fn enqueue_glass_model_lighting(
     cache: Option<Res<WorldModelLightingCache>>,
     scene: Option<Res<WorldScene>>,
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
+    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     mut requests: ResMut<ModelLightingRequests>,
     mut plan: ResMut<GfxGlassMeshPlan>,
 ) {

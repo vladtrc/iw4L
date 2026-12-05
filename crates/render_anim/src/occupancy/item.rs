@@ -1,4 +1,7 @@
-use bevy::prelude::*;
+use frame::pose::LocalPose;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use frame::ScopeApp;
 
 use crate::anim::scene_submission::{AnimDObjSceneSkels, AnimDObjSceneSubmission, AnimSceneSubmit};
@@ -116,7 +119,7 @@ fn item_weapon_index(index: i32) -> Option<u32> {
 
 fn item_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4 {
     let [pitch, yaw, roll] = angles;
-    Transform {
+    LocalPose(frame::pose::LocalPoseValue {
         translation: Vec3::from_array(origin),
         rotation: Quat::from_euler(
             EulerRot::ZYX,
@@ -125,7 +128,7 @@ fn item_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4 {
             roll.to_radians(),
         ),
         scale: Vec3::ONE,
-    }
+    })
     .to_matrix()
 }
 
@@ -141,7 +144,7 @@ fn local_has_scavenger_perk(
         .is_some_and(|ps| (ps.perks[0] & PERK_SCAVENGER) != 0)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct ItemSceneProducer<'w> {
     level: Option<Res<'w, net::ClientLevel>>,
     compositions: ResMut<'w, PreparedItemCompositions>,
@@ -155,12 +158,15 @@ impl ItemSceneProducer<'_> {
         &mut self,
         presented: Option<Res<net::PresentedSnapshot>>,
         local_client: Option<Res<net::LocalPresentClient>>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
-        world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+        world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
         cg_clock: Option<Res<net::FrameClock>>,
     ) {
         self.occupancy.rows.clear();
-        let (Some(weapons), Some(world)) = (weapons.as_deref(), world_weapons.as_deref()) else {
+        let (Some(weapons), Some(world)) = (
+            weapons.as_deref(),
+            world_weapons.as_deref().map(|state| &state.world_weapons),
+        ) else {
             self.compositions.clear();
             return;
         };
@@ -278,8 +284,8 @@ fn occupy_item_scene_ents(
     mut producer: ItemSceneProducer,
     presented: Option<Res<net::PresentedSnapshot>>,
     local_client: Option<Res<net::LocalPresentClient>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     cg_clock: Option<Res<net::FrameClock>>,
 ) {
     producer.produce(presented, local_client, weapons, world_weapons, cg_clock);
@@ -287,8 +293,8 @@ fn occupy_item_scene_ents(
 
 fn pose_items(
     occupancy: Res<ItemOccupancy>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     gfx: Res<HostGfxScene>,
     mut product: ResMut<ItemPoseProduct>,
 ) {
@@ -301,7 +307,8 @@ fn pose_items(
         product.assets.clear();
     }
     let catalog = world_weapons
-        .as_ref()
+        .as_deref()
+        .map(|state| &state.world_weapons)
         .map(|prepared| &prepared.0)
         .filter(|c| !c.is_empty());
     let Some(catalog) = catalog else {
@@ -317,7 +324,7 @@ fn pose_items(
         let composition = &row.composition;
         if weapons
             .as_deref()
-            .zip(world_weapons.as_deref())
+            .zip(world_weapons.as_deref().map(|state| &state.world_weapons))
             .is_none_or(|(w, c)| !composition.owned_by(w, c))
         {
             continue;
@@ -375,7 +382,7 @@ fn pose_items(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct ItemDrawPublisher<'w, 's> {
     gfx: Res<'w, HostGfxScene>,
     plan: ResMut<'w, ItemDrawPlan>,
@@ -390,7 +397,7 @@ impl ItemDrawPublisher<'_, '_> {
     fn publish(
         mut self,
         product: Res<ItemPoseProduct>,
-        world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+        world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -399,7 +406,8 @@ impl ItemDrawPublisher<'_, '_> {
         self.draws.clear();
         self.owners.clear();
         let catalog = world_weapons
-            .as_ref()
+            .as_deref()
+            .map(|state| &state.world_weapons)
             .map(|prepared| &prepared.0)
             .filter(|c| !c.is_empty());
         let atlas_ref = atlas.as_deref();
@@ -581,7 +589,7 @@ impl ItemDrawPublisher<'_, '_> {
 fn append_item_draws(
     publisher: ItemDrawPublisher,
     product: Res<ItemPoseProduct>,
-    world_weapons: Option<Res<assets::PreparedWorldWeapons>>,
+    world_weapons: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,

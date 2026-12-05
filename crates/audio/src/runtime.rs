@@ -4,7 +4,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 
 use crate::admission::{AdmissionFailure, AdmissionPolicy, Occupant};
 use crate::clip_store::MediaService;
@@ -85,18 +85,19 @@ pub struct AudioRuntime {
     event_context: Arc<crate::event::EventContextState>,
 
     rejections: Arc<[AtomicU64; 7]>,
+    worker: std::thread::Thread,
+}
+
+#[derive(Resource)]
+pub struct AudioWorker {
+    shared: Arc<RenderShared>,
+    inbox: Arc<AudioInbox>,
     shutdown: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
-impl Default for AudioRuntime {
-    fn default() -> Self {
-        Self::new(!crate::AudioSilent::active())
-    }
-}
-
 impl AudioRuntime {
-    pub fn new(device_enabled: bool) -> Self {
+    pub fn start(device_enabled: bool) -> (Self, AudioWorker) {
         let shared = Arc::new(RenderShared::new());
         shared
             .device_required
@@ -130,21 +131,30 @@ impl AudioRuntime {
             cue_budget: control_budget,
         }
         .spawn();
-        Self {
-            shared,
-            inbox,
-            media: Mutex::new(None),
-            cue_mix: Mutex::new(None),
-            cue_cancellation: CueCancellation::default(),
-            cue_budget,
-            sources,
-            listener,
-            event_context,
-
-            rejections,
+        let thread = worker.thread().clone();
+        let owner = AudioWorker {
+            shared: shared.clone(),
+            inbox: inbox.clone(),
             shutdown,
             worker: Some(worker),
-        }
+        };
+        (
+            Self {
+                shared,
+                inbox,
+                media: Mutex::new(None),
+                cue_mix: Mutex::new(None),
+                cue_cancellation: CueCancellation::default(),
+                cue_budget,
+                sources,
+                listener,
+                event_context,
+
+                rejections,
+                worker: thread,
+            },
+            owner,
+        )
     }
 
     pub fn audio_frame(&self) -> u64 {
@@ -189,9 +199,7 @@ impl AudioRuntime {
             .capture
             .target
             .fetch_add(frames, Ordering::AcqRel);
-        if let Some(worker) = &self.worker {
-            worker.thread().unpark();
-        }
+        self.worker.unpark();
     }
 
     /// Whether the mix has not yet reached what the capture allowed. Blocks
@@ -232,9 +240,7 @@ impl AudioRuntime {
 
     pub(crate) fn stop_source(&self, key: SourceKey) {
         self.inbox.stop_source(key);
-        if let Some(worker) = &self.worker {
-            worker.thread().unpark();
-        }
+        self.worker.unpark();
     }
 
     pub(crate) fn set_slave_fade_time(&self, milliseconds: u32) {
@@ -257,9 +263,7 @@ impl AudioRuntime {
 
     pub(crate) fn stop_scope(&self, scope: AudioScope) {
         self.inbox.stop_scope(scope, &self.cue_cancellation);
-        if let Some(worker) = &self.worker {
-            worker.thread().unpark();
-        }
+        self.worker.unpark();
     }
 
     pub fn set_match_paused(&self, paused: bool) {
@@ -268,20 +272,16 @@ impl AudioRuntime {
 
     pub fn cancel_all(&self) {
         self.shared.cancelled.store(true, Ordering::Release);
-        if let Some(worker) = &self.worker {
-            worker.thread().unpark();
-        }
+        self.worker.unpark();
         self.inbox.cancel_sources();
     }
 
-    pub(crate) fn set_sources(&mut self, sources: Vec<DesiredSource>) {
+    pub(crate) fn set_sources(&self, sources: Vec<DesiredSource>) {
         let rejected = self
             .inbox
             .set_sources(sources, self.shared.cancelled.load(Ordering::Acquire));
         self.sources.dropped.fetch_add(rejected, Ordering::Relaxed);
-        if let Some(worker) = &self.worker {
-            worker.thread().unpark();
-        }
+        self.worker.unpark();
     }
 
     pub(crate) fn source_cue(
@@ -461,19 +461,19 @@ impl AudioRuntime {
             request.reject(CueFailure::Cancelled);
         } else {
             self.inbox.start(request);
-            if let Some(worker) = &self.worker {
-                worker.thread().unpark();
-            }
+            self.worker.unpark();
         }
         handle
     }
 }
 
-impl Drop for AudioRuntime {
+impl Drop for AudioWorker {
     fn drop(&mut self) {
-        self.cancel_all();
+        self.shared.cancelled.store(true, Ordering::Release);
+        self.inbox.cancel_sources();
         self.shutdown.store(true, Ordering::Release);
         if let Some(worker) = self.worker.take() {
+            worker.thread().unpark();
             let _ = worker.join();
         }
     }

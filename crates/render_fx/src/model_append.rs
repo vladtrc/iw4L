@@ -6,10 +6,7 @@ pub fn fx_model_packed_mismatch(
     surfaces: &[render_anim::fpv_pose::PosedModelSurface],
 ) -> Option<(usize, usize, usize)> {
     surfaces.iter().find_map(|surface| {
-        let decoded = surface
-            .mesh
-            .attribute(bevy::prelude::Mesh::ATTRIBUTE_POSITION)
-            .map_or(0, |positions| positions.len());
+        let decoded = surface.mesh.positions.len();
         let packed = surface.packed_vertices.len();
         (packed != decoded).then_some((surface.surface_index, packed, decoded))
     })

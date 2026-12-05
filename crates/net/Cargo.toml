@@ -6,6 +6,9 @@ license.workspace = true
 description = "Our wire: frames, deltas, prediction, interpolation. Not retail's netcode."
 
 [dependencies]
+glam.workspace = true
+bevy_app.workspace = true
+bevy_ecs.workspace = true
 community.workspace = true
 structured_data_iw4.workspace = true
 ring = "0.17.14"
@@ -24,7 +27,6 @@ killcam_iw4.workspace = true
 sim.workspace = true
 hud_iw4.workspace = true
 perf.workspace = true
-bevy.workspace = true
 master_protocol.workspace = true
 quinn = { version = "0.11.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rustls = { version = "0.23.31", default-features = false, features = ["ring", "std"] }

@@ -8,7 +8,7 @@ pub struct CommonKey {
     pub(super) foreign: Option<PathBuf>,
     source_revision: u64,
     collision_adapter_version: u32,
-    families: frame::AssetFamilies,
+    families: runtime_contracts::AssetFamilies,
     profile: asset_core::RuntimeProfile,
 }
 
@@ -17,7 +17,7 @@ impl CommonKey {
         zone_ff: Option<&Path>,
         runtime: Option<&Path>,
         report: &mut Vec<String>,
-        families: frame::AssetFamilies,
+        families: runtime_contracts::AssetFamilies,
         profile: asset_core::RuntimeProfile,
     ) -> Self {
         let source_revision =
@@ -49,7 +49,7 @@ impl CommonKey {
             source_revision: asset_transport::installation_revision(&games.0),
             runtime,
             foreign: None,
-            families: frame::AssetFamilies::all_installed(),
+            families: runtime_contracts::AssetFamilies::all_installed(),
             profile: asset_core::RuntimeProfile::Multiplayer,
         }
     }
@@ -90,7 +90,7 @@ pub(super) struct CommonMaterialDonor {
 
 #[derive(Clone)]
 pub(super) struct CommonProducts {
-    pub(super) campaign_hud: Option<asset_game::CampaignHudCatalog>,
+    pub(super) campaign_hud: Option<crate::CampaignHudCatalog>,
     pub(super) scripts: crate::ScriptSources,
     pub(super) material_seed: MaterialCatalog,
     pub(super) map_payloads: super::map_common_payloads::MapCommonPayloads,
@@ -164,33 +164,32 @@ impl CommonSet {
             .into_iter()
             .map(|(namespace, plan)| (namespace, plan.enqueue(&progress)))
             .collect();
-        load_pool()
-            .spawn(async move {
-                let completion = completion;
-                let keeping = &completion.0;
-                let mut kept = Vec::new();
-                for (namespace, pending) in pending {
-                    let job = pending.job;
-                    let (label, batch) = pending.join().await;
-                    let batch = batch.into_kept();
-                    keeping.retain(&batch);
-                    kept.push(KeptImages {
-                        label,
-                        namespace,
-                        batch,
-                        job,
-                    });
-                }
-                diag::info!(
-                    World,
-                    "common set: {} donor image batches kept, {} payloads ({:.1}MiB)",
-                    kept.len(),
-                    keeping.retained_payloads(),
-                    keeping.retained_bytes() as f64 / (1024.0 * 1024.0),
-                );
-                let _ = keeping.donor_images.set(Ok(kept)).await;
-            })
-            .detach();
+        spawn_load(async move {
+            let completion = completion;
+            let keeping = &completion.0;
+            let mut kept = Vec::new();
+            for (namespace, pending) in pending {
+                let job = pending.job;
+                let (label, batch) = pending.join().await;
+                let batch = batch.into_kept();
+                keeping.retain(&batch);
+                kept.push(KeptImages {
+                    label,
+                    namespace,
+                    batch,
+                    job,
+                });
+            }
+            diag::info!(
+                World,
+                "common set: {} donor image batches kept, {} payloads ({:.1}MiB)",
+                kept.len(),
+                keeping.retained_payloads(),
+                keeping.retained_bytes() as f64 / (1024.0 * 1024.0),
+            );
+            let _ = keeping.donor_images.set(Ok(kept)).await;
+        })
+        .detach();
     }
 
     pub(super) async fn donor_images(&self) -> Result<&[KeptImages], &str> {
@@ -303,15 +302,14 @@ pub(super) async fn ensure_common(key: CommonKey) -> (Arc<CommonSet>, &'static s
                     diag::info!(World, "common set: {} replaced by {key}", previous.key);
                 }
                 let running = Arc::clone(&flight);
-                load_pool()
-                    .spawn(async move {
-                        let mut guard = FlightGuard(Some(running));
-                        let set = prepare_common(key).await;
-                        if let Some(flight) = guard.0.take() {
-                            let _ = flight.set.set(Some(set)).await;
-                        }
-                    })
-                    .detach();
+                spawn_load(async move {
+                    let mut guard = FlightGuard(Some(running));
+                    let set = prepare_common(key).await;
+                    if let Some(flight) = guard.0.take() {
+                        let _ = flight.set.set(Some(set)).await;
+                    }
+                })
+                .detach();
                 (flight, "prepared")
             }
         }
@@ -410,13 +408,12 @@ pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon
 async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     let started = std::time::Instant::now();
     let progress = LoadProgress::default();
-    let pool = load_pool();
     let anchor = key.runtime.clone();
     let profile = key.profile;
     let startup_walk = {
         let anchor = anchor.clone();
         let progress = progress.clone();
-        pool.spawn(
+        spawn_load(
             async move { walk_startup_material_zones(anchor.as_ref(), &progress, profile).await },
         )
     };
@@ -424,7 +421,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         let anchor = anchor.clone();
         let progress = progress.clone();
         let enabled = key.families.clone();
-        pool.spawn(async move {
+        spawn_load(async move {
             if profile == asset_core::RuntimeProfile::Campaign {
                 return SeededCommonPrep::default();
             }
@@ -435,7 +432,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         let anchor = anchor.clone();
         let progress = progress.clone();
         let enabled = key.families.clone();
-        pool.spawn(async move {
+        spawn_load(async move {
             if profile == asset_core::RuntimeProfile::Campaign {
                 return SupplementalCommonProducts::default();
             }
@@ -445,7 +442,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     let localize_walk = {
         let anchor = anchor.clone();
         let progress = progress.clone();
-        pool.spawn(async move {
+        spawn_load(async move {
             let mut report = Vec::new();
             let strings = match anchor {
                 Some(path) => {
@@ -468,7 +465,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     };
     let campaign_hud_walk = {
         let anchor = anchor.clone();
-        pool.spawn(async move {
+        spawn_load(async move {
             let mut report = Vec::new();
             let catalog = if profile == asset_core::RuntimeProfile::Campaign {
                 anchor.as_deref().map(|path| {
@@ -495,7 +492,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                             Err(error) => report.push(format!("campaign HUD gap: {name}: {error}")),
                         }
                     }
-                    asset_game::CampaignHudCatalog(Arc::new(catalog))
+                    crate::CampaignHudCatalog(Arc::new(catalog))
                 })
             } else {
                 None

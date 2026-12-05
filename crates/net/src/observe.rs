@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
 use crate::ClientSet;
 use crate::FrameClock;
@@ -49,7 +50,7 @@ fn latch_ingress_queue(
     census.0 = inbox.map(|i| i.unique_queue_depth(local.0) as i64);
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct LocalPlayerStages<'w> {
     presentation: LocalPresentation<'w>,
     last_adopted: Option<Res<'w, LastAdoptedSnapshot>>,

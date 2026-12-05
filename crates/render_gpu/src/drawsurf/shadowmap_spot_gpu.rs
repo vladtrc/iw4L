@@ -1,10 +1,10 @@
-use bevy::prelude::*;
-use bevy::render::render_resource::{
-    Buffer, Extent3d, Texture, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
-    TextureView, TextureViewDescriptor,
-};
-use bevy::render::renderer::{RenderDevice, RenderQueue};
 use lighting_iw4::{GFX_SPOT_SHADOW_RT_LARGE, GFX_SPOT_SHADOW_RT_SMALL, spot_shadow_gpu_extent};
+use render_contracts::{NativeDevice, NativeQueue};
+use wgpu::{Buffer, Texture, TextureView};
+use wgpu::{
+    Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
+    TextureViewDescriptor,
+};
 
 use super::shadowmap_sun_gpu::upload_shadow_index_epochs;
 
@@ -25,11 +25,11 @@ struct SpotGpuTarget {
     height: u32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowmapSpotGpu {
     rt10: Option<SpotGpuTarget>,
     rt11: Option<SpotGpuTarget>,
-    clear_pipeline: Option<bevy::render::render_resource::RenderPipeline>,
+    clear_pipeline: Option<wgpu::RenderPipeline>,
     smodel_index_epochs: [Vec<Buffer>; lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP],
     smodel_index_epoch_bytes: [Vec<u64>; lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP],
     xmodel_index_epochs: [Vec<Buffer>; lighting_iw4::SPOT_SHADOW_SM_LIGHT_CAP],
@@ -37,7 +37,7 @@ pub(super) struct ShadowmapSpotGpu {
 }
 
 impl ShadowmapSpotGpu {
-    pub(super) fn clear_pipeline(&self) -> Option<&bevy::render::render_resource::RenderPipeline> {
+    pub(super) fn clear_pipeline(&self) -> Option<&wgpu::RenderPipeline> {
         self.clear_pipeline.as_ref()
     }
 
@@ -61,8 +61,8 @@ impl ShadowmapSpotGpu {
     pub(super) fn upload_smodel_index_epochs(
         &mut self,
         slot_index: u32,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         epochs: &[Vec<u32>],
     ) -> Vec<Buffer> {
         let slot = usize::try_from(slot_index)
@@ -82,8 +82,8 @@ impl ShadowmapSpotGpu {
     pub(super) fn upload_xmodel_index_epochs(
         &mut self,
         slot_index: u32,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         epochs: &[Vec<u32>],
     ) -> Vec<Buffer> {
         let slot = usize::try_from(slot_index)
@@ -115,7 +115,7 @@ fn spot_label(render_target_id: u8) -> Option<(&'static str, &'static str)> {
 
 fn ensure_one(
     slot: &mut Option<SpotGpuTarget>,
-    device: &RenderDevice,
+    device: &NativeDevice,
     render_target_id: u8,
 ) -> bool {
     let Some((width, height)) = spot_shadow_gpu_extent(render_target_id) else {
@@ -131,7 +131,7 @@ fn ensure_one(
     if !resized {
         return false;
     }
-    let color = device.create_texture(&TextureDescriptor {
+    let color = device.wgpu_device().create_texture(&TextureDescriptor {
         label: Some(color_label),
         size: Extent3d {
             width,
@@ -149,7 +149,7 @@ fn ensure_one(
         label: Some(color_label),
         ..Default::default()
     });
-    let depth = device.create_texture(&TextureDescriptor {
+    let depth = device.wgpu_device().create_texture(&TextureDescriptor {
         label: Some(depth_label),
         size: Extent3d {
             width,
@@ -178,7 +178,7 @@ fn ensure_one(
     true
 }
 
-pub(super) fn ensure_shadowmap_spot_targets(gpu: &mut ShadowmapSpotGpu, device: &RenderDevice) {
+pub(super) fn ensure_shadowmap_spot_targets(gpu: &mut ShadowmapSpotGpu, device: &NativeDevice) {
     if gpu.clear_pipeline.is_none() {
         gpu.clear_pipeline = Some(create_slot_clear_pipeline(device));
     }
@@ -194,64 +194,66 @@ const SLOT_CLEAR_SHADER: &str = r#"
 @fragment fn fs() -> @location(0) f32 { return 1.; }
 "#;
 
-fn create_slot_clear_pipeline(
-    device: &RenderDevice,
-) -> bevy::render::render_resource::RenderPipeline {
-    use bevy::render::render_resource::*;
-    let shader = device.create_and_validate_shader_module(ShaderModuleDescriptor {
-        label: Some("spot shadow tile clear"),
-        source: ShaderSource::Wgsl(SLOT_CLEAR_SHADER.into()),
-    });
+fn create_slot_clear_pipeline(device: &NativeDevice) -> wgpu::RenderPipeline {
+    use wgpu::*;
+    let shader = device
+        .wgpu_device()
+        .create_shader_module(ShaderModuleDescriptor {
+            label: Some("spot shadow tile clear"),
+            source: ShaderSource::Wgsl(SLOT_CLEAR_SHADER.into()),
+        });
     let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some("spot shadow tile clear"),
         bind_group_layouts: &[],
         immediate_size: 0,
     });
-    device.create_render_pipeline(&RawRenderPipelineDescriptor {
-        label: Some("spot shadow tile clear"),
-        layout: Some(&layout),
-        vertex: RawVertexState {
-            module: &shader,
-            entry_point: Some("vs"),
-            buffers: &[],
-            compilation_options: Default::default(),
-        },
-        fragment: Some(RawFragmentState {
-            module: &shader,
-            entry_point: Some("fs"),
-            targets: &[Some(ColorTargetState {
-                format: SHADOWMAP_SPOT_COLOR_FORMAT,
-                blend: None,
-                write_mask: ColorWrites::ALL,
-            })],
-            compilation_options: Default::default(),
-        }),
-        primitive: PrimitiveState {
-            cull_mode: None,
-            ..Default::default()
-        },
-        depth_stencil: Some(DepthStencilState {
-            format: SHADOWMAP_SPOT_DEPTH_FORMAT,
-            depth_write_enabled: Some(true),
-            depth_compare: Some(CompareFunction::Always),
-            stencil: StencilState {
-                front: StencilFaceState {
-                    compare: CompareFunction::Always,
-                    pass_op: StencilOperation::Replace,
-                    ..Default::default()
-                },
-                back: StencilFaceState {
-                    compare: CompareFunction::Always,
-                    pass_op: StencilOperation::Replace,
-                    ..Default::default()
-                },
-                read_mask: 0xff,
-                write_mask: 0xff,
+    device
+        .wgpu_device()
+        .create_render_pipeline(&RenderPipelineDescriptor {
+            label: Some("spot shadow tile clear"),
+            layout: Some(&layout),
+            vertex: VertexState {
+                module: &shader,
+                entry_point: Some("vs"),
+                buffers: &[],
+                compilation_options: Default::default(),
             },
-            bias: Default::default(),
-        }),
-        multisample: Default::default(),
-        multiview_mask: None,
-        cache: None,
-    })
+            fragment: Some(FragmentState {
+                module: &shader,
+                entry_point: Some("fs"),
+                targets: &[Some(ColorTargetState {
+                    format: SHADOWMAP_SPOT_COLOR_FORMAT,
+                    blend: None,
+                    write_mask: ColorWrites::ALL,
+                })],
+                compilation_options: Default::default(),
+            }),
+            primitive: PrimitiveState {
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(DepthStencilState {
+                format: SHADOWMAP_SPOT_DEPTH_FORMAT,
+                depth_write_enabled: Some(true),
+                depth_compare: Some(CompareFunction::Always),
+                stencil: StencilState {
+                    front: StencilFaceState {
+                        compare: CompareFunction::Always,
+                        pass_op: StencilOperation::Replace,
+                        ..Default::default()
+                    },
+                    back: StencilFaceState {
+                        compare: CompareFunction::Always,
+                        pass_op: StencilOperation::Replace,
+                        ..Default::default()
+                    },
+                    read_mask: 0xff,
+                    write_mask: 0xff,
+                },
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            multiview_mask: None,
+            cache: None,
+        })
 }

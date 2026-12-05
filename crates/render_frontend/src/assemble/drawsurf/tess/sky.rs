@@ -1,7 +1,9 @@
 use super::smodel::{SmodelGpuPlan, SmodelPassMaterial, pack_smodel_meshes, runtime_maps};
 use super::xmodel::XModelSurfaceDraw;
 use crate::prepare::scene::{spawn::WorldSpawnJob, world::WorldScene};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use render_frame::SourceRevisions;
 
 #[derive(Resource, Default)]
@@ -68,7 +70,6 @@ pub fn build_sky_model_draw_plan(
             specular: None,
             probe: None,
             atlas: None,
-            alpha_mode: maps.alpha_mode,
             draw_mode: maps.draw_mode,
             cull_mode: maps.cull_mode,
             env_map_parms: maps.env_map_parms,

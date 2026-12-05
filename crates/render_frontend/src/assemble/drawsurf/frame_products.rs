@@ -1,7 +1,7 @@
-use bevy::ecs::system::SystemParam;
-use bevy::platform::collections::HashMap;
-use bevy::prelude::*;
-use bevy::tasks::ComputeTaskPool;
+use bevy_ecs::prelude::*;
+use bevy_ecs::system::SystemParam;
+use glam::prelude::*;
+use frame::collections::HashMap;
 use std::sync::Arc;
 
 use super::command_context::LightAttenuationBind;
@@ -74,23 +74,33 @@ pub(crate) fn product_log_enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("IW4L_PRODUCT_LOG").is_some())
 }
 
-pub(crate) fn log_probe_index_census(
-    frame: Res<RenderFrameProducts>,
-    mut previous: Local<Option<String>>,
-) {
-    if !product_log_enabled() {
-        return;
+#[derive(Default)]
+pub struct ProbeCensusRuntime {
+    previous: Option<String>,
+}
+
+impl ProbeCensusRuntime {
+    pub fn update(&mut self, world: &World) {
+        if !product_log_enabled()
+            || !world.get_resource::<frame::LifecycleState>()
+                .is_some_and(|state| state.scope == frame::MatchScope::Live)
+        {
+            return;
+        }
+        let Some(frame) = world.get_resource::<RenderFrameProducts>() else {
+            return;
+        };
+        let colour = frame.product(FrameProductKind::Colour);
+        if colour.ordered_draws.is_empty() {
+            return;
+        }
+        let line = probe_index_census_line(&colour.ordered_draws);
+        if self.previous.as_ref() == Some(&line) {
+            return;
+        }
+        self.previous = Some(line.clone());
+        diag::warn!(World, "{line}");
     }
-    let colour = frame.product(FrameProductKind::Colour);
-    if colour.ordered_draws.is_empty() {
-        return;
-    }
-    let line = probe_index_census_line(&colour.ordered_draws);
-    if previous.as_ref() == Some(&line) {
-        return;
-    }
-    *previous = Some(line.clone());
-    diag::warn!(World, "{line}");
 }
 
 fn probe_index_census_line(draws: &[RetainedDrawItem]) -> String {
@@ -257,8 +267,6 @@ pub struct MaterialGeneration {
 
     pub prepared: Arc<PreparedMaterialTable>,
 
-    pub exact_shaders: Vec<Handle<bevy::shader::Shader>>,
-
     pub postfx: super::RuntimePostFxResources,
 
     pub blood: Option<super::RuntimeBloodMaterial>,
@@ -297,7 +305,6 @@ pub struct MaterialFrameInputs {
 pub(crate) fn admit_material_generation(
     catalog: Arc<RuntimeMaterialCatalog>,
     programs: RuntimeProgramRegistry,
-    exact_shaders: Vec<Handle<bevy::shader::Shader>>,
     profile: asset_core::RuntimeProfile,
 ) -> MaterialGeneration {
     let prepared = PreparedMaterialTable::from_catalog(&catalog, |pass, vertex_type| {
@@ -305,15 +312,14 @@ pub(crate) fn admit_material_generation(
             .port_for(pass, vertex_type)
             .map(RuntimeProgramPort::admitted_facts)
     });
-    let postfx = super::build_runtime_postfx(&catalog, &prepared, &programs, &exact_shaders);
-    let blood = super::build_runtime_blood(&catalog, &prepared, &programs, &exact_shaders, profile)
+    let postfx = super::build_runtime_postfx(&catalog, &prepared, &programs);
+    let blood = super::build_runtime_blood(&catalog, &prepared, &programs, profile)
         .inspect_err(|cause| diag::warn!(World, "blood material admission: RED cause={cause:?}"))
         .ok();
     MaterialGeneration {
         catalog,
         prepared: Arc::new(prepared),
         programs,
-        exact_shaders,
         postfx,
         blood,
     }
@@ -1332,68 +1338,65 @@ pub(crate) fn bake_static_sun_shadow_casters(
 
         // Each partition owns its visibility -> LOD -> bake chain. Only the
         // final merge needs both results; intermediate joins serialize the chains.
-        let [(near, draw0), (far, draw1)] = ComputeTaskPool::get()
-            .scope(|scope| {
-                for (planes, surface_vis, smodel_vis, frustum_msb, bsp_ids, smodel_ids) in [
-                    (
-                        planes0.as_slice(),
-                        &mut surf_near[0],
-                        &mut smodel_near[0],
-                        &mut msb_near[0],
-                        &mut bsp_ids,
-                        &mut smodel_ids,
-                    ),
-                    (
-                        planes1.as_slice(),
-                        &mut surf_far[0],
-                        &mut smodel_far[0],
-                        &mut msb_far[0],
-                        &mut bsp_ids_far,
-                        &mut smodel_ids_far,
-                    ),
-                ] {
-                    let ramp = ramp.clone();
-                    scope.spawn(async move {
-                        let (_, draw_cells) =
-                            crate::prepare::scene::cull::add_world_surfaces_frustum_only(
-                                dpvs,
-                                planes,
-                                cell_vis,
-                                cell_vis_all,
-                                &mut surface_vis[surface_base..surface_base + surface_count],
-                                &mut smodel_vis[smodel_base..],
-                                frustum_msb,
-                            );
-                        if let Some(eye) = lod_origin_eye {
-                            dpvs_iw4::cull_smodel_sun_shadow_vis(
-                                smodel_vis,
-                                &smodel_plan.shadow_draw_insts,
-                                eye.to_array(),
-                                ramp.scale_last,
-                            );
-                        }
-                        let plan = super::retained_list::SunShadowBake::new(
-                            cull,
-                            &smodel_plan.shadow_draw_insts,
-                            world_plan,
-                            smodel_plan,
-                            catalog,
-                            buckets,
-                        )
-                        .bake(
-                            Some(surface_vis),
-                            Some(smodel_vis),
-                            lod_origin_eye,
-                            ramp,
-                            bsp_ids,
-                            smodel_ids,
-                        );
-                        (plan, draw_cells)
-                    });
+        let [(near, draw0), (far, draw1)] = frame::workers::compute_map(
+            vec![
+                (
+                    planes0.as_slice(),
+                    &mut surf_near[0],
+                    &mut smodel_near[0],
+                    &mut msb_near[0],
+                    &mut bsp_ids,
+                    &mut smodel_ids,
+                ),
+                (
+                    planes1.as_slice(),
+                    &mut surf_far[0],
+                    &mut smodel_far[0],
+                    &mut msb_far[0],
+                    &mut bsp_ids_far,
+                    &mut smodel_ids_far,
+                ),
+            ],
+            |(planes, surface_vis, smodel_vis, frustum_msb, bsp_ids, smodel_ids)| {
+                let ramp = ramp.clone();
+                let (_, draw_cells) = crate::prepare::scene::cull::add_world_surfaces_frustum_only(
+                    dpvs,
+                    planes,
+                    cell_vis,
+                    cell_vis_all,
+                    &mut surface_vis[surface_base..surface_base + surface_count],
+                    &mut smodel_vis[smodel_base..],
+                    frustum_msb,
+                );
+                if let Some(eye) = lod_origin_eye {
+                    dpvs_iw4::cull_smodel_sun_shadow_vis(
+                        smodel_vis,
+                        &smodel_plan.shadow_draw_insts,
+                        eye.to_array(),
+                        ramp.scale_last,
+                    );
                 }
-            })
-            .try_into()
-            .expect("two sun partitions");
+                let plan = super::retained_list::SunShadowBake::new(
+                    cull,
+                    &smodel_plan.shadow_draw_insts,
+                    world_plan,
+                    smodel_plan,
+                    catalog,
+                    buckets,
+                )
+                .bake(
+                    Some(surface_vis),
+                    Some(smodel_vis),
+                    lod_origin_eye,
+                    ramp,
+                    bsp_ids,
+                    smodel_ids,
+                );
+                (plan, draw_cells)
+            },
+        )
+        .try_into()
+        .expect("two sun partitions");
         *sun_draw_cell_n = draw0.max(draw1);
         casters.bsp_ids = bsp_ids;
         casters.smodel_ids = smodel_ids;
@@ -1620,36 +1623,20 @@ pub(crate) fn execute_sun_product(
         let near_n = sun.sun_near_n.min(sun.ordered_draws.len());
         let draws = sun.ordered_draws.as_slice();
 
-        let [packed0, packed1] = ComputeTaskPool::get()
-            .scope(|scope| {
-                scope.spawn(async {
-                    let packed_draws = draws[..near_n]
-                        .iter()
-                        .map(crate::assemble::pack::PackDraw::from)
-                        .collect::<Vec<_>>();
-                    crate::pack_sun_shadow_frontend(
-                        &packed_draws,
-                        world_run_surfs,
-                        world_ranges,
-                        world_verts,
-                        smodel_ranges,
-                        xmodel_ranges,
-                    )
-                });
-                scope.spawn(async {
-                    let packed_draws = draws[near_n..]
-                        .iter()
-                        .map(crate::assemble::pack::PackDraw::from)
-                        .collect::<Vec<_>>();
-                    crate::pack_sun_shadow_frontend(
-                        &packed_draws,
-                        world_run_surfs,
-                        world_ranges,
-                        world_verts,
-                        smodel_ranges,
-                        xmodel_ranges,
-                    )
-                });
+        let [packed0, packed1] =
+            frame::workers::compute_map(vec![&draws[..near_n], &draws[near_n..]], |draws| {
+                let packed_draws = draws
+                    .iter()
+                    .map(crate::assemble::pack::PackDraw::from)
+                    .collect::<Vec<_>>();
+                crate::pack_sun_shadow_frontend(
+                    &packed_draws,
+                    world_run_surfs,
+                    world_ranges,
+                    world_verts,
+                    smodel_ranges,
+                    xmodel_ranges,
+                )
             })
             .try_into()
             .expect("two sun pack partitions");

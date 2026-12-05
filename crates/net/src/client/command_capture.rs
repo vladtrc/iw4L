@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use playerstate_iw4::UserCmd;
 use sim::{ClientId, ShotSampleProvenance};
 

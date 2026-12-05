@@ -1,6 +1,10 @@
-use bevy::prelude::*;
+use frame::pose::WorldPose;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use net::FrameClock;
 use render_frame::{SunEffectsFrame, angular_lerp};
+use render_scene::camera_state::Camera3d;
 
 use super::command_context::MapSunEffects;
 use crate::prepare::scene::camera::FpvLens;
@@ -30,7 +34,7 @@ pub(crate) fn publish_sun_effects_frame(
     sun: Option<Res<MapSunEffects>>,
     prepared: Option<Res<PreparedSceneView>>,
     clock: Option<Res<FrameClock>>,
-    cameras: Query<(Entity, &GlobalTransform), (With<Camera3d>, Without<FpvLens>)>,
+    cameras: Query<(Entity, &WorldPose), (With<Camera3d>, Without<FpvLens>)>,
 ) {
     let Some(def) = sun.and_then(|sun| sun.def) else {
         *published = SunEffectsFrameInput::default();

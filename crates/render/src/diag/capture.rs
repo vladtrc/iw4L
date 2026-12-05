@@ -3,14 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use assets::LoadingScreen;
-use bevy::asset::RenderAssetUsages;
-use bevy::ecs::system::SystemParam;
-use bevy::image::Image;
-use bevy::prelude::*;
-use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
-use bevy::render::view::screenshot::{Screenshot, ScreenshotCaptured};
-use bevy::tasks::IoTaskPool;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::AppScreen;
+use crate::{NativeCaptureRequests, RgbaFrame};
 
 use render_frontend::prepare::scene::cull::DpvsFrameStats;
 
@@ -161,9 +157,7 @@ type CaptureWrites = Arc<Mutex<Vec<CaptureWrite>>>;
 
 /// Encodes and writes handed to a worker and not finished, process-wide.
 ///
-/// The queue resource cannot see these at the moment that matters: a demo ends
-/// in `std::process::exit` from `Last`, and a system that reads `AppExit` may
-/// never run again. This is what the exit handler waits on.
+/// The process-exit fallback waits for writes even without another frame.
 static WRITES_IN_FLIGHT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
 /// Wait for the encodes still running, however the process is leaving.
@@ -191,29 +185,17 @@ fn arm_write_drain_at_exit() {}
 
 #[derive(Resource, Default)]
 pub struct CaptureQueue {
-    pending: VecDeque<PendingCapture>,
-
-    settled_frames: u32,
-
-    /// Readbacks handed to an I/O worker and not yet reported back. Lowered
-    /// when the worker says it finished, not when it was handed over: the
-    /// file does not exist until then, and `exit_after_drained` is waiting on
-    /// the file.
+    incoming: VecDeque<PendingCapture>,
+    pending_paths: Vec<PathBuf>,
+    settled: bool,
     writing: usize,
-
-    write_completed: bool,
-
     exit_when_drained: bool,
-
-    writes: CaptureWrites,
 }
 
 impl CaptureQueue {
     pub fn push(&mut self, request: CaptureRequest) {
-        if request.exit_after_capture {
-            self.exit_when_drained = true;
-        }
-        self.pending.push_back(PendingCapture {
+        self.exit_when_drained |= request.exit_after_capture;
+        self.incoming.push_back(PendingCapture {
             request,
             waited_frames: 0,
             queued_at: std::time::Instant::now(),
@@ -222,32 +204,55 @@ impl CaptureQueue {
     }
 
     pub fn pending(&self) -> usize {
-        self.pending.len()
+        self.pending_paths.len() + self.incoming.len()
     }
 
     pub fn pending_paths(&self) -> Vec<PathBuf> {
-        self.pending
+        self.pending_paths
             .iter()
-            .map(|p| p.request.path.clone())
+            .cloned()
+            .chain(self.incoming.iter().map(|p| p.request.path.clone()))
             .collect()
     }
 
     pub fn exit_after_drained(&mut self) -> bool {
-        if self.pending.is_empty() && self.writing == 0 {
+        if self.pending() == 0 && self.writing == 0 {
             return false;
         }
         self.exit_when_drained = true;
         true
     }
 
-    /// Whether the frames have been fit to capture long enough to trust one:
-    /// the same wait a queued screenshot takes before it is read back.
     pub fn settled(&self) -> bool {
-        self.settled_frames >= CAPTURE_SETTLE_FRAMES
+        self.settled
     }
 
     pub fn owed_at_exit(&self) -> (usize, usize) {
-        (self.pending.len(), self.writing)
+        (self.pending(), self.writing)
+    }
+
+    fn publish(&mut self, state: &CaptureState) {
+        self.pending_paths.clear();
+        self.pending_paths.extend(state.pending.iter().map(|p| p.request.path.clone()));
+        self.settled = state.settled_frames >= CAPTURE_SETTLE_FRAMES;
+        self.writing = state.writing;
+    }
+}
+
+#[derive(Default)]
+struct CaptureState {
+    pending: VecDeque<PendingCapture>,
+    settled_frames: u32,
+    writing: usize,
+    write_completed: bool,
+    exit_when_drained: bool,
+    writes: CaptureWrites,
+}
+
+impl CaptureState {
+    fn accept(&mut self, queue: &mut CaptureQueue) {
+        self.pending.append(&mut queue.incoming);
+        self.exit_when_drained |= std::mem::take(&mut queue.exit_when_drained);
     }
 
     /// Book every write a worker finished since the last look.
@@ -277,102 +282,95 @@ impl CaptureQueue {
 ///
 /// The alpha channel carries brightness when HDR is on, so it is dropped
 /// rather than saved as opacity.
-fn write_capture(path: &Path, image: Image) -> Result<(), String> {
-    let dynamic = image
-        .try_into_dynamic()
-        .map_err(|error| format!("readback is not a saveable format: {error}"))?;
-    dynamic
-        .to_rgb8()
+fn write_capture(path: &Path, frame: RgbaFrame) -> Result<(), String> {
+    let image = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)
+        .ok_or("invalid RGBA readback")?;
+    image::DynamicImage::ImageRgba8(image)
+        .into_rgb8()
         .save(path)
         .map_err(|error| error.to_string())
 }
 
-/// What the observer leaves behind in the event once the pixels have been
-/// moved out of it. One texel, no allocation: the readback is tens of
-/// megabytes and copying it to get it off the frame would be most of what
-/// this change is removing.
-fn emptied_readback() -> Image {
-    Image::new_uninit(
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::empty(),
-    )
-}
-
-#[derive(SystemParam)]
-pub(crate) struct CaptureReadiness<'w> {
-    screen: Option<Res<'w, AppScreen>>,
-    loading: Option<Res<'w, LoadingScreen>>,
-    has_world: Option<Res<'w, State<frame::MatchScope>>>,
-    stats: Option<Res<'w, DpvsFrameStats>>,
-    working: Option<Res<'w, render_gpu::ColourWorkingSet>>,
-}
-
-impl CaptureReadiness<'_> {
-    fn sample(self) -> (CaptureFrameFacts, bool) {
-        let Self {
-            screen,
-            loading,
-            has_world,
-            stats,
-            working,
-        } = self;
-        let submitted_batches = stats.as_ref().map(|s| s.submitted_batches).unwrap_or(0);
-        let g0_world = stats
-            .as_ref()
-            .map(|s| s.g0_world_surfs.len() as u32)
-            .unwrap_or(0);
-        let facts = CaptureFrameFacts {
-            screen: screen.map(|s| *s).unwrap_or(frame::AppScreen::MainMenu),
-            loading_overlay: loading.is_some(),
-            has_world: has_world
-                .map(|w| *w.get() == frame::MatchScope::Live)
-                .unwrap_or(false),
-            submitted_batches,
-            g0_world,
-        };
-
-        let pipelines_ready = !facts.has_world
-            || working.is_some_and(|set| set.hits > 0 && set.pipeline_not_ready == 0);
-        (facts, pipelines_ready)
-    }
-}
-
-pub(crate) fn capture_frame(
-    mut commands: Commands,
-    mut queue: ResMut<CaptureQueue>,
-    readiness: CaptureReadiness,
-    mut exit: MessageWriter<AppExit>,
-) {
-    let (facts, pipelines_ready) = readiness.sample();
-    queue.settled_frames = if facts.content_up() && pipelines_ready {
-        queue.settled_frames.saturating_add(1)
-    } else {
-        0
+fn capture_readiness(world: &World) -> (CaptureFrameFacts, bool) {
+    let screen = world.get_resource::<AppScreen>();
+    let loading = world.get_resource::<frame::FrameValue<LoadingScreen>>();
+    let has_world = world.get_resource::<frame::LifecycleState>();
+    let stats = world.get_resource::<DpvsFrameStats>();
+    let working = world.get_resource::<crate::native_adapter::ColourWorkingSet>();
+    let submitted_batches = stats.as_ref().map(|s| s.submitted_batches).unwrap_or(0);
+    let g0_world = stats
+        .as_ref()
+        .map(|s| s.g0_world_surfs.len() as u32)
+        .unwrap_or(0);
+    let facts = CaptureFrameFacts {
+        screen: screen.copied().unwrap_or(frame::AppScreen::MainMenu),
+        loading_overlay: loading.is_some(),
+        has_world: has_world.is_some_and(|w| w.scope == frame::MatchScope::Live),
+        submitted_batches,
+        g0_world,
     };
+    let pipelines_ready = !facts.has_world
+        || working.is_some_and(|set| set.hits > 0 && set.pipeline_not_ready == 0);
+    (facts, pipelines_ready)
+}
 
-    queue.collect_writes();
-    take_ready_capture(&mut commands, &mut queue, facts);
-    // A capture is four things — the request waiting, the readback, the encode
-    // and the file write — and only the first two are on this thread at all.
-    // The flag stays up while a worker is still writing so that the frames a
-    // capture was in flight over are marked, and so a frame-performance pair
-    // can be read with those frames left out.
-    perf::frames::screenshot(!queue.pending.is_empty() || queue.writing > 0);
+#[derive(Default)]
+pub struct CaptureRuntime {
+    enabled: bool,
+    state: CaptureState,
+}
 
-    if queue.write_completed {
-        queue.write_completed = false;
-    } else if queue.exit_when_drained && queue.pending.is_empty() && queue.writing == 0 {
-        exit.write(AppExit::Success);
+impl CaptureRuntime {
+    pub fn take(world: &World) -> Self {
+        Self {
+            enabled: world.contains_resource::<CaptureQueue>(),
+            ..Default::default()
+        }
+    }
+
+    pub fn update(&mut self, world: &mut World) {
+        if !self.enabled {
+            return;
+        }
+        let requests = world.resource::<NativeCaptureRequests>().clone();
+        let (facts, pipelines_ready) = capture_readiness(world);
+        let mut queue = world.resource_mut::<CaptureQueue>();
+        let state = &mut self.state;
+        state.accept(&mut queue);
+        state.settled_frames = if facts.content_up() && pipelines_ready {
+            state.settled_frames.saturating_add(1)
+        } else {
+            0
+        };
+        state.collect_writes();
+        take_ready_capture(&requests, state, facts);
+        perf::frames::screenshot(!state.pending.is_empty() || state.writing > 0);
+
+        let exit = if state.write_completed {
+            state.write_completed = false;
+            false
+        } else {
+            state.exit_when_drained && state.pending.is_empty() && state.writing == 0
+        };
+        queue.publish(state);
+        if exit {
+            world.resource::<frame::ExitRequests>().request(0);
+        }
+    }
+
+    pub fn shutdown(&mut self, world: &mut World) {
+        if !self.enabled {
+            return;
+        }
+        let mut queue = world.resource_mut::<CaptureQueue>();
+        self.state.accept(&mut queue);
+        self.state.collect_writes();
+        report_unwritten_captures(&mut self.state);
+        queue.publish(&self.state);
     }
 }
 
-fn take_ready_capture(commands: &mut Commands, queue: &mut CaptureQueue, facts: CaptureFrameFacts) {
+fn take_ready_capture(requests: &NativeCaptureRequests, queue: &mut CaptureState, facts: CaptureFrameFacts) {
     let settled_frames = queue.settled_frames;
     let Some(front) = queue.pending.front_mut() else {
         return;
@@ -423,30 +421,18 @@ fn take_ready_capture(commands: &mut Commands, queue: &mut CaptureQueue, facts: 
             queue.writing += 1;
             arm_write_drain_at_exit();
             let writes = queue.writes.clone();
-            commands.spawn(Screenshot::primary_window()).observe(
-                move |mut captured: On<ScreenshotCaptured>| {
-                    // The readback landed here. What this frame pays is the
-                    // move of the pixels out of the event; the PNG encode and
-                    // the file write are an I/O worker's, and the completion
-                    // comes back through `writes`.
-                    perf::instant!("screenshot", "iw4l.frame");
-                    let image =
-                        std::mem::replace(&mut captured.event_mut().image, emptied_readback());
-                    let path = path.clone();
-                    let writes = writes.clone();
-                    WRITES_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                    IoTaskPool::get()
-                        .spawn(async move {
-                            let error = write_capture(&path, image).err();
-                            writes
-                                .lock()
-                                .unwrap_or_else(|poison| poison.into_inner())
-                                .push(CaptureWrite { path, error });
-                            WRITES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
-                        })
-                        .detach();
-                },
-            );
+            requests.enqueue(move |result| {
+                perf::instant!("screenshot", "iw4l.frame");
+                WRITES_IN_FLIGHT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                frame::workers::spawn_io(move || {
+                    let error = result.and_then(|image| write_capture(&path, image)).err();
+                    writes
+                        .lock()
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .push(CaptureWrite { path, error });
+                    WRITES_IN_FLIGHT.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+                });
+            });
         }
     }
 }
@@ -458,14 +444,8 @@ fn take_ready_capture(commands: &mut Commands, queue: &mut CaptureQueue, facts: 
 /// was writing is absent or half a PNG. So the exit waits for the workers it
 /// started — bounded, because a stuck write must cost seconds and a log line,
 /// not the run. The same wait is armed on `atexit`, for the exits that leave
-/// without an `AppExit` anyone can read; this one is where it gets said.
-pub(crate) fn report_unwritten_captures(
-    mut queue: ResMut<CaptureQueue>,
-    mut exit: MessageReader<AppExit>,
-) {
-    if exit.read().next().is_none() {
-        return;
-    }
+/// without another frame.
+fn report_unwritten_captures(queue: &mut CaptureState) {
     let budget = exit_drain_budget();
     let until = std::time::Instant::now() + budget;
     while queue.writing > 0 && std::time::Instant::now() < until {
@@ -480,11 +460,11 @@ pub(crate) fn report_unwritten_captures(
             budget.as_millis(),
         );
     }
-    for path in queue.pending_paths() {
+    for pending in &queue.pending {
         diag::error!(
             Launch,
             "screenshot: {} was never written — process exiting with the request queued",
-            path.display()
+            pending.request.path.display()
         );
     }
 }

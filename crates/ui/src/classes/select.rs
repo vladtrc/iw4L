@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 use frame::{AppScreen, ClientSet, RuntimeRole};
 use net::SignonState;
@@ -131,26 +132,29 @@ impl Plugin for ClassSelectPlugin {
             .init_resource::<ClassSelectIconCache>()
             .init_resource::<UiAssetRoot>()
             .init_resource::<SessionClassStore>()
-            .add_systems(
-                PostUpdate,
-                sync_class_select_overlay_to_screen.before(crate::layers::ApplyUiLayers),
-            )
             .add_systems(Update, warm_class_select_icons.in_set(ClientSet::Ui));
     }
 }
 
-fn sync_class_select_overlay_to_screen(
-    screen: Res<AppScreen>,
-    role: Option<Res<RuntimeRole>>,
-    signon: Option<Res<SignonState>>,
-    mut overlay: ResMut<ClassSelectOverlayOpen>,
-    mut last: Local<Option<AppScreen>>,
-) {
-    let replay = role.is_some_and(|role| *role == RuntimeRole::Replay);
-    let failed = signon.is_some_and(|signon| signon.phase.is_failed());
-    let next = overlay_open_after_screen(*last, *screen, replay, failed, overlay.0);
-    if overlay.0 != next {
-        overlay.0 = next;
+#[derive(Default)]
+pub struct OverlayScreenRuntime {
+    last: Option<AppScreen>,
+}
+
+impl OverlayScreenRuntime {
+    pub fn update(&mut self, world: &mut World) {
+        let Some(screen) = world.get_resource::<AppScreen>().copied() else {
+            return;
+        };
+        let replay = world.get_resource::<RuntimeRole>().is_some_and(|role| *role == RuntimeRole::Replay);
+        let failed = world.get_resource::<SignonState>().is_some_and(|signon| signon.phase.is_failed());
+        let Some(mut overlay) = world.get_resource_mut::<ClassSelectOverlayOpen>() else {
+            return;
+        };
+        let next = overlay_open_after_screen(self.last, screen, replay, failed, overlay.0);
+        if overlay.0 != next {
+            overlay.0 = next;
+        }
+        self.last = Some(screen);
     }
-    *last = Some(*screen);
 }

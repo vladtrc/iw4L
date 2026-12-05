@@ -1,5 +1,5 @@
-use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, TaskPool};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::ScopeApp;
 use frame::{
     AppScreen, ClassSelectHandoff, InstalledMatch, LaunchIdentity, MapLoadApproved, MapLoadFailed,
@@ -226,7 +226,7 @@ fn release_match(
     bridge: Option<Res<net::MasterBridge>>,
     mut retiring: ResMut<Retiring>,
 ) {
-    let Some(reason) = control.teardown.take() else {
+    let Some(reason) = control.take_teardown() else {
         return;
     };
 
@@ -268,14 +268,14 @@ fn stamp_loaded_zone(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct SessionSwapDriver<'w> {
     transition: ResMut<'w, SessionSwapRequest>,
     scope: ResMut<'w, crate::ScopeControl>,
     teardown: ResMut<'w, TeardownRequest>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct SessionSwapEffects<'w> {
     role: Option<ResMut<'w, RuntimeRole>>,
     identity: Option<ResMut<'w, LaunchIdentity>>,
@@ -341,21 +341,23 @@ impl SessionSwapEffects<'_> {
                 } else {
                     RuntimeRole::Listen
                 });
-                self.approved.write(MapLoadApproved {
-                    match_key: match_key_for_swap(bridge),
-                    zone: zone.clone(),
-                    profile: *profile,
-                });
+                self.approved
+                    .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
+                        match_key: match_key_for_swap(bridge),
+                        zone: zone.clone(),
+                        profile: *profile,
+                    }));
                 pending.phase = SessionSwapPhase::WaitingForInstall;
                 None
             }
             SessionSwapTarget::Demo { zone, .. } => {
                 self.stamp_role(RuntimeRole::Replay);
-                self.approved.write(MapLoadApproved {
-                    match_key: match_key_for_swap(bridge),
-                    zone: zone.clone(),
-                    profile: None,
-                });
+                self.approved
+                    .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
+                        match_key: match_key_for_swap(bridge),
+                        zone: zone.clone(),
+                        profile: None,
+                    }));
                 pending.phase = SessionSwapPhase::WaitingForInstall;
                 None
             }
@@ -366,7 +368,7 @@ impl SessionSwapEffects<'_> {
 impl SessionSwapDriver<'_> {
     fn advance(
         mut self,
-        has_world: Option<Res<State<frame::MatchScope>>>,
+        has_world: Option<Res<frame::LifecycleState>>,
         mut effects: SessionSwapEffects,
         mut failed: MessageReader<MapLoadFailed>,
         mut dvars: ResMut<frame::UiMenuDvars>,
@@ -413,7 +415,7 @@ impl SessionSwapDriver<'_> {
                 SessionSwapPhase::Requested
                     if has_world
                         .as_ref()
-                        .is_some_and(|world| *world.get() == frame::MatchScope::Live) =>
+                        .is_some_and(|world| world.scope == frame::MatchScope::Live) =>
                 {
                     self.teardown.0 = Some(expected_teardown);
                     pending.phase = SessionSwapPhase::WaitingForTeardown;
@@ -422,13 +424,13 @@ impl SessionSwapDriver<'_> {
                     if matches!(pending.phase, SessionSwapPhase::Requested)
                         || !has_world
                             .as_ref()
-                            .is_some_and(|world| *world.get() == frame::MatchScope::Live) =>
+                            .is_some_and(|world| world.scope == frame::MatchScope::Live) =>
                 {
                     if matches!(pending.target, SessionSwapTarget::Menu { .. }) {
                         self.scope.return_to_menu(Some(expected_teardown));
                     } else if !has_world
                         .as_ref()
-                        .is_some_and(|world| *world.get() == frame::MatchScope::Loading)
+                        .is_some_and(|world| world.scope == frame::MatchScope::Loading)
                     {
                         self.scope.begin_load();
                     }
@@ -444,7 +446,7 @@ impl SessionSwapDriver<'_> {
                     if let Some(fact) = installed.as_ref().filter(|_| {
                         has_world
                             .as_ref()
-                            .is_some_and(|scope| *scope.get() == frame::MatchScope::Live)
+                            .is_some_and(|scope| scope.scope == frame::MatchScope::Live)
                     }) =>
                 {
                     finish = Some(SessionSwapResult::Installed {
@@ -474,7 +476,7 @@ impl SessionSwapDriver<'_> {
 
 fn run_session_swap(
     driver: SessionSwapDriver,
-    has_world: Option<Res<State<frame::MatchScope>>>,
+    has_world: Option<Res<frame::LifecycleState>>,
     effects: SessionSwapEffects,
     failed: MessageReader<MapLoadFailed>,
     dvars: ResMut<frame::UiMenuDvars>,
@@ -515,16 +517,29 @@ fn run_campaign_level(
     }
 }
 
-fn retire_handed_over(mut retiring: ResMut<Retiring>, scope: Res<State<frame::MatchScope>>) {
-    let (batch, teardown) = retiring.take_batch();
-    if batch.is_empty() {
-        return;
-    }
-    let values = batch.len();
-    let guard = retiring.ship(teardown);
-    let reclaim_heap = *scope.get() == frame::MatchScope::Absent;
-    AsyncComputeTaskPool::get_or_init(TaskPool::default)
-        .spawn(async move {
+#[derive(Default)]
+pub struct RetirementRuntime {
+    state: frame::retire::RetirementState,
+}
+
+impl RetirementRuntime {
+    pub fn update(&mut self, world: &mut World) {
+        let reclaim_heap = world
+            .get_resource::<frame::LifecycleState>()
+            .is_some_and(|scope| scope.scope == frame::MatchScope::Absent);
+        let Some(mut requests) = world.get_resource_mut::<Retiring>() else {
+            return;
+        };
+        let retiring = &mut self.state;
+        retiring.accept(&mut requests);
+
+        let (batch, teardown) = retiring.take_batch();
+        if batch.is_empty() {
+            return;
+        }
+        let values = batch.len();
+        let guard = retiring.ship(teardown);
+        assets::spawn_load(async move {
             drop(batch);
             if guard.settle() == Some(0) {
                 if reclaim_heap {
@@ -538,16 +553,17 @@ fn retire_handed_over(mut retiring: ResMut<Retiring>, scope: Res<State<frame::Ma
             }
         })
         .detach();
-    let (jobs, total, waiting) = retiring.counts();
-    diag::info!(
-        Sim,
-        "session: retired {values} value(s) off the frame (batches={jobs} values={total} waiting={waiting})"
-    );
-    if teardown {
-        diag::lifecycle_boundary(
-            "old_runtime_teardown_complete",
-            &format!(" values={values} in_flight={}", retiring.in_flight()),
+        let (jobs, total, waiting) = retiring.counts();
+        diag::info!(
+            Sim,
+            "session: retired {values} value(s) off the frame (batches={jobs} values={total} waiting={waiting})"
         );
+        if teardown {
+            diag::lifecycle_boundary(
+                "old_runtime_teardown_complete",
+                &format!(" values={values} in_flight={}", retiring.in_flight()),
+            );
+        }
     }
 }
 
@@ -682,12 +698,12 @@ fn run_udp_peer_lobby_return(
     role: Res<RuntimeRole>,
     presented: Option<Res<PresentedSnapshot>>,
     bridge: Option<Res<net::MasterBridge>>,
-    has_world: Option<Res<State<frame::MatchScope>>>,
+    has_world: Option<Res<frame::LifecycleState>>,
     mut transition: ResMut<SessionSwapRequest>,
     mut latched: Local<bool>,
 ) {
     let master_joined = joined_in_match(bridge.as_ref().map(|b| b.state()).as_ref()).is_some();
-    let has_world = has_world.is_some_and(|h| *h.get() == frame::MatchScope::Live);
+    let has_world = has_world.is_some_and(|h| h.scope == frame::MatchScope::Live);
     if !udp_peer_exit_applies(*role, master_joined, has_world) {
         *latched = false;
         return;
@@ -704,11 +720,11 @@ fn run_udp_peer_lobby_return(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct MasterMatchFollower<'w, 's> {
     commands: Commands<'w, 's>,
     offers: ResMut<'w, net::MasterMatchStart>,
-    merged: Option<Res<'w, assets::MergedMap>>,
+    merged: Option<Res<'w, frame::FrameValue<assets::MergedMap>>>,
     bridge: Option<Res<'w, net::MasterBridge>>,
     swap: ResMut<'w, SessionSwapRequest>,
     role: ResMut<'w, RuntimeRole>,
@@ -720,9 +736,8 @@ impl MasterMatchFollower<'_, '_> {
         mut self,
         identity: Res<LaunchIdentity>,
         live: Option<Res<LiveWorldIdentity>>,
-        has_world: Res<State<frame::MatchScope>>,
-        busy: Option<Res<assets::MatchLoadBusy>>,
-        request: Option<Res<assets::MatchLoadRequest>>,
+        has_world: Res<frame::LifecycleState>,
+        load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
         ready: Option<Res<crate::match_load::PreparedMatchReady>>,
     ) {
         if let Some(offer) = self.offers.take() {
@@ -741,7 +756,7 @@ impl MasterMatchFollower<'_, '_> {
             return;
         }
         let host = matches!(state, net::MasterBridgeState::Hosting { .. });
-        if (*has_world.get() == frame::MatchScope::Live)
+        if (has_world.scope == frame::MatchScope::Live)
             && live.as_ref().is_some_and(|live| {
                 live.match_key == offer.match_key
                     || (host
@@ -756,9 +771,10 @@ impl MasterMatchFollower<'_, '_> {
             *self.pending = None;
             return;
         }
-        let loading = busy.is_some_and(|busy| busy.0) || request.is_some() || ready.is_some();
+        let loading =
+            load.is_some_and(|load| load.busy() || load.request.is_some()) || ready.is_some();
         if !*retiring
-            && ((*has_world.get() == frame::MatchScope::Live)
+            && ((has_world.scope == frame::MatchScope::Live)
                 || loading
                 || self.swap.pending.is_some())
         {
@@ -769,7 +785,7 @@ impl MasterMatchFollower<'_, '_> {
             *retiring = true;
             return;
         }
-        if (*has_world.get() == frame::MatchScope::Live) || loading || self.swap.pending.is_some() {
+        if (has_world.scope == frame::MatchScope::Live) || loading || self.swap.pending.is_some() {
             return;
         }
         let Some(mode) = sim::HostGameModeSelection::from_token(&offer.mode) else {
@@ -804,12 +820,11 @@ fn follow_master_match(
     follower: MasterMatchFollower,
     identity: Res<LaunchIdentity>,
     live: Option<Res<LiveWorldIdentity>>,
-    has_world: Res<State<frame::MatchScope>>,
-    busy: Option<Res<assets::MatchLoadBusy>>,
-    request: Option<Res<assets::MatchLoadRequest>>,
+    has_world: Res<frame::LifecycleState>,
+    load: Option<Res<frame::FrameValue<assets::LoadRuntime>>>,
     ready: Option<Res<crate::match_load::PreparedMatchReady>>,
 ) {
-    follower.follow(identity, live, has_world, busy, request, ready);
+    follower.follow(identity, live, has_world, load, ready);
 }
 
 pub fn register_lifecycle(app: &mut App) {
@@ -840,11 +855,11 @@ pub fn register_lifecycle(app: &mut App) {
                 .after(crate::apply_prepared_match)
                 .in_set(ClientSet::Load),
         )
-        .add_systems(
-            OnExit(frame::MatchScope::Live),
-            release_match.in_set(frame::ScopeSet::Release),
-        )
-        .add_systems(Update, retire_handed_over.in_set(ClientSet::Diag));
+        .on_scope_exit(frame::MatchScope::Live, |world| {
+            world
+                .run_system_cached(release_match)
+                .expect("lifecycle release_match");
+        });
 }
 
 fn request_teardown(mut request: ResMut<TeardownRequest>, mut scope: ResMut<crate::ScopeControl>) {

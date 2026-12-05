@@ -1,6 +1,8 @@
+use frame::pose::LocalPose;
 use asset_game::{WeaponFpvFacts, WeaponKickFacts};
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use frame::{LifeStarted, ViewSubject};
 use hud_iw4::{
     CG_FOV_MIN_DEFAULT, CG_FOV_SCALE_DEFAULT, FovInputs, WeaponAdsOverlayFacts, calc_fov_from_ads,
@@ -11,6 +13,7 @@ use net::{
     AppliedEntityEventWalk, ClientActionInput, FrameClock, LocalPresentClient, PresentedSnapshot,
 };
 use playerstate_iw4::{ENTITYNUM_NONE, PlayerState, eflags, pm_flags};
+use render_scene::camera_state::Projection;
 use weapon_iw4::{
     VIEW_DAMAGE_UNDIRECTED, VIEW_ORG_BOB_Z_MIN_OFS, ViewAngleBobInputs, ViewOrgBobInputs,
     crash_land_fall_height, crash_land_view_dip, damage_feedback_kick, get_viewmodel_weapon_index,
@@ -199,7 +202,7 @@ pub fn tick_session_view_kick(
     clock: Res<FrameClock>,
     presented: Res<PresentedSnapshot>,
     local: Res<LocalPresentClient>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     walk: Option<Res<AppliedEntityEventWalk>>,
     mut kick: ResMut<SessionViewKick>,
 ) {
@@ -295,10 +298,10 @@ pub fn sync_camera_from_presented(
     settings: Res<frame::GameSettings>,
     mut kick: ResMut<SessionViewKick>,
     mut hurt: ResMut<PendingViewHurt>,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut actions: Option<ResMut<ClientActionInput>>,
     mut q: Query<
-        (&mut Transform, &mut render_scene::CameraWorld),
+        (&mut LocalPose, &mut render_scene::CameraWorld),
         (
             With<FlyCamera>,
             Without<RemotePlayer>,
@@ -330,15 +333,15 @@ pub fn sync_camera_from_presented(
             });
         }
         for mut projection in &mut lenses {
-            if let Projection::Perspective(perspective) = &mut *projection {
+            if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) = &mut *projection {
                 perspective.fov = horizontal_to_vertical_fov_deg(view.horizontal_fov).to_radians();
             }
         }
         kick.horiz_fov_deg = view.horizontal_fov;
         kick.refdef_vieworg = view.transform.translation.to_array();
-        let forward = *view.transform.forward();
-        let right = *view.transform.right();
-        let up = *view.transform.up();
+        let forward = view.transform.forward();
+        let right = view.transform.right();
+        let up = view.transform.up();
         kick.refdef_view_angles = [
             -forward.z.clamp(-1.0, 1.0).asin().to_degrees(),
             forward.y.atan2(forward.x).to_degrees(),
@@ -373,7 +376,7 @@ pub fn sync_camera_from_presented(
         &presentation,
         clock.time(),
         view.in_killcam(),
-        weapons.as_deref(),
+        weapons.as_ref().map(|w| &w.value),
         super::killcam::KillcamWorld::new(death_cam_clip.0.as_deref(), atlas_clips.as_deref()),
         u16::try_from(ps.kill_cam_entity)
             .ok()
@@ -385,7 +388,7 @@ pub fn sync_camera_from_presented(
         let pose = earthquake_pose(pose, &presentation.presented, clock.time());
         place_camera(pose);
         for mut projection in &mut lenses {
-            if let Projection::Perspective(perspective) = &mut *projection {
+            if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) = &mut *projection {
                 perspective.fov = horizontal_to_vertical_fov_deg(fov).to_radians();
             }
         }
@@ -410,7 +413,7 @@ pub fn sync_camera_from_presented(
         }
         let vertical = horizontal_to_vertical_fov_deg(horiz).to_radians();
         for mut projection in lenses.iter_mut() {
-            if let Projection::Perspective(perspective) = &mut *projection {
+            if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) = &mut *projection {
                 perspective.fov = vertical;
             }
         }
@@ -662,7 +665,7 @@ fn apply_fpv_lens_fov(
     }
     let vertical = horizontal_to_vertical_fov_deg(horiz).to_radians();
     for mut projection in lenses.iter_mut() {
-        if let Projection::Perspective(perspective) = &mut *projection {
+        if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) = &mut *projection {
             perspective.fov = vertical;
         }
     }
@@ -771,14 +774,14 @@ pub(crate) fn apply_viewweapon_land_view(origin: [f32; 3], land_view: [f32; 3]) 
 pub(crate) fn iw_view_placement_to_bevy_camera_local(
     origin: [f32; 3],
     angles_deg: [f32; 3],
-) -> Transform {
+) -> LocalPose {
     let [fwd, right, up] = origin;
     let translation = Vec3::new(right, up, -fwd);
-    Transform {
+    LocalPose(frame::pose::LocalPoseValue {
         translation,
         rotation: crate::anim::fpv_pose::placement_angles_to_bevy_camera_quat(angles_deg),
         ..Default::default()
-    }
+    })
 }
 
 fn earthquake_pose(

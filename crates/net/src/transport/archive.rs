@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use playerstate_iw4::PlayerState;
 use sim::{ClientId, ClientLifecycle, Snapshot, Tick};
 

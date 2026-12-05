@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use sim::ClientId;
 
 use crate::transport::wire::{WireError, WireReader, WireWriter};

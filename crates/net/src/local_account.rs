@@ -1,4 +1,4 @@
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use sim::{AccountId, AccountSnapshot, ClientId, PersistentDataError, PersistentDataStore};
 
 #[derive(Resource, Clone, Debug)]

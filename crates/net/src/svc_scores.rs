@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use gamemode_iw4::{PARSE_SCORES_CAP, ParsedScores, parse_scores};
 use sim::{ClientId, ClientSnapshotMeta, Snapshot};
 

@@ -1,4 +1,8 @@
-use bevy::prelude::*;
+use frame::pose::WorldPose;
+use frame::pose::LocalPose;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use dpvs_iw4::{
     Bounds, DpvsPlanes, dyn_ent_cell_bits_len, dyn_ent_client_word_count, dyn_ent_in_cell,
     dyn_ent_primary_light_vis_word_count, filter_dyn_ent_into_cells,
@@ -6,6 +10,8 @@ use dpvs_iw4::{
     unlink_dyn_ent_from_primary_lights,
 };
 use frame::ScopeApp;
+use render_scene::camera_state::SceneVisibility;
+use render_scene::camera_state::{Camera, Projection};
 
 use crate::anim::body_frustum::AdmittedCellVis;
 use crate::anim::xmodel_pose::PosedModelSurface;
@@ -188,7 +194,7 @@ pub fn sphere_behind_frustum(origin: [f32; 3], radius: f32, planes: &[[f32; 4]])
 }
 
 pub fn fpv_frustum_planes(
-    cameras: &Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
+    cameras: &Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
 ) -> Vec<[f32; 4]> {
     if matches!(
         std::env::var("IW4L_NO_FRUSTUM").as_deref(),
@@ -200,8 +206,8 @@ pub fn fpv_frustum_planes(
         return Vec::new();
     };
     let (fov, near, far, mut aspect) = match projection {
-        Projection::Perspective(p) => (p.fov, p.near, p.far, p.aspect_ratio),
-        Projection::Orthographic(_) | Projection::Custom(_) => return Vec::new(),
+        Projection(render_scene::camera_state::ProjectionState::Perspective(p)) => (p.fov, p.near, p.far, p.aspect_ratio),
+        Projection(render_scene::camera_state::ProjectionState::Orthographic(_)) => return Vec::new(),
     };
     if aspect < 1e-3
         && let Some(vw) = camera.logical_viewport_size()
@@ -288,7 +294,7 @@ fn xmodel_local_bounds(
 }
 
 pub(crate) fn dyn_ent_world_bounds(
-    transform: &Transform,
+    transform: &LocalPose,
     local: Option<([f32; 3], [f32; 3])>,
     radius: f32,
 ) -> Bounds {
@@ -301,7 +307,7 @@ pub(crate) fn dyn_ent_world_bounds(
 }
 
 fn transform_local_bounds(
-    transform: &Transform,
+    transform: &LocalPose,
     local_mid: [f32; 3],
     local_half: [f32; 3],
 ) -> Bounds {
@@ -347,21 +353,21 @@ fn admitted_vis(vis: &PublishedCellVis) -> AdmittedCellVis<'_> {
 fn link_dyn_ent_cells(
     cells: Res<WorldDpvsCells>,
     atpoint: Res<DynAtPointLookup>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     mut membership: ResMut<DynEntCellBits>,
     mut vis: ResMut<DynEntPrimaryLightVis>,
     changed: Query<
-        (&WorldDynEntInstance, &Transform),
+        (&WorldDynEntInstance, &LocalPose),
         (
             With<DynEntModelEntity>,
             Or<(
-                Changed<Transform>,
+                Changed<LocalPose>,
                 Changed<WorldDynEntInstance>,
                 Added<WorldDynEntInstance>,
             )>,
         ),
     >,
-    all: Query<(&WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    all: Query<(&WorldDynEntInstance, &LocalPose), With<DynEntModelEntity>>,
 ) {
     if !cells.is_ready() {
         *membership = DynEntCellBits::default();
@@ -373,7 +379,7 @@ fn link_dyn_ent_cells(
         nodes: &cells.nodes,
         cell_count: cells.cell_count as u32,
     };
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     let client_count = all
         .iter()
         .map(|(inst, _)| inst.index)
@@ -393,7 +399,7 @@ fn link_dyn_ent_cells(
     let relink = |membership: &mut DynEntCellBits,
                   vis: &mut DynEntPrimaryLightVis,
                   inst: &WorldDynEntInstance,
-                  transform: &Transform| {
+                  transform: &LocalPose| {
         let id = u32::from(inst.index);
         if inst.dead {
             unfilter_dyn_ent_from_cells(
@@ -495,22 +501,22 @@ pub(super) fn portal_lod_eye(
 }
 
 fn cull_dyn_ent_cell_models(
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
+    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     cell_vis: Res<PublishedCellVis>,
     membership: Res<DynEntCellBits>,
     cells: Res<WorldDpvsCells>,
     mut instances: Query<
-        (&WorldDynEntInstance, &Transform, &mut Visibility),
+        (&WorldDynEntInstance, &LocalPose, &mut SceneVisibility),
         With<DynEntModelEntity>,
     >,
 ) {
     let planes = fpv_frustum_planes(&cameras);
     let vis = admitted_vis(&cell_vis);
-    let catalog = catalog.as_deref();
+    let catalog = catalog.as_deref().map(|prepared| &prepared.0);
     for (inst, transform, mut visibility) in &mut instances {
         if inst.dead {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
             continue;
         }
         let (world, placed) = (inst.world.index(), *transform);
@@ -530,18 +536,18 @@ fn cull_dyn_ent_cell_models(
                 && !sphere_behind_frustum(origin, radius, &planes)
         });
         if culled {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
         } else {
-            *visibility = Visibility::Inherited;
+            *visibility = SceneVisibility::Visible;
         }
     }
 }
 
 fn pose_dyn_ents(
     cell_vis: Res<PublishedCellVis>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform, &Visibility)>,
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
+    instances: Query<(Entity, &WorldDynEntInstance, &LocalPose, &SceneVisibility)>,
+    cameras: Query<(&WorldPose, &Projection, &Camera), With<FpvLens>>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
     prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
     mut product: ResMut<DynEntPoseProduct>,
@@ -550,7 +556,7 @@ fn pose_dyn_ents(
     if catalog.as_ref().is_some_and(|c| c.is_changed()) {
         product.assets.clear();
     }
-    let Some(catalog) = catalog.as_deref() else {
+    let Some(catalog) = catalog.as_deref().map(|prepared| &prepared.0) else {
         product.assets.clear();
         return;
     };
@@ -566,7 +572,7 @@ fn pose_dyn_ents(
 
         let (world, placed) = (inst.world.index(), *transform);
         let eye = portal_lod_eye(&cell_vis, world, placed.translation.to_array(), camera_eye);
-        let camera_hidden = *visibility == Visibility::Hidden;
+        let camera_hidden = *visibility == SceneVisibility::Hidden;
         // Foreign offscreen objects neither draw in a view nor cast into the
         // root sun map (R2). Keep hidden camera-world objects for sun casters.
         if camera_hidden && world != cell_vis.world {
@@ -637,7 +643,7 @@ fn pose_dyn_ents(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct DynEntDrawPublisher<'w, 's> {
     plan: ResMut<'w, DynEntDrawPlan>,
     lighting_requests: ResMut<'w, ModelLightingRequests>,
@@ -650,7 +656,7 @@ struct DynEntDrawPublisher<'w, 's> {
 impl DynEntDrawPublisher<'_, '_> {
     fn publish(
         mut self,
-        catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+        catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -772,7 +778,7 @@ impl DynEntDrawPublisher<'_, '_> {
 
 fn append_dynent_draws(
     publisher: DynEntDrawPublisher,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
+    catalog: Option<Res<frame::FrameValue<assets::PreparedSceneModels>>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,

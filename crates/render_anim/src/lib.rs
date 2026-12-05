@@ -7,7 +7,7 @@ pub mod occupancy;
 mod plugin;
 
 /// Associates a screenshot with the exact geometry and projection submitted for that film frame.
-#[derive(bevy::prelude::Component)]
+#[derive(bevy_ecs::prelude::Component)]
 pub struct FilmOutputFrame {
     pub number: u64,
     pub fps: u32,
@@ -39,6 +39,6 @@ pub use occupancy::{
     DynEntCellBits, DynEntPhysClip, DynEntPhysWorld, FpvGeometrySet, FpvPlacementRoot,
     FpvPlacementSet, GunOffset, PendingViewHurt, RemoteFxBolts, RemotePlayer, RenderFocus,
     ScriptModelDrawSet, ScriptModelSkinSet, SessionViewmodel, occupy_fpv_scene, spawn_pending_fpv,
-    stamp_fpv_placement_matrix, sync_camera_from_presented, tick_fpv_viewmodel,
+    capture_film_frame, stamp_fpv_placement_matrix, sync_camera_from_presented, tick_fpv_viewmodel,
 };
 pub use plugin::RenderAnimPlugin;

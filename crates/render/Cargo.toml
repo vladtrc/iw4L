@@ -6,8 +6,12 @@ license.workspace = true
 description = "Snapshot to pixels: scene, viewmodel, effects. No game logic."
 
 [dependencies]
+glam.workspace = true
+bevy_app.workspace = true
+bevy_ecs.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png"] }
 diag.workspace = true
-bevy.workspace = true
+gpu_core.workspace = true
 fx.workspace = true
 hud = { workspace = true }
 frame.workspace = true
@@ -16,6 +20,7 @@ render_anim.workspace = true
 render_frontend.workspace = true
 render_fx.workspace = true
 render_gpu.workspace = true
+render_contracts.workspace = true
 render_scene.workspace = true
 net = { workspace = true }
 assets.workspace = true

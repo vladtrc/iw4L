@@ -1,12 +1,12 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
 use super::ConsoleEcho;
-use crate::ConsoleCommand;
 
 const MAX_BURST: usize = 8192;
 
 pub(crate) fn route_sound_commands(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     bank: Option<Res<audio::SoundBank>>,
     mut aliases: MessageWriter<audio::AliasCommand>,
     mut echo: ConsoleEcho,

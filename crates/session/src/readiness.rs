@@ -1,4 +1,4 @@
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
 use frame::{RuntimeRole, WorldReadiness};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

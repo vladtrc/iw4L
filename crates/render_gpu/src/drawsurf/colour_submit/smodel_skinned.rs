@@ -1,9 +1,10 @@
+use render_contracts::{NativeDevice, NativeQueue};
 use std::sync::Arc;
+use wgpu::Buffer;
 
-use bevy::platform::collections::HashMap;
-use bevy::prelude::*;
-use bevy::render::render_resource::{Buffer, BufferDescriptor, BufferUsages};
-use bevy::render::renderer::{RenderDevice, RenderQueue};
+use glam::prelude::*;
+use runtime_contracts::collections::HashMap;
+use wgpu::{BufferDescriptor, BufferUsages};
 
 use super::{ExtractedColourRefs, GpuSubmitRefusal};
 use crate::drawsurf::gpu_resources::padded_upload_len;
@@ -132,7 +133,7 @@ impl SmodelSkinnedTess {
         Ok(span)
     }
 
-    pub(super) fn upload(&mut self, device: &RenderDevice, queue: &RenderQueue) {
+    pub(super) fn upload(&mut self, device: &NativeDevice, queue: &NativeQueue) {
         if self.verts.is_empty() || self.indices.is_empty() {
             return;
         }
@@ -142,23 +143,24 @@ impl SmodelSkinnedTess {
         let ineed = padded_upload_len(ibytes.len());
         if self.vertex.is_none() || self.vertex_cap < vneed {
             self.vertex_cap = vneed.next_power_of_two();
-            self.vertex = Some(device.create_buffer(&BufferDescriptor {
+            self.vertex = Some(device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some("iw4_smodel_skinned_unique_vb"),
                 size: self.vertex_cap as u64,
                 usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             }));
-            self.vertex_lighting_buffer = Some(device.create_buffer(&BufferDescriptor {
-                label: Some("iw4_smodel_skinned_unique_vertex_lighting_vb"),
-                size: (self.vertex_cap / asset_iw4::size::GFX_PACKED_VERTEX * 4) as u64,
-                usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
-                mapped_at_creation: false,
-            }));
+            self.vertex_lighting_buffer =
+                Some(device.wgpu_device().create_buffer(&BufferDescriptor {
+                    label: Some("iw4_smodel_skinned_unique_vertex_lighting_vb"),
+                    size: (self.vertex_cap / asset_iw4::size::GFX_PACKED_VERTEX * 4) as u64,
+                    usage: BufferUsages::VERTEX | BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
             self.uploaded_verts = 0;
         }
         if self.index.is_none() || self.index_cap < ineed {
             self.index_cap = ineed.next_power_of_two();
-            self.index = Some(device.create_buffer(&BufferDescriptor {
+            self.index = Some(device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some("iw4_smodel_skinned_unique_ib"),
                 size: self.index_cap as u64,
                 usage: BufferUsages::INDEX | BufferUsages::COPY_DST,

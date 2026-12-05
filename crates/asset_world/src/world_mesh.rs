@@ -1,6 +1,5 @@
-use bevy::asset::RenderAssetUsages;
-use bevy::prelude::*;
-use bevy::render::mesh::{Indices, PrimitiveTopology};
+use asset_core::TriangleMesh;
+
 use fastfile_iw4::{GfxWorldGeometry, ZoneStream};
 
 use asset_iw4::size as sz;
@@ -133,7 +132,7 @@ impl From<fastfile_iw4::ZoneError> for WorldMeshError {
 pub fn build_world_mesh(
     s: &ZoneStream<'_>,
     geometry: GfxWorldGeometry,
-) -> Result<(Mesh, WorldMeshStats), WorldMeshError> {
+) -> Result<(TriangleMesh, WorldMeshStats), WorldMeshError> {
     let (Some(vertices), Some(indices)) = (geometry.vertices, geometry.indices) else {
         return Err(WorldMeshError::NoGeometry);
     };
@@ -203,14 +202,13 @@ pub fn build_world_mesh(
         bounds: geometry.bounds.map(|bits| bits.map(f32::from_bits)),
     };
 
-    let mut mesh = Mesh::new(
-        PrimitiveTopology::TriangleList,
-        RenderAssetUsages::default(),
-    );
-    mesh.insert_attribute(Mesh::ATTRIBUTE_POSITION, positions);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, normals);
-    mesh.insert_attribute(Mesh::ATTRIBUTE_COLOR, colors);
-    mesh.insert_indices(Indices::U32(out_indices));
+    let mesh = TriangleMesh {
+        positions,
+        normals: Some(normals),
+        colors: Some(colors),
+        indices: out_indices,
+        ..TriangleMesh::default()
+    };
 
     Ok((mesh, stats))
 }

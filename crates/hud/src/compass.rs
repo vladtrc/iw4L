@@ -1,6 +1,5 @@
 use asset_game::{MenuCatalog, MenuItem};
-use bevy::prelude::*;
-use bevy::ui::{Display, FocusPolicy};
+use bevy_ecs::prelude::*;
 use hud_iw4::{
     COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_FRIENDLY_HEIGHT_DEFAULT,
     COMPASS_FRIENDLY_WIDTH_DEFAULT, COMPASS_MAX_RANGE_DEFAULT_MP, COMPASS_PLAYER_HEIGHT_DEFAULT,
@@ -17,7 +16,7 @@ use sim::ClientId;
 use std::collections::HashMap;
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance};
-use crate::gpu_list::{GpuListLatch, HudTessPass, TessJob};
+use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImages;
 
 const MINIMAP_MENU: &str = "minimap_fullscreen";
@@ -27,9 +26,6 @@ const OWNER_DRAW_MAP: i32 = 159;
 const OWNER_DRAW_PLAYER: i32 = 150;
 
 const OWNER_DRAW_ENEMIES: i32 = 175;
-
-#[derive(Component)]
-pub(crate) struct CompassRaster;
 
 #[derive(Resource, Default)]
 pub(crate) struct CompassPingLatch {
@@ -44,20 +40,6 @@ struct PingActor {
     begin_fade_ms: i32,
     fade_seconds: f32,
     last_pos: [f32; 2],
-}
-pub(crate) fn spawn_compass(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        CompassRaster,
-        GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
 }
 
 pub(crate) struct DrawableCompass {
@@ -91,7 +73,7 @@ fn catalog_compass(catalog: &MenuCatalog) -> Option<CatalogCompass<'_>> {
     })
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct CompassContacts<'w, 's> {
     clock: Res<'w, FrameClock>,
     latch: ResMut<'w, CompassPingLatch>,
@@ -291,12 +273,12 @@ impl CompassContacts<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct CompassRenderer<'w> {
-    compass: Option<Res<'w, assets::SessionCompass>>,
-    catalog: Option<Res<'w, MenuCatalog>>,
+    compass: Option<Res<'w, frame::FrameValue<assets::SessionCompass>>>,
+    catalog: Option<Res<'w, frame::FrameValue<assets::FrontendContent>>>,
     hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
+    gpu: crate::images::HudGpuAccess<'w>,
     pass: ResMut<'w, HudTessPass>,
 }
 
@@ -357,7 +339,12 @@ impl CompassRenderer<'_> {
             self.hide();
             return;
         }
-        let Some(items) = self.catalog.as_ref().and_then(|c| catalog_compass(c)) else {
+        let Some(items) = self
+            .catalog
+            .as_deref()
+            .map(|content| &content.menus)
+            .and_then(|c| catalog_compass(c))
+        else {
             if self.catalog.is_none() {
                 diag::warn_once!(
                     Ui,
@@ -483,7 +470,7 @@ impl CompassRenderer<'_> {
         let map_ns = drawable.namespace;
         if self
             .hud_images
-            .get(map_ns, &drawable.image_name, &mut self.images)
+            .get_native(map_ns, &drawable.image_name, &self.gpu)
             .is_none()
         {
             self.hide();
@@ -546,7 +533,8 @@ impl CompassRenderer<'_> {
             if team_mode
                 && let Some(font) = self
                     .catalog
-                    .as_ref()
+                    .as_deref()
+                    .map(|content| &content.menus)
                     .and_then(|c| c.font(crate::font_overlay::HUD_SMALL_FONT))
             {
                 fonts.insert(crate::font_overlay::HUD_SMALL_FONT.to_owned(), font);
@@ -585,7 +573,7 @@ impl CompassRenderer<'_> {
                 });
                 let yaw = ps.viewangles[1] - vehicle.yaw;
                 let st = crate::chrome::atlas_frame_st(
-                    self.catalog.as_deref(),
+                    self.catalog.as_deref().map(|content| &content.menus),
                     icon,
                     contacts.clock.time(),
                 );

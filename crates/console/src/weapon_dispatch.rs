@@ -4,11 +4,12 @@ use std::sync::{Arc, RwLock};
 
 use asset_game::{LoadoutRules, WeaponSelection};
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use net::{ClientActionInbox, LocalPresentClient, PresentedSnapshot};
 use sim::{ClientAction, ClientLifecycle};
 
-use crate::{ArgCompleter, ConsoleCommand, ConsoleRegistry, StaticCompleter};
+use crate::{ArgCompleter, ConsoleRegistry, StaticCompleter};
 
 #[derive(Clone, Default)]
 pub struct WeaponArgCompletions {
@@ -82,9 +83,9 @@ pub(crate) fn register_weapon_commands(
 pub(crate) struct WeaponCompletionState(Option<(u32, Vec<String>)>);
 
 pub(crate) fn refresh_weapon_arg_completions(
-    weapons: Res<PreparedWeapons>,
-    animations: Option<Res<assets::PreparedXAnims>>,
-    killstreaks: Option<Res<assets::prepared::PreparedKillstreaks>>,
+    weapons: Res<frame::FrameValue<PreparedWeapons>>,
+    animations: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    killstreaks: Option<Res<frame::FrameValue<assets::prepared::PreparedKillstreaks>>>,
     presented: Res<PresentedSnapshot>,
     local: Res<LocalPresentClient>,
     completions: Res<CompletionSlot>,
@@ -130,7 +131,8 @@ pub(crate) fn refresh_weapon_arg_completions(
     };
     completions.publish(Some(WeaponArgCompletions {
         give: weapon_completions(&weapons),
-        animation_catalog: animations.map(|clips| ((*weapons).clone(), (*clips).clone())),
+        animation_catalog: animations
+            .map(|content| (weapons.value.clone(), content.animations.clone())),
         attach: if held == 0 {
             Vec::new()
         } else {
@@ -143,9 +145,9 @@ pub(crate) fn refresh_weapon_arg_completions(
 }
 
 pub(crate) fn route_weapon_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut output: crate::feature_dispatch::ConsoleEcho,
-    weapons: Option<Res<PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     player: net::LocalPresentation,
     mut inbox: ResMut<ClientActionInbox>,
     completions: Res<CompletionSlot>,
@@ -189,7 +191,7 @@ pub(crate) fn route_weapon_commands(
                     GiveTarget::Camo(name) => {
                         change_camo(
                             name,
-                            weapons.as_deref(),
+                            weapons.as_ref().map(|w| &w.value),
                             &presented,
                             &local,
                             &mut inbox,

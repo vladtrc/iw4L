@@ -1,3 +1,5 @@
+mod scene_value;
+pub use scene_value::SceneValue;
 mod prepare_status;
 pub use prepare_status::{SkinFailure, WorldPresentAck};
 mod skin_support;
@@ -6,7 +8,7 @@ pub mod camera;
 pub mod dpvs_cells;
 pub mod dyn_atpoint;
 pub mod film;
-pub mod frustum;
+pub use frame::frustum;
 pub mod gfx_scene;
 pub mod host;
 pub mod model_lighting;
@@ -46,9 +48,9 @@ pub use model_lighting::{
 };
 pub use model_lighting_atlas::{
     ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas,
-    model_lighting_atlas_image, model_lighting_atlas_write_tile, model_lighting_tile_texels,
+    model_lighting_tile_texels,
 };
-pub use plugin::RenderScenePlugin;
+pub use plugin::register_scene;
 pub use present::{TessMaterials, WorldPresentFacts};
 pub use smodel::{
     AuthoredMaps, FamilyLodView, LodRampArgs, LodRampSkinnedDvar, LodViewKey, LodViewProfiles,
@@ -64,5 +66,37 @@ pub use xmodel_draw::{
     PreparedSunShadowFrame, XModelCasterBound, XModelColourRefusal, XModelSurfaceDraw,
 };
 
-#[derive(bevy::prelude::Resource, Default)]
+#[derive(bevy_ecs::prelude::Resource, Default)]
 pub struct PortalRenderControls(pub render_frame::portal_plan::PortalRenderSettings);
+
+/// Transitional renderer-owned image handle publication.
+pub mod image_handles;
+
+pub use gpu_core::texture::TextureHandle;
+
+pub use render_contracts::FrameViewTarget;
+
+mod native_commands;
+pub use native_commands::{
+    NativeCommands, NativeRenderContext, NativeTimingRecorder, NativeTimingResults,
+};
+
+mod native_gpu;
+pub use native_gpu::{
+    NativeAdapter, NativeAdapterInfo, NativeDevice, NativeDeviceValue, NativeQueue, publish_native_gpu,
+};
+
+
+pub use render_contracts::native_camera::{
+    NativeCamera, NativeSceneCamera,
+    NativeView, ViewKind, prepare_camera_submission,
+};
+
+pub use render_contracts::NativeTextureView;
+pub type NativeTextureViews = SceneValue<render_contracts::NativeTextureViews>;
+mod native_projection;
+pub use native_projection::{ProjectionRuntime, publish_projection, register_native_projection};
+
+pub mod camera_state;
+pub use camera_state::NativeMsaa;
+pub use render_contracts::device::NativeGpuHandles;

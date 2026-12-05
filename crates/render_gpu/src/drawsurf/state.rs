@@ -1,7 +1,7 @@
-use bevy::render::render_resource::{
+use d3d9_state::BlendFactor;
+use wgpu::{
     BlendComponent, BlendFactor as WgpuBlendFactor, BlendOperation, BlendState, ColorWrites,
 };
-use d3d9_state::BlendFactor;
 
 pub use render_material::state::{
     AuthoredStateFields, DrawBlendComponent, DrawBlendOperation, UnsupportedStateFields,

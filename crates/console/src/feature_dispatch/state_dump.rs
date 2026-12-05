@@ -1,18 +1,20 @@
+use frame::pose::LocalPose;
+use render_scene::camera_state::SceneVisibility;
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::LaunchIdentity;
 use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
 
-use crate::ConsoleCommand;
 
 use super::echo::ConsoleEcho;
 use super::hitvol::hitvol_report;
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct SceneLifetimeDump<'w, 's> {
     scope: Option<Res<'w, frame::ScopeRegistry>>,
     remote_bodies: Query<'w, 's, &'static render_anim::anim::remote_body::RemoteBodyState>,
@@ -21,8 +23,8 @@ pub(crate) struct SceneLifetimeDump<'w, 's> {
         's,
         (
             &'static render_frontend::prepare::scene::world::WorldDynEntInstance,
-            &'static Transform,
-            &'static Visibility,
+            &'static LocalPose,
+            &'static SceneVisibility,
         ),
     >,
     dyn_plan: Option<Res<'w, render_anim::DynEntDrawPlan>>,
@@ -31,8 +33,8 @@ pub(crate) struct SceneLifetimeDump<'w, 's> {
         's,
         (
             &'static render_frontend::prepare::scene::world::WorldScriptModelInstance,
-            &'static Transform,
-            &'static Visibility,
+            &'static LocalPose,
+            &'static SceneVisibility,
         ),
     >,
     script_plan: Option<Res<'w, render_anim::ScriptModelDrawPlan>>,
@@ -175,7 +177,7 @@ impl SceneLifetimeDump<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct BrowserDump<'w> {
     browser: Option<Res<'w, net::MasterBrowser>>,
     dvars: Res<'w, frame::UiMenuDvars>,
@@ -215,16 +217,16 @@ impl BrowserDump<'_> {
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn route_state_dump_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut echo: ConsoleEcho,
     dump: StateDumpWriter,
     observations: (SceneLifetimeDump, BrowserDump),
     portal: (
-        Option<Res<assets::MergedMap>>,
+        Option<Res<frame::FrameValue<assets::MergedMap>>>,
         Option<Res<render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>>,
         Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
         Option<Res<render::diag::render_frame_diag::RenderFrameDiag>>,
-        Option<Res<bevy::render::renderer::RenderDevice>>,
+        Option<Res<render_scene::NativeDevice>>,
         Option<Res<render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>>,
     ),
     (audio_ready, decisions, gaps, clips, runtime): (
@@ -255,7 +257,7 @@ pub(crate) fn route_state_dump_commands(
             runtime.as_deref(),
         );
         audio.push_str(&portal_dump_section(
-            portal.0.as_deref(),
+            portal.0.as_ref().map(|m| &m.value),
             portal.1.as_deref(),
             portal.2.as_deref(),
             portal.3.as_deref(),
@@ -289,7 +291,7 @@ fn parse_state_dump_name(args: &[String]) -> Result<String, String> {
     Ok(raw.to_owned())
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct StateDumpWriter<'w> {
     identity: Option<Res<'w, LaunchIdentity>>,
     authority_clock: Option<Res<'w, AuthorityClock>>,
@@ -494,7 +496,7 @@ pub(super) fn portal_dump_section(
     frame: Option<&render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>,
     scene: Option<&render_frontend::prepare::scene::world::WorldScene>,
     timings: Option<&render::diag::render_frame_diag::RenderFrameDiag>,
-    device: Option<&bevy::render::renderer::RenderDevice>,
+    device: Option<&render_scene::NativeDevice>,
     products: Option<&render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>,
 ) -> String {
     let mut out = merged.map(|merged| format!(
@@ -604,7 +606,7 @@ pub(super) fn portal_dump_section(
                     u64::from(rect[2]) * u64::from(rect[3]),
                     plan.selected.get(aperture.child).copied().unwrap_or(false),
                     aperture.fallback, portal.eye_in(aperture.child, frame.view_origin.to_array()),
-                    frame.world_cameras.get(aperture.child).and_then(Option::as_ref).and_then(|c| c.exit_plane_clip).and_then(|_| device.map(render::exit_clip_mode)),
+                    frame.world_cameras.get(aperture.child).and_then(Option::as_ref).and_then(|c| c.exit_plane_clip).and_then(|_| device.map(|device| render::exit_clip_mode(device.wgpu_device()))),
                     portal.exit_plane_in(aperture.child, frame.view_origin.to_array()),
                     portal.worlds.get(aperture.child).and_then(|world| frame.world_fog_colors.get(*world)),
                     frame.world_cameras.get(aperture.child).and_then(Option::as_ref).map(|c| c.sun_shadow),

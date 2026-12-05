@@ -6,7 +6,7 @@ pub async fn load_prepared_match(
     zone_ff: Result<PathBuf, String>,
     common_mp: Result<PathBuf, String>,
     progress: LoadProgress,
-    families: frame::AssetFamilies,
+    families: runtime_contracts::AssetFamilies,
 ) -> MatchLoadOutcome {
     load_prepared_match_with_atlas(
         zone_ff,
@@ -25,7 +25,7 @@ pub async fn load_prepared_match_with_atlas(
     zone_ff: Result<PathBuf, String>,
     common_mp: Result<PathBuf, String>,
     progress: LoadProgress,
-    families: frame::AssetFamilies,
+    families: runtime_contracts::AssetFamilies,
     atlas: atlas_worlds::AtlasLoad,
     expected_profile: Option<asset_core::RuntimeProfile>,
 ) -> MatchLoadOutcome {
@@ -62,11 +62,10 @@ pub async fn load_prepared_match_with_atlas(
         .map(|stem| stem.to_string_lossy().into_owned())
         .unwrap_or(String::new());
 
-    let pool = load_pool();
     let map_open = {
         let zone_ff = zone_ff.clone();
         let progress = progress.clone();
-        pool.spawn(async move {
+        spawn_load(async move {
             let path = match zone_ff {
                 Ok(path) => path,
                 Err(error) => {

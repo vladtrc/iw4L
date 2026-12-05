@@ -1,5 +1,6 @@
-use bevy::ecs::schedule::ScheduleLabel;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::ScheduleLabel;
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AuthoritySet {
@@ -62,17 +63,6 @@ pub fn configure_render_sets(app: &mut App) {
         )
             .chain()
             .in_set(ClientSet::Present),
-    );
-    app.configure_sets(
-        PostUpdate,
-        (
-            RenderSet::FrontendPrepare,
-            RenderSet::Anim,
-            RenderSet::Fx,
-            RenderSet::FrontendAssemble,
-            RenderSet::Gpu,
-        )
-            .chain(),
     );
 }
 

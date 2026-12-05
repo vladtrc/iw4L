@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{AppScreen, LifeStarted};
 use hud_iw4::{is_flashbanged, shellshock_flash_blend};
 use net::FrameClock;
@@ -42,7 +43,7 @@ fn skip_rewrite(latch: &FlashWhiteoutLatch, alpha: (f32, f32), win_w: f32, win_h
         && latch.last_h == Some(win_h)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct FlashOverlay<'w, 's> {
     latch: ResMut<'w, FlashWhiteoutLatch>,
     hud_images: HudImageLoader<'w>,

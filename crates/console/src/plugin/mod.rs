@@ -1,87 +1,65 @@
-use bevy::{
-    input::ButtonState,
-    input::InputSystems,
-    input::keyboard::{Key, KeyCode, KeyboardInput, NativeKeyCode},
-    input::mouse::{MouseButton, MouseMotion, MouseWheel},
-    input_focus::{FocusCause, InputFocus, InputFocusSystems},
-    picking::{
-        events::{PointerDrag, PointerPress, PointerRelease},
-        pointer::PointerButton,
-    },
-    prelude::*,
-    text::{
-        EditableText, FontCx, LayoutCx, TextCursorStyle, TextEdit, TextLayoutInfo,
-        TextReadWriteMode,
-    },
-    ui::{ComputedUiRenderTargetInfo, UiGlobalTransform},
-    window::{CursorEntered, CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
-};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use frame::AppScreen;
 use frame::ScopeApp;
+use frame::controller::{GamepadButton, GamepadEvent, Gamepads, PadId};
+use frame::input::{
+    ButtonState, InputFrame, Key, KeyCode, MouseButton, NamedKey,
+};
+use frame::window::CursorGrabMode;
+use frame::window::{Window, WindowRuntime};
+use gpu_core::colour::Rgba;
 use input_iw4::{SCRIPT_KEYNUM, command_names, input_cmd, key_event, key_up_command_id};
 use net::{ClientActionInput, ClientSet, PresentedSnapshot, frame_time_msec, key_frame_msec};
 use render_frontend::prepare::scene::world::WorldScene;
-use ui::UiLayer;
 
 use crate::{
     BINDABLE_KEYS, BindButton, ConsoleCommand, ConsoleEditor, ConsoleInputState, KeyBinds,
     binds::{BindInputs, host_keynum, pulse_wheel_binding, wheel_detents},
     is_bind_command,
     registry::ConsoleRegistry,
-    suggest::{SuggestSpan, SuggestTone, suggestion_spans},
+    suggest::{SuggestTone, suggestion_spans},
 };
 
+mod clipboard;
 mod dispatch_state;
+use clipboard::NativeClipboard;
 mod state;
 
 pub use dispatch_state::{ConsoleCommandQueue, ConsoleDispatch, Hold, WaitKind, WaitMovePose};
 use dispatch_state::{WAIT_TIMEOUT_SECS, parse_wait_args};
-pub use state::{ConsoleFont, ConsoleSettings, ConsoleState};
+pub use state::{ConsoleSettings, ConsoleState};
 
 const PROMPT: &str = "> ";
 const FONT_SIZE: f32 = 15.0;
-const COLOR_BODY: Color = Color::srgb(0.82, 0.92, 0.82);
+const COLOR_BODY: Rgba = Rgba::srgb(0.82, 0.92, 0.82);
 
-const COLOR_MATCHED: Color = Color::srgb(0.40, 0.48, 0.42);
+const COLOR_MATCHED: Rgba = Rgba::srgb(0.40, 0.48, 0.42);
 
-const COLOR_REST_SELECTED: Color = Color::srgb(0.95, 0.78, 0.35);
+const COLOR_REST_SELECTED: Rgba = Rgba::srgb(0.95, 0.78, 0.35);
 
-const COLOR_REST_MUTED: Color = Color::srgb(0.48, 0.58, 0.50);
-const COLOR_PANEL: Color = Color::srgba(0.02, 0.03, 0.04, 0.96);
+const COLOR_REST_MUTED: Rgba = Rgba::srgb(0.48, 0.58, 0.50);
+const COLOR_PANEL: Rgba = Rgba::srgba(0.02, 0.03, 0.04, 0.96);
 
-const COLOR_SUGGEST_BG: Color = Color::srgb(0.02, 0.03, 0.04);
+const COLOR_SUGGEST_BG: Rgba = Rgba::srgb(0.02, 0.03, 0.04);
 
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub struct ConsoleDispatchSet;
 
 fn set_editor_line(editor: &mut ConsoleEditor, line: &str) {
+    editor.anchor = None;
     editor.line = line.to_owned();
     editor.caret = line.chars().count();
     editor.selected = 0;
 }
 
-#[derive(Component)]
-struct ConsolePanel;
-
-#[derive(Component)]
-pub(crate) struct ConsoleLogText;
-
-#[derive(Component)]
-struct ConsoleInputText;
-
-#[derive(Resource, Clone, Copy)]
-struct ConsolePrompt(Entity);
-
-#[derive(Resource, Clone, Copy)]
-struct ConsoleLog(Entity);
-
-#[derive(Component)]
-struct ConsoleSuggestionText;
-
 pub struct ConsolePlugin;
 
 impl Plugin for ConsolePlugin {
     fn build(&self, app: &mut App) {
+        app.init_resource::<frame::ExitRequests>();
         app.scoped::<crate::weapon_dispatch::WeaponCompletionState>(frame::MatchScope::Live)
             .scoped::<crate::user_settings::SentPlayerName>(frame::MatchScope::Live)
             .scoped::<crate::barracks_menu::SentPlayerProfile>(frame::MatchScope::Live);
@@ -90,6 +68,7 @@ impl Plugin for ConsolePlugin {
         crate::chat::install(app);
         app.init_resource::<ConsoleSettings>()
             .init_resource::<ConsoleState>()
+            .init_resource::<NativeClipboard>()
             .init_resource::<frame::HudInputView>()
             .init_resource::<ConsoleInputState>()
             .init_resource::<KeyBinds>()
@@ -99,42 +78,29 @@ impl Plugin for ConsolePlugin {
             .init_resource::<crate::ConsoleQueue>()
             .init_resource::<crate::ConsoleLine>()
             .init_resource::<crate::cinematic::ScriptPlayback>()
-            .add_systems(
-                OnExit(frame::MatchScope::Live),
-                crate::cinematic::clear_script_cinematic,
-            )
+            .on_scope_exit(frame::MatchScope::Live, |world| {
+                world
+                    .run_system_cached(crate::cinematic::clear_script_cinematic)
+                    .expect("lifecycle clear_script_cinematic");
+            })
             .init_resource::<crate::weapon_dispatch::CompletionSlot>()
-            .add_systems(
-                OnExit(frame::MatchScope::Live),
-                crate::weapon_dispatch::clear_weapon_arg_completions,
-            )
+            .on_scope_exit(frame::MatchScope::Live, |world| {
+                world
+                    .run_system_cached(crate::weapon_dispatch::clear_weapon_arg_completions)
+                    .expect("lifecycle clear_weapon_arg_completions");
+            })
             .init_resource::<crate::user_settings::PendingMenuBinding>()
-            .init_resource::<crate::user_settings::UserSettingsPersistence>()
             .init_resource::<crate::game_folders::FolderPicks>()
             .init_resource::<crate::saved_position::SavedPosition>()
             .init_resource::<sim::LocalPlayerProfile>()
             .init_resource::<sim::LocalKeyBindings>()
-            .init_resource::<crate::local_profile::ProfilePersistence>()
             .init_resource::<crate::local_account::AccountPersistence>()
             .init_resource::<sim::LocalPlayerData>()
-            .add_message::<ConsoleCommand>()
+            .init_resource::<crate::ConsoleCommandJournal>()
             .add_message::<frame::TestControllerRumble>()
-            .add_systems(
-                Startup,
-                (
-                    setup_console,
-                    crate::user_settings::load_user_settings,
-                    crate::local_input::sync,
-                    crate::local_profile::load,
-                    crate::local_account::load,
-                )
-                    .chain(),
-            )
-            .add_systems(PreUpdate, feed_console_keyboard.before(InputSystems))
             .add_systems(
                 PreUpdate,
                 trace_input_events
-                    .after(InputSystems)
                     .before(handle_console_input)
                     .run_if(perf::enabled),
             )
@@ -153,7 +119,6 @@ impl Plugin for ConsolePlugin {
                     crate::gamepad::drive_menus_with_pad,
                 )
                     .chain()
-                    .after(InputSystems)
                     .before(publish_client_action_input),
             )
             .add_systems(
@@ -167,17 +132,14 @@ impl Plugin for ConsolePlugin {
                 (
                     handle_console_input,
                     crate::chat::keyboard,
-                    handle_scrollback_pointer,
-                    copy_console_selection_on_release,
+                    handle_console_pointer,
                     isolate_gameplay_input,
                     expire_pressed_inputs,
                     publish_ui_input_capture,
                     publish_client_action_input.in_set(frame::InMatch),
                     sync_cursor_grab,
                 )
-                    .chain()
-                    .after(InputSystems)
-                    .after(InputFocusSystems::Dispatch),
+                    .chain(),
             )
             .add_systems(
                 Update,
@@ -261,24 +223,12 @@ impl Plugin for ConsolePlugin {
                         crate::user_settings::sync_binding_view,
                         crate::user_settings::apply_master_volume,
                         crate::user_settings::sync_player_name.in_set(frame::InMatch),
-                        crate::user_settings::save_user_settings,
                         update_console_ui,
                     )
                         .chain(),
                 )
                     .chain()
                     .in_set(ClientSet::Diag),
-            )
-            .add_systems(
-                Last,
-                (
-                    paint_scrollback_selection,
-                    crate::feature_dispatch::request_exit,
-                    crate::local_profile::save,
-                    crate::local_account::save,
-                    crate::feature_dispatch::exit_process,
-                )
-                    .chain(),
             );
         app.add_systems(
             Update,
@@ -287,6 +237,7 @@ impl Plugin for ConsolePlugin {
                 crate::cinematic::start_load_cinematic,
                 crate::cinematic::sync_script_cinematic,
                 crate::cinematic::tick.run_if(resource_exists::<crate::cinematic::Cinematic>),
+                crate::cinematic::publish_video,
             )
                 .chain()
                 .in_set(ClientSet::Diag),
@@ -305,9 +256,9 @@ fn drain_startup_queue(
 }
 
 fn dispatch_menu_commands(
-    mut incoming: MessageReader<frame::UiExecCommand>,
+    mut incoming: ResMut<frame::UiQueue<frame::UiExecCommand>>,
     mut pending: Local<std::collections::VecDeque<ConsoleCommand>>,
-    mut submitted: MessageWriter<ConsoleCommand>,
+    mut submitted: ResMut<crate::ConsoleCommandJournal>,
     registry: Res<ConsoleRegistry>,
     time: Res<Time>,
     mut delay: Local<f32>,
@@ -341,26 +292,15 @@ fn dispatch_menu_commands(
     }
 }
 
-fn trace_input_events(
-    mut keys: MessageReader<KeyboardInput>,
-    mut buttons: MessageReader<bevy::input::mouse::MouseButtonInput>,
-    mut motion: MessageReader<MouseMotion>,
-    mut wheel: MessageReader<MouseWheel>,
-    mut pad: MessageReader<bevy::input::gamepad::GamepadEvent>,
-) {
-    let keyboard = keys.read().count() as i64;
-    let mouse_buttons = buttons.read().count() as i64;
-    let mouse_motion = motion
-        .read()
-        .filter(|event| event.delta != Vec2::ZERO)
-        .count() as i64;
-    let mouse_wheel = wheel
-        .read()
-        .filter(|event| event.x != 0.0 || event.y != 0.0)
-        .count() as i64;
+fn trace_input_events(events: Res<frame::input::InputEvents>, pad: Res<Gamepads>) {
+    let keyboard = events.keyboard.len() as i64;
+    let mouse_buttons = events.buttons.len() as i64;
+    let mouse_motion = events.motion.iter().filter(|event| event.delta != Vec2::ZERO).count() as i64;
+    let mouse_wheel = events.wheel.iter().filter(|event| event.x != 0.0 || event.y != 0.0).count() as i64;
     let gamepad = pad
-        .read()
-        .filter(|event| !matches!(event, bevy::input::gamepad::GamepadEvent::Connection(_)))
+        .events()
+        .iter()
+        .filter(|event| !matches!(event, GamepadEvent::Connection { .. }))
         .count() as i64;
     perf::instant!("benchmark_input", "iw4l.frame", |ctx| {
         ctx.arg("keyboard", keyboard);
@@ -374,19 +314,19 @@ fn trace_input_events(
 fn isolate_gameplay_input(
     console: Res<ConsoleState>,
     chat: Option<Res<crate::chat::ChatState>>,
-    mut keys: ResMut<ButtonInput<KeyCode>>,
-    mut mouse: MessageReader<MouseMotion>,
+    mut input: ResMut<InputFrame>,
+    mut reset: ResMut<frame::input::KeyResetRequest>,
 ) {
     if !console.open && !chat.as_ref().is_some_and(|chat| chat.captures_input()) {
         return;
     }
-    keys.reset_all();
-    for _ in mouse.read() {}
+    input.keys.reset_all();
+    reset.0 = true;
 }
 
 #[derive(Default)]
 struct PhysicalInputState {
-    active_pad: Option<Entity>,
+    active_pad: Option<PadId>,
     blocked: std::collections::HashSet<BindButton>,
     movement_ready: bool,
     look_ready: bool,
@@ -404,20 +344,18 @@ fn publish_ui_input_capture(
         console.open || chat.as_ref().is_some_and(|chat| chat.captures_input());
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct KeyboardMouseInput<'w, 's> {
     // The clock `sample_client_input` reads: a press and the samples that
     // time its hold must agree.
     time: Res<'w, Time<Real>>,
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    mouse_buttons: Res<'w, ButtonInput<MouseButton>>,
-    motion: MessageReader<'w, 's, MouseMotion>,
-    wheel: MessageReader<'w, 's, MouseWheel>,
+    frame: Res<'w, InputFrame>,
+    events: Res<'w, frame::input::InputEvents>,
     wheel_carry: Local<'s, f32>,
     scripted: ResMut<'w, ConsoleInputState>,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct UiControlCapture<'w> {
     console: Res<'w, ConsoleState>,
     chat: Option<Res<'w, crate::chat::ChatState>>,
@@ -450,9 +388,9 @@ fn publish_client_action_input(
         physical.mouse_activity_start = input.time.elapsed_secs();
     }
     let pad = gamepad.get();
-    let inputs = BindInputs::new(&input.keys, &input.mouse_buttons).with_pad(pad);
-    let owner_changed = physical.active_pad != gamepad.entity();
-    physical.active_pad = gamepad.entity();
+    let inputs = BindInputs::new(&input.frame.keys, &input.frame.mouse).with_pad(pad);
+    let owner_changed = physical.active_pad != gamepad.id();
+    physical.active_pad = gamepad.id();
     if owner_changed {
         physical.blocked.retain(|button| !button.is_pad());
         physical.movement_ready = true;
@@ -492,8 +430,8 @@ fn publish_client_action_input(
         || capture
             .script_menus
             .is_some_and(|menus| menus.captures_input())
-        || input.keys.just_pressed(KeyCode::Escape)
-        || pad.is_some_and(|pad| pad.just_pressed(bevy::input::gamepad::GamepadButton::Start));
+        || input.frame.keys.just_pressed(KeyCode::Escape)
+        || pad.is_some_and(|pad| pad.just_pressed(GamepadButton::Start));
     let captured = !devices.focused || modal_captured || capture.overlay.0;
     physical.blocked.retain(|button| inputs.pressed(*button));
 
@@ -530,7 +468,7 @@ fn publish_client_action_input(
     }
     if captured {
         let mut mouse_activity = 0.0;
-        for event in input.motion.read() {
+        for event in input.events.motion.iter() {
             mouse_activity += event.delta.x.abs() + event.delta.y.abs();
         }
         if devices.focused {
@@ -540,7 +478,6 @@ fn publish_client_action_input(
                 physical.mouse_activity = 0.0;
             }
         }
-        input.wheel.clear();
         input.scripted.take_mouse();
         *input.wheel_carry = 0.0;
         for key_num in 0..input_iw4::KEY_COUNT {
@@ -591,7 +528,7 @@ fn publish_client_action_input(
                 key_event(&mut out.client, key_num, false, now, frame);
             }
         }
-        for event in input.wheel.read() {
+        for event in input.events.wheel.iter() {
             let steps = wheel_detents(event.unit, event.y, &mut input.wheel_carry);
             let button = if steps > 0 {
                 BindButton::WheelUp
@@ -611,7 +548,7 @@ fn publish_client_action_input(
         out.mouse_x += sx + rx;
         out.mouse_y += sy + ry;
 
-        for event in input.motion.read() {
+        for event in input.events.motion.iter() {
             out.mouse_x += event.delta.x;
             out.mouse_y += event.delta.y;
         }
@@ -654,8 +591,8 @@ fn publish_client_action_input(
         out.scripted_ids = scripted_now;
     }
     if devices.focused
-        && (input.keys.get_just_pressed().next().is_some()
-            || input.mouse_buttons.get_just_pressed().next().is_some())
+        && (input.frame.keys.get_just_pressed().next().is_some()
+            || input.frame.mouse.get_just_pressed().next().is_some())
     {
         devices.pad_prompts = false;
         physical.mouse_activity = 0.0;
@@ -695,21 +632,19 @@ fn publish_client_action_input(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct WindowCursorGrab<'w, 's> {
-    focused: MessageReader<'w, 's, WindowFocused>,
-    entered: MessageReader<'w, 's, CursorEntered>,
-    windows: Query<'w, 's, &'static mut CursorOptions, With<PrimaryWindow>>,
+#[derive(bevy_ecs::system::SystemParam)]
+struct WindowCursorGrab<'w> {
+    events: Res<'w, frame::input::InputEvents>,
+    windows: Option<ResMut<'w, WindowRuntime>>,
 }
 
-impl WindowCursorGrab<'_, '_> {
+impl WindowCursorGrab<'_> {
     /// Hold the pointer for as long as gameplay owns it, and take it back whenever
     /// the window does.
     ///
     /// The grab is not ours alone to keep: a compositor drops the constraint when
-    /// the window loses focus or the pointer leaves the surface, and `bevy_winit`
-    /// says as much — it re-requests the grab on every change to `CursorOptions`
-    /// precisely because its cache "can change through external means". Asking for
+    /// the window loses focus or the pointer leaves the surface. The native window
+    /// adapter re-requests the grab whenever `CursorOptions` changes. Asking for
     /// the mode we already hold is a no-op inside winit, so regaining focus first
     /// releases the grab and lets the next frame take it again. Without that bounce
     /// a window that came back from an alt-tab, an overview or a notification keeps
@@ -717,13 +652,13 @@ impl WindowCursorGrab<'_, '_> {
     /// only reports relative motion to a held pointer the view stops turning while
     /// every key, and the console, still work.
     fn sync(&mut self, grab: bool) {
-        let mut returned = false;
-        for ev in self.focused.read() {
-            returned |= ev.focused;
-        }
-        returned |= self.entered.read().count() > 0;
+        let returned = self.events.focus.iter().any(|focused| *focused) || self.events.cursor_entered;
 
-        let Ok(mut cursor) = self.windows.single_mut() else {
+        let Some(cursor) = self
+            .windows
+            .as_deref_mut()
+            .map(|runtime| &mut runtime.cursor)
+        else {
             return;
         };
         let want = if grab {
@@ -766,13 +701,18 @@ fn sync_cursor_grab(
     cursor.sync(grab);
 }
 
-fn setup_console(
-    mut commands: Commands,
-    font: Res<ConsoleFont>,
-    settings: Res<ConsoleSettings>,
-    mut registry: ResMut<ConsoleRegistry>,
-    mut binds: ResMut<KeyBinds>,
-    weapon_completions: Res<crate::weapon_dispatch::CompletionSlot>,
+pub(crate) fn setup_console(world: &mut World) {
+    let weapon_completions = world.resource::<crate::weapon_dispatch::CompletionSlot>().clone();
+    world.resource_scope(|world, mut registry: Mut<ConsoleRegistry>| {
+        let mut binds = world.resource_mut::<KeyBinds>();
+        setup_console_registry(&mut registry, &mut binds, &weapon_completions);
+    });
+}
+
+fn setup_console_registry(
+    registry: &mut ConsoleRegistry,
+    binds: &mut KeyBinds,
+    weapon_completions: &crate::weapon_dispatch::CompletionSlot,
 ) {
     binds.apply_defaults();
     if registry.resolve("hold").is_none() {
@@ -882,173 +822,35 @@ fn setup_console(
                 .arg(crate::StaticCompleter::new(["all", "reset"])),
         );
     }
-    crate::weapon_dispatch::register_weapon_commands(&mut registry, &weapon_completions);
-    crate::debug_move::register_debug_move_commands(&mut registry);
-    crate::saved_position::register_saved_position_commands(&mut registry);
-    crate::debug_script_mover::register_debug_script_mover_commands(&mut registry);
-    crate::debug_draw_method::register_debug_draw_method_commands(&mut registry);
-    crate::debug_view_proj::register_view_proj_commands(&mut registry);
-    crate::debug_dof::register(&mut registry);
-    crate::debug_glow::register(&mut registry);
-    crate::debug_vision::register(&mut registry);
-    crate::debug_distortion::register(&mut registry);
-    crate::debug_fog::register(&mut registry);
-    crate::debug_smc::register_smc_enable_commands(&mut registry);
-    crate::debug_sm::register_sm_commands(&mut registry);
-    crate::debug_lod::register_lod_ramp_commands(&mut registry);
-    crate::debug_cg_gun::register_cg_gun_commands(&mut registry);
-    crate::debug_cl_yawspeed::register_cl_yawspeed_command(&mut registry);
-    crate::cinematic::register(&mut registry);
-    crate::debug_fx::register_debug_fx_commands(&mut registry);
-    crate::debug_fx_marks::register_fx_mark_commands(&mut registry);
+    crate::weapon_dispatch::register_weapon_commands(registry, weapon_completions);
+    crate::debug_move::register_debug_move_commands(registry);
+    crate::saved_position::register_saved_position_commands(registry);
+    crate::debug_script_mover::register_debug_script_mover_commands(registry);
+    crate::debug_draw_method::register_debug_draw_method_commands(registry);
+    crate::debug_view_proj::register_view_proj_commands(registry);
+    crate::debug_dof::register(registry);
+    crate::debug_glow::register(registry);
+    crate::debug_vision::register(registry);
+    crate::debug_distortion::register(registry);
+    crate::debug_fog::register(registry);
+    crate::debug_smc::register_smc_enable_commands(registry);
+    crate::debug_sm::register_sm_commands(registry);
+    crate::debug_lod::register_lod_ramp_commands(registry);
+    crate::debug_cg_gun::register_cg_gun_commands(registry);
+    crate::debug_cl_yawspeed::register_cl_yawspeed_command(registry);
+    crate::cinematic::register(registry);
+    crate::debug_fx::register_debug_fx_commands(registry);
+    crate::debug_fx_marks::register_fx_mark_commands(registry);
     binds.apply_defaults();
 
     let maps = asset_transport::games_root()
         .map(|root| asset_transport::list_mp_maps(&root))
         .unwrap_or(Vec::new());
-    crate::feature_dispatch::register_feature_commands(&mut registry, &maps);
-    crate::frontend::register(&mut registry);
-    crate::class_menu::register(&mut registry);
-    crate::barracks_menu::register(&mut registry);
-    crate::campaign_menu::register(&mut registry);
-    let font = font.0.clone();
-
-    let mut prompt_entity = None;
-    let mut log_entity = None;
-    commands
-        .spawn((
-            ConsolePanel,
-            UiLayer::Overlay,
-            Visibility::Hidden,
-            Node {
-                position_type: PositionType::Absolute,
-                left: px(12),
-                bottom: px(12),
-                width: px(settings.width),
-                height: px(settings.height),
-                padding: UiRect::all(px(12)),
-                ..default()
-            },
-            BackgroundColor(COLOR_PANEL),
-            GlobalZIndex(20_000),
-            ZIndex(100),
-        ))
-        .with_children(|panel| {
-            panel
-                .spawn(Node {
-                    position_type: PositionType::Absolute,
-                    left: px(12),
-                    right: px(12),
-                    top: px(12),
-                    bottom: px(36),
-                    flex_direction: FlexDirection::Column,
-                    justify_content: JustifyContent::End,
-                    overflow: Overflow::clip(),
-                    ..default()
-                })
-                .with_children(|clip| {
-                    log_entity = Some(
-                        clip.spawn((
-                            ConsoleLogText,
-                            TextReadWriteMode::ReadOnly,
-                            Text::new(""),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(FONT_SIZE),
-                                ..default()
-                            },
-                            TextColor(COLOR_BODY),
-                            TextCursorStyle {
-                                color: Color::NONE,
-                                selection_color: Color::srgba(0.35, 0.55, 0.85, 0.45),
-                                unfocused_selection_color: Color::srgba(0.35, 0.55, 0.85, 0.45),
-                                selected_text_color: None,
-                                ..default()
-                            },
-                        ))
-                        .id(),
-                    );
-                });
-
-            panel.spawn((
-                ConsoleSuggestionText,
-                Node {
-                    position_type: PositionType::Absolute,
-                    left: px(12),
-                    bottom: px(36),
-                    padding: UiRect::axes(px(0), px(2)),
-                    ..default()
-                },
-                BackgroundColor(COLOR_SUGGEST_BG),
-                Visibility::Hidden,
-                Text::new(""),
-                TextFont {
-                    font: font.clone().into(),
-                    font_size: FontSize::Px(FONT_SIZE),
-                    ..default()
-                },
-                TextColor(COLOR_REST_MUTED),
-            ));
-            panel
-                .spawn(Node {
-                    position_type: PositionType::Absolute,
-                    left: px(12),
-                    right: px(12),
-                    bottom: px(12),
-                    flex_direction: FlexDirection::Row,
-                    align_items: AlignItems::Center,
-                    column_gap: px(4),
-                    overflow: Overflow::clip(),
-                    ..default()
-                })
-                .with_children(|row| {
-                    row.spawn((
-                        Text::new(PROMPT),
-                        TextFont {
-                            font: font.clone().into(),
-                            font_size: FontSize::Px(FONT_SIZE),
-                            ..default()
-                        },
-                        TextColor(COLOR_BODY),
-                    ));
-                    prompt_entity = Some(
-                        row.spawn((
-                            ConsoleInputText,
-                            bevy::ui_widgets::TextInput,
-                            EditableText {
-                                allow_newlines: false,
-                                visible_lines: Some(1.0),
-                                ..default()
-                            },
-                            TextLayout::no_wrap(),
-                            TextFont {
-                                font: font.clone().into(),
-                                font_size: FontSize::Px(FONT_SIZE),
-                                ..default()
-                            },
-                            TextColor(COLOR_BODY),
-                            TextCursorStyle {
-                                color: COLOR_BODY,
-                                selection_color: Color::srgba(0.35, 0.55, 0.85, 0.45),
-                                unfocused_selection_color: Color::srgba(0.35, 0.55, 0.85, 0.2),
-                                selected_text_color: None,
-                                ..default()
-                            },
-                            Node {
-                                flex_grow: 1.0,
-                                min_width: px(8),
-                                height: px(20),
-                                overflow: Overflow::clip(),
-                                ..default()
-                            },
-                        ))
-                        .id(),
-                    );
-                });
-        });
-    commands.insert_resource(ConsolePrompt(prompt_entity.expect("console prompt entity")));
-    commands.insert_resource(ConsoleLog(log_entity.expect("console log entity")));
-    crate::debug_move::spawn_showpos_hud(&mut commands, font);
+    crate::feature_dispatch::register_feature_commands(registry, &maps);
+    crate::frontend::register(registry);
+    crate::class_menu::register(registry);
+    crate::barracks_menu::register(registry);
+    crate::campaign_menu::register(registry);
 }
 
 fn is_console_input(word: &str) -> bool {
@@ -1060,7 +862,7 @@ fn expire_pressed_inputs(time: Res<Time>, mut inputs: ResMut<ConsoleInputState>)
 }
 
 fn handle_input_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut inputs: ResMut<ConsoleInputState>,
     mut binds: ResMut<KeyBinds>,
     mut console: ResMut<ConsoleState>,
@@ -1228,52 +1030,43 @@ fn handle_input_commands(
     }
 }
 
-fn feed_console_keyboard(
-    mut state: ResMut<ConsoleState>,
-    mut writer: MessageWriter<KeyboardInput>,
-    window: Query<Entity, With<PrimaryWindow>>,
-) {
+pub fn feed_console_keyboard(world: &mut World, input: &mut frame::input::InputRuntime) {
+    let window = world.contains_resource::<WindowRuntime>();
+    let Some(mut state) = world.get_resource_mut::<ConsoleState>() else {
+        return;
+    };
     state.feed_n = 0;
     let Some(text) = state.pending_feed.take() else {
         return;
     };
-    if !state.open {
+    if !state.open || !window {
         return;
     }
-    let Ok(window) = window.single() else {
-        return;
-    };
     state.feed_n = text.chars().count();
     for ch in text.chars() {
         let logical = Key::Character(ch.to_string().into());
-        let commit = Some(ch.to_string().into());
-        writer.write(KeyboardInput {
-            key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
+        let commit = Some(ch.to_string());
+        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
+            key_code: None,
             logical_key: logical.clone(),
             state: ButtonState::Pressed,
             text: commit,
             repeat: false,
-            window,
-        });
-        writer.write(KeyboardInput {
-            key_code: KeyCode::Unidentified(NativeKeyCode::Unidentified),
+        }));
+        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
+            key_code: None,
             logical_key: logical,
             state: ButtonState::Released,
             text: None,
             repeat: false,
-            window,
-        });
+        }));
     }
 }
 
 fn apply_console_os_paste(
     mut state: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
-    mut clipboard: ResMut<Clipboard>,
-    mut font_cx: ResMut<FontCx>,
-    mut layout_cx: ResMut<LayoutCx>,
-    prompt: Option<Res<ConsolePrompt>>,
-    mut editables: Query<&mut EditableText, With<ConsoleInputText>>,
+    mut clipboard: ResMut<NativeClipboard>,
 ) {
     state.clipboard_read = None;
     if !state.pending_os_paste {
@@ -1284,277 +1077,190 @@ fn apply_console_os_paste(
         state.echo("con_paste: console closed", settings.log_capacity);
         return;
     }
-    let Some(entity) = prompt.map(|p| p.0) else {
-        return;
-    };
-    let Ok(mut editable) = editables.get_mut(entity) else {
-        return;
-    };
-    let mut read = clipboard.fetch_text();
-    match read.poll_result() {
-        Some(Ok(text)) if text.is_empty() => {
+    paste(&mut state, &settings, &mut clipboard);
+}
+
+fn paste(state: &mut ConsoleState, settings: &ConsoleSettings, clipboard: &mut NativeClipboard) {
+    match clipboard.get_text() {
+        Ok(text) if text.is_empty() => {
             state.clipboard_read = Some("empty");
             state.echo("clipboard empty", settings.log_capacity);
         }
-        Some(Ok(text)) => {
+        Ok(text) => {
             let n = text.chars().count();
             state.clipboard_read = Some("ok");
-            editable.queue_edit(TextEdit::Insert(text.into()));
-            apply_prompt_edits(&mut editable, &mut font_cx, &mut layout_cx, &mut clipboard);
-            sanitize_prompt_newlines(&mut editable);
-            sync_editor_from_widget(&mut state.editor, &editable);
+            state
+                .editor
+                .insert(&crate::input::normalize_command_paste(&text));
+            state.leave_history_browse();
             state.echo(format!("pasted {n} chars"), settings.log_capacity);
         }
-        Some(Err(error)) => {
+        Err(error) => {
             state.clipboard_read = Some("err");
             state.echo(
                 format!("clipboard read failed: {error}"),
                 settings.log_capacity,
             );
         }
-        None => {
-            state.clipboard_read = Some("pending");
-            state.echo("clipboard read pending", settings.log_capacity);
-        }
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct ConsolePromptEdit<'w, 's> {
-    state: ResMut<'w, ConsoleState>,
-    clipboard: ResMut<'w, Clipboard>,
-    font_cx: ResMut<'w, FontCx>,
-    layout_cx: ResMut<'w, LayoutCx>,
-    focus: ResMut<'w, InputFocus>,
-    prompt: Option<Res<'w, ConsolePrompt>>,
-    editables: Query<'w, 's, &'static mut EditableText, With<ConsoleInputText>>,
-}
-
 fn handle_console_input(
-    keys: Res<ButtonInput<KeyCode>>,
-    logical_keys: Res<ButtonInput<Key>>,
-    mut events: MessageReader<KeyboardInput>,
-    mut ui: ConsolePromptEdit,
+    input: Res<InputFrame>,
+    events: Res<frame::input::InputEvents>,
+    mut state: ResMut<ConsoleState>,
+    mut clipboard: ResMut<NativeClipboard>,
     registry: Res<ConsoleRegistry>,
     settings: Res<ConsoleSettings>,
     mut queue: ResMut<ConsoleCommandQueue>,
 ) {
-    let prompt_entity = ui.prompt.map(|p| p.0);
+    let keys = &input.keys;
+    let logical_keys = &input.logical;
     if keys.just_pressed(KeyCode::Backquote) {
-        ui.state.open = !ui.state.open;
-        if let Some(entity) = prompt_entity
-            && let Ok(mut editable) = ui.editables.get_mut(entity)
-        {
-            editable.pending_edits.clear();
-        }
-        sync_prompt_focus(
-            ui.state.open,
-            prompt_entity,
-            &mut ui.focus,
-            &mut ui.editables,
-            &mut ui.state.editor,
-        );
-        if !ui.state.open {
-            clear_scrollback_selection(&mut ui.state);
-        }
+        state.open = !state.open;
+        state.editor.anchor = None;
+        clear_scrollback_selection(&mut state);
         return;
     }
-    if !ui.state.open {
-        clear_scrollback_selection(&mut ui.state);
+    if !state.open {
+        clear_scrollback_selection(&mut state);
         return;
     }
-
-    let Some(prompt_entity) = prompt_entity else {
-        return;
-    };
-    if ui.focus.get() != Some(prompt_entity) {
-        ui.focus.set(prompt_entity, FocusCause::Navigated);
-    }
-    let Ok(mut editable) = ui.editables.get_mut(prompt_entity) else {
-        return;
-    };
-
     let control = keys.pressed(KeyCode::ControlLeft)
         || keys.pressed(KeyCode::ControlRight)
-        || logical_keys.pressed(Key::Control);
-
-    let mut want_close = false;
-    let mut want_clear = false;
-    let mut want_home = false;
-    let mut want_end = false;
-    let mut want_kill_word = false;
-    let mut want_tab = false;
+        || logical_keys.pressed(Key::Named(NamedKey::Control));
+    let shift = keys.pressed(KeyCode::ShiftLeft)
+        || keys.pressed(KeyCode::ShiftRight)
+        || logical_keys.pressed(Key::Named(NamedKey::Shift));
     let mut want_submit = false;
-    let mut arrow_up = false;
-    let mut arrow_down = false;
-
-    for event in events.read().filter(|event| event.state.is_pressed()) {
+    for event in events.keyboard.iter().filter(|event| event.state.is_pressed()) {
         if control {
             match event.key_code {
-                KeyCode::KeyW => {
-                    want_kill_word = true;
+                Some(KeyCode::KeyW) => {
+                    state.editor.kill_word();
+                    state.leave_history_browse();
                     continue;
                 }
-                KeyCode::KeyU => {
-                    want_clear = true;
+                Some(KeyCode::KeyU) => {
+                    state.editor.take();
+                    state.leave_history_browse();
                     continue;
                 }
-                KeyCode::KeyA => {
-                    want_home = true;
+                Some(KeyCode::KeyA) => {
+                    state.editor.move_to(0, shift);
                     continue;
                 }
-                KeyCode::KeyE => {
-                    want_end = true;
+                Some(KeyCode::KeyE) => {
+                    let end = state.editor.line.chars().count();
+                    state.editor.move_to(end, shift);
                     continue;
                 }
-
+                Some(KeyCode::KeyV) => {
+                    state.pending_os_paste = true;
+                    continue;
+                }
+                Some(KeyCode::KeyC | KeyCode::KeyX) => {
+                    let copied = state.editor.selected_text().map(str::to_owned);
+                    if let Some(text) = copied {
+                        let result = clipboard.set_text(&text);
+                        if result.is_ok() && event.key_code == Some(KeyCode::KeyX) {
+                            state.editor.delete_selection();
+                        }
+                    }
+                    continue;
+                }
                 _ => {}
             }
         }
-
         match &event.logical_key {
-            Key::Escape => want_close = true,
-            Key::ArrowUp => arrow_up = true,
-            Key::ArrowDown => arrow_down = true,
-            Key::Tab => want_tab = true,
-            Key::Enter => want_submit = true,
+            Key::Named(NamedKey::Escape) => {
+                state.open = false;
+                state.editor.anchor = None;
+                clear_scrollback_selection(&mut state);
+                return;
+            }
+            Key::Named(NamedKey::ArrowLeft) => state.editor.move_horizontal(false, shift),
+            Key::Named(NamedKey::ArrowRight) => state.editor.move_horizontal(true, shift),
+            Key::Named(NamedKey::Home) => state.editor.move_to(0, shift),
+            Key::Named(NamedKey::End) => {
+                let end = state.editor.line.chars().count();
+                state.editor.move_to(end, shift);
+            }
+            Key::Named(NamedKey::Backspace) => {
+                state.editor.erase(true);
+                state.leave_history_browse();
+            }
+            Key::Named(NamedKey::Delete) => {
+                state.editor.erase(false);
+                state.leave_history_browse();
+            }
+            Key::Named(NamedKey::ArrowUp) => {
+                if !((state.history_cursor.is_some() || state.editor.line.is_empty())
+                    && state.history_recall(true))
+                {
+                    let len = console_suggestions(&state, &registry).len();
+                    if len > 0 {
+                        state.editor.selected = (state.editor.selected + 1) % len;
+                    }
+                }
+            }
+            Key::Named(NamedKey::ArrowDown) => {
+                if state.history_cursor.is_some() {
+                    state.history_recall(false);
+                } else {
+                    let len = console_suggestions(&state, &registry).len();
+                    if len > 0 {
+                        state.editor.selected = (state.editor.selected + len - 1) % len;
+                    }
+                }
+            }
+            Key::Named(NamedKey::Tab) => {
+                let suggestions = console_suggestions(&state, &registry);
+                if state.editor.accept(&suggestions) {
+                    state.leave_history_browse();
+                }
+            }
+            Key::Named(NamedKey::Enter) => want_submit = true,
+            _ if !control => {
+                if let Some(text) = &event.text {
+                    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+                    if !text.is_empty() {
+                        state.editor.insert(&text);
+                        state.leave_history_browse();
+                    }
+                }
+            }
             _ => {}
         }
     }
-
-    if want_close {
-        ui.state.open = false;
-        editable.pending_edits.clear();
-        ui.focus.clear();
-        return;
-    }
-
-    editable
-        .pending_edits
-        .retain(|edit| !is_widget_edit_console_override(edit));
-
-    if want_clear {
-        editable.clear();
-        ui.state.editor.line.clear();
-        ui.state.editor.caret = 0;
-        ui.state.editor.selected = 0;
-        ui.state.leave_history_browse();
-        return;
-    }
-    if want_home {
-        editable.queue_edit(TextEdit::LineStart(false));
-    }
-    if want_end {
-        editable.queue_edit(TextEdit::LineEnd(false));
-    }
-
-    apply_prompt_edits(
-        &mut editable,
-        &mut ui.font_cx,
-        &mut ui.layout_cx,
-        &mut ui.clipboard,
-    );
-    sanitize_prompt_newlines(&mut editable);
-    apply_prompt_edits(
-        &mut editable,
-        &mut ui.font_cx,
-        &mut ui.layout_cx,
-        &mut ui.clipboard,
-    );
-    sync_editor_from_widget(&mut ui.state.editor, &editable);
-
-    if want_kill_word {
-        ui.state.editor.kill_word();
-        ui.state.leave_history_browse();
-        write_widget_from_editor(&mut editable, &ui.state.editor);
-        apply_prompt_edits(
-            &mut editable,
-            &mut ui.font_cx,
-            &mut ui.layout_cx,
-            &mut ui.clipboard,
-        );
-        sync_editor_from_widget(&mut ui.state.editor, &editable);
-    }
-
-    if arrow_up {
-        if (ui.state.history_cursor.is_some() || ui.state.editor.line.is_empty())
-            && ui.state.history_recall(true)
-        {
-            write_widget_from_editor(&mut editable, &ui.state.editor);
-            apply_prompt_edits(
-                &mut editable,
-                &mut ui.font_cx,
-                &mut ui.layout_cx,
-                &mut ui.clipboard,
-            );
-        } else {
-            let len = console_suggestions(&ui.state, &registry).len();
-            if len > 0 {
-                ui.state.editor.selected = (ui.state.editor.selected + 1) % len;
-            }
-        }
-    } else if arrow_down {
-        if ui.state.history_cursor.is_some() {
-            ui.state.history_recall(false);
-            write_widget_from_editor(&mut editable, &ui.state.editor);
-            apply_prompt_edits(
-                &mut editable,
-                &mut ui.font_cx,
-                &mut ui.layout_cx,
-                &mut ui.clipboard,
-            );
-        } else {
-            let len = console_suggestions(&ui.state, &registry).len();
-            if len > 0 {
-                ui.state.editor.selected = (ui.state.editor.selected + len - 1) % len;
-            }
-        }
-    }
-
-    if want_tab {
-        let suggestions = console_suggestions(&ui.state, &registry);
-        if ui.state.editor.accept(&suggestions) {
-            ui.state.leave_history_browse();
-            write_widget_from_editor(&mut editable, &ui.state.editor);
-            apply_prompt_edits(
-                &mut editable,
-                &mut ui.font_cx,
-                &mut ui.layout_cx,
-                &mut ui.clipboard,
-            );
-            sync_editor_from_widget(&mut ui.state.editor, &editable);
-        }
-    }
-
     if want_submit {
-        if ui.state.history_cursor.is_none() {
-            let suggestions = console_suggestions(&ui.state, &registry);
+        if state.history_cursor.is_none() {
+            let suggestions = console_suggestions(&state, &registry);
             if !suggestions.is_empty() {
-                ui.state.editor.accept(&suggestions);
+                state.editor.accept(&suggestions);
             }
         }
-        let line = ui.state.editor.take();
-        ui.state.leave_history_browse();
-        editable.clear();
+        let line = state.editor.take();
+        state.leave_history_browse();
         if line.trim().is_empty() {
             return;
         }
-        ui.state.echo(format!("> {line}"), settings.log_capacity);
-        if ui.state.history.last() != Some(&line) {
-            ui.state.history.push(line.clone());
-            if ui.state.history.len() > 100 {
-                ui.state.history.remove(0);
+        state.echo(format!("> {line}"), settings.log_capacity);
+        if state.history.last() != Some(&line) {
+            state.history.push(line.clone());
+            if state.history.len() > 100 {
+                state.history.remove(0);
             }
         }
         for command in ConsoleCommand::parse_script(&line) {
             if command.name == "help" {
                 for line in registry.help_lines() {
-                    ui.state.echo(line, settings.log_capacity);
+                    state.echo(line, settings.log_capacity);
                 }
             } else if command.name == "clear" {
-                ui.state.log.clear();
+                state.log.clear();
             } else if registry.resolve(&command.name).is_none() {
-                ui.state.echo(
+                state.echo(
                     format!("unknown command `{}`", command.name),
                     settings.log_capacity,
                 );
@@ -1567,277 +1273,6 @@ fn handle_console_input(
     }
 }
 
-fn copy_console_selection_on_release(
-    mut releases: MessageReader<PointerRelease>,
-    prompt: Query<&EditableText, With<ConsoleInputText>>,
-    mut state: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut clipboard: ResMut<Clipboard>,
-) {
-    state.clipboard_write = None;
-    state.copy_source = None;
-    if !state.open {
-        state.prompt_sel_n = 0;
-        clear_scrollback_selection(&mut state);
-        return;
-    }
-    let Ok(editable) = prompt.single() else {
-        return;
-    };
-    state.prompt_sel_n = editable
-        .editor()
-        .selected_text()
-        .map(|s| s.chars().count())
-        .unwrap_or(0);
-    if let Some(anchor) = state.scroll_anchor {
-        state.scroll_sel_n = crate::input::selection_len(anchor, state.scroll_focus);
-    } else {
-        state.scroll_sel_n = 0;
-    }
-    let primary_up = releases
-        .read()
-        .any(|release| release.button == PointerButton::Primary);
-    if !primary_up {
-        return;
-    }
-    let scroll_gesture = state.scroll_gesture;
-    state.scroll_gesture = false;
-    let result = if scroll_gesture {
-        let joined = state.log.join("\n");
-        let selected = state.scroll_anchor.and_then(|anchor| {
-            let slice = crate::input::slice_char_range(&joined, anchor, state.scroll_focus);
-            (!slice.is_empty()).then_some(slice.to_owned())
-        });
-        crate::input::copy_prompt_selection(selected.as_deref(), |text| {
-            clipboard.set_text(text).map_err(|error| error.to_string())
-        })
-    } else {
-        crate::input::copy_prompt_selection(editable.editor().selected_text(), |text| {
-            clipboard.set_text(text).map_err(|error| error.to_string())
-        })
-    };
-    let source = if scroll_gesture { "scroll" } else { "prompt" };
-    match &result {
-        crate::input::PromptCopy::Copied => {
-            state.clipboard_write = Some(true);
-            state.copy_source = Some(source);
-        }
-        crate::input::PromptCopy::Failed(_) => {
-            state.clipboard_write = Some(false);
-            state.copy_source = Some(source);
-        }
-        crate::input::PromptCopy::Ignored => {}
-    }
-    if let Some(line) = crate::input::copy_prompt_echo(&result) {
-        state.echo(line, settings.log_capacity);
-    }
-}
-
-fn handle_scrollback_pointer(
-    mut presses: MessageReader<PointerPress>,
-    mut drags: MessageReader<PointerDrag>,
-    prompt: Option<Res<ConsolePrompt>>,
-    log: Option<Res<ConsoleLog>>,
-    mut state: ResMut<ConsoleState>,
-    ui_scale: Res<UiScale>,
-    log_layout: Query<
-        (
-            &ComputedNode,
-            &ComputedUiRenderTargetInfo,
-            &UiGlobalTransform,
-            &TextLayoutInfo,
-            &ChildOf,
-        ),
-        With<ConsoleLogText>,
-    >,
-) {
-    if !state.open {
-        return;
-    }
-    let Some(log_entity) = log.map(|l| l.0) else {
-        return;
-    };
-    let prompt_entity = prompt.map(|p| p.0);
-
-    let Ok((node, target, transform, layout, log_parent)) = log_layout.get(log_entity) else {
-        return;
-    };
-    let clip_entity = log_parent.0;
-    let on_log = |entity: Entity| entity == log_entity || entity == clip_entity;
-    let joined = state.log.join("\n");
-    for press in presses.read() {
-        if press.button != PointerButton::Primary {
-            continue;
-        }
-        if Some(press.entity) == prompt_entity {
-            clear_scrollback_selection(&mut state);
-            continue;
-        }
-        if !on_log(press.entity) {
-            continue;
-        }
-        let Some(local) =
-            pointer_to_text_local(transform, node, target, ui_scale.0, press.pointer.position)
-        else {
-            continue;
-        };
-        state.scroll_gesture = true;
-        match press.count {
-            2 => {
-                let Some((_, _, ch)) = hit_scrollback_cell(&joined, layout, local) else {
-                    continue;
-                };
-                record_scroll_hit(&mut state, local, ch);
-                let (lo, hi) = crate::input::word_bounds(&joined, ch);
-                state.scroll_anchor = Some(lo);
-                state.scroll_focus = hi;
-            }
-            n if n >= 3 => {
-                let Some((row, _, ch)) = hit_scrollback_cell(&joined, layout, local) else {
-                    continue;
-                };
-                record_scroll_hit(&mut state, local, ch);
-                let cells = scrollback_cells(&joined, layout);
-                let runs = scrollback_runs(layout);
-                match crate::input::line_char_range(&cells, &runs, row) {
-                    Some((lo, hi)) => {
-                        state.scroll_anchor = Some(lo);
-                        state.scroll_focus = hi;
-                    }
-                    None => continue,
-                }
-            }
-            _ => {
-                let Some((_, _, ch)) = hit_scrollback_cell(&joined, layout, local) else {
-                    continue;
-                };
-                record_scroll_hit(&mut state, local, ch);
-                state.scroll_anchor = Some(ch);
-                state.scroll_focus = ch;
-            }
-        }
-        state.scroll_sel_n = state
-            .scroll_anchor
-            .map(|anchor| crate::input::selection_len(anchor, state.scroll_focus))
-            .unwrap_or(0);
-    }
-    if !state.scroll_gesture {
-        return;
-    }
-    for drag in drags.read() {
-        if drag.button != PointerButton::Primary || !on_log(drag.entity) {
-            continue;
-        }
-        let Some(local) =
-            pointer_to_text_local(transform, node, target, ui_scale.0, drag.pointer.position)
-        else {
-            continue;
-        };
-        let Some((_, _, ch)) = hit_scrollback_cell(&joined, layout, local) else {
-            continue;
-        };
-        record_scroll_hit(&mut state, local, ch);
-        state.scroll_focus = ch;
-        state.scroll_sel_n = state
-            .scroll_anchor
-            .map(|anchor| crate::input::selection_len(anchor, ch))
-            .unwrap_or(0);
-    }
-}
-
-fn paint_scrollback_selection(
-    state: Res<ConsoleState>,
-    ui_scale: Res<UiScale>,
-    mut logs: Query<
-        (
-            &mut TextLayoutInfo,
-            &ComputedNode,
-            &ComputedUiRenderTargetInfo,
-        ),
-        With<ConsoleLogText>,
-    >,
-) {
-    let Ok((mut layout, node, target)) = logs.single_mut() else {
-        return;
-    };
-    layout.selection_rects.clear();
-    let Some(anchor) = state.scroll_anchor else {
-        return;
-    };
-    let (lo, hi) = crate::input::ordered_char_range(anchor, state.scroll_focus);
-    if lo == hi {
-        return;
-    }
-    let joined = state.log.join("\n");
-
-    let cells = scrollback_cells(&joined, &layout);
-    let runs = scrollback_runs(&layout);
-    let text_right = runs.iter().map(|run| run.2).fold(0.0_f32, f32::max);
-    let panel_right = node.content_box().width() * target.scale_factor() / ui_scale.0;
-    let block_right = text_right.max(panel_right);
-    layout.selection_rects =
-        crate::input::cell_rects_for_char_range(lo, hi, &cells, &runs, block_right)
-            .into_iter()
-            .map(|(x0, y0, x1, y1)| Rect::new(x0, y0, x1, y1))
-            .collect();
-}
-
-fn pointer_to_text_local(
-    transform: &UiGlobalTransform,
-    node: &ComputedNode,
-    target: &ComputedUiRenderTargetInfo,
-    ui_scale: f32,
-    pointer: Vec2,
-) -> Option<Vec2> {
-    transform.try_inverse().map(|inverse| {
-        inverse.transform_point2(pointer * target.scale_factor() / ui_scale)
-            - node.content_box().min
-    })
-}
-
-fn hit_scrollback_cell(
-    text: &str,
-    layout: &TextLayoutInfo,
-    local: Vec2,
-) -> Option<(usize, usize, usize)> {
-    let cells = scrollback_cells(text, layout);
-    let runs = scrollback_runs(layout);
-    let (row, col) = crate::input::hit_scroll_cell(&cells, &runs, (local.x, local.y))?;
-    let ch = crate::input::cell_char_index(&cells, &runs, row, col)?;
-    Some((row, col, ch))
-}
-
-fn scrollback_cells(text: &str, layout: &TextLayoutInfo) -> Vec<crate::input::ScrollCell> {
-    let mapped = crate::input::map_glyphs_to_chars(text, layout.glyphs.len());
-    layout
-        .glyphs
-        .iter()
-        .zip(mapped)
-        .map(|(glyph, ch)| (glyph.line_index as usize, ch))
-        .collect()
-}
-
-fn scrollback_runs(layout: &TextLayoutInfo) -> Vec<crate::input::RunBounds> {
-    layout
-        .run_geometry
-        .iter()
-        .map(|run| {
-            (
-                run.bounds.min.x,
-                run.bounds.min.y,
-                run.bounds.max.x,
-                run.bounds.max.y,
-            )
-        })
-        .collect()
-}
-
-fn record_scroll_hit(state: &mut ConsoleState, local: Vec2, ch: usize) {
-    state.last_hit_x = Some(local.x);
-    state.last_hit_y = Some(local.y);
-    state.last_hit_char = Some(ch);
-}
-
 fn clear_scrollback_selection(state: &mut ConsoleState) {
     state.scroll_anchor = None;
     state.scroll_focus = 0;
@@ -1845,82 +1280,8 @@ fn clear_scrollback_selection(state: &mut ConsoleState) {
     state.scroll_gesture = false;
 }
 
-fn is_widget_edit_console_override(edit: &TextEdit) -> bool {
-    matches!(
-        edit,
-        TextEdit::Up(_) | TextEdit::Down(_) | TextEdit::SelectAll | TextEdit::CollapseSelection
-    )
-}
-
-fn apply_prompt_edits(
-    editable: &mut EditableText,
-    font_cx: &mut FontCx,
-    layout_cx: &mut LayoutCx,
-    clipboard: &mut Clipboard,
-) {
-    if editable.pending_edits.is_empty() && editable.pending_paste.is_none() {
-        return;
-    }
-    editable.apply_pending_edits(&mut *font_cx, &mut layout_cx.0, clipboard, |_| true);
-}
-
-fn sanitize_prompt_newlines(editable: &mut EditableText) {
-    let value = editable.value().to_string();
-    if !value.bytes().any(|b| b == b'\n' || b == b'\r') {
-        return;
-    }
-    let cleaned = crate::input::normalize_command_paste(&value);
-    editable.clear();
-    editable.editor.set_text(&cleaned);
-    editable.queue_edit(TextEdit::TextEnd(false));
-}
-
-fn sync_editor_from_widget(editor: &mut ConsoleEditor, editable: &EditableText) {
-    let line = editable.value().to_string();
-    let byte = editable.editor().raw_selection().focus().index();
-    editor.caret = line
-        .char_indices()
-        .take_while(|(index, _)| *index < byte)
-        .count();
-    editor.line = line;
-}
-
-fn write_widget_from_editor(editable: &mut EditableText, editor: &ConsoleEditor) {
-    editable.clear();
-    editable.editor.set_text(&editor.line);
-    editable.queue_edit(TextEdit::TextStart(false));
-    for _ in 0..editor.caret {
-        editable.queue_edit(TextEdit::Right(false));
-    }
-}
-
-fn sync_prompt_focus(
-    open: bool,
-    prompt_entity: Option<Entity>,
-    focus: &mut InputFocus,
-    editables: &mut Query<&mut EditableText, With<ConsoleInputText>>,
-    editor: &mut ConsoleEditor,
-) {
-    let Some(entity) = prompt_entity else {
-        return;
-    };
-    if open {
-        focus.set(entity, FocusCause::Navigated);
-        if let Ok(mut editable) = editables.get_mut(entity) {
-            write_widget_from_editor(&mut editable, editor);
-        }
-    } else {
-        if focus.get() == Some(entity) {
-            focus.clear();
-        }
-        if let Ok(editable) = editables.get_mut(entity) {
-            sync_editor_from_widget(editor, &editable);
-        }
-    }
-}
-
-fn world_is_torn(has_world: Option<&State<frame::MatchScope>>, scene: Option<&WorldScene>) -> bool {
-    !has_world.is_some_and(|h| *h.get() == frame::MatchScope::Live)
+fn world_is_torn(has_world: Option<&frame::LifecycleState>, scene: Option<&WorldScene>) -> bool {
+    !has_world.is_some_and(|h| h.scope == frame::MatchScope::Live)
         && !scene.is_some_and(|s| s.spawned)
 }
 
@@ -1985,7 +1346,7 @@ fn dispatch_console_command(
     registry: Res<ConsoleRegistry>,
     mut dispatch: ResMut<ConsoleDispatch>,
     mut queue: ResMut<ConsoleCommandQueue>,
-    mut submitted: MessageWriter<ConsoleCommand>,
+    mut submitted: ResMut<crate::ConsoleCommandJournal>,
     mut console: ResMut<ConsoleState>,
     settings: Res<ConsoleSettings>,
     scene: Option<Res<WorldScene>>,
@@ -1995,7 +1356,7 @@ fn dispatch_console_command(
         Option<Res<ui::ClassSelectStatus>>,
         Option<Res<sim::LocalPlayerData>>,
     ),
-    has_world: Option<Res<State<frame::MatchScope>>>,
+    has_world: Option<Res<frame::LifecycleState>>,
     ambient_booted: Option<Res<audio::MapAmbientBooted>>,
     presented: Option<Res<PresentedSnapshot>>,
     (authority, clock, adopted, client_clock): (
@@ -2011,7 +1372,7 @@ fn dispatch_console_command(
     let world_up = if headless.is_some() {
         has_world
             .as_ref()
-            .is_some_and(|h| *h.get() == frame::MatchScope::Live)
+            .is_some_and(|h| h.scope == frame::MatchScope::Live)
     } else {
         scene.as_ref().is_some_and(|s| s.spawned)
     };
@@ -2373,98 +1734,362 @@ fn console_suggestions(state: &ConsoleState, registry: &ConsoleRegistry) -> Vec<
     registry.suggestions(&state.editor.line, state.editor.caret)
 }
 
-#[allow(clippy::type_complexity)]
-fn update_console_ui(
-    mut commands: Commands,
-    state: Res<ConsoleState>,
-    registry: Res<ConsoleRegistry>,
-    font: Res<ConsoleFont>,
-    mut visibilities: ParamSet<(
-        Query<&mut Visibility, (With<ConsolePanel>, Without<ConsoleSuggestionText>)>,
-        Query<
-            (Entity, &mut Visibility, &mut Text),
-            (
-                With<ConsoleSuggestionText>,
-                Without<ConsoleLogText>,
-                Without<ConsoleInputText>,
-                Without<ConsolePanel>,
-            ),
-        >,
-    )>,
-    children: Query<&Children>,
-    mut log_texts: Query<
-        &mut Text,
-        (
-            With<ConsoleLogText>,
-            Without<ConsoleInputText>,
-            Without<ConsoleSuggestionText>,
-        ),
-    >,
-) {
-    for mut visibility in &mut visibilities.p0() {
-        let want = if state.open {
-            Visibility::Visible
-        } else {
-            Visibility::Hidden
-        };
-        if *visibility != want {
-            *visibility = want;
-        }
-    }
-    if !state.open {
-        for (entity, mut visibility, mut text) in &mut visibilities.p1() {
-            if *visibility != Visibility::Hidden {
-                *visibility = Visibility::Hidden;
-            }
-            if !text.is_empty() {
-                text.clear();
-            }
-            if children.get(entity).is_ok_and(|c| !c.is_empty()) {
-                commands.entity(entity).despawn_related::<Children>();
-            }
-        }
-        return;
-    }
+// Measure, paint and hit-test the same logical-pixel geometry. There are no
+// text entities or independently computed widget layouts.
+struct ConsoleLayout {
+    panel: [f32; 4],
+    advance: f32,
+    line_height: f32,
+    prompt_y: f32,
+    prompt_start: usize,
+    columns: usize,
+    rows: Vec<(usize, String)>,
+    log_y: f32,
+}
 
-    let suggestions = console_suggestions(&state, &registry);
-    for mut text in &mut log_texts {
-        **text = state.log.join("\n");
-    }
-
-    let (token_start, _, token) = state.editor.token_at_caret();
-    let indent_cols = PROMPT.chars().count() + token_start;
-    let spans = suggestion_spans(&suggestions, state.editor.selected, &token, indent_cols);
-    let font = font.0.clone();
-    for (entity, mut visibility, mut text) in &mut visibilities.p1() {
-        text.clear();
-        commands.entity(entity).despawn_related::<Children>();
-        if spans.is_empty() {
-            *visibility = Visibility::Hidden;
-            continue;
-        }
-        *visibility = Visibility::Visible;
-        commands.entity(entity).with_children(|root| {
-            for span in &spans {
-                root.spawn(suggest_span_bundle(span, font.clone()));
+impl ConsoleLayout {
+    fn new(
+        state: &ConsoleState,
+        settings: &ConsoleSettings,
+        window: &Window,
+        font: &ui::native_ui::NativeUiFont,
+    ) -> Self {
+        use ui::native_ui::canvas::text_width;
+        let width = settings.width.min((window.width() - 24.).max(24.));
+        let height = settings.height.min((window.height() - 24.).max(24.));
+        let panel = [12., window.height() - 12. - height, width, height];
+        let advance = text_width(&font.0, FONT_SIZE, "M").max(1.);
+        let line_height = FONT_SIZE * 1.25;
+        let columns = ((width - 24.) / advance).floor().max(1.) as usize;
+        let prompt_columns = columns.saturating_sub(PROMPT.chars().count()).max(1);
+        let prompt_start = state
+            .editor
+            .caret
+            .saturating_sub(prompt_columns.saturating_sub(1));
+        let prompt_y = panel[1] + height - 12. - line_height;
+        let joined = state.log.join("\n");
+        let mut rows = Vec::new();
+        let mut start = 0;
+        let mut row = String::new();
+        let mut n = 0;
+        for (i, ch) in joined.chars().enumerate() {
+            if ch == '\n' || n == columns {
+                rows.push((start, std::mem::take(&mut row)));
+                n = 0;
+                start = if ch == '\n' { i + 1 } else { i };
             }
-        });
+            if ch != '\n' {
+                row.push(ch);
+                n += 1;
+            }
+        }
+        if !joined.is_empty() {
+            rows.push((start, row));
+        }
+        let visible = ((prompt_y - panel[1] - 16.) / line_height).floor().max(0.) as usize;
+        if rows.len() > visible {
+            rows.drain(..rows.len() - visible);
+        }
+        let log_y = prompt_y - 4. - rows.len() as f32 * line_height;
+        Self {
+            panel,
+            advance,
+            line_height,
+            prompt_y,
+            prompt_start,
+            columns,
+            rows,
+            log_y,
+        }
+    }
+    fn x(&self) -> f32 {
+        self.panel[0] + 12.
+    }
+    fn prompt_x(&self) -> f32 {
+        self.x() + PROMPT.chars().count() as f32 * self.advance
+    }
+    fn prompt_columns(&self) -> usize {
+        self.columns.saturating_sub(PROMPT.chars().count()).max(1)
+    }
+    fn prompt_hit(&self, x: f32, state: &ConsoleState) -> usize {
+        let col = ((x - self.prompt_x()) / self.advance).round().max(0.) as usize;
+        (self.prompt_start + col).min(state.editor.line.chars().count())
+    }
+    fn log_hit(&self, pos: Vec2) -> Option<(usize, usize, usize)> {
+        let row = ((pos.y - self.log_y) / self.line_height).floor();
+        if self.rows.is_empty() {
+            return None;
+        }
+        let row = (row.max(0.) as usize).min(self.rows.len() - 1);
+        let (start, text) = &self.rows[row];
+        let end = start + text.chars().count();
+        let col = ((pos.x - self.x()) / self.advance).floor().max(0.) as usize;
+        Some(((*start + col).min(end), *start, end))
     }
 }
 
-fn suggest_span_bundle(span: &SuggestSpan, font: Handle<Font>) -> impl Bundle {
-    (
-        TextSpan::new(span.text.clone()),
-        TextFont {
-            font: font.into(),
-            font_size: FontSize::Px(FONT_SIZE),
-            ..default()
-        },
-        TextColor(match span.tone {
-            SuggestTone::Indent | SuggestTone::Ellipsis => COLOR_REST_MUTED,
-            SuggestTone::Matched => COLOR_MATCHED,
-            SuggestTone::RestSelected => COLOR_REST_SELECTED,
-            SuggestTone::RestMuted => COLOR_REST_MUTED,
-        }),
-        TextBackgroundColor(COLOR_SUGGEST_BG),
-    )
+fn handle_console_pointer(
+    mut state: ResMut<ConsoleState>,
+    settings: Res<ConsoleSettings>,
+    font: Res<ui::native_ui::NativeUiFont>,
+    windows: Option<Res<WindowRuntime>>,
+    input: Res<InputFrame>,
+    time: Res<Time<Real>>,
+    mut clipboard: ResMut<NativeClipboard>,
+) {
+    let mouse = &input.mouse;
+    state.clipboard_write = None;
+    state.copy_source = None;
+    if !state.open {
+        state.prompt_sel_n = 0;
+        state.prompt_drag = false;
+        clear_scrollback_selection(&mut state);
+        return;
+    }
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
+        return;
+    };
+    let layout = ConsoleLayout::new(&state, &settings, window, &font);
+    if let Some(pos) = window.cursor_position() {
+        if mouse.just_pressed(MouseButton::Left) {
+            let now = time.elapsed_secs_f64();
+            let close = state
+                .click_position
+                .is_some_and(|old| old.distance(pos) < 5.);
+            state.click_count = if close && now - state.click_time < 0.4 {
+                (state.click_count + 1).min(3)
+            } else {
+                1
+            };
+            state.click_time = now;
+            state.click_position = Some(pos);
+            let [x, y, w, h] = layout.panel;
+            if pos.x >= x && pos.x < x + w && pos.y >= y && pos.y < y + h {
+                if pos.y >= layout.prompt_y {
+                    clear_scrollback_selection(&mut state);
+                    state.prompt_drag = true;
+                    let caret = layout.prompt_hit(pos.x, &state);
+                    state.editor.move_to(caret, false);
+                    state.editor.anchor = Some(caret);
+                    if state.click_count >= 2 {
+                        let (lo, hi) = if state.click_count >= 3 {
+                            (0, state.editor.line.chars().count())
+                        } else {
+                            crate::input::word_bounds(&state.editor.line, caret)
+                        };
+                        state.editor.move_to(lo, false);
+                        state.editor.move_to(hi, true);
+                    }
+                } else if let Some((ch, start, end)) = layout.log_hit(pos) {
+                    state.editor.anchor = None;
+                    state.scroll_gesture = true;
+                    let (lo, hi) = match state.click_count {
+                        2 => crate::input::word_bounds(&state.log.join("\n"), ch),
+                        3 => (start, end),
+                        _ => (ch, ch),
+                    };
+                    state.scroll_anchor = Some(lo);
+                    state.scroll_focus = hi;
+                    state.last_hit_x = Some(pos.x - layout.x());
+                    state.last_hit_y = Some(pos.y - layout.log_y);
+                    state.last_hit_char = Some(ch);
+                }
+            }
+        } else if mouse.pressed(MouseButton::Left)
+            && state
+                .click_position
+                .is_some_and(|old| old.distance(pos) >= 2.)
+        {
+            if state.prompt_drag {
+                let caret = layout.prompt_hit(pos.x, &state);
+                state.editor.move_to(caret, true);
+            } else if state.scroll_gesture
+                && let Some((ch, _, _)) = layout.log_hit(pos)
+            {
+                state.scroll_focus = ch;
+                state.last_hit_x = Some(pos.x - layout.x());
+                state.last_hit_y = Some(pos.y - layout.log_y);
+                state.last_hit_char = Some(ch);
+            }
+        }
+    }
+    state.prompt_sel_n = state.editor.selection().map_or(0, |(lo, hi)| hi - lo);
+    state.scroll_sel_n = state
+        .scroll_anchor
+        .map_or(0, |a| a.abs_diff(state.scroll_focus));
+    if mouse.just_released(MouseButton::Left) {
+        let selected = if state.scroll_gesture {
+            state.scroll_anchor.map(|a| {
+                crate::input::slice_char_range(&state.log.join("\n"), a, state.scroll_focus)
+                    .to_owned()
+            })
+        } else if state.prompt_drag {
+            state.editor.selected_text().map(str::to_owned)
+        } else {
+            None
+        };
+        let source = if state.scroll_gesture {
+            "scroll"
+        } else {
+            "prompt"
+        };
+        state.scroll_gesture = false;
+        state.prompt_drag = false;
+        let result = crate::input::copy_prompt_selection(selected.as_deref(), |text| {
+            clipboard.set_text(text).map_err(|e| e.to_string())
+        });
+        match &result {
+            crate::input::PromptCopy::Copied => {
+                state.clipboard_write = Some(true);
+                state.copy_source = Some(source);
+            }
+            crate::input::PromptCopy::Failed(_) => {
+                state.clipboard_write = Some(false);
+                state.copy_source = Some(source);
+            }
+            _ => {}
+        }
+        if let Some(line) = crate::input::copy_prompt_echo(&result) {
+            state.echo(line, settings.log_capacity);
+        }
+    }
+}
+
+fn rgba(color: Rgba) -> [f32; 4] {
+    color.srgb_array()
+}
+
+fn update_console_ui(
+    state: Res<ConsoleState>,
+    settings: Res<ConsoleSettings>,
+    registry: Res<ConsoleRegistry>,
+    font: Res<ui::native_ui::NativeUiFont>,
+    windows: Option<Res<WindowRuntime>>,
+    mut ui: ResMut<ui::native_ui::NativeUi>,
+) {
+    use ui::native_ui::canvas::Canvas;
+    let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
+        ui.set(ui::native_ui::UiCanvasSlot::Console, None);
+        return;
+    };
+    if !state.open {
+        ui.set(ui::native_ui::UiCanvasSlot::Console, None);
+        return;
+    }
+    let layout = ConsoleLayout::new(&state, &settings, window, &font);
+    let mut canvas = Canvas::new(window.width(), window.height());
+    canvas.rect(layout.panel, rgba(COLOR_PANEL));
+    let selection = [0.35, 0.55, 0.85, 0.45];
+    let x = layout.x();
+    for (i, (start, text)) in layout.rows.iter().enumerate() {
+        let y = layout.log_y + i as f32 * layout.line_height;
+        if let Some(anchor) = state.scroll_anchor {
+            let (lo, hi) = crate::input::ordered_char_range(anchor, state.scroll_focus);
+            let end = start + text.chars().count();
+            let from = lo.max(*start);
+            let to = hi.min(end);
+            if from < to {
+                canvas.rect(
+                    [
+                        x + (from - start) as f32 * layout.advance,
+                        y,
+                        (to - from) as f32 * layout.advance,
+                        layout.line_height,
+                    ],
+                    selection,
+                );
+            }
+        }
+        canvas.text([x, y], FONT_SIZE, rgba(COLOR_BODY), text);
+    }
+    canvas.text([x, layout.prompt_y], FONT_SIZE, rgba(COLOR_BODY), PROMPT);
+    let start = layout.prompt_start;
+    let end = start + layout.prompt_columns();
+    if let Some((lo, hi)) = state.editor.selection() {
+        let from = lo.max(start);
+        let to = hi.min(end);
+        if from < to {
+            canvas.rect(
+                [
+                    layout.prompt_x() + (from - start) as f32 * layout.advance,
+                    layout.prompt_y,
+                    (to - from) as f32 * layout.advance,
+                    layout.line_height,
+                ],
+                selection,
+            );
+        }
+    }
+    let prompt: String = state
+        .editor
+        .line
+        .chars()
+        .skip(start)
+        .take(layout.prompt_columns())
+        .collect();
+    canvas.text(
+        [layout.prompt_x(), layout.prompt_y],
+        FONT_SIZE,
+        rgba(COLOR_BODY),
+        prompt,
+    );
+    canvas.rect(
+        [
+            layout.prompt_x() + (state.editor.caret - start) as f32 * layout.advance,
+            layout.prompt_y,
+            1.,
+            layout.line_height,
+        ],
+        rgba(COLOR_BODY),
+    );
+    let suggestions = console_suggestions(&state, &registry);
+    let (token_start, _, token) = state.editor.token_at_caret();
+    let indent = PROMPT.chars().count() + token_start.saturating_sub(start);
+    let spans = suggestion_spans(&suggestions, state.editor.selected, &token, indent);
+    if !spans.is_empty() {
+        let rows = 1 + spans
+            .iter()
+            .map(|span| span.text.matches('\n').count())
+            .sum::<usize>();
+        let mut y = layout.prompt_y - 4. - rows as f32 * layout.line_height;
+        let mut col = 0usize;
+        canvas.rect(
+            [
+                x,
+                y,
+                layout.panel[2] - 24.,
+                rows as f32 * layout.line_height,
+            ],
+            rgba(COLOR_SUGGEST_BG),
+        );
+        for span in spans {
+            let color = match span.tone {
+                SuggestTone::Indent | SuggestTone::Ellipsis | SuggestTone::RestMuted => {
+                    COLOR_REST_MUTED
+                }
+                SuggestTone::Matched => COLOR_MATCHED,
+                SuggestTone::RestSelected => COLOR_REST_SELECTED,
+            };
+            for (i, line) in span.text.split('\n').enumerate() {
+                if i > 0 {
+                    y += layout.line_height;
+                    col = 0;
+                }
+                let text: String = line
+                    .chars()
+                    .take(layout.columns.saturating_sub(col))
+                    .collect();
+                if !text.is_empty() {
+                    canvas.text(
+                        [x + layout.advance * col as f32, y],
+                        FONT_SIZE,
+                        rgba(color),
+                        &text,
+                    );
+                }
+                col += text.chars().count();
+            }
+        }
+    }
+    ui.set(ui::native_ui::UiCanvasSlot::Console, Some(std::sync::Arc::new(canvas)));
 }

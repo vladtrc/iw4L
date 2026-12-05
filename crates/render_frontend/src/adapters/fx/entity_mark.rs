@@ -1,6 +1,10 @@
-use bevy::prelude::*;
+use frame::pose::LocalPose;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 use marks_iw4::{FxAllocMarkRequest, FxMarkStagingPoint, FxMarkStagingTri};
 use render_fx::{EntityMarkAttachment, EntityMarkRequest, EntityMarks};
+use render_scene::camera_state::SceneVisibility;
 
 use crate::prepare::scene::world::{WorldScene, WorldScriptModelInstance};
 
@@ -42,7 +46,7 @@ pub(crate) fn generate(
     host: &mut fx::FxSystemHost,
     scene: &WorldScene,
     marks: &EntityMarks,
-    owners: &Query<(&WorldScriptModelInstance, &Transform, &Visibility)>,
+    owners: &Query<(&WorldScriptModelInstance, &LocalPose, &SceneVisibility)>,
     xanims: Option<&assets::PreparedXAnims>,
     models: &asset_world::MapXModelSceneCatalog,
 ) {
@@ -63,7 +67,7 @@ pub(crate) fn generate(
         let Some(entity) = owner.gentity_number else {
             continue;
         };
-        if *visibility == Visibility::Hidden {
+        if *visibility == SceneVisibility::Hidden {
             continue;
         }
         if !pending.iter().any(|r| r.entity == entity)

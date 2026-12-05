@@ -35,3 +35,6 @@ pub mod progress {
 }
 
 pub use material_compile::compile_material_state;
+
+mod texture_data;
+pub use texture_data::{TextureData, linear_sampler};

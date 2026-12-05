@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 
-use bevy_ecs::prelude::Resource;
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct CreateFxLoopSound {
     pub soundalias: String,
@@ -19,9 +17,6 @@ pub struct CreateFxOneshot {
 
     pub delay: f32,
 }
-
-#[derive(Clone, Debug, Default, Resource)]
-pub struct CreateFxOneshotEmitters(pub Vec<CreateFxOneshot>);
 
 pub fn parse_createfx_effect_aliases(source: &str) -> HashMap<String, String> {
     let mut out = HashMap::new();

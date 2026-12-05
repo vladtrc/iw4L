@@ -1,10 +1,11 @@
 use assets::{PreparedWeapons, PreparedXAnims};
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_anim::SessionViewmodel;
 
 use super::{CompletionSlot, LiveListCompleter, resolve_give_id};
 use crate::feature_dispatch::ConsoleEcho;
-use crate::{ArgCompleter, CommandSpec, ConsoleCommand, ConsoleRegistry, StaticCompleter};
+use crate::{ArgCompleter, CommandSpec, ConsoleRegistry, StaticCompleter};
 
 const USAGE: &str = "anim play <weapon> <animation> — play a donor clip on the held viewmodel";
 
@@ -80,10 +81,10 @@ impl ArgCompleter for ClipCompleter {
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut output: ConsoleEcho,
-    weapons: Option<Res<PreparedWeapons>>,
-    animations: Option<Res<PreparedXAnims>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
+    animations: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     mut viewmodel: Option<ResMut<SessionViewmodel>>,
 ) {
     for command in commands.read().filter(|cmd| cmd.name == "anim") {
@@ -95,7 +96,10 @@ pub(crate) fn route(
             output.write(USAGE);
             continue;
         }
-        let (Some(weapons), Some(animations)) = (weapons.as_deref(), animations.as_deref()) else {
+        let (Some(weapons), Some(animations)) = (
+            weapons.as_deref(),
+            animations.as_deref().map(|state| &state.animations),
+        ) else {
             output.write("anim: weapon animations are not loaded");
             continue;
         };

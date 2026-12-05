@@ -1,3 +1,5 @@
+use frame::pose::WorldPose;
+use frame::pose::LocalPose;
 use crate::anim::remote_body::{
     AdvancedRemoteTree, AssembledRemoteBody, CpuBodyGeom, CpuSurfMeta, PendingGunSkin,
     PreparedRemoteKits, RemoteAnimTracks, RemoteBodySkinnedItem, RemoteBodySkinnedQueue,
@@ -19,9 +21,11 @@ use crate::{
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use asset_model::ModelSkel;
 use assets::{PreparedBodies, PreparedWeapons, PreparedWorldWeapons};
-use bevy::ecs::query::QueryData;
-use bevy::prelude::*;
-use bevy::tasks::ComputeTaskPool;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::query::QueryData;
+use glam::prelude::*;
+use frame::clock::prelude::*;
 use entity_iw4::{ET_PLAYER, ET_PLAYER_CORPSE};
 use frame::ScopeApp;
 use frame::{ModelLightingSeated, ViewSubject, WorkerCmdSet};
@@ -32,6 +36,8 @@ use net::{
 use render_scene::HostGfxScene;
 use render_scene::WorldModelLightingAtlas;
 use render_scene::WorldScriptModelInstance;
+use render_scene::camera_state::Camera3d;
+use render_scene::camera_state::SceneVisibility;
 use render_scene::{FlyCamera, FpvLens};
 use render_scene::{LodRampArgs, smodel_camera_lod};
 use render_scene::{
@@ -261,12 +267,15 @@ pub fn register_remote_body_systems(app: &mut App) {
 }
 
 fn reset_remote_kits(
-    bodies: Option<Res<PreparedBodies>>,
-    weapons: Option<Res<PreparedWeapons>>,
-    world_weapons: Option<Res<PreparedWorldWeapons>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut kits: ResMut<PreparedRemoteKits>,
 ) {
-    let (Some(bodies), Some(weapons), Some(world)) = (bodies, weapons, world_weapons) else {
+    let (Some(bodies), Some(weapons), Some(world)) = (
+        models.as_deref().map(|state| &state.bodies),
+        weapons,
+        models.as_deref().map(|state| &state.world_weapons),
+    ) else {
         kits.clear();
         return;
     };
@@ -274,17 +283,21 @@ fn reset_remote_kits(
 }
 
 fn prepare_remote_kits(
-    bodies: Option<Res<PreparedBodies>>,
-    soldiers: Option<Res<asset_game::SoldierPresentations>>,
-    weapons: Option<Res<PreparedWeapons>>,
-    world_weapons: Option<Res<PreparedWorldWeapons>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     mut compositions: ResMut<PreparedItemCompositions>,
     mut kits: ResMut<PreparedRemoteKits>,
     remotes: Query<(&CEntity, &CEntityRuntime, &RemotePlayer)>,
 ) {
-    let (Some(bodies), Some(soldiers), Some(weapons), Some(world)) =
-        (bodies, soldiers, weapons, world_weapons)
-    else {
+    let (Some(bodies), Some(soldiers), Some(weapons), Some(world)) = (
+        models.as_deref().map(|state| &state.bodies),
+        models
+            .as_deref()
+            .map(|state| &state.animations)
+            .map(assets::PreparedXAnims::soldiers),
+        weapons,
+        models.as_deref().map(|state| &state.world_weapons),
+    ) else {
         kits.clear();
         compositions.clear();
         return;
@@ -328,9 +341,9 @@ fn remote_body_draw_gate(
     let net::LocalPresentation { presented, local } = presentation;
     let in_killcam = subject.is_some_and(|s| s.in_killcam());
     let eyes = match subject {
-        Some(ViewSubject::Seat {
+        Some(ViewSubject(frame::ViewSubjectValue::Seat {
             focus: Some(focus), ..
-        }) => i32::try_from(*focus).unwrap_or(0),
+        })) => i32::try_from(*focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     PlayerDrawGate {
@@ -358,18 +371,16 @@ fn occupy_remote_scene_ents(
     mut scene_submissions: MessageWriter<AnimDObjSceneSubmission>,
     lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
     cell_vis: Res<render_scene::PublishedCellVis>,
-    cameras: Query<&GlobalTransform, With<Camera3d>>,
+    cameras: Query<&WorldPose, With<Camera3d>>,
     presentation: net::LocalPresentation,
     subject: Option<Res<ViewSubject>>,
     settings: Res<frame::GameSettings>,
-    bodies: Option<Res<PreparedBodies>>,
-    soldiers: Option<Res<asset_game::SoldierPresentations>>,
-    weapons: Option<Res<PreparedWeapons>>,
-    world_weapons: Option<Res<PreparedWorldWeapons>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     prepared_kits: Res<PreparedRemoteKits>,
     compositions: Res<PreparedItemCompositions>,
     remotes: Query<
-        (&CEntity, &CEntityRuntime, &Transform),
+        (&CEntity, &CEntityRuntime, &LocalPose),
         (
             Without<WorldScriptModelInstance>,
             Without<FpvLens>,
@@ -377,16 +388,23 @@ fn occupy_remote_scene_ents(
         ),
     >,
 ) {
-    let Some(soldiers) = soldiers.as_deref() else {
+    let Some(soldiers) = models
+        .as_deref()
+        .map(|state| &state.animations)
+        .map(assets::PreparedXAnims::soldiers)
+    else {
         return;
     };
-    let Some(bodies) = bodies.as_deref() else {
+    let Some(bodies) = models.as_deref().map(|state| &state.bodies) else {
         return;
     };
-    if let Some(world) = world_weapons.as_deref() {
+    if let Some(world) = models.as_deref().map(|state| &state.world_weapons) {
         scene_skels.seed(bodies, world);
     }
-    let live_kits = match (weapons.as_deref(), world_weapons.as_deref()) {
+    let live_kits = match (
+        weapons.as_ref().map(|w| &w.value),
+        models.as_deref().map(|state| &state.world_weapons),
+    ) {
         (Some(weapons), Some(world)) if prepared_kits.owned_by(bodies, weapons, world) => {
             Some((&*prepared_kits, world))
         }
@@ -449,14 +467,14 @@ fn occupy_remote_scene_ents(
             None => {
                 let Some((models, radius)) = occupy_remote_kit_dobj(
                     soldier,
-                    weapons.as_deref(),
-                    world_weapons.as_deref(),
+                    weapons.as_ref().map(|w| &w.value),
+                    models.as_deref().map(|state| &state.world_weapons),
                     held,
                     true,
                     shield,
                     weapons
                         .as_deref()
-                        .zip(world_weapons.as_deref())
+                        .zip(models.as_deref().map(|state| &state.world_weapons))
                         .and_then(|(w, c)| compositions.get(w, c, held, 0)),
                 ) else {
                     continue;
@@ -513,10 +531,9 @@ fn occupy_remote_scene_ents(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct RemoteBodyResources<'w> {
-    bodies: Option<Res<'w, PreparedBodies>>,
-    soldiers: Option<Res<'w, asset_game::SoldierPresentations>>,
+    models: Option<Res<'w, frame::FrameValue<assets::PreparedModelContent>>>,
     level: Option<Res<'w, net::ClientLevel>>,
 }
 
@@ -528,20 +545,20 @@ fn sync_remote_bodies(
     resources: RemoteBodyResources,
     existing: Query<(Entity, &CEntity, &CEntityRuntime, Option<&RemotePlayer>)>,
 ) {
-    let RemoteBodyResources {
-        bodies,
-        soldiers,
-        level,
-    } = resources;
+    let RemoteBodyResources { models, level } = resources;
     let space = level
         .as_deref()
         .and_then(|level| level.content.atlas())
         .map(|atlas| &atlas.space);
-    let Some(bodies) = bodies else {
+    let Some(bodies) = models.as_deref().map(|state| &state.bodies) else {
         return;
     };
 
-    let Some(soldiers) = soldiers else {
+    let Some(soldiers) = models
+        .as_deref()
+        .map(|state| &state.animations)
+        .map(assets::PreparedXAnims::soldiers)
+    else {
         return;
     };
 
@@ -616,11 +633,11 @@ fn sync_remote_bodies(
 
         let origin = runtime.origin;
         let yaw = runtime.angles[1];
-        let pose = Transform {
+        let pose = LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_rotation_z(yaw.to_radians()),
             scale: Vec3::ONE,
-        };
+        });
         let pose = render_scene::place_simulation_transform(space, pose);
         let marker = RemotePlayer {
             ffa_team,
@@ -640,7 +657,7 @@ fn sync_remote_bodies(
 struct PendingBodySkin<'a> {
     entity: Entity,
     number: u32,
-    transform: Transform,
+    transform: LocalPose,
     matrices: Vec<Mat4>,
     body: &'a asset_model::BodyMeshEntry,
     head: Option<(&'a asset_model::BodyMeshEntry, usize)>,
@@ -664,7 +681,7 @@ struct RemoteBodyRoot {
     entity: Entity,
     identity: &'static CEntity,
     runtime: &'static CEntityRuntime,
-    transform: &'static Transform,
+    transform: &'static LocalPose,
     bolts: &'static mut RemoteFxBolts,
     remote: &'static RemotePlayer,
     state: &'static mut RemoteBodyState,
@@ -721,18 +738,15 @@ fn remote_body_scene_slot(scene: &render_scene::GfxScene, number: u32) -> Remote
 )]
 fn pose_remote_bodies(
     time: Res<Time>,
-    sources: Option<Res<asset_anim::PlayerAnimSources>>,
-    soldiers: Option<Res<asset_game::SoldierPresentations>>,
-    bodies: Option<Res<PreparedBodies>>,
-    weapons: Option<Res<PreparedWeapons>>,
-    world_weapons: Option<Res<PreparedWorldWeapons>>,
+    models: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
+    weapons: Option<Res<frame::FrameValue<PreparedWeapons>>>,
     prepared_kits: Res<PreparedRemoteKits>,
     compositions: Res<PreparedItemCompositions>,
     mut geometry_revision: ResMut<RemoteGeometryRevision>,
     mut skin_shapes: ResMut<BodySkinShapes>,
     mut submit: ResMut<RemoteBodySkinnedQueue>,
     dpvs: (
-        Query<&GlobalTransform, With<render_scene::FpvLens>>,
+        Query<&WorldPose, With<render_scene::FpvLens>>,
         Res<render_scene::LodRampSkinnedDvar>,
         ResMut<crate::anim::dobj_pose::HostDObjPoseFrame>,
         ResMut<crate::anim::dobj_pose::PosedPlayerFrame>,
@@ -757,12 +771,15 @@ fn pose_remote_bodies(
         *root.bolts = RemoteFxBolts::default();
     }
     let legs_written = remote_legs_written(roots.iter().map(|root| root.runtime));
-    let leaves_bound = sources
+    let sources = models
         .as_deref()
+        .map(|state| &state.animations)
+        .map(assets::PreparedXAnims::sources);
+    let leaves_bound = sources
         .map(|sources| remote_written_leaves_bound(roots.iter().map(|root| root.runtime), sources))
         .unwrap_or(false);
 
-    let source_cause = match sources.as_deref() {
+    let source_cause = match sources {
         None => Some(Cow::Borrowed("player animation sources not prepared")),
         Some(sources) if !sources.decode_errors().is_empty() => {
             Some(Cow::<'static, str>::Owned(format!(
@@ -803,7 +820,7 @@ fn pose_remote_bodies(
         return;
     }
 
-    let Some(sources) = sources.as_deref() else {
+    let Some(sources) = sources else {
         diag::warn_once!(World, "player animation sources not prepared");
         return;
     };
@@ -819,7 +836,11 @@ fn pose_remote_bodies(
         );
         return;
     };
-    let Some(soldiers) = soldiers.as_deref() else {
+    let Some(soldiers) = models
+        .as_deref()
+        .map(|state| &state.animations)
+        .map(assets::PreparedXAnims::soldiers)
+    else {
         diag::warn_once!(
             World,
             "XAnimCalc failed: {reason}",
@@ -827,7 +848,7 @@ fn pose_remote_bodies(
         );
         return;
     };
-    let Some(bodies) = bodies.as_deref() else {
+    let Some(bodies) = models.as_deref().map(|state| &state.bodies) else {
         diag::warn_once!(
             World,
             "XAnimCalc failed: {reason}",
@@ -845,9 +866,12 @@ fn pose_remote_bodies(
         soldiers,
         tree,
         bodies,
-        weapons: weapons.as_deref(),
-        world_weapons: world_weapons.as_deref(),
-        kits: match (weapons.as_deref(), world_weapons.as_deref()) {
+        weapons: weapons.as_ref().map(|w| &w.value),
+        world_weapons: models.as_deref().map(|state| &state.world_weapons),
+        kits: match (
+            weapons.as_ref().map(|w| &w.value),
+            models.as_deref().map(|state| &state.world_weapons),
+        ) {
             (Some(weapons), Some(world)) if prepared_kits.owned_by(bodies, weapons, world) => {
                 Some(&*prepared_kits)
             }
@@ -906,7 +930,7 @@ fn pose_remote_bodies(
         return;
     }
 
-    skin_shapes.prepare(bodies, world_weapons.as_deref());
+    skin_shapes.prepare(bodies, models.as_deref().map(|state| &state.world_weapons));
     let _skin_model = perf::span!("skin_model", "iw4l.render");
     let workers = skin_blend_worker_count(pose_frame.pending.len());
     let pending = std::mem::take(&mut pose_frame.pending);
@@ -1178,7 +1202,7 @@ fn publish_remote_bones(
     world: &[Mat4],
     number: u32,
     runtime: &CEntityRuntime,
-    transform: &Transform,
+    transform: &LocalPose,
     bolts: &mut RemoteFxBolts,
     dobj_poses: &mut crate::anim::dobj_pose::HostDObjPoseFrame,
 ) -> Result<(), String> {
@@ -1212,7 +1236,7 @@ fn publish_posed_player_head(
     head_bone: Option<usize>,
     world: &[Mat4],
     identity: &CEntity,
-    transform: &Transform,
+    transform: &LocalPose,
     frame: &mut crate::anim::dobj_pose::PosedPlayerFrame,
 ) -> Result<(), String> {
     let head = match head_bone {
@@ -1441,20 +1465,15 @@ fn assemble_meshes_parallel(
         rest = tail;
     }
 
-    ComputeTaskPool::get()
-        .scope(|scope| {
-            for chunk in chunks {
-                scope.spawn(async move {
-                    chunk
-                        .into_iter()
-                        .map(|job| assemble_meshes(job, skin_shapes))
-                        .collect::<Vec<_>>()
-                });
-            }
-        })
-        .into_iter()
-        .flatten()
-        .collect()
+    frame::workers::compute_map(chunks, |chunk| {
+        chunk
+            .into_iter()
+            .map(|job| assemble_meshes(job, skin_shapes))
+            .collect::<Vec<_>>()
+    })
+    .into_iter()
+    .flatten()
+    .collect()
 }
 
 fn assemble_meshes(
@@ -1589,7 +1608,7 @@ fn enqueue_remote_body_lighting(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct RemoteBodyPublisher<'w, 's> {
     plan: ResMut<'w, RemoteBodyDrawPlan>,
     last_catalog: Local<'s, Option<Arc<render_material::RuntimeMaterialCatalog>>>,
@@ -1951,12 +1970,12 @@ fn remote_written_leaves_bound<'a>(
 fn attach_remote_root(
     commands: &mut Commands,
     entity: Entity,
-    transform: Transform,
+    transform: LocalPose,
     remote: RemotePlayer,
 ) {
     commands
         .entity(entity)
-        .insert((remote, transform, Visibility::default()));
+        .insert((remote, transform, SceneVisibility::default()));
 }
 
 fn retire_remote_body(

@@ -328,7 +328,7 @@ fn append_atlas_world(
         host.static_model_meshes.push(mesh);
     }
     let carry = super::atlas_dynents::frame_pose(frame);
-    let rotation = bevy::math::Quat::from_mat4(&carry);
+    let rotation = glam::Quat::from_mat4(&carry);
     host.static_model_instances
         .extend(extra.static_model_instances.into_iter().map(|placement| {
             placement.map(|mut placement| {
@@ -353,8 +353,8 @@ fn append_atlas_world(
 fn place_static_model_pose(
     placement: &mut asset_world::StaticModelPlacement,
     frame: asset_core::world_frame::WorldFrame,
-    carry: bevy::math::Mat4,
-    rotation: bevy::math::Quat,
+    carry: glam::Mat4,
+    rotation: glam::Quat,
 ) {
     placement.transform.translation = carry.transform_point3(placement.transform.translation);
     placement.transform.rotation = rotation * placement.transform.rotation;

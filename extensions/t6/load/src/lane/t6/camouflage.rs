@@ -60,7 +60,7 @@ fn image(
     zones: &[&ZoneLoad],
     ipaks: &[crate::zone::ipak::IPak],
     decoded: &mut DecodedTextures,
-) -> Option<(String, Arc<Image>)> {
+) -> Option<(String, Arc<TextureData>)> {
     let name = asset_name(load, asset)?;
     let (load, asset) = if asset.header[4] == 0 {
         zones.iter().find_map(|zone| {

@@ -1,38 +1,18 @@
-use bevy::ecs::message::MessageCursor;
-use bevy::ecs::schedule::ScheduleLabel;
-use bevy::prelude::*;
-use bevy::state::{app::StatesPlugin, state::StateTransitionSystems};
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use bevy_ecs::schedule::ScheduleLabel;
 use std::any::{TypeId, type_name};
 
-#[derive(States, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-pub enum MatchScope {
-    #[default]
-    Absent,
-    Loading,
-    Live,
-}
+pub use runtime_contracts::{
+    LifecycleState as LifecycleStateValue, LifecycleTransition as LifecycleTransitionValue,
+    MatchScope, RoundPhase, Timeline,
+};
 
-#[derive(SubStates, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-#[source(MatchScope = MatchScope::Live)]
-pub enum RoundPhase {
-    #[default]
-    Between,
-    Playing,
-}
-
-#[derive(SubStates, Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
-#[source(MatchScope = MatchScope::Live)]
-pub enum Timeline {
-    #[default]
-    Live,
-    Killcam,
-}
-
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ScopeCommit;
-
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ScopeRetired;
+pub type LifecycleState = crate::FrameValue<LifecycleStateValue>;
+pub type LifecycleRequests = crate::FrameValue<runtime_contracts::LifecycleChanges>;
+pub type LifecycleTransition<S> = LifecycleTransitionValue<S>;
+pub type LifecycleEvents = crate::FrameValue<runtime_contracts::scope::LifecycleEvents>;
+pub use runtime_contracts::scope::TransitionCursor;
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InMatch;
@@ -40,12 +20,61 @@ pub struct InMatch;
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InRound;
 
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ScopeSet {
-    Install,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeEnterPhase {
     Derive,
     Announce,
-    Release,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopeKey {
+    Match(MatchScope),
+    Round(RoundPhase),
+    Timeline(Timeline),
+}
+
+pub trait ScopeValue: Copy + Send + Sync + std::fmt::Debug + PartialEq + Eq + 'static {
+    fn current(state: &LifecycleState) -> Option<Self>;
+    fn key(self) -> ScopeKey;
+}
+impl ScopeValue for MatchScope {
+    fn current(state: &LifecycleState) -> Option<Self> {
+        Some(state.scope)
+    }
+    fn key(self) -> ScopeKey {
+        ScopeKey::Match(self)
+    }
+}
+impl ScopeValue for RoundPhase {
+    fn current(state: &LifecycleState) -> Option<Self> {
+        state.round
+    }
+    fn key(self) -> ScopeKey {
+        ScopeKey::Round(self)
+    }
+}
+impl ScopeValue for Timeline {
+    fn current(state: &LifecycleState) -> Option<Self> {
+        state.timeline
+    }
+    fn key(self) -> ScopeKey {
+        ScopeKey::Timeline(self)
+    }
+}
+
+#[derive(Component)]
+pub struct ScopedEntity<S: ScopeValue>(pub S);
+
+pub fn in_scope<S: ScopeValue>(scope: S) -> impl Fn(Res<LifecycleState>) -> bool {
+    move |state| S::current(&state) == Some(scope)
+}
+
+#[derive(Resource, Default)]
+pub struct LifecycleRuntime {
+    initialized: bool,
+    state: LifecycleStateValue,
+    enter: Vec<(ScopeKey, ScopeEnterPhase, fn(&mut World))>,
+    exit: Vec<(ScopeKey, fn(&mut World))>,
 }
 
 #[derive(Resource)]
@@ -125,69 +154,133 @@ pub struct ScopePlugin;
 
 impl Plugin for ScopePlugin {
     fn build(&self, app: &mut App) {
-        if !app.is_plugin_added::<StatesPlugin>() {
-            app.add_plugins(StatesPlugin);
-        }
-        app.init_state::<MatchScope>()
-            .add_sub_state::<RoundPhase>()
-            .add_sub_state::<Timeline>()
-            .init_resource::<ScopeRegistry>()
+        app.init_resource::<ScopeRegistry>()
+            .init_resource::<LifecycleState>()
+            .init_resource::<LifecycleRequests>()
+            .init_resource::<LifecycleRuntime>()
             .init_resource::<crate::Retiring>()
-            .add_systems(
-                StateTransition,
-                (
-                    retire_state::<Timeline>,
-                    retire_state::<RoundPhase>,
-                    retire_state::<MatchScope>,
-                )
-                    .chain()
-                    .in_set(ScopeRetired)
-                    .in_set(StateTransitionSystems::TransitionSchedules),
-            );
+            .init_resource::<LifecycleEvents>();
         for schedule in [
-            First.intern(),
             PreUpdate.intern(),
-            RunFixedMainLoop.intern(),
-            FixedFirst.intern(),
-            FixedPreUpdate.intern(),
             FixedUpdate.intern(),
-            FixedPostUpdate.intern(),
-            FixedLast.intern(),
             Update.intern(),
-            PostUpdate.intern(),
-            Last.intern(),
         ] {
-            app.configure_sets(schedule, InMatch.run_if(in_state(MatchScope::Live)))
-                .configure_sets(schedule, InRound.run_if(in_state(RoundPhase::Playing)));
-        }
-        app.configure_sets(
-            PostUpdate,
-            (
-                crate::RenderSet::Anim,
-                crate::RenderSet::FrontendAssemble,
-                crate::RenderSet::FrontendPrepare,
-                crate::RenderSet::Fx,
+            app.configure_sets(
+                schedule,
+                InMatch.run_if(|state: Res<LifecycleState>| state.scope == MatchScope::Live),
             )
-                .run_if(in_state(MatchScope::Live)),
-        );
+            .configure_sets(
+                schedule,
+                InRound
+                    .run_if(|state: Res<LifecycleState>| state.round == Some(RoundPhase::Playing)),
+            );
+        }
         app.add_systems(
             Update,
             capture_census
                 .after(crate::ClientSet::Effects)
                 .before(crate::ClientEdge(9)),
         );
-        configure_scope(app, MatchScope::Loading);
-        configure_scope(app, MatchScope::Live);
-        configure_scope(app, RoundPhase::Playing);
-        configure_scope(app, Timeline::Live);
-        configure_scope(app, Timeline::Killcam);
-        if cfg!(debug_assertions) {
-            app.add_systems(Last, verify_registry.after(ScopeCommit));
-        }
     }
 }
 
-fn scope_label<S: States>(scope: &S) -> String {
+fn transition<S: ScopeValue>(
+    exited: Option<S>,
+    entered: Option<S>,
+    requested: bool,
+) -> Option<LifecycleTransitionValue<S>> {
+    if exited == entered && !requested {
+        return None;
+    }
+    if exited.is_none() && entered.is_none() {
+        return None;
+    }
+    Some(LifecycleTransitionValue {
+        exited,
+        entered,
+        allow_same_state_transitions: requested,
+    })
+}
+
+impl LifecycleRuntime {
+    pub fn take(world: &mut World) -> Self {
+        let mut owner = world.remove_resource::<Self>().unwrap_or_default();
+        if let Some(state) = world.get_resource::<LifecycleState>() {
+            owner.state = state.value;
+        }
+        owner
+    }
+    pub fn commit(&mut self, world: &mut World) -> runtime_contracts::scope::ScopeBoundaries {
+        if !world.contains_resource::<LifecycleState>() {
+            return Default::default();
+        }
+        let initial = !self.initialized;
+        self.initialized = true;
+        let before = (self.state.scope, self.state.round, self.state.timeline);
+        let requests = std::mem::take(&mut world.resource_mut::<LifecycleRequests>().value);
+        self.state.apply_changes(requests);
+        let after = (self.state.scope, self.state.round, self.state.timeline);
+        world.resource_mut::<LifecycleState>().value = self.state;
+        let match_change = transition(
+            (!initial).then_some(before.0),
+            Some(after.0),
+            requests.scope.is_some(),
+        );
+        let round_change = transition(
+            before.1,
+            after.1,
+            requests.round.is_some() && after.1.is_some(),
+        );
+        let timeline_change = transition(
+            before.2,
+            after.2,
+            requests.timeline.is_some() && after.2.is_some(),
+        );
+        {
+            let mut events = world.resource_mut::<LifecycleEvents>();
+            if let Some(change) = match_change {
+                events.scope.publish(change);
+            }
+            if let Some(change) = round_change {
+                events.round.publish(change);
+            }
+            if let Some(change) = timeline_change {
+                events.timeline.publish(change);
+            }
+        }
+        // Children release before their parent; all release callbacks see their resources.
+        if let Some(state) = timeline_change.and_then(|c| c.exited) {
+            exit_scope(world, state, self);
+        }
+        if let Some(state) = round_change.and_then(|c| c.exited) {
+            exit_scope(world, state, self);
+        }
+        if let Some(state) = match_change.and_then(|c| c.exited) {
+            exit_scope(world, state, self);
+        }
+        if let Some(state) = timeline_change.and_then(|c| c.exited) {
+            retire_scope(world, state);
+        }
+        if let Some(state) = round_change.and_then(|c| c.exited) {
+            retire_scope(world, state);
+        }
+        if let Some(state) = match_change.and_then(|c| c.exited) {
+            retire_scope(world, state);
+        }
+        if let Some(state) = match_change.and_then(|c| c.entered) {
+            enter_scope(world, state, self);
+        }
+        if let Some(state) = round_change.and_then(|c| c.entered) {
+            enter_scope(world, state, self);
+        }
+        if let Some(state) = timeline_change.and_then(|c| c.entered) {
+            enter_scope(world, state, self);
+        }
+        runtime_contracts::scope::ScopeBoundaries::from_transitions(match_change, timeline_change)
+    }
+}
+
+fn scope_label<S: ScopeValue>(scope: &S) -> String {
     if TypeId::of::<S>() == TypeId::of::<Timeline>() {
         "Timeline".to_owned()
     } else {
@@ -195,18 +288,33 @@ fn scope_label<S: States>(scope: &S) -> String {
     }
 }
 
-fn configure_scope<S: States>(app: &mut App, scope: S) {
-    app.configure_sets(
-        OnEnter(scope.clone()),
-        (ScopeSet::Install, ScopeSet::Derive, ScopeSet::Announce).chain(),
-    )
-    .add_systems(
-        OnEnter(scope.clone()),
-        (move |world: &mut World| install_scope::<S>(world, &scope)).in_set(ScopeSet::Install),
-    );
+fn exit_scope<S: ScopeValue>(world: &mut World, state: S, hooks: &LifecycleRuntime) {
+    let callbacks = hooks
+        .exit
+        .iter()
+        .filter(|(scope, _)| *scope == state.key())
+        .map(|(_, run)| *run);
+    for run in callbacks {
+        run(world);
+    }
+    world.despawn_all_where::<&ScopedEntity<S>, bevy_ecs::query::Allow<bevy_ecs::entity_disabling::Disabled>>(|owner| owner.0 == state);
 }
 
-fn install_scope<S: States>(world: &mut World, scope: &S) {
+fn enter_scope<S: ScopeValue>(world: &mut World, state: S, hooks: &LifecycleRuntime) {
+    install_scope(world, &state);
+    for phase in [ScopeEnterPhase::Derive, ScopeEnterPhase::Announce] {
+        let callbacks = hooks
+            .enter
+            .iter()
+            .filter(|(scope, when, _)| *scope == state.key() && *when == phase)
+            .map(|(_, _, run)| *run);
+        for run in callbacks {
+            run(world);
+        }
+    }
+}
+
+fn install_scope<S: ScopeValue>(world: &mut World, scope: &S) {
     let label = scope_label(scope);
     let actions: Vec<_> = world
         .resource::<ScopeRegistry>()
@@ -220,53 +328,41 @@ fn install_scope<S: States>(world: &mut World, scope: &S) {
     }
 }
 
-fn retire_state<S: States>(
-    world: &mut World,
-    mut cursor: Local<MessageCursor<StateTransitionEvent<S>>>,
-) {
-    let exited: Vec<_> = cursor
-        .read(world.resource::<Messages<StateTransitionEvent<S>>>())
-        .filter(|event| event.entered != event.exited || event.allow_same_state_transitions)
-        .filter_map(|event| event.exited.clone())
+fn retire_scope<S: ScopeValue>(world: &mut World, state: S) {
+    let label = scope_label(&state);
+    let actions: Vec<_> = world
+        .resource::<ScopeRegistry>()
+        .rows
+        .iter()
+        .rev()
+        .filter(|row| row.state == TypeId::of::<S>() && row.label == label)
+        .map(|row| {
+            (
+                row.lifecycle.retire,
+                row.lifecycle.present,
+                row.kind,
+                row.name,
+            )
+        })
         .collect();
-    for state in exited {
-        let label = scope_label(&state);
-        let actions: Vec<_> = world
-            .resource::<ScopeRegistry>()
-            .rows
-            .iter()
-            .rev()
-            .filter(|row| row.state == TypeId::of::<S>() && row.label == label)
-            .map(|row| {
-                (
-                    row.lifecycle.retire,
-                    row.lifecycle.present,
-                    row.kind,
-                    row.name,
-                )
-            })
-            .collect();
-        for (retire, present, kind, name) in &actions {
-            retire(world);
-            if matches!(kind, ScopeKind::Resource | ScopeKind::Staged) {
-                assert!(!present(world), "{name} survived scope exit");
-            }
+    for (retire, present, kind, name) in &actions {
+        retire(world);
+        if matches!(kind, ScopeKind::Resource | ScopeKind::Staged) {
+            assert!(!present(world), "{name} survived scope exit");
         }
-        if !actions.is_empty() {
-            world.resource_mut::<crate::Retiring>().mark_teardown();
-            let mut registry = world.resource_mut::<ScopeRegistry>();
-            registry.retirement_serial = registry.retirement_serial.wrapping_add(1);
-            registry.retired_resources = actions.len();
-        }
-        let mut entities = world.query_filtered::<&DespawnOnExit<S>, bevy::ecs::query::Allow<bevy::ecs::entity_disabling::Disabled>>();
-        assert!(
-            !entities.iter(world).any(|owner| owner.0 == state),
-            "scope entity survived exit of {label}"
-        );
+    }
+    if !actions.is_empty() {
+        world.resource_mut::<crate::Retiring>().mark_teardown();
+        let mut registry = world.resource_mut::<ScopeRegistry>();
+        registry.retirement_serial = registry.retirement_serial.wrapping_add(1);
+        registry.retired_resources = actions.len();
     }
 }
 
-fn verify_registry(world: &World) {
+pub fn verify_registry(world: &World) {
+    if !cfg!(debug_assertions) || !world.contains_resource::<ScopeRegistry>() {
+        return;
+    }
     for row in &world.resource::<ScopeRegistry>().rows {
         if matches!(row.kind, ScopeKind::Resource | ScopeKind::Staged) {
             assert!(
@@ -277,10 +373,8 @@ fn verify_registry(world: &World) {
                 row.label
             );
         }
-        let install_pending = matches!(
-            world.resource::<NextState<MatchScope>>(),
-            NextState::Pending(MatchScope::Live)
-        );
+        let install_pending =
+            world.resource::<LifecycleRequests>().scope == Some(MatchScope::Live);
         if !install_pending {
             assert!(
                 (row.lifecycle.staging_empty)(world),
@@ -305,18 +399,26 @@ pub fn discard_staging(world: &mut World) {
 
 pub trait ScopeApp {
     fn init_app<R: Resource + FromWorld>(&mut self) -> &mut Self;
-    fn scoped<R: Resource + FromWorld>(&mut self, scope: impl States) -> &mut Self;
-    fn staged<R: Resource>(&mut self, scope: impl States) -> &mut Self;
-    fn scoped_message<M: Message>(&mut self, scope: impl States) -> &mut Self;
+    fn on_scope_enter(
+        &mut self,
+        scope: impl ScopeValue,
+        phase: ScopeEnterPhase,
+        callback: fn(&mut World),
+    ) -> &mut Self;
+    fn on_scope_exit(&mut self, scope: impl ScopeValue, callback: fn(&mut World)) -> &mut Self;
+    fn scoped<R: Resource + FromWorld>(&mut self, scope: impl ScopeValue) -> &mut Self;
+    fn staged<R: Resource>(&mut self, scope: impl ScopeValue) -> &mut Self;
+    fn scoped_message<M: Message>(&mut self, scope: impl ScopeValue) -> &mut Self;
 }
 
 fn present<R: Resource>(world: &World) -> bool {
     world.contains_resource::<R>()
 }
-fn active<S: States>(world: &World, label: &str) -> bool {
+fn active<S: ScopeValue>(world: &World, label: &str) -> bool {
     world
-        .get_resource::<State<S>>()
-        .is_some_and(|state| scope_label(state.get()) == label)
+        .get_resource::<LifecycleState>()
+        .and_then(S::current)
+        .is_some_and(|state| scope_label(&state) == label)
 }
 fn install<R: Resource + FromWorld>(world: &mut World) {
     assert!(
@@ -373,7 +475,7 @@ fn empty(_: &World) -> bool {
     true
 }
 
-fn register<R: 'static, S: States>(
+fn register<R: 'static, S: ScopeValue>(
     app: &mut App,
     scope: S,
     kind: ScopeKind,
@@ -416,10 +518,35 @@ fn register<R: 'static, S: States>(
 }
 
 impl ScopeApp for App {
+    fn on_scope_enter(
+        &mut self,
+        scope: impl ScopeValue,
+        phase: ScopeEnterPhase,
+        callback: fn(&mut World),
+    ) -> &mut Self {
+        if !self.is_plugin_added::<ScopePlugin>() {
+            self.add_plugins(ScopePlugin);
+        }
+        self.world_mut()
+            .resource_mut::<LifecycleRuntime>()
+            .enter
+            .push((scope.key(), phase, callback));
+        self
+    }
+    fn on_scope_exit(&mut self, scope: impl ScopeValue, callback: fn(&mut World)) -> &mut Self {
+        if !self.is_plugin_added::<ScopePlugin>() {
+            self.add_plugins(ScopePlugin);
+        }
+        self.world_mut()
+            .resource_mut::<LifecycleRuntime>()
+            .exit
+            .push((scope.key(), callback));
+        self
+    }
     fn init_app<R: Resource + FromWorld>(&mut self) -> &mut Self {
         self.init_resource::<R>()
     }
-    fn scoped<R: Resource + FromWorld>(&mut self, scope: impl States) -> &mut Self {
+    fn scoped<R: Resource + FromWorld>(&mut self, scope: impl ScopeValue) -> &mut Self {
         register::<R, _>(
             self,
             scope,
@@ -434,7 +561,7 @@ impl ScopeApp for App {
         );
         self
     }
-    fn staged<R: Resource>(&mut self, scope: impl States) -> &mut Self {
+    fn staged<R: Resource>(&mut self, scope: impl ScopeValue) -> &mut Self {
         register::<R, _>(
             self,
             scope,
@@ -449,7 +576,7 @@ impl ScopeApp for App {
         );
         self.init_resource::<Staging<R>>()
     }
-    fn scoped_message<M: Message>(&mut self, scope: impl States) -> &mut Self {
+    fn scoped_message<M: Message>(&mut self, scope: impl ScopeValue) -> &mut Self {
         register::<Messages<M>, _>(
             self,
             scope,
@@ -511,7 +638,7 @@ fn install_optional_staged<R: Resource>(world: &mut World) {
 
 pub fn insert<R: Resource>(world: &mut World, value: R, scope: MatchScope) {
     assert_eq!(
-        *world.resource::<State<MatchScope>>().get(),
+        world.resource::<LifecycleState>().scope,
         scope,
         "{} inserted outside its scope",
         type_name::<R>()
@@ -568,5 +695,114 @@ fn capture_census(world: &mut World) {
         .zip(live)
     {
         row.live = live;
+    }
+}
+
+#[cfg(test)]
+mod native_lifecycle_bridge_tests {
+    use super::*;
+    #[derive(Resource, Default)]
+    struct LiveValue;
+
+    #[test]
+    fn native_lifecycle_drives_scope_install_and_retirement() {
+        let mut app = App::new();
+        app.scoped::<LiveValue>(MatchScope::Live);
+        let mut owner = LifecycleRuntime::take(app.world_mut());
+        app.world_mut()
+            .resource_mut::<LifecycleRequests>()
+            .request_scope(MatchScope::Live);
+        owner.commit(app.world_mut());
+        assert!(app.world().contains_resource::<LiveValue>());
+        assert_eq!(
+            app.world().resource::<LifecycleState>().scope,
+            MatchScope::Live
+        );
+        app.world_mut()
+            .resource_mut::<LifecycleRequests>()
+            .request_round(RoundPhase::Playing);
+        owner.commit(app.world_mut());
+        assert_eq!(
+            app.world().resource::<LifecycleState>().round,
+            Some(RoundPhase::Playing)
+        );
+        app.world_mut()
+            .resource_mut::<LifecycleRequests>()
+            .request_scope(MatchScope::Absent);
+        owner.commit(app.world_mut());
+        assert!(!app.world().contains_resource::<LiveValue>());
+        assert_eq!(app.world().resource::<LifecycleState>().round, None);
+    }
+
+    #[derive(Resource, Default)]
+    struct TimelineValue;
+    #[derive(Resource, Default)]
+    struct Trace(Vec<&'static str>);
+
+    #[test]
+    fn restart_and_parent_exit_have_explicit_ownership_order() {
+        let mut app = App::new();
+        app.init_resource::<Trace>()
+            .scoped::<LiveValue>(MatchScope::Live)
+            .scoped::<TimelineValue>(Timeline::Live)
+            .on_scope_enter(MatchScope::Live, ScopeEnterPhase::Derive, |world| {
+                assert!(world.contains_resource::<LiveValue>());
+                world.resource_mut::<Trace>().0.push("match enter");
+            })
+            .on_scope_enter(Timeline::Live, ScopeEnterPhase::Derive, |world| {
+                assert!(world.contains_resource::<TimelineValue>());
+                world.resource_mut::<Trace>().0.push("timeline enter");
+            })
+            .on_scope_exit(Timeline::Live, |world| {
+                assert!(world.contains_resource::<TimelineValue>());
+                world.resource_mut::<Trace>().0.push("timeline exit");
+            })
+            .on_scope_exit(MatchScope::Live, |world| {
+                assert!(world.contains_resource::<LiveValue>());
+                world.resource_mut::<Trace>().0.push("match exit");
+            });
+        let world = app.world_mut();
+        let mut owner = LifecycleRuntime::take(world);
+        world
+            .resource_mut::<LifecycleRequests>()
+            .request_scope(MatchScope::Live);
+        owner.commit(world);
+        let match_entity = world.spawn(ScopedEntity(MatchScope::Live)).id();
+        let timeline_entity = world.spawn(ScopedEntity(Timeline::Live)).id();
+        world
+            .resource_mut::<LifecycleRequests>()
+            .request_timeline(Timeline::Live);
+        owner.commit(world);
+        assert!(world.contains_resource::<TimelineValue>());
+        assert!(world.get_entity(match_entity).is_ok());
+        assert!(world.get_entity(timeline_entity).is_err());
+        let mut cursor = TransitionCursor::default();
+        assert!(
+            world
+                .resource::<LifecycleEvents>()
+                .timeline
+                .read(&mut cursor)
+                .any(|change| change.exited == Some(Timeline::Live)
+                    && change.entered == Some(Timeline::Live)
+                    && change.allow_same_state_transitions)
+        );
+        world
+            .resource_mut::<LifecycleRequests>()
+            .request_scope(MatchScope::Absent);
+        owner.commit(world);
+        assert!(!world.contains_resource::<LiveValue>());
+        assert!(!world.contains_resource::<TimelineValue>());
+        assert!(world.get_entity(match_entity).is_err());
+        assert_eq!(
+            world.resource::<Trace>().0,
+            [
+                "match enter",
+                "timeline enter",
+                "timeline exit",
+                "timeline enter",
+                "timeline exit",
+                "match exit",
+            ]
+        );
     }
 }

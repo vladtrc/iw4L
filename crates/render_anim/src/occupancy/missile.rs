@@ -1,6 +1,10 @@
+use frame::pose::LocalPose;
 use frame::ScopeApp;
+use render_scene::camera_state::SceneVisibility;
 
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
+use glam::prelude::*;
 
 use crate::anim::scene_submission::{AnimDObjSceneSkels, AnimDObjSceneSubmission, AnimSceneSubmit};
 use crate::anim::xmodel_pose::PosedModelSurface;
@@ -136,7 +140,7 @@ pub fn missile_lighting_atlas<'a>(
     atlas.or(scene_atlas)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct MissileSceneProducer<'w, 's> {
     level: Option<Res<'w, net::ClientLevel>>,
     occupancy: ResMut<'w, MissileOccupancy>,
@@ -158,8 +162,8 @@ struct MissileSceneProducer<'w, 's> {
         (
             Entity,
             &'static WorldScriptModelInstance,
-            &'static Transform,
-            &'static Visibility,
+            &'static LocalPose,
+            &'static SceneVisibility,
         ),
     >,
 }
@@ -168,8 +172,8 @@ impl MissileSceneProducer<'_, '_> {
     fn produce(
         &mut self,
         presented: Option<Res<net::PresentedSnapshot>>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
-        projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+        projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
         cg_clock: Option<Res<net::FrameClock>>,
         local: Option<Res<net::LocalPresentClient>>,
     ) {
@@ -192,7 +196,8 @@ impl MissileSceneProducer<'_, '_> {
             .as_ref()
             .map(|w| w.registry())
             .filter(|reg| !reg.is_empty());
-        let catalog = missile_pose_catalog(projectile_meshes.as_deref());
+        let catalog =
+            missile_pose_catalog(projectile_meshes.as_deref().map(|state| &state.projectiles));
         let Some(catalog) = catalog else {
             return;
         };
@@ -281,7 +286,7 @@ impl MissileSceneProducer<'_, '_> {
             });
         }
         for (entity, owner, transform, visibility) in &self.script_models {
-            if *visibility == Visibility::Hidden {
+            if *visibility == SceneVisibility::Hidden {
                 continue;
             }
             let Some(entnum) = owner.gentity_number.map(u32::from) else {
@@ -342,8 +347,8 @@ impl MissileSceneProducer<'_, '_> {
 fn occupy_missile_scene_ents(
     mut producer: MissileSceneProducer,
     presented: Option<Res<net::PresentedSnapshot>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
+    projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     cg_clock: Option<Res<net::FrameClock>>,
     local: Option<Res<net::LocalPresentClient>>,
 ) {
@@ -378,14 +383,15 @@ fn publish_missile_dobj_poses(
 
 fn pose_missiles(
     occupancy: Res<MissileOccupancy>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+    projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     gfx: Res<HostGfxScene>,
     prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
     mut product: ResMut<MissilePoseProduct>,
     mut last_probe: Local<Option<(usize, bool, usize)>>,
 ) {
     product.rows.clear();
-    let catalog = missile_pose_catalog(projectile_meshes.as_deref());
+    let catalog =
+        missile_pose_catalog(projectile_meshes.as_deref().map(|state| &state.projectiles));
     let Some(catalog) = catalog else {
         return;
     };
@@ -452,7 +458,7 @@ fn pose_missiles(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 struct MissileDrawPublisher<'w, 's> {
     plan: ResMut<'w, MissileDrawPlan>,
     lighting_requests: ResMut<'w, ModelLightingRequests>,
@@ -466,7 +472,7 @@ impl MissileDrawPublisher<'_, '_> {
     fn publish(
         mut self,
         product: Res<MissilePoseProduct>,
-        projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+        projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
         atlas: Option<Res<WorldModelLightingAtlas>>,
         tess: Option<Res<TessMaterials>>,
         facts: Res<WorldPresentFacts>,
@@ -479,7 +485,8 @@ impl MissileDrawPublisher<'_, '_> {
         staging.clear_rebuild();
         self.draws.clear();
         self.owners.clear();
-        let catalog = missile_pose_catalog(projectile_meshes.as_deref());
+        let catalog =
+            missile_pose_catalog(projectile_meshes.as_deref().map(|state| &state.projectiles));
         let atlas_ref = missile_lighting_atlas(atlas.as_deref(), None);
         if catalog.is_none() || atlas_ref.is_none() || !facts.spawned || tess.is_none() {
             self.plan
@@ -562,7 +569,7 @@ impl MissileDrawPublisher<'_, '_> {
 fn append_missile_draws(
     publisher: MissileDrawPublisher,
     product: Res<MissilePoseProduct>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
+    projectile_meshes: Option<Res<frame::FrameValue<assets::PreparedModelContent>>>,
     atlas: Option<Res<WorldModelLightingAtlas>>,
     tess: Option<Res<TessMaterials>>,
     facts: Res<WorldPresentFacts>,
@@ -573,7 +580,7 @@ fn append_missile_draws(
 
 pub(crate) fn missile_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4 {
     let [pitch, yaw, roll] = angles;
-    Transform {
+    LocalPose(frame::pose::LocalPoseValue {
         translation: Vec3::from_array(origin),
         rotation: Quat::from_euler(
             EulerRot::ZYX,
@@ -582,6 +589,6 @@ pub(crate) fn missile_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Ma
             roll.to_radians(),
         ),
         scale: Vec3::ONE,
-    }
+    })
     .to_matrix()
 }

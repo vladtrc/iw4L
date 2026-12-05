@@ -1,4 +1,4 @@
-use bevy::math::{Mat4, Vec3};
+use glam::{Mat4, Vec3};
 use render_material::{
     MaterialGenerationId, RuntimeArgumentBinding, RuntimeCodeSources, RuntimeMaterialCatalog,
 };

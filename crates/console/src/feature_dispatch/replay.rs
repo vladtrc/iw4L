@@ -6,11 +6,12 @@ use ::replay::{
     CLIP_DEMO_FILE, CLIP_DUMP_FILE, CLIP_MANIFEST_FILE, ClipRing, MatchRecordIdentity, Recording,
     ReplaySession,
 };
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use frame::{LaunchIdentity, RuntimeRole};
 use net::{AuthorityClock, AuthorityWorld, PresentedSnapshot};
 
-use crate::{ConsoleCommand, ConsoleDispatch, ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::{ConsoleDispatch, ConsoleLine, ConsoleSettings, ConsoleState};
 
 use super::state_dump::{
     audio_dump_section, persist_bytes_atomic, portal_dump_section, state_dump_body,
@@ -22,13 +23,13 @@ use super::state_dump::{
     reason = "Bevy system parameters keep scheduler resource access explicit."
 )]
 pub(crate) fn route_replay_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut output: (
         ResMut<ConsoleState>,
         Res<ConsoleSettings>,
         ResMut<ConsoleLine>,
     ),
-    (identity, merged): (Option<Res<LaunchIdentity>>, Option<Res<assets::MergedMap>>),
+    (identity, merged): (Option<Res<LaunchIdentity>>, Option<Res<frame::FrameValue<assets::MergedMap>>>),
     mut recorder: ResMut<ReplaySession>,
     audio: (
         Option<Res<audio::AudioReady>>,
@@ -56,7 +57,7 @@ pub(crate) fn route_replay_commands(
         Option<Res<render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>>,
         Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
         Option<Res<render::diag::render_frame_diag::RenderFrameDiag>>,
-        Option<Res<bevy::render::renderer::RenderDevice>>,
+        Option<Res<render_scene::NativeDevice>>,
         Option<Res<render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>>,
     ),
 ) {
@@ -122,7 +123,7 @@ pub(crate) fn route_replay_commands(
                     Err(error) => {
                         echo(format!("render: {error}"), console, line);
                         if std::env::var_os("IW4L_FILM_BATCH").is_some() {
-                            commands.write_message(AppExit::error());
+                            commands.queue(|world: &mut World| world.resource::<frame::ExitRequests>().request(1));
                         }
                         continue;
                     }
@@ -158,7 +159,7 @@ pub(crate) fn route_replay_commands(
                     Err(error) => {
                         echo(format!("render: {error}"), console, line);
                         if std::env::var_os("IW4L_FILM_BATCH").is_some() {
-                            commands.write_message(AppExit::error());
+                            commands.queue(|world: &mut World| world.resource::<frame::ExitRequests>().request(1));
                         }
                     }
                 }
@@ -283,7 +284,7 @@ pub(crate) fn route_replay_commands(
                     audio.4.as_deref(),
                 );
                 audio_section.push_str(&portal_dump_section(
-                    merged.as_deref(),
+                    merged.as_ref().map(|m| &m.value),
                     portal.0.as_deref(),
                     portal.1.as_deref(),
                     portal.2.as_deref(),
@@ -292,7 +293,7 @@ pub(crate) fn route_replay_commands(
                 ));
                 match save_clip_package(
                     identity,
-                    merged.as_deref(),
+                    merged.as_ref().map(|m| &m.value),
                     *role,
                     authority.as_deref().filter(|_| role.runs_authority()),
                     level,

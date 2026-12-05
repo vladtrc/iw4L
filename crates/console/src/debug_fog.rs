@@ -1,5 +1,6 @@
 use crate::ConsoleCommand;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 use render_frontend::assemble::drawsurf::fog::{FogDvars, MapFrameFog};
 use render_frontend::prepare::scene::view_parms::PreparedSceneView;
 
@@ -232,7 +233,7 @@ fn execute(
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
+    mut commands: crate::ConsoleCommandReader,
     mut dvars: ResMut<FogDvars>,
     mut map: Option<ResMut<MapFrameFog>>,
     clock: Option<Res<net::FrameClock>>,

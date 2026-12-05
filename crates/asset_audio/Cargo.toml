@@ -12,7 +12,6 @@ asset_transport.workspace = true
 asset_iw4.workspace = true
 fastfile_iw4.workspace = true
 diag.workspace = true
-bevy_ecs.workspace = true
 blake3 = "=1.8.5"
 
 [lints]

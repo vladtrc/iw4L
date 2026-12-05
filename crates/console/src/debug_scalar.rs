@@ -68,11 +68,11 @@ macro_rules! debug_scalars {
         }
 
         pub(crate) fn route(
-            mut commands: bevy::prelude::MessageReader<$crate::ConsoleCommand>,
-            mut dvars: bevy::prelude::ResMut<$ty>,
-            mut console: bevy::prelude::ResMut<$crate::ConsoleState>,
-            settings: bevy::prelude::Res<$crate::ConsoleSettings>,
-            mut line: bevy::prelude::ResMut<$crate::ConsoleLine>,
+            mut commands: $crate::ConsoleCommandReader,
+            mut dvars: bevy_ecs::prelude::ResMut<$ty>,
+            mut console: bevy_ecs::prelude::ResMut<$crate::ConsoleState>,
+            settings: bevy_ecs::prelude::Res<$crate::ConsoleSettings>,
+            mut line: bevy_ecs::prelude::ResMut<$crate::ConsoleLine>,
         ) {
             for cmd in commands.read() {
                 let name = cmd.name.as_str();

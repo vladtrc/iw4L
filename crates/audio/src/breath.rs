@@ -1,5 +1,5 @@
 use asset_core::FamilyId;
-use bevy::prelude::*;
+use bevy_ecs::prelude::*;
 use net::{LocalPresentClient, PresentedSnapshot};
 use playerstate_iw4::{breath_hold_time_ms, weap_flags};
 
@@ -21,7 +21,7 @@ pub(crate) struct BreathSources {
     next_version: u64,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
+#[derive(bevy_ecs::system::SystemParam)]
 pub(crate) struct BreathPlayer<'w> {
     bank: Option<Res<'w, crate::SoundBank>>,
     runtime: Res<'w, crate::AudioRuntime>,
@@ -36,7 +36,7 @@ impl BreathPlayer<'_> {
         died: &mut MessageReader<frame::LifeEnded>,
         presented: Option<Res<PresentedSnapshot>>,
         local: Option<Res<LocalPresentClient>>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
+        weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
         view: Option<Res<frame::ViewSubject>>,
         screen: Option<Res<frame::AppScreen>>,
     ) {
@@ -197,7 +197,7 @@ impl BreathPlayer<'_> {
 pub(crate) fn update(
     presented: Option<Res<PresentedSnapshot>>,
     local: Option<Res<LocalPresentClient>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
+    weapons: Option<Res<frame::FrameValue<assets::PreparedWeapons>>>,
     view: Option<Res<frame::ViewSubject>>,
     screen: Option<Res<frame::AppScreen>>,
     mut died: MessageReader<frame::LifeEnded>,

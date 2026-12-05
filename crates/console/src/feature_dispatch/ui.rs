@@ -1,12 +1,13 @@
 use ::ui::UiDraw;
-use bevy::prelude::*;
+use bevy_app::prelude::*;
+use bevy_ecs::prelude::*;
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::{ConsoleLine, ConsoleSettings, ConsoleState};
 
 use super::state_dump::StateDumpWriter;
 
 pub(crate) fn route_ui_commands(
-    mut events: MessageReader<ConsoleCommand>,
+    mut events: crate::ConsoleCommandReader,
     mut output: (
         ResMut<ConsoleState>,
         Res<ConsoleSettings>,
@@ -16,7 +17,7 @@ pub(crate) fn route_ui_commands(
     mut game_settings: ResMut<frame::GameSettings>,
     menus: hud::MenuState<'_>,
     dump: StateDumpWriter,
-    mut menu_requests: MessageWriter<frame::UiMenuRequest>,
+    mut menu_requests: ResMut<frame::UiQueue<frame::UiMenuRequest>>,
 ) {
     let (console, settings, line) = &mut output;
     let capacity = settings.log_capacity;

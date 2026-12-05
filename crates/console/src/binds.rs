@@ -2,11 +2,9 @@ use input_iw4::{ClientInput, command_id_lookup, command_name, key_event};
 
 use std::collections::HashMap;
 
-use bevy::input::ButtonInput;
-use bevy::input::gamepad::{Gamepad, GamepadButton};
-use bevy::input::keyboard::KeyCode;
-use bevy::input::mouse::{MouseButton, MouseScrollUnit};
-use bevy::prelude::Resource;
+use bevy_ecs::prelude::Resource;
+use frame::controller::{Gamepad, GamepadButton};
+use frame::input::{Buttons, KeyCode, MouseButton, MouseScrollUnit};
 
 pub const DEFAULT_CONTROLS: &str = include_str!("../assets/default_controls.cfg");
 
@@ -261,13 +259,13 @@ pub(crate) fn wheel_detents(unit: MouseScrollUnit, y: f32, carry: &mut f32) -> i
 }
 
 pub struct BindInputs<'a> {
-    pub keys: &'a ButtonInput<KeyCode>,
-    pub mouse: &'a ButtonInput<MouseButton>,
+    pub keys: &'a Buttons<KeyCode>,
+    pub mouse: &'a Buttons<MouseButton>,
     pub pad: Option<&'a Gamepad>,
 }
 
 impl<'a> BindInputs<'a> {
-    pub fn new(keys: &'a ButtonInput<KeyCode>, mouse: &'a ButtonInput<MouseButton>) -> Self {
+    pub fn new(keys: &'a Buttons<KeyCode>, mouse: &'a Buttons<MouseButton>) -> Self {
         Self {
             keys,
             mouse,

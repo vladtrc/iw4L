@@ -4,17 +4,82 @@ pub struct ConsoleEditor {
 
     pub caret: usize,
     pub selected: usize,
+    pub anchor: Option<usize>,
 }
 
 impl ConsoleEditor {
     pub fn insert(&mut self, text: &str) {
+        self.delete_selection();
         let byte = char_byte(&self.line, self.caret);
         self.line.insert_str(byte, text);
         self.caret += text.chars().count();
         self.selected = 0;
     }
 
+    pub fn selection(&self) -> Option<(usize, usize)> {
+        let anchor = self.anchor?;
+        let range = (anchor.min(self.caret), anchor.max(self.caret));
+        (range.0 != range.1).then_some(range)
+    }
+
+    pub fn selected_text(&self) -> Option<&str> {
+        let (lo, hi) = self.selection()?;
+        Some(&self.line[char_byte(&self.line, lo)..char_byte(&self.line, hi)])
+    }
+
+    pub fn move_to(&mut self, caret: usize, extend: bool) {
+        if extend {
+            self.anchor.get_or_insert(self.caret);
+        } else {
+            self.anchor = None;
+        }
+        self.caret = caret.min(self.line.chars().count());
+        self.selected = 0;
+    }
+
+    pub fn move_horizontal(&mut self, right: bool, extend: bool) {
+        let caret = if let Some((lo, hi)) = self.selection().filter(|_| !extend) {
+            if right { hi } else { lo }
+        } else if right {
+            self.caret.saturating_add(1)
+        } else {
+            self.caret.saturating_sub(1)
+        };
+        self.move_to(caret, extend);
+    }
+
+    pub fn delete_selection(&mut self) -> bool {
+        let Some((lo, hi)) = self.selection() else {
+            self.anchor = None;
+            return false;
+        };
+        self.line
+            .replace_range(char_byte(&self.line, lo)..char_byte(&self.line, hi), "");
+        self.caret = lo;
+        self.anchor = None;
+        self.selected = 0;
+        true
+    }
+
+    pub fn erase(&mut self, backward: bool) {
+        if self.delete_selection() {
+            return;
+        }
+        let (lo, hi) = if backward {
+            (self.caret.saturating_sub(1), self.caret)
+        } else {
+            (self.caret, (self.caret + 1).min(self.line.chars().count()))
+        };
+        self.line
+            .replace_range(char_byte(&self.line, lo)..char_byte(&self.line, hi), "");
+        self.caret = lo;
+        self.selected = 0;
+    }
+
     pub fn kill_word(&mut self) {
+        if self.delete_selection() {
+            return;
+        }
         if self.caret == 0 {
             return;
         }
@@ -59,6 +124,7 @@ impl ConsoleEditor {
         if suggestions.is_empty() {
             return false;
         }
+        self.anchor = None;
         let value = &suggestions[self.selected % suggestions.len()];
         let (start, end) = token_bounds(&self.line, self.caret);
         let a = char_byte(&self.line, start);
@@ -73,6 +139,7 @@ impl ConsoleEditor {
     }
 
     pub fn take(&mut self) -> String {
+        self.anchor = None;
         self.caret = 0;
         self.selected = 0;
         std::mem::take(&mut self.line)
@@ -97,4 +164,35 @@ fn token_bounds(value: &str, caret: usize) -> (usize, usize) {
         end += 1;
     }
     (start, end)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unicode_selection_and_replacement() {
+        let mut editor = ConsoleEditor::default();
+        editor.insert("aé漢z");
+        editor.move_to(1, false);
+        editor.move_to(3, true);
+        assert_eq!(editor.selected_text(), Some("é漢"));
+        editor.insert("!");
+        assert_eq!(editor.line, "a!z");
+        assert_eq!(editor.caret, 2);
+        editor.erase(true);
+        assert_eq!(editor.line, "az");
+        editor.erase(false);
+        assert_eq!(editor.line, "a");
+    }
+
+    #[test]
+    fn arrows_collapse_selection() {
+        let mut editor = ConsoleEditor::default();
+        editor.insert("abcd");
+        editor.move_to(1, true);
+        editor.move_horizontal(false, false);
+        assert_eq!(editor.caret, 1);
+        assert!(editor.selection().is_none());
+    }
 }
