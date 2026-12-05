@@ -70,7 +70,7 @@ impl WindowResolution {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct Window {
     pub title: String,
     pub resolution: WindowResolution,
@@ -165,8 +165,7 @@ impl NativeWindowId {
     pub const PRIMARY: Self = Self(1);
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct WindowRuntime {
     pub id: NativeWindowId,
     pub window: Window,
@@ -174,6 +173,23 @@ pub struct WindowRuntime {
 }
 
 impl WindowRuntime {
+    pub fn apply_controls(&mut self, requested: &Self) {
+        let next = &requested.window;
+        self.window.title.clone_from(&next.title);
+        self.window.mode = next.mode;
+        self.window
+            .resolution
+            .set_physical_resolution(next.physical_width(), next.physical_height());
+        self.window.present_mode = next.present_mode;
+        self.window.composite_alpha_mode = next.composite_alpha_mode;
+        self.window.desired_maximum_frame_latency = next.desired_maximum_frame_latency;
+        self.window.visible = next.visible;
+        self.window.resizable = next.resizable;
+        self.window.decorations = next.decorations;
+        self.window.transparent = next.transparent;
+        self.cursor = requested.cursor;
+    }
+
     pub fn primary(window: Window) -> Self {
         Self {
             id: NativeWindowId::PRIMARY,

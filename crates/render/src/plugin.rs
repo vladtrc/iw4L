@@ -1,11 +1,10 @@
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use frame::{ScopeApp, configure_render_sets};
+use frame::configure_render_sets;
 use net::ClientSet;
 
-use crate::diag::capture::{CaptureQueue, capture_frame, report_unwritten_captures};
-use crate::diag::frame_spans::register_frame_spans;
-use crate::diag::render_frame_diag::{register_render_frame_diag, sample_render_frame_diag};
+use crate::diag::capture::CaptureQueue;
+use crate::diag::render_frame_diag::register_render_frame_diag;
 
 pub struct RenderPlugin;
 
@@ -15,23 +14,15 @@ impl Plugin for RenderPlugin {
         app.add_plugins((
             render_anim::RenderAnimPlugin,
             render_fx::RenderFxPlugin,
-            render_scene::RenderScenePlugin,
+        ));
+        render_scene::register_scene(app);
+        app.add_plugins((
             render_frontend::RenderPreparePlugin,
             render_frontend::RenderAdaptersPlugin,
             render_frontend::RenderAssemblePlugin,
-            render_gpu::RenderGpuPlugin,
-        ))
-        .scoped::<render_gpu::InstalledRenderWorld>(frame::MatchScope::Live)
-        .scoped::<render_gpu::PublishedRenderFrame>(frame::MatchScope::Live)
-        .add_systems(
-            PostUpdate,
-            (
-                stamp_gpu_submit_ready,
-                crate::extract::seal_render_frame.in_set(frame::InMatch),
-            )
-                .chain()
-                .after(frame::RenderSet::FrontendAssemble),
-        )
+        ));
+        crate::native_adapter::register_gpu(app.world_mut());
+        app.init_resource::<crate::native_adapter::PublishedRenderFrame>()
         .add_systems(
             Update,
             (
@@ -44,43 +35,31 @@ impl Plugin for RenderPlugin {
         );
 
         crate::diag::acceptance::register_acceptance_systems(app);
-        register_render_frame_diag(app);
+        register_render_frame_diag(app.world_mut());
         crate::resolution::register(app);
-        app.add_systems(Update, sample_render_frame_diag.in_set(ClientSet::Diag));
-        register_frame_spans(app);
-        app.init_resource::<CaptureQueue>().add_systems(
-            Update,
-            (capture_frame, report_unwritten_captures)
-                .chain()
-                .in_set(ClientSet::Diag),
-        );
-        if let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) {
-            render_app
-                .driver_mut()
-                .transfer_products = Some(transfer_products);
-        }
+        app.init_resource::<CaptureQueue>();
+        crate::native_adapter::register_products_transfer(app.world_mut(), transfer_products);
     }
 }
 
-fn transfer_products(main: &mut World, render: &mut World) {
+fn transfer_products(main: &mut World, render: &mut render_gpu::NativeRenderShared) {
     extract_gpu_load_progress(main, render);
     crate::extract::extract_exact_colour(main, render);
     crate::extract::extract_image_handles(main, render);
     crate::extract::extract_postfx(main, render);
-    crate::extract::extract_model_lighting_tiles(main, render);
     if render_gpu::geometry_diagnostic_enabled() {
         crate::extract::extract_geometry(main, render);
     }
 }
 
-fn extract_gpu_load_progress(main_world: &mut World, render: &World) {
-    let working_set = render.resource::<render_gpu::ColourWorkingSet>();
-    let warmup = render.resource::<render_gpu::WorldPipelineWarmup>();
-    let skin_failure = render.resource::<render_scene::SkinFailure>();
-    let present_ack = render.resource::<render_scene::WorldPresentAck>();
+fn extract_gpu_load_progress(main_world: &mut World, render: &render_gpu::NativeRenderShared) {
+    let working_set = &render.working_set;
+    let warmup = &render.warmup;
+    let skin_failure = &render.skin_failure;
+    let present_ack = &render.present_ack;
     use render_frontend::prepare::scene::world_gpu::{GpuLoadProgress, OverlayWarmup};
 
-    *main_world.resource_mut::<render_gpu::ColourWorkingSet>() = *working_set;
+    **main_world.resource_mut::<crate::native_adapter::ColourWorkingSet>() = *working_set;
     let Some(mut progress) = main_world.get_resource_mut::<GpuLoadProgress>() else {
         return;
     };
@@ -95,23 +74,6 @@ fn extract_gpu_load_progress(main_world: &mut World, render: &World) {
     };
     progress.working_hits = working_set.hits;
     progress.working_not_ready = working_set.pipeline_not_ready;
-}
-
-fn stamp_gpu_submit_ready(
-    demand: Option<Res<render_frontend::prepare::scene::world_gpu::GpuSubmitDemand>>,
-    mut ready: ResMut<render_gpu::GpuSubmitReady>,
-) {
-    let Some(demand) = demand.as_ref() else {
-        *ready = render_gpu::GpuSubmitReady::default();
-        return;
-    };
-    *ready = render_gpu::GpuSubmitReady {
-        warm_pipelines: demand.warm_pipelines,
-        overlay_gpu_wait: demand.overlay_gpu_wait,
-        pipeline_world_materials: demand.pipeline_world_materials.clone(),
-        pipeline_smodel_materials: demand.pipeline_smodel_materials.clone(),
-        pipeline_demand_revision: demand.pipeline_demand_revision,
-    };
 }
 
 fn publish_overhead_posed_players(

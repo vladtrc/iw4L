@@ -1,5 +1,4 @@
 //! Value-level runtime contracts shared by independent CPU services.
-//! Bevy registration is a temporary opt-in for the legacy application shell.
 
 use master_protocol::ContentFamilies;
 use std::path::PathBuf;
@@ -10,7 +9,6 @@ pub use scope::{
     ScopeRequests, TeardownReason, Timeline,
 };
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum RuntimeRole {
     Listen,
@@ -32,7 +30,6 @@ impl RuntimeRole {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, Default)]
 pub struct LaunchIdentity {
     pub role_label: String,
@@ -41,7 +38,6 @@ pub struct LaunchIdentity {
     pub zone: String,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct WorldProducts(pub Option<u64>);
 
@@ -79,7 +75,6 @@ impl MatchKey {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapLoadApproved {
     pub match_key: MatchKey,
@@ -87,7 +82,6 @@ pub struct MapLoadApproved {
     pub profile: Option<asset_core::RuntimeProfile>,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MapLoadFailed {
     pub match_key: MatchKey,
@@ -95,7 +89,6 @@ pub struct MapLoadFailed {
     pub error: String,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Default, Debug)]
 pub struct UiMenuDvars {
     values: std::collections::HashMap<String, String>,
@@ -130,7 +123,6 @@ impl UiMenuDvars {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AssetFamilies(pub ContentFamilies);
 
@@ -234,3 +226,5 @@ pub mod pose;
 pub mod clock;
 
 pub mod collections;
+
+pub mod workers;

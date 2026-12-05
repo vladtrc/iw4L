@@ -607,10 +607,10 @@ fn drain_model_lighting_requests(
         .filter(|owner| matches!(owner, ModelLightingOwner::Glass(_)))
         .collect();
     let scene_atlas = scene.as_ref().and_then(|scene| {
-        Some(WorldModelLightingAtlas {
+        Some(WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue {
             image: scene.model_lighting_image.clone()?,
             dims: scene.model_lighting_dims?,
-        })
+        }))
     });
     let atlas = atlas.as_deref().or(scene_atlas.as_ref());
     let (Some(mut cache), Some(atlas)) = (cache, atlas) else {

@@ -134,7 +134,7 @@ impl Plugin for ClassSelectPlugin {
             .init_resource::<SessionClassStore>()
             .add_systems(
                 PostUpdate,
-                sync_class_select_overlay_to_screen.before(crate::layers::ApplyUiLayers),
+                sync_class_select_overlay_to_screen,
             )
             .add_systems(Update, warm_class_select_icons.in_set(ClientSet::Ui));
     }

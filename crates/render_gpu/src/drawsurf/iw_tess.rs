@@ -1,14 +1,12 @@
-use render_scene::NativeRenderContext as RenderContext;
-use render_scene::{NativeDevice, NativeQueue};
-use render_scene::{NativeSceneCamera, NativeView};
+use render_contracts::NativeRenderContext as RenderContext;
+use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
+use render_contracts::{NativeDevice, NativeQueue};
 use std::num::NonZeroU64;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::render_runtime::NativeRenderRegistration;
-use hud::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
+use super::{NativeRenderShared, NativeScenePass};
 use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
-use render_scene::FrameViewTarget as ViewTarget;
+use render_contracts::device::NativeGpuHandles;
+use render_contracts::hud_frame::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
 use std::collections::HashMap;
 use wgpu::*;
 
@@ -31,7 +29,6 @@ struct IwTessVertex {
     packed_normal: u32,
 }
 
-#[derive(Resource)]
 struct IwTessMeta {
     vb: Buffer,
     ib: Buffer,
@@ -83,10 +80,10 @@ struct ExtractedTessFrame {
     surface_h: f32,
     visible: bool,
     saved_screen_sequence: u64,
-    shellshock_screen: Option<hud::ShellshockScreen>,
+    shellshock_screen: Option<render_contracts::hud_frame::ShellshockScreen>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct ExtractedIwTess(ExtractedTessFrame);
 
 struct SavedScreenCopy {
@@ -97,14 +94,13 @@ struct SavedScreenCopy {
     size: Extent3d,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct SavedScreenGpu {
     copy: Option<SavedScreenCopy>,
     sequence: u64,
     captured: bool,
 }
 
-#[derive(Resource)]
 struct IwTessPipeline {
     shader: ShaderModule,
     modulate_layout: BindGroupLayout,
@@ -272,9 +268,8 @@ impl IwTessPipeline {
     }
 }
 
-fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
-    commands.insert_resource(IwTessPipeline::new(device.wgpu_device()));
-    commands.insert_resource(IwTessMeta {
+fn init_meta(device: &NativeDevice) -> IwTessMeta {
+    IwTessMeta {
         vb: create_tess_vb(&device),
         ib: create_tess_ib(&device),
         cpu_vb: GfxDynamicVertexBuffer::default(),
@@ -290,12 +285,10 @@ fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
         vb_wrote: false,
         ib_wrote: false,
         draws: Vec::new(),
-    });
+    }
 }
 
-pub(super) fn extract_iw_tess(main: &World, render: &mut World) {
-    let mut extracted = render.resource_mut::<ExtractedIwTess>();
-    let frame = main.resource::<HudTessGpuFrame>();
+fn extract_iw_tess(frame: &HudTessGpuFrame, extracted: &mut ExtractedIwTess) {
     extracted.0 = ExtractedTessFrame {
         vertices: frame
             .vertices
@@ -341,11 +334,11 @@ fn flush_tess_upload(
 }
 
 fn prepare_iw_tess(
-    extracted: Res<ExtractedIwTess>,
-    mut meta: ResMut<IwTessMeta>,
-    pipeline: Res<IwTessPipeline>,
-    device: Res<NativeDevice>,
-    queue: Res<NativeQueue>,
+    extracted: &ExtractedIwTess,
+    meta: &mut IwTessMeta,
+    pipeline: &IwTessPipeline,
+    device: &NativeDevice,
+    queue: &NativeQueue,
 ) {
     meta.draws.clear();
     meta.retired_vb.clear();
@@ -477,20 +470,18 @@ fn prepare_iw_tess(
     queue.write_buffer(&pipeline.params, 0, bytemuck::bytes_of(&coeffs));
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 struct IwTessResources<'w> {
-    device: Res<'w, NativeDevice>,
-    queue: Res<'w, NativeQueue>,
+    device: &'w NativeDevice,
+    queue: &'w NativeQueue,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 struct IwTessRecorder<'w> {
-    pipeline: ResMut<'w, IwTessPipeline>,
-    texture_table: ResMut<'w, super::texture_table::ExactTextureTable>,
-    blood: ResMut<'w, HudBloodGpu>,
-    saved: ResMut<'w, SavedScreenGpu>,
-    temporal: ResMut<'w, super::shellshock_screen::TemporalScreenGpu>,
-    temporal_pipeline: ResMut<'w, super::shellshock_screen::TemporalScreenPipeline>,
+    pipeline: &'w mut IwTessPipeline,
+    texture_table: &'w mut super::texture_table::ExactTextureTable,
+    blood: &'w mut HudBloodGpu,
+    saved: &'w mut SavedScreenGpu,
+    temporal: &'w mut super::shellshock_screen::TemporalScreenGpu,
+    temporal_pipeline: &'w mut super::shellshock_screen::TemporalScreenPipeline,
 }
 
 impl IwTessResources<'_> {
@@ -506,16 +497,15 @@ impl IwTessResources<'_> {
 
 impl IwTessRecorder<'_> {
     fn record(
-        mut self,
-        entity: Entity,
-        view: Query<(&ViewTarget, &NativeView)>,
-        extracted: Res<ExtractedIwTess>,
-        meta: Res<IwTessMeta>,
+        self,
+        view: &FrameCamera,
+        extracted: &ExtractedIwTess,
+        meta: &IwTessMeta,
         resources: IwTessResources,
-        mut context: RenderContext,
-        stages: Option<Res<SharedRenderStagesSlot>>,
+        context: &mut RenderContext,
+        stages: Option<&SharedRenderStagesSlot>,
     ) {
-        let Some((target, _extracted_view)) = view.get_inner(entity).ok() else {
+        let Some(target) = view.target.as_ref() else {
             return;
         };
         if let Ok(plate) = std::env::var("IW4L_FILM_HUD_PLATE") {
@@ -547,7 +537,7 @@ impl IwTessRecorder<'_> {
                 format,
                 device: resources.device.wgpu_device(),
                 queue: &resources.queue,
-                pipeline: &mut self.temporal_pipeline,
+                pipeline: self.temporal_pipeline,
                 encoder: context.command_encoder(),
             });
         if extracted.0.saved_screen_sequence != self.saved.sequence {
@@ -637,12 +627,8 @@ impl IwTessRecorder<'_> {
                     let Some(port) = self.blood.port.as_mut().filter(|_| blood_ready) else {
                         continue;
                     };
-                    let textures = port.textures(
-                        &mut self.texture_table,
-                        &resources.device,
-                        gpu_image,
-                        gpu_mask,
-                    );
+                    let textures =
+                        port.textures(self.texture_table, &resources.device, gpu_image, gpu_mask);
                     (
                         port.pipeline.clone(),
                         port.constants.clone(),
@@ -708,20 +694,7 @@ impl IwTessRecorder<'_> {
     }
 }
 
-fn draw_iw_tess(
-    In(entity): In<Entity>,
-    view: Query<(&ViewTarget, &NativeView)>,
-    extracted: Res<ExtractedIwTess>,
-    meta: Res<IwTessMeta>,
-    resources: IwTessResources,
-    context: RenderContext,
-    stages: Option<Res<SharedRenderStagesSlot>>,
-    recorder: IwTessRecorder,
-) {
-    recorder.record(entity, view, extracted, meta, resources, context, stages);
-}
-
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct HudBloodGpu {
     port: Option<super::hud_blood::BloodPortGpu>,
     refusal: Option<super::hud_blood::BloodGpuRefusal>,
@@ -738,12 +711,16 @@ impl HudBloodGpu {
 }
 
 fn prepare_saved_screen(
-    views: Query<&ViewTarget, With<NativeSceneCamera>>,
-    device: Res<NativeDevice>,
-    mut pipeline: ResMut<IwTessPipeline>,
-    mut saved: ResMut<SavedScreenGpu>,
+    views: &NativeFrameViews,
+    device: &NativeDevice,
+    pipeline: &mut IwTessPipeline,
+    saved: &mut SavedScreenGpu,
 ) {
-    let Some(target) = views.iter().next() else {
+    let Some(target) = views
+        .values()
+        .filter(|view| view.scene.is_some())
+        .find_map(|view| view.target.as_ref())
+    else {
         return;
     };
     let format = target.main_texture_format();
@@ -789,12 +766,12 @@ fn prepare_saved_screen(
 }
 
 fn prepare_hud_blood(
-    postfx: Res<super::postfx::ExtractedPostFx>,
-    extracted: Res<ExtractedIwTess>,
-    views: Query<&ViewTarget, With<NativeSceneCamera>>,
-    device: Res<NativeDevice>,
-    queue: Res<NativeQueue>,
-    mut gpu: ResMut<HudBloodGpu>,
+    views: &NativeFrameViews,
+    postfx: &super::postfx::ExtractedPostFx,
+    extracted: &ExtractedIwTess,
+    device: &NativeDevice,
+    queue: &NativeQueue,
+    gpu: &mut HudBloodGpu,
 ) {
     gpu.uploaded = false;
     let Some(blood) = postfx.blood.as_ref() else {
@@ -802,8 +779,9 @@ fn prepare_hud_blood(
         return;
     };
     let Some(format) = views
-        .iter()
-        .next()
+        .values()
+        .filter(|view| view.scene.is_some())
+        .find_map(|view| view.target.as_ref())
         .map(|target| target.main_texture_format())
     else {
         return;
@@ -845,22 +823,101 @@ fn prepare_hud_blood(
     }
 }
 
-pub(super) fn register(app: &mut App) {
-    super::shellshock_screen::register(app);
-    let Some(render_app) = NativeRenderRegistration::get(app) else {
-        return;
-    };
-    render_app
-        .init_resource::<ExtractedIwTess>()
-        .init_resource::<HudBloodGpu>()
-        .init_resource::<SavedScreenGpu>();
-    render_app
-        .passes_mut()
-        .hud = Some(|world, entity| {
-        world
-            .run_system_cached_with(draw_iw_tess, entity)
-            .expect("native hud pass");
-    });
+struct HudGpuState {
+    meta: IwTessMeta,
+    pipeline: IwTessPipeline,
+    blood: HudBloodGpu,
+    saved: SavedScreenGpu,
+    temporal: super::shellshock_screen::TemporalScreenGpu,
+    temporal_pipeline: super::shellshock_screen::TemporalScreenPipeline,
+}
+#[derive(Default)]
+struct HudPass {
+    extracted: ExtractedIwTess,
+    state: Option<HudGpuState>,
+}
+impl NativeScenePass for HudPass {
+    fn initialize(&mut self, gpu: &NativeGpuHandles) {
+        self.state = Some(HudGpuState {
+            meta: init_meta(&gpu.device),
+            pipeline: IwTessPipeline::new(gpu.device.wgpu_device()),
+            blood: Default::default(),
+            saved: Default::default(),
+            temporal: Default::default(),
+            temporal_pipeline: super::shellshock_screen::TemporalScreenPipeline::new(
+                gpu.device.wgpu_device(),
+            ),
+        });
+    }
+    fn transfer_hud(&mut self, frame: &HudTessGpuFrame) {
+        extract_iw_tess(frame, &mut self.extracted);
+    }
+    fn reset(&mut self) {
+        if let Some(state) = self.state.as_mut() {
+            state.temporal = Default::default();
+            state.saved = Default::default();
+        }
+    }
+    fn prepare(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        views: &NativeFrameViews,
+        gpu: &NativeGpuHandles,
+    ) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        prepare_iw_tess(
+            &self.extracted,
+            &mut state.meta,
+            &state.pipeline,
+            &gpu.device,
+            &gpu.queue,
+        );
+        prepare_hud_blood(
+            views,
+            &shared.postfx,
+            &self.extracted,
+            &gpu.device,
+            &gpu.queue,
+            &mut state.blood,
+        );
+        prepare_saved_screen(views, &gpu.device, &mut state.pipeline, &mut state.saved);
+    }
+    fn record(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        _id: NativeViewId,
+        view: &FrameCamera,
+        context: &mut RenderContext,
+        gpu: &NativeGpuHandles,
+    ) {
+        let Some(state) = self.state.as_mut() else {
+            return;
+        };
+        let recorder = IwTessRecorder {
+            pipeline: &mut state.pipeline,
+            texture_table: &mut shared.texture_table,
+            blood: &mut state.blood,
+            saved: &mut state.saved,
+            temporal: &mut state.temporal,
+            temporal_pipeline: &mut state.temporal_pipeline,
+        };
+        recorder.record(
+            view,
+            &self.extracted,
+            &state.meta,
+            IwTessResources {
+                device: &gpu.device,
+                queue: &gpu.queue,
+            },
+            context,
+            shared.stages.as_ref(),
+        );
+    }
+}
+pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
+    Box::new(HudPass::default())
 }
 
 #[cfg(test)]
@@ -895,22 +952,4 @@ mod tests {
         let error = futures_lite::future::block_on(scope.pop());
         assert!(error.is_none(), "{error:?}");
     }
-}
-
-pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
-    world
-        .run_system_cached(init_pipeline)
-        .expect("native init pipeline");
-}
-
-pub(super) fn prepare_frame(world: &mut bevy_ecs::prelude::World) {
-    world
-        .run_system_cached(prepare_iw_tess)
-        .expect("native prepare iw tess");
-    world
-        .run_system_cached(prepare_hud_blood)
-        .expect("native prepare hud blood");
-    world
-        .run_system_cached(prepare_saved_screen)
-        .expect("native prepare saved screen");
 }

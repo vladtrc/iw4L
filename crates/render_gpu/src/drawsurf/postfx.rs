@@ -9,21 +9,19 @@ use super::postfx_dof::{
 };
 use super::sm3_wgsl::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 use super::texture_table::SamplerKey;
+use super::{NativeRenderShared, NativeScenePass};
 use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
-use frame::render_runtime::NativeRenderRegistration;
 use gpu_core::timing::RecordDiagnostics;
+use render_contracts::device::NativeGpuHandles;
+use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
 use render_frame::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
 use render_material::{
     ExecutablePassView, MaterialGenerationId, MaterialRefusal, PortId, RuntimeCodeSources,
     SamplerSource, SamplerTextureDimension, StableMaterialShell, rebind_stable_material,
 };
-use render_scene::FrameViewTarget as ViewTarget;
-use render_scene::NativeRenderContext as RenderContext;
-use render_scene::NativeView;
-use render_scene::{NativeDevice, NativeQueue};
+use render_contracts::NativeRenderContext as RenderContext;
+use render_contracts::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
@@ -43,7 +41,7 @@ pub struct ExtractedBlood {
     pub texture_slots: Vec<u8>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ExtractedPostFx {
     pub films: Vec<ExtractedFilm>,
     pub blood: Option<ExtractedBlood>,
@@ -302,7 +300,7 @@ impl PostFxTargets {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct ExactPostFxGpu {
     prepared: Vec<PreparedPostFxGpu>,
     inactive: Vec<PreparedPostFxGpu>,
@@ -324,11 +322,11 @@ enum PostFxGpuRefusal {
     },
 }
 fn prepare_postfx_gpu(
-    extracted: Res<ExtractedPostFx>,
-    mut gpu: ResMut<ExactPostFxGpu>,
-    device: Res<NativeDevice>,
-    views: Query<&NativeView>,
-    mut missing: Local<Option<(MaterialGenerationId, &'static str)>>,
+    views: &NativeFrameViews,
+    extracted: &ExtractedPostFx,
+    gpu: &mut ExactPostFxGpu,
+    device: &NativeDevice,
+    missing: &mut Option<(MaterialGenerationId, &'static str)>,
 ) {
     let (Some(sampler), Some(depth_sampler), Some(film)) = (
         extracted.sampler,
@@ -350,7 +348,11 @@ fn prepare_postfx_gpu(
         let ExactPostFxGpu { pipelines, .. } = &mut *gpu;
         let _ = postfx_pipeline(film, device.wgpu_device(), pipelines);
     }
-    let Some(view) = views.iter().find(|v| v.viewport.z > 0 && v.viewport.w > 0) else {
+    let Some(view) = views
+        .values()
+        .map(|view| &view.view)
+        .find(|v| v.viewport.z > 0 && v.viewport.w > 0)
+    else {
         return;
     };
     let size = UVec2::new(view.viewport.z, view.viewport.w);
@@ -724,25 +726,20 @@ struct PostFxTextureCache {
     groups: HashMap<(PortId, Vec<wgpu::TextureView>, Vec<SamplerKey>), BindGroup>,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 struct PostFxFrame<'w> {
-    extracted: Res<'w, ExtractedPostFx>,
-    floatz: Res<'w, super::floatz::ExactFloatZResolve>,
-    colour_frame: Res<'w, super::PublishedRenderFrame>,
-    uploaded: Res<'w, RuntimeUploadedImageRegistry>,
+    extracted: &'w ExtractedPostFx,
+    floatz: &'w super::floatz::ExactFloatZResolve,
+    colour_frame: &'w super::PublishedRenderFrame,
+    uploaded: &'w RuntimeUploadedImageRegistry,
 }
-
-#[derive(bevy_ecs::system::SystemParam)]
 struct PostFxPipelineLookup<'w> {
-    gpu: Res<'w, ExactPostFxGpu>,
+    gpu: &'w ExactPostFxGpu,
 }
-
-#[derive(bevy_ecs::system::SystemParam)]
-struct PostFxRecorder<'w, 's> {
-    texture_table: ResMut<'w, super::texture_table::ExactTextureTable>,
-    refusal: Local<'s, Option<PostFxSubmitRefusal>>,
-    texture_cache: Local<'s, PostFxTextureCache>,
-    submitted: Local<'s, Option<(u64, bool, bool, UVec2)>>,
+struct PostFxRecorder<'w> {
+    texture_table: &'w mut super::texture_table::ExactTextureTable,
+    refusal: &'w mut Option<PostFxSubmitRefusal>,
+    texture_cache: &'w mut PostFxTextureCache,
+    submitted: &'w mut Option<(u64, bool, bool, UVec2)>,
 }
 
 impl PostFxFrame<'_> {
@@ -838,21 +835,21 @@ fn postfx_texture_slots(
     Ok((slots, material_textures))
 }
 
-impl PostFxRecorder<'_, '_> {
+impl PostFxRecorder<'_> {
     fn record(
-        mut self,
-        entity: Entity,
-        view: Query<(&ViewTarget, &NativeView)>,
+        self,
+        view: &FrameCamera,
         source: PostFxFrame,
         pipelines: PostFxPipelineLookup,
-        device: Res<NativeDevice>,
-        queue: Res<NativeQueue>,
-        mut context: RenderContext,
+        device: &NativeDevice,
+        queue: &NativeQueue,
+        context: &mut RenderContext,
     ) {
         let products = &source.colour_frame.frame_products;
-        let Some((target, view)) = view.get_inner(entity).ok() else {
+        let Some(target) = view.target.as_ref() else {
             return;
         };
+        let view = &view.view;
         let Some(targets) = pipelines.gpu.targets.as_ref() else {
             return;
         };
@@ -1157,40 +1154,60 @@ impl PostFxRecorder<'_, '_> {
     }
 }
 
-fn draw_postfx(
-    In(entity): In<Entity>,
-    view: Query<(&ViewTarget, &NativeView)>,
-    source: PostFxFrame,
-    pipelines: PostFxPipelineLookup,
-    device: Res<NativeDevice>,
-    queue: Res<NativeQueue>,
-    context: RenderContext,
-    recorder: PostFxRecorder,
-) {
-    recorder.record(entity, view, source, pipelines, device, queue, context);
+#[derive(Default)]
+struct PostFxPass {
+    gpu: ExactPostFxGpu,
+    missing: Option<(MaterialGenerationId, &'static str)>,
+    refusal: Option<PostFxSubmitRefusal>,
+    texture_cache: PostFxTextureCache,
+    submitted: Option<(u64, bool, bool, UVec2)>,
 }
-
-pub(super) fn register(app: &mut App) {
-    if !NativeRenderRegistration::exists(app) {
-        return;
+impl NativeScenePass for PostFxPass {
+    fn prepare(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        views: &NativeFrameViews,
+        gpu: &NativeGpuHandles,
+    ) {
+        prepare_postfx_gpu(
+            views,
+            &shared.postfx,
+            &mut self.gpu,
+            &gpu.device,
+            &mut self.missing,
+        );
     }
-    let Some(render_app) = NativeRenderRegistration::get(app) else {
-        return;
-    };
-    render_app
-        .init_resource::<ExtractedPostFx>()
-        .init_resource::<ExactPostFxGpu>();
-    render_app
-        .passes_mut()
-        .effects = Some(|world, entity| {
-        world
-            .run_system_cached_with(draw_postfx, entity)
-            .expect("native effects pass");
-    });
+    fn record(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        _id: NativeViewId,
+        view: &FrameCamera,
+        context: &mut RenderContext,
+        handles: &NativeGpuHandles,
+    ) {
+        let source = PostFxFrame {
+            extracted: &shared.postfx,
+            floatz: shared.floatz.as_ref().expect("native depth resolve"),
+            colour_frame: &shared.frame,
+            uploaded: &shared.uploaded,
+        };
+        let recorder = PostFxRecorder {
+            texture_table: &mut shared.texture_table,
+            refusal: &mut self.refusal,
+            texture_cache: &mut self.texture_cache,
+            submitted: &mut self.submitted,
+        };
+        recorder.record(
+            view,
+            source,
+            PostFxPipelineLookup { gpu: &self.gpu },
+            &handles.device,
+            &handles.queue,
+            context,
+        );
+    }
 }
 
-pub(super) fn prepare_frame(world: &mut bevy_ecs::prelude::World) {
-    world
-        .run_system_cached(prepare_postfx_gpu)
-        .expect("native prepare postfx gpu");
+pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
+    Box::new(PostFxPass::default())
 }

@@ -1,19 +1,17 @@
 use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
-use render_scene::NativeRenderContext as RenderContext;
-use render_scene::{NativeDevice, NativeQueue};
-use render_scene::{NativeMsaa, NativeSceneCamera, NativeView};
+use render_contracts::NativeRenderContext as RenderContext;
+use render_contracts::{NativeDevice, NativeQueue};
+use render_contracts::{NativeMsaa, NativeView};
 use std::collections::{BTreeMap, BTreeSet};
 use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Instant;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
-use frame::collections::{HashMap, HashSet};
+use runtime_contracts::collections::{HashMap, HashSet};
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use gpu_core::timing::RecordDiagnostics;
-use render_scene::FrameViewTarget as ViewTarget;
+use render_contracts::FrameViewTarget as ViewTarget;
 use wgpu::{BindGroup, Buffer};
 use wgpu::{
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CompareFunction, DepthBiasState,
@@ -116,12 +114,10 @@ mod smodel_skinned;
 
 pub use pipeline::cached_lighting_port_variant;
 
-#[derive(bevy_ecs::system::SystemParam)]
 struct SkinningDispatch<'w> {
-    skin: ResMut<'w, skinning::SkinGpu>,
-    pending: ResMut<'w, render_scene::NativeCommands>,
-    support: Res<'w, crate::SkinSupport>,
-    failure: ResMut<'w, render_scene::SkinFailure>,
+    skin: &'w mut skinning::SkinGpu,
+    support: &'w crate::SkinSupport,
+    failure: &'w mut render_contracts::SkinFailure,
 }
 
 impl SkinningDispatch<'_> {
@@ -130,13 +126,14 @@ impl SkinningDispatch<'_> {
         jobs: &[render_frame::skinning::PackedSkinJob],
         output: &residency::GpuStream,
         device: &NativeDevice,
+        pending: &mut gpu_core::commands::CommandBatch,
     ) {
         let skinned = self.skin.dispatch(
             jobs,
             output.buffer(),
             output.len(),
             device,
-            &mut self.pending.0,
+            pending,
             self.support.resident_budget,
         );
         let limits = device.limits();
@@ -179,30 +176,23 @@ impl SkinningDispatch<'_> {
 }
 
 fn upload_exact_geometry(
-    frame: Res<PublishedRenderFrame>,
-    mut geometry: ResMut<ExactColourGeometry>,
-    mut smodel_cache_gpu: ResMut<SmodelCacheGpu>,
-    mut census: ResMut<ExactColourSubmitCensus>,
-    mut skinning: SkinningDispatch,
-    device: Res<NativeDevice>,
-    queue: Res<NativeQueue>,
+    pending: &mut gpu_core::commands::CommandBatch,
+    frame: &PublishedRenderFrame,
+    geometry: &mut ExactColourGeometry,
+    smodel_cache_gpu: &mut SmodelCacheGpu,
+    census: &mut ExactColourSubmitCensus,
+    mut skinning: SkinningDispatch<'_>,
+    device: &NativeDevice,
+    queue: &NativeQueue,
 ) {
-    let result = geometry::upload_exact_geometry(
-        &frame,
-        &mut geometry,
-        &mut smodel_cache_gpu,
-        &device,
-        &queue,
-    );
-    skinning.run(&frame.skin_jobs, &geometry.xmodel.vertex, &device);
-    if let Some(kind) = result.code_mesh_gpu_kind {
-        census.preparation.code_mesh_gpu_kind = Some(kind);
-    }
+    let result = geometry::upload_exact_geometry(frame, geometry, smodel_cache_gpu, device, queue);
+    skinning.run(&frame.skin_jobs, &geometry.xmodel.vertex, device, pending);
+    if let Some(kind) = result.code_mesh_gpu_kind { census.preparation.code_mesh_gpu_kind = Some(kind); }
 }
 
 pub const NEUTRAL_VERTEX_LIGHTING: [u8; 4] = [45, 45, 45, 255];
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct ExactColourPipeline {
     generation: MaterialGenerationId,
     ports: Vec<ExactColourPortGpu>,
@@ -243,7 +233,7 @@ mod binding;
 use binding::{BoundTextureKey, ColourBindingLanes};
 pub(super) use binding::{ExactColourBindingCache, ExactShadowBindingCache};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ExactPipelineKickCache {
     current: Vec<ExactPipelineSlot>,
     scheduled: HashSet<ExactColourPipelineKey>,
@@ -253,7 +243,7 @@ pub(super) struct ExactPipelineKickCache {
     portal_mode: Option<d3d9_sm3::ExitClipMode>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct ExactConstantArena {
     generation: MaterialGenerationId,
     gpu: [GpuConstantArena; COLOUR_PREPARE_LANES],
@@ -625,7 +615,7 @@ fn colour_census_ms(start: Option<Instant>) -> Option<f32> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WorldPretessKey {
-    world_products: frame::WorldProducts,
+    world_products: runtime_contracts::WorldProducts,
     geometry_generation: MaterialGenerationId,
     world_run_revision: u64,
     colour_world: u64,
@@ -731,7 +721,7 @@ fn world_pretess_key(
     light: &FrameProduct,
     emissive: &FrameProduct,
     run_surfs: &[u16],
-    world_products: frame::WorldProducts,
+    world_products: runtime_contracts::WorldProducts,
     geometry_generation: MaterialGenerationId,
     world_run_revision: u64,
 ) -> WorldPretessKey {
@@ -745,7 +735,7 @@ fn world_pretess_key(
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct CameraPrepareState {
     active: bool,
     samples: u32,
@@ -1003,7 +993,7 @@ fn drawsurf_object_id(key: u64) -> u16 {
     dpvs_iw4::GfxDrawSurf::from_packed(key).object_id()
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FocusedOwnerSubmitState {
     emitted_frame_id: u64,
 }
@@ -2448,7 +2438,7 @@ struct WorldPretessLayout {
     epoch: u64,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct CameraWorldPretess {
     layout: Option<WorldPretessLayout>,
 
@@ -3218,77 +3208,61 @@ fn prepare_constant_bases<'a>(
         .find_map(|draw| pipeline.get(draw.port).map(|port| &port.constants_layout))
 }
 
-pub(super) fn register(app: &mut App) {
-    let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) else {
-        return;
-    };
-    render_app
-        .init_resource::<ExactColourGeometry>()
-        .init_resource::<skinning::SkinGpu>()
-        .init_resource::<super::resolved_scene::ResolvedScene>()
-        .init_resource::<SmodelCacheGpu>()
-        .init_resource::<ExactColourPipeline>()
-        .init_resource::<ExactColourBindingCache>()
-        .init_resource::<ExactShadowBindingCache>()
-        .init_resource::<ExactTextureTable>()
-        .init_resource::<ShadowTextureTable>()
-        .init_resource::<SceneTextureTables>()
-        .init_resource::<ExactPipelineKickCache>()
-        .init_resource::<ExactPipelineRegistry>()
-        .init_resource::<ExactConstantArena>()
-        .init_resource::<ExactColourSubmitCensus>()
-        .init_resource::<ShadowmapSunGpu>()
-        .init_resource::<ShadowmapSpotGpu>()
-        .init_resource::<ShadowmapSunArena>()
-        .init_resource::<ShadowmapSpotArena>()
-        .init_resource::<ColourSubmitScratch>()
-        .init_resource::<ShadowSubmitScratch>()
-        .init_resource::<CameraPrepareState>()
-        .init_resource::<CameraWorldPretess>()
-        .init_resource::<prepare_camera::InstalledColourPass>()
-        .init_resource::<indirect::ExactIndirectDraws>()
-        .init_resource::<ResidentShadowStaticDraws>();
-    render_app
-        .passes_mut()
-        .scene = Some(|world, entity| {
-        world
-            .run_system_cached_with(record::draw_exact_colour, entity)
-            .expect("native scene draw");
-        world
-            .run_system_cached(diagnostics::copy_submit_prepare_ms)
-            .expect("scene diagnostics");
-    });
+#[derive(Default)]
+struct ColourState {
+    geometry: ExactColourGeometry,
+    skin: skinning::SkinGpu,
+    resolved_scene: super::resolved_scene::ResolvedScene,
+    smodel_cache_gpu: SmodelCacheGpu,
+    pipeline: ExactColourPipeline,
+    binding_cache: ExactColourBindingCache,
+    shadow_binding: ExactShadowBindingCache,
+    shadow_table: ShadowTextureTable,
+    texture_table: SceneTextureTables,
+    kicked: ExactPipelineKickCache,
+    registry: ExactPipelineRegistry,
+    constant_arena: ExactConstantArena,
+    shadowmap: ShadowmapSunGpu,
+    spotmap: ShadowmapSpotGpu,
+    shadow_arena: ShadowmapSunArena,
+    spot_arena: ShadowmapSpotArena,
+    scratch: ColourSubmitScratch,
+    shadow_scratch: ShadowSubmitScratch,
+    cam: CameraPrepareState,
+    pretess: CameraWorldPretess,
+    installed: prepare_camera::InstalledColourPass,
+    indirect: indirect::ExactIndirectDraws,
+    static_draws: ResidentShadowStaticDraws,
 }
 
-pub(super) fn prepare_assets(world: &mut World) {
-    world
-        .run_system_cached(pipeline::init_or_update_pipeline)
-        .expect("native pipeline assets");
+#[derive(Default)]
+struct ColourPass { state: ColourState }
+impl super::NativeScenePass for ColourPass {
+    fn reset(&mut self) {
+        self.state.registry = Default::default();
+        self.state.scratch = Default::default();
+        self.state.shadow_scratch = Default::default();
+        self.state.binding_cache = Default::default();
+        self.state.shadow_binding = Default::default();
+        self.state.kicked = Default::default();
+    }
+    fn prepare_assets(&mut self, shared: &mut super::NativeRenderShared) { pipeline::init_or_update_pipeline(Some(&shared.installed_world), &mut self.state.pipeline); }
+    fn upload(&mut self, shared: &mut super::NativeRenderShared, gpu: &render_contracts::device::NativeGpuHandles, pending: &mut gpu_core::commands::CommandBatch) {
+        upload_exact_geometry(pending, &shared.frame, &mut self.state.geometry, &mut self.state.smodel_cache_gpu, &mut shared.census, SkinningDispatch { skin: &mut self.state.skin, support: &shared.skin_support, failure: &mut shared.skin_failure }, &gpu.device, &gpu.queue);
+    }
+    fn prepare(&mut self, shared: &mut super::NativeRenderShared, views: &render_contracts::native_camera::NativeFrameViews, gpu: &render_contracts::device::NativeGpuHandles) {
+        pipeline::kick_extracted_colour_pipelines(views, Some(&shared.frame), &gpu.device, &mut self.state.registry, &self.state.pipeline, &mut self.state.kicked, &mut shared.warmup);
+        prepare_camera::install_shared_colour_pass(views, &shared.frame, &gpu.device, &mut shared.uploaded, &mut self.state, &shared.postfx, shared.floatz.as_mut().expect("native depth resolve"));
+        prepare_camera::prepare_colour_lanes(views, &shared.frame, &mut self.state, &mut shared.census, gpu, &shared.uploaded);
+    }
+    fn record(&mut self, shared: &mut super::NativeRenderShared, _id: render_contracts::native_camera::NativeViewId, view: &render_contracts::native_camera::FrameCamera, context: &mut RenderContext, gpu: &render_contracts::device::NativeGpuHandles) {
+        record::draw_exact_colour(shared, &mut self.state, view, context, gpu);
+        diagnostics::copy_submit_prepare_ms(&shared.census, shared.stages.as_ref());
+    }
+    fn retire(&mut self, queue: &NativeQueue) { skinning::retire_submitted_buffers(&mut self.state.skin, queue); }
 }
 
-pub(super) fn upload_geometry(world: &mut World) {
-    world
-        .run_system_cached(upload_exact_geometry)
-        .expect("native geometry upload");
-}
-
-pub(super) fn prepare_scene(world: &mut World) {
-    world
-        .run_system_cached(pipeline::kick_extracted_colour_pipelines)
-        .expect("native pipeline warmup");
-    world
-        .run_system_cached(prepare_camera::install_shared_colour_pass)
-        .expect("native shared colour pass");
-    world
-        .run_system_cached(prepare_camera::prepare_colour_lanes)
-        .expect("native colour lanes");
-}
-
-pub(super) fn retire_frame(world: &mut World) {
-    world
-        .run_system_cached(skinning::retire_submitted_buffers)
-        .expect("native frame retirement");
-}
+pub(super) fn new_pass() -> Box<dyn super::NativeScenePass> { Box::new(ColourPass::default()) }
 
 /// The atlas world tag of a draw (`render_frame::PortalView::surface_tag`):
 /// its world plus one, or 0 for a draw of no world.

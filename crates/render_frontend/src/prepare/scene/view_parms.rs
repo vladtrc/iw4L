@@ -73,7 +73,7 @@ impl SceneViewStamp<'_> {
         let Ok((child, projection, mut camera)) = lenses.single_mut() else {
             return;
         };
-        let Projection::Perspective(persp) = projection else {
+        let Projection(render_scene::camera_state::ProjectionState::Perspective(persp)) = projection else {
             return;
         };
         let mut aspect = persp.aspect_ratio;

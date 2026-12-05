@@ -1,15 +1,14 @@
 //! Explicit canvas rendering, with a temporary frame storage adapter.
-use render_scene::FrameViewTarget as ViewTarget;
 use render_scene::camera_state::{Camera, RenderTarget};
-use render_scene::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::render_runtime::{
-    NativeFrameLayer, NativeLayerFrame, NativeRenderEntity, NativeRenderRegistration,
+    NativeFrameLayer, NativeLayerFrame, NativeLayerTransfer, NativeRenderRegistration, native_view_id,
 };
-use gpu_core::canvas::{Canvas, CanvasRenderer};
+use gpu_core::canvas::Canvas;
+use render_contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
 
 pub use gpu_core::canvas;
 pub use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
@@ -25,128 +24,84 @@ impl Default for NativeUiFont {
     }
 }
 
-/// Frame layers are explicit owned draw lists. Publishing one layer cannot
-/// erase another producer's overlay.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(usize)]
+pub enum UiCanvasSlot {
+    Chat,
+    Gap,
+    Loading,
+    TheaterBrowser,
+    TheaterSeek,
+    Theater,
+    Video,
+    Diagnostics,
+    Console,
+}
+
+impl UiCanvasSlot {
+    const ALL: [Self; 9] = [
+        Self::Chat, Self::Gap, Self::Loading, Self::TheaterBrowser, Self::TheaterSeek,
+        Self::Theater, Self::Video, Self::Diagnostics, Self::Console,
+    ];
+
+    fn group(self) -> crate::UiLayer {
+        use crate::UiLayer;
+        match self {
+            Self::Chat => UiLayer::Hud,
+            Self::Gap | Self::Loading => UiLayer::Loading,
+            _ => UiLayer::Overlay,
+        }
+    }
+}
+
 #[derive(Resource, Default)]
 pub struct NativeUi {
-    pub gap: Option<Arc<Canvas>>,
-    pub loading: Option<Arc<Canvas>>,
-    pub console: Option<Arc<Canvas>>,
-    pub diagnostics: Option<Arc<Canvas>>,
-    pub chat: Option<Arc<Canvas>>,
-    pub video: Option<Arc<Canvas>>,
-    pub theater: Option<Arc<Canvas>>,
-    pub theater_browser: Option<Arc<Canvas>>,
-    pub theater_seek: Option<Arc<Canvas>>,
+    commands: CanvasCommands<9>,
 }
 
-#[derive(Default)]
-struct ExtractedUi {
-    target: Option<Entity>,
-    layers: [Option<Arc<Canvas>>; 9],
-}
-
-fn extract_ui(main: &mut World, extracted: &mut ExtractedUi) {
-    let mut cameras = main.query::<(Entity, &Camera, &NativeRenderEntity, Has<frame::UiCamera>)>();
-    let source = main.resource::<NativeUi>();
-    let layers = main.resource::<crate::UiLayers>();
-    extracted.target = cameras
-        .iter(main)
-        .filter(|(_, camera, _, _)| {
-            camera.is_active && matches!(camera.target, RenderTarget::Window)
-        })
-        .max_by_key(|(entity, camera, _, marked)| (*marked, camera.order, entity.to_bits()))
-        .map(|(_, _, render, _)| render.id());
-    use crate::UiLayer;
-    let visible = |layer, canvas: &Option<Arc<Canvas>>| {
-        if layers.is_visible(layer) {
-            canvas.clone()
-        } else {
-            None
-        }
-    };
-    extracted.layers = [
-        visible(UiLayer::Hud, &source.chat),
-        visible(UiLayer::Loading, &source.gap),
-        visible(UiLayer::Loading, &source.loading),
-        visible(UiLayer::Overlay, &source.theater_browser),
-        visible(UiLayer::Overlay, &source.theater_seek),
-        visible(UiLayer::Overlay, &source.theater),
-        visible(UiLayer::Overlay, &source.video),
-        visible(UiLayer::Overlay, &source.diagnostics),
-        visible(UiLayer::Overlay, &source.console),
-    ];
-}
-
-#[derive(Default)]
-struct CanvasRenderState(Option<CanvasRenderer>);
-
-fn render_ui(
-    target: &ViewTarget,
-    extracted: &ExtractedUi,
-    device: &NativeDevice,
-    queue: &NativeQueue,
-    state: &mut CanvasRenderState,
-) -> Option<gpu_core::wgpu::CommandEncoder> {
-    if extracted.layers.iter().all(Option::is_none) {
-        return None;
+impl NativeUi {
+    pub fn set(&mut self, slot: UiCanvasSlot, canvas: Option<Arc<Canvas>>) {
+        self.commands.set(slot as usize, canvas);
     }
-    let format = target.main_texture_format();
-    let device = device.wgpu_device();
-    if state
-        .0
-        .as_ref()
-        .is_none_or(|renderer| !renderer.belongs_to(device))
-    {
-        state.0 = Some(CanvasRenderer::new(
-            device,
-            queue,
-            ab_glyph::FontArc::try_from_slice(FONT_BYTES).expect("bundled UI font"),
-        ));
+
+    pub fn get(&self, slot: UiCanvasSlot) -> Option<Arc<Canvas>> {
+        self.commands.get(slot as usize)
     }
-    // Record all UI layers in one stream upload: later writes to the same
-    // buffer must not replace vertices referenced by an earlier pass.
-    let attachment = target.get_unsampled_color_attachment();
-    let mut encoder = device.create_command_encoder(&gpu_core::wgpu::CommandEncoderDescriptor {
-        label: Some("native UI pass"),
-    });
-    state.0.as_mut().expect("canvas ready").record_layers(
-        queue,
-        &mut encoder,
-        attachment.view,
-        format,
-        extracted.layers.iter().flatten().map(Arc::as_ref),
-    );
-    Some(encoder)
 }
 
-#[derive(Default)]
-struct NativeUiLayer {
-    extracted: ExtractedUi,
-    state: CanvasRenderState,
-}
-impl NativeFrameLayer for NativeUiLayer {
+struct NativeUiLayer(NativeCanvasLayer<9>);
+
+impl NativeLayerTransfer for NativeUiLayer {
     fn transfer(&mut self, main: &mut World) {
-        extract_ui(main, &mut self.extracted);
+        let mut cameras = main.query::<(Entity, &Camera, Has<frame::UiCamera>)>();
+        let target = cameras
+            .iter(main)
+            .filter_map(|(entity, camera, marked)| {
+                let render = native_view_id(entity);
+                (camera.is_active && matches!(camera.target, RenderTarget::Window))
+                    .then_some((entity, camera, marked, render))
+            })
+            .max_by_key(|(entity, camera, marked, _)| (*marked, camera.order, entity.to_bits()))
+            .map(|(_, _, _, render)| render);
+        let screen = main.get_resource::<frame::AppScreen>().copied().unwrap_or(frame::AppScreen::MainMenu);
+        let ui_draw = main.get_resource::<frame::UiDraw>().copied().unwrap_or_default().0;
+        let visible = crate::screen::layers_for_screen(screen, ui_draw, main.contains_resource::<assets::LoadingScreen>());
+        self.0.set_view(target, UiCanvasSlot::ALL.map(|slot| visible.contains(&slot.group())));
+        main.resource_mut::<NativeUi>().commands.transfer(&mut self.0);
     }
+}
+
+impl NativeFrameLayer for NativeUiLayer {
     fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<gpu_core::wgpu::CommandEncoder> {
-        if self.extracted.target != Some(frame.id) {
-            return None;
-        }
-        render_ui(
-            frame.target,
-            &self.extracted,
-            frame.device,
-            frame.queue,
-            &mut self.state,
-        )
+        self.0.record(frame)
     }
 }
 
 pub(crate) fn register(app: &mut App) {
     app.init_resource::<NativeUi>()
         .init_resource::<NativeUiFont>();
-    if let Some(render) = NativeRenderRegistration::get(app) {
-        render.passes_mut().ui = Some(Box::new(NativeUiLayer::default()));
+    let font = app.world().resource::<NativeUiFont>().0.clone();
+    if let Some(render) = NativeRenderRegistration::get(app.world_mut()) {
+        render.set_ui_layer(NativeUiLayer(NativeCanvasLayer::new(font)));
     }
 }

@@ -5,15 +5,17 @@ edition.workspace = true
 license.workspace = true
 description = "Native camera, view and target contracts independent of ECS."
 
-[features]
-default = []
-bevy-compat = ["dep:bevy_ecs", "runtime_contracts/bevy-compat"]
-
 [dependencies]
+ab_glyph = "0.2.32"
 glam.workspace = true
 gpu_core.workspace = true
 runtime_contracts.workspace = true
-bevy_ecs = { workspace = true, optional = true }
+render_frame.workspace = true
+hud_iw4.workspace = true
+render_material.workspace = true
+asset_world.workspace = true
+lighting_iw4.workspace = true
+diag.workspace = true
 
 [lints]
 workspace = true

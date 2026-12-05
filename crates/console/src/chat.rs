@@ -248,7 +248,7 @@ fn display(
 ) {
     let Some(mut state) = state else {
         messages.clear();
-        ui.chat = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
         return;
     };
     let now = time.elapsed_secs_f64();
@@ -292,11 +292,11 @@ fn display(
         .and_then(|s| s.meta.for_client(local.0))
         .map_or(0, |m| m.client_state_team);
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.chat = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
         return;
     };
     if !in_game || (state.recent.is_empty() && !state.open) {
-        ui.chat = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
         return;
     }
     use ui::native_ui::canvas::{Canvas, text_width};
@@ -338,5 +338,5 @@ fn display(
         String::new()
     };
     paint(&mut canvas, x, next_y, [1.; 4], &next);
-    ui.chat = Some(std::sync::Arc::new(canvas));
+    ui.set(ui::native_ui::UiCanvasSlot::Chat, Some(std::sync::Arc::new(canvas)));
 }

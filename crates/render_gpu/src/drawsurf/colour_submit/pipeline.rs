@@ -1,3 +1,4 @@
+use render_contracts::native_camera::NativeFrameViews;
 use crate::WorldPipelineWarmup;
 
 use super::*;
@@ -48,8 +49,8 @@ fn adapt_admitted_port(port: &crate::AdmittedExactPort) -> ExactColourPortGpu {
 }
 
 pub(super) fn init_or_update_pipeline(
-    world: Option<Res<InstalledRenderWorld>>,
-    mut pipeline: ResMut<ExactColourPipeline>,
+    world: Option<&InstalledRenderWorld>,
+    pipeline: &mut ExactColourPipeline,
 ) {
     let Some(world) = world else {
         return;
@@ -71,44 +72,44 @@ pub(super) fn init_or_update_pipeline(
 
 #[expect(
     clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
+    reason = "Explicit native GPU preparation inputs."
 )]
 pub(super) fn kick_extracted_colour_pipelines(
-    frame: Option<Res<PublishedRenderFrame>>,
-    views: Query<(&ViewTarget, Option<&NativeMsaa>), With<NativeSceneCamera>>,
-    device: Res<NativeDevice>,
-    mut registry: ResMut<ExactPipelineRegistry>,
-    pipeline: Res<ExactColourPipeline>,
-    mut kicked: ResMut<ExactPipelineKickCache>,
-    mut warmup: ResMut<WorldPipelineWarmup>,
+    views: &NativeFrameViews,
+    frame: Option<&PublishedRenderFrame>,
+    device: &NativeDevice,
+    registry: &mut ExactPipelineRegistry,
+    pipeline: &ExactColourPipeline,
+    kicked: &mut ExactPipelineKickCache,
+    warmup: &mut WorldPipelineWarmup,
 ) {
-    let extracted = frame.as_deref().map(ExtractedColourRefs::new);
+    let extracted = frame.map(ExtractedColourRefs::new);
     registry.poll();
 
     for key in registry.take_discovered() {
         if pipeline.get(key.port).is_some() {
-            request_exact_pipeline(&mut registry, &pipeline, &device, key);
+            request_exact_pipeline(registry, pipeline, device, key);
         }
     }
     kick_admitted_pipelines(
         extracted,
-        &views,
+        views,
         &device,
-        &mut registry,
-        &pipeline,
-        &mut kicked,
-        &mut warmup,
+        registry,
+        pipeline,
+        kicked,
+        warmup,
     );
     registry.flush(&device);
 }
 
 #[expect(
     clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
+    reason = "Explicit native GPU preparation inputs."
 )]
 pub(super) fn kick_admitted_pipelines(
     extracted: Option<ExtractedColourRefs<'_>>,
-    views: &Query<(&ViewTarget, Option<&NativeMsaa>), With<NativeSceneCamera>>,
+    views: &NativeFrameViews,
     device: &NativeDevice,
     registry: &mut ExactPipelineRegistry,
     pipeline: &ExactColourPipeline,
@@ -123,26 +124,14 @@ pub(super) fn kick_admitted_pipelines(
         return;
     };
 
-    let view_sig: Vec<(TextureFormat, u32)> = if views.is_empty() {
-        vec![crate::LENS_VIEW_SIGNATURE]
-    } else {
-        views
-            .iter()
-            .map(|(target, msaa)| {
-                (
-                    target.main_texture_format(),
-                    msaa.map_or(1, NativeMsaa::samples),
-                )
-            })
-            .fold(Vec::new(), |mut signatures, signature| {
-                // Pipelines depend on the attachment signature, not the number
-                // of cameras using it (for example, an outgoing transition view).
-                if !signatures.contains(&signature) {
-                    signatures.push(signature);
-                }
-                signatures
-            })
-    };
+    let mut view_sig: Vec<(TextureFormat, u32)> = views.values().filter_map(|view| {
+        view.scene.as_ref()?;
+        Some((view.target.as_ref()?.main_texture_format(), view.msaa.samples()))
+    }).fold(Vec::new(), |mut signatures, signature| {
+        if !signatures.contains(&signature) { signatures.push(signature); }
+        signatures
+    });
+    if view_sig.is_empty() { view_sig.push(crate::LENS_VIEW_SIGNATURE); }
     let generation_changed = kicked.generation != Some(extracted.world.generation);
     let views_changed = kicked.views != view_sig;
     let portal_mode = extracted

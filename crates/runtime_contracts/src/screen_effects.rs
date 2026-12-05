@@ -1,4 +1,3 @@
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct ScreenEffectsView {
     pub ready: bool,
@@ -11,11 +10,9 @@ pub struct ScreenEffectsView {
     pub flashed: bool,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct ScreenBlurRequest(pub f32);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ScreenEffectsDvars {
     pub draw_shellshock: bool,

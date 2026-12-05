@@ -6,6 +6,7 @@ license.workspace = true
 description = "Draws what hud_iw4 computes / Snapshot presents."
 
 [dependencies]
+render_contracts.workspace = true
 glam.workspace = true
 bevy_app.workspace = true
 bevy_ecs.workspace = true

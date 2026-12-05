@@ -21,7 +21,6 @@ impl core::fmt::Display for DisplayResolution {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameSettings {
     pub resolution: DisplayResolution,

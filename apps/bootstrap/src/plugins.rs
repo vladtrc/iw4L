@@ -70,6 +70,7 @@ pub fn default_plugins_with_quiet_log(mut window: WindowPlugin) -> bevy_app::Plu
         gpu.info.name,
         gpu.info.backend
     );
+    bevy_app::TaskPoolOptions::default().create_default_pools();
     let plugins = RuntimePlugins.build().add(window).add(NativeGpuOwner(gpu));
     if pipelined_rendering() {
         plugins.add(crate::native_render_worker::NativeRenderWorkerPlugin)
@@ -82,15 +83,11 @@ struct RuntimePlugins;
 
 impl PluginGroup for RuntimePlugins {
     fn build(self) -> bevy_app::PluginGroupBuilder {
-        let plugins = bevy_app::PluginGroupBuilder::start::<Self>()
+        bevy_app::PluginGroupBuilder::start::<Self>()
             .add(bevy_app::PanicHandlerPlugin)
             .add(NativeLogging)
-            .add(TaskPoolPlugin::default())
             .add(frame::clock_bridge::NativeClockPlugin)
-            .add(frame::pose_bridge::NativePosePlugin);
-        #[cfg(any(all(unix, not(target_os = "horizon")), windows))]
-        let plugins = plugins.add(bevy_app::TerminalCtrlCHandlerPlugin);
-        plugins
+            .add(frame::pose_bridge::NativePosePlugin)
     }
 }
 
@@ -101,12 +98,12 @@ pub(crate) struct NativeGpuOwner(pub std::sync::Arc<gpu_core::device::GpuRuntime
 
 impl Plugin for NativeGpuOwner {
     fn build(&self, app: &mut App) {
-        frame::render_runtime::register_native_render_world(app);
-        render_scene::register_native_projection(app);
+        frame::render_runtime::register_native_render_world(app.world_mut());
+        render_scene::register_native_projection(app.world_mut());
         app.insert_resource(self.clone());
         render_scene::publish_native_gpu(app.world_mut(), &self.0);
-        if let Some(render) = frame::render_runtime::NativeRenderRegistration::get(app) {
-            render_scene::publish_native_gpu(render.world_mut(), &self.0);
+        if let Some(render) = frame::render_runtime::NativeRenderRegistration::get(app.world_mut()) {
+            render.set_gpu(render_scene::NativeGpuHandles::from(self.0.as_ref()));
         }
     }
 }

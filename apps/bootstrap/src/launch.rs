@@ -21,7 +21,6 @@ use replay::{Playback, ReplayPlayback};
 use session::StartupCommands;
 use ui::{
     AppScreen, ClassLoadoutCatalog, LaunchIdentity, LaunchReport, MenuMapList, UiAssetRoot, UiDraw,
-    UiLayer, UiLayers,
 };
 
 use crate::args::{AcceptanceLaunch, LaunchMode};
@@ -66,14 +65,14 @@ fn launch_report(
     common_mp: Result<PathBuf, String>,
     zone_ff: Result<PathBuf, String>,
 ) -> LaunchReport {
-    LaunchReport {
+    LaunchReport::wrap(frame::LaunchReportValue {
         zone,
         common_mp,
         zone_ff,
         sim_gap: "map loading has not reached clipmap yet".into(),
         prediction_metrics: None,
         world_report: vec!["queued background zone load".into()],
-    }
+    })
 }
 
 #[derive(Resource)]
@@ -239,12 +238,12 @@ fn install_class_catalog(
 }
 
 fn launch_identity(config: &LaunchConfig) -> LaunchIdentity {
-    LaunchIdentity {
+    LaunchIdentity::wrap(frame::LaunchIdentityValue {
         role_label: format!("{:?}", config.role),
         games_root: config.games_root.clone(),
         artifacts: config.artifacts.clone(),
         zone: config.zone.clone(),
-    }
+    })
 }
 
 pub(crate) fn fatal(msg: &str) -> ! {
@@ -397,7 +396,7 @@ fn run_export_gltf(games: asset_transport::GamesRoot, artifacts: PathBuf, zone_a
                 &content_inventory(&NamespaceTrees::discover(&games)),
                 &frame::UiMenuDvars::default(),
             )
-            .unwrap_or_else(|error| fatal(&error)),
+            .unwrap_or_else(|error| fatal(&error)).value,
             atlas,
             None,
         )) {
@@ -608,12 +607,7 @@ fn run_menu(
         .insert_resource(StartupCommands {
             lines: console::startup_commands(),
         })
-        .insert_resource(ClearColor(Rgba::srgb(0.04, 0.045, 0.06)))
-        .insert_resource({
-            let mut layers = UiLayers::default();
-            layers.show_only([UiLayer::Shell, UiLayer::Overlay]);
-            layers
-        });
+        .insert_resource(ClearColor(Rgba::srgb(0.04, 0.045, 0.06)));
     add_runtime_plugins(&mut app);
     if let Some(capture) = CaptureRequest::from_env() {
         queue_launch_capture(
@@ -859,7 +853,7 @@ fn run_map(
             zone_ff,
             common_mp,
             progress: progress.clone(),
-            families,
+            families: families.value,
             merged,
         }))
         .insert_resource(
@@ -880,12 +874,7 @@ fn run_map(
             lines: console::startup_commands(),
         })
         .insert_resource(ClearColor(Rgba::BLACK))
-        .insert_resource(AppScreen::Loading)
-        .insert_resource({
-            let mut layers = UiLayers::default();
-            layers.show_only([UiLayer::Loading, UiLayer::Overlay]);
-            layers
-        });
+        .insert_resource(AppScreen::Loading);
     if let Some(run) = acceptance_run {
         diag::info!(
             Launch,

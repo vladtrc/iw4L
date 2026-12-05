@@ -1,10 +1,9 @@
-use render_scene::{NativeDevice, NativeQueue};
+use render_contracts::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 use wgpu::Buffer;
 
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
-use frame::collections::HashMap;
+use runtime_contracts::collections::HashMap;
 use wgpu::{BufferDescriptor, BufferUsages};
 
 use super::{ExtractedColourRefs, GpuSubmitRefusal};

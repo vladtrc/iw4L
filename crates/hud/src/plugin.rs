@@ -349,10 +349,10 @@ fn sync_frontend_camera(
                 FrontendCamera,
                 Camera3d::default(),
                 frame::DisplayEncodedCamera,
-                Camera {
+                Camera(render_scene::camera_state::CameraState {
                     order: -1,
                     ..Default::default()
-                },
+                }),
                 render_scene::NativeMsaa::Off,
                 frame::UiCamera,
             ));

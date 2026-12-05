@@ -1,35 +1,30 @@
 use crate::native_view::NativeFrameState;
-use bevy_ecs::prelude::*;
 use gpu_core::wgpu;
+use render_contracts::device::NativeGpuHandles;
 pub use render_contracts::surface::NativeSurfaceSource;
-use render_scene::{NativeDevice, NativeQueue};
 
-pub fn extract_surface_source(main: &World) -> Option<NativeSurfaceSource> {
-    let source = main.get_resource::<NativeSurfaceSource>()?;
-    if let Err(error) = source.refresh() {
-        diag::error!(World, "native surface recreation: {error}");
+#[derive(Clone, Default)]
+pub struct NativePresentedFrames(std::sync::Arc<std::sync::atomic::AtomicU64>);
+impl NativePresentedFrames {
+    pub fn count(&self) -> u64 {
+        self.0.load(std::sync::atomic::Ordering::Relaxed)
     }
-    Some(source.clone())
+    pub(crate) fn increment(&self) {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
 }
 
-/// Number of acquired frames actually passed to the native queue for presentation.
-#[derive(Default, Resource)]
-pub struct NativePresentedFrames(pub u64);
-
 pub(crate) fn render_native_frame(
-    world: &mut World,
+    shared: &mut crate::NativeRenderShared,
+    gpu: &NativeGpuHandles,
     owner: &mut NativeFrameState,
-    passes: &mut frame::NativeViewPasses,
+    passes: &mut crate::NativeScenePasses,
+    layers: &mut render_contracts::layers::NativeFrameLayers,
+    presented: &NativePresentedFrames,
 ) {
-    crate::native_view::render_native_graph(world, owner, passes);
-    if owner
-        .surface
-        .present(&mut owner.window, world.resource::<NativeQueue>())
-    {
-        world.resource_mut::<NativePresentedFrames>().0 += 1;
+    crate::native_view::render_native_graph(shared, gpu, owner, passes, layers);
+    if owner.surface.present(&mut owner.window, &gpu.queue) {
+        presented.increment();
     }
-    let _ = world
-        .resource::<NativeDevice>()
-        .wgpu_device()
-        .poll(wgpu::PollType::Poll);
+    let _ = gpu.device.wgpu_device().poll(wgpu::PollType::Poll);
 }

@@ -138,7 +138,7 @@ impl ScreenEffectsComposer<'_> {
         } else {
             0
         };
-        *self.output = ScreenEffectsView {
+        *self.output = ScreenEffectsView::wrap(frame::ScreenEffectsViewValue {
             ready: true,
             default_killcam_view: view.in_killcam()
                 && matches!(
@@ -155,7 +155,7 @@ impl ScreenEffectsComposer<'_> {
             } else {
                 shock_blend.max(thermal_blend)
             },
-        };
+        });
     }
 }
 

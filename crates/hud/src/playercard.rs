@@ -431,9 +431,9 @@ impl PlayerCardDisplay<'_> {
                 hud_iw4::splash_replace_optional(description, cmd.optional),
             ));
             local_vars.set_int("callout_update_time", now_ms + 1500);
-            messages.sound.write(frame::UiPlaySound {
+            messages.sound.write(frame::UiPlaySound::wrap(frame::UiPlaySoundValue {
                 alias: "mp_card_slide".into(),
-            });
+            }));
         }
         if cache.broadcast.as_ref().is_some_and(|(slot, _)| {
             now_ms

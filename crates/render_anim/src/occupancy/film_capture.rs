@@ -218,7 +218,7 @@ pub(super) fn capture(
     state.tick = Some(tick);
     fs::create_dir_all(&dir).unwrap();
     let fov = |p: Option<&Projection>| match p {
-        Some(Projection::Perspective(a)) => Some(a.fov),
+        Some(Projection(render_scene::camera_state::ProjectionState::Perspective(a))) => Some(a.fov),
         _ => None,
     };
     let mut doc = json!({"tick":tick,"cmdtime":ps.command_time,"weapon":ps.weapon,"weapAnim":ps.weap_anim,"weaponstate":ps.weaponstate_primary,"origin":ps.origin,"angles":ps.viewangles,"camera":view.as_ref().filter(|v|v.ready).map(|v|v.view_from_world.inverse()).unwrap_or_else(||cam.to_matrix()).to_cols_array_2d(),"world":view.as_ref().map(|v|v.physical_world),"projection":view.as_ref().filter(|v|v.ready).map(|v|v.fov).or_else(||fov(proj)),"fpv_projection":fov(lenses.iter().next()),"fpv_visible":fpv.visible,"fpv_placement":fpv.world_from_local.to_cols_array_2d()});

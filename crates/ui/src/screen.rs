@@ -1,10 +1,5 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-
-use assets::LoadingScreen;
 use frame::AppScreen;
-
-use crate::layers::{ApplyUiLayers, UiDraw, UiLayer, UiLayers};
+use crate::layers::UiLayer;
 
 pub fn layers_for_screen(screen: AppScreen, ui_draw: bool, loading: bool) -> &'static [UiLayer] {
     if loading {
@@ -19,20 +14,4 @@ pub fn layers_for_screen(screen: AppScreen, ui_draw: bool, loading: bool) -> &'s
             (AppScreen::InGame, false) => &[UiLayer::Overlay],
         }
     }
-}
-
-pub fn sync_ui_layers(
-    screen: Res<AppScreen>,
-    ui_draw: Res<UiDraw>,
-    loading: Option<Res<LoadingScreen>>,
-    mut layers: ResMut<UiLayers>,
-) {
-    let set = layers_for_screen(*screen, ui_draw.0, loading.is_some());
-    layers.show_only(set.iter().copied());
-}
-
-pub(crate) fn register_screen_systems(app: &mut App) {
-    app.init_resource::<AppScreen>()
-        .add_systems(Startup, sync_ui_layers)
-        .add_systems(PostUpdate, sync_ui_layers.before(ApplyUiLayers));
 }

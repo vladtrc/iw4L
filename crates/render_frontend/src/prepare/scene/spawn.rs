@@ -857,9 +857,6 @@ fn record_first_world_frame(
 }
 
 #[derive(Resource, Default)]
-struct ExtractedWorldPresent(bool);
-
-#[derive(Resource, Default)]
 struct SkinLimitsChecked(Option<u64>);
 
 fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms: f32) {
@@ -1049,38 +1046,13 @@ pub(crate) fn register_world_gpu_ready(app: &mut App) {
     // Not match-scoped: the common set outlives every match, and so must the
     // textures made from it, or each load copies and uploads them again.
     app.init_resource::<super::world_images::ResidentGpuImages>();
-    let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) else {
+    let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app.world_mut()) else {
         return;
     };
-    render_app.init_resource::<ExtractedWorldPresent>();
-    render_app
-        .driver_mut()
-        .transfer_world = Some(transfer_world);
-    render_app
-        .driver_mut()
-        .after_present = Some(|world| {
-        world
-            .run_system_cached(acknowledge_world_present)
-            .expect("world present acknowledgement");
-    });
+    render_app.driver_mut().transfer_world = Some(transfer_world);
 }
 
-fn transfer_world(main_world: &mut World, render: &mut World) {
-    super::world_gpu::extract_images_ready(
-        main_world,
-        render.resource::<render_scene::NativeDevice>(),
-    );
-    let mut extracted = render.resource_mut::<ExtractedWorldPresent>();
-    extracted.0 = main_world
-        .get_resource::<WorldScene>()
-        .is_some_and(|scene| scene.spawned && scene.readiness.is_ready());
-}
-
-fn acknowledge_world_present(
-    extracted: Res<ExtractedWorldPresent>,
-    mut ack: ResMut<WorldPresentAck>,
-) {
-    if extracted.0 && ack.at.is_none() {
-        ack.at = Some(std::time::Instant::now());
-    }
+fn transfer_world(main_world: &mut World, device: &render_scene::NativeDeviceValue) -> bool {
+    super::world_gpu::extract_images_ready(main_world, device);
+    main_world.get_resource::<WorldScene>().is_some_and(|scene| scene.spawned && scene.readiness.is_ready())
 }

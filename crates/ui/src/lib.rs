@@ -30,12 +30,12 @@ pub use frame::{AppScreen, LaunchIdentity, LaunchReport};
 pub use frame::{ClassPreset, showcase_classes};
 pub use gap_hud::GapHud;
 pub use launch_report::publish_gap_hud;
-pub use layers::{ApplyUiLayers, UiCamera, UiDraw, UiLayer, UiLayers};
+pub use layers::{UiCamera, UiDraw, UiLayer, UiLayers};
 pub use loading::{LoadProgress, LoadingPreviewSource, LoadingScreen};
 pub use menu::MenuMapList;
 pub use options::{BindingView, PresentModeOverride};
 pub use plugin::UiPlugin;
-pub use screen::{layers_for_screen, sync_ui_layers};
+pub use screen::layers_for_screen;
 
 pub use menu::install_frontend_menus;
 

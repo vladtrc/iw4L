@@ -1,11 +1,9 @@
 use crate::MatchKey;
 use std::path::PathBuf;
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Headless;
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum AppScreen {
     #[default]
@@ -16,15 +14,12 @@ pub enum AppScreen {
     InGame,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct LoadCinematicPlaying;
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, Default)]
 pub struct GamePaused;
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct UiDraw(pub bool);
 
@@ -34,15 +29,12 @@ impl Default for UiDraw {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Default, Debug, Clone, Copy)]
 pub struct UiPointerFree(pub bool);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Default, Debug, Clone, Copy)]
 pub struct UiOverlayInput(pub bool);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Debug, Clone, Copy)]
 pub struct HudDraw(pub bool);
 
@@ -52,11 +44,9 @@ impl Default for HudDraw {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug)]
 pub struct MatchRuntimeProfile(pub asset_core::RuntimeProfile);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug)]
 pub struct LaunchReport {
     pub zone: String,
@@ -110,7 +100,6 @@ impl From<&str> for CacWeaponOffer {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, Default)]
 pub struct ClassSelectHandoff {
     pub pending: bool,
@@ -130,7 +119,6 @@ pub struct AdmissionKey {
     pub bootstrap_id: u32,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InstalledMatch {
     pub match_key: MatchKey,
@@ -140,7 +128,6 @@ pub struct InstalledMatch {
     pub spawn_count: usize,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LifeStarted {
     pub client: u32,
@@ -153,7 +140,6 @@ pub enum LifeStartReason {
     BecameAlive,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LifeEnded {
     pub client: u32,
@@ -170,7 +156,6 @@ pub enum LifeEndCause {
     Dropped,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum ViewSubject {
     #[default]
@@ -190,7 +175,6 @@ impl ViewSubject {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Debug, Default)]
 pub struct HudInputView {
     pub use_key: Option<String>,
@@ -200,7 +184,6 @@ pub struct HudInputView {
     pub action_slot_keys: [Option<String>; 4],
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LocalSpawnArmed(pub bool);
 
@@ -233,6 +216,5 @@ impl WorldReadiness {
 }
 
 /// Authority navigation is prepared while the loading screen is still active.
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Default)]
 pub struct BotNavigationReady(pub WorldReadiness);

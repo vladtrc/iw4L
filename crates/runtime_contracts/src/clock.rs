@@ -2,7 +2,6 @@
 //! state and decides when to run each step.
 use std::time::{Duration, Instant};
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug)]
 pub struct Time<T: Send + Sync + 'static = ()> {
     elapsed: Duration,
@@ -66,7 +65,6 @@ impl Default for Real {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug, Default)]
 pub enum TimeUpdateStrategy {
     #[default]

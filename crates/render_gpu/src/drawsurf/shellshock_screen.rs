@@ -1,11 +1,6 @@
-use bevy_app::prelude::App;
-use bevy_ecs::prelude::{Commands, Res, Resource};
-use frame::render_runtime::NativeRenderRegistration;
-use render_scene::NativeDevice;
 use std::{collections::HashMap, num::NonZeroU64};
 use wgpu::*;
 
-#[derive(Resource)]
 pub(super) struct TemporalScreenPipeline {
     shader: ShaderModule,
     layout: BindGroupLayout,
@@ -58,13 +53,13 @@ struct ScreenHistory {
     saved_ms: i32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct TemporalScreenGpu {
     history: Option<ScreenHistory>,
 }
 
 pub(super) struct TemporalScreenDraw<'a> {
-    pub frame: Option<hud::ShellshockScreen>,
+    pub frame: Option<render_contracts::hud_frame::ShellshockScreen>,
     pub texture: &'a Texture,
     pub view: &'a TextureView,
     pub format: TextureFormat,
@@ -181,7 +176,7 @@ impl TemporalScreenGpu {
 }
 
 impl TemporalScreenPipeline {
-    fn new(device: &Device) -> Self {
+    pub(super) fn new(device: &Device) -> Self {
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("shellshock_screen"),
             source: ShaderSource::Wgsl(include_str!("shellshock_screen.wgsl").into()),
@@ -233,18 +228,4 @@ impl TemporalScreenPipeline {
             pipelines: HashMap::new(),
         }
     }
-}
-
-fn init(mut commands: Commands, device: Res<NativeDevice>) {
-    commands.insert_resource(TemporalScreenPipeline::new(device.wgpu_device()));
-}
-
-pub(super) fn register(app: &mut App) {
-    if let Some(render_app) = NativeRenderRegistration::get(app) {
-        render_app.init_resource::<TemporalScreenGpu>();
-    }
-}
-
-pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
-    world.run_system_cached(init).expect("native init");
 }

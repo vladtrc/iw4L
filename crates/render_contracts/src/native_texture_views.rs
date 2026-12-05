@@ -14,7 +14,6 @@ pub struct NativeTextureView {
     pub format: TextureFormat,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Default)]
 pub struct NativeTextureViews(HashMap<ManualTextureViewHandle, NativeTextureView>);
 

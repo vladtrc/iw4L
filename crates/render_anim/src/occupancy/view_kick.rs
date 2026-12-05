@@ -333,7 +333,7 @@ pub fn sync_camera_from_presented(
             });
         }
         for mut projection in &mut lenses {
-            if let Projection::Perspective(perspective) = &mut *projection {
+            if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) = &mut *projection {
                 perspective.fov = horizontal_to_vertical_fov_deg(view.horizontal_fov).to_radians();
             }
         }
@@ -388,7 +388,7 @@ pub fn sync_camera_from_presented(
         let pose = earthquake_pose(pose, &presentation.presented, clock.time());
         place_camera(pose);
         for mut projection in &mut lenses {
-            if let Projection::Perspective(perspective) = &mut *projection {
+            if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) = &mut *projection {
                 perspective.fov = horizontal_to_vertical_fov_deg(fov).to_radians();
             }
         }
@@ -413,7 +413,7 @@ pub fn sync_camera_from_presented(
         }
         let vertical = horizontal_to_vertical_fov_deg(horiz).to_radians();
         for mut projection in lenses.iter_mut() {
-            if let Projection::Perspective(perspective) = &mut *projection {
+            if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) = &mut *projection {
                 perspective.fov = vertical;
             }
         }
@@ -665,7 +665,7 @@ fn apply_fpv_lens_fov(
     }
     let vertical = horizontal_to_vertical_fov_deg(horiz).to_radians();
     for mut projection in lenses.iter_mut() {
-        if let Projection::Perspective(perspective) = &mut *projection {
+        if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) = &mut *projection {
             perspective.fov = vertical;
         }
     }
@@ -777,11 +777,11 @@ pub(crate) fn iw_view_placement_to_bevy_camera_local(
 ) -> LocalPose {
     let [fwd, right, up] = origin;
     let translation = Vec3::new(right, up, -fwd);
-    LocalPose {
+    LocalPose(frame::pose::LocalPoseValue {
         translation,
         rotation: crate::anim::fpv_pose::placement_angles_to_bevy_camera_quat(angles_deg),
         ..Default::default()
-    }
+    })
 }
 
 fn earthquake_pose(

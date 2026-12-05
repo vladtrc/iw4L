@@ -341,21 +341,23 @@ impl SessionSwapEffects<'_> {
                 } else {
                     RuntimeRole::Listen
                 });
-                self.approved.write(MapLoadApproved {
-                    match_key: match_key_for_swap(bridge),
-                    zone: zone.clone(),
-                    profile: *profile,
-                });
+                self.approved
+                    .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
+                        match_key: match_key_for_swap(bridge),
+                        zone: zone.clone(),
+                        profile: *profile,
+                    }));
                 pending.phase = SessionSwapPhase::WaitingForInstall;
                 None
             }
             SessionSwapTarget::Demo { zone, .. } => {
                 self.stamp_role(RuntimeRole::Replay);
-                self.approved.write(MapLoadApproved {
-                    match_key: match_key_for_swap(bridge),
-                    zone: zone.clone(),
-                    profile: None,
-                });
+                self.approved
+                    .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
+                        match_key: match_key_for_swap(bridge),
+                        zone: zone.clone(),
+                        profile: None,
+                    }));
                 pending.phase = SessionSwapPhase::WaitingForInstall;
                 None
             }
@@ -515,38 +517,53 @@ fn run_campaign_level(
     }
 }
 
-fn retire_handed_over(mut retiring: ResMut<Retiring>, scope: Res<frame::LifecycleState>) {
-    let (batch, teardown) = retiring.take_batch();
-    if batch.is_empty() {
-        return;
-    }
-    let values = batch.len();
-    let guard = retiring.ship(teardown);
-    let reclaim_heap = scope.scope == frame::MatchScope::Absent;
-    assets::spawn_load(async move {
-        drop(batch);
-        if guard.settle() == Some(0) {
-            if reclaim_heap {
-                let trim_ms = diag::release_freed_heap().as_secs_f32() * 1000.0;
-                diag::info!(
-                    Sim,
-                    "session: released freed teardown heap in {trim_ms:.1} ms"
-                );
-            }
-            diag::lifecycle_boundary("retirement_settled", &format!(" values={values}"));
+#[derive(Default)]
+pub struct RetirementRuntime {
+    state: frame::retire::RetirementState,
+}
+
+impl RetirementRuntime {
+    pub fn update(&mut self, world: &mut World) {
+        let reclaim_heap = world
+            .get_resource::<frame::LifecycleState>()
+            .is_some_and(|scope| scope.scope == frame::MatchScope::Absent);
+        let Some(mut requests) = world.get_resource_mut::<Retiring>() else {
+            return;
+        };
+        let retiring = &mut self.state;
+        retiring.accept(&mut requests);
+
+        let (batch, teardown) = retiring.take_batch();
+        if batch.is_empty() {
+            return;
         }
-    })
-    .detach();
-    let (jobs, total, waiting) = retiring.counts();
-    diag::info!(
-        Sim,
-        "session: retired {values} value(s) off the frame (batches={jobs} values={total} waiting={waiting})"
-    );
-    if teardown {
-        diag::lifecycle_boundary(
-            "old_runtime_teardown_complete",
-            &format!(" values={values} in_flight={}", retiring.in_flight()),
+        let values = batch.len();
+        let guard = retiring.ship(teardown);
+        assets::spawn_load(async move {
+            drop(batch);
+            if guard.settle() == Some(0) {
+                if reclaim_heap {
+                    let trim_ms = diag::release_freed_heap().as_secs_f32() * 1000.0;
+                    diag::info!(
+                        Sim,
+                        "session: released freed teardown heap in {trim_ms:.1} ms"
+                    );
+                }
+                diag::lifecycle_boundary("retirement_settled", &format!(" values={values}"));
+            }
+        })
+        .detach();
+        let (jobs, total, waiting) = retiring.counts();
+        diag::info!(
+            Sim,
+            "session: retired {values} value(s) off the frame (batches={jobs} values={total} waiting={waiting})"
         );
+        if teardown {
+            diag::lifecycle_boundary(
+                "old_runtime_teardown_complete",
+                &format!(" values={values} in_flight={}", retiring.in_flight()),
+            );
+        }
     }
 }
 
@@ -842,8 +859,7 @@ pub fn register_lifecycle(app: &mut App) {
             world
                 .run_system_cached(release_match)
                 .expect("lifecycle release_match");
-        })
-        .add_systems(Update, retire_handed_over.in_set(ClientSet::Diag));
+        });
 }
 
 fn request_teardown(mut request: ResMut<TeardownRequest>, mut scope: ResMut<crate::ScopeControl>) {

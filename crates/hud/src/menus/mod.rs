@@ -272,9 +272,9 @@ impl ScriptMenuRuntime<'_, '_> {
             restore_lobby,
         } = &mut *self.menu_states.1;
         for request in &requests {
-            match request {
-                UiMenuRequest::RestoreLobby => *restore_lobby = true,
-                UiMenuRequest::Close(name) if name == "game_lobby" => *restore_lobby = false,
+            match &request.value {
+                frame::UiMenuRequestValue::RestoreLobby => *restore_lobby = true,
+                frame::UiMenuRequestValue::Close(name) if name == "game_lobby" => *restore_lobby = false,
                 _ => {}
             }
         }
@@ -405,9 +405,9 @@ impl ScriptMenuRuntime<'_, '_> {
             if let Some(def) = catalog.get("main")
                 && !def.sound_name.is_empty()
             {
-                self.out.music.write(frame::UiPlayMusic {
+                self.out.music.write(frame::UiPlayMusic::wrap(frame::UiPlayMusicValue {
                     alias: def.sound_name.clone(),
-                });
+                }));
             }
         }
 
@@ -442,12 +442,12 @@ impl ScriptMenuRuntime<'_, '_> {
         let console_open = input.hud_input.as_ref().is_some_and(|h| h.console_open);
         let mut pressed = Pressed::default();
         for request in requests {
-            match request {
-                UiMenuRequest::Toggle => pressed.escape = true,
-                UiMenuRequest::RestoreLobby => {}
-                UiMenuRequest::Open(name) => runner.open(&name),
-                UiMenuRequest::Close(name) => runner.close(&name),
-                UiMenuRequest::Focus { menu, item } => {
+            match request.value {
+                frame::UiMenuRequestValue::Toggle => pressed.escape = true,
+                frame::UiMenuRequestValue::RestoreLobby => {}
+                frame::UiMenuRequestValue::Open(name) => runner.open(&name),
+                frame::UiMenuRequestValue::Close(name) => runner.close(&name),
+                frame::UiMenuRequestValue::Focus { menu, item } => {
                     if let Some(index) = runner.catalog.get(&menu).and_then(|definition| {
                         definition
                             .items
@@ -457,17 +457,17 @@ impl ScriptMenuRuntime<'_, '_> {
                         runner.set_focus(&menu, index);
                     }
                 }
-                UiMenuRequest::Key(UiMenuKey::Escape) => pressed.escape = true,
-                UiMenuRequest::Key(UiMenuKey::Enter) => pressed.enter = true,
-                UiMenuRequest::Key(UiMenuKey::Up) => pressed.up = true,
-                UiMenuRequest::Key(UiMenuKey::Down) => pressed.down = true,
-                UiMenuRequest::Key(UiMenuKey::Left) => pressed.left = true,
-                UiMenuRequest::Key(UiMenuKey::Right) => pressed.right = true,
-                UiMenuRequest::Key(UiMenuKey::Home) => pressed.home = true,
-                UiMenuRequest::Key(UiMenuKey::End) => pressed.end = true,
-                UiMenuRequest::Key(UiMenuKey::Backspace) => pressed.backspace = true,
-                UiMenuRequest::Key(UiMenuKey::Delete) => pressed.delete = true,
-                UiMenuRequest::Text(text) => pressed.text.push(text),
+                frame::UiMenuRequestValue::Key(UiMenuKey::Escape) => pressed.escape = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::Enter) => pressed.enter = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::Up) => pressed.up = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::Down) => pressed.down = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::Left) => pressed.left = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::Right) => pressed.right = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::Home) => pressed.home = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::End) => pressed.end = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::Backspace) => pressed.backspace = true,
+                frame::UiMenuRequestValue::Key(UiMenuKey::Delete) => pressed.delete = true,
+                frame::UiMenuRequestValue::Text(text) => pressed.text.push(text),
             }
         }
         // Reopen after a teardown resets the stack; only acknowledgement clears
@@ -1012,14 +1012,14 @@ fn flush_outputs(
     local: sim::ClientId,
 ) {
     for command in menus.bind_requests.drain(..) {
-        out.binds.write(frame::UiBindRequest { command });
+        out.binds.write(frame::UiBindRequest::wrap(frame::UiBindRequestValue { command }));
     }
     for alias in menus.sounds.drain(..) {
-        out.sounds.write(UiPlaySound { alias });
+        out.sounds.write(UiPlaySound::wrap(frame::UiPlaySoundValue { alias }));
     }
     for text in menus.exec.drain(..) {
         diag::info!(Ui, "menu exec: {text}");
-        out.exec.write(UiExecCommand { text });
+        out.exec.write(UiExecCommand::wrap(frame::UiExecCommandValue { text }));
     }
     let private_host =
         dvars.get("ui_lobby_host") == Some("1") && dvars.get("ui_lobby_public") != Some("1");
@@ -1030,9 +1030,9 @@ fn flush_outputs(
             return true;
         }
         diag::info!(Ui, "menu exec: disconnect");
-        out.exec.write(UiExecCommand {
+        out.exec.write(UiExecCommand::wrap(frame::UiExecCommandValue {
             text: "disconnect".into(),
-        });
+        }));
         false
     });
     let Some(inbox) = out.inbox.as_mut() else {
@@ -1047,9 +1047,9 @@ fn flush_outputs(
                 .and_then(|n| n.checked_sub(1))
                 .filter(|slot| *slot < sim::match_state::PERSONAL_CLASS_SLOTS)
         {
-            out.exec.write(UiExecCommand {
+            out.exec.write(UiExecCommand::wrap(frame::UiExecCommandValue {
                 text: format!("spawn {slot} &"),
-            });
+            }));
             continue;
         }
         let (Some(menu_field), Some(response_field)) = (

@@ -2,11 +2,6 @@
 
 use glam::{Affine3A, Mat3, Mat4, Quat, Vec3};
 
-#[cfg_attr(
-    feature = "bevy-compat",
-    derive(bevy_ecs::prelude::Component),
-    require(WorldPose)
-)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct LocalPose {
     pub translation: Vec3,
@@ -105,7 +100,6 @@ impl LocalPose {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct WorldPose(pub Affine3A);
 

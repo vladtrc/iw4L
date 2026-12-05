@@ -1,11 +1,8 @@
-use frame::window::WindowRuntime;
+use runtime_contracts::window::WindowRuntime;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::render_runtime::NativeRenderRegistration;
-use render_scene::NativeTimingResults;
+use render_contracts::NativeTimingResults;
 
 const RENDER_FRAME_LOG_EVERY: u32 = 64;
 
@@ -22,10 +19,7 @@ pub(crate) struct RenderFrameSample {
     /// rendering answers zero frames behind; a pipelined render world answers
     /// one or more, which is the cost the throughput result is paid for in.
     ///
-    /// It ends where the graph does. Bevy presents after the `RenderGraph`
-    /// schedule returns, so the present call is already outside this, and the
-    /// compositor and the display are outside the process entirely: it is not
-    /// input-to-photon and must never be read as it.
+    /// The compositor and display are outside this measurement; it is not input-to-photon.
     pub(crate) presented_state_age_ms: Option<f32>,
     pub(crate) presented_frames_behind: Option<u32>,
     /// Which render frame this is. The main world reads the published sample
@@ -86,7 +80,7 @@ pub(crate) struct RenderFrameSample {
 
     pub(crate) graph_render_ms: Option<f32>,
 
-    /// The wall across bevy's whole submit set, not a `Queue::submit` body.
+    /// Wall time of the submit interval, not just the queue submission call.
     pub(crate) graph_submit_ms: Option<f32>,
     pub(crate) graph_submit_pending_n: Option<u32>,
 
@@ -309,7 +303,7 @@ impl std::ops::DerefMut for SharedRenderStages {
     }
 }
 
-#[derive(Resource, Clone)]
+#[derive(Clone)]
 pub struct SharedRenderStagesSlot(pub(crate) Arc<Mutex<SharedRenderStages>>);
 
 impl Default for SharedRenderStagesSlot {
@@ -374,7 +368,7 @@ pub struct PortalViewTiming {
     pub gpu_ms: Option<f32>,
 }
 
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct RenderFrameDiag {
     pub render_extract_ms: Option<f32>,
 
@@ -741,9 +735,9 @@ pub(crate) struct FrameCpuTimings {
     pub render: f32,
 }
 
-pub(crate) fn begin_native_frame(world: &World) -> Instant {
+pub(crate) fn begin_native_frame(slot: Option<&SharedRenderStagesSlot>) -> Instant {
     perf::span!("render_thread", "iw4l.render", begin);
-    if let Some(slot) = world.get_resource::<SharedRenderStagesSlot>() {
+    if let Some(slot) = slot {
         if let Ok(guard) = slot.0.lock() {
             perf::instant!("render_frame_begin", "iw4l.render", |ctx| {
                 ctx.arg("sequence", guard.sequence);
@@ -754,9 +748,9 @@ pub(crate) fn begin_native_frame(world: &World) -> Instant {
     Instant::now()
 }
 
-pub(crate) fn finish_native_frame(world: &World, started: Instant, timings: FrameCpuTimings) {
+pub(crate) fn finish_native_frame(slot: Option<&SharedRenderStagesSlot>, started: Instant, timings: FrameCpuTimings) {
     perf::span!("render_thread", "iw4l.render", end);
-    let Some(slot) = world.get_resource::<SharedRenderStagesSlot>() else {
+    let Some(slot) = slot else {
         return;
     };
     if let Ok(mut guard) = slot.0.lock() {
@@ -776,20 +770,16 @@ pub(crate) fn finish_native_frame(world: &World, started: Instant, timings: Fram
     }
 }
 
-#[derive(Resource, Default)]
-struct GraphPresentMark(Option<Instant>);
 
 pub(crate) fn native_graph_submitted(
-    world: &mut World,
+    shared: &mut crate::NativeRenderShared,
     render_ms: f32,
     submit_ms: f32,
     pending: u32,
 ) {
     let now = Instant::now();
-    if let Some(mut mark) = world.get_resource_mut::<GraphPresentMark>() {
-        mark.0 = Some(now);
-    }
-    let Some(slot) = world.get_resource::<SharedRenderStagesSlot>() else {
+    shared.present_mark = Some(now);
+    let Some(slot) = shared.stages.as_ref() else {
         return;
     };
     let open = perf::frames::open_index();
@@ -807,14 +797,11 @@ pub(crate) fn native_graph_submitted(
     }
 }
 
-pub(crate) fn stamp_graph_present(world: &World) {
-    let Some(started) = world
-        .get_resource::<GraphPresentMark>()
-        .and_then(|mark| mark.0)
-    else {
+pub(crate) fn stamp_graph_present(shared: &crate::NativeRenderShared) {
+    let Some(started) = shared.present_mark else {
         return;
     };
-    let Some(slot) = world.get_resource::<SharedRenderStagesSlot>() else {
+    let Some(slot) = shared.stages.as_ref() else {
         return;
     };
     if let Ok(mut guard) = slot.0.lock() {
@@ -822,37 +809,16 @@ pub(crate) fn stamp_graph_present(world: &World) {
     }
 }
 
-pub fn register_render_frame_diag(app: &mut App) {
-    let slot = SharedRenderStagesSlot::default();
-    app.insert_resource(slot.clone())
-        .init_resource::<RenderFrameDiag>();
-
-    let Some(render_app) = NativeRenderRegistration::get(app) else {
-        diag::warn!(
-            World,
-            "render frame diag: NativeRenderRegistration missing — extract/queue/prepare columns stay NULL"
-        );
-        return;
-    };
-
-    render_app.insert_resource(slot.clone());
-    render_app.init_resource::<GraphPresentMark>();
-
-    let driver = render_app.driver_mut();
-    driver.begin_transfer = Some(begin_transfer);
-    driver.finish_transfer = Some(finish_transfer);
-}
-
-fn begin_transfer(render: &World) {
+pub fn begin_transfer(slot: Option<&SharedRenderStagesSlot>) {
     perf::span!("extract_body", "iw4l.render", begin);
-    if let Ok(mut guard) = render.resource::<SharedRenderStagesSlot>().0.lock() {
+    if let Some(slot) = slot && let Ok(mut guard) = slot.0.lock() {
         guard.begin_render_frame();
     }
 }
 
-fn finish_transfer(render: &World, elapsed_ms: f32) {
+pub fn finish_transfer(slot: Option<&SharedRenderStagesSlot>, elapsed_ms: f32) {
     perf::span!("extract_body", "iw4l.render", end);
-    if let Ok(mut guard) = render.resource::<SharedRenderStagesSlot>().0.lock() {
+    if let Some(slot) = slot && let Ok(mut guard) = slot.0.lock() {
         guard.extract_ms = Some(elapsed_ms);
     }
 }
@@ -966,11 +932,11 @@ fn sample_native_graph(batch: &gpu_core::timing::TimingBatch) -> GraphDiagSample
 }
 
 pub fn sample_render_frame_diag(
-    slot: Res<SharedRenderStagesSlot>,
-    mut diag: ResMut<RenderFrameDiag>,
-    timings: Option<Res<NativeTimingResults>>,
-    windows: Option<Res<WindowRuntime>>,
-    mut last_gpu_batch: Local<Option<u64>>,
+    slot: &SharedRenderStagesSlot,
+    diag: &mut RenderFrameDiag,
+    timings: Option<&NativeTimingResults>,
+    windows: Option<&WindowRuntime>,
+    last_gpu_batch: &mut Option<u64>,
 ) {
     if let Ok(mut guard) = slot.0.lock() {
         let fresh = guard

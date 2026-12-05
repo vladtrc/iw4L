@@ -4,11 +4,11 @@ pub mod audio;
 pub mod input;
 pub mod menu;
 
-pub use audio::{UiPlayMusic, UiPlaySound, UiStopMusic};
-pub use input::{UiBindRequest, UiBindingCapture};
+pub use audio::{UiPlayMusic, UiPlayMusicValue, UiPlaySound, UiPlaySoundValue, UiStopMusic};
+pub use input::{UiBindRequest, UiBindRequestValue, UiBindingCapture};
 pub use menu::{
     AssetFamilies, FrontendContentLoading, HostMatchRules, UiExecCommand, UiMenuDvars, UiMenuKey,
-    UiMenuRequest, UiPartyState,
+    UiMenuRequest, UiMenuRequestValue, UiExecCommandValue, AssetFamiliesValue, UiPartyState,
 };
 
 pub fn register_ui_contracts(app: &mut App) {

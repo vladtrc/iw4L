@@ -1,7 +1,6 @@
-pub use render_scene::SkinSupport;
+pub use render_contracts::SkinSupport;
 pub mod diag;
 pub mod drawsurf;
-mod plugin;
 
 pub use drawsurf::{
     AdmittedExactPort, CODE_BASE_LIGHTING_COORDS, CODE_SHADOWMAP_POLYGON_OFFSET,
@@ -11,8 +10,8 @@ pub use drawsurf::{
     DepthOfField, DofFrame, ExtractedBlood, ExtractedDiagnosticGeometry, ExtractedFilm,
     ExtractedPostFx, ExtractedRenderFrameProducts, ExtractedRuntimeImageHandles,
     ExtractedStaticGeometry, FocusedOwnerSubmitReport, FocusedOwnerSubmitState,
-    GLOW_APPLY_MATERIAL, GLOW_SETUP_MATERIAL, GfxPassState, GlowFrame, GpuSubmitReady,
-    InstalledRenderWorld, LENS_VIEW_SIGNATURE, ModelLightingTileUpload, ModelLightingTileUploads,
+    GLOW_APPLY_MATERIAL, GLOW_SETUP_MATERIAL, GfxPassState, GlowFrame,
+    InstalledRenderWorld, LENS_VIEW_SIGNATURE,
     PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, PackedCodeSamplerLane, PassConstantBuffers,
     PublishedRenderFrame, RETAIL_SAMPLER_PROFILE_2026_08_11, RETAIL_SAMPLER_WORDS_2026_08_11,
     RenderFrameData, RenderWorldData, RetainedDrawItem, RetainedDrawKind, RuntimeImageHandles,
@@ -35,22 +34,21 @@ pub use drawsurf::{
     scissor_xywh, split_bind_layout, surface_bounds, texture_table_bind_entries,
     vertex_layouts_from_contract, write_buffer_padded, write_buffer_range,
 };
-pub use plugin::RenderGpuPlugin;
 
 pub use drawsurf::exit_clip_mode;
 
 mod native_view;
-pub use native_view::register_native_views;
+pub use native_view::{NativeRenderer, NativeFrameState};
 
 
 mod native_capture;
-pub use native_capture::{NativeCaptureRequest, RgbaFrame};
+pub use native_capture::{NativeCaptureRequests, RgbaFrame};
 
 mod native_surface;
 pub use native_surface::{NativePresentedFrames, NativeSurfaceSource};
 
-pub use render_scene::NativeTimingResults;
+pub use render_contracts::NativeTimingResults;
 
-mod native_camera_extract;
 
-mod native_window_frame;
+
+pub use drawsurf::{NativeRenderShared, NativeScenePass, NativeScenePasses};

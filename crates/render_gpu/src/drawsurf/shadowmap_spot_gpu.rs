@@ -1,6 +1,5 @@
-use bevy_ecs::prelude::*;
 use lighting_iw4::{GFX_SPOT_SHADOW_RT_LARGE, GFX_SPOT_SHADOW_RT_SMALL, spot_shadow_gpu_extent};
-use render_scene::{NativeDevice, NativeQueue};
+use render_contracts::{NativeDevice, NativeQueue};
 use wgpu::{Buffer, Texture, TextureView};
 use wgpu::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,
@@ -26,7 +25,7 @@ struct SpotGpuTarget {
     height: u32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowmapSpotGpu {
     rt10: Option<SpotGpuTarget>,
     rt11: Option<SpotGpuTarget>,

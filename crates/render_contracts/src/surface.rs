@@ -18,7 +18,6 @@ struct SurfaceProvision {
     recreate: AtomicBool,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone)]
 pub struct NativeSurfaceSource {
     pub id: NativeWindowId,

@@ -1224,7 +1224,7 @@ impl MasterMenuTransition<'_, '_> {
                 let requires = match frame::AssetFamilies::from_inventory(&browser.have, &dvars)
                     .and_then(|families| {
                         families.require_map(&map)?;
-                        Ok(families.0)
+                        Ok(families.value.0)
                     }) {
                     Ok(value) => value,
                     Err(error) => {

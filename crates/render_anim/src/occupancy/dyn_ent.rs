@@ -206,8 +206,8 @@ pub fn fpv_frustum_planes(
         return Vec::new();
     };
     let (fov, near, far, mut aspect) = match projection {
-        Projection::Perspective(p) => (p.fov, p.near, p.far, p.aspect_ratio),
-        Projection::Orthographic(_) => return Vec::new(),
+        Projection(render_scene::camera_state::ProjectionState::Perspective(p)) => (p.fov, p.near, p.far, p.aspect_ratio),
+        Projection(render_scene::camera_state::ProjectionState::Orthographic(_)) => return Vec::new(),
     };
     if aspect < 1e-3
         && let Some(vw) = camera.logical_viewport_size()

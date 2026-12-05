@@ -3,7 +3,6 @@ use glam::{Mat4, UVec2, UVec4};
 use gpu_core::{present::SourceColour, wgpu};
 use runtime_contracts::{pose::WorldPose, window::NativeWindowId};
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NativeMsaa {
     Off = 1,
@@ -27,7 +26,6 @@ pub enum ViewKind {
 
 /// Complete camera submission contract. The main-world projection adapter
 /// publishes this value; no render-framework camera component is consumed.
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
 #[derive(Clone, Copy)]
 pub struct NativeCamera {
     pub kind: ViewKind,
@@ -41,7 +39,6 @@ pub struct NativeCamera {
     pub usage: wgpu::TextureUsages,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
 #[derive(Clone, Copy)]
 pub struct NativeView {
     pub clip_from_world: Mat4,
@@ -50,7 +47,6 @@ pub struct NativeView {
     pub source: SourceColour,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
 #[derive(Clone, Copy)]
 pub struct NativeSceneCamera {
     pub depth_clear: Option<f32>,
@@ -114,6 +110,11 @@ pub fn prepare_camera_submission(
     ))
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct NativeViewId(pub u64);
+
+pub type NativeFrameViews = std::collections::BTreeMap<NativeViewId, FrameCamera>;
+
 /// A scheduled view is a plain record. The host supplies a deterministic tie
 /// breaker for identifiers, rather than depending on any entity store.
 pub struct OrderedCamera<Id> {
@@ -145,4 +146,28 @@ pub struct FrameCamera {
     pub msaa: NativeMsaa,
     pub scene: Option<NativeSceneCamera>,
     pub target: Option<crate::FrameViewTarget>,
+    pub depth: Option<crate::scene_depth::SceneDepthTexture>,
+}
+
+pub fn order_frame_cameras<Id: Copy + Ord>(
+    views: &mut std::collections::BTreeMap<Id, FrameCamera>,
+    sorted: &mut Vec<OrderedCamera<Id>>,
+    tie_break: impl Fn(&Id) -> u64,
+) {
+    sorted.clear();
+    sorted.extend(views.iter().map(|(&id, view)| OrderedCamera {
+        id,
+        order: view.camera.order,
+        target: view.camera.target,
+        output_mode: view.camera.output_mode,
+        target_index: 0,
+    }));
+    order_cameras(sorted, tie_break);
+    for view in sorted {
+        views
+            .get_mut(&view.id)
+            .expect("native camera")
+            .camera
+            .sorted_camera_index_for_target = view.target_index;
+    }
 }

@@ -1,3 +1,4 @@
+use render_contracts::native_camera::{FrameCamera, NativeFrameViews};
 use super::{
     ArenaPack, Buffer, MaterialGenerationId, PackDraw, PreparedExactDraw, RunPackCache, TableEpoch,
 };
@@ -13,13 +14,13 @@ use super::{
     ExactTessBind, ExtractedColourRefs, ExtractedRenderFrameProducts, FrameProduct,
     FrameProductKind, FrameProductStatus, GpuConstantArena, GpuSubmitRefusal, Mat4,
     MaterialExecView, MaterialRefusal, MaterialRunExecutor, NativeDevice, NativeMsaa, NativeQueue,
-    NativeSceneCamera, NativeView, PipelineWaitCensus, PrepareCost, PrepareTextureTables,
-    PreparedColourRow, PublishedRenderFrame, Query, Res, ResMut, ResidentShadowStaticDraws,
-    Resource, RetainedDrawKind, RuntimeShaderStage, RuntimeUploadedImageRegistry,
+    NativeView, PipelineWaitCensus, PrepareCost, PrepareTextureTables,
+    PreparedColourRow, PublishedRenderFrame,
+    RetainedDrawKind, RuntimeShaderStage, RuntimeUploadedImageRegistry,
     SCENE_DEPTH_FORMAT, SamplerTable, SceneDepthTexture, SceneTextureState, SceneTextureTables,
     ShadowSubmitScratch, ShadowTextureTable, ShadowmapSpotArena, ShadowmapSpotGpu,
     ShadowmapSunArena, ShadowmapSunGpu, SmodelCacheGpu, UnsupportedStateCensus, Vec3, Vec4,
-    ViewTarget, With, WorldPretessLayout, as_u32, bind_world_packed_rows, bsp_draw_source,
+    ViewTarget, WorldPretessLayout, as_u32, bind_world_packed_rows, bsp_draw_source,
     bsp_kind_index, build_colour_row_plan, colour_census_clock, colour_census_ms, colour_draw_at,
     colour_pack_key, colour_tech_at, draw_surf_list_work_colour, empty_world_run_gather,
     exec_tables, floatz, gather_world_run_indices, is_viewmodel_colour_draw,
@@ -32,7 +33,7 @@ use super::{
 
 fn run_colour_lanes(camera: CameraLane<'_>, shadow: ShadowLane<'_>) {
     let _prepare = perf::span!("colour_prepare", "iw4l.render");
-    frame::workers::compute_pool().in_place_scope(|scope| {
+    runtime_contracts::workers::compute_pool().in_place_scope(|scope| {
         scope.spawn(move |_| prepare_shadow_passes(shadow));
         prepare_camera_colour(camera);
     });
@@ -40,108 +41,53 @@ fn run_colour_lanes(camera: CameraLane<'_>, shadow: ShadowLane<'_>) {
 
 #[expect(
     clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
+    reason = "Explicit native GPU preparation inputs."
 )]
 pub(super) fn prepare_colour_lanes(
-    views: Query<
-        (
-            &ViewTarget,
-            &SceneDepthTexture,
-            &NativeView,
-            Option<&NativeMsaa>,
-        ),
-        With<NativeSceneCamera>,
-    >,
-    (frame, installed, geometry, pipeline, registry, device, queue, uploaded): (
-        Res<PublishedRenderFrame>,
-        Res<InstalledColourPass>,
-        Res<ExactColourGeometry>,
-        Res<ExactColourPipeline>,
-        Res<ExactPipelineRegistry>,
-        Res<NativeDevice>,
-        Res<NativeQueue>,
-        Res<RuntimeUploadedImageRegistry>,
-    ),
-    (
-        mut smodel_cache_gpu,
-        mut colour_binding_cache,
-        mut constant_arena,
-        mut census,
-        mut scratch,
-        mut texture_table,
-        mut cam,
-        mut pretess,
-    ): (
-        ResMut<SmodelCacheGpu>,
-        ResMut<ExactColourBindingCache>,
-        ResMut<ExactConstantArena>,
-        ResMut<ExactColourSubmitCensus>,
-        ResMut<ColourSubmitScratch>,
-        ResMut<SceneTextureTables>,
-        ResMut<CameraPrepareState>,
-        ResMut<CameraWorldPretess>,
-    ),
-    (
-        mut shadow_binding_cache,
-        mut shadow_table,
-        mut shadow_arena,
-        mut spot_arena,
-        mut static_draws,
-        mut shadowmap,
-        mut spotmap,
-        mut shadow_scratch,
-    ): (
-        ResMut<ExactShadowBindingCache>,
-        ResMut<ShadowTextureTable>,
-        ResMut<ShadowmapSunArena>,
-        ResMut<ShadowmapSpotArena>,
-        ResMut<ResidentShadowStaticDraws>,
-        ResMut<ShadowmapSunGpu>,
-        ResMut<ShadowmapSpotGpu>,
-        ResMut<ShadowSubmitScratch>,
-    ),
+    views: &NativeFrameViews, frame: &PublishedRenderFrame, state: &mut super::ColourState,
+    census: &mut ExactColourSubmitCensus, gpu: &render_contracts::device::NativeGpuHandles, uploaded: &RuntimeUploadedImageRegistry,
 ) {
-    let mut cameras = views.iter();
+    let mut cameras = views.values().filter_map(camera_target_view);
     let view = cameras.next();
     let extra_views = cameras.count();
     run_colour_lanes(
         CameraLane {
             view,
             extra_views,
-            frame: &frame,
-            installed: &installed,
-            geometry: &geometry,
-            pipeline: &pipeline,
-            registry: &registry,
-            device: &device,
-            queue: &queue,
-            uploaded: &uploaded,
-            smodel_cache_gpu: &mut smodel_cache_gpu,
-            binding_cache: &mut colour_binding_cache,
-            constant_arena: &mut constant_arena,
-            census: &mut census,
-            scratch: &mut scratch,
-            texture_table: &mut texture_table,
-            cam: &mut cam,
-            pretess: &mut pretess,
+            frame: frame,
+            installed: &state.installed,
+            geometry: &state.geometry,
+            pipeline: &state.pipeline,
+            registry: &state.registry,
+            device: &gpu.device,
+            queue: &gpu.queue,
+            uploaded: uploaded,
+            smodel_cache_gpu: &mut state.smodel_cache_gpu,
+            binding_cache: &mut state.binding_cache,
+            constant_arena: &mut state.constant_arena,
+            census: census,
+            scratch: &mut state.scratch,
+            texture_table: &mut state.texture_table,
+            cam: &mut state.cam,
+            pretess: &mut state.pretess,
         },
         ShadowLane {
-            frame: &frame,
-            installed_ready: installed.ready,
-            geometry: &geometry,
-            pipeline: &pipeline,
-            registry: &registry,
-            device: &device,
-            queue: &queue,
-            uploaded: &uploaded,
-            binding_cache: &mut shadow_binding_cache,
-            shadow_table: &mut shadow_table,
-            shadow_arena: &mut shadow_arena,
-            spot_arena: &mut spot_arena,
-            static_draws: &mut static_draws,
-            shadowmap: &mut shadowmap,
-            spotmap: &mut spotmap,
-            scratch: &mut shadow_scratch,
+            frame: frame,
+            installed_ready: state.installed.ready,
+            geometry: &state.geometry,
+            pipeline: &state.pipeline,
+            registry: &state.registry,
+            device: &gpu.device,
+            queue: &gpu.queue,
+            uploaded: uploaded,
+            binding_cache: &mut state.shadow_binding,
+            shadow_table: &mut state.shadow_table,
+            shadow_arena: &mut state.shadow_arena,
+            spot_arena: &mut state.spot_arena,
+            static_draws: &mut state.static_draws,
+            shadowmap: &mut state.shadowmap,
+            spotmap: &mut state.spotmap,
+            scratch: &mut state.shadow_scratch,
         },
     );
 }
@@ -406,7 +352,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let rows = pack_plan.row_plan.as_slice();
     let share = rows.len().div_ceil(COLOUR_PREPARE_LANES).max(1);
     let mut tallies: [Option<CameraRowTally>; COLOUR_PREPARE_LANES] = Default::default();
-    frame::workers::compute_pool().in_place_scope(|scope| {
+    runtime_contracts::workers::compute_pool().in_place_scope(|scope| {
         let mut work = scratch
             .lanes
             .iter_mut()
@@ -596,7 +542,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     scratch.pack_plan = Some(pack_plan);
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct InstalledColourPass {
     ready: bool,
     sun_shadow_view_ready: bool,
@@ -609,14 +555,13 @@ struct CameraFrameTargets {
     needs_resolved_scene: bool,
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct SharedColourSetup<'w> {
-    pipeline: Res<'w, ExactColourPipeline>,
-    constant_arena: ResMut<'w, ExactConstantArena>,
-    shadow_arena: ResMut<'w, ShadowmapSunArena>,
-    spot_arena: ResMut<'w, ShadowmapSpotArena>,
-    shadowmap: ResMut<'w, ShadowmapSunGpu>,
-    spotmap: ResMut<'w, ShadowmapSpotGpu>,
+    pipeline: &'w ExactColourPipeline,
+    constant_arena: &'w mut ExactConstantArena,
+    shadow_arena: &'w mut ShadowmapSunArena,
+    spot_arena: &'w mut ShadowmapSpotArena,
+    shadowmap: &'w mut ShadowmapSunGpu,
+    spotmap: &'w mut ShadowmapSpotGpu,
 }
 
 impl SharedColourSetup<'_> {
@@ -624,7 +569,7 @@ impl SharedColourSetup<'_> {
         &mut self,
         extracted: ExtractedColourRefs<'_>,
         device: &NativeDevice,
-        uploaded: &mut ResMut<RuntimeUploadedImageRegistry>,
+        uploaded: &mut RuntimeUploadedImageRegistry,
     ) -> Option<SharedColourResources> {
         let products = &extracted.frame.frame_products;
         install_shared_colour_resources(SharedColourInstall {
@@ -642,32 +587,21 @@ impl SharedColourSetup<'_> {
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
-pub(super) struct CameraTargetSetup<'w, 's> {
-    views: Query<
-        'w,
-        's,
-        (
-            &'static ViewTarget,
-            &'static SceneDepthTexture,
-            &'static NativeView,
-            Option<&'static NativeMsaa>,
-        ),
-        With<NativeSceneCamera>,
-    >,
-    dof: Res<'w, super::super::postfx::ExtractedPostFx>,
-    floatz: ResMut<'w, ExactFloatZResolve>,
-    resolved_scene: ResMut<'w, super::super::resolved_scene::ResolvedScene>,
+pub(super) struct CameraTargetSetup<'w> {
+    dof: &'w super::super::postfx::ExtractedPostFx,
+    floatz: &'w mut ExactFloatZResolve,
+    resolved_scene: &'w mut super::super::resolved_scene::ResolvedScene,
 }
 
-impl CameraTargetSetup<'_, '_> {
+impl CameraTargetSetup<'_> {
     fn install(
         &mut self,
+        views: &NativeFrameViews,
         extracted: ExtractedColourRefs<'_>,
         device: &NativeDevice,
-        uploaded: &mut ResMut<RuntimeUploadedImageRegistry>,
+        uploaded: &mut RuntimeUploadedImageRegistry,
     ) -> CameraFrameTargets {
-        let mut cameras = self.views.iter();
+        let mut cameras = views.values().filter_map(camera_target_view);
         let camera_view = match (cameras.next(), cameras.count()) {
             (view, 0) => view,
             _ => None,
@@ -684,14 +618,13 @@ impl CameraTargetSetup<'_, '_> {
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 pub(super) struct ColourBindingEpochs<'w> {
-    binding_cache: ResMut<'w, ExactColourBindingCache>,
-    texture_table: ResMut<'w, SceneTextureTables>,
-    scratch: ResMut<'w, ColourSubmitScratch>,
-    shadow_binding: ResMut<'w, ExactShadowBindingCache>,
-    shadow_table: ResMut<'w, ShadowTextureTable>,
-    shadow_scratch: ResMut<'w, ShadowSubmitScratch>,
+    binding_cache: &'w mut ExactColourBindingCache,
+    texture_table: &'w mut SceneTextureTables,
+    scratch: &'w mut ColourSubmitScratch,
+    shadow_binding: &'w mut ExactShadowBindingCache,
+    shadow_table: &'w mut ShadowTextureTable,
+    shadow_scratch: &'w mut ShadowSubmitScratch,
 }
 
 impl ColourBindingEpochs<'_> {
@@ -714,27 +647,20 @@ impl ColourBindingEpochs<'_> {
 }
 
 pub(super) fn install_shared_colour_pass(
-    frame: Res<PublishedRenderFrame>,
-    device: Res<NativeDevice>,
-    mut uploaded: ResMut<RuntimeUploadedImageRegistry>,
-    mut installed: ResMut<InstalledColourPass>,
-    mut shared_setup: SharedColourSetup,
-    mut camera_setup: CameraTargetSetup,
-    mut epochs: ColourBindingEpochs,
+    views: &NativeFrameViews, frame: &PublishedRenderFrame, device: &NativeDevice,
+    uploaded: &mut RuntimeUploadedImageRegistry, state: &mut super::ColourState,
+    dof: &super::super::postfx::ExtractedPostFx, floatz: &mut ExactFloatZResolve,
 ) {
-    *installed = InstalledColourPass::default();
-    let extracted = ExtractedColourRefs::new(&frame);
-    let Some(shared) = shared_setup.install(extracted, &device, &mut uploaded) else {
-        return;
-    };
-    let camera = camera_setup.install(extracted, &device, &mut uploaded);
+    state.installed = InstalledColourPass::default();
+    let extracted = ExtractedColourRefs::new(frame);
+    let mut shared_setup = SharedColourSetup { pipeline: &state.pipeline, constant_arena: &mut state.constant_arena, shadow_arena: &mut state.shadow_arena, spot_arena: &mut state.spot_arena, shadowmap: &mut state.shadowmap, spotmap: &mut state.spotmap };
+    let Some(shared) = shared_setup.install(extracted, device, uploaded) else { return; };
+    let mut camera_setup = CameraTargetSetup { dof, floatz, resolved_scene: &mut state.resolved_scene };
+    let camera = camera_setup.install(views, extracted, device, uploaded);
     let generation = extracted.world.generation;
-    epochs.open(&uploaded, generation);
-    *installed = InstalledColourPass {
-        ready: true,
-        sun_shadow_view_ready: shared.sun_shadow_view_ready,
-        camera,
-    };
+    let mut epochs = ColourBindingEpochs { binding_cache: &mut state.binding_cache, texture_table: &mut state.texture_table, scratch: &mut state.scratch, shadow_binding: &mut state.shadow_binding, shadow_table: &mut state.shadow_table, shadow_scratch: &mut state.shadow_scratch };
+    epochs.open(uploaded, generation);
+    state.installed = InstalledColourPass { ready: true, sun_shadow_view_ready: shared.sun_shadow_view_ready, camera };
 }
 
 type CameraTargetView<'a> = (
@@ -743,6 +669,11 @@ type CameraTargetView<'a> = (
     &'a NativeView,
     Option<&'a NativeMsaa>,
 );
+
+fn camera_target_view(view: &FrameCamera) -> Option<CameraTargetView<'_>> {
+    view.scene.as_ref()?;
+    Some((view.target.as_ref()?, view.depth.as_ref()?, &view.view, Some(&view.msaa)))
+}
 
 struct CameraTargetInstall<'a, 'r> {
     view: Option<CameraTargetView<'a>>,
@@ -1626,7 +1557,7 @@ struct ColourPrepareLane {
     world_exec_ready_keys: Vec<u64>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ColourSubmitScratch {
     lanes: [ColourPrepareLane; COLOUR_PREPARE_LANES],
 

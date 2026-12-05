@@ -1295,11 +1295,11 @@ impl FpvPlacement<'_, '_> {
             .map(|atlas| &atlas.space);
         let scene_pose = render_scene::place_simulation_transform(
             space,
-            LocalPose {
+            LocalPose(frame::pose::LocalPoseValue {
                 translation: Vec3::from_array(pose_origin),
                 rotation: Quat::from_array(pose_quat),
                 ..Default::default()
-            },
+            }),
         );
         let pose_origin = scene_pose.translation.to_array();
         let pose_quat = scene_pose.rotation.to_array();

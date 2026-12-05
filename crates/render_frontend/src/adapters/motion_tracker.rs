@@ -266,11 +266,11 @@ impl MotionTrackerMesh<'_> {
             );
             self.plan.draws[slot as usize].viewmodel = true;
             self.plan.push_quad(
-                LocalPose {
+                LocalPose(frame::pose::LocalPoseValue {
                     translation: center + right * offset.x + up * offset.y,
                     rotation,
                     scale: Vec3::new(size.x, size.y, 1.0),
-                },
+                }),
                 [255, 255, 255, (opacity.clamp(0.0, 1.0) * 255.0) as u8],
                 fx_iw4::FxSpriteAtlasUv::FULL,
             );

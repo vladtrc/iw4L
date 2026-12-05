@@ -1280,10 +1280,10 @@ impl FxPresentEnv<'_> {
             return;
         };
         let scene_atlas = scene.and_then(|world| {
-            Some(WorldModelLightingAtlas {
+            Some(WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue {
                 image: world.model_lighting_image.clone()?,
                 dims: world.model_lighting_dims?,
-            })
+            }))
         });
         let Some(_) = atlas.or(scene_atlas.as_ref()) else {
             plan.skipped_no_lighting = plan.generated;
@@ -2001,28 +2001,28 @@ fn runtime_material_for_bind<'a>(
 fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
     let spin = Quat::from_rotation_z(sprite.rotation_rad);
     if sprite.elem_type == 0 {
-        LocalPose {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(sprite.origin),
             rotation: cam.rotation * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        }
+        })
     } else if sprite.elem_type == 2 {
         let origin = tail_anchor_origin(sprite.origin, sprite.vel_dir, sprite.size1);
         let cam_o = cam.translation.to_array();
         let Some(axes) = tail_sprite_axes(sprite.vel_dir, cam_o, origin) else {
-            return LocalPose {
+            return LocalPose(frame::pose::LocalPoseValue {
                 translation: Vec3::from_array(origin),
                 rotation: cam.rotation,
                 scale: Vec3::ZERO,
-            };
+            });
         };
 
         let right = Vec3::from_array(axes[0]).normalize_or_zero();
         let up = Vec3::from_array(axes[1]).normalize_or_zero();
         let forward = Vec3::from_array(axes[2]).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        LocalPose {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_mat3(&mat) * spin,
             scale: Vec3::new(
@@ -2030,18 +2030,18 @@ fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
                 tail_sprite_full_extent(sprite.size1),
                 1.0,
             ),
-        }
+        })
     } else {
         let right = Vec3::from_array(sprite.axis[1]).normalize_or_zero();
         let up = Vec3::from_array(sprite.axis[2]).normalize_or_zero();
         let forward = right.cross(up).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        LocalPose {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(sprite.origin),
             rotation: Quat::from_mat3(&mat) * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        }
+        })
     }
 }
 
@@ -2084,9 +2084,9 @@ fn publish_weapon_fire(
     }
     pending.write(WeaponFireFx(*fire));
     let eyes = match *view {
-        ViewSubject::Seat {
+        ViewSubject(frame::ViewSubjectValue::Seat {
             focus: Some(focus), ..
-        } => i32::try_from(focus).unwrap_or(0),
+        }) => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let player = if view.in_killcam() {
@@ -2260,9 +2260,9 @@ fn drain_weapon_fire_fx(
             .and_then(|weapons| weapons.registry().combat_fx_of(fire.event.payload.weapon));
 
         let eyes = match *view {
-            ViewSubject::Seat {
+            ViewSubject(frame::ViewSubjectValue::Seat {
                 focus: Some(focus), ..
-            } => i32::try_from(focus).unwrap_or(0),
+            }) => i32::try_from(focus).unwrap_or(0),
             _ => i32::try_from(local.0.0).unwrap_or(0),
         };
         let gate = PlayerDrawGate {
@@ -3291,9 +3291,9 @@ fn melee_blood(
         return;
     };
     let eyes = match *view {
-        ViewSubject::Seat {
+        ViewSubject(frame::ViewSubjectValue::Seat {
             focus: Some(focus), ..
-        } => i32::try_from(focus).unwrap_or(0),
+        }) => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let gate = PlayerDrawGate {

@@ -40,9 +40,5 @@ async-lock.workspace = true
 png.workspace = true
 mwmatching = "=0.1.1"
 
-# `load_pool` puts its workers back on the process's CPUs (`session_load`).
-[target.'cfg(target_os = "linux")'.dependencies]
-libc = "0.2"
-
 [lints]
 workspace = true

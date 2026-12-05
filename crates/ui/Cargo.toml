@@ -10,6 +10,7 @@ bevy_app.workspace = true
 bevy_ecs.workspace = true
 gpu_core.workspace = true
 render_scene.workspace = true
+render_contracts.workspace = true
 ab_glyph = "0.2.32"
 async-task.workspace = true
 futures-lite.workspace = true

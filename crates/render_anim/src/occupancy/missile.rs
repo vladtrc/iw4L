@@ -580,7 +580,7 @@ fn append_missile_draws(
 
 pub(crate) fn missile_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4 {
     let [pitch, yaw, roll] = angles;
-    LocalPose {
+    LocalPose(frame::pose::LocalPoseValue {
         translation: Vec3::from_array(origin),
         rotation: Quat::from_euler(
             EulerRot::ZYX,
@@ -589,6 +589,6 @@ pub(crate) fn missile_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Ma
             roll.to_radians(),
         ),
         scale: Vec3::ONE,
-    }
+    })
     .to_matrix()
 }

@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::*;
 use glam::prelude::*;
 use render_backend::overlay::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0;
 use render_material::RuntimeCodeSources;
@@ -76,7 +75,7 @@ pub fn film_sources(
             1.0 / height as f32,
         ])],
     );
-    render_scene::film::set_film_vision(&mut sources, vision);
+    render_contracts::film::set_film_vision(&mut sources, vision);
     sources
         .set_texture(CODE_TEXTURE_RESOLVED_SCENE, RESOLVED_SCENE_SAMPLER)
         .map_err(|cause| format!("postfx code source: {cause:?}"))?;
@@ -105,7 +104,7 @@ impl DepthOfField {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct DofFrame {
     pub dof: DepthOfField,
     pub bias: f32,

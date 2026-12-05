@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
 use frame::clock::TimeUpdateStrategy;
-use render::{NativeCaptureRequest, RgbaFrame};
+use render::{NativeCaptureRequests, RgbaFrame};
 use replay::ReplayPlayback;
 
 use crate::{ConsoleLine, ConsoleSettings, ConsoleState};
@@ -146,6 +146,7 @@ pub(crate) fn drive_film_render(
     film: Option<ResMut<FilmRender>>,
     mut playback: Option<ResMut<ReplayPlayback>>,
     capture: Option<Res<render::diag::capture::CaptureQueue>>,
+    requests: Res<NativeCaptureRequests>,
     audio: Option<Res<audio::AudioRuntime>>,
     mut clock: Option<ResMut<TimeUpdateStrategy>>,
     mut output: (
@@ -211,7 +212,7 @@ pub(crate) fn drive_film_render(
                 console,
                 line,
             );
-            capture_frame(&mut commands, &mut film, audio.as_deref());
+            capture_frame(&mut commands, &requests, &mut film, audio.as_deref());
         }
         Phase::Rolling => {
             let ended = playback.as_ref().is_none_or(|playback| playback.ended);
@@ -222,7 +223,7 @@ pub(crate) fn drive_film_render(
                 }
                 film.tail_frames -= 1;
             }
-            capture_frame(&mut commands, &mut film, audio.as_deref());
+            capture_frame(&mut commands, &requests, &mut film, audio.as_deref());
         }
         Phase::Draining => {
             let audio_owed = audio
@@ -293,6 +294,7 @@ pub(crate) fn drive_film_render(
 /// Read this frame back and hand the mix owed up to its end to the encoder.
 fn capture_frame(
     commands: &mut Commands,
+    requests: &NativeCaptureRequests,
     film: &mut FilmRender,
     audio: Option<&audio::AudioRuntime>,
 ) {
@@ -301,7 +303,8 @@ fn capture_frame(
     film.in_flight.fetch_add(1, Ordering::AcqRel);
     let in_flight = film.in_flight.clone();
     let to_encoder = film.to_encoder.clone();
-    let mut request = commands.spawn(NativeCaptureRequest::new(move |result| {
+    let tag = std::env::var_os("IW4L_FILM_CAPTURE").is_some().then(|| commands.spawn(render_anim::FilmOutputFrame { number: frame, fps: film.fps }).id());
+    requests.enqueue_tagged(tag.map(Entity::to_bits), move |result| {
         let part = match result {
             Ok(image) => {
                 if let Some(dir) = std::env::var_os("IW4L_FILM_PLATE_DIR") {
@@ -321,13 +324,7 @@ fn capture_frame(
             let _ = to_encoder.send(part);
         }
         in_flight.fetch_sub(1, Ordering::AcqRel);
-    }));
-    if std::env::var_os("IW4L_FILM_CAPTURE").is_some() {
-        request.insert(render_anim::FilmOutputFrame {
-            number: frame,
-            fps: film.fps,
-        });
-    }
+    });
     if let Some(audio) = audio {
         let owed = film.audio_through(frame)
             - frame

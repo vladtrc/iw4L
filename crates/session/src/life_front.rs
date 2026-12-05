@@ -68,19 +68,19 @@ fn publish_life_front(
 }
 
 fn emit_started(writer: &mut MessageWriter<LifeStarted>, client: u32, life: u32) {
-    writer.write(LifeStarted {
+    writer.write(LifeStarted::wrap(frame::LifeStartedValue {
         client,
         life,
         reason: LifeStartReason::BecameAlive,
-    });
+    }));
 }
 
 fn emit_ended(writer: &mut MessageWriter<LifeEnded>, client: u32, life: u32, cause: LifeEndCause) {
-    writer.write(LifeEnded {
+    writer.write(LifeEnded::wrap(frame::LifeEndedValue {
         client,
         life,
         cause,
-    });
+    }));
 }
 
 pub fn register_life_front(app: &mut App) {

@@ -1,81 +1,62 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::render_runtime::NativeRenderRegistration;
+use super::{NativeRenderShared, NativeScenePasses};
+use render_contracts::device::NativeGpuHandles;
 
-pub(crate) fn register_drawsurf_render(app: &mut App) {
-    let Some(render_app) = NativeRenderRegistration::get(app) else {
-        diag::warn!(
-            World,
-            "drawsurf: NativeRenderRegistration missing — exact Colour execution cannot be extracted"
-        );
-        return;
-    };
-
-    render_app
-        .init_resource::<super::colour_submit::FocusedOwnerSubmitState>()
-        .init_resource::<super::gpu_resources::ExtractedRuntimeImageHandles>()
-        .init_resource::<super::gpu_resources::RuntimeUploadedImageRegistry>()
-        .insert_resource(DrawsurfInstalled);
-    super::colour_submit::register(app);
-    super::sun_effects::register(app);
-    super::postfx::register(app);
-    super::iw_tess::register(app);
-    super::model_lighting_tiles::register(app);
-    super::geometry_diagnostic::register(app);
-}
-
-#[derive(Resource)]
-struct DrawsurfInstalled;
-
-pub(crate) fn initialize_drawsurf(world: &mut World) {
-    if !world.contains_resource::<DrawsurfInstalled>() {
-        return;
-    }
-    super::floatz::initialize(world);
-    super::sun_effects::initialize(world);
-    super::shellshock_screen::initialize(world);
-    super::iw_tess::initialize(world);
-    if super::geometry_diagnostic::geometry_diagnostic_enabled() {
-        super::geometry_diagnostic::initialize(world);
+pub(crate) fn new_drawsurf_passes() -> NativeScenePasses {
+    NativeScenePasses {
+        scene: Some(super::colour_submit::new_pass()),
+        geometry_diagnostic: super::geometry_diagnostic::geometry_diagnostic_enabled()
+            .then(super::geometry_diagnostic::new_pass),
+        sun: Some(super::sun_effects::new_pass()),
+        effects: Some(super::postfx::new_pass()),
+        hud: Some(super::iw_tess::new_pass()),
     }
 }
-
-pub(crate) fn prepare_drawsurf_assets(world: &mut World) {
-    if world.contains_resource::<DrawsurfInstalled>() {
-        super::colour_submit::prepare_assets(world);
+pub(crate) fn initialize_drawsurf(shared: &mut NativeRenderShared, gpu: &NativeGpuHandles) {
+    shared.floatz = Some(super::floatz::new_resolve(&gpu.device));
+}
+pub(crate) fn prepare_drawsurf_assets(
+    shared: &mut NativeRenderShared,
+    passes: &mut NativeScenePasses,
+) {
+    if let Some(scene) = passes.scene.as_mut() {
+        scene.prepare_assets(shared);
     }
 }
-
-pub(crate) fn prepare_drawsurf_frame(world: &mut World) {
-    if !world.contains_resource::<DrawsurfInstalled>() {
-        return;
+pub(crate) fn prepare_drawsurf_frame(
+    shared: &mut NativeRenderShared,
+    views: &render_contracts::native_camera::NativeFrameViews,
+    tiles: &mut super::ModelLightingTileUploads,
+    passes: &mut NativeScenePasses,
+    gpu: &NativeGpuHandles,
+    pending: &mut gpu_core::commands::CommandBatch,
+) {
+    super::gpu_resources::prepare_uploaded_image_registry(
+        &gpu.device,
+        Some(&shared.image_handles),
+        &mut shared.uploaded,
+    );
+    if let Some(scene) = passes.scene.as_mut() {
+        scene.upload(shared, gpu, pending);
     }
-    world
-        .run_system_cached(super::gpu_resources::prepare_uploaded_image_registry)
-        .expect("native image registry");
-    world
-        .run_system_cached(super::scene_depth::prepare_scene_depth)
-        .expect("native depth targets");
-    super::colour_submit::upload_geometry(world);
-    super::model_lighting_tiles::prepare_frame(world);
-    super::iw_tess::prepare_frame(world);
-    if super::geometry_diagnostic::geometry_diagnostic_enabled() {
-        super::geometry_diagnostic::prepare_frame(world);
+    tiles.upload(&gpu.device, &gpu.queue);
+    if let Some(hud) = passes.hud.as_mut() {
+        hud.prepare(shared, views, gpu);
     }
-    super::postfx::prepare_frame(world);
-    super::colour_submit::prepare_scene(world);
+    if let Some(diagnostic) = passes.geometry_diagnostic.as_mut() {
+        diagnostic.prepare(shared, views, gpu);
+    }
+    if let Some(effects) = passes.effects.as_mut() {
+        effects.prepare(shared, views, gpu);
+    }
+    if let Some(scene) = passes.scene.as_mut() {
+        scene.prepare(shared, views, gpu);
+    }
 }
-
-pub(crate) fn retire_drawsurf_frame(world: &mut World) {
-    if world.contains_resource::<DrawsurfInstalled>() {
-        super::colour_submit::retire_frame(world);
+pub(crate) fn retire_drawsurf_frame(
+    passes: &mut NativeScenePasses,
+    queue: &render_contracts::NativeQueue,
+) {
+    if let Some(scene) = passes.scene.as_mut() {
+        scene.retire(queue);
     }
-}
-
-pub(crate) fn transfer_drawsurf(main: &World, render: &mut World) {
-    if !render.contains_resource::<DrawsurfInstalled>() {
-        return;
-    }
-    super::scope::apply_scope_transitions(main, render);
-    super::iw_tess::extract_iw_tess(main, render);
 }

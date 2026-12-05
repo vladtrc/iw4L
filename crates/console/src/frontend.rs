@@ -421,10 +421,10 @@ pub(crate) fn route(
                         .ok_or("Invalid singleplayer mode")?;
                     state.sp_page = 0;
                     state.sp_hover = 0;
-                    menus.write(UiMenuRequest::Focus {
+                    menus.write(UiMenuRequest::wrap(frame::UiMenuRequestValue::Focus {
                         menu: "singleplayer".into(),
                         item: format!("sp_mode_{}", state.sp_mode),
-                    });
+                    }));
                     dvars.set("ui_frontend_status", "");
                 }
                 "ui_sp_page" => {
@@ -967,16 +967,16 @@ pub(crate) fn route(
                 state.browser_page = index / PAGE_SIZE;
                 let row = index % PAGE_SIZE;
                 if focused_row != Some(row) {
-                    menus.write(UiMenuRequest::Focus {
+                    menus.write(UiMenuRequest::wrap(frame::UiMenuRequestValue::Focus {
                         menu: "find_lobbies".into(),
                         item: format!("row{row}"),
-                    });
+                    }));
                 }
             } else {
-                menus.write(UiMenuRequest::Focus {
+                menus.write(UiMenuRequest::wrap(frame::UiMenuRequestValue::Focus {
                     menu: "find_lobbies".into(),
                     item: "back".into(),
-                });
+                }));
             }
         }
         state.browser_page = state

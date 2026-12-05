@@ -4,7 +4,7 @@ use bevy_ecs::world::CommandQueue;
 use frame::ScopeApp;
 use frame::{MatchScope, RoundPhase};
 
-pub type ScopeControl = runtime_contracts::ScopeRequests<CommandQueue>;
+pub type ScopeControl = frame::FrameValue<runtime_contracts::ScopeRequests<CommandQueue>>;
 
 pub(crate) fn accepts_install(world: &World, key: frame::MatchKey) -> bool {
     world.resource::<crate::SessionSwapRequest>().can_install()
@@ -58,11 +58,11 @@ fn resolve_scope(world: &mut World) {
                 {
                     world
                         .resource_mut::<Messages<frame::MapLoadFailed>>()
-                        .write(frame::MapLoadFailed {
+                        .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
                             match_key: key,
                             zone: String::new(),
                             error: "Prepared audio does not belong to the current load".into(),
-                        });
+                        }));
                     world.resource_mut::<frame::Retiring>().hand_over(install);
                     return;
                 }
@@ -122,7 +122,7 @@ pub(crate) fn register(app: &mut App) {
                 .in_set(frame::ClientSet::Present)
                 .after(net::publish_presented),
         )
-        .add_systems(Last, resolve_scope.in_set(frame::scope::ScopeCommit))
+        .add_systems(Last, resolve_scope)
         .on_scope_enter(MatchScope::Live, frame::ScopeEnterPhase::Derive, |world| {
             world
                 .run_system_cached(publish_ui_images)

@@ -2,7 +2,7 @@
 use crate::clock::{ClockRuntime, Fixed, Real, Time, TimeUpdateStrategy, Virtual};
 use bevy_app::prelude::*;
 use bevy_ecs::{
-    message::{MessageRegistry, ShouldUpdateMessages, signal_message_update_system},
+    message::{MessageRegistry, ShouldUpdateMessages},
     prelude::*,
     schedule::ScheduleLabel,
 };
@@ -22,8 +22,7 @@ impl Plugin for NativeClockPlugin {
             .init_resource::<Time<Fixed>>()
             .init_resource::<TimeUpdateStrategy>()
             .init_schedule(BeforeFixedSteps)
-            .init_schedule(AfterFixedSteps)
-            .add_systems(FixedPostUpdate, signal_message_update_system);
+            .init_schedule(AfterFixedSteps);
         app.world_mut()
             .resource_mut::<MessageRegistry>()
             .should_update = ShouldUpdateMessages::Waiting;
@@ -34,9 +33,9 @@ impl Plugin for NativeClockPlugin {
 /// here on the native host owns elapsed time and fixed-step accumulation.
 pub fn take_clock_runtime(world: &World) -> ClockRuntime {
     ClockRuntime {
-        real: *world.resource::<Time<Real>>(),
-        scaled: *world.resource::<Time<Virtual>>(),
-        fixed: *world.resource::<Time<Fixed>>(),
+        real: world.resource::<Time<Real>>().value,
+        scaled: world.resource::<Time<Virtual>>().value,
+        fixed: world.resource::<Time<Fixed>>().value,
     }
 }
 
@@ -51,25 +50,28 @@ pub fn update_frame_clocks(world: &mut World, clocks: &mut ClockRuntime) {
         clocks.scaled.unpause();
     }
     clocks.begin_frame(
-        *world.resource::<TimeUpdateStrategy>(),
+        (*world.resource::<TimeUpdateStrategy>()).into(),
         std::time::Instant::now(),
     );
-    *world.resource_mut::<Time<Real>>() = clocks.real;
-    *world.resource_mut::<Time<Virtual>>() = clocks.scaled;
-    *world.resource_mut::<Time>() = clocks.scaled.sample();
+    world.resource_mut::<Time<Real>>().value = clocks.real;
+    world.resource_mut::<Time<Virtual>>().value = clocks.scaled;
+    world.resource_mut::<Time>().value = clocks.scaled.sample();
 }
 
 pub fn run_fixed_steps(world: &mut World, clocks: &mut ClockRuntime) {
     clocks.begin_fixed_steps();
     while clocks.next_fixed_step() {
-        *world.resource_mut::<Time<Fixed>>() = clocks.fixed;
-        *world.resource_mut::<Time>() = clocks.fixed.sample();
+        world.resource_mut::<Time<Fixed>>().value = clocks.fixed;
+        world.resource_mut::<Time>().value = clocks.fixed.sample();
         let _ = world.try_run_schedule(FixedFirst);
         let _ = world.try_run_schedule(FixedPreUpdate);
         let _ = world.try_run_schedule(FixedUpdate);
         let _ = world.try_run_schedule(FixedPostUpdate);
+        if let Some(mut registry) = world.get_resource_mut::<MessageRegistry>() {
+            registry.should_update = ShouldUpdateMessages::Ready;
+        }
         let _ = world.try_run_schedule(FixedLast);
     }
-    *world.resource_mut::<Time<Fixed>>() = clocks.fixed;
-    *world.resource_mut::<Time>() = clocks.scaled.sample();
+    world.resource_mut::<Time<Fixed>>().value = clocks.fixed;
+    world.resource_mut::<Time>().value = clocks.scaled.sample();
 }

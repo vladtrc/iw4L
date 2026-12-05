@@ -1,10 +1,6 @@
-//! Native camera state, target routing and projection. The temporary component
-//! annotations do not affect its mathematical or GPU-side contract.
 use glam::{Mat4, UVec2, Vec2, Vec3};
 use gpu_core::colour::Rgba;
 use gpu_core::{present::SourceColour, wgpu};
-#[cfg(feature = "bevy-compat")]
-use runtime_contracts::pose::LocalPose;
 use runtime_contracts::{pose::WorldPose, window::NativeWindowId};
 use std::ops::Range;
 
@@ -16,7 +12,6 @@ pub enum ClearColorConfig {
     None,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Copy, Debug)]
 pub struct ClearColor(pub Rgba);
 
@@ -121,11 +116,6 @@ impl Default for ComputedCameraValues {
     }
 }
 
-#[cfg_attr(
-    feature = "bevy-compat",
-    derive(bevy_ecs::prelude::Component),
-    require(LocalPose)
-)]
 #[derive(Clone, Debug)]
 pub struct Camera {
     pub target: RenderTarget,
@@ -280,7 +270,6 @@ impl Default for OrthographicProjection {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
 #[derive(Clone, Debug)]
 pub enum Projection {
     Perspective(PerspectiveProjection),
@@ -325,40 +314,6 @@ impl Projection {
         }
     }
 }
-
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component), require(Camera, Projection = Projection::orthographic()))]
-#[derive(Clone, Copy, Debug, Default)]
-pub struct Camera2d;
-
-#[cfg_attr(
-    feature = "bevy-compat",
-    derive(bevy_ecs::prelude::Component),
-    require(Camera, Projection)
-)]
-#[derive(Clone, Copy, Debug)]
-pub struct Camera3d {
-    pub depth_clear: Option<f32>,
-}
-
-impl Default for Camera3d {
-    fn default() -> Self {
-        Self {
-            depth_clear: Some(0.0),
-        }
-    }
-}
-
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Component))]
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum SceneVisibility {
-    #[default]
-    Visible,
-    Hidden,
-}
-
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::SystemSet))]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct CameraUpdateSystems;
 
 #[cfg(test)]
 mod tests {

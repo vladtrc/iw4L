@@ -1,9 +1,8 @@
-use render_scene::{NativeDevice, NativeQueue};
+use render_contracts::{NativeDevice, NativeQueue};
 use std::collections::{HashMap, HashSet};
 use std::num::NonZeroU64;
 use std::sync::{Arc, Weak};
 
-use bevy_ecs::prelude::Resource;
 use gpu_core::commands::CommandBatch;
 use render_frame::skinning::{PackedSkinJob, PackedSkinShape, SkinBatchLimits, plan_skin_batches};
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -29,7 +28,7 @@ pub(super) struct Skinned {
     pub(super) vertices: usize,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct SkinGpu {
     pipeline: Option<Pipeline>,
     device: Option<NativeDevice>,
@@ -296,8 +295,8 @@ impl SkinGpu {
 }
 
 pub(super) fn retire_submitted_buffers(
-    mut skin: bevy_ecs::prelude::ResMut<SkinGpu>,
-    queue: bevy_ecs::prelude::Res<NativeQueue>,
+    skin: &mut SkinGpu,
+    queue: &NativeQueue,
 ) {
     let retired = std::mem::take(&mut skin.retired);
     if retired.is_empty() {

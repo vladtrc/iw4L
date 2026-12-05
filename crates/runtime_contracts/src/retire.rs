@@ -1,4 +1,26 @@
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
+#[derive(Default)]
+pub struct RetireRequests {
+    handed: Vec<Box<dyn std::any::Any + Send + Sync>>,
+    teardown_requested: bool,
+    in_flight: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl RetireRequests {
+    pub fn hand_over<T: Send + Sync + 'static>(&mut self, value: T) {
+        self.handed.push(Box::new(value));
+    }
+
+    pub fn mark_teardown(&mut self) {
+        self.teardown_requested = true;
+    }
+
+    pub fn busy(&self) -> bool {
+        self.teardown_requested
+            || !self.handed.is_empty()
+            || self.in_flight.load(std::sync::atomic::Ordering::Acquire) != 0
+    }
+}
+
 #[derive(Default)]
 pub struct Retiring {
     handed: Vec<Box<dyn std::any::Any + Send + Sync>>,
@@ -10,6 +32,13 @@ pub struct Retiring {
 }
 
 impl Retiring {
+    pub fn accept(&mut self, requests: &mut RetireRequests) {
+        self.values = self.values.saturating_add(requests.handed.len() as u64);
+        self.handed.append(&mut requests.handed);
+        self.teardown_requested |= std::mem::take(&mut requests.teardown_requested);
+        requests.in_flight = self.in_flight.clone();
+    }
+
     pub fn hand_over<T: Send + Sync + 'static>(&mut self, value: T) {
         self.handed.push(Box::new(value));
         self.values = self.values.saturating_add(1);

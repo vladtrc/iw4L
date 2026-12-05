@@ -533,11 +533,11 @@ pub(crate) fn transform_from_gfx_placement(origin: [f32; 3], quat: [f32; 4]) -> 
     } else {
         Quat::IDENTITY
     };
-    LocalPose {
+    LocalPose(frame::pose::LocalPoseValue {
         translation: Vec3::from_array(origin),
         rotation,
         scale: Vec3::ONE,
-    }
+    })
 }
 
 pub(crate) fn authored_bmodel_world_from_local(
@@ -1949,9 +1949,9 @@ pub(crate) fn cell_caster_bits(dpvs: &WorldDpvs, sun_dir: [f32; 3]) -> Vec<u32> 
 }
 
 fn presentation_transform(pose: asset_world::ModelTransform) -> LocalPose {
-    LocalPose {
+    LocalPose(frame::pose::LocalPoseValue {
         translation: pose.translation,
         rotation: pose.rotation,
         scale: pose.scale,
-    }
+    })
 }

@@ -1,101 +1,160 @@
-//! Camera compatibility boundary. The camera driver invokes our view schedule;
-//! none of its stock scene, tonemapping or upscaling passes run here.
-use crate::native_camera_extract::{extract_native_cameras, sort_native_cameras};
-use crate::native_surface::{NativePresentedFrames, extract_surface_source};
-use crate::native_window_frame::extract_native_window;
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
-use frame::NativeViewPasses;
-use frame::render_runtime::{
-    NativeFrameDriver, NativeFrameExecution, NativeLayerFrame, NativeRenderRegistration,
-};
+use crate::native_surface::NativePresentedFrames;
+use crate::{NativeRenderShared, NativeScenePasses};
 use gpu_core::wgpu;
+use render_contracts::camera_state::{
+    CameraOutputMode, NormalizedRenderTarget, gpu_clear_color,
+};
+use render_contracts::device::NativeGpuHandles;
+use render_contracts::layers::{NativeFrameLayers, NativeLayerFrame};
+use render_contracts::native_camera::NativeViewId;
+use render_contracts::native_camera::order_frame_cameras;
 use render_contracts::native_outputs::prepare_native_outputs;
 use render_contracts::native_view_alloc::prepare_native_view_targets;
 use render_contracts::presentation::{clear_native_view, present_native_view};
 use render_contracts::surface::prepare_native_surface;
-use render_scene::camera_state::{
-    Camera, CameraOutputMode, ClearColor, NormalizedRenderTarget, gpu_clear_color,
-};
-use render_scene::{
-    FrameViewTarget as ViewTarget, NativeCommands, NativeTimingRecorder, NativeTimingResults,
-};
-use render_scene::{NativeAdapter, NativeDevice, NativeQueue};
-use render_scene::{NativeMsaa, ViewKind};
+use render_contracts::{NativeCommands, NativeTimingRecorder, NativeTimingResults};
+use render_contracts::{NativeDevice, NativeQueue};
+use render_contracts::ViewKind;
 
-pub(crate) type NativeFrameState = render_contracts::NativeFrameState<Entity>;
-
-pub fn register_native_views(app: &mut App) {
-    crate::native_capture::register(app);
-    let timings = NativeTimingResults::default();
-    app.insert_resource(timings.clone());
-    app.register_required_components::<Camera, NativeMsaa>()
-        .register_required_components::<Camera, frame::render_runtime::SyncNativeRender>();
-    let Some(render) = NativeRenderRegistration::get(app) else {
-        return;
-    };
-    render.init_resource::<NativePresentedFrames>();
-    let mut renderer = NativeRenderer::default();
-    renderer.state.timing_results = timings;
-    render.set_execution(renderer);
-}
+pub type NativeFrameState = render_contracts::NativeFrameState<NativeViewId, Option<u64>>;
 
 #[derive(Default)]
-struct NativeRenderer {
+pub struct NativeRenderer {
     state: NativeFrameState,
+    gpu: Option<NativeGpuHandles>,
+    capture_requests: crate::native_capture::NativeCaptureRequests,
+    tiles: crate::drawsurf::ModelLightingTileUploads,
+    shared: NativeRenderShared,
+    passes: NativeScenePasses,
+    drawsurf: bool,
+    presented: NativePresentedFrames,
 }
 
-impl NativeFrameExecution for NativeRenderer {
-    fn initialize(&mut self, world: &mut World) {
-        let recorder = gpu_core::timing::TimingRecorder::new(
-            world.resource::<NativeDevice>().wgpu_device(),
-            world.resource::<NativeQueue>(),
-        );
+impl NativeRenderer {
+    pub fn new(gpu: NativeGpuHandles, drawsurf: bool) -> Self {
+        let mut renderer = Self::default();
+        renderer.drawsurf = drawsurf;
+        if drawsurf {
+            renderer.passes = crate::drawsurf::new_drawsurf_passes();
+        }
+        renderer.initialize_gpu(gpu);
+        renderer
+    }
+    pub fn enable_drawsurf(&mut self, skin: crate::SkinSupport) {
+        assert!(self.gpu.is_none(), "drawsurf configuration must precede GPU initialization");
+        self.drawsurf = true;
+        self.passes = crate::drawsurf::new_drawsurf_passes();
+        self.shared.skin_support = skin;
+    }
+    pub fn drawsurf_enabled(&self) -> bool {
+        self.drawsurf
+    }
+    pub fn set_scene_passes(&mut self, mut passes: NativeScenePasses) {
+        if let Some(gpu) = self.gpu.as_ref() {
+            passes.initialize(gpu);
+        }
+        self.passes = passes;
+    }
+    pub fn gpu_device(&self) -> &NativeDevice {
+        &self.gpu.as_ref().expect("native GPU").device
+    }
+    pub fn set_world_ready(&mut self, ready: bool) {
+        self.shared.world_ready = ready;
+    }
+    pub fn frame_mut(&mut self) -> &mut NativeFrameState {
+        &mut self.state
+    }
+    pub fn shared_mut(&mut self) -> &mut NativeRenderShared {
+        &mut self.shared
+    }
+    pub fn capture_requests(&self) -> crate::native_capture::NativeCaptureRequests {
+        self.capture_requests.clone()
+    }
+    pub fn capture_completions(
+        &self,
+    ) -> render_contracts::capture::CaptureCompletions<Option<u64>> {
+        self.state.capture_completions.clone()
+    }
+    pub fn transfer_pending_captures(&mut self) {
+        self.capture_requests.transfer(&mut self.state);
+    }
+    pub fn apply_scope_boundaries(&mut self, boundaries: runtime_contracts::scope::ScopeBoundaries) {
+        if boundaries.live_scope {
+            self.shared.warmup = Default::default();
+            self.shared.working_set = Default::default();
+            self.shared.skin_failure = Default::default();
+            self.shared.present_ack = Default::default();
+            self.shared.installed_world = Default::default();
+            self.shared.frame = Default::default();
+            if let Some(scene) = self.passes.scene.as_mut() {
+                scene.reset();
+            }
+        }
+        if boundaries.live_scope || boundaries.timeline {
+            if let Some(hud) = self.passes.hud.as_mut() {
+                hud.reset();
+            }
+        }
+    }
+    pub fn transfer_hud(&mut self, frame: &render_contracts::hud_frame::HudTessGpuFrame) {
+        if let Some(hud) = self.passes.hud.as_mut() {
+            hud.transfer_hud(frame);
+        }
+    }
+    pub fn transfer_tiles(&mut self, writes: &mut render_contracts::ModelLightingAtlasTileWrites) {
+        self.tiles.append(writes);
+    }
+    pub fn timings(&self) -> NativeTimingResults {
+        self.state.timing_results.clone()
+    }
+    pub fn presented(&self) -> NativePresentedFrames {
+        self.presented.clone()
+    }
+    pub fn initialize_gpu(&mut self, gpu: NativeGpuHandles) {
+        let recorder = gpu_core::timing::TimingRecorder::new(gpu.device.wgpu_device(), &gpu.queue);
         self.state.timing = Some(NativeTimingRecorder(std::sync::Arc::new(recorder)));
-        world.insert_resource(self.state.timing.as_ref().expect("timing recorder").clone());
-        world.insert_resource(std::mem::take(&mut self.state.commands));
-        crate::drawsurf::initialize_drawsurf(world);
-        self.state.commands = world
-            .remove_resource::<NativeCommands>()
-            .expect("native command batch");
-        world.remove_resource::<NativeTimingRecorder>();
+        if self.drawsurf {
+            crate::drawsurf::initialize_drawsurf(&mut self.shared, &gpu);
+        }
+        self.passes.initialize(&gpu);
+        self.gpu = Some(gpu);
     }
-    fn transfer(&mut self, main: &mut World, render: &mut World) {
-        crate::drawsurf::transfer_drawsurf(main, render);
-        extract_output_contracts(main, &mut self.state);
-        self.state.source = extract_surface_source(main);
-        extract_native_window(main, &mut self.state);
-        extract_native_cameras(main, render, &mut self.state.views);
-        crate::native_capture::extract_captures(main, &mut self.state);
-    }
-    fn execute(
-        &mut self,
-        world: &mut World,
-        driver: NativeFrameDriver,
-        passes: &mut NativeViewPasses,
-    ) {
-        world.insert_resource(std::mem::take(&mut self.state.commands));
-        world.insert_resource(self.state.timing.as_ref().expect("timing recorder").clone());
-        execute_owned_frame(world, &mut self.state, driver, passes);
+    pub fn execute_frame(&mut self, layers: &mut NativeFrameLayers) {
+        execute_owned_frame(
+            &mut self.shared,
+            self.gpu.as_ref().expect("native GPU"),
+            &mut self.state,
+            &mut self.tiles,
+            self.drawsurf,
+            &mut self.passes,
+            layers,
+            &self.presented,
+        );
     }
 }
 
 fn execute_owned_frame(
-    world: &mut World,
+    shared: &mut NativeRenderShared,
+    gpu: &NativeGpuHandles,
     state: &mut NativeFrameState,
-    driver: NativeFrameDriver,
-    passes: &mut NativeViewPasses,
+    tiles: &mut crate::drawsurf::ModelLightingTileUploads,
+    drawsurf: bool,
+    passes: &mut NativeScenePasses,
+    layers: &mut NativeFrameLayers,
+    presented: &NativePresentedFrames,
 ) {
     use crate::diag::render_frame_diag::{
         FrameCpuTimings, begin_native_frame, finish_native_frame, stamp_graph_present,
     };
-    let started = begin_native_frame(world);
+    let started = begin_native_frame(shared.stages.as_ref());
     let mut metrics = FrameCpuTimings::default();
     let stage = std::time::Instant::now();
-    crate::drawsurf::prepare_drawsurf_assets(world);
+    if drawsurf {
+        crate::drawsurf::prepare_drawsurf_assets(shared, passes);
+    }
     metrics.prepare_assets = stage.elapsed().as_secs_f32() * 1000.0;
     let stage = std::time::Instant::now();
-    sort_native_cameras(world, &mut state.views, &mut state.camera_order);
+    order_frame_cameras(&mut state.views, &mut state.camera_order, |id| id.0);
     metrics.create_views = stage.elapsed().as_secs_f32() * 1000.0;
     let stage = std::time::Instant::now();
     state.outputs.clear();
@@ -109,8 +168,8 @@ fn execute_owned_frame(
         state.source.as_ref(),
         &mut state.surface,
         &state.window,
-        world.resource::<NativeAdapter>(),
-        world.resource::<NativeDevice>().wgpu_device(),
+        &gpu.adapter,
+        gpu.device.wgpu_device(),
         targeted,
     ) {
         diag::error!(World, "{error}");
@@ -121,10 +180,10 @@ fn execute_owned_frame(
         &state.manual_views,
         &mut state.outputs,
     );
-    crate::native_capture::prepare_frame(world, state);
+    crate::native_capture::prepare_frame(&gpu.device, state);
     let updates = prepare_native_view_targets(
         &state.clear,
-        world.resource::<NativeDevice>().wgpu_device(),
+        gpu.device.wgpu_device(),
         &mut state.allocations,
         state
             .views
@@ -132,40 +191,56 @@ fn execute_owned_frame(
             .map(|(&id, view)| (id, &view.camera, &view.view, &view.msaa)),
         &state.outputs,
     );
-    for (entity, target) in updates {
-        state.views.get_mut(&entity).expect("native camera").target = target.clone();
-        if let Ok(mut entity) = world.get_entity_mut(entity) {
-            if let Some(target) = target {
-                entity.insert(target);
-            } else {
-                entity.remove::<ViewTarget>();
-            }
-        }
+    for (id, target) in updates {
+        state.views.get_mut(&id).expect("native camera").target = target;
+    }
+    let depths = state.depth_allocations.prepare(
+        gpu.device.wgpu_device(),
+        state
+            .views
+            .iter()
+            .map(|(&id, view)| (id, &view.camera, view.scene.as_ref(), &view.msaa)),
+    );
+    for (id, depth) in depths {
+        state.views.get_mut(&id).expect("native camera").depth = depth;
     }
     metrics.prepare_views = stage.elapsed().as_secs_f32() * 1000.0;
     let stage = std::time::Instant::now();
-    crate::drawsurf::prepare_drawsurf_frame(world);
+    if drawsurf {
+        crate::drawsurf::prepare_drawsurf_frame(
+            shared,
+            &state.views,
+            tiles,
+            passes,
+            gpu,
+            &mut state.commands.0,
+        );
+    }
     metrics.prepare = stage.elapsed().as_secs_f32() * 1000.0;
     let stage = std::time::Instant::now();
     {
         let _span = perf::span!("render_render", "iw4l.render");
-        crate::native_surface::render_native_frame(world, state, passes);
+        crate::native_surface::render_native_frame(shared, gpu, state, passes, layers, presented);
     }
     metrics.render = stage.elapsed().as_secs_f32() * 1000.0;
-    stamp_graph_present(world);
-    crate::drawsurf::retire_drawsurf_frame(world);
-    if let Some(after_present) = driver.after_present {
-        after_present(world);
+    stamp_graph_present(shared);
+    if drawsurf {
+        crate::drawsurf::retire_drawsurf_frame(passes, &gpu.queue);
     }
-    finish_native_frame(world, started, metrics);
+    if shared.world_ready && shared.present_ack.at.is_none() {
+        shared.present_ack.at = Some(std::time::Instant::now());
+    }
+    finish_native_frame(shared.stages.as_ref(), started, metrics);
 }
 
 /// Explicit render-frame order. Cached system calls are temporary parameter
 /// adapters; there is no graph scheduler deciding when these phases run.
 pub(crate) fn render_native_graph(
-    world: &mut World,
+    shared: &mut NativeRenderShared,
+    gpu: &NativeGpuHandles,
     state: &mut NativeFrameState,
-    passes: &mut NativeViewPasses,
+    passes: &mut NativeScenePasses,
+    layers: &mut NativeFrameLayers,
 ) {
     state.frame_number += 1;
     state
@@ -175,14 +250,8 @@ pub(crate) fn render_native_graph(
         .0
         .begin_frame(state.frame_number);
     let started = std::time::Instant::now();
-    drive_native_views(world, state, passes);
-    // The remaining draw adapters append to a temporary resource. Take its
-    // complete ordered batch back before recording readback and submission.
-    state.commands = world
-        .remove_resource::<NativeCommands>()
-        .expect("native command batch");
-    world.remove_resource::<NativeTimingRecorder>();
-    crate::native_capture::record(world, state);
+    drive_native_views(shared, gpu, state, passes, layers);
+    crate::native_capture::record(&gpu.device, state);
     let render_ms = started.elapsed().as_secs_f32() * 1000.0;
     let pending = state.commands.0.len() as u32;
     let submit = std::time::Instant::now();
@@ -190,12 +259,12 @@ pub(crate) fn render_native_graph(
         &mut state.commands,
         state.timing.as_ref().expect("timing recorder"),
         &state.timing_results,
-        world.resource::<NativeDevice>(),
-        world.resource::<NativeQueue>(),
+        &gpu.device,
+        &gpu.queue,
     );
-    crate::native_capture::resolve(world, state);
+    crate::native_capture::resolve(state);
     crate::diag::render_frame_diag::native_graph_submitted(
-        world,
+        shared,
         render_ms,
         submit.elapsed().as_secs_f32() * 1000.0,
         pending,
@@ -203,9 +272,11 @@ pub(crate) fn render_native_graph(
 }
 
 fn drive_native_views(
-    world: &mut World,
+    shared: &mut NativeRenderShared,
+    gpu: &NativeGpuHandles,
     state: &mut NativeFrameState,
-    passes: &mut NativeViewPasses,
+    passes: &mut NativeScenePasses,
+    layers: &mut NativeFrameLayers,
 ) {
     let mut covered = std::collections::HashSet::new();
     for entry in &state.camera_order {
@@ -224,58 +295,56 @@ fn drive_native_views(
         };
         let encoder = clear_native_view(
             target,
-            world.resource::<NativeDevice>().wgpu_device(),
+            gpu.device.wgpu_device(),
             state.timing.as_ref().expect("timing recorder").0.as_ref(),
         );
-        world
-            .resource_mut::<NativeCommands>()
-            .0
-            .push_encoder(encoder);
+        state.commands.0.push_encoder(encoder);
         match kind {
             ViewKind::Scene => {
-                if let Some(draw) = passes.scene {
-                    draw(world, entity);
-                }
-                if let Some(draw) = passes.geometry_diagnostic {
-                    draw(world, entity);
-                }
-                if let Some(draw) = passes.sun {
-                    draw(world, entity);
-                }
-                if let Some(draw) = passes.effects {
-                    draw(world, entity);
-                }
-                if let Some(draw) = passes.hud {
-                    draw(world, entity);
+                for (label, draw) in [
+                    ("native scene", passes.scene.as_mut()),
+                    (
+                        "native geometry diagnostic",
+                        passes.geometry_diagnostic.as_mut(),
+                    ),
+                    ("native sun", passes.sun.as_mut()),
+                    ("native effects", passes.effects.as_mut()),
+                    ("native hud", passes.hud.as_mut()),
+                ] {
+                    if let Some(draw) = draw {
+                        let mut context = render_contracts::NativeRenderContext::new(
+                            gpu.device.clone(),
+                            state.timing.clone(),
+                            label,
+                        );
+                        draw.record(shared, entity, frame_view, &mut context, gpu);
+                        if let Some(encoder) = context.into_encoder() {
+                            state.commands.0.push_encoder(encoder);
+                        }
+                    }
                 }
             }
             ViewKind::Overlay => {
-                if let Some(draw) = passes.scaled_background.as_mut() {
+                if let Some(draw) = layers.scaled_background.as_mut() {
                     if let Some(encoder) = draw.record(NativeLayerFrame {
                         id: entity,
                         target,
-                        device: world.resource::<NativeDevice>(),
-                        queue: world.resource::<NativeQueue>(),
+                        device: &gpu.device,
+                        queue: &gpu.queue,
                     }) {
-                        world
-                            .resource_mut::<NativeCommands>()
-                            .0
-                            .push_encoder(encoder);
+                        state.commands.0.push_encoder(encoder);
                     }
                 }
             }
         }
-        if let Some(draw) = passes.ui.as_mut() {
+        if let Some(draw) = layers.ui.as_mut() {
             if let Some(encoder) = draw.record(NativeLayerFrame {
                 id: entity,
                 target,
-                device: world.resource::<NativeDevice>(),
-                queue: world.resource::<NativeQueue>(),
+                device: &gpu.device,
+                queue: &gpu.queue,
             }) {
-                world
-                    .resource_mut::<NativeCommands>()
-                    .0
-                    .push_encoder(encoder);
+                state.commands.0.push_encoder(encoder);
             }
         }
         {
@@ -283,16 +352,13 @@ fn drive_native_views(
                 target,
                 camera,
                 &frame_view.view,
-                world.resource::<NativeDevice>().wgpu_device(),
+                gpu.device.wgpu_device(),
                 &state.clear,
                 &state.outputs,
                 state.timing.as_ref().expect("timing recorder").0.as_ref(),
                 &mut state.presenter,
             ) {
-                world
-                    .resource_mut::<NativeCommands>()
-                    .0
-                    .push_encoder(encoder);
+                state.commands.0.push_encoder(encoder);
             }
         }
         if let Some(window) = window
@@ -326,7 +392,7 @@ fn drive_native_views(
         return;
     }
     let clear = gpu_clear_color(state.clear.0, gpu_core::present::SourceColour::Linear);
-    let device = world.resource::<NativeDevice>().wgpu_device();
+    let device = gpu.device.wgpu_device();
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("native uncovered output"),
     });
@@ -343,10 +409,7 @@ fn drive_native_views(
         })],
         ..Default::default()
     }));
-    world
-        .resource_mut::<NativeCommands>()
-        .0
-        .push_encoder(encoder);
+    state.commands.0.push_encoder(encoder);
     state.surface.ready_to_present = true;
 }
 
@@ -368,9 +431,4 @@ fn submit_native_views(
     native.0.submit(queue);
     let completed = completed.clone();
     readback.resolve(move |batch| completed.publish(batch));
-}
-
-fn extract_output_contracts(main: &World, state: &mut NativeFrameState) {
-    state.clear = *main.resource::<ClearColor>();
-    state.manual_views = main.resource::<render_scene::NativeTextureViews>().clone();
 }

@@ -39,15 +39,14 @@ pub(crate) fn snapshot() -> RuntimeFacts {
     facts
 }
 
-pub(crate) fn collect(
-    adapter: Option<Res<NativeAdapterInfo>>,
-    device: Option<Res<NativeDevice>>,
-    windows: Option<Res<WindowRuntime>>,
-    cameras: Query<&Camera>,
-) {
+pub(crate) fn collect(world: &mut World) {
     if FACTS.get().is_some() {
         return;
     }
+    let mut cameras = world.query::<&Camera>();
+    let adapter = world.get_resource::<NativeAdapterInfo>();
+    let device = world.get_resource::<NativeDevice>();
+    let windows = world.get_resource::<WindowRuntime>();
     let facts = RuntimeFacts {
         zone: None,
         demo: None,
@@ -73,12 +72,12 @@ pub(crate) fn collect(
                 scale: f64::from(window.resolution.scale_factor()),
             }),
         render_target: cameras
-            .iter()
+            .iter(world)
             .filter_map(|camera| camera.physical_target_size())
             .map(|size| (size.x, size.y))
             .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height)),
         view_extent: cameras
-            .iter()
+            .iter(world)
             .filter_map(|camera| camera.physical_viewport_size())
             .map(|size| (size.x, size.y))
             .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height)),
@@ -95,17 +94,15 @@ pub(crate) fn collect(
     let _ = FACTS.set(facts);
 }
 
-pub(crate) fn announce(
-    mut done: Local<bool>,
-    adapter: Option<Res<NativeAdapterInfo>>,
-    windows: Option<Res<WindowRuntime>>,
-    cameras: Query<&Camera>,
-) {
+pub(crate) fn announce(done: &mut bool, world: &mut World) {
     if *done {
         return;
     }
+    let mut cameras = world.query::<&Camera>();
+    let adapter = world.get_resource::<NativeAdapterInfo>();
+    let windows = world.get_resource::<WindowRuntime>();
     let Some(target) = cameras
-        .iter()
+        .iter(world)
         .filter_map(|camera| camera.physical_target_size())
         .max_by_key(|size| u64::from(size.x) * u64::from(size.y))
     else {

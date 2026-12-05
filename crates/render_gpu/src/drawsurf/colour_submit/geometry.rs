@@ -3,15 +3,14 @@ use super::publication::PublishedRenderFrame;
 use super::residency;
 use super::{CameraWorldPretess, ExactTessBind, NEUTRAL_VERTEX_LIGHTING};
 use crate::drawsurf::smodel_cache_gpu::SmodelCacheGpu;
-use bevy_ecs::prelude::Resource;
 use render_frame::{CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE};
 use render_material::MaterialGenerationId;
-use render_scene::{NativeDevice, NativeQueue};
+use render_contracts::{NativeDevice, NativeQueue};
 use wgpu::Buffer;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{BufferDescriptor, BufferUsages};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ExactColourGeometry {
     pub(super) generation: MaterialGenerationId,
     pub(super) static_identity: StaticGeometryIdentity,

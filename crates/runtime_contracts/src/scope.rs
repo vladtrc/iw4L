@@ -24,12 +24,47 @@ pub enum Timeline {
     Killcam,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LifecycleTransition<S: Copy + Send + Sync + 'static> {
     pub exited: Option<S>,
     pub entered: Option<S>,
     pub allow_same_state_transitions: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ScopeBoundaries {
+    pub live_scope: bool,
+    pub loading_scope: bool,
+    pub timeline: bool,
+}
+
+impl ScopeBoundaries {
+    pub fn from_transitions(
+        scope: Option<LifecycleTransition<MatchScope>>,
+        timeline: Option<LifecycleTransition<Timeline>>,
+    ) -> Self {
+        Self {
+            live_scope: scope.is_some_and(|change| {
+                (change.entered != change.exited || change.allow_same_state_transitions)
+                    && (change.entered == Some(MatchScope::Live)
+                        || change.exited == Some(MatchScope::Live))
+            }),
+            loading_scope: scope.is_some_and(|change| {
+                (change.entered != change.exited || change.allow_same_state_transitions)
+                    && (change.entered == Some(MatchScope::Loading)
+                        || change.exited == Some(MatchScope::Loading))
+            }),
+            timeline: timeline.is_some_and(|change| {
+                change.entered != change.exited || change.allow_same_state_transitions
+            }),
+        }
+    }
+
+    pub fn merge(&mut self, other: Self) {
+        self.live_scope |= other.live_scope;
+        self.loading_scope |= other.loading_scope;
+        self.timeline |= other.timeline;
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -65,7 +100,6 @@ pub struct ScopeDecision {
     pub round: Option<RoundPhase>,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 pub struct ScopeRequests<T: Send + Sync + 'static> {
     pending: Option<(Priority, MatchScope)>,
     install: Option<(MatchKey, T)>,
@@ -182,8 +216,7 @@ mod tests {
 
 /// Authoritative phase values and requests. The adapter can mirror the
 /// returned changes into a legacy scheduler, but it does not choose them.
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
-#[derive(Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct LifecycleState {
     pub scope: MatchScope,
     pub round: Option<RoundPhase>,
@@ -213,12 +246,19 @@ impl LifecycleState {
     pub fn pending_scope(&self) -> Option<MatchScope> {
         self.pending_scope
     }
-    pub fn commit(&mut self) -> LifecycleChanges {
-        let changes = LifecycleChanges {
+    pub fn take_requests(&mut self) -> LifecycleChanges {
+        LifecycleChanges {
             scope: self.pending_scope.take(),
             round: self.pending_round.take(),
             timeline: self.pending_timeline.take(),
-        };
+        }
+    }
+    pub fn commit(&mut self) -> LifecycleChanges {
+        let changes = self.take_requests();
+        self.apply_changes(changes);
+        changes
+    }
+    pub fn apply_changes(&mut self, changes: LifecycleChanges) {
         if let Some(next) = changes.scope {
             if next != self.scope {
                 self.scope = next;
@@ -234,7 +274,6 @@ impl LifecycleState {
                 self.timeline = Some(next);
             }
         }
-        changes
     }
 }
 

@@ -341,12 +341,12 @@ pub fn place(
         frame::DisplayEncodedCamera,
         NativeMsaa::Off,
         LocalPose::IDENTITY,
-        Projection::Perspective(PerspectiveProjection {
+        Projection(render_scene::camera_state::ProjectionState::Perspective(PerspectiveProjection {
             fov: horizontal_to_vertical_fov_deg(CG_FOV_DEFAULT).to_radians(),
             near,
             far,
             ..Default::default()
-        }),
+        })),
     ));
     let lens_id = lens.id();
     commands.entity(host_id).add_child(lens_id);

@@ -341,9 +341,9 @@ fn remote_body_draw_gate(
     let net::LocalPresentation { presented, local } = presentation;
     let in_killcam = subject.is_some_and(|s| s.in_killcam());
     let eyes = match subject {
-        Some(ViewSubject::Seat {
+        Some(ViewSubject(frame::ViewSubjectValue::Seat {
             focus: Some(focus), ..
-        }) => i32::try_from(*focus).unwrap_or(0),
+        })) => i32::try_from(*focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     PlayerDrawGate {
@@ -633,11 +633,11 @@ fn sync_remote_bodies(
 
         let origin = runtime.origin;
         let yaw = runtime.angles[1];
-        let pose = LocalPose {
+        let pose = LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_rotation_z(yaw.to_radians()),
             scale: Vec3::ONE,
-        };
+        });
         let pose = render_scene::place_simulation_transform(space, pose);
         let marker = RemotePlayer {
             ffa_team,

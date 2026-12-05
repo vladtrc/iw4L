@@ -22,7 +22,6 @@ use super::{
     smodel_skinned, texture_table_layout,
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
-use bevy_ecs::prelude::Resource;
 use glam::prelude::{Mat4, Vec3};
 use gpu_core::timing::RecordDiagnostics;
 use wgpu::TextureView;
@@ -43,13 +42,13 @@ pub(super) fn open_shadow_table_epoch(
     binding_cache.open_epoch(generation, uploaded.views_revision());
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowmapSunArena {
     generation: MaterialGenerationId,
     gpu: [GpuConstantArena; crate::drawsurf::SUN_SHADOW_PARTITION_COUNT as usize],
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowmapSpotArena {
     generation: MaterialGenerationId,
     gpu: GpuConstantArena,
@@ -64,7 +63,7 @@ struct ShadowExecScratch {
     pack_draws: Vec<PackDraw>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ShadowSubmitScratch {
     sun_exec: ShadowExecScratch,
     spot_exec: ShadowExecScratch,
@@ -356,7 +355,7 @@ fn replace_static_shadow_owners(
     );
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ResidentShadowStaticDraws {
     generation: Option<u64>,
     world: [Vec<Option<ShadowmapSunFlushGpu>>; 2],
@@ -2145,16 +2144,16 @@ impl ShadowmapSpotArena {
     }
 }
 
-pub(super) struct ShadowRecorder<'a, 'w, 's> {
+pub(super) struct ShadowRecorder<'a> {
     pub(super) pipeline: &'a ExactColourPipeline,
     pub(super) registry: &'a ExactPipelineRegistry,
     pub(super) geometry: &'a ExactColourGeometry,
     pub(super) device: &'a NativeDevice,
     pub(super) table: &'a mut ExactTextureTable,
-    pub(super) context: &'a mut RenderContext<'w, 's>,
+    pub(super) context: &'a mut RenderContext,
 }
 
-impl ShadowRecorder<'_, '_, '_> {
+impl ShadowRecorder<'_> {
     fn record_shadowmap_spot(
         &mut self,
         mut work: PreparedSpotWork,
@@ -2371,7 +2370,7 @@ impl ShadowRecorder<'_, '_, '_> {
 impl ShadowSubmitScratch {
     pub(super) fn record(
         &mut self,
-        mut recorder: ShadowRecorder<'_, '_, '_>,
+        mut recorder: ShadowRecorder<'_>,
         queue: &NativeQueue,
         sun_arena: &ShadowmapSunArena,
         spot_arena: &ShadowmapSpotArena,

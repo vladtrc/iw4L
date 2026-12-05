@@ -154,9 +154,9 @@ fn update(
             6000,
             &mut notice.last_sound_time,
         ) {
-            display.sound.write(frame::UiPlaySound {
+            display.sound.write(frame::UiPlaySound::wrap(frame::UiPlaySoundValue {
                 alias: sound.alias().into(),
-            });
+            }));
         }
         let rect = display.surface.apply_rect(
             item.rect.x,

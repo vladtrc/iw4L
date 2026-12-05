@@ -33,17 +33,17 @@ fn update_gap_ui(
 ) {
     let show = loading.is_none() && *screen == AppScreen::Loading;
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.gap = None;
+        ui.set(crate::native_ui::UiCanvasSlot::Gap, None);
         return;
     };
     if !show {
-        ui.gap = None;
+        ui.set(crate::native_ui::UiCanvasSlot::Gap, None);
         return;
     }
     let (width, height) = (window.width(), window.height());
     if !hud.is_changed()
         && ui
-            .gap
+            .get(crate::native_ui::UiCanvasSlot::Gap)
             .as_ref()
             .is_some_and(|canvas| canvas.width == width && canvas.height == height)
     {
@@ -53,7 +53,7 @@ fn update_gap_ui(
     canvas.rect([0., 0., width, height], [0.05, 0.06, 0.08, 1.0]);
     canvas.text([24., 24.], 28., [0.9, 0.9, 0.85, 1.], hud.title.clone());
     canvas.text([24., 60.], 16., [0.75, 0.78, 0.7, 1.], hud.body.join("\n"));
-    ui.gap = Some(Arc::new(canvas));
+    ui.set(crate::native_ui::UiCanvasSlot::Gap, Some(Arc::new(canvas)));
 }
 
 pub(crate) fn register_gap_hud_systems(app: &mut App) {

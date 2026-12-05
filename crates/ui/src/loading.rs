@@ -37,12 +37,12 @@ pub(crate) struct OverlayUiCamera;
 fn spawn_overlay_ui_camera(commands: &mut Commands) {
     commands.spawn((
         Camera2d,
-        Camera {
+        Camera(render_scene::camera_state::CameraState {
             order: 200,
 
             clear_color: ClearColorConfig::Custom(Rgba::TRANSPARENT),
             ..Default::default()
-        },
+        }),
         crate::UiCamera,
         OverlayUiCamera,
     ));
@@ -194,11 +194,11 @@ pub(crate) fn spawn_loading_screen(
 
     commands.spawn((
         Camera2d,
-        Camera {
+        Camera(render_scene::camera_state::CameraState {
             order: 100,
             clear_color: ClearColorConfig::Custom(LOADING_CLEAR),
             ..Default::default()
-        },
+        }),
         crate::UiCamera,
         LoadingCamera,
     ));
@@ -440,13 +440,13 @@ pub(crate) fn update_loading_screen(
     roots: Query<Entity, Or<(With<LoadingRoot>, With<LoadingCamera>)>>,
 ) {
     let Some(screen) = screen.as_deref_mut() else {
-        ui.loading = None;
+        ui.set(crate::native_ui::UiCanvasSlot::Loading, None);
         *state = LoadingCanvasState::default();
         return;
     };
     screen.tick_elapsed();
     if screen.is_complete() {
-        ui.loading = None;
+        ui.set(crate::native_ui::UiCanvasSlot::Loading, None);
         *state = LoadingCanvasState::default();
         dismiss_loading_overlay(&mut commands, roots.iter(), std::iter::empty(), true);
         diag::info!(Ui, "loading: screen dismissed");
@@ -457,7 +457,7 @@ pub(crate) fn update_loading_screen(
         load.as_deref().and_then(|state| state.process.as_ref()),
     );
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.loading = None;
+        ui.set(crate::native_ui::UiCanvasSlot::Loading, None);
         return;
     };
     let (w, h) = (window.width(), window.height());
@@ -543,7 +543,7 @@ pub(crate) fn update_loading_screen(
         );
         shadow(&mut canvas, unit_x + 6., y, STATUS_FONT_PX, *color, unit);
     }
-    ui.loading = Some(Arc::new(canvas));
+    ui.set(crate::native_ui::UiCanvasSlot::Loading, Some(Arc::new(canvas)));
 }
 
 fn ping_pong(step: usize, count: usize) -> usize {

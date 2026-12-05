@@ -4,20 +4,17 @@ use bevy_ecs::schedule::ScheduleLabel;
 use std::any::{TypeId, type_name};
 
 pub use runtime_contracts::{
-    LifecycleState, LifecycleTransition, MatchScope, RoundPhase, Timeline,
+    LifecycleState as LifecycleStateValue, LifecycleTransition as LifecycleTransitionValue, MatchScope, RoundPhase, Timeline,
 };
 
-#[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ScopeCommit;
+pub type LifecycleState = crate::FrameValue<LifecycleStateValue>;
+pub type LifecycleTransition<S> = crate::FrameMessage<LifecycleTransitionValue<S>>;
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InMatch;
 
 #[derive(SystemSet, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct InRound;
-
-#[derive(ScheduleLabel, Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct LifecycleBoundary;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ScopeEnterPhase {
@@ -69,8 +66,9 @@ pub fn in_scope<S: ScopeValue>(scope: S) -> impl Fn(Res<LifecycleState>) -> bool
 }
 
 #[derive(Resource, Default)]
-struct LifecycleHooks {
+pub struct LifecycleRuntime {
     initialized: bool,
+    state: LifecycleStateValue,
     enter: Vec<(ScopeKey, ScopeEnterPhase, fn(&mut World))>,
     exit: Vec<(ScopeKey, fn(&mut World))>,
 }
@@ -154,18 +152,11 @@ impl Plugin for ScopePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<ScopeRegistry>()
             .init_resource::<LifecycleState>()
-            .init_resource::<LifecycleHooks>()
+            .init_resource::<LifecycleRuntime>()
             .init_resource::<crate::Retiring>()
             .add_message::<LifecycleTransition<MatchScope>>()
             .add_message::<LifecycleTransition<RoundPhase>>()
-            .add_message::<LifecycleTransition<Timeline>>()
-            .init_schedule(LifecycleBoundary)
-            .add_systems(LifecycleBoundary, commit_lifecycle);
-        let mut order = app
-            .world_mut()
-            .resource_mut::<bevy_app::MainScheduleOrder>();
-        order.insert_after(PreUpdate, LifecycleBoundary);
-        order.insert_startup_before(PreStartup, LifecycleBoundary);
+            .add_message::<LifecycleTransition<Timeline>>();
         for schedule in [
             First.intern(),
             PreUpdate.intern(),
@@ -206,9 +197,6 @@ impl Plugin for ScopePlugin {
                 .after(crate::ClientSet::Effects)
                 .before(crate::ClientEdge(9)),
         );
-        if cfg!(debug_assertions) {
-            app.add_systems(Last, verify_registry.after(ScopeCommit));
-        }
     }
 }
 
@@ -216,81 +204,93 @@ fn transition<S: ScopeValue>(
     exited: Option<S>,
     entered: Option<S>,
     requested: bool,
-) -> Option<LifecycleTransition<S>> {
+) -> Option<LifecycleTransitionValue<S>> {
     if exited == entered && !requested {
         return None;
     }
     if exited.is_none() && entered.is_none() {
         return None;
     }
-    Some(LifecycleTransition {
+    Some(LifecycleTransitionValue {
         exited,
         entered,
         allow_same_state_transitions: requested,
     })
 }
 
-pub fn commit_lifecycle(world: &mut World) {
-    let initial = !world.resource::<LifecycleHooks>().initialized;
-    world.resource_mut::<LifecycleHooks>().initialized = true;
-    let (before, after, requests) = {
-        let mut state = world.resource_mut::<LifecycleState>();
-        let before = (state.scope, state.round, state.timeline);
-        let requests = state.commit();
-        let after = (state.scope, state.round, state.timeline);
-        (before, after, requests)
-    };
-    let match_change = transition(
-        (!initial).then_some(before.0),
-        Some(after.0),
-        requests.scope.is_some(),
-    );
-    let round_change = transition(
-        before.1,
-        after.1,
-        requests.round.is_some() && after.1.is_some(),
-    );
-    let timeline_change = transition(
-        before.2,
-        after.2,
-        requests.timeline.is_some() && after.2.is_some(),
-    );
-    if let Some(change) = match_change {
-        world.write_message(change);
+impl LifecycleRuntime {
+    pub fn take(world: &mut World) -> Self {
+        let mut owner = world.remove_resource::<Self>().unwrap_or_default();
+        if let Some(state) = world.get_resource::<LifecycleState>() {
+            owner.state = state.value;
+            owner.state.take_requests();
+        }
+        owner
     }
-    if let Some(change) = round_change {
-        world.write_message(change);
-    }
-    if let Some(change) = timeline_change {
-        world.write_message(change);
-    }
-    // Children release before their parent; all release callbacks see their resources.
-    if let Some(state) = timeline_change.and_then(|c| c.exited) {
-        exit_scope(world, state);
-    }
-    if let Some(state) = round_change.and_then(|c| c.exited) {
-        exit_scope(world, state);
-    }
-    if let Some(state) = match_change.and_then(|c| c.exited) {
-        exit_scope(world, state);
-    }
-    if let Some(state) = timeline_change.and_then(|c| c.exited) {
-        retire_scope(world, state);
-    }
-    if let Some(state) = round_change.and_then(|c| c.exited) {
-        retire_scope(world, state);
-    }
-    if let Some(state) = match_change.and_then(|c| c.exited) {
-        retire_scope(world, state);
-    }
-    if let Some(state) = match_change.and_then(|c| c.entered) {
-        enter_scope(world, state);
-    }
-    if let Some(state) = round_change.and_then(|c| c.entered) {
-        enter_scope(world, state);
-    }
-    if let Some(state) = timeline_change.and_then(|c| c.entered) {
-        enter_scope(world, state);
+    pub fn commit(&mut self, world: &mut World) -> runtime_contracts::scope::ScopeBoundaries {
+        if !world.contains_resource::<LifecycleState>() {
+            return Default::default();
+        }
+        let initial = !self.initialized;
+        self.initialized = true;
+        let before = (self.state.scope, self.state.round, self.state.timeline);
+        let requests = world.resource_mut::<LifecycleState>().take_requests();
+        self.state.apply_changes(requests);
+        let after = (self.state.scope, self.state.round, self.state.timeline);
+        world.resource_mut::<LifecycleState>().value = self.state;
+        let match_change = transition(
+            (!initial).then_some(before.0),
+            Some(after.0),
+            requests.scope.is_some(),
+        );
+        let round_change = transition(
+            before.1,
+            after.1,
+            requests.round.is_some() && after.1.is_some(),
+        );
+        let timeline_change = transition(
+            before.2,
+            after.2,
+            requests.timeline.is_some() && after.2.is_some(),
+        );
+        if let Some(change) = match_change {
+            world.write_message(LifecycleTransition::wrap(change));
+        }
+        if let Some(change) = round_change {
+            world.write_message(LifecycleTransition::wrap(change));
+        }
+        if let Some(change) = timeline_change {
+            world.write_message(LifecycleTransition::wrap(change));
+        }
+        // Children release before their parent; all release callbacks see their resources.
+        if let Some(state) = timeline_change.and_then(|c| c.exited) {
+            exit_scope(world, state, self);
+        }
+        if let Some(state) = round_change.and_then(|c| c.exited) {
+            exit_scope(world, state, self);
+        }
+        if let Some(state) = match_change.and_then(|c| c.exited) {
+            exit_scope(world, state, self);
+        }
+        if let Some(state) = timeline_change.and_then(|c| c.exited) {
+            retire_scope(world, state);
+        }
+        if let Some(state) = round_change.and_then(|c| c.exited) {
+            retire_scope(world, state);
+        }
+        if let Some(state) = match_change.and_then(|c| c.exited) {
+            retire_scope(world, state);
+        }
+        if let Some(state) = match_change.and_then(|c| c.entered) {
+            enter_scope(world, state, self);
+        }
+        if let Some(state) = round_change.and_then(|c| c.entered) {
+            enter_scope(world, state, self);
+        }
+        if let Some(state) = timeline_change.and_then(|c| c.entered) {
+            enter_scope(world, state, self);
+        }
+        runtime_contracts::scope::ScopeBoundaries::from_transitions(match_change, timeline_change)
     }
 }
 
@@ -302,30 +302,26 @@ fn scope_label<S: ScopeValue>(scope: &S) -> String {
     }
 }
 
-fn exit_scope<S: ScopeValue>(world: &mut World, state: S) {
-    let callbacks: Vec<_> = world
-        .resource::<LifecycleHooks>()
+fn exit_scope<S: ScopeValue>(world: &mut World, state: S, hooks: &LifecycleRuntime) {
+    let callbacks = hooks
         .exit
         .iter()
         .filter(|(scope, _)| *scope == state.key())
-        .map(|(_, run)| *run)
-        .collect();
+        .map(|(_, run)| *run);
     for run in callbacks {
         run(world);
     }
     world.despawn_all_where::<&ScopedEntity<S>, bevy_ecs::query::Allow<bevy_ecs::entity_disabling::Disabled>>(|owner| owner.0 == state);
 }
 
-fn enter_scope<S: ScopeValue>(world: &mut World, state: S) {
+fn enter_scope<S: ScopeValue>(world: &mut World, state: S, hooks: &LifecycleRuntime) {
     install_scope(world, &state);
     for phase in [ScopeEnterPhase::Derive, ScopeEnterPhase::Announce] {
-        let callbacks: Vec<_> = world
-            .resource::<LifecycleHooks>()
+        let callbacks = hooks
             .enter
             .iter()
             .filter(|(scope, when, _)| *scope == state.key() && *when == phase)
-            .map(|(_, _, run)| *run)
-            .collect();
+            .map(|(_, _, run)| *run);
         for run in callbacks {
             run(world);
         }
@@ -377,7 +373,10 @@ fn retire_scope<S: ScopeValue>(world: &mut World, state: S) {
     }
 }
 
-fn verify_registry(world: &World) {
+pub fn verify_registry(world: &World) {
+    if !cfg!(debug_assertions) || !world.contains_resource::<ScopeRegistry>() {
+        return;
+    }
     for row in &world.resource::<ScopeRegistry>().rows {
         if matches!(row.kind, ScopeKind::Resource | ScopeKind::Staged) {
             assert!(
@@ -543,7 +542,7 @@ impl ScopeApp for App {
             self.add_plugins(ScopePlugin);
         }
         self.world_mut()
-            .resource_mut::<LifecycleHooks>()
+            .resource_mut::<LifecycleRuntime>()
             .enter
             .push((scope.key(), phase, callback));
         self
@@ -553,7 +552,7 @@ impl ScopeApp for App {
             self.add_plugins(ScopePlugin);
         }
         self.world_mut()
-            .resource_mut::<LifecycleHooks>()
+            .resource_mut::<LifecycleRuntime>()
             .exit
             .push((scope.key(), callback));
         self
@@ -723,10 +722,11 @@ mod native_lifecycle_bridge_tests {
     fn native_lifecycle_drives_scope_install_and_retirement() {
         let mut app = App::new();
         app.scoped::<LiveValue>(MatchScope::Live);
+        let mut owner = LifecycleRuntime::take(app.world_mut());
         app.world_mut()
             .resource_mut::<LifecycleState>()
             .request_scope(MatchScope::Live);
-        commit_lifecycle(app.world_mut());
+        owner.commit(app.world_mut());
         assert!(app.world().contains_resource::<LiveValue>());
         assert_eq!(
             app.world().resource::<LifecycleState>().scope,
@@ -735,7 +735,7 @@ mod native_lifecycle_bridge_tests {
         app.world_mut()
             .resource_mut::<LifecycleState>()
             .request_round(RoundPhase::Playing);
-        commit_lifecycle(app.world_mut());
+        owner.commit(app.world_mut());
         assert_eq!(
             app.world().resource::<LifecycleState>().round,
             Some(RoundPhase::Playing)
@@ -743,7 +743,7 @@ mod native_lifecycle_bridge_tests {
         app.world_mut()
             .resource_mut::<LifecycleState>()
             .request_scope(MatchScope::Absent);
-        commit_lifecycle(app.world_mut());
+        owner.commit(app.world_mut());
         assert!(!app.world().contains_resource::<LiveValue>());
         assert_eq!(app.world().resource::<LifecycleState>().round, None);
     }
@@ -776,16 +776,17 @@ mod native_lifecycle_bridge_tests {
                 world.resource_mut::<Trace>().0.push("match exit");
             });
         let world = app.world_mut();
+        let mut owner = LifecycleRuntime::take(world);
         world
             .resource_mut::<LifecycleState>()
             .request_scope(MatchScope::Live);
-        commit_lifecycle(world);
+        owner.commit(world);
         let match_entity = world.spawn(ScopedEntity(MatchScope::Live)).id();
         let timeline_entity = world.spawn(ScopedEntity(Timeline::Live)).id();
         world
             .resource_mut::<LifecycleState>()
             .request_timeline(Timeline::Live);
-        commit_lifecycle(world);
+        owner.commit(world);
         assert!(world.contains_resource::<TimelineValue>());
         assert!(world.get_entity(match_entity).is_ok());
         assert!(world.get_entity(timeline_entity).is_err());
@@ -801,7 +802,7 @@ mod native_lifecycle_bridge_tests {
         world
             .resource_mut::<LifecycleState>()
             .request_scope(MatchScope::Absent);
-        commit_lifecycle(world);
+        owner.commit(world);
         assert!(!world.contains_resource::<LiveValue>());
         assert!(!world.contains_resource::<TimelineValue>());
         assert!(world.get_entity(match_entity).is_err());

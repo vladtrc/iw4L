@@ -1,4 +1,4 @@
-use render_scene::NativeDevice;
+use render_contracts::NativeDevice;
 use std::num::NonZeroU32;
 
 use super::gpu_contract::{
@@ -7,7 +7,6 @@ use super::gpu_contract::{
 };
 use super::gpu_resources::{DecodedSampler, UploadedTextureBind, UploadedTextureIdentity};
 use std::ops::{Deref, DerefMut};
-use bevy_ecs::prelude::*;
 use d3d9_sm3::{TEXTURE_TABLE_BINDING_2D, TEXTURE_TABLE_BINDING_3D, TEXTURE_TABLE_BINDING_CUBE};
 use render_material::{MaterialGenerationId, SamplerTextureDimension};
 use std::collections::HashMap;
@@ -57,10 +56,10 @@ struct Placeholders {
     sampler: wgpu::Sampler,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowTextureTable(pub ExactTextureTable);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct SceneTextureTables(pub [ExactTextureTable; 4]);
 
 impl Deref for ShadowTextureTable {
@@ -103,7 +102,7 @@ pub(super) struct TableEpoch {
     pub replaced_revision: u64,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ExactTextureTable {
     epoch: TableEpoch,
     views: [Vec<wgpu::TextureView>; 3],

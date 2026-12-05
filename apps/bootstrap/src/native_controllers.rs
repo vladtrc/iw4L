@@ -1,5 +1,5 @@
 use frame::controller::{
-    GamepadAxis, GamepadButton, GamepadEvent, GamepadRumbleRequest, Gamepads, PadId, RumbleQueue,
+    GamepadAxis, GamepadButton, GamepadEvent, GamepadRumbleRequest, GamepadsValue, PadId,
 };
 use gilrs::{EventType, Filter, Gilrs, GilrsBuilder, ev::filter::axis_dpad_to_button, ff};
 use std::{collections::HashMap, time::Instant};
@@ -8,6 +8,7 @@ pub(crate) struct NativeControllers {
     backend: Option<Gilrs>,
     effects: HashMap<PadId, Vec<(Instant, ff::Effect)>>,
     initial: bool,
+    pads: GamepadsValue,
 }
 
 impl NativeControllers {
@@ -27,13 +28,15 @@ impl NativeControllers {
             backend,
             effects: HashMap::new(),
             initial: true,
+            pads: Default::default(),
         }
     }
 
-    pub fn poll(&mut self, pads: &mut Gamepads) {
+    pub fn poll(&mut self) -> &GamepadsValue {
+        let pads = &mut self.pads;
         pads.begin_frame();
         let Some(backend) = &mut self.backend else {
-            return;
+            return pads;
         };
         if self.initial {
             for (id, _) in backend.gamepads() {
@@ -76,10 +79,10 @@ impl NativeControllers {
             }
         }
         backend.inc();
+        pads
     }
 
-    pub fn flush_rumble(&mut self, queue: &mut RumbleQueue) {
-        let requests = queue.take();
+    pub fn flush_rumble(&mut self, requests: Vec<GamepadRumbleRequest>) {
         let now = Instant::now();
         self.effects.retain(|_, effects| {
             effects.retain(|(deadline, _)| *deadline > now);

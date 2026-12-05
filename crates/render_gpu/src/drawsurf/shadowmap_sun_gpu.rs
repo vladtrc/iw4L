@@ -1,5 +1,4 @@
-use bevy_ecs::prelude::*;
-use render_scene::{NativeDevice, NativeQueue};
+use render_contracts::{NativeDevice, NativeQueue};
 use wgpu::{Buffer, Texture, TextureView};
 use wgpu::{
     BufferDescriptor, BufferUsages, Extent3d, TextureDescriptor, TextureDimension, TextureFormat,
@@ -22,7 +21,7 @@ struct ShadowmapSunGpuTarget {
     height: u32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowmapSunGpu {
     target: Option<ShadowmapSunGpuTarget>,
 }

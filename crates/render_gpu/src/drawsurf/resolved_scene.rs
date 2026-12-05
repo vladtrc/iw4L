@@ -1,10 +1,9 @@
-use bevy_ecs::prelude::*;
 use wgpu::{
     CommandEncoder, Texture, TextureDescriptor, TextureDimension, TextureUsages, TextureView,
     TextureViewDescriptor,
 };
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ResolvedScene {
     target: Option<wgpu::Texture>,
     view: Option<TextureView>,

@@ -497,24 +497,24 @@ pub(crate) fn update_showpos_overlay(
 ) {
     let net::LocalPresentation { presented, local } = player;
     if !debug_pos.0 {
-        ui.diagnostics = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
         return;
     }
     let text = format_showpos_live(&presented, local.0, clock.tick, &time, &actions);
     line.0 = text.clone();
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.diagnostics = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
         return;
     };
     let mut canvas = Canvas::new(window.width(), window.height());
     let width = text_width(&font.0, 14., &text) + 12.;
     canvas.rect([12., 12., width, 26.], [0.02, 0.03, 0.04, 0.72]);
     canvas.text([18., 18.], 14., [0.95, 0.85, 0.40, 1.], text);
-    ui.diagnostics = Some(std::sync::Arc::new(canvas));
+    ui.set(ui::native_ui::UiCanvasSlot::Diagnostics, Some(std::sync::Arc::new(canvas)));
 }
 
 pub(crate) fn clear_showpos_overlay(mut ui: ResMut<NativeUi>) {
-    ui.diagnostics = None;
+    ui.set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
 }
 
 fn alive(presented: &PresentedSnapshot, id: sim::ClientId) -> bool {

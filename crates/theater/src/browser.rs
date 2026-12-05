@@ -317,19 +317,19 @@ fn draw_browser(
     mut ui: ResMut<NativeUi>,
 ) {
     if !browser.open || *screen != AppScreen::MainMenu {
-        ui.theater_browser = None;
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
         browser.controls.clear();
         browser.presented = None;
         return;
     }
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.theater_browser = None;
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
         browser.controls.clear();
         return;
     };
     let (width, height) = (window.width(), window.height());
     if width <= 0. || height <= 0. {
-        ui.theater_browser = None;
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
         return;
     }
     let invalid_device = device.as_ref().is_some_and(|device| {
@@ -345,7 +345,7 @@ fn draw_browser(
     if !redraw
         && !preview_changed
         && browser.presented == Some(signature)
-        && ui.theater_browser.is_some()
+        && ui.get(ui::native_ui::UiCanvasSlot::TheaterBrowser).is_some()
     {
         return;
     }
@@ -514,7 +514,7 @@ fn draw_browser(
     browser.controls = controls;
     browser.selected = selected;
     browser.presented = Some((width, height, selected));
-    ui.theater_browser = Some(Arc::new(canvas));
+    ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, Some(Arc::new(canvas)));
 }
 
 impl Browser {

@@ -75,7 +75,6 @@ impl<T: Clone + Eq> Buttons<T> {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Debug)]
 pub struct KeyboardInput {
     pub key_code: Option<KeyCode>,
@@ -85,18 +84,15 @@ pub struct KeyboardInput {
     pub repeat: bool,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Copy, Debug)]
 pub struct FocusLost;
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Copy, Debug)]
 pub struct MouseButtonInput {
     pub button: MouseButton,
     pub state: ButtonState,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Copy, Debug)]
 pub struct MouseMotion {
     pub delta: Vec2,
@@ -108,7 +104,6 @@ pub enum MouseScrollUnit {
     Pixel,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Message))]
 #[derive(Clone, Copy, Debug)]
 pub struct MouseWheel {
     pub unit: MouseScrollUnit,
@@ -117,8 +112,7 @@ pub struct MouseWheel {
     pub phase: TouchPhase,
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct InputFrame {
     pub keys: Buttons<KeyCode>,
     pub logical: Buttons<Key>,

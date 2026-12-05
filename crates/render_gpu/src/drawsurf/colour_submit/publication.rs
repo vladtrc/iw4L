@@ -1,6 +1,5 @@
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use crate::drawsurf::gpu_resources::SamplerTable;
-use bevy_ecs::prelude::Resource;
 use render_frame::{MaterialExecFrame, SunShadowForcedFrame};
 use render_material::{MaterialGenerationId, PreparedMaterialTable, RuntimeMaterialCatalog};
 use std::sync::Arc;
@@ -62,7 +61,7 @@ pub fn surface_bounds<const N: usize>(
         .collect()
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct InstalledRenderWorld(Arc<RenderWorldData>);
 
 impl InstalledRenderWorld {
@@ -81,7 +80,7 @@ impl std::ops::Deref for InstalledRenderWorld {
 #[derive(Clone, Debug, Default)]
 pub struct RenderWorldData {
     pub generation: MaterialGenerationId,
-    pub world_products: frame::WorldProducts,
+    pub world_products: runtime_contracts::WorldProducts,
     pub smc_revision: Option<u64>,
     pub ports: Arc<Vec<crate::drawsurf::AdmittedExactPort>>,
     pub static_geometry: Arc<ExtractedStaticGeometry>,
@@ -99,7 +98,7 @@ pub struct RenderWorldData {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StaticGeometryIdentity {
-    pub world_products: frame::WorldProducts,
+    pub world_products: runtime_contracts::WorldProducts,
     pub world_vertex_count: usize,
     pub world_index_count: usize,
     pub world_layer_count: usize,
@@ -131,7 +130,7 @@ impl RenderWorldData {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PublishedRenderFrame {
     world: InstalledRenderWorld,
     data: Arc<RenderFrameData>,

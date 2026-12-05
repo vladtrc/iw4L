@@ -390,9 +390,9 @@ impl HudElemDisplay<'_> {
             if let Some(alias) =
                 crate::hudelem::hudelem_pulse_sound(elem, &text, cg_time, &mut self.sound_latch)
             {
-                self.ui_sound.write(UiPlaySound {
+                self.ui_sound.write(UiPlaySound::wrap(frame::UiPlaySoundValue {
                     alias: alias.to_owned(),
-                });
+                }));
             }
             let nscale = hud_iw4::normalized_text_scale(font.pixel_height, text_scale);
             let (horz_align, vert_align) = hud_elem_screen_align(elem.align_screen);

@@ -1,4 +1,4 @@
-use render_scene::{NativeDevice, NativeQueue};
+use render_contracts::{NativeDevice, NativeQueue};
 type ConstantPackCache = HashMap<(usize, usize), (u32, Arc<PassConstantBuffers>, Arc<[u32]>, u32)>;
 
 const PLACED_ARENA_MARK: u32 = 1 << 31;
@@ -7,7 +7,7 @@ use super::as_u32;
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
 use crate::drawsurf::gpu_resources::padded_upload_len;
-use frame::collections::HashMap;
+use runtime_contracts::collections::HashMap;
 use render_material::{
     ExecutablePassView, PackedCodeConstantLane, PackedCodeConstants, PortId, RuntimeShaderStage,
 };

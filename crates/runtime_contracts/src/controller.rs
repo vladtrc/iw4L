@@ -58,7 +58,7 @@ pub enum GamepadEvent {
     },
 }
 
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Gamepad {
     axes: HashMap<GamepadAxis, f32>,
     buttons: Buttons<GamepadButton>,
@@ -106,8 +106,7 @@ impl Gamepad {
     }
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Gamepads {
     pads: HashMap<PadId, Gamepad>,
     events: Vec<GamepadEvent>,
@@ -192,7 +191,6 @@ pub enum GamepadRumbleRequest {
     },
 }
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Default)]
 pub struct RumbleQueue(Vec<GamepadRumbleRequest>);
 

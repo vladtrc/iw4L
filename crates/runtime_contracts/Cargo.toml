@@ -8,16 +8,19 @@ description = "Value-level contracts for independent runtime services."
 [features]
 default = []
 native-input = ["dep:winit"]
-bevy-compat = ["dep:bevy_ecs"]
 
 [dependencies]
+rayon.workspace = true
+async-task.workspace = true
 foldhash = "0.2"
 hashbrown = { version = "0.16.1", default-features = false, features = ["equivalent", "raw-entry"] }
 winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"], optional = true }
 glam.workspace = true
 asset_core.workspace = true
 master_protocol.workspace = true
-bevy_ecs = { workspace = true, optional = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
 
 [lints]
 workspace = true

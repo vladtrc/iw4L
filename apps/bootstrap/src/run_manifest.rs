@@ -25,8 +25,44 @@ pub fn arm() {
     asset_transport::load_jobs::arm(enabled());
 }
 
+#[derive(Resource, Default)]
+struct ManifestRegistration {
+    announce: bool,
+    benchmark: bool,
+}
+
+#[derive(Default)]
+pub(crate) struct ManifestRuntime {
+    registration: ManifestRegistration,
+    announced: bool,
+    last: Option<(bool, bool, bool)>,
+    ready: u32,
+    playable: bool,
+}
+
+impl ManifestRuntime {
+    pub(crate) fn take(world: &mut World) -> Self {
+        Self {
+            registration: world.remove_resource().unwrap_or_default(),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn update(&mut self, world: &mut World) {
+        if self.registration.announce {
+            facts::announce(&mut self.announced, world);
+        }
+        if self.registration.benchmark {
+            facts::collect(world);
+            self.observe(world);
+        }
+    }
+}
+
 pub fn announce_runtime(app: &mut App) {
-    app.add_systems(Last, facts::announce);
+    app.world_mut()
+        .get_resource_or_insert_with(ManifestRegistration::default)
+        .announce = true;
 }
 
 pub fn insert(
@@ -82,16 +118,9 @@ pub fn insert(
     });
     // Exit hooks run in reverse registration order: observations precede the trace flush.
     diag::exit::at_exit(finish);
-    app.add_systems(Last, (facts::collect, observe));
-    #[cfg(not(unix))]
-    app.add_systems(PostUpdate, finish_on_exit);
-}
-
-#[cfg(not(unix))]
-fn finish_on_exit(mut exit: MessageReader<AppExit>) {
-    if exit.read().last().is_some() {
-        finish();
-    }
+    app.world_mut()
+        .get_resource_or_insert_with(ManifestRegistration::default)
+        .benchmark = true;
 }
 
 pub fn finish() {
@@ -134,40 +163,38 @@ pub fn finish() {
     }
 }
 
-fn observe(
-    scene: Option<Res<render_frontend::prepare::scene::world::WorldScene>>,
-    loading: Option<Res<assets::LoadingScreen>>,
-    screen: Option<Res<ui::AppScreen>>,
-    working: Option<Res<render_gpu::ColourWorkingSet>>,
-    mut last: Local<Option<(bool, bool, bool)>>,
-    mut ready: Local<u32>,
-    mut playable: Local<bool>,
-) {
-    let spawned = scene.as_deref().is_some_and(|s| s.spawned);
-    let ingame = screen.is_some_and(|s| matches!(*s, ui::AppScreen::InGame));
-    let drawing = working
-        .as_ref()
-        .is_some_and(|s| s.hits > 0 && s.pipeline_not_ready == 0);
-    let state = (loading.is_some(), spawned, ingame);
-    if *last != Some(state) {
-        let command_elapsed_ns = std::env::var("IW4L_BENCH_STARTED_NS")
-            .ok()
-            .and_then(|value| value.parse::<u128>().ok())
-            .and_then(|start| {
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .ok()
-                    .and_then(|now| now.as_nanos().checked_sub(start))
-            })
-            .and_then(|elapsed| u64::try_from(elapsed).ok());
-        perf::instant!("load_state", "iw4l.frame", "loading" => state.0 as u64,
+impl ManifestRuntime {
+    fn observe(&mut self, world: &World) {
+        let scene = world.get_resource::<render_frontend::prepare::scene::world::WorldScene>();
+        let loading = world.get_resource::<assets::LoadingScreen>();
+        let screen = world.get_resource::<ui::AppScreen>();
+        let working = world.get_resource::<render::native_adapter::ColourWorkingSet>();
+        let spawned = scene.as_deref().is_some_and(|s| s.spawned);
+        let ingame = screen.is_some_and(|s| matches!(*s, ui::AppScreen::InGame));
+        let drawing = working
+            .as_ref()
+            .is_some_and(|s| s.hits > 0 && s.pipeline_not_ready == 0);
+        let state = (loading.is_some(), spawned, ingame);
+        if self.last != Some(state) {
+            let command_elapsed_ns = std::env::var("IW4L_BENCH_STARTED_NS")
+                .ok()
+                .and_then(|value| value.parse::<u128>().ok())
+                .and_then(|start| {
+                    std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .ok()
+                        .and_then(|now| now.as_nanos().checked_sub(start))
+                })
+                .and_then(|elapsed| u64::try_from(elapsed).ok());
+            perf::instant!("load_state", "iw4l.frame", "loading" => state.0 as u64,
             "spawned" => state.1 as u64, "ingame" => state.2 as u64,
             "command_elapsed_ns" => command_elapsed_ns);
-        *last = Some(state);
-    }
-    *ready = if ingame && drawing { *ready + 1 } else { 0 };
-    if !*playable && spawned && !state.0 && *ready >= 2 {
-        perf::instant!("benchmark_playable", "iw4l.frame");
-        *playable = true;
+            self.last = Some(state);
+        }
+        self.ready = if ingame && drawing { self.ready + 1 } else { 0 };
+        if !self.playable && spawned && !state.0 && self.ready >= 2 {
+            perf::instant!("benchmark_playable", "iw4l.frame");
+            self.playable = true;
+        }
     }
 }

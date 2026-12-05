@@ -8,102 +8,30 @@ use crate::draw2d::{DRAW2D_QUAD_INDICES, Draw2dQuad};
 use crate::images::{HudGpuAccess, HudImages};
 use gpu_core::texture::TextureHandle;
 
-#[repr(C)]
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HudTessVertex {
-    pub xyzw: [f32; 4],
-    pub color_bgra: [u8; 4],
-    pub uv: [f32; 2],
-    pub packed_normal: u32,
-}
+pub use render_contracts::hud_frame::{
+    HudTessBatch, HudTessTechnique, HudTessVertex, ShellshockScreen,
+};
 
-impl From<hud_iw4::GfxTessVertex2d> for HudTessVertex {
-    fn from(v: hud_iw4::GfxTessVertex2d) -> Self {
-        Self {
-            xyzw: v.xyzw,
-            color_bgra: v.color.to_le_bytes(),
-            uv: v.texcoord,
-            packed_normal: v.packed_normal,
-        }
+pub type HudTessGpuFrame = render_scene::SceneValue<render_contracts::hud_frame::HudTessGpuFrame>;
+
+fn append_packed(frame: &mut HudTessGpuFrame, packed: &PackedList) {
+    let vert_base = frame.vertices.len() as u16;
+    let index_base = frame.indices.len() as u32;
+    frame.vertices.extend_from_slice(&packed.vertices);
+    frame.indices.extend_from_slice(&packed.indices);
+    for batch in &packed.batches {
+        frame.batches.push(HudTessBatch {
+            image: batch.image.clone(),
+            mask: batch.mask.clone(),
+            technique: batch.technique,
+            state: batch.state,
+            first_index: index_base.saturating_add(batch.first_index),
+            index_count: batch.index_count,
+            first_vertex: u32::from(vert_base).saturating_add(batch.first_vertex),
+            vertex_count: batch.vertex_count,
+        });
     }
 }
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
-pub enum HudTessTechnique {
-    #[default]
-    Modulate,
-
-    SplatterAlt,
-
-    SavedScreen,
-}
-
-#[derive(Clone, Debug)]
-pub struct HudTessBatch {
-    pub image: TextureHandle,
-    pub mask: Option<TextureHandle>,
-    pub technique: HudTessTechnique,
-
-    pub state: Option<render_material::CompiledPassState>,
-    pub first_index: u32,
-    pub index_count: u32,
-
-    pub first_vertex: u32,
-
-    pub vertex_count: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ShellshockScreen {
-    pub client: u32,
-    pub view_client: u32,
-    pub life_sequence: u64,
-    pub authoritative_life: u32,
-    pub time_ms: i32,
-    pub blend_ms: i32,
-}
-
-#[derive(Resource, Clone, Debug, Default)]
-pub struct HudTessGpuFrame {
-    pub vertices: Vec<HudTessVertex>,
-    pub indices: Vec<u16>,
-    pub batches: Vec<HudTessBatch>,
-
-    pub surface_w: f32,
-    pub surface_h: f32,
-    pub visible: bool,
-
-    pub saved_screen_sequence: u64,
-    pub shellshock_screen: Option<ShellshockScreen>,
-}
-
-impl HudTessGpuFrame {
-    pub fn clear_geometry(&mut self) {
-        self.vertices.clear();
-        self.indices.clear();
-        self.batches.clear();
-    }
-
-    pub(crate) fn append_packed(&mut self, packed: &PackedList) {
-        let vert_base = self.vertices.len() as u16;
-        let index_base = self.indices.len() as u32;
-        self.vertices.extend_from_slice(&packed.vertices);
-        self.indices.extend_from_slice(&packed.indices);
-        for batch in &packed.batches {
-            self.batches.push(HudTessBatch {
-                image: batch.image.clone(),
-                mask: batch.mask.clone(),
-                technique: batch.technique,
-                state: batch.state,
-                first_index: index_base.saturating_add(batch.first_index),
-                index_count: batch.index_count,
-                first_vertex: u32::from(vert_base).saturating_add(batch.first_vertex),
-                vertex_count: batch.vertex_count,
-            });
-        }
-    }
-}
-
 #[derive(Clone, Default)]
 pub(crate) struct PackedList {
     vertices: Vec<HudTessVertex>,
@@ -331,7 +259,7 @@ impl HudTessWriter<'_> {
     }
 
     pub(crate) fn append_packed(&mut self, packed: &PackedList) {
-        self.frame.append_packed(packed);
+        append_packed(&mut self.frame, packed);
     }
 
     pub(crate) fn set_saved_screen_sequence(&mut self, sequence: u64) {
@@ -354,7 +282,7 @@ impl HudTessWriter<'_> {
         match job {
             TessJob::None => {
                 if !latch.hidden && !latch.packed.vertices.is_empty() {
-                    frame.append_packed(&latch.packed);
+                    append_packed(frame, &latch.packed);
                 }
             }
             TessJob::Hide => hide_list(latch),
@@ -482,7 +410,7 @@ pub fn present_list(input: PresentInput<'_>) -> usize {
         && latch.last_shown == shown
         && !latch.packed.vertices.is_empty()
     {
-        frame.append_packed(&latch.packed);
+        append_packed(frame, &latch.packed);
         return shown;
     }
 
@@ -495,7 +423,7 @@ pub fn present_list(input: PresentInput<'_>) -> usize {
     latch.last_fp = fp;
     latch.last_shown = shown;
     latch.packed = packed;
-    frame.append_packed(&latch.packed);
+    append_packed(frame, &latch.packed);
     shown
 }
 

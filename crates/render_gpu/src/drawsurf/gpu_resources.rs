@@ -1,5 +1,3 @@
-use bevy_app::prelude::*;
-use bevy_ecs::prelude::*;
 use d3d9_state::{
     AddressMode as D3dAddressMode, DecodedSamplerState, SamplerDecodeError, TextureFilter,
 };
@@ -8,40 +6,30 @@ use render_material::{
     ExecutablePassView, MaterialGenerationId, RuntimeImageId, SamplerSource,
     SamplerTextureDimension,
 };
-use render_scene::NativeDevice;
+use render_contracts::NativeDevice;
 use wgpu::TextureView;
 use wgpu::{AddressMode, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureViewDimension};
 
 use super::AdmittedExactPort;
 
-pub use render_scene::image_handles::{
+pub use render_contracts::image_handles::{
     RuntimeImageHandles, RuntimeImageHandlesData, RuntimeLightmapHandles,
 };
 
 pub const LENS_VIEW_SIGNATURE: (wgpu::TextureFormat, u32) = (wgpu::TextureFormat::Rgba8Unorm, 1);
 
-#[derive(Resource, Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct ColourWorkingSet {
     pub hits: u32,
 
     pub pipeline_not_ready: u32,
 }
 
-#[derive(Resource, Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct WorldPipelineWarmup {
     pub initialized: bool,
     pub total: u32,
     pub ready: u32,
-}
-
-#[derive(Resource, Clone, Debug, Default)]
-pub struct GpuSubmitReady {
-    pub warm_pipelines: bool,
-
-    pub overlay_gpu_wait: bool,
-    pub pipeline_world_materials: std::sync::Arc<std::collections::HashSet<u16>>,
-    pub pipeline_smodel_materials: std::sync::Arc<std::collections::HashSet<u16>>,
-    pub pipeline_demand_revision: u64,
 }
 
 pub use gpu_core::{UPLOAD_GRANULE, padded_upload_len, write_buffer_padded, write_buffer_range};
@@ -60,7 +48,7 @@ pub fn require_image_generation(
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ExtractedRuntimeImageHandles {
     pub handles: RuntimeImageHandles,
 }
@@ -86,7 +74,7 @@ pub struct UploadedTextureView {
     pub dimension: TextureViewDimension,
 }
 
-#[derive(Resource, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct RuntimeUploadedImageRegistry {
     source_handles: Option<RuntimeImageHandles>,
     device: Option<wgpu::Device>,
@@ -187,9 +175,9 @@ pub enum UploadedViewRefusal {
 }
 
 pub(crate) fn prepare_uploaded_image_registry(
-    device: Res<NativeDevice>,
-    handles: Option<Res<ExtractedRuntimeImageHandles>>,
-    mut registry: ResMut<RuntimeUploadedImageRegistry>,
+    device: &NativeDevice,
+    handles: Option<&ExtractedRuntimeImageHandles>,
+    registry: &mut RuntimeUploadedImageRegistry,
 ) {
     let device = device.wgpu_device();
     if registry.device.as_ref() != Some(device) {
@@ -304,7 +292,7 @@ pub(crate) fn prepare_uploaded_image_registry(
 }
 
 fn checked_native_view(
-    handle: Option<&render_scene::TextureHandle>,
+    handle: Option<&render_contracts::TextureHandle>,
     device: &wgpu::Device,
     expected: TextureViewDimension,
 ) -> Result<TextureView, UploadedViewRefusal> {
@@ -321,7 +309,7 @@ fn checked_native_view(
     Ok(image.view.clone())
 }
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SamplerRendererInputs {
     pub max_anisotropy: u32,
 
@@ -354,7 +342,7 @@ pub const RETAIL_SAMPLER_WORDS_2026_08_11: [u32; 24] = [
     0x022201, 0x023302, 0x023304, 0x021101, 0x021101, 0x021101,
 ];
 
-#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SamplerTable {
     words: [u32; 24],
 }

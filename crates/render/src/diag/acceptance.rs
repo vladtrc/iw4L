@@ -8,7 +8,7 @@ use frame::clock::Real;
 use frame::clock::prelude::*;
 use frame::window::PresentMode;
 use net::ClientSet;
-use render_gpu::NativeCaptureRequest;
+use crate::NativeCaptureRequests;
 use serde::{Deserialize, Serialize};
 
 use render_frontend::prepare::scene::camera::SimCamera;
@@ -288,7 +288,7 @@ fn acceptance_sample(
 }
 
 fn acceptance_capture_and_exit(
-    mut commands: Commands,
+    requests: Res<NativeCaptureRequests>,
     run: Res<AcceptanceRun>,
     mut state: ResMut<AcceptanceState>,
     mut exit: MessageWriter<AppExit>,
@@ -314,7 +314,7 @@ fn acceptance_capture_and_exit(
         }
         let png = run.artifact_dir.join("acceptance.png");
         diag::info!(World, "acceptance: screenshot {}", png.display());
-        commands.spawn(NativeCaptureRequest::new(move |result| {
+        requests.enqueue(move |result| {
             let result = result.and_then(|frame| {
                 let image = image::RgbaImage::from_raw(frame.width, frame.height, frame.pixels)
                     .ok_or("invalid RGBA readback")?;
@@ -326,7 +326,7 @@ fn acceptance_capture_and_exit(
             if let Err(error) = result {
                 diag::error!(World, "acceptance: screenshot failed: {error}");
             }
-        }));
+        });
         state.capture_armed = true;
         state.capture_wait = 0;
         return;

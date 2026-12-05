@@ -2,6 +2,15 @@ use bevy_app::{App, Plugin};
 use bevy_ecs::prelude::*;
 pub use runtime_contracts::window::*;
 
+pub use runtime_contracts::window::WindowRuntime as WindowRuntimeValue;
+pub type WindowRuntime = crate::FrameValue<WindowRuntimeValue>;
+
+impl WindowRuntime {
+    pub fn primary(window: Window) -> Self {
+        Self::wrap(WindowRuntimeValue::primary(window))
+    }
+}
+
 #[derive(Message)]
 pub struct WindowFocused {
     pub focused: bool,

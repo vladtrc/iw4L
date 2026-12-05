@@ -12,7 +12,6 @@ use asset_transport::{
 use assets::LoadingPreviewSource;
 
 use crate::classes::select::ClassSelectOverlayOpen;
-use crate::layers::{UiLayer, UiLayers};
 use crate::loading::{
     LoadingCamera, LoadingRoot, LoadingScreen, OverlayUiCamera, dismiss_loading_overlay,
 };
@@ -31,14 +30,14 @@ fn launch_report(
     common_mp: Result<std::path::PathBuf, String>,
     zone_ff: Result<std::path::PathBuf, String>,
 ) -> LaunchReport {
-    LaunchReport {
+    LaunchReport::wrap(frame::LaunchReportValue {
         zone,
         common_mp,
         zone_ff,
         sim_gap: "map loading has not reached clipmap yet".into(),
         prediction_metrics: None,
         world_report: vec!["queued background zone walk".into()],
-    }
+    })
 }
 
 fn resolve_zone(games: &asset_transport::GamesRoot, requested: &str) -> ResolveZoneOutput {
@@ -94,11 +93,6 @@ fn insert_loading_chrome(
                 .collect(),
         });
     }
-    commands.insert_resource({
-        let mut layers = UiLayers::default();
-        layers.show_only([UiLayer::Loading, UiLayer::Overlay]);
-        layers
-    });
 }
 
 #[derive(bevy_ecs::system::SystemParam)]
@@ -295,7 +289,6 @@ pub(crate) fn register_menu_load_systems(app: &mut App) {
             install_menu_strings_prepare.after(start_menu_strings_prepare),
         )
             .after(session::MapLoadApproval)
-            .before(session::MatchLoadDispatch)
             .in_set(ClientSet::Load),
     );
 }

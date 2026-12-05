@@ -274,7 +274,7 @@ pub(crate) fn register_resources(app: &mut App) {
         );
 }
 
-pub(crate) fn extract_images_ready(main_world: &mut World, device: &render_scene::NativeDevice) {
+pub(crate) fn extract_images_ready(main_world: &mut World, device: &render_scene::NativeDeviceValue) {
     let wants_residency = main_world
         .get_resource::<GpuSubmitDemand>()
         .is_some_and(|demand| demand.wants_residency);

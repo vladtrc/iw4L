@@ -7,7 +7,7 @@ use frame::ScopeApp;
 use frame::controller::{GamepadButton, GamepadEvent, Gamepads, PadId};
 use frame::input::{
     ButtonState, InputFrame, Key, KeyCode, KeyboardInput, MouseButton, MouseButtonInput,
-    MouseMotion, MouseWheel, NamedKey, NativeInputStage,
+    MouseMotion, MouseWheel, NamedKey, BeforeNativeInput,
 };
 use frame::window::{CursorEntered, CursorGrabMode, WindowFocused};
 use frame::window::{Window, WindowRuntime};
@@ -111,11 +111,10 @@ impl Plugin for ConsolePlugin {
                 )
                     .chain(),
             )
-            .add_systems(PreUpdate, feed_console_keyboard.before(NativeInputStage))
+            .add_systems(BeforeNativeInput, feed_console_keyboard)
             .add_systems(
                 PreUpdate,
                 trace_input_events
-                    .after(NativeInputStage)
                     .before(handle_console_input)
                     .run_if(perf::enabled),
             )
@@ -134,7 +133,6 @@ impl Plugin for ConsolePlugin {
                     crate::gamepad::drive_menus_with_pad,
                 )
                     .chain()
-                    .after(NativeInputStage)
                     .before(publish_client_action_input),
             )
             .add_systems(
@@ -155,8 +153,7 @@ impl Plugin for ConsolePlugin {
                     publish_client_action_input.in_set(frame::InMatch),
                     sync_cursor_grab,
                 )
-                    .chain()
-                    .after(NativeInputStage),
+                    .chain(),
             )
             .add_systems(
                 Update,
@@ -1088,20 +1085,20 @@ fn feed_console_keyboard(
     for ch in text.chars() {
         let logical = Key::Character(ch.to_string().into());
         let commit = Some(ch.to_string());
-        writer.write(KeyboardInput {
+        writer.write(KeyboardInput::wrap(frame::input::KeyboardInputValue {
             key_code: None,
             logical_key: logical.clone(),
             state: ButtonState::Pressed,
             text: commit,
             repeat: false,
-        });
-        writer.write(KeyboardInput {
+        }));
+        writer.write(KeyboardInput::wrap(frame::input::KeyboardInputValue {
             key_code: None,
             logical_key: logical,
             state: ButtonState::Released,
             text: None,
             repeat: false,
-        });
+        }));
     }
 }
 
@@ -2013,11 +2010,11 @@ fn update_console_ui(
 ) {
     use ui::native_ui::canvas::Canvas;
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.console = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Console, None);
         return;
     };
     if !state.open {
-        ui.console = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Console, None);
         return;
     }
     let layout = ConsoleLayout::new(&state, &settings, window, &font);
@@ -2135,5 +2132,5 @@ fn update_console_ui(
             }
         }
     }
-    ui.console = Some(std::sync::Arc::new(canvas));
+    ui.set(ui::native_ui::UiCanvasSlot::Console, Some(std::sync::Arc::new(canvas)));
 }

@@ -1,3 +1,5 @@
+mod scene_value;
+pub use scene_value::SceneValue;
 mod prepare_status;
 pub use prepare_status::{SkinFailure, WorldPresentAck};
 mod skin_support;
@@ -48,7 +50,7 @@ pub use model_lighting_atlas::{
     ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas,
     model_lighting_tile_texels,
 };
-pub use plugin::RenderScenePlugin;
+pub use plugin::register_scene;
 pub use present::{TessMaterials, WorldPresentFacts};
 pub use smodel::{
     AuthoredMaps, FamilyLodView, LodRampArgs, LodRampSkinnedDvar, LodViewKey, LodViewProfiles,
@@ -81,17 +83,20 @@ pub use native_commands::{
 
 mod native_gpu;
 pub use native_gpu::{
-    NativeAdapter, NativeAdapterInfo, NativeDevice, NativeQueue, publish_native_gpu,
+    NativeAdapter, NativeAdapterInfo, NativeDevice, NativeDeviceValue, NativeQueue, publish_native_gpu,
 };
 
 
 pub use render_contracts::native_camera::{
-    NativeCamera, NativeMsaa, NativeSceneCamera,
+    NativeCamera, NativeSceneCamera,
     NativeView, ViewKind, prepare_camera_submission,
 };
 
-pub use render_contracts::{NativeTextureView, NativeTextureViews};
+pub use render_contracts::NativeTextureView;
+pub type NativeTextureViews = SceneValue<render_contracts::NativeTextureViews>;
 mod native_projection;
-pub use native_projection::{publish_projection, register_native_projection};
+pub use native_projection::{ProjectionRuntime, publish_projection, register_native_projection};
 
-pub use render_contracts::camera_state;
+pub mod camera_state;
+pub use camera_state::NativeMsaa;
+pub use render_contracts::device::NativeGpuHandles;

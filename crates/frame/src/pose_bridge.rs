@@ -20,12 +20,12 @@ pub fn publish_world_poses(world: &mut World, tree: &mut PoseRuntime) {
     tree.rebuild(
         local
             .iter(world)
-            .map(|(id, pose, parent)| (id, *pose, parent.map(ChildOf::parent))),
+            .map(|(id, pose, parent)| (id, pose.0, parent.map(ChildOf::parent))),
     );
     for (id, pose) in tree.poses() {
         if let Some(mut previous) = world.get_mut::<WorldPose>(id) {
-            if *previous != pose {
-                *previous = pose;
+            if previous.0 != pose {
+                previous.0 = pose;
             }
         }
     }

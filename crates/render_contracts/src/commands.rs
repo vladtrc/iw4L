@@ -1,14 +1,11 @@
 use gpu_core::commands::CommandBatch;
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Default)]
 pub struct NativeCommands(pub CommandBatch);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone)]
 pub struct NativeTimingRecorder(pub std::sync::Arc<gpu_core::timing::TimingRecorder>);
 
-#[cfg_attr(feature = "bevy-compat", derive(bevy_ecs::prelude::Resource))]
 #[derive(Clone, Default)]
 pub struct NativeTimingResults(
     std::sync::Arc<std::sync::Mutex<Option<gpu_core::timing::TimingBatch>>>,
@@ -27,5 +24,45 @@ impl NativeTimingResults {
         {
             *latest = Some(batch);
         }
+    }
+}
+
+/// An explicitly owned, lazily allocated encoder for a native pass.
+pub struct NativeRenderContext {
+    device: crate::device::NativeDevice,
+    diagnostics: Option<NativeTimingRecorder>,
+    label: &'static str,
+    encoder: Option<gpu_core::wgpu::CommandEncoder>,
+}
+
+impl NativeRenderContext {
+    pub fn new(
+        device: crate::device::NativeDevice,
+        diagnostics: Option<NativeTimingRecorder>,
+        label: &'static str,
+    ) -> Self {
+        Self {
+            device,
+            diagnostics,
+            label,
+            encoder: None,
+        }
+    }
+    pub fn render_device(&self) -> &crate::device::NativeDevice {
+        &self.device
+    }
+    pub fn diagnostic_recorder(&self) -> Option<std::sync::Arc<gpu_core::timing::TimingRecorder>> {
+        self.diagnostics.as_ref().map(|recorder| recorder.0.clone())
+    }
+    pub fn command_encoder(&mut self) -> &mut gpu_core::wgpu::CommandEncoder {
+        self.encoder.get_or_insert_with(|| {
+            self.device
+                .create_command_encoder(&gpu_core::wgpu::CommandEncoderDescriptor {
+                    label: Some(self.label),
+                })
+        })
+    }
+    pub fn into_encoder(self) -> Option<gpu_core::wgpu::CommandEncoder> {
+        self.encoder
     }
 }

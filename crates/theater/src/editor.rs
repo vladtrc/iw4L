@@ -1133,16 +1133,16 @@ fn seek_cover(
         blur.0 = SEEK_BLUR * state.seek_fade;
     }
     if !seeking {
-        ui.theater_seek = None;
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterSeek, None);
         return;
     }
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.theater_seek = None;
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterSeek, None);
         return;
     };
     let (w, h) = (window.width(), window.height());
     if ui
-        .theater_seek
+        .get(ui::native_ui::UiCanvasSlot::TheaterSeek)
         .as_ref()
         .is_some_and(|canvas| canvas.width == w && canvas.height == h)
     {
@@ -1157,7 +1157,7 @@ fn seek_cover(
         [1.; 4],
         label,
     );
-    ui.theater_seek = Some(Arc::new(canvas));
+    ui.set(ui::native_ui::UiCanvasSlot::TheaterSeek, Some(Arc::new(canvas)));
 }
 
 fn editor_clock_text(seconds: f64) -> String {
@@ -1364,18 +1364,18 @@ fn draw_editor(
         state.active && state.show_controls && playback.is_some() && *screen == AppScreen::InGame;
     if !show {
         view.controls.clear();
-        ui.theater = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Theater, None);
         return;
     }
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
         view.controls.clear();
-        ui.theater = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Theater, None);
         return;
     };
     let (w, h) = (window.width(), window.height());
     if w < 80. || h < 80. {
         view.controls.clear();
-        ui.theater = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Theater, None);
         return;
     }
     let playback = playback.unwrap();
@@ -1606,7 +1606,7 @@ fn draw_editor(
     }
     view.selected = view.selected.min(layout.controls.len().saturating_sub(1));
     view.controls = layout.controls;
-    ui.theater = Some(Arc::new(canvas));
+    ui.set(ui::native_ui::UiCanvasSlot::Theater, Some(Arc::new(canvas)));
 }
 
 fn arm_capture(state: &mut TheaterState, paths: Vec<PathBuf>) -> Result<(), String> {

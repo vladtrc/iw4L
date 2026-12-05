@@ -196,11 +196,11 @@ impl PreparedMatchSource<'_, '_> {
                 }
             }
             Some(audio::LoadingAudioStatus::Failed(error)) => {
-                failed.write(frame::MapLoadFailed {
+                failed.write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
                     match_key: self.ready.match_key,
                     zone: self.ready.zone.clone(),
                     error: error.clone(),
-                });
+                }));
                 commands.remove_resource::<PreparedMatchReady>();
                 return;
             }
@@ -264,11 +264,11 @@ impl PreparedMatchSource<'_, '_> {
                 if let Some(loading) = self.loading.as_deref_mut() {
                     loading.fail(refusal.error.clone());
                 }
-                failed.write(frame::MapLoadFailed {
+                failed.write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
                     match_key,
                     zone,
                     error: refusal.error,
-                });
+                }));
                 console.release_startup();
                 return;
             }
@@ -635,7 +635,7 @@ impl PreparedMatchSource<'_, '_> {
                 );
             }
 
-            let class_handoff = ClassSelectHandoff {
+            let class_handoff = ClassSelectHandoff::wrap(frame::ClassSelectHandoffValue {
                 pending: !scene.batches.is_empty(),
                 primary,
                 secondary,
@@ -643,7 +643,7 @@ impl PreparedMatchSource<'_, '_> {
                 tactical,
                 excluded,
                 lock_reasons,
-            };
+            });
 
             let manifest = SessionContentManifest::build(
                 &prepared_map,
@@ -753,11 +753,11 @@ impl PreparedMatchSource<'_, '_> {
     ctx.arg("zone", zone);
             ctx.arg("has_world", has_world);
     });
-                frame::scope::insert(world, InstalledMatch {
+                frame::scope::insert(world, InstalledMatch::wrap(frame::InstalledMatchValue {
                     match_key,
                     zone: installed_zone,
                     spawn_count,
-                }, frame::MatchScope::Live);
+                }), frame::MatchScope::Live);
                 });
             });
 
@@ -792,11 +792,11 @@ impl PreparedMatchSource<'_, '_> {
                 if let Some(loading) = self.loading.as_deref_mut() {
                     loading.fail(refusal.error.clone());
                 }
-                failed.write(frame::MapLoadFailed {
+                failed.write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
                     match_key,
                     zone,
                     error: refusal.error,
-                });
+                }));
             }
         }
         console.release_startup();
@@ -1053,7 +1053,7 @@ fn preflight_match_install(
     } else {
         None
     };
-    capabilities.validate(role).map_err(InstallRefusal::new)?;
+    capabilities.validate(role.value).map_err(InstallRefusal::new)?;
     let killstreaks = assets::prepared::PreparedKillstreaks(
         sources
             .0
@@ -2504,12 +2504,12 @@ fn prepare_headless(
         let rules = scene
             .map(|scene| merged_rules(Some(&rules), scene))
             .unwrap_or(rules);
-        let identity = LaunchIdentity {
+        let identity = LaunchIdentity::wrap(frame::LaunchIdentityValue {
             role_label: "headless".into(),
             games_root: games_root.to_owned(),
             artifacts: std::path::PathBuf::new(),
             zone: zone.clone(),
-        };
+        });
         let mut plan = preflight_match_install(
             prepared,
             MatchPreflight {

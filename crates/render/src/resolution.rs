@@ -5,9 +5,8 @@ use gpu_core::colour::Rgba;
 
 use bevy_app::prelude::*;
 use bevy_ecs::prelude::*;
-use bevy_ecs::system::SystemParam;
 use frame::render_runtime::{
-    NativeFrameLayer, NativeLayerFrame, NativeRenderEntity, NativeRenderRegistration,
+    NativeFrameLayer, NativeLayerFrame, NativeLayerTransfer, NativeRenderRegistration, NativeViewId, native_view_id,
 };
 use glam::prelude::*;
 use gpu_core::wgpu as rr;
@@ -34,21 +33,29 @@ struct ScaledFrame {
 }
 
 #[derive(Resource, Default)]
-struct ScaledTarget(Option<ScaledFrame>);
+struct ScaledTargetSnapshot(Option<TextureHandle>);
+
+#[derive(Resource)]
+struct ResolutionRegistration;
+
+#[derive(Default)]
+pub struct ResolutionRuntime {
+    enabled: bool,
+    scaled: Option<ScaledFrame>,
+}
 
 #[derive(Default)]
 struct ExtractedScaledTarget {
     texture: Option<TextureHandle>,
-    present: Option<Entity>,
+    present: Option<NativeViewId>,
     blitter: Option<Blitter>,
 }
 
 pub(crate) fn register(app: &mut App) {
-    app.init_resource::<ScaledTarget>()
-        .add_systems(Update, sync_render_resolution);
-    if let Some(render_app) = NativeRenderRegistration::get(app) {
-        render_app.passes_mut().scaled_background =
-            Some(Box::new(ExtractedScaledTarget::default()));
+    app.init_resource::<ScaledTargetSnapshot>()
+        .insert_resource(ResolutionRegistration);
+    if let Some(render_app) = NativeRenderRegistration::get(app.world_mut()) {
+        render_app.set_scaled_background(ExtractedScaledTarget::default());
     }
 }
 
@@ -107,38 +114,39 @@ fn opaque_output() -> CameraOutputMode {
     }
 }
 
-#[derive(SystemParam)]
-struct ScaledPresentation<'w, 's> {
-    commands: Commands<'w, 's>,
-    presents: Query<'w, 's, Entity, With<PresentCamera>>,
-    manual: Option<ResMut<'w, NativeTextureViews>>,
-    device: Option<Res<'w, NativeDevice>>,
-    queue: Option<Res<'w, NativeQueue>>,
-    scaled: ResMut<'w, ScaledTarget>,
-}
-
-impl ScaledPresentation<'_, '_> {
-    fn clear(&mut self) {
-        if self.scaled.0.take().is_some() {
-            if let Some(manual) = self.manual.as_deref_mut() {
-                manual.remove(&TARGET);
-            }
-            for entity in self.presents.iter() {
-                self.commands.entity(entity).despawn();
-            }
+impl ResolutionRuntime {
+    pub fn take(world: &mut World) -> Self {
+        Self {
+            enabled: world.remove_resource::<ResolutionRegistration>().is_some(),
+            scaled: None,
         }
     }
 
-    fn ensure(&mut self, size: UVec2, logical_height: f32) -> Option<bool> {
-        let device = self.device.as_deref()?;
-        let queue = self.queue.as_deref()?;
-        let manual = self.manual.as_deref_mut()?;
+    fn clear(&mut self, world: &mut World) {
+        if self.scaled.take().is_none() {
+            return;
+        }
+        if let Some(mut manual) = world.get_resource_mut::<NativeTextureViews>() {
+            manual.remove(&TARGET);
+        }
+        world.resource_mut::<ScaledTargetSnapshot>().0 = None;
+        let mut query = world.query_filtered::<Entity, With<PresentCamera>>();
+        let present: Vec<_> = query.iter(world).collect();
+        for entity in present {
+            world.despawn(entity);
+        }
+    }
+
+    fn ensure(&mut self, world: &mut World, size: UVec2, logical_height: f32) -> Option<bool> {
+        let device = world.get_resource::<NativeDevice>()?.clone();
+        let queue = world.get_resource::<NativeQueue>()?.clone();
+        let mut manual = world.get_resource_mut::<NativeTextureViews>()?;
         let limit = device.wgpu_device().limits().max_texture_dimension_2d;
         if size.x > limit || size.y > limit {
             return None;
         }
         let scale = size.y as f32 / logical_height.max(1.0);
-        if let Some(current) = &mut self.scaled.0
+        if let Some(current) = &self.scaled
             && current.size == size
             && current.texture.belongs_to(device.wgpu_device())
         {
@@ -147,7 +155,7 @@ impl ScaledPresentation<'_, '_> {
             }
             return Some(false);
         }
-        let texture = target_texture(device, queue, size);
+        let texture = target_texture(&device, &queue, size);
         manual.insert(
             TARGET,
             NativeTextureView {
@@ -157,69 +165,71 @@ impl ScaledPresentation<'_, '_> {
                 format: rr::TextureFormat::Rgba8UnormSrgb,
             },
         );
-        self.scaled.0 = Some(ScaledFrame { size, texture });
-        if self.presents.is_empty() {
-            self.commands.spawn((
+        world.resource_mut::<ScaledTargetSnapshot>().0 = Some(texture.clone());
+        self.scaled = Some(ScaledFrame { size, texture });
+        let mut presents = world.query_filtered::<Entity, With<PresentCamera>>();
+        if presents.iter(world).next().is_none() {
+            world.spawn((
                 PresentCamera,
                 Camera2d,
                 frame::UiCamera,
-                Camera {
+                Camera(render_scene::camera_state::CameraState {
                     order: 1,
                     clear_color: ClearColorConfig::Custom(Rgba::BLACK),
                     ..Default::default()
-                },
+                }),
             ));
         }
         Some(true)
     }
-}
 
-fn sync_render_resolution(
-    settings: Option<Res<frame::GameSettings>>,
-    windows: Option<Res<WindowRuntime>>,
-    mut lenses: Query<(&mut Camera, &mut Projection), With<FpvLens>>,
-    mut presentation: ScaledPresentation,
-) {
-    let want = match (settings, windows.as_deref().map(|runtime| &runtime.window)) {
-        (Some(settings), Some(window)) => scaled_size(
-            &settings,
-            UVec2::new(window.physical_width(), window.physical_height()),
-        )
-        .map(|size| (size, window.height())),
-        _ => None,
-    };
-    let changed = want
-        .filter(|_| !lenses.is_empty())
-        .and_then(|(size, height)| presentation.ensure(size, height));
-    let Some(changed) = changed else {
-        presentation.clear();
-        for (mut camera, mut projection) in &mut lenses {
-            if !matches!(camera.target, RenderTarget::Window) {
-                camera.target = RenderTarget::Window;
-                camera.output_mode = CameraOutputMode::default();
+    pub fn update(&mut self, world: &mut World) {
+        if !self.enabled {
+            return;
+        }
+        let settings = world.get_resource::<frame::GameSettings>();
+        let window = world.get_resource::<WindowRuntime>().map(|runtime| &runtime.window);
+        let want = match (settings, window) {
+            (Some(settings), Some(window)) => scaled_size(settings, window.physical_size())
+                .map(|size| (size, window.height())),
+            _ => None,
+        };
+        let mut lenses = world.query_filtered::<(&mut Camera, &mut Projection), With<FpvLens>>();
+        let changed = want
+            .filter(|_| lenses.iter(world).next().is_some())
+            .and_then(|(size, height)| self.ensure(world, size, height));
+        let Some(changed) = changed else {
+            self.clear(world);
+            for (mut camera, mut projection) in lenses.iter_mut(world) {
+                if !matches!(camera.target, RenderTarget::Window) {
+                    camera.target = RenderTarget::Window;
+                    camera.output_mode = CameraOutputMode::default();
+                    projection.set_changed();
+                }
+            }
+            return;
+        };
+        for (mut camera, mut projection) in lenses.iter_mut(world) {
+            if changed
+                || !matches!(camera.target, RenderTarget::TextureView(handle) if handle == TARGET)
+            {
+                camera.target = RenderTarget::TextureView(TARGET);
+                camera.output_mode = opaque_output();
                 projection.set_changed();
             }
         }
-        return;
-    };
-    for (mut camera, mut projection) in &mut lenses {
-        if changed
-            || !matches!(camera.target, RenderTarget::TextureView(handle) if handle == TARGET)
-        {
-            camera.target = RenderTarget::TextureView(TARGET);
-            camera.output_mode = opaque_output();
-            projection.set_changed();
-        }
     }
 }
 
-impl NativeFrameLayer for ExtractedScaledTarget {
+impl NativeLayerTransfer for ExtractedScaledTarget {
     fn transfer(&mut self, main: &mut World) {
-        let mut cameras = main.query_filtered::<&NativeRenderEntity, With<PresentCamera>>();
-        let scaled = main.resource::<ScaledTarget>();
-        self.texture = scaled.0.as_ref().map(|frame| frame.texture.clone());
-        self.present = cameras.iter(main).next().map(|entity| entity.id());
+        let mut cameras = main.query_filtered::<Entity, (With<PresentCamera>, With<Camera>)>();
+        let scaled = main.resource::<ScaledTargetSnapshot>();
+        self.texture = scaled.0.clone();
+        self.present = cameras.iter(main).next().map(native_view_id);
     }
+}
+impl NativeFrameLayer for ExtractedScaledTarget {
     fn record(&mut self, frame: NativeLayerFrame<'_>) -> Option<rr::CommandEncoder> {
         if self.present != Some(frame.id) {
             return None;

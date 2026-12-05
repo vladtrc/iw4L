@@ -1,12 +1,9 @@
-use crate::drawsurf::scene_depth::SceneDepthTexture;
-use bevy_app::prelude::App;
-use bevy_ecs::prelude::{Commands, Entity, In, Query, Res, ResMut, Resource};
-use frame::render_runtime::NativeRenderRegistration;
+use super::{NativeRenderShared, NativeScenePass};
+use render_contracts::device::NativeGpuHandles;
+use render_contracts::native_camera::{FrameCamera, NativeViewId};
 use render_frame::SunEffectsFrame;
-use render_scene::FrameViewTarget as ViewTarget;
-use render_scene::NativeRenderContext as RenderContext;
-use render_scene::NativeView;
-use render_scene::{NativeDevice, NativeQueue};
+use render_contracts::NativeQueue;
+use render_contracts::NativeRenderContext as RenderContext;
 use std::num::NonZeroU64;
 use wgpu::*;
 
@@ -42,7 +39,6 @@ struct WhiteTarget {
     view: TextureView,
 }
 
-#[derive(Resource)]
 struct SunEffectsGpu {
     layout: BindGroupLayout,
     params: Buffer,
@@ -172,10 +168,6 @@ fn white_target(device: &Device, queue: &Queue) -> WhiteTarget {
         _texture: texture,
         view,
     }
-}
-
-fn init_sun_effects(mut commands: Commands, device: Res<NativeDevice>, queue: Res<NativeQueue>) {
-    commands.insert_resource(SunEffectsGpu::new(device.wgpu_device(), &queue));
 }
 
 impl SunEffectsGpu {
@@ -338,17 +330,13 @@ fn bind_sun(
 }
 
 fn draw_sun_effects(
-    In(entity): In<Entity>,
-    view: Query<(&ViewTarget, &NativeView, &SceneDepthTexture)>,
-    frame: Res<super::PublishedRenderFrame>,
-    gpu: Option<ResMut<SunEffectsGpu>>,
-    queue: Res<NativeQueue>,
-    uploaded: Res<RuntimeUploadedImageRegistry>,
-    mut context: RenderContext,
+    view: &FrameCamera,
+    context: &mut RenderContext,
+    frame: &super::PublishedRenderFrame,
+    gpu: &mut SunEffectsGpu,
+    queue: &NativeQueue,
+    uploaded: &RuntimeUploadedImageRegistry,
 ) {
-    let Some(mut gpu) = gpu else {
-        return;
-    };
     let Some(def) = frame.world().sun_effects else {
         return;
     };
@@ -356,9 +344,10 @@ fn draw_sun_effects(
         return;
     };
     let [history_pipe, sprite_pipe, flare_pipe, blind_pipe] = &gpu.pipelines;
-    let Some((target, extracted, depth)) = view.get_inner(entity).ok() else {
+    let (Some(target), Some(depth)) = (view.target.as_ref(), view.depth.as_ref()) else {
         return;
     };
+    let extracted = &view.view;
     if extracted.viewport.z == 0 || extracted.viewport.w == 0 {
         return;
     }
@@ -489,17 +478,35 @@ fn draw_sun_effects(
     gpu.slot = 1 - gpu.slot;
 }
 
-pub(super) fn register(app: &mut App) {
-    let Some(render_app) = NativeRenderRegistration::get(app) else {
-        return;
-    };
-    render_app
-        .passes_mut()
-        .sun = Some(|world, entity| {
-        world
-            .run_system_cached_with(draw_sun_effects, entity)
-            .expect("native sun pass");
-    });
+#[derive(Default)]
+struct SunEffectsPass(Option<SunEffectsGpu>);
+impl NativeScenePass for SunEffectsPass {
+    fn initialize(&mut self, gpu: &NativeGpuHandles) {
+        self.0 = Some(SunEffectsGpu::new(gpu.device.wgpu_device(), &gpu.queue));
+    }
+    fn record(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        _id: NativeViewId,
+        view: &FrameCamera,
+        context: &mut RenderContext,
+        gpu: &NativeGpuHandles,
+    ) {
+        let Some(state) = self.0.as_mut() else {
+            return;
+        };
+        draw_sun_effects(
+            view,
+            context,
+            &shared.frame,
+            state,
+            &gpu.queue,
+            &shared.uploaded,
+        );
+    }
+}
+pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
+    Box::new(SunEffectsPass::default())
 }
 
 #[cfg(test)]
@@ -523,10 +530,4 @@ mod tests {
         let error = futures_lite::future::block_on(scope.pop());
         assert!(error.is_none(), "{error:?}");
     }
-}
-
-pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
-    world
-        .run_system_cached(init_sun_effects)
-        .expect("native init sun effects");
 }

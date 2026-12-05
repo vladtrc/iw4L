@@ -628,19 +628,19 @@ pub(crate) fn publish_video(
     mut ui: ResMut<NativeUi>,
 ) {
     let Some(playing) = playing.filter(|p| p.fullscreen) else {
-        ui.video = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Video, None);
         return;
     };
     let Some(window) = windows.as_deref().map(|runtime| &runtime.window) else {
-        ui.video = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Video, None);
         return;
     };
     let (width, height) = (window.width(), window.height());
     if width <= 0. || height <= 0. {
-        ui.video = None;
+        ui.set(ui::native_ui::UiCanvasSlot::Video, None);
         return;
     }
-    if ui.video.as_ref().is_some_and(|canvas| {
+    if ui.get(ui::native_ui::UiCanvasSlot::Video).as_ref().is_some_and(|canvas| {
         canvas.width == width && canvas.height == height && canvas.draws.iter().any(|draw| {
             matches!(draw, ui::native_ui::canvas::Draw::Image { texture, .. } if Arc::ptr_eq(texture, &playing.image))
         })
@@ -655,5 +655,5 @@ pub(crate) fn publish_video(
         [1.; 4],
         playing.image.clone(),
     );
-    ui.video = Some(Arc::new(canvas));
+    ui.set(ui::native_ui::UiCanvasSlot::Video, Some(Arc::new(canvas)));
 }

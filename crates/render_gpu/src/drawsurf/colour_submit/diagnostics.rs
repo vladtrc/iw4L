@@ -1,6 +1,5 @@
-use bevy_ecs::prelude::{Res, Resource};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(in crate::drawsurf) struct ExactColourSubmitCensus {
     pub(super) preparation: SubmitPreparationCensus,
     pub(super) frame: ExactColourFrameCensus,
@@ -179,8 +178,8 @@ pub(super) struct ExactColourFrameCensus {
 }
 
 pub(super) fn copy_submit_prepare_ms(
-    census: Res<ExactColourSubmitCensus>,
-    slot: Option<Res<crate::diag::render_frame_diag::SharedRenderStagesSlot>>,
+    census: &ExactColourSubmitCensus,
+    slot: Option<&crate::diag::render_frame_diag::SharedRenderStagesSlot>,
 ) {
     if !perf::recording() {
         return;

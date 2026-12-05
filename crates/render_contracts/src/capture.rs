@@ -18,6 +18,31 @@ struct Request<Id> {
     callback: CaptureCallback,
 }
 
+pub struct CaptureRequests<Id>(Arc<Mutex<Vec<Request<Id>>>>);
+impl<Id> Clone for CaptureRequests<Id> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
+    }
+}
+impl<Id> Default for CaptureRequests<Id> {
+    fn default() -> Self {
+        Self(Default::default())
+    }
+}
+impl<Id> CaptureRequests<Id> {
+    pub fn enqueue(&self, id: Id, callback: CaptureCallback) {
+        self.0
+            .lock()
+            .expect("capture requests")
+            .push(Request { id, callback });
+    }
+    pub fn transfer(&self, state: &mut CaptureState<Id>) {
+        state
+            .waiting
+            .append(&mut self.0.lock().expect("capture requests"));
+    }
+}
+
 pub struct CaptureCompletions<Id>(Arc<Mutex<Vec<(Request<Id>, CaptureResult)>>>);
 impl<Id> Clone for CaptureCompletions<Id> {
     fn clone(&self) -> Self {

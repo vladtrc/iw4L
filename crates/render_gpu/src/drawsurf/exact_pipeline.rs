@@ -1,8 +1,7 @@
-use render_scene::NativeDevice;
+use render_contracts::NativeDevice;
 use std::sync::{Arc, Mutex};
 
 use async_task::Task;
-use bevy_ecs::prelude::Resource;
 use futures_lite::future;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use std::collections::HashMap;
@@ -65,7 +64,7 @@ struct PortBuild {
     pipelines: Vec<(ExactPipelineSlot, wgpu::RenderPipeline)>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ExactPipelineRegistry {
     slots: Vec<SlotState>,
     by_key: HashMap<super::colour_submit::ExactColourPipelineKey, ExactPipelineSlot>,
@@ -198,7 +197,7 @@ impl ExactPipelineRegistry {
         for (module, (source, plans)) in self.queued.drain() {
             let device = device.wgpu_device().clone();
             let existing = self.modules.get(&module).cloned();
-            self.jobs.push(assets::spawn_load(async move {
+            self.jobs.push(runtime_contracts::workers::spawn_load(async move {
                 build_port(&device, module, source, existing, plans)
             }));
         }

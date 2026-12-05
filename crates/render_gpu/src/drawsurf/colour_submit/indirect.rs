@@ -1,5 +1,5 @@
 use gpu_core::wgpu::Features;
-use render_scene::{NativeAdapter, NativeDevice, NativeQueue};
+use render_contracts::{NativeAdapter, NativeDevice, NativeQueue};
 use wgpu::{BufferUsages, DownlevelFlags};
 
 use gpu_core::BufferStream;
@@ -15,7 +15,7 @@ pub(super) fn multi_draw_requested() -> bool {
     *REQUESTED.get_or_init(|| perf::switch("IW4L_MULTI_DRAW"))
 }
 
-#[derive(bevy_ecs::prelude::Resource, Default)]
+#[derive(Default)]
 pub(super) struct ExactIndirectDraws {
     stream: BufferStream,
 

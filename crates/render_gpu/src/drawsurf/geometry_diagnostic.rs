@@ -1,16 +1,15 @@
-use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
-use render_scene::NativeDevice;
-use render_scene::NativeRenderContext as RenderContext;
-use render_scene::{NativeMsaa, NativeView};
+use super::{NativeRenderShared, NativeScenePass};
+use crate::drawsurf::scene_depth::SCENE_DEPTH_FORMAT;
+use render_contracts::device::NativeGpuHandles;
+use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
+use render_contracts::NativeDevice;
+use render_contracts::NativeRenderContext as RenderContext;
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
-use bevy_app::prelude::App;
-use bevy_ecs::prelude::{Commands, Component, Entity, In, Local, Query, Res, ResMut, Resource};
 use glam::prelude::Mat4;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
-use render_scene::FrameViewTarget as ViewTarget;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
 
@@ -88,7 +87,7 @@ fn diagnostic_would_draw(item: &RetainedDrawItem, ready: bool, submitted: &HashS
     geometry_diagnostic_covers(&item.kind, item.key)
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ExtractedDiagnosticGeometry {
     pub generation: MaterialGenerationId,
     pub overlay_gpu_wait: bool,
@@ -111,7 +110,7 @@ struct DiagnosticSmodelInstance {
     world_from_local: [[f32; 4]; 4],
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 struct DiagnosticGeometry {
     generation: MaterialGenerationId,
     world_vertex: Option<Buffer>,
@@ -134,7 +133,6 @@ struct DiagnosticGeometry {
     g0_world_surfs: Vec<u16>,
 }
 
-#[derive(Resource)]
 struct DiagnosticPipeline {
     view_layout: BindGroupLayout,
     shader: ShaderModule,
@@ -218,13 +216,15 @@ impl DiagnosticPipeline {
     }
 }
 
-#[derive(Component)]
 struct DiagnosticViewBindGroup {
     bind_group: BindGroup,
     world_pipeline: RenderPipeline,
     smodel_pipeline: RenderPipeline,
     xmodel_pipeline: RenderPipeline,
 }
+
+#[derive(Default)]
+struct DiagnosticViewBindings(std::collections::BTreeMap<NativeViewId, DiagnosticViewBindGroup>);
 
 fn world_vertex_layout() -> VertexBufferLayout {
     VertexBufferLayout {
@@ -308,10 +308,6 @@ fn smodel_instance_layout() -> VertexBufferLayout {
     }
 }
 
-fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
-    commands.insert_resource(DiagnosticPipeline::new(device.wgpu_device()));
-}
-
 impl DiagnosticPipeline {
     fn new(device: &Device) -> Self {
         Self {
@@ -338,9 +334,9 @@ impl DiagnosticPipeline {
 }
 
 fn upload_geometry(
-    source: Res<ExtractedDiagnosticGeometry>,
-    mut geometry: ResMut<DiagnosticGeometry>,
-    device: Res<NativeDevice>,
+    source: &ExtractedDiagnosticGeometry,
+    geometry: &mut DiagnosticGeometry,
+    device: &NativeDevice,
 ) {
     if !geometry_diagnostic_enabled() {
         return;
@@ -445,19 +441,19 @@ fn upload_geometry(
 }
 
 fn prepare_views(
-    mut commands: Commands,
-    pipeline: Option<ResMut<DiagnosticPipeline>>,
-    device: Res<NativeDevice>,
-    views: Query<(Entity, &NativeView, &NativeMsaa)>,
+    views: &NativeFrameViews,
+    bindings: &mut DiagnosticViewBindings,
+    pipeline: &mut DiagnosticPipeline,
+    device: &NativeDevice,
 ) {
     if !geometry_diagnostic_enabled() {
         return;
     }
-    let Some(mut pipeline) = pipeline else {
-        return;
-    };
     let device = device.wgpu_device();
-    for (entity, view, msaa) in &views {
+    bindings.0.clear();
+    for (&id, frame) in views {
+        let view = &frame.view;
+        let msaa = &frame.msaa;
         let mut make = |tess| {
             pipeline.pipeline(
                 device,
@@ -485,20 +481,22 @@ fn prepare_views(
                 resource: uniform.as_entire_binding(),
             }],
         });
-        commands.entity(entity).insert(DiagnosticViewBindGroup {
-            bind_group,
-            world_pipeline,
-            smodel_pipeline,
-            xmodel_pipeline,
-        });
+        bindings.0.insert(
+            id,
+            DiagnosticViewBindGroup {
+                bind_group,
+                world_pipeline,
+                smodel_pipeline,
+                xmodel_pipeline,
+            },
+        );
     }
 }
 
-#[derive(bevy_ecs::system::SystemParam)]
 struct DiagnosticFrameInputs<'w> {
-    submitted: Option<Res<'w, super::colour_submit::ExactColourSubmitCensus>>,
-    extracted: Option<Res<'w, ExtractedDiagnosticGeometry>>,
-    slot: Option<Res<'w, SharedRenderStagesSlot>>,
+    submitted: Option<&'w super::colour_submit::ExactColourSubmitCensus>,
+    extracted: Option<&'w ExtractedDiagnosticGeometry>,
+    slot: Option<&'w SharedRenderStagesSlot>,
 }
 
 impl DiagnosticFrameInputs<'_> {
@@ -539,21 +537,17 @@ impl DiagnosticFrameInputs<'_> {
 }
 
 fn draw_geometry_diagnostic(
-    In(entity): In<Entity>,
-    view: Query<(
-        &ViewTarget,
-        &SceneDepthTexture,
-        &NativeView,
-        &DiagnosticViewBindGroup,
-    )>,
-    colour_frame: Res<super::PublishedRenderFrame>,
-    geometry: Res<DiagnosticGeometry>,
-    mut context: RenderContext,
+    id: NativeViewId,
+    view: &FrameCamera,
+    context: &mut RenderContext,
+    bindings: &DiagnosticViewBindings,
+    colour_frame: &super::PublishedRenderFrame,
+    geometry: &DiagnosticGeometry,
     inputs: DiagnosticFrameInputs,
-    mut scratch: Local<DiagnosticDrawState>,
+    scratch: &mut DiagnosticDrawState,
 ) {
     let products = &colour_frame.frame_products;
-    let Some(mut stamp) = inputs.prepare(&mut scratch) else {
+    let Some(mut stamp) = inputs.prepare(scratch) else {
         return;
     };
     let colour = products.0.product(FrameProductKind::Colour);
@@ -594,9 +588,14 @@ fn draw_geometry_diagnostic(
     if draws.is_empty() {
         return;
     }
-    let Some((target, depth, extracted_view, view_bind)) = view.get_inner(entity).ok() else {
+    let (Some(target), Some(depth), Some(view_bind)) = (
+        view.target.as_ref(),
+        view.depth.as_ref(),
+        bindings.0.get(&id),
+    ) else {
         return;
     };
+    let extracted_view = &view.view;
     let world_pipeline = Some(&view_bind.world_pipeline);
     let smodel_pipeline = Some(&view_bind.smodel_pipeline);
     let xmodel_pipeline = Some(&view_bind.xmodel_pipeline);
@@ -805,23 +804,56 @@ fn draw_geometry_diagnostic(
     }
 }
 
-pub(super) fn register(app: &mut App) {
-    if !geometry_diagnostic_enabled() {
-        return;
+#[derive(Default)]
+struct DiagnosticPass {
+    geometry: DiagnosticGeometry,
+    bindings: DiagnosticViewBindings,
+    pipeline: Option<DiagnosticPipeline>,
+    scratch: DiagnosticDrawState,
+}
+impl NativeScenePass for DiagnosticPass {
+    fn initialize(&mut self, gpu: &NativeGpuHandles) {
+        self.pipeline = Some(DiagnosticPipeline::new(gpu.device.wgpu_device()));
     }
-    let Some(render_app) = frame::render_runtime::NativeRenderRegistration::get(app) else {
-        return;
-    };
-    render_app
-        .init_resource::<ExtractedDiagnosticGeometry>()
-        .init_resource::<DiagnosticGeometry>();
-    render_app
-        .passes_mut()
-        .geometry_diagnostic = Some(|world, entity| {
-        world
-            .run_system_cached_with(draw_geometry_diagnostic, entity)
-            .expect("native geometry_diagnostic pass");
-    });
+    fn prepare(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        views: &NativeFrameViews,
+        gpu: &NativeGpuHandles,
+    ) {
+        upload_geometry(&shared.diagnostic, &mut self.geometry, &gpu.device);
+        if let Some(pipeline) = self.pipeline.as_mut() {
+            prepare_views(views, &mut self.bindings, pipeline, &gpu.device);
+        }
+    }
+    fn record(
+        &mut self,
+        shared: &mut NativeRenderShared,
+        id: NativeViewId,
+        view: &FrameCamera,
+        context: &mut RenderContext,
+        _gpu: &NativeGpuHandles,
+    ) {
+        let inputs = DiagnosticFrameInputs {
+            submitted: Some(&shared.census),
+            extracted: Some(&shared.diagnostic),
+            slot: shared.stages.as_ref(),
+        };
+        draw_geometry_diagnostic(
+            id,
+            view,
+            context,
+            &self.bindings,
+            &shared.frame,
+            &self.geometry,
+            inputs,
+            &mut self.scratch,
+        );
+    }
+}
+
+pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
+    Box::new(DiagnosticPass::default())
 }
 
 #[cfg(test)]
@@ -856,19 +888,4 @@ mod tests {
         let error = futures_lite::future::block_on(scope.pop());
         assert!(error.is_none(), "{error:?}");
     }
-}
-
-pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
-    world
-        .run_system_cached(init_pipeline)
-        .expect("native init pipeline");
-}
-
-pub(super) fn prepare_frame(world: &mut bevy_ecs::prelude::World) {
-    world
-        .run_system_cached(upload_geometry)
-        .expect("native upload geometry");
-    world
-        .run_system_cached(prepare_views)
-        .expect("native prepare views");
 }

@@ -215,11 +215,11 @@ impl Project {
                 + tangent2 * (t3 - t2)
         };
         Some((
-            LocalPose {
+            LocalPose(frame::pose::LocalPoseValue {
                 translation: origin,
                 rotation: Quat::from_array(a.rotation).slerp(Quat::from_array(b.rotation), t),
                 ..Default::default()
-            },
+            }),
             a.fov + (b.fov - a.fov) * t,
         ))
     }

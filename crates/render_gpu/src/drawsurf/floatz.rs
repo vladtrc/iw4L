@@ -1,5 +1,4 @@
-use bevy_ecs::prelude::{Commands, Res, Resource};
-use render_scene::NativeDevice;
+use render_contracts::NativeDevice;
 use wgpu::*;
 
 pub(super) const EFFECT_DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;
@@ -13,7 +12,6 @@ struct ExactFloatZGpu {
     samples: u32,
 }
 
-#[derive(Resource)]
 pub struct ExactFloatZResolve {
     pub resolved_frame: Option<u64>,
     pipelines: [FloatZPipeline; 2],
@@ -74,8 +72,8 @@ impl FloatZPipeline {
     }
 }
 
-fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
-    commands.insert_resource(ExactFloatZResolve {
+pub(super) fn new_resolve(device: &NativeDevice) -> ExactFloatZResolve {
+    ExactFloatZResolve {
         prepared: None,
         pipelines: [
             FloatZPipeline::new(device.wgpu_device(), false),
@@ -84,7 +82,7 @@ fn init_pipeline(mut commands: Commands, device: Res<NativeDevice>) {
         target: None,
         effect: None,
         resolved_frame: None,
-    });
+    }
 }
 
 pub(super) fn ensure_target(
@@ -255,10 +253,4 @@ mod tests {
             .expect("valid shader module");
         }
     }
-}
-
-pub(super) fn initialize(world: &mut bevy_ecs::prelude::World) {
-    world
-        .run_system_cached(init_pipeline)
-        .expect("native init pipeline");
 }
