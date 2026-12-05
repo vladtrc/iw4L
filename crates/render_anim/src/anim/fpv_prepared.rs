@@ -1062,6 +1062,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs<'_>, prepared: &mut Pre
                     .progress
                     .begin(asset_transport::StageId::FirstPerson, None)
             });
+        let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
         prepared.job = Some(FpvPreparationJob::new(owner, &fpv_meshes.0, progress));
     }
     let Some(lighting) = lighting else {
@@ -1069,6 +1070,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs<'_>, prepared: &mut Pre
     };
     let deadline = std::time::Instant::now() + PREPARE_FRAME_BUDGET;
     let done = {
+        let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
         let Some(job) = prepared.job.as_mut() else {
             return;
         };
@@ -1076,6 +1078,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs<'_>, prepared: &mut Pre
         job.stage == FpvPreparationStage::Done
     };
     if done && let Some(job) = prepared.job.take() {
+        let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
         let (owner, table) = job.finish();
         prepared.table = Some((owner, Arc::new(table)));
     }

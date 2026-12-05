@@ -913,6 +913,12 @@ impl StageHandle {
             elapsed.as_secs_f32() * 1000.0,
             MemSample::suffix(started_mem, ended_mem),
         );
+        if self.slot.key.id == StageId::Admission
+            && outcome == StageOutcome::Done
+            && let Some(summary) = diag::format_alloc_tag_summary(1.0)
+        {
+            diag::info!(World, "heap_by_tag (admission_done): {summary}");
+        }
     }
 }
 

@@ -3239,12 +3239,7 @@ struct ColourState {
 struct ColourPass { state: ColourState }
 impl super::NativeScenePass for ColourPass {
     fn reset(&mut self) {
-        self.state.registry = Default::default();
-        self.state.scratch = Default::default();
-        self.state.shadow_scratch = Default::default();
-        self.state.binding_cache = Default::default();
-        self.state.shadow_binding = Default::default();
-        self.state.kicked = Default::default();
+        self.state = ColourState::default();
     }
     fn prepare_assets(&mut self, shared: &mut super::NativeRenderShared) { pipeline::init_or_update_pipeline(Some(&shared.installed_world), &mut self.state.pipeline); }
     fn upload(&mut self, shared: &mut super::NativeRenderShared, gpu: &render_contracts::device::NativeGpuHandles, pending: &mut gpu_core::commands::CommandBatch) {

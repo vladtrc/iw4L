@@ -107,6 +107,7 @@ fn compile_jobs_parallel(
             unique
                 .par_chunks(chunk_len)
                 .map(|chunk| {
+                    let _alloc = diag::alloc_scope(diag::AllocTag::Programs);
                     let mut out = Vec::with_capacity(chunk.len());
                     for &(job, count) in chunk {
                         out.push(compile_one_job(&catalog, job));
@@ -464,12 +465,16 @@ impl MaterialProgramCompile {
                 assets::load_workers()
             );
             if paced {
-                let task = assets::spawn_load(async move {
-                    future::yield_now().await;
-                    compile_jobs_parallel(catalog, jobs, progress)
-                });
+                let task = assets::spawn_load(diag::tag_future(
+                    diag::AllocTag::Programs,
+                    async move {
+                        future::yield_now().await;
+                        compile_jobs_parallel(catalog, jobs, progress)
+                    },
+                ));
                 self.task = Some(task);
             } else {
+                let _alloc = diag::alloc_scope(diag::AllocTag::Programs);
                 let outcomes = compile_jobs_parallel(catalog, jobs, progress);
                 let wall_ms = self
                     .started

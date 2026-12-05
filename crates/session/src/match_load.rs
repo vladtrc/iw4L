@@ -104,13 +104,16 @@ impl LoadTaskRuntime {
         session.merged_map = merged.clone();
         let task = assets::spawn_load(async move {
             let sound_path = zone_ff.clone();
-            match load_prepared_match_with_atlas(
-                zone_ff,
-                common_mp,
-                progress.clone(),
-                families.clone(),
-                atlas,
-                profile,
+            match diag::tag_future(
+                diag::AllocTag::MapAssets,
+                load_prepared_match_with_atlas(
+                    zone_ff,
+                    common_mp,
+                    progress.clone(),
+                    families.clone(),
+                    atlas,
+                    profile,
+                ),
             )
             .await
             {

@@ -73,4 +73,10 @@ impl RenderState {
     pub fn deliver_captures(&self) {
         let _ = self.capture_completions.deliver();
     }
+
+    pub fn exit_match_scope(&mut self, retiring: &mut frame::Retiring) {
+        retiring.hand_over(std::mem::take(&mut self.published_render_frame));
+        self.colour_working_set = ColourWorkingSet::default();
+        self.scaled_target_snapshot = None;
+    }
 }

@@ -495,6 +495,7 @@ impl MediaService {
                             return;
                         }
                         QUEUE_WAIT_NS.fetch_add(job.queued_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                        let _alloc = diag::alloc_scope(diag::AllocTag::Audio);
                         let prepare_at = Instant::now();
                         let (path, mut result) = prepare_clip_now(&bank, iwd.as_deref(), &job.key);
                         note_prepared(path, prepare_at, result.as_ref());

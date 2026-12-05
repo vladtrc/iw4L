@@ -2157,6 +2157,7 @@ dependencies = [
  "ab_glyph",
  "async-channel",
  "bytemuck",
+ "diag",
  "futures-lite",
  "wgpu",
 ]
@@ -4363,6 +4364,7 @@ version = "0.1.0"
 dependencies = [
  "asset_core",
  "async-task",
+ "diag",
  "foldhash",
  "glam",
  "hashbrown 0.16.1",

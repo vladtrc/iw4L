@@ -164,7 +164,7 @@ impl CommonSet {
             .into_iter()
             .map(|(namespace, plan)| (namespace, plan.enqueue(&progress)))
             .collect();
-        spawn_load(async move {
+        spawn_load(diag::tag_future(diag::AllocTag::Images, async move {
             let completion = completion;
             let keeping = &completion.0;
             let mut kept = Vec::new();
@@ -188,7 +188,7 @@ impl CommonSet {
                 keeping.retained_bytes() as f64 / (1024.0 * 1024.0),
             );
             let _ = keeping.donor_images.set(Ok(kept)).await;
-        })
+        }))
         .detach();
     }
 
@@ -302,13 +302,16 @@ pub(super) async fn ensure_common(key: CommonKey) -> (Arc<CommonSet>, &'static s
                     diag::info!(World, "common set: {} replaced by {key}", previous.key);
                 }
                 let running = Arc::clone(&flight);
-                spawn_load(async move {
-                    let mut guard = FlightGuard(Some(running));
-                    let set = prepare_common(key).await;
-                    if let Some(flight) = guard.0.take() {
-                        let _ = flight.set.set(Some(set)).await;
-                    }
-                })
+                spawn_load(diag::tag_future(
+                    diag::AllocTag::CommonAssets,
+                    async move {
+                        let mut guard = FlightGuard(Some(running));
+                        let set = prepare_common(key).await;
+                        if let Some(flight) = guard.0.take() {
+                            let _ = flight.set.set(Some(set)).await;
+                        }
+                    },
+                ))
                 .detach();
                 (flight, "prepared")
             }
@@ -442,7 +445,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     let localize_walk = {
         let anchor = anchor.clone();
         let progress = progress.clone();
-        spawn_load(async move {
+        spawn_load(diag::tag_future(diag::AllocTag::Localization, async move {
             let mut report = Vec::new();
             let strings = match anchor {
                 Some(path) => {
@@ -461,7 +464,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                 }
             };
             (strings, report)
-        })
+        }))
     };
     let campaign_hud_walk = {
         let anchor = anchor.clone();

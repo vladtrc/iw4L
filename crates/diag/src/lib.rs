@@ -3,9 +3,11 @@ pub mod exit;
 pub mod wgsl_dump;
 
 pub use alloc_count::{
-    ProcessAllocationStats, ProcessCountingAllocator, counting_enabled,
-    process_allocation_saturated, process_allocation_slots_used, process_allocations,
-    process_live_heap_bytes, release_freed_heap,
+    AllocScope, AllocTag, AllocTagStat, ProcessAllocationStats, ProcessCountingAllocator,
+    TaggedFuture, alloc_scope, alloc_tag_stats, alloc_tags_enabled, counting_enabled,
+    current_alloc_tag, format_alloc_tag_summary, process_allocation_saturated,
+    process_allocation_slots_used, process_allocations, process_live_heap_bytes, release_freed_heap,
+    tag_future,
 };
 
 use std::{

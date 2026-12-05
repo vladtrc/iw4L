@@ -28,6 +28,23 @@ pub struct NativeRenderShared {
     pub(crate) world_ready: bool,
 }
 
+impl NativeRenderShared {
+    pub(crate) fn reset_live_scope(&mut self) {
+        self.warmup = Default::default();
+        self.working_set = Default::default();
+        self.skin_failure = Default::default();
+        self.present_ack = Default::default();
+        self.installed_world = Default::default();
+        self.frame = Default::default();
+        self.image_handles = Default::default();
+        self.uploaded = Default::default();
+        self.postfx = Default::default();
+        self.diagnostic = Default::default();
+        self.texture_table = Default::default();
+        self.world_ready = false;
+    }
+}
+
 pub trait NativeScenePass: Send + Sync + 'static {
     fn initialize(&mut self, _gpu: &NativeGpuHandles) {}
     fn transfer_hud(&mut self, _frame: &render_contracts::hud_frame::HudTessGpuFrame) {}

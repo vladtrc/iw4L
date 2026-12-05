@@ -424,6 +424,7 @@ fn decode_requests_in_parallel(
     pool.install(|| {
         work.par_chunks(chunk_size)
             .map(|chunk| {
+                let _alloc = diag::alloc_scope(diag::AllocTag::Images);
                 let mut out = Vec::with_capacity(chunk.len());
                 for &(image_index, request) in chunk {
                     if stage.is_canceled() {

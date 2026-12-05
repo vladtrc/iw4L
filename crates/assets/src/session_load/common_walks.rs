@@ -399,7 +399,7 @@ impl HeldImagePlan {
         let Self { label, plan, job } = self;
         let job = job.enqueued();
         let progress = progress.clone();
-        let task = spawn_load(async move {
+        let task = spawn_load(diag::tag_future(diag::AllocTag::Images, async move {
             job.started();
             let stage = progress.begin_scoped(StageId::Images, label, None);
             // The plan splits itself across this same pool. The worker this
@@ -409,7 +409,7 @@ impl HeldImagePlan {
             stage.done();
             job.finished();
             (label, batch)
-        });
+        }));
         PendingImages { job, task }
     }
 

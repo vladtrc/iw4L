@@ -347,6 +347,7 @@ impl NativeTexture {
         queue: &wgpu::Queue,
         upload: TextureUpload<'_>,
     ) -> TextureHandle {
+        let _alloc = diag::alloc_scope(diag::AllocTag::GpuTextures);
         use wgpu::util::DeviceExt;
         let texture = match upload.data.as_deref() {
             Some(bytes) => {

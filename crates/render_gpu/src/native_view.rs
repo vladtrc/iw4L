@@ -80,14 +80,12 @@ impl NativeRenderer {
     }
     pub fn apply_scope_boundaries(&mut self, boundaries: runtime_contracts::scope::ScopeBoundaries) {
         if boundaries.live_scope {
-            self.shared.warmup = Default::default();
-            self.shared.working_set = Default::default();
-            self.shared.skin_failure = Default::default();
-            self.shared.present_ack = Default::default();
-            self.shared.installed_world = Default::default();
-            self.shared.frame = Default::default();
+            self.shared.reset_live_scope();
             if let Some(scene) = self.passes.scene.as_mut() {
                 scene.reset();
+            }
+            if let Some(gpu) = &self.gpu {
+                let _ = gpu.device.wgpu_device().poll(wgpu::PollType::Poll);
             }
         }
         if boundaries.live_scope || boundaries.timeline {

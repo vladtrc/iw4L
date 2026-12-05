@@ -236,6 +236,7 @@ impl EngineState {
             self.bots.exit_match_scope();
             self.net.exit_match_scope(role);
             self.scene.exit_match_scope(&mut self.frame.retiring);
+            self.render.exit_match_scope(&mut self.frame.retiring);
             self.frame.exit_match_scope();
             self.frame.scope_census.retirement_serial =
                 self.frame.scope_census.retirement_serial.wrapping_add(1);
