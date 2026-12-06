@@ -1178,15 +1178,10 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         ui_images.zone_images(family, images);
     }
     let after_retain_ms = tail_started.elapsed().as_secs_f32() * 1000.0;
-    let preview_weapons = weapons.clone().publish_for_editor();
+    let preview_icons = weapons.preview_family_hud_icons();
     let after_editor_ms = tail_started.elapsed().as_secs_f32() * 1000.0;
-    for family in preview_weapons.weapon_families().families() {
-        if let Some(id) = family.base
-            && let Some(image) = preview_weapons.hud_icon_image_of(id)
-            && !family.image.is_empty()
-        {
-            ui_images.preview_fallback(family.key.namespace, &family.image, image);
-        }
+    for (namespace, family_image, hud_image) in &preview_icons {
+        ui_images.preview_fallback(*namespace, family_image, hud_image);
     }
     let (campaign_hud, hud_report) = campaign_hud_walk.await;
     let tail_ms = tail_started.elapsed().as_secs_f32() * 1000.0;

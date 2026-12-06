@@ -1,4 +1,5 @@
 pub mod artifact_cache;
+pub mod cooked_vault;
 pub mod discover;
 pub mod iwd;
 pub mod load_jobs;

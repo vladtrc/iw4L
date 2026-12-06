@@ -39,6 +39,36 @@ pub(super) struct SkinGpu {
     frame_buffers: Vec<Buffer>,
     retired: Vec<Buffer>,
     retired_bytes: Arc<std::sync::atomic::AtomicU64>,
+    last_dispatch: Option<(Buffer, usize, u64, Skinned)>,
+}
+
+fn hash_skin_jobs(jobs: &[PackedSkinJob]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    mix(jobs.len() as u64);
+    for job in jobs {
+        mix(job.shape.id());
+        mix(u64::from(job.destination));
+        for f in job.offset {
+            mix(u64::from(f.to_bits()));
+        }
+        mix(job.bones.len() as u64);
+        for bone in job.bones.iter() {
+            for word in bytemuck::cast_slice::<_, u32>(std::slice::from_ref(bone)) {
+                mix(u64::from(*word));
+            }
+        }
+        mix(job.ranges.len() as u64);
+        for range in job.ranges.iter() {
+            mix(u64::from(range.start));
+            mix(u64::from(range.count));
+            mix(u64::from(range.rigid));
+        }
+    }
+    h
 }
 
 impl SkinGpu {
@@ -100,9 +130,18 @@ impl SkinGpu {
             }
         }
         if jobs.is_empty() {
+            self.last_dispatch = None;
             return Ok(Skinned::default());
         }
         let output = output.ok_or("unsupported skin product")?;
+        let jobs_hash = hash_skin_jobs(jobs);
+        if let Some((prev_buf, prev_verts, prev_hash, prev_skinned)) = self.last_dispatch.as_ref()
+            && prev_buf == output
+            && *prev_verts == vertex_count
+            && *prev_hash == jobs_hash
+        {
+            return Ok(*prev_skinned);
+        }
         self.output_bytes = output.size();
         let limits = device.limits();
         let batches = plan_skin_batches(
@@ -290,6 +329,7 @@ impl SkinGpu {
         }
         // Command buffers own the referenced pages through GPU execution.
         pending.push_buffer(encoder.finish());
+        self.last_dispatch = Some((output.clone(), vertex_count, jobs_hash, skinned));
         Ok(skinned)
     }
 }

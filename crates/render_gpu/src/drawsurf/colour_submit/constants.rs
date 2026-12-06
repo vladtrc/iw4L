@@ -245,6 +245,7 @@ struct SpanSource<'a, F> {
     vertex_len: usize,
     pixel_len: usize,
     slots: &'a [u32],
+    allow_patch: bool,
     pack: F,
 }
 
@@ -264,6 +265,9 @@ impl<F> SpanSource<'_, F> {
         recorded: &[SpanLane],
         dirty: &mut Vec<(usize, usize)>,
     ) -> Option<()> {
+        if !self.allow_patch {
+            return None;
+        }
         let lanes = self.writes();
         let vertex_len = self.vertex_len;
         let pixel_len = self.pixel_len;
@@ -573,15 +577,24 @@ impl ArenaPack {
             return Err(ConstantPackRefusal::MissingLocalBanks);
         };
         self.placed_dirty_scratch.clear();
+        let (vertex_len, pixel_len) = if port.uber_class.is_some() {
+            (
+                render_material::uber::UBER_VERTEX_CONST_LEN,
+                render_material::uber::UBER_PIXEL_CONST_LEN,
+            )
+        } else {
+            (banks.vertex.len(), banks.pixel.len())
+        };
         let (base, hit) = self.intern_placed_span(
             key,
             version,
             SpanSource {
                 lanes: executable.code_constants,
                 overlay,
-                vertex_len: banks.vertex.len(),
-                pixel_len: banks.pixel.len(),
+                vertex_len,
+                pixel_len,
                 slots,
+                allow_patch: port.uber_class.is_none(),
                 pack: |placed: &mut Vec<u8>| {
                     port.pack_hit_into(executable, overlay, placed)?;
                     append_slot_rows(placed, slots);

@@ -92,6 +92,98 @@ impl LocalizeCatalog {
             .entry(name.to_uppercase())
             .or_insert_with(|| value.to_vec());
     }
+
+    pub fn to_cooked_bytes(&self) -> Vec<u8> {
+        let mut out = Vec::with_capacity(
+            16 + self.entries.len() * 48 + self.by_namespace.len() * 48,
+        );
+        let push_bytes = |out: &mut Vec<u8>, b: &[u8]| {
+            out.extend_from_slice(&(b.len() as u32).to_le_bytes());
+            out.extend_from_slice(b);
+        };
+        out.extend_from_slice(&(self.entries.len() as u32).to_le_bytes());
+        for (k, v) in &self.entries {
+            push_bytes(&mut out, k.as_bytes());
+            push_bytes(&mut out, v.as_bytes());
+        }
+        out.extend_from_slice(&(self.raw_entries.len() as u32).to_le_bytes());
+        for (k, v) in &self.raw_entries {
+            push_bytes(&mut out, k.as_bytes());
+            push_bytes(&mut out, v);
+        }
+        out.extend_from_slice(&(self.by_namespace.len() as u32).to_le_bytes());
+        for ((ns, k), v) in &self.by_namespace {
+            push_bytes(&mut out, ns.as_str().as_bytes());
+            push_bytes(&mut out, k.as_bytes());
+            push_bytes(&mut out, v.as_bytes());
+        }
+        out.extend_from_slice(&(self.raw_by_namespace.len() as u32).to_le_bytes());
+        for ((ns, k), v) in &self.raw_by_namespace {
+            push_bytes(&mut out, ns.as_str().as_bytes());
+            push_bytes(&mut out, k.as_bytes());
+            push_bytes(&mut out, v);
+        }
+        out
+    }
+
+    pub fn from_cooked_bytes(bytes: &[u8]) -> Option<Self> {
+        let mut cur = bytes;
+        let read_u32 = |cur: &mut &[u8]| -> Option<u32> {
+            let (head, rest) = cur.split_at_checked(4)?;
+            *cur = rest;
+            Some(u32::from_le_bytes(head.try_into().ok()?))
+        };
+        let read_bytes = |cur: &mut &[u8]| -> Option<Vec<u8>> {
+            let len = read_u32(cur)? as usize;
+            let (head, rest) = cur.split_at_checked(len)?;
+            *cur = rest;
+            Some(head.to_vec())
+        };
+        let read_str = |cur: &mut &[u8]| -> Option<String> {
+            String::from_utf8(read_bytes(cur)?).ok()
+        };
+        let n_entries = read_u32(&mut cur)? as usize;
+        let mut entries = HashMap::with_capacity(n_entries);
+        for _ in 0..n_entries {
+            let k = read_str(&mut cur)?;
+            let v = read_str(&mut cur)?;
+            entries.insert(k, v);
+        }
+        let n_raw = read_u32(&mut cur)? as usize;
+        let mut raw_entries = HashMap::with_capacity(n_raw);
+        for _ in 0..n_raw {
+            let k = read_str(&mut cur)?;
+            let v = read_bytes(&mut cur)?;
+            raw_entries.insert(k, v);
+        }
+        let n_ns = read_u32(&mut cur)? as usize;
+        let mut by_namespace = HashMap::with_capacity(n_ns);
+        for _ in 0..n_ns {
+            let ns_str = read_str(&mut cur)?;
+            let ns = asset_core::FamilyId::parse(&ns_str)?;
+            let k = read_str(&mut cur)?;
+            let v = read_str(&mut cur)?;
+            by_namespace.insert((ns, k), v);
+        }
+        let n_raw_ns = read_u32(&mut cur)? as usize;
+        let mut raw_by_namespace = HashMap::with_capacity(n_raw_ns);
+        for _ in 0..n_raw_ns {
+            let ns_str = read_str(&mut cur)?;
+            let ns = asset_core::FamilyId::parse(&ns_str)?;
+            let k = read_str(&mut cur)?;
+            let v = read_bytes(&mut cur)?;
+            raw_by_namespace.insert((ns, k), v);
+        }
+        if !cur.is_empty() {
+            return None;
+        }
+        Some(Self {
+            entries,
+            raw_entries,
+            by_namespace,
+            raw_by_namespace,
+        })
+    }
 }
 
 const CP1252_HIGH: [u16; 32] = [

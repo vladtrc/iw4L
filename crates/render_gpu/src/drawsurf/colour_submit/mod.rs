@@ -89,7 +89,7 @@ mod publication;
 use publication::ExtractedColourRefs;
 pub use publication::{
     ExtractedStaticGeometry, InstalledRenderWorld, PublishedRenderFrame, RenderFrameData,
-    RenderWorldData, StaticGeometryIdentity, surface_bounds,
+    RenderWorldData, StaticGeometryIdentity, surface_bounds, surface_bounds_and_aabbs,
 };
 
 pub(super) mod encode;
@@ -100,6 +100,7 @@ pub(super) use shadow_prepare::ShadowSubmitScratch;
 use shadow_prepare::{ResidentShadowStaticDraws, ShadowmapSpotArena, ShadowmapSunArena};
 mod geometry;
 use geometry::ExactColourGeometry;
+mod gpu_cull;
 mod indirect;
 mod pipeline;
 mod prepare_camera;
@@ -312,7 +313,10 @@ fn exact_pipeline_plan(
         Some(CompareFunction::Always)
     };
     let depth_to_colour = port.port.abi().depth_to_colour;
-    let cached_source = if key.cached_lighting && !port.cached_vertex_buffers.is_empty() {
+    let cached_source = if key.cached_lighting
+        && port.port.uber_class.is_none()
+        && !port.cached_vertex_buffers.is_empty()
+    {
         port.cached_source
             .get_or_init(|| {
                 pipeline::cached_lighting_port_variant(&port.port, &port.vertex_buffers)
@@ -1355,6 +1359,7 @@ struct PreparedExactDraw {
     shadow_dependencies: ShadowProductDependencies,
 
     indirect_arg: Option<u32>,
+    cull_bounds: Option<([f32; 3], [f32; 3])>,
     arena_lane: u8,
 
     /// Unfolded view plus one; zero is a camera-only draw.
@@ -2648,6 +2653,13 @@ fn coalesce_exact_draws(draws: &mut Vec<PreparedExactDraw>) {
                 draws[i].bsp_counted |= bsp_counted;
                 let dependencies = draws[read].shadow_dependencies;
                 draws[i].shadow_dependencies.merge(dependencies);
+                draws[i].cull_bounds = match (draws[i].cull_bounds, draws[read].cull_bounds) {
+                    (Some((lo0, hi0)), Some((lo1, hi1))) => Some((
+                        [lo0[0].min(lo1[0]), lo0[1].min(lo1[1]), lo0[2].min(lo1[2])],
+                        [hi0[0].max(hi1[0]), hi0[1].max(hi1[1]), hi0[2].max(hi1[2])],
+                    )),
+                    _ => None,
+                };
             }
             None => {
                 if len != read {
@@ -3174,6 +3186,33 @@ impl ExactPrepare<'_> {
                 } else {
                     reverse_z_viewport_depth(depth_range_type_for_draw(&kind, key))
                 };
+                let cull_bounds = match kind {
+                    RetainedDrawKind::World { surf, .. }
+                        if identity_placement_kind(&kind) && bsp_surf_count <= 1 =>
+                    {
+                        self.extracted
+                            .world
+                            .static_geometry
+                            .world_aabbs
+                            .get(usize::from(surf))
+                            .copied()
+                            .flatten()
+                    }
+                    RetainedDrawKind::Smodel {
+                        surface,
+                        world_from_local,
+                        ..
+                    } if tess == ExactTessBind::Smodel => self
+                        .extracted
+                        .world
+                        .static_geometry
+                        .smodel_aabbs
+                        .get(surface as usize)
+                        .copied()
+                        .flatten()
+                        .map(|(lo, hi)| transform_aabb(lo, hi, world_from_local)),
+                    _ => None,
+                };
                 out.push(PreparedExactDraw {
                     slice_clip: slice_clip.clone(),
                     slice_world: self.slice_plane,
@@ -3207,6 +3246,7 @@ impl ExactPrepare<'_> {
                     shadow_dependencies: dependencies,
 
                     indirect_arg: None,
+                    cull_bounds,
                     arena_lane: 0,
                     portal_tag,
                 });
@@ -3214,6 +3254,25 @@ impl ExactPrepare<'_> {
             Ok(())
         })
     }
+}
+
+fn transform_aabb(lo: [f32; 3], hi: [f32; 3], m: Mat4) -> ([f32; 3], [f32; 3]) {
+    let center = glam::Vec3::new(
+        (lo[0] + hi[0]) * 0.5,
+        (lo[1] + hi[1]) * 0.5,
+        (lo[2] + hi[2]) * 0.5,
+    );
+    let extents = glam::Vec3::new(
+        (hi[0] - lo[0]) * 0.5,
+        (hi[1] - lo[1]) * 0.5,
+        (hi[2] - lo[2]) * 0.5,
+    );
+    let c = m.transform_point3(center);
+    let cols = m.to_cols_array_2d();
+    let ex = cols[0][0].abs() * extents.x + cols[1][0].abs() * extents.y + cols[2][0].abs() * extents.z;
+    let ey = cols[0][1].abs() * extents.x + cols[1][1].abs() * extents.y + cols[2][1].abs() * extents.z;
+    let ez = cols[0][2].abs() * extents.x + cols[1][2].abs() * extents.y + cols[2][2].abs() * extents.z;
+    ([c.x - ex, c.y - ey, c.z - ez], [c.x + ex, c.y + ey, c.z + ez])
 }
 
 fn texture_table_layout(
@@ -3271,6 +3330,7 @@ struct ColourState {
     pretess: CameraWorldPretess,
     installed: prepare_camera::InstalledColourPass,
     indirect: indirect::ExactIndirectDraws,
+    gpu_cull: gpu_cull::GpuFrustumCuller,
     static_draws: ResidentShadowStaticDraws,
 }
 

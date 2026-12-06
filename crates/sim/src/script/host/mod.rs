@@ -7,6 +7,7 @@ pub mod controls;
 pub mod entities;
 pub mod entity_damage;
 pub(crate) mod entity_links;
+pub mod gsc_native;
 pub mod guidance;
 pub mod hud;
 pub(crate) mod iw4_gametype;

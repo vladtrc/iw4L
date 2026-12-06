@@ -1,0 +1,21 @@
+[package]
+name = "iw_gpu"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Boundary crate for the Retained GPU World, Uber-16 Shaders, GPU Compute Culling, and Render layer."
+
+[dependencies]
+gpu_core.workspace = true
+render.workspace = true
+render_anim.workspace = true
+render_contracts.workspace = true
+render_frame.workspace = true
+render_frontend.workspace = true
+render_fx.workspace = true
+render_gpu.workspace = true
+render_material.workspace = true
+render_scene.workspace = true
+
+[lints]
+workspace = true

@@ -7,7 +7,9 @@ use std::sync::Arc;
 #[derive(Clone, Debug, Default)]
 pub struct ExtractedStaticGeometry {
     pub world_bounds: Vec<Option<([f32; 3], f32)>>,
+    pub world_aabbs: Vec<Option<([f32; 3], [f32; 3])>>,
     pub smodel_bounds: Vec<Option<([f32; 3], f32)>>,
+    pub smodel_aabbs: Vec<Option<([f32; 3], [f32; 3])>>,
     pub world_vertices: Arc<Vec<[u8; asset_iw4::size::GFX_WORLD_VERTEX]>>,
     pub world_layer: Arc<Vec<u8>>,
     pub world_indices: Arc<Vec<u32>>,
@@ -24,41 +26,67 @@ pub struct ExtractedStaticGeometry {
 
 /// Packed world/model vertices both start with their float3 position.
 /// Compute once when geometry is published, rather than scan vertices per view.
-pub fn surface_bounds<const N: usize>(
+pub fn surface_bounds_and_aabbs<const N: usize>(
     vertices: &[[u8; N]],
     indices: &[u32],
     ranges: &[(u32, u32)],
-) -> Vec<Option<([f32; 3], f32)>> {
-    ranges
-        .iter()
-        .map(|&(start, count)| {
-            let mut lo = [f32::INFINITY; 3];
-            let mut hi = [f32::NEG_INFINITY; 3];
-            for &index in
-                indices.get(start as usize..(start as usize).checked_add(count as usize)?)?
+) -> (Vec<Option<([f32; 3], f32)>>, Vec<Option<([f32; 3], [f32; 3])>>) {
+    let mut spheres = Vec::with_capacity(ranges.len());
+    let mut aabbs = Vec::with_capacity(ranges.len());
+    for &(start, count) in ranges {
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        let mut ok = count > 0;
+        if ok {
+            if let Some(end) = (start as usize).checked_add(count as usize)
+                && let Some(slice) = indices.get(start as usize..end)
             {
-                let vertex = vertices.get(index as usize)?;
-                for axis in 0..3 {
-                    let at = axis * 4;
-                    let value = f32::from_le_bytes(vertex.get(at..at + 4)?.try_into().ok()?);
-                    if !value.is_finite() {
-                        return None;
+                'verts: for &index in slice {
+                    let Some(vertex) = vertices.get(index as usize) else {
+                        ok = false;
+                        break;
+                    };
+                    for axis in 0..3 {
+                        let at = axis * 4;
+                        let Some(bytes) = vertex.get(at..at + 4) else {
+                            ok = false;
+                            break 'verts;
+                        };
+                        let value = f32::from_le_bytes(bytes.try_into().unwrap());
+                        if !value.is_finite() {
+                            ok = false;
+                            break 'verts;
+                        }
+                        lo[axis] = lo[axis].min(value);
+                        hi[axis] = hi[axis].max(value);
                     }
-                    lo[axis] = lo[axis].min(value);
-                    hi[axis] = hi[axis].max(value);
                 }
+            } else {
+                ok = false;
             }
-            if count == 0 {
-                return None;
-            }
+        }
+        if ok {
             let center = std::array::from_fn(|i| (lo[i] + hi[i]) * 0.5);
             let radius = (0..3)
                 .map(|i| (hi[i] - center[i]).powi(2))
                 .sum::<f32>()
                 .sqrt();
-            Some((center, radius))
-        })
-        .collect()
+            spheres.push(Some((center, radius)));
+            aabbs.push(Some((lo, hi)));
+        } else {
+            spheres.push(None);
+            aabbs.push(None);
+        }
+    }
+    (spheres, aabbs)
+}
+
+pub fn surface_bounds<const N: usize>(
+    vertices: &[[u8; N]],
+    indices: &[u32],
+    ranges: &[(u32, u32)],
+) -> Vec<Option<([f32; 3], f32)>> {
+    surface_bounds_and_aabbs(vertices, indices, ranges).0
 }
 
 #[derive(Clone, Debug, Default)]

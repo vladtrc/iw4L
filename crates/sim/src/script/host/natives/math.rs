@@ -3,6 +3,7 @@ use super::super::arrays::{array_values, iteration_key, new_array};
 use super::super::tables::{table, table_lookup, table_lookup_by_row, table_search};
 use super::iw4::atoi;
 use crate::SimWorld as World;
+use crate::script::host::gsc_native::gsc_native_fns;
 use crate::script::host::registry::engine_fns;
 use crate::script::{ArrayKey, Namespace, NativeRegistry, Value};
 use crate::vec3::{add, distance_sq, dot, lerp, scale, sub};
@@ -69,20 +70,16 @@ pub(crate) fn sample_shot_direction(
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
     use Namespace::Function;
-    engine_fns!(registry, result;
-        "bulletspread" => |world, args| {
-            let start = vector(args, 0)?;
-            let end = vector(args, 1)?;
+    gsc_native_fns!(registry;
+        "bulletspread" => fn(world, start: [f32; 3], end: [f32; 3], spread: f32) {
             if !start.into_iter().chain(end).all(f32::is_finite) {
                 return Err("bulletspread endpoints must be finite".into());
             }
             let start = glam::Vec3::from_array(start);
             let direction =
-                sample_shot_direction(world, glam::Vec3::from_array(end) - start, float(args, 2)?)?;
-            Ok(Value::Vector(
-                (start + direction * weapon_iw4::BULLET_MAX_RANGE).to_array(),
-            ))
-        },
+                sample_shot_direction(world, glam::Vec3::from_array(end) - start, spread)?;
+            Ok((start + direction * weapon_iw4::BULLET_MAX_RANGE).to_array())
+        }
     );
     macro_rules! unary {
         ($($name:literal => $f:expr),* $(,)?) => {$(

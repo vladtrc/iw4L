@@ -62,6 +62,9 @@ members = [
     "crates/hud",
     "crates/hud_iw4",
     "crates/input_iw4",
+    "crates/iw_cook",
+    "crates/iw_gpu",
+    "crates/iw_sim",
     "crates/iw4l-master",
     "crates/killcam_iw4",
     "crates/lighting_iw4",
@@ -191,6 +194,9 @@ hud = { path = "crates/hud" }
 hud_iw4 = { path = "crates/hud_iw4" }
 input_iw4 = { path = "crates/input_iw4" }
 ext_iw5 = { path = "extensions/iw5" }
+iw_cook = { path = "crates/iw_cook" }
+iw_gpu = { path = "crates/iw_gpu" }
+iw_sim = { path = "crates/iw_sim" }
 killcam_iw4 = { path = "crates/killcam_iw4" }
 lighting_iw4 = { path = "crates/lighting_iw4" }
 lzokay-native = "0.1"

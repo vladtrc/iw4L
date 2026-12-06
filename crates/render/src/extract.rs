@@ -234,6 +234,7 @@ fn seal_render_frame(
                 module: port.shared_module(),
                 layout: port.wgpu_layout().clone(),
                 lowering: port.lowering_recipe(),
+                uber_class: port.uber_class(),
             })
             .collect();
         (ports, ports_started.elapsed().as_secs_f32() * 1000.0)
@@ -331,17 +332,21 @@ fn seal_render_frame(
             }
             _ => Arc::new(Vec::new()),
         };
+        let (world_bounds, world_aabbs) = render_gpu::surface_bounds_and_aabbs(
+            &world_vertices,
+            &world_indices,
+            &world_surface_ranges,
+        );
+        let (smodel_bounds, smodel_aabbs) = render_gpu::surface_bounds_and_aabbs(
+            &smodel_vertices,
+            &smodel_indices,
+            &smodel_surface_ranges,
+        );
         Arc::new(render_gpu::ExtractedStaticGeometry {
-            world_bounds: render_gpu::surface_bounds(
-                &world_vertices,
-                &world_indices,
-                &world_surface_ranges,
-            ),
-            smodel_bounds: render_gpu::surface_bounds(
-                &smodel_vertices,
-                &smodel_indices,
-                &smodel_surface_ranges,
-            ),
+            world_bounds,
+            world_aabbs,
+            smodel_bounds,
+            smodel_aabbs,
             world_vertices,
             world_layer,
             world_indices,
@@ -599,6 +604,7 @@ pub fn extract_postfx(
                         module: film.port.shared_module(),
                         layout: film.port.wgpu_layout().clone(),
                         lowering: film.port.lowering_recipe(),
+                        uber_class: None,
                     },
                     shell: film.shell.clone(),
                 })
@@ -620,6 +626,7 @@ pub fn extract_postfx(
                     module: blood.film.port.shared_module(),
                     layout: blood.film.port.wgpu_layout().clone(),
                     lowering: blood.film.port.lowering_recipe(),
+                    uber_class: None,
                 },
                 shell: blood.film.shell.clone(),
             },

@@ -15,6 +15,7 @@ pub mod setup;
 pub mod sm3;
 pub mod sm3_abi;
 pub mod state;
+pub mod uber;
 pub mod vertex_decl;
 pub mod vertex_layout;
 

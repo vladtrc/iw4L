@@ -58,6 +58,9 @@ pub struct TextureData {
     pub texture_view_descriptor: Option<TextureViewDescriptor<Option<&'static str>>>,
     /// Keep the CPU copy after upload, for consumers that still read it.
     pub retain_cpu: bool,
+    /// When loaded as tail mips only (e.g. <= 128px), the `mips` disk-cache key
+    /// that can be read on demand to promote this texture to full resolution.
+    pub high_mip_cache_key: Option<Arc<str>>,
 }
 
 impl TextureData {
@@ -109,6 +112,7 @@ impl TextureData {
             sampler: None,
             texture_view_descriptor: None,
             retain_cpu,
+            high_mip_cache_key: None,
         }
     }
 

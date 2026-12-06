@@ -45,6 +45,9 @@ pub use render_contracts::model_lighting_atlas::{
     ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas,
     model_lighting_tile_texels,
 };
+pub use render_contracts::image_handles::{
+    drain_requested_material_images, request_material_image,
+};
 pub use smodel::{
     AuthoredMaps, FamilyLodView, LodRampArgs, LodRampSkinnedDvar, LodViewKey, LodViewProfiles,
     SmodelPassMaterial, runtime_cull_face, runtime_maps, smodel_camera_lod,

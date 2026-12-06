@@ -96,9 +96,7 @@ pub(super) fn admit_material(
         image_cache.insert(image_index, handle.clone());
         Some(handle)
     };
-    let Some(color) = image(color_image) else {
-        return refused(present_name, "colour map not uploaded");
-    };
+    let color = image(color_image);
     let specular = authored
         .textures
         .iter()
@@ -128,7 +126,7 @@ pub(super) fn admit_material(
         });
     let material = SmodelPassMaterial {
         model_lighting_required: true,
-        color: Some(color),
+        color,
         specular,
         probe: None,
         atlas: Some(lighting.image.clone()),

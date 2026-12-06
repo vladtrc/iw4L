@@ -1237,10 +1237,22 @@ fn try_reuse_spot_compact(
     true
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SunStaticCacheKey {
+    generation_id: MaterialGenerationId,
+    cell_vis_world: usize,
+    planes_hash: u64,
+    eye: [u32; 3],
+    pretess_enabled: bool,
+    smc_revision: u64,
+}
+
 #[derive(Default)]
 pub(crate) struct StaticSunCasters {
     partitions: Option<[super::SunShadowCasterPlan; 2]>,
     visibility_counts: [usize; 4],
+    cache_key: Option<SunStaticCacheKey>,
+    cached_partitions: Option<[super::SunShadowCasterPlan; 2]>,
 }
 
 pub(crate) fn bake_static_sun_shadow_casters_into(
@@ -1282,6 +1294,31 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
         *sun_draw_cell_n = 0;
         let planes0 = sun_frame.partitions[0].clip_planes;
         let planes1 = sun_frame.partitions[1].clip_planes;
+        let lod_origin_eye = camera_view.map(|view| view.inverse().transform_point3(Vec3::ZERO));
+        let eye_bits = lod_origin_eye.map_or([0u32; 3], |e| {
+            [e.x.to_bits(), e.y.to_bits(), e.z.to_bits()]
+        });
+        let mut planes_hash: u64 = 0xcbf29ce484222325;
+        for plane in planes0.as_slice().iter().chain(planes1.as_slice().iter()) {
+            for &v in plane {
+                planes_hash ^= u64::from(v.to_bits());
+                planes_hash = planes_hash.wrapping_mul(0x100000001b3);
+            }
+        }
+        let cache_key = SunStaticCacheKey {
+            generation_id: generation.catalog.generation_id(),
+            cell_vis_world: cull.cell_vis_world,
+            planes_hash,
+            eye: eye_bits,
+            pretess_enabled: pretess.enabled,
+            smc_revision: smc_cache.map_or(0, |c| c.content_revision()),
+        };
+        if staged.cache_key == Some(cache_key)
+            && let Some(cached) = staged.cached_partitions.as_ref()
+        {
+            staged.partitions = Some(cached.clone());
+            return;
+        }
         let (dpvs, surface_base, surface_count, smodel_base) = if cull.cell_vis_world == 0 {
             (&cull.dpvs, 0, surf_n, 0)
         } else {
@@ -1305,7 +1342,6 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
         let (smodel_near, smodel_far) = sun_smodel_vis.split_at_mut(1);
         let (msb_near, msb_far) = sun_frustum_draw_msb.split_at_mut(1);
 
-        let lod_origin_eye = camera_view.map(|view| view.inverse().transform_point3(Vec3::ZERO));
         let buckets = super::retained_list::SmodelBucketBakeSrc {
             pretess_enable: pretess.enabled,
             cache: smc_cache,
@@ -1399,6 +1435,8 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
                 sun_smodel_vis[1].iter().filter(|&&b| b != 0).count(),
             ];
         }
+        staged.cache_key = Some(cache_key);
+        staged.cached_partitions = Some([near.clone(), far.clone()]);
         staged.partitions = Some([near, far]);
     }
 }

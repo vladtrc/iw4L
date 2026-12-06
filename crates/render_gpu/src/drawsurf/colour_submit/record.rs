@@ -40,6 +40,7 @@ pub(super) struct ColourPassRecorder<'w> {
     cam: &'w mut CameraPrepareState,
     scratch: &'w mut ColourSubmitScratch,
     indirect: &'w mut super::indirect::ExactIndirectDraws,
+    gpu_cull: &'w mut super::gpu_cull::GpuFrustumCuller,
     floatz: &'w mut ExactFloatZResolve,
     resolved_scene: &'w super::super::resolved_scene::ResolvedScene,
     texture_table: &'w mut SceneTextureTables,
@@ -410,6 +411,19 @@ impl ColourPassRecorder<'_> {
                 &bindings.adapter,
                 &bindings.queue,
             );
+            if let (Some(indirect_buf), Some(clip_from_world)) = (
+                self.indirect.buffer(),
+                extracted.frame.exec_frame.clip_from_world,
+            ) {
+                self.gpu_cull.dispatch(
+                    &prepared,
+                    indirect_buf,
+                    clip_from_world,
+                    &bindings.device,
+                    &bindings.queue,
+                    context.command_encoder(),
+                );
+            }
             let exec_frame = &extracted.frame.exec_frame;
             // Only this adapter sees the camera implementation. All recorded
             // pass groups below share one native surface and load state.
@@ -834,6 +848,7 @@ pub(super) fn draw_exact_colour(
         cam: &mut state.cam,
         scratch: &mut state.scratch,
         indirect: &mut state.indirect,
+        gpu_cull: &mut state.gpu_cull,
         floatz: shared.floatz.as_mut().expect("native depth resolve"),
         resolved_scene: &state.resolved_scene,
         texture_table: &mut state.texture_table,

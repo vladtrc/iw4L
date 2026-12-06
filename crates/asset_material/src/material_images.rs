@@ -566,6 +566,11 @@ fn prepare_payload(
             ),
         });
     }
+    if source.map_type != 5
+        && let Some(mips) = index.try_decode_cached_2d(name)
+    {
+        return Ok(PreparedPayload::mips(mips));
+    }
     if let Some(cubemap) = index.decode_cubemap_if_skybox(name, source.map_type) {
         return match cubemap {
             Ok((size, faces)) => Ok(PreparedPayload::cubemap(size, faces)),
@@ -583,6 +588,31 @@ fn prepare_payload(
             gap: format!("{} is absent from IWD", source.name),
         }),
     }
+}
+
+/// Load a full-resolution mip chain from the `mips` disk cache for on-demand
+/// promotion of a tail-only or deferred texture.
+pub fn load_high_mip_texture(
+    cache_key: &str,
+    format: wgpu_types::TextureFormat,
+    sampler: Option<wgpu_types::SamplerDescriptor<Option<&'static str>>>,
+) -> Option<TextureData> {
+    let mips = disk_cache::load_full_mips_by_key(cache_key)?;
+    let layout = mips.layout();
+    let mut image = TextureData::new_uninit(
+        wgpu_types::Extent3d {
+            width: layout.width,
+            height: layout.height,
+            depth_or_array_layers: 1,
+        },
+        wgpu_types::TextureDimension::D2,
+        format,
+        false,
+    );
+    image.texture_descriptor.mip_level_count = layout.levels;
+    image.sampler = sampler;
+    image.data = Some(mips.into_payload());
+    Some(image)
 }
 
 pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<TextureData, String> {

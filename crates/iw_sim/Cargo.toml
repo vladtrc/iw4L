@@ -1,0 +1,16 @@
+[package]
+name = "iw_sim"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+description = "Boundary crate for the deterministic Simulation, GSC VM, and Gameplay layer (zero gpu/render dependencies)."
+
+[dependencies]
+bots.workspace = true
+fx.workspace = true
+net.workspace = true
+replay.workspace = true
+sim.workspace = true
+
+[lints]
+workspace = true

@@ -12,6 +12,7 @@ pub(super) struct DecodedMips {
     packed: SharedTexels,
     level_sizes: Vec<u32>,
     storage: MipStorage,
+    high_mip_cache_key: Option<std::sync::Arc<str>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +37,7 @@ impl DecodedMips {
             level_sizes: vec![bytes.len() as u32],
             packed: bytes.into(),
             storage,
+            high_mip_cache_key: None,
         }
     }
 
@@ -52,6 +54,7 @@ impl DecodedMips {
             packed: packed.into(),
             level_sizes,
             storage,
+            high_mip_cache_key: None,
         }
     }
 
@@ -111,7 +114,45 @@ impl DecodedMips {
             storage,
             packed,
             level_sizes,
+            high_mip_cache_key: None,
         })
+    }
+    pub(super) fn set_high_mip_cache_key(&mut self, key: std::sync::Arc<str>) {
+        self.high_mip_cache_key = Some(key);
+    }
+    pub(super) fn high_mip_cache_key(&self) -> Option<std::sync::Arc<str>> {
+        self.high_mip_cache_key.clone()
+    }
+    pub(super) fn slice_tail(self, max_dim: u32, key: std::sync::Arc<str>) -> Self {
+        if max_dim == 0 || (self.width <= max_dim && self.height <= max_dim) || self.level_sizes.len() <= 1 {
+            return self;
+        }
+        let start_level = (0..self.level_sizes.len())
+            .find(|&lvl| {
+                (self.width >> lvl).max(1) <= max_dim && (self.height >> lvl).max(1) <= max_dim
+            })
+            .unwrap_or(self.level_sizes.len() - 1);
+        if start_level == 0 {
+            return self;
+        }
+        let skip: usize = self.level_sizes[..start_level]
+            .iter()
+            .map(|&s| s as usize)
+            .sum();
+        if skip >= self.packed.len() {
+            return self;
+        }
+        let tail_w = (self.width >> start_level).max(1);
+        let tail_h = (self.height >> start_level).max(1);
+        let tail_bytes = self.packed[skip..].to_vec();
+        let tail_sizes = self.level_sizes[start_level..].to_vec();
+        match Self::from_packed(tail_w, tail_h, self.storage, tail_bytes.into(), tail_sizes) {
+            Some(mut tail) => {
+                tail.set_high_mip_cache_key(key);
+                tail
+            }
+            None => self,
+        }
     }
     fn level_count(&self) -> u32 {
         self.level_sizes.len() as u32

@@ -200,6 +200,118 @@ pub fn derive_wgpu_pass_layout(abi: &PassProgramAbi) -> Result<WgpuPassLayout, W
     })
 }
 
+pub fn uber_wgpu_pass_layout(class: render_material::uber::UberClass) -> WgpuPassLayout {
+    let (stride, attributes) = match class.vertex_kind() {
+        render_material::uber::UberVertexKind::Packed => (
+            32u64,
+            vec![
+                WgpuVertexAttribute {
+                    location: 0,
+                    offset: 0,
+                    format: WgpuVertexFormat::Float32x4,
+                },
+                WgpuVertexAttribute {
+                    location: 1,
+                    offset: 16,
+                    format: WgpuVertexFormat::Unorm8x4,
+                },
+                WgpuVertexAttribute {
+                    location: 2,
+                    offset: 20,
+                    format: WgpuVertexFormat::Uint8x4,
+                },
+                WgpuVertexAttribute {
+                    location: 3,
+                    offset: 24,
+                    format: WgpuVertexFormat::Uint8x4,
+                },
+                WgpuVertexAttribute {
+                    location: 4,
+                    offset: 28,
+                    format: WgpuVertexFormat::Uint8x4,
+                },
+            ],
+        ),
+        render_material::uber::UberVertexKind::World => (
+            44u64,
+            vec![
+                WgpuVertexAttribute {
+                    location: 0,
+                    offset: 0,
+                    format: WgpuVertexFormat::Float32x4,
+                },
+                WgpuVertexAttribute {
+                    location: 1,
+                    offset: 16,
+                    format: WgpuVertexFormat::Unorm8x4,
+                },
+                WgpuVertexAttribute {
+                    location: 2,
+                    offset: 20,
+                    format: WgpuVertexFormat::Float32x4,
+                },
+                WgpuVertexAttribute {
+                    location: 3,
+                    offset: 36,
+                    format: WgpuVertexFormat::Uint8x4,
+                },
+                WgpuVertexAttribute {
+                    location: 4,
+                    offset: 40,
+                    format: WgpuVertexFormat::Uint8x4,
+                },
+            ],
+        ),
+        render_material::uber::UberVertexKind::Cached => (
+            32u64,
+            vec![
+                WgpuVertexAttribute {
+                    location: 0,
+                    offset: 0,
+                    format: WgpuVertexFormat::Float32x3,
+                },
+                WgpuVertexAttribute {
+                    location: 1,
+                    offset: 12,
+                    format: WgpuVertexFormat::Unorm8x4,
+                },
+                WgpuVertexAttribute {
+                    location: 2,
+                    offset: 16,
+                    format: WgpuVertexFormat::Uint8x4,
+                },
+                WgpuVertexAttribute {
+                    location: 3,
+                    offset: 20,
+                    format: WgpuVertexFormat::Uint8x4,
+                },
+                WgpuVertexAttribute {
+                    location: 4,
+                    offset: 24,
+                    format: WgpuVertexFormat::Uint8x4,
+                },
+            ],
+        ),
+    };
+    let mut bind_entries = Vec::new();
+    bind_entries.push(WgpuBindLayoutEntry {
+        group: 0,
+        binding: 0,
+        visibility: WgpuShaderVisibility::VertexFragment,
+        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
+        register_packed: None,
+    });
+    bind_entries.extend(texture_table_bind_entries());
+    WgpuPassLayout {
+        vertex_buffers: vec![WgpuVertexBufferLayout {
+            stream: 0,
+            array_stride: stride,
+            attributes,
+        }],
+        bind_entries,
+    }
+}
+
 fn vertex_format(
     source: u8,
     decl_type: D3dDeclType,

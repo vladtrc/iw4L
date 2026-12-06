@@ -32,4 +32,6 @@ static POLICY: sim::script::families::ScriptPolicy = sim::script::families::Scri
     model_argument: 2,
     decode_weapon_model: |model| (model & 63) as u8,
     akimbo_argument: None,
+    offhand_stand_ins: &[],
+    unbridged_event_weapons: &[],
 };

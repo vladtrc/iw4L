@@ -273,6 +273,7 @@ fn mip_metadata(mips: &DecodedMips, wrap: WrapRecipe) -> TextureData {
         levels,
         wrap.alpha_test_color,
     ));
+    image.high_mip_cache_key = mips.high_mip_cache_key();
     image
 }
 

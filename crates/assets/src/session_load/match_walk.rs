@@ -160,8 +160,23 @@ pub async fn load_prepared_match_with_atlas(
     }
 
     let donor_images = common.start_donor_images(&progress);
+    let common_images = hold_image_plan(
+        "common_mp FPV",
+        common.fpv_plan.clone(),
+        load_jobs::open(JobKind::ImageDecode).namespace("iw4"),
+    );
+    let ui_images = common.ui_images.clone();
+    let common_profile_id = common.id;
+    let common_key_str = format!("{}", common.key);
+    let common_prepared_ms = common.prepared_ms;
+    let common_ready_ago_s = common.ready_at.elapsed().as_secs_f32();
 
     let cloning = std::time::Instant::now();
+    common_cache::evict_common_after_handoff();
+    let products = match Arc::try_unwrap(common) {
+        Ok(owned) => owned.products,
+        Err(shared) => shared.products.clone(),
+    };
     let CommonProducts {
         mut campaign_hud,
         scripts: mut iw4_scripts,
@@ -204,7 +219,7 @@ pub async fn load_prepared_match_with_atlas(
             },
         report: mut common_report,
         localize_report,
-    } = common.products.clone();
+    } = products;
     let clone_ms = cloning.elapsed().as_secs_f32() * 1000.0;
     let material_donor_n: usize = material_donors
         .iter()
@@ -212,17 +227,9 @@ pub async fn load_prepared_match_with_atlas(
         .sum();
     common_report.append(&mut donor_report);
     common_report.push(format!(
-        "common set: {reach} for {} (prepared in {:.0}ms, {:.1}s ago); match copy {clone_ms:.0}ms; {} donor image plans replayed for this match",
-        common.key,
-        common.prepared_ms,
-        common.ready_at.elapsed().as_secs_f32(),
+        "common set: {reach} for {common_key_str} (prepared in {common_prepared_ms:.0}ms, {common_ready_ago_s:.1}s ago); match handoff {clone_ms:.0}ms; {} donor image plans replayed for this match",
         donor_images.len(),
     ));
-    let common_images = hold_image_plan(
-        "common_mp FPV",
-        common.fpv_plan.clone(),
-        load_jobs::open(JobKind::ImageDecode).namespace("iw4"),
-    );
 
     let atlas_walks;
     let mut atlas_report = Vec::new();
@@ -438,28 +445,32 @@ pub async fn load_prepared_match_with_atlas(
     let seed_xanim_added = xanims.absorb(seed_xanims);
     xanims.absorb_local(map_xanims);
     weapons.resolve_sz_xanim_edges(&xanims);
-    let weapon_clip_indices = weapons.bound_weapon_xanim_indices();
-    let clip_prewarm_started = std::time::Instant::now();
-    let failed_weapon_clips: Vec<_> = load_pool().install(|| {
-        use rayon::prelude::*;
-        weapon_clip_indices
-            .par_iter()
-            .copied()
-            .filter(|&index| xanims.clip_at(index).is_none())
-            .collect()
-    });
-    report.push(format!(
-        "weapon XAnim CPU prewarm: linked={} decoded={} failed={} elapsed_ms={:.1}",
-        weapon_clip_indices.len(),
-        weapon_clip_indices.len() - failed_weapon_clips.len(),
-        failed_weapon_clips.len(),
-        clip_prewarm_started.elapsed().as_secs_f64() * 1000.0,
-    ));
-    for index in failed_weapon_clips.iter().take(16) {
+    let eager_weapon_xanims = std::env::var_os("IW4L_EAGER_WEAPON_XANIMS")
+        .is_some_and(|v| v != "0" && v != "false");
+    if eager_weapon_xanims {
+        let weapon_clip_indices = weapons.bound_weapon_xanim_indices();
+        let clip_prewarm_started = std::time::Instant::now();
+        let failed_weapon_clips: Vec<_> = load_pool().install(|| {
+            use rayon::prelude::*;
+            weapon_clip_indices
+                .par_iter()
+                .copied()
+                .filter(|&index| xanims.clip_at(index).is_none())
+                .collect()
+        });
         report.push(format!(
-            "weapon XAnim decode gap: index={index} name={}",
-            xanims.name_at(*index).unwrap_or("<unknown>")
+            "weapon XAnim CPU prewarm: linked={} decoded={} failed={} elapsed_ms={:.1}",
+            weapon_clip_indices.len(),
+            weapon_clip_indices.len() - failed_weapon_clips.len(),
+            failed_weapon_clips.len(),
+            clip_prewarm_started.elapsed().as_secs_f64() * 1000.0,
         ));
+        for index in failed_weapon_clips.iter().take(16) {
+            report.push(format!(
+                "weapon XAnim decode gap: index={index} name={}",
+                xanims.name_at(*index).unwrap_or("<unknown>")
+            ));
+        }
     }
     let alternate_raises = weapons.complete_alternate_raise_times(&xanims);
     report.push(format!(
@@ -1006,10 +1017,6 @@ pub async fn load_prepared_match_with_atlas(
             Err(error) => report.push(format!("campaign map localization: {error}")),
         }
     }
-    let ui_images = common.ui_images.clone();
-    let common_profile_id = common.id;
-    drop(common);
-    common_cache::evict_common_after_handoff();
     diag::trim_allocator_memory();
     let mut prepared = PreparedMatch {
         campaign_hud,

@@ -52,6 +52,7 @@ pub struct RuntimeProgramPort {
     module: std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl>,
     lowering: render_material::ProgramLoweringRecipe,
     wgpu_layout: super::WgpuPassLayout,
+    uber_class: Option<render_material::uber::UberClass>,
 }
 
 impl RuntimeProgramPort {
@@ -66,26 +67,40 @@ impl RuntimeProgramPort {
         let pair = prepared.pair();
         let (vertex_name, pixel_name) = prepared.names();
         let (abi, programs) = prepared.into_programs();
-        let cache_key = programs.cache_key(&abi);
-        let mut module = if let Some(cached) = cache_key.as_deref().and_then(|key| {
-            super::wgsl_disk_cache::load(pair, abi.vertex_layout.owner.as_str(), key)
-        }) {
-            cached
+        let uber_class =
+            render_material::uber::classify_uber_class(vertex_name, pixel_name, vertex_type, &abi);
+        let (module, wgpu_layout) = if let Some(class) = uber_class {
+            let module = render_material::uber::uber_pass_wgsl(class);
+            let layout = render_frame::uber_wgpu_pass_layout(class);
+            (module, layout)
         } else {
-            let module = programs
-                .lower(&abi)
-                .map_err(ProgramRegistryError::Lowering)?;
-            super::shader_wgsl::validate_wgsl(&module.source)
-                .map_err(ProgramRegistryError::Wgsl)?;
-            if let Some(key) = cache_key.as_deref() {
-                super::wgsl_disk_cache::store(pair, abi.vertex_layout.owner.as_str(), key, &module);
-            }
-            module
+            let cache_key = programs.cache_key(&abi);
+            let mut module = if let Some(cached) = cache_key.as_deref().and_then(|key| {
+                super::wgsl_disk_cache::load(pair, abi.vertex_layout.owner.as_str(), key)
+            }) {
+                cached
+            } else {
+                let module = programs
+                    .lower(&abi)
+                    .map_err(ProgramRegistryError::Lowering)?;
+                super::shader_wgsl::validate_wgsl(&module.source)
+                    .map_err(ProgramRegistryError::Wgsl)?;
+                if let Some(key) = cache_key.as_deref() {
+                    super::wgsl_disk_cache::store(
+                        pair,
+                        abi.vertex_layout.owner.as_str(),
+                        key,
+                        &module,
+                    );
+                }
+                module
+            };
+            diag::wgsl_dump::dump_pass_wgsl(vertex_name, pixel_name, &module.source);
+            module.source.shrink_to_fit();
+            let wgpu_layout =
+                super::derive_wgpu_pass_layout(&abi).map_err(ProgramRegistryError::WgpuLayout)?;
+            (std::sync::Arc::new(module), wgpu_layout)
         };
-        diag::wgsl_dump::dump_pass_wgsl(vertex_name, pixel_name, &module.source);
-        module.source.shrink_to_fit();
-        let wgpu_layout =
-            super::derive_wgpu_pass_layout(&abi).map_err(ProgramRegistryError::WgpuLayout)?;
         Ok(Self {
             id,
             pair,
@@ -95,9 +110,10 @@ impl RuntimeProgramPort {
             color_space: pass.color_space,
             hardware_shadow_compare: pass.hardware_shadow_compare,
             abi,
-            module: std::sync::Arc::new(module),
+            module,
             lowering: render_material::ProgramLoweringRecipe::new(id, programs),
             wgpu_layout,
+            uber_class,
         })
     }
 
@@ -145,7 +161,34 @@ impl RuntimeProgramPort {
         &self.wgpu_layout
     }
 
+    pub fn uber_class(&self) -> Option<render_material::uber::UberClass> {
+        self.uber_class
+    }
+
     pub fn admitted_facts(&self) -> AdmittedPortFacts {
+        if self.uber_class.is_some() {
+            let vlen = self
+                .abi
+                .vertex_constants
+                .iter()
+                .map(|c| usize::from(c.register) + 1)
+                .max()
+                .unwrap_or(0)
+                .max(render_material::uber::UBER_VERTEX_CONST_LEN);
+            let plen = self
+                .abi
+                .pixel_constants
+                .iter()
+                .map(|c| usize::from(c.register) + 1)
+                .max()
+                .unwrap_or(0)
+                .max(render_material::uber::UBER_PIXEL_CONST_LEN);
+            return AdmittedPortFacts {
+                id: self.id,
+                vertex_constant_len: vlen,
+                pixel_constant_len: plen,
+            };
+        }
         AdmittedPortFacts {
             id: self.id,
             vertex_constant_len: self.module.vertex_constant_len,

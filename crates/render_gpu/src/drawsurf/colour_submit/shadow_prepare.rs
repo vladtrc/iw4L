@@ -63,6 +63,82 @@ struct ShadowExecScratch {
     pack_draws: Vec<PackDraw>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SunShadowCacheKey {
+    generation: MaterialGenerationId,
+    views_revision: u64,
+    replaced_revision: u64,
+    sun_list_digest: u64,
+    sun_draw_count: usize,
+    xmodel_topology: u64,
+    xmodel_index_len: usize,
+    sun_frame_hash: u64,
+}
+
+fn sun_shadow_cache_key(
+    geometry: &ExactColourGeometry,
+    uploaded: &RuntimeUploadedImageRegistry,
+    products: &ExtractedRenderFrameProducts,
+    extracted: ExtractedColourRefs<'_>,
+) -> Option<SunShadowCacheKey> {
+    let sun = products.0.product(FrameProductKind::SunShadow);
+    if sun.ordered_draws.is_empty() {
+        return None;
+    }
+    let sun_frame = extracted.frame.sun_shadow.as_ref()?;
+    let mut h: u64 = 0xcbf29ce484222325;
+    for part in &sun_frame.partitions {
+        for f in part.clip_from_world.to_cols_array() {
+            h ^= u64::from(f.to_bits());
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    Some(SunShadowCacheKey {
+        generation: geometry.generation,
+        views_revision: uploaded.views_revision(),
+        replaced_revision: uploaded.replaced_revision(),
+        sun_list_digest: sun.list_digest,
+        sun_draw_count: sun.ordered_draws.len(),
+        xmodel_topology: geometry.xmodel.uploaded_topology,
+        xmodel_index_len: geometry.xmodel.index.len(),
+        sun_frame_hash: h,
+    })
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SpotShadowCacheKey {
+    generation: MaterialGenerationId,
+    views_revision: u64,
+    replaced_revision: u64,
+    spot_list_digest: u64,
+    spot_draw_count: usize,
+    xmodel_topology: u64,
+    xmodel_index_len: usize,
+    spot_lights_len: usize,
+}
+
+fn spot_shadow_cache_key(
+    geometry: &ExactColourGeometry,
+    uploaded: &RuntimeUploadedImageRegistry,
+    products: &ExtractedRenderFrameProducts,
+    extracted: ExtractedColourRefs<'_>,
+) -> Option<SpotShadowCacheKey> {
+    let spot = products.0.product(FrameProductKind::SpotShadow);
+    if spot.ordered_draws.is_empty() {
+        return None;
+    }
+    Some(SpotShadowCacheKey {
+        generation: geometry.generation,
+        views_revision: uploaded.views_revision(),
+        replaced_revision: uploaded.replaced_revision(),
+        spot_list_digest: spot.list_digest,
+        spot_draw_count: spot.ordered_draws.len(),
+        xmodel_topology: geometry.xmodel.uploaded_topology,
+        xmodel_index_len: geometry.xmodel.index.len(),
+        spot_lights_len: extracted.frame.exec_frame.spot_receivers.len(),
+    })
+}
+
 #[derive(Default)]
 pub(crate) struct ShadowSubmitScratch {
     sun_exec: ShadowExecScratch,
@@ -73,6 +149,10 @@ pub(crate) struct ShadowSubmitScratch {
     sun_prepared: PreparedSunWork,
     spot_prepared: PreparedSpotWork,
     spot_cache: Vec<SpotShadowContent>,
+    cached_sun: Option<(SunShadowCacheKey, SunShadowSubmit)>,
+    pending_sun_key: Option<SunShadowCacheKey>,
+    cached_spot: Option<(SpotShadowCacheKey, SpotShadowSubmit)>,
+    pending_spot_key: Option<SpotShadowCacheKey>,
 
     pub(super) prepared_shadow_epoch: TableEpoch,
 }
@@ -865,7 +945,7 @@ impl<'a> SkinnedShadowFlushes<'a> {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct SunShadowSubmit {
     pub(super) gpu: u32,
     pub(super) miss: u32,
@@ -883,7 +963,7 @@ pub(super) struct SunShadowSubmit {
     pub(super) finish_ms: f32,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(super) struct SpotShadowSubmit {
     pub(super) gpu: u32,
     pub(super) miss: u32,
@@ -907,6 +987,7 @@ struct PreparedSpotSlot {
 
 #[derive(Default)]
 struct PreparedSpotWork {
+    early: Option<SpotShadowSubmit>,
     generation: MaterialGenerationId,
     clear_pipeline: Option<wgpu::RenderPipeline>,
     miss: u32,
@@ -1621,6 +1702,7 @@ impl ShadowPrepareInput<'_> {
             );
         }
         PreparedSpotWork {
+            early: None,
             generation: extracted.frame.generation,
             clear_pipeline: shadowmap.clear_pipeline().cloned(),
             miss,
@@ -2194,6 +2276,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     let extracted = ExtractedColourRefs::new(frame);
     let products = &extracted.frame.frame_products;
     // Invalidate old views before either task can populate the shared cache.
+    let mut sun_resized = false;
     if !products
         .0
         .product(FrameProductKind::SunShadow)
@@ -2202,8 +2285,66 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     {
         let (_, resized) = ensure_shadowmap_sun_target(lane.shadowmap, lane.device);
         if resized {
+            sun_resized = true;
             lane.binding_cache.textures.clear();
+            lane.scratch.cached_sun = None;
         }
+    }
+    let sun_key = if sun_resized {
+        None
+    } else {
+        sun_shadow_cache_key(lane.geometry, lane.uploaded, products, extracted)
+    };
+    let sun_cache_hit = sun_key.and_then(|key| {
+        lane.scratch
+            .cached_sun
+            .as_ref()
+            .filter(|(cached_key, _)| *cached_key == key)
+            .map(|(_, submit)| submit.clone())
+    });
+    let spot_empty = products
+        .0
+        .product(FrameProductKind::SpotShadow)
+        .ordered_draws
+        .is_empty();
+    let spot_key = if spot_empty {
+        None
+    } else {
+        spot_shadow_cache_key(lane.geometry, lane.uploaded, products, extracted)
+    };
+    let spot_cache_hit = spot_key.and_then(|key| {
+        lane.scratch
+            .cached_spot
+            .as_ref()
+            .filter(|(cached_key, _)| *cached_key == key)
+            .map(|(_, submit)| submit.clone())
+    });
+    if let Some(cached_submit) = sun_cache_hit {
+        lane.scratch.sun_prepared = PreparedSunWork {
+            early: Some(cached_submit),
+            ..Default::default()
+        };
+        lane.scratch.pending_sun_key = None;
+    } else {
+        lane.scratch.pending_sun_key = sun_key;
+    }
+    if let Some(cached_spot) = spot_cache_hit {
+        lane.scratch.spot_prepared = PreparedSpotWork {
+            early: Some(cached_spot),
+            ..Default::default()
+        };
+        lane.scratch.pending_spot_key = None;
+    } else if spot_empty {
+        lane.scratch.spot_prepared = PreparedSpotWork::default();
+        lane.scratch.pending_spot_key = None;
+        lane.scratch.cached_spot = None;
+    } else {
+        lane.scratch.pending_spot_key = spot_key;
+    }
+    let skip_sun = lane.scratch.sun_prepared.early.is_some();
+    let skip_spot = lane.scratch.spot_prepared.early.is_some() || spot_empty;
+    if skip_sun && skip_spot {
+        return;
     }
     let textures = std::sync::RwLock::new(super::ShadowTextureState {
         slots: std::mem::take(&mut lane.binding_cache.textures),
@@ -2222,26 +2363,30 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     };
     let scratch = &mut *lane.scratch;
     frame::workers::compute_pool().in_place_scope(|scope| {
-        scope.spawn(|_| {
-            scratch.sun_prepared = input.prepare_shadowmap_sun(
+        if !skip_sun {
+            scope.spawn(|_| {
+                scratch.sun_prepared = input.prepare_shadowmap_sun(
+                    products,
+                    extracted,
+                    sampler_table,
+                    &mut scratch.sun_exec,
+                    lane.shadow_arena,
+                    lane.shadowmap,
+                    lane.static_draws,
+                );
+            });
+        }
+        if !skip_spot {
+            scratch.spot_prepared = input.prepare_shadowmap_spot(
                 products,
                 extracted,
                 sampler_table,
-                &mut scratch.sun_exec,
-                lane.shadow_arena,
-                lane.shadowmap,
-                lane.static_draws,
+                &mut scratch.spot_exec,
+                lane.spot_arena,
+                lane.spotmap,
+                &scratch.spot_cache,
             );
-        });
-        scratch.spot_prepared = input.prepare_shadowmap_spot(
-            products,
-            extracted,
-            sampler_table,
-            &mut scratch.spot_exec,
-            lane.spot_arena,
-            lane.spotmap,
-            &scratch.spot_cache,
-        );
+        }
     });
     let textures = textures
         .into_inner()
@@ -2297,6 +2442,9 @@ impl ShadowRecorder<'_> {
         let texture_table = &mut *self.table;
         let context = &mut *self.context;
 
+        if let Some(submit) = work.early.take() {
+            return submit;
+        }
         if work.prepared_slots.is_empty() {
             cache.clear();
             return SpotShadowSubmit {
@@ -2520,12 +2668,41 @@ impl ShadowSubmitScratch {
         let spot_prepared = std::mem::take(&mut self.spot_prepared);
         let started = colour_census_clock(census_on);
         let sun = recorder.record_shadowmap_sun(sun_prepared, sun_arena, static_draws, skinned);
+        if let Some(key) = self.pending_sun_key.take() {
+            if sun.miss == 0 && sun.gpu > 0 {
+                let mut cached = sun.clone();
+                // Keep `cached.gpu` non-zero so `record.rs` knows the GPU sun
+                // shadowmap texture is valid (`sun_shadow_produced = sun_submit.gpu != 0`).
+                cached.record_n = RecordCensus::default();
+                cached.emit_ms = 0.0;
+                cached.prepare_ms = 0.0;
+                cached.patch_ms = 0.0;
+                cached.arena_ms = 0.0;
+                cached.record_ms = 0.0;
+                cached.finish_ms = 0.0;
+                self.cached_sun = Some((key, cached));
+            } else {
+                self.cached_sun = None;
+            }
+        }
         let spot = recorder.record_shadowmap_spot(
             spot_prepared,
             &mut self.spot_cache,
             spot_arena,
             skinned,
         );
+        if let Some(key) = self.pending_spot_key.take() {
+            if spot.miss == 0 {
+                let mut cached = spot.clone();
+                cached.gpu = 0;
+                cached.updates = 0;
+                cached.cache_hits = cached.slots;
+                cached.record_n = RecordCensus::default();
+                self.cached_spot = Some((key, cached));
+            } else {
+                self.cached_spot = None;
+            }
+        }
         ShadowSubmitResult {
             sun,
             spot,

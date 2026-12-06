@@ -322,8 +322,64 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         census.frame.counters.smodel_pretess_length1 = Some(0);
         census.frame.counters.submit_gather_ms = colour_census_ms(gather_started);
     }
-    let prepare_started = colour_census_clock(census_on);
     let exec_frame = &extracted.frame.exec_frame;
+    let camera_cache_key = (!pack_plan_rebuilt
+        && world_ib_skip
+        && exec_frame.portal.is_none()
+        && !scratch.prepared.is_empty())
+    .then(|| {
+        camera_prepared_cache_key(
+            pack_key,
+            geometry.generation,
+            uploaded.views_revision(),
+            uploaded.replaced_revision(),
+            target.main_texture_format(),
+            samples,
+            sun_shadow_view_ready,
+            colour.list_digest,
+            light.list_digest,
+            emissive.list_digest,
+            exec_frame,
+        )
+    });
+    if let Some(key) = camera_cache_key
+        && let Some(cached) = scratch.cached_camera.as_ref()
+        && cached.key == key
+        && cached.scene_epoch == scratch.prepared_scene_epoch
+    {
+        let smodel_ib_skip = smodel_cache_gpu.write_dynamic_indices(
+            queue,
+            extracted.world.smodel_pretess_indices.as_slice(),
+            extracted.world.world_products,
+            extracted.world.smodel_index_layout_revision,
+        );
+        perf::counter!(
+            "smodel_ib_skip",
+            "iw4l.render",
+            f64::from(u8::from(smodel_ib_skip))
+        );
+        perf::counter!("world_pretess_skip", "iw4l.render", 1.0);
+        perf::counter!("draw_source_prepared", "iw4l.render", 0.0);
+        perf::counter!(
+            "draw_source_reused",
+            "iw4l.render",
+            f64::from(cached.ready_draws)
+        );
+        cam.active = true;
+        cam.samples = samples;
+        cam.needs_floatz = needs_floatz;
+        cam.needs_resolved_scene = needs_resolved_scene;
+        cam.world_ib_skip = true;
+        cam.ready_draws = cached.ready_draws;
+        cam.markmesh_hits = cached.markmesh_hits;
+        cam.glassmesh_hits = cached.glassmesh_hits;
+        cam.prepared_hits = cached.prepared_hits;
+        cam.colour_run_census = cached.run_census;
+        cam.focused_object_id = focused_object_id;
+        scratch.pack_plan = Some(pack_plan);
+        return;
+    }
+    let prepare_started = colour_census_clock(census_on);
     let exec_view = exec_tables(extracted)
         .map(|(catalog, prepared)| MaterialExecView::camera(catalog, prepared, exec_frame));
     let prepare_target = ExactPrepareTarget {
@@ -582,6 +638,36 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     scratch.world_exec_ready_keys = world_exec_ready_keys;
     scratch.pending_viewmodel_prepared = pending_viewmodel_prepared;
     scratch.pending_viewmodel_keys = pending_viewmodel_keys;
+    if refused_draws == 0
+        && pipeline_not_ready == 0
+        && viewmodel_held == 0
+        && exec_frame.portal.is_none()
+        && !scratch.prepared.is_empty()
+    {
+        scratch.cached_camera = Some(CachedCameraPrepare {
+            key: camera_prepared_cache_key(
+                pack_key,
+                geometry.generation,
+                uploaded.views_revision(),
+                uploaded.replaced_revision(),
+                target.main_texture_format(),
+                samples,
+                sun_shadow_view_ready,
+                colour.list_digest,
+                light.list_digest,
+                emissive.list_digest,
+                exec_frame,
+            ),
+            scene_epoch: scratch.prepared_scene_epoch,
+            ready_draws,
+            markmesh_hits,
+            glassmesh_hits,
+            prepared_hits,
+            run_census: colour_run_census,
+        });
+    } else {
+        scratch.cached_camera = None;
+    }
     scratch.pack_plan = Some(pack_plan);
 }
 
@@ -1632,6 +1718,86 @@ struct ColourPrepareLane {
     world_exec_ready_keys: Vec<u64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct CameraPreparedCacheKey {
+    pack_key: super::ColourPackKey,
+    generation: MaterialGenerationId,
+    views_revision: u64,
+    replaced_revision: u64,
+    target_format: wgpu::TextureFormat,
+    samples: u32,
+    sun_shadow_view_ready: bool,
+    frame_hash: u64,
+}
+
+struct CachedCameraPrepare {
+    key: CameraPreparedCacheKey,
+    scene_epoch: TableEpoch,
+    ready_draws: u32,
+    markmesh_hits: usize,
+    glassmesh_hits: usize,
+    prepared_hits: u32,
+    run_census: MaterialRunCensus,
+}
+
+#[allow(clippy::too_many_arguments)]
+fn camera_prepared_cache_key(
+    pack_key: super::ColourPackKey,
+    generation: MaterialGenerationId,
+    views_revision: u64,
+    replaced_revision: u64,
+    target_format: wgpu::TextureFormat,
+    samples: u32,
+    sun_shadow_view_ready: bool,
+    colour_digest: u64,
+    light_digest: u64,
+    emissive_digest: u64,
+    exec_frame: &render_frame::MaterialExecFrame,
+) -> CameraPreparedCacheKey {
+    let mut h: u64 = 0xcbf29ce484222325;
+    let mut mix = |v: u64| {
+        h ^= v;
+        h = h.wrapping_mul(0x100000001b3);
+    };
+    mix(colour_digest);
+    mix(light_digest);
+    mix(emissive_digest);
+    for f in exec_frame.view_origin.to_array() {
+        mix(u64::from(f.to_bits()));
+    }
+    if let Some(m) = exec_frame.clip_from_world {
+        for f in m.to_cols_array() {
+            mix(u64::from(f.to_bits()));
+        }
+    }
+    if let Some(m) = exec_frame.view_from_world {
+        for f in m.to_cols_array() {
+            mix(u64::from(f.to_bits()));
+        }
+    }
+    if let Some(m) = exec_frame.viewmodel_clip_from_world {
+        for f in m.to_cols_array() {
+            mix(u64::from(f.to_bits()));
+        }
+    }
+    mix(u64::from(exec_frame.xmodel_lighting_base));
+    // Quantize shader time to 60 Hz so static/steady frames at 500+ FPS reuse
+    // prepared camera lanes cleanly while animated shaders stay smooth at 60 Hz.
+    mix(u64::from((exec_frame.float_time * 60.0) as u32));
+    mix(exec_frame.primary_lights.len() as u64);
+    mix(exec_frame.local_light_bindings.len() as u64);
+    CameraPreparedCacheKey {
+        pack_key,
+        generation,
+        views_revision,
+        replaced_revision,
+        target_format,
+        samples,
+        sun_shadow_view_ready,
+        frame_hash: h,
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct ColourSubmitScratch {
     lanes: [ColourPrepareLane; COLOUR_PREPARE_LANES],
@@ -1645,6 +1811,7 @@ pub(crate) struct ColourSubmitScratch {
     row_emitted: Vec<bool>,
 
     pack_plan: Option<ColourPackPlan>,
+    cached_camera: Option<CachedCameraPrepare>,
 
     skinned_tess: smodel_skinned::SmodelSkinnedTess,
 

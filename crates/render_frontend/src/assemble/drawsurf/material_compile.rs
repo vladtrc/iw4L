@@ -58,6 +58,128 @@ fn compile_one_job(catalog: &RuntimeMaterialCatalog, job: CompileJob) -> PassOut
 /// Indexed Rayon chunks preserve order even if work finishes out of order.
 /// The shared pool owns the workers, including when the coordinator is
 /// already running inside that pool.
+fn classify_shader_family(vname: &str, pname: &str) -> &'static str {
+    let v = vname.to_ascii_lowercase();
+    let p = pname.to_ascii_lowercase();
+    if v.contains("shadowmap") || p.contains("shadowmap") || v.contains("shadow_") {
+        "shadow_caster"
+    } else if v.contains("zprepass")
+        || v.contains("depth_prepass")
+        || p.contains("zprepass")
+        || p.contains("depth_prepass")
+        || v.contains("build_floatz")
+    {
+        "depth_prepass"
+    } else if p.starts_with("lm_") || v.starts_with("lm_") {
+        "lit_world_lm"
+    } else if p.starts_with("l_sm_")
+        || p.starts_with("l_hsm_")
+        || p.starts_with("l_r0")
+        || p.starts_with("l_b0")
+        || p.starts_with("l_t0")
+        || p.starts_with("l_spot")
+        || p.starts_with("l_point")
+        || p.starts_with("l_omni")
+    {
+        "lit_dynamic_l"
+    } else if p.starts_with("lp_") || v.starts_with("lp_") {
+        "lit_probe_lp"
+    } else if v.contains("effect") || p.contains("effect") || v.contains("particle") {
+        "fx_particle"
+    } else if v.contains("postfx") || p.contains("postfx") || v.contains("filter_") {
+        "postfx"
+    } else if v.contains("2d") || p.contains("2d") || v.contains("ui") {
+        "ui_2d"
+    } else if v.contains("sky") || p.contains("sky") {
+        "sky"
+    } else if v.contains("water") || p.contains("water") {
+        "water"
+    } else if v.contains("vertcol") || p.contains("vertcol") || v.contains("unlit") {
+        "unlit_vertcol"
+    } else {
+        "other"
+    }
+}
+
+fn log_shader_census(
+    catalog: &RuntimeMaterialCatalog,
+    unique: &[(CompileJob, u32)],
+    total_jobs: usize,
+) {
+    let mut by_pair: HashMap<(String, String), (u32, u32)> = HashMap::new();
+    let mut by_pair_vt: HashMap<(String, String, u8), (u32, u32)> = HashMap::new();
+    let mut by_family: BTreeMap<&'static str, (u32, u32)> = BTreeMap::new();
+    let mut by_vtype: BTreeMap<u8, (u32, u32)> = BTreeMap::new();
+    for &(job, count) in unique {
+        let Some(pass) = RuntimeProgramRegistry::catalog_pass(
+            catalog,
+            TechType(job.tech),
+            job.set_i,
+            job.pass_i,
+        ) else {
+            continue;
+        };
+        let Some(pair) = pass.shader_pair else {
+            continue;
+        };
+        let vname = catalog
+            .shader_program(pair.vertex)
+            .map(|p| p.name.as_str())
+            .unwrap_or("?");
+        let pname = catalog
+            .shader_program(pair.pixel)
+            .map(|p| p.name.as_str())
+            .unwrap_or("?");
+        let fam = classify_shader_family(vname, pname);
+        let e = by_family.entry(fam).or_default();
+        e.0 += 1;
+        e.1 += count;
+        let vt = by_vtype.entry(job.vertex_type).or_default();
+        vt.0 += 1;
+        vt.1 += count;
+        let ep = by_pair
+            .entry((vname.to_string(), pname.to_string()))
+            .or_default();
+        ep.0 += 1;
+        ep.1 += count;
+        let epv = by_pair_vt
+            .entry((vname.to_string(), pname.to_string(), job.vertex_type))
+            .or_default();
+        epv.0 += 1;
+        epv.1 += count;
+    }
+    diag::info!(
+        World,
+        "SHADER_CENSUS total_jobs={} unique_ports={} unique_vp_pairs={} unique_vp_vtype={}",
+        total_jobs,
+        unique.len(),
+        by_pair.len(),
+        by_pair_vt.len()
+    );
+    for (fam, (ports, jobs)) in &by_family {
+        diag::info!(
+            World,
+            "SHADER_CENSUS family={fam:<15} ports={ports:<5} ({:5.1}%) jobs={jobs:<6} ({:5.1}%)",
+            *ports as f64 * 100.0 / unique.len().max(1) as f64,
+            *jobs as f64 * 100.0 / total_jobs.max(1) as f64,
+        );
+    }
+    for (vt, (ports, jobs)) in &by_vtype {
+        diag::info!(
+            World,
+            "SHADER_CENSUS vtype={vt:<3} ports={ports:<5} jobs={jobs}"
+        );
+    }
+    let mut top: Vec<_> = by_pair.into_iter().collect();
+    top.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| b.1.1.cmp(&a.1.1)));
+    for ((v, p), (ports, jobs)) in top.into_iter().take(25) {
+        diag::info!(
+            World,
+            "SHADER_CENSUS top_vp ports={ports:<4} jobs={jobs:<5} vs={v} ps={p}"
+        );
+    }
+}
+
 fn compile_jobs_parallel(
     catalog: Arc<RuntimeMaterialCatalog>,
     jobs: Vec<CompileJob>,
@@ -97,6 +219,10 @@ fn compile_jobs_parallel(
     }
     let nthreads = assets::load_workers().clamp(1, unique.len());
     let chunk_len = unique.len().div_ceil(nthreads * 16);
+
+    if std::env::var_os("IW4L_SHADER_CENSUS").is_some() {
+        log_shader_census(&catalog, &unique, jobs.len());
+    }
 
     use rayon::prelude::*;
     let outcomes: Vec<_> = assets::load_pool()
@@ -552,16 +678,32 @@ impl MaterialProgramCompile {
         ]);
         techs.push(SUN_SHADOW_CASTER_TECH);
         techs.push(EMISSIVE_TECH_TYPE);
-        let reachable: HashSet<usize> = catalog
-            .parts()
-            .materials
-            .iter()
-            .filter(|material| material.baked_draw_surf.is_some())
-            .map(|material| material.local_technique_set.0 as usize)
-            .collect();
+        let set_count = catalog.parts().technique_sets.len();
+        let mut set_has_non_mc = vec![false; set_count];
+        let mut set_has_non_wc = vec![false; set_count];
+        let mut reachable = HashSet::new();
+        for material in &catalog.parts().materials {
+            if material.baked_draw_surf.is_none() {
+                continue;
+            }
+            let set_i = material.local_technique_set.0 as usize;
+            reachable.insert(set_i);
+            if set_i < set_count {
+                let name = material.name.as_bytes();
+                let is_mc = name.starts_with(b"mc/") || name.starts_with(b"mc\\");
+                let is_wc = name.starts_with(b"wc/") || name.starts_with(b"wc\\");
+                if !is_mc {
+                    set_has_non_mc[set_i] = true;
+                }
+                if !is_wc {
+                    set_has_non_wc[set_i] = true;
+                }
+            }
+        }
         let only_sets = (!reachable.is_empty()).then_some(&reachable);
         self.total = 0;
         let mut type_hist = std::collections::BTreeMap::<u8, u32>::new();
+        let mut pruned_vtypes = 0u32;
         for tech in techs {
             let tech_type = TechType(tech);
             let variants = RuntimeProgramRegistry::catalog_unique_pass_indices_in(
@@ -574,6 +716,8 @@ impl MaterialProgramCompile {
                 let Some(technique) = set.technique(tech_type) else {
                     continue;
                 };
+                let allows_world = set_i >= set_count || set_has_non_mc[set_i];
+                let allows_cached_model = set_i >= set_count || set_has_non_wc[set_i];
                 let mut seen = std::collections::BTreeSet::new();
                 let (types, used) =
                     technique_compile_vertex_types(tech, technique, set.world_vert_format);
@@ -581,6 +725,14 @@ impl MaterialProgramCompile {
                     if usize::from(vertex_type) >= asset_iw4::vertex_decl::VERTEX_TYPE_COUNT
                         || !seen.insert(vertex_type)
                     {
+                        continue;
+                    }
+                    let is_world_vt = vertex_type >= asset_iw4::vertex_decl::WORLD_VERTEX_TYPE
+                        && vertex_type < asset_iw4::vertex_decl::POS_TEX_VERTEX_TYPE;
+                    let is_model_vt = vertex_type == asset_iw4::vertex_decl::PACKED_VERTEX_TYPE
+                        || vertex_type == asset_iw4::vertex_decl::STATICMODELCACHE_VERTEX_TYPE;
+                    if (is_world_vt && !allows_world) || (is_model_vt && !allows_cached_model) {
+                        pruned_vtypes = pruned_vtypes.saturating_add(1);
                         continue;
                     }
                     *type_hist.entry(vertex_type).or_default() += 1;
@@ -659,7 +811,7 @@ impl MaterialProgramCompile {
         }
         diag::info!(
             World,
-            "world spawn compile armed: jobs={} unique_passes={} vertex_type_hist={type_hist:?}",
+            "world spawn compile armed: jobs={} unique_passes={} pruned_vtypes={pruned_vtypes} vertex_type_hist={type_hist:?}",
             self.jobs.len(),
             self.total
         );

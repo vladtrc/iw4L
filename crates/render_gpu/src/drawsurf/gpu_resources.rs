@@ -85,6 +85,7 @@ pub struct RuntimeUploadedImageRegistry {
 
     replaced_revision: u64,
     pub material_images: Vec<Option<Result<UploadedTextureView, UploadedViewRefusal>>>,
+    pub tail_pending: std::sync::Arc<Vec<std::sync::atomic::AtomicBool>>,
     pub reflection_probes: Vec<Option<Result<TextureView, UploadedViewRefusal>>>,
     pub lightmaps: Vec<Option<RuntimeUploadedLightmapViews>>,
     pub model_lighting: Option<Result<TextureView, UploadedViewRefusal>>,
@@ -272,6 +273,13 @@ pub(crate) fn prepare_uploaded_image_registry(
             registry.lightmaps = lightmaps;
             registry.note(change);
         }
+        registry.tail_pending = std::sync::Arc::new(
+            handles
+                .tail_only
+                .iter()
+                .map(|&is_tail| std::sync::atomic::AtomicBool::new(is_tail))
+                .collect(),
+        );
         registry.source_handles = Some(handles.handles.clone());
         registry.generation_id = handles.generation_id;
     }
@@ -766,26 +774,39 @@ fn take_uploaded_material(
     register: u16,
     expected: SamplerTextureDimension,
 ) -> Result<TextureView, TextureBindRefusal> {
-    let uploaded = uploaded
+    let uploaded_view = match uploaded
         .material_images
         .get(id.0 as usize)
         .and_then(Option::as_ref)
-        .ok_or(TextureBindRefusal::MaterialImageUnavailable { register, id })?
-        .clone()
-        .map_err(|cause| TextureBindRefusal::UploadedView { register, cause })?;
+    {
+        Some(view) => {
+            if let Some(flag) = uploaded.tail_pending.get(id.0 as usize)
+                && flag.load(std::sync::atomic::Ordering::Relaxed)
+                && flag.swap(false, std::sync::atomic::Ordering::Relaxed)
+            {
+                render_contracts::image_handles::request_material_image(id.0);
+            }
+            view.clone()
+                .map_err(|cause| TextureBindRefusal::UploadedView { register, cause })?
+        }
+        None => {
+            render_contracts::image_handles::request_material_image(id.0);
+            return Err(TextureBindRefusal::MaterialImageUnavailable { register, id });
+        }
+    };
     let expected = match expected {
         SamplerTextureDimension::D2 => TextureViewDimension::D2,
         SamplerTextureDimension::Cube => TextureViewDimension::Cube,
         SamplerTextureDimension::D3 => TextureViewDimension::D3,
     };
-    if uploaded.dimension != expected {
+    if uploaded_view.dimension != expected {
         return Err(TextureBindRefusal::UploadedViewDimensionMismatch {
             register,
             expected,
-            actual: uploaded.dimension,
+            actual: uploaded_view.dimension,
         });
     }
-    Ok(uploaded.view)
+    Ok(uploaded_view.view)
 }
 
 fn is_runtime_render_target_code_image(index: u32) -> bool {
@@ -906,12 +927,17 @@ fn material_image(
     id: RuntimeImageId,
     register: u16,
 ) -> Result<(), TextureBindRefusal> {
-    images
+    if images
         .material_images
         .get(id.0 as usize)
         .and_then(Option::as_ref)
-        .map(|_| ())
-        .ok_or(TextureBindRefusal::MaterialImageUnavailable { register, id })
+        .is_some()
+    {
+        Ok(())
+    } else {
+        render_contracts::image_handles::request_material_image(id.0);
+        Err(TextureBindRefusal::MaterialImageUnavailable { register, id })
+    }
 }
 
 fn code_image(

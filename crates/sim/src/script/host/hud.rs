@@ -53,12 +53,12 @@ const VERT_ALIGN: &[&str] = &[
     "middle_adjustable",
     "bottom_adjustable",
 ];
-const HORZ_ALIGN_T5: &[(&str, &str)] = &[
+const HORZ_ALIGN_ALIASES: &[(&str, &str)] = &[
     ("user_left", "left_adjustable"),
     ("user_center", "center_adjustable"),
     ("user_right", "right_adjustable"),
 ];
-const VERT_ALIGN_T5: &[(&str, &str)] = &[
+const VERT_ALIGN_ALIASES: &[(&str, &str)] = &[
     ("user_top", "top_adjustable"),
     ("user_center", "middle_adjustable"),
     ("user_bottom", "bottom_adjustable"),
@@ -283,11 +283,11 @@ pub(crate) fn store_field(
                 elem.align_org = align_org((elem.align_org >> 2) & 3, vert);
             }
             "horzalign" => {
-                let horz = named_aliased(name, value, HORZ_ALIGN, HORZ_ALIGN_T5)?;
+                let horz = named_aliased(name, value, HORZ_ALIGN, HORZ_ALIGN_ALIASES)?;
                 elem.align_screen = align_screen(horz, elem.align_screen & 15);
             }
             "vertalign" => {
-                let vert = named_aliased(name, value, VERT_ALIGN, VERT_ALIGN_T5)?;
+                let vert = named_aliased(name, value, VERT_ALIGN, VERT_ALIGN_ALIASES)?;
                 elem.align_screen = align_screen((elem.align_screen >> 4) & 15, vert);
             }
             "label" => elem.label = label.unwrap_or(0),

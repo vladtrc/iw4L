@@ -1,5 +1,5 @@
 use super::decode::{CubemapFaces, DecodedMips, decode_iwi_cubemap};
-use super::disk_cache::load_or_decode_mips;
+use super::disk_cache::{load_or_decode_mips, try_load_cached_mips};
 use crate::ImageVariantId;
 use asset_iw4::{IWI_V8_HEADER_LEN, IwiHeader};
 use std::path::{Path, PathBuf};
@@ -40,6 +40,16 @@ impl IwdIndex {
 
     pub(super) fn is_cached(directory: &Path) -> bool {
         asset_transport::IwdIndex::is_cached(directory)
+    }
+
+    pub(super) fn try_decode_cached_2d(&self, name: &str) -> Option<DecodedMips> {
+        let candidates = self.0.image_candidates(name)?;
+        for candidate in candidates {
+            if let Some(mips) = try_load_cached_mips(candidate) {
+                return Some(mips);
+            }
+        }
+        None
     }
 
     pub(super) fn decode(&self, name: &str) -> Option<Result<DecodedMips, String>> {

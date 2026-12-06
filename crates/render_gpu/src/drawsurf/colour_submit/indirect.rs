@@ -100,7 +100,7 @@ impl ExactIndirectDraws {
         self.stream.reserve(
             device.wgpu_device(),
             "iw4_exact_colour_indirect_args",
-            BufferUsages::INDIRECT,
+            BufferUsages::INDIRECT | BufferUsages::STORAGE,
             self.words.len(),
             std::mem::size_of::<u32>(),
         );

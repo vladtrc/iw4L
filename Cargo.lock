@@ -644,6 +644,9 @@ dependencies = [
  "glam",
  "gpu_core",
  "hud",
+ "iw_cook",
+ "iw_gpu",
+ "iw_sim",
  "libc",
  "master_protocol",
  "net",
@@ -2589,6 +2592,49 @@ dependencies = [
  "tokio",
  "tower",
  "tower-http",
+]
+
+[[package]]
+name = "iw_cook"
+version = "0.1.0"
+dependencies = [
+ "asset_anim",
+ "asset_audio",
+ "asset_core",
+ "asset_game",
+ "asset_iw4",
+ "asset_material",
+ "asset_model",
+ "asset_transport",
+ "asset_world",
+ "assets",
+]
+
+[[package]]
+name = "iw_gpu"
+version = "0.1.0"
+dependencies = [
+ "gpu_core",
+ "render",
+ "render_anim",
+ "render_contracts",
+ "render_frame",
+ "render_frontend",
+ "render_fx",
+ "render_gpu",
+ "render_material",
+ "render_scene",
+]
+
+[[package]]
+name = "iw_sim"
+version = "0.1.0"
+dependencies = [
+ "bots",
+ "fx",
+ "net",
+ "replay",
+ "sim",
 ]
 
 [[package]]

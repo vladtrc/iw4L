@@ -687,11 +687,7 @@ pub(crate) fn choose_default_class(world: &mut World, client: u32, index: u8) {
 }
 
 pub fn stand_in_for(world: &mut World, slot: usize, weapon: u32) -> Option<u32> {
-    let realm = world
-        .round_script
-        .program
-        .as_ref()
-        .map_or(crate::script::FamilyId::IW4, |p| p.rules());
+    let realm = world.round_script.program.as_ref()?.rules();
     let setup = world.weapon_setup(weapon).filter(|_| weapon != 0)?;
     if setup.realm == realm {
         return None;
@@ -710,24 +706,18 @@ fn bridge_class_weapon(world: &mut World, client: u32, slot: usize, weapon: u32)
 }
 
 fn offhand_stand_in(world: &mut World, weapon: u32) -> Option<u32> {
-    let realm = world
-        .round_script
-        .program
-        .as_ref()
-        .map_or(crate::script::FamilyId::IW4, |p| p.rules());
+    let realm = world.round_script.program.as_ref()?.rules();
+    let policy = crate::script::families::policy_for_world(world);
     let stand_in = world
         .weapon_setup(weapon)
         .filter(|setup| setup.realm != realm)
         .and_then(|setup| {
             setup.stand_in.as_deref().or_else(|| {
-                (realm == crate::script::FamilyId::IW4).then(|| match setup.base.as_str() {
-                    "willy_pete" => "smoke_grenade_mp",
-                    "tabun_gas" => "concussion_grenade_mp",
-                    "sticky_grenade" => "semtex_mp",
-                    "hatchet" => "throwingknife_mp",
-                    "satchel_charge" | "c4death" => "c4_mp",
-                    _ => world.weapon_script_name(weapon),
-                })
+                policy
+                    .offhand_stand_ins
+                    .iter()
+                    .find(|&&(base, _)| base == setup.base.as_str())
+                    .map(|&(_, target)| target)
             })
         });
     world
@@ -745,17 +735,14 @@ fn bridge_offhand(world: &mut World, client: u32, weapon: u32) {
     bridge.push((stand_in, weapon));
 }
 
-const OWN_T6_EQUIPMENT: [&str; 5] = [
-    "bouncingbetty_mp",
-    "trophy_system_mp",
-    "sensor_grenade_mp",
-    "emp_grenade_mp",
-    "proximity_grenade_mp",
-];
-
 pub(crate) fn event_weapon(world: &mut World, client: u32, weapon: u32) -> u32 {
     let script = script_weapon(world, client, weapon);
-    if script != weapon && OWN_T6_EQUIPMENT.contains(&world.weapon_script_name(weapon)) {
+    let policy = crate::script::families::policy_for_world(world);
+    if script != weapon
+        && policy
+            .unbridged_event_weapons
+            .contains(&world.weapon_script_name(weapon))
+    {
         weapon
     } else {
         script

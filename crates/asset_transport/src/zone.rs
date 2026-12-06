@@ -212,7 +212,8 @@ fn flight_for(key: &ZoneSourceKey) -> Arc<Mutex<()>> {
     Arc::clone(flights.entry(key.clone()).or_default())
 }
 
-const ZONE_VAULT_MAGIC: &[u8; 8] = b"IWLZV1\0\0";
+const ZONE_VAULT_MAGIC_V1: &[u8; 8] = b"IWLZV1\0\0";
+const ZONE_VAULT_MAGIC_V2: &[u8; 8] = b"IWLZV2\0\0";
 
 fn zone_vault_key(path: &Path) -> Option<String> {
     let rev = crate::iwd::file_revision(path);
@@ -220,14 +221,43 @@ fn zone_vault_key(path: &Path) -> Option<String> {
         return None;
     }
     let path_str = path.to_string_lossy();
-    let mut hash = crate::fnv1a64(ZONE_VAULT_MAGIC);
+    let mut hash = crate::fnv1a64(ZONE_VAULT_MAGIC_V2);
     hash = crate::fnv1a64_more(hash, path_str.as_bytes());
     hash = crate::fnv1a64_more(hash, &rev.to_le_bytes());
     Some(format!("{hash:016x}"))
 }
 
-fn decode_zone_vault(data: Vec<u8>) -> Option<ZoneImage> {
-    if data.len() < 14 || &data[..8] != ZONE_VAULT_MAGIC {
+fn decode_zone_vault(mut data: Vec<u8>) -> Option<ZoneImage> {
+    // V2 trailer format: [zone bytes...][family_bytes][version:4][wire_tag:1][family_len:1][magic:8]
+    // Allows O(1) `truncate` with zero `memmove` of 100+ MiB inflated zones.
+    if data.len() >= 14 && &data[data.len() - 8..] == ZONE_VAULT_MAGIC_V2 {
+        let len = data.len();
+        let family_len = usize::from(data[len - 9]);
+        let trailer_len = 14 + family_len;
+        if len < trailer_len {
+            return None;
+        }
+        let payload_len = len - trailer_len;
+        let wire_tag = data[len - 10];
+        let iw4_wire_format = match wire_tag {
+            0 => None,
+            1 => Some(Iw4WireFormat::X86),
+            2 => Some(Iw4WireFormat::X64),
+            _ => return None,
+        };
+        let version = u32::from_le_bytes(data[len - 14..len - 10].try_into().ok()?);
+        let family_str = std::str::from_utf8(&data[payload_len..payload_len + family_len]).ok()?;
+        let game = FamilyId::parse(family_str)?;
+        data.truncate(payload_len);
+        return Some(ZoneImage {
+            game,
+            version,
+            bytes: data,
+            iw4_wire_format,
+        });
+    }
+    // V1 header fallback
+    if data.len() < 14 || &data[..8] != ZONE_VAULT_MAGIC_V1 {
         return None;
     }
     let family_len = usize::from(data[8]);
@@ -244,12 +274,11 @@ fn decode_zone_vault(data: Vec<u8>) -> Option<ZoneImage> {
     let version = u32::from_le_bytes(data[10..14].try_into().ok()?);
     let family_str = std::str::from_utf8(&data[14..header_len]).ok()?;
     let game = FamilyId::parse(family_str)?;
-    let mut bytes = data;
-    bytes.drain(..header_len);
+    data.drain(..header_len);
     Some(ZoneImage {
         game,
         version,
-        bytes,
+        bytes: data,
         iw4_wire_format,
     })
 }
@@ -264,13 +293,13 @@ fn persist_zone_vault_async(key: String, image: &ZoneImage) {
         Some(Iw4WireFormat::X86) => 1u8,
         Some(Iw4WireFormat::X64) => 2u8,
     };
-    let mut payload = Vec::with_capacity(14 + family_bytes.len() + image.bytes.len());
-    payload.extend_from_slice(ZONE_VAULT_MAGIC);
-    payload.push(family_len);
-    payload.push(wire_tag);
-    payload.extend_from_slice(&image.version.to_le_bytes());
-    payload.extend_from_slice(family_bytes);
+    let mut payload = Vec::with_capacity(image.bytes.len() + family_bytes.len() + 14);
     payload.extend_from_slice(&image.bytes);
+    payload.extend_from_slice(family_bytes);
+    payload.extend_from_slice(&image.version.to_le_bytes());
+    payload.push(wire_tag);
+    payload.push(family_len);
+    payload.extend_from_slice(ZONE_VAULT_MAGIC_V2);
     let _ = std::thread::Builder::new()
         .name("zone-vault-put".into())
         .spawn(move || {

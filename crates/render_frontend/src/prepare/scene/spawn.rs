@@ -185,6 +185,21 @@ pub fn spawn_world(
         .map(|process| process.progress.clone());
     let paced = progress.is_some();
     if job.phase == WorldSpawnPhase::Gpu {
+        if job.images.service_on_demand(device, queue, common_images) {
+            let exact_handles = job.images.exact_handles().to_vec();
+            frontend.runtime_image_handles =
+                Some(
+                    crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+                        scene.runtime_material_catalog.generation_id(),
+                        exact_handles,
+                        scene.exact_material_names.clone(),
+                        job.images.probe_handles().to_vec(),
+                        job.images.lightmap_handles().to_vec(),
+                        scene.model_lighting_image.clone(),
+                    )
+                    .with_tail_only(job.images.exact_tail_only().to_vec()),
+                );
+        }
         if !paced {
             finish_world_spawn(scene, job, &mut scene_state.world_present_facts);
             return;
@@ -217,6 +232,21 @@ pub fn spawn_world(
         return;
     }
     if scene.spawned {
+        if job.images.service_on_demand(device, queue, common_images) {
+            let exact_handles = job.images.exact_handles().to_vec();
+            frontend.runtime_image_handles =
+                Some(
+                    crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+                        scene.runtime_material_catalog.generation_id(),
+                        exact_handles,
+                        scene.exact_material_names.clone(),
+                        job.images.probe_handles().to_vec(),
+                        job.images.lightmap_handles().to_vec(),
+                        scene.model_lighting_image.clone(),
+                    )
+                    .with_tail_only(job.images.exact_tail_only().to_vec()),
+                );
+        }
         record_first_world_frame(progress.as_ref(), present_ack, report);
         return;
     }
@@ -334,6 +364,9 @@ pub fn spawn_world(
             job.admit = crate::assemble::drawsurf::MaterialProgramAdmit::default();
         }
         let compile_finished = job.compile.until(&scene.runtime_material_catalog, deadline);
+        if compile_finished {
+            crate::assemble::drawsurf::flush_wgsl_cache_pack();
+        }
         job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         let gap_ms = job.slice_gap_ms(std::time::Instant::now());
         if compile_finished || job.last_work_ms >= 20.0 || job.compile.done().is_multiple_of(32) {
@@ -739,6 +772,9 @@ pub fn spawn_world_finish(
         probe_handles,
         lightmap_handles,
     );
+    if let Some(handles) = frontend.runtime_image_handles.as_mut() {
+        handles.make_mut().tail_only = frontend.world_spawn_job.images.exact_tail_only().to_vec();
+    }
     if let Some(scene) = frontend.world_scene.as_ref() {
         fx.prepared_model_geometry = Some(super::world_plan::prepare_fx_model_geometry(
             scene,

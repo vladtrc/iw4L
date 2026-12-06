@@ -14,6 +14,8 @@ pub struct ScriptPolicy {
     pub model_argument: usize,
     pub decode_weapon_model: fn(i32) -> u8,
     pub akimbo_argument: Option<usize>,
+    pub offhand_stand_ins: &'static [(&'static str, &'static str)],
+    pub unbridged_event_weapons: &'static [&'static str],
 }
 fn iw4_foreign_weapon(frame: &World, slot: usize, weapon: u32) -> Option<u32> {
     if frame
@@ -47,6 +49,21 @@ pub static IW4_SCRIPT_POLICY: ScriptPolicy = ScriptPolicy {
     model_argument: 1,
     decode_weapon_model: |model| model.clamp(0, 15) as u8,
     akimbo_argument: Some(2),
+    offhand_stand_ins: &[
+        ("willy_pete", "smoke_grenade_mp"),
+        ("tabun_gas", "concussion_grenade_mp"),
+        ("sticky_grenade", "semtex_mp"),
+        ("hatchet", "throwingknife_mp"),
+        ("satchel_charge", "c4_mp"),
+        ("c4death", "c4_mp"),
+    ],
+    unbridged_event_weapons: &[
+        "bouncingbetty_mp",
+        "trophy_system_mp",
+        "sensor_grenade_mp",
+        "emp_grenade_mp",
+        "proximity_grenade_mp",
+    ],
 };
 pub struct ScriptFamily {
     pub catalog: &'static [Builtin],

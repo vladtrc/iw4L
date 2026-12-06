@@ -31,7 +31,8 @@ pub use drawsurf::{
     code_transpose_matrix_rows, colour_ports_static, derive_wgpu_pass_layout,
     dump_shader_program_names, dump_sorted_material_names, geometry_diagnostic_enabled,
     gpu_contract, overlay_packed_code_on_banks, padded_upload_len, require_image_generation,
-    scissor_xywh, split_bind_layout, surface_bounds, texture_table_bind_entries,
+    scissor_xywh, split_bind_layout, surface_bounds, surface_bounds_and_aabbs,
+    texture_table_bind_entries,
     vertex_layouts_from_contract, write_buffer_padded, write_buffer_range,
 };
 

@@ -56,7 +56,8 @@ pub use colour_submit::{
     FocusedOwnerSubmitState, InstalledRenderWorld, PublishedRenderFrame, RenderFrameData,
     RenderWorldData, StaticGeometryIdentity, bind_group_layout_from_entries,
     cached_lighting_port_variant, colour_ports_static, dump_shader_program_names,
-    dump_sorted_material_names, surface_bounds, vertex_layouts_from_contract,
+    dump_sorted_material_names, surface_bounds, surface_bounds_and_aabbs,
+    vertex_layouts_from_contract,
 };
 pub(crate) use draw::{
     initialize_drawsurf, new_drawsurf_passes, prepare_drawsurf_assets, prepare_drawsurf_frame,
