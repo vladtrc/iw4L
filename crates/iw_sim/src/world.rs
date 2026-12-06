@@ -35,7 +35,19 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use weapon_iw4::WeaponCombatFacts;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    Hash,
+    PartialOrd,
+    Ord,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub struct Tick(pub u32);
 
 pub use playerstate_iw4::ClientId;
@@ -215,7 +227,9 @@ impl Default for SimState {
 }
 
 impl SimState {
-    pub fn flat_rows(&self) -> &FlatSimRows { &self.rows }
+    pub fn flat_rows(&self) -> &FlatSimRows {
+        &self.rows
+    }
 
     pub fn timeline(&self) -> &SimTimeline {
         &self.rows.timeline
@@ -558,6 +572,15 @@ impl SimState {
 
     pub(crate) fn bootstrap_ref(&self) -> &MatchBootstrap {
         &self.rows.bootstrap
+    }
+
+    pub fn bot_class_index_for_id(&self, class_id: crate::ClassId) -> Option<u8> {
+        self.rows
+            .bootstrap
+            .bot_classes
+            .iter()
+            .position(|def| def.id == class_id)
+            .and_then(|idx| u8::try_from(idx).ok())
     }
 
     pub fn game_mode_kind(&self) -> gamemode_iw4::GameModeKind {
@@ -1270,10 +1293,7 @@ impl SimState {
         &self,
         keep: impl Fn(&EntityCollisionCapabilities) -> bool,
     ) -> Vec<SimBrush> {
-        crate::collision_scene::model_movement_brushes(
-            &self.entity_collision_capabilities,
-            keep,
-        )
+        crate::collision_scene::model_movement_brushes(&self.entity_collision_capabilities, keep)
     }
 
     pub(crate) fn collision_revision(&self) -> u64 {
@@ -1298,7 +1318,8 @@ impl SimState {
         id: ScriptModelId,
     ) -> Option<&mut EntityCollisionCapabilities> {
         let owner = crate::AuthorityModelOwner::ScriptModel(id);
-        let index = self.entity_collision_capabilities
+        let index = self
+            .entity_collision_capabilities
             .binary_search_by_key(&owner, |row| row.owner)
             .ok()?;
         self.bump_collision_revision();
@@ -1319,7 +1340,8 @@ impl SimState {
 
     pub(crate) fn insert_collision_owner(&mut self, row: EntityCollisionCapabilities) {
         self.bump_collision_revision();
-        match self.entity_collision_capabilities
+        match self
+            .entity_collision_capabilities
             .binary_search_by_key(&row.owner, |have| have.owner)
         {
             Ok(index) => self.entity_collision_capabilities[index] = row,
@@ -1516,7 +1538,8 @@ impl SimState {
         input: movement_iw4::GroundTraceInput,
         contacts: &mut movement_iw4::recovery::ContactBuffer,
     ) -> movement_iw4::recovery::Coverage {
-        let linked: Vec<_> = self.entity_collision_capabilities
+        let linked: Vec<_> = self
+            .entity_collision_capabilities
             .iter()
             .flat_map(|row| row.solid_brushes().iter().cloned())
             .collect();
@@ -1549,8 +1572,7 @@ impl SimState {
         self.collision_runtime.set_commands(rows);
     }
     pub(crate) fn select_lagcomp_command(&mut self, client: ClientId, command_time: i32) {
-        self.collision_runtime
-            .select_command(client, command_time);
+        self.collision_runtime.select_command(client, command_time);
     }
 
     pub fn lagcomp_query_for(
@@ -1648,7 +1670,8 @@ impl SimState {
 
         match plan {
             LagcompPlan::CurrentAuthority { reason } => EntityCollisionSample {
-                rows: self.entity_collision_capabilities
+                rows: self
+                    .entity_collision_capabilities
                     .iter()
                     .map(EntityCollisionCapabilities::trace_geom)
                     .collect(),
@@ -1725,7 +1748,8 @@ impl SimState {
     ) -> Option<Vec<crate::bullet_collision::PlayerCollisionPose>> {
         use crate::match_state::ClientLifecycle;
 
-        let recorded = self.collision_runtime
+        let recorded = self
+            .collision_runtime
             .players
             .latest_poses()
             .map_or(&[][..], |(_, poses)| poses);
@@ -2145,18 +2169,17 @@ impl SimState {
             }
         });
         self.player_bodies.materialize_error = error;
-        self.collision_runtime
-            .players
-            .push_frame(HistoryFrame {
-                tick,
-                phase: HistoryPhase::PostMovement,
-                poses,
-            });
+        self.collision_runtime.players.push_frame(HistoryFrame {
+            tick,
+            phase: HistoryPhase::PostMovement,
+            poses,
+        });
     }
 
     pub fn record_entity_collision_history(&mut self, tick: Tick) {
         use crate::bullet_collision::{EntityCollisionEpoch, EntityCollisionFrame, HistoryPhase};
-        let rows = self.entity_collision_capabilities
+        let rows = self
+            .entity_collision_capabilities
             .iter()
             .map(|capabilities| {
                 let mut row = capabilities.trace_geom();
@@ -2180,7 +2203,8 @@ impl SimState {
         poses: Option<&[crate::bullet_collision::PlayerCollisionPose]>,
     ) -> crate::bullet_collision::TraceOutcome {
         use crate::bullet_collision::{BulletTraceQuery, TraceOutcome, trace_simulation_ray};
-        let geoms: Vec<_> = self.entity_collision_capabilities
+        let geoms: Vec<_> = self
+            .entity_collision_capabilities
             .iter()
             .map(EntityCollisionCapabilities::trace_geom)
             .collect();
@@ -2557,7 +2581,8 @@ impl SimState {
                     .as_ref()
                     .map(crate::AreaEntityWorldSnapshot::capture),
                 player_dobjs: Vec::new(),
-                entity_dobjs: self.entity_collision_capabilities
+                entity_dobjs: self
+                    .entity_collision_capabilities
                     .iter()
                     .filter(|capabilities| {
                         !capabilities.hidden

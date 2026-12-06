@@ -704,8 +704,7 @@ fn setup_console_registry(
     );
     register_if_absent(
         registry,
-        crate::CommandSpec::new("con_toggle")
-            .usage("con_toggle — open/close the overlay (debug)"),
+        crate::CommandSpec::new("con_toggle").usage("con_toggle — open/close the overlay (debug)"),
     );
     register_if_absent(
         registry,
@@ -1334,6 +1333,15 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 authority.is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
                 "match Playing",
             ),
+            WaitKind::MatchEnd => (
+                authority.is_some_and(|world| {
+                    matches!(
+                        world.0.phase(),
+                        sim::MatchPhase::Intermission | sim::MatchPhase::PostGame
+                    )
+                }),
+                "match ended",
+            ),
             WaitKind::Alive(client, life) => (
                 authority
                     .and_then(|world| world.0.client_meta(*client))
@@ -1360,7 +1368,12 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             dispatch.release();
         } else {
             hold.elapsed += time.delta_secs();
-            if !matches!(hold.until, WaitKind::Seconds(_)) && hold.elapsed >= WAIT_TIMEOUT_SECS {
+            let timeout = if matches!(hold.until, WaitKind::MatchEnd) {
+                3600.0
+            } else {
+                WAIT_TIMEOUT_SECS
+            };
+            if !matches!(hold.until, WaitKind::Seconds(_)) && hold.elapsed >= timeout {
                 let kind = hold.until.label();
                 abort_script_on_wait_timeout(
                     kind,
@@ -1438,14 +1451,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             let rss = asset_transport::process_resident_bytes()
                 .map(|bytes| format!(" rss_mib={}", bytes >> 20))
                 .unwrap_or(String::new());
-            let facts = mark_match_facts(
-                authority,
-                clock,
-                presented,
-                local,
-                adopted,
-                client_clock,
-            );
+            let facts = mark_match_facts(authority, clock, presented, local, adopted, client_clock);
             let line = format!(
                 "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{facts}",
                 std::process::id(),

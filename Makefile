@@ -10,7 +10,7 @@ endif
 GOAL := $(firstword $(MAKECMDGOALS))
 ARGS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
 
-.PHONY: map export-gltf play render bench bench-load-session bench-live bench-overhead bench-perf menu menu-shots scenario chaos lifecycle-all lifecycle-swap lifecycle-replace lifecycle-play-in lifecycle-demo-out lifecycle-demo-map launcher deploy logs loc clean help
+.PHONY: map arena export-gltf play render bench bench-load-session bench-live bench-overhead bench-perf menu menu-shots scenario chaos lifecycle-all lifecycle-swap lifecycle-replace lifecycle-play-in lifecycle-demo-out lifecycle-demo-map launcher deploy logs loc clean help
 .PHONY: build-windows setup-windows release publish github-release
 .PHONY: mr publish-check approved perf-compare
 .PHONY: $(ARGS)
@@ -92,6 +92,22 @@ require-games:
 # ZONE= is the colon escape hatch: GNU make parses `iw5:mp_overwatch` as a
 # pattern rule (`target pattern contains no '%'`). `make map mp_boneyard` still
 # uses ARGS. ZONE wins if both are set.
+# Fast headless 1v1 Rust FFA Intervention sniper match between two registered BotBrains:
+#   make arena A=default B=default [SCORE=1500] [TIME_MIN=10] [SEED=1] [CLASS=rust_sniper] [ARENA_ZONE=mp_rust]
+# Note: in MW2 Free-for-All, 1 kill = 50 points (SCORE=1500 => 30 kills, SCORE=500 => 10 kills).
+A ?= default
+B ?= default
+NAME_A ?= $(A)_1
+NAME_B ?= $(B)_2
+SCORE ?= 1500
+TIME_MIN ?= 10
+SEED ?= 1
+CLASS ?= rust_sniper
+ARENA_ZONE ?= mp_rust
+
+arena: require-games
+	cd $(ROOT) && IW4L_FAST_TICK=1 IW4L_BOT_CLASS=$(CLASS) IW4L_BOT_SEED=$(SEED) IW4L_SCRIPT_DVARS="set scr_dm_scorelimit $(SCORE); set scr_dm_timelimit $(TIME_MIN)" $(CARGO) run $(PROFILE_ARG) -p launcher -- --gametype dm serve $(ARENA_ZONE) --cmds 'wait world; force_match_start; bot add 1 brain=$(A) name=$(NAME_A); bot add 1 brain=$(B) name=$(NAME_B); wait match_end; bot stats; quit'
+
 map: require-games
 	@test -n "$(or $(ZONE),$(ARGS))" || { echo "usage: make map <zone>   e.g. make map mp_boneyard"; echo "       make map ZONE=iw5:mp_overwatch   (colon is a make pattern)"; exit 1; }
 	cd $(ROOT) && $(CARGO) run $(PROFILE_ARG) -p launcher -- $(GAMETYPE_ARG) map $(or $(ZONE),$(ARGS)) $(CMDS_ARG)
@@ -337,6 +353,7 @@ help:
 	@echo "make play <demo>  play iw4l-artifacts/demos/<demo>.iw4ldemo, then quit"
 	@echo "                  ZONE= overrides header"
 	@echo "                  CMDS='wait world; wait 5s; quit' mid-play"
+	@echo "make arena [A=default] [B=default] [SCORE=1500] [TIME_MIN=10] [SEED=1]  fast headless 1v1 Rust FFA match"
 	@echo "make render <clip> render a Library clip to iw4l-artifacts/renders/<clip>.mp4 [FPS=60]"
 	@echo "make bench <demo>  the bench: map-load breakdown, frame time by span,"
 	@echo "                  render/GPU/work counters; printed at exit, written to"

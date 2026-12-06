@@ -15,7 +15,9 @@ use crate::weapon_content;
 use render_frontend::adapters::anim::dyn_ent::{DynEntPhysClip, DynEntPhysWorld};
 use render_frontend::prepare::scene::camera::SimCamera;
 use render_frontend::prepare::scene::world::{WorldScene, world_scene_from_draw};
-use render_frontend::presentation_fx::{PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers};
+use render_frontend::presentation_fx::{
+    PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers,
+};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -2069,11 +2071,14 @@ impl MatchPlayerBootstrap<'_> {
                     gamemode_iw4::GameModeKind::Demolition => 0,
                     _ => sim::FFA.score_limit,
                 }),
-            time_limit_ms: match kind {
-                gamemode_iw4::GameModeKind::Domination => gamemode_iw4::dom::TIME_LIMIT_MS,
-                gamemode_iw4::GameModeKind::Demolition => gamemode_iw4::dd::TIME_LIMIT_MS,
-                _ => sim::FFA.time_limit_ms,
-            },
+            time_limit_ms: std::env::var("IW4L_TIME_LIMIT_MS")
+                .ok()
+                .and_then(|s| s.parse().ok())
+                .unwrap_or(match kind {
+                    gamemode_iw4::GameModeKind::Domination => gamemode_iw4::dom::TIME_LIMIT_MS,
+                    gamemode_iw4::GameModeKind::Demolition => gamemode_iw4::dd::TIME_LIMIT_MS,
+                    _ => sim::FFA.time_limit_ms,
+                }),
             allow_debug_actions,
             intermission_view: map.intermission_view,
             airstrike_height: map.airstrike_height,

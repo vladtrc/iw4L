@@ -1,6 +1,21 @@
 use frame::ClassPreset;
 
 pub(super) const SHOWCASE: &[ClassPreset] = &[
+    ClassPreset {
+        name: "rust_sniper",
+        primary: "iw4:weapon/cheytac_mp",
+        primary_attachments: &["fmj"],
+        secondary: "iw4:weapon/coltanaconda_mp",
+        secondary_attachments: &["tactical"],
+        lethal: "iw4:weapon/throwingknife_mp",
+        tactical: "iw4:weapon/flash_grenade_mp",
+        perks: [
+            "specialty_fastreload",
+            "specialty_bulletdamage",
+            "specialty_heartbreaker",
+        ],
+        deathstreak: "specialty_copycat",
+    },
     #[cfg(feature = "t5")]
     ClassPreset {
         name: "ballistic_knife",

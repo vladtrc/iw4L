@@ -223,14 +223,27 @@ impl NativeFrameLoop {
         boundaries.merge(lifecycle);
         self.spans.end_preupdate();
         let has_runtime = self.has_runtime;
-        clocks.begin_fixed_steps();
-        while clocks.next_fixed_step() {
+        let fast_tick = main.frame.headless
+            && main.frame.in_match()
+            && main.frame.bot_navigation_ready.0.state == frame::ReadinessState::Ready
+            && std::env::var_os("IW4L_FAST_TICK").is_some_and(|v| v != "0" && !v.is_empty());
+        if fast_tick {
             main.frame.time_fixed = clocks.fixed;
             main.frame.time = clocks.fixed.sample();
             if has_runtime {
                 crate::frame_schedule::fixed_update(main);
             }
             main.frame.messages_ready = true;
+        } else {
+            clocks.begin_fixed_steps();
+            while clocks.next_fixed_step() {
+                main.frame.time_fixed = clocks.fixed;
+                main.frame.time = clocks.fixed.sample();
+                if has_runtime {
+                    crate::frame_schedule::fixed_update(main);
+                }
+                main.frame.messages_ready = true;
+            }
         }
         main.frame.time_fixed = clocks.fixed;
         main.frame.time = clocks.scaled.sample();
@@ -265,7 +278,11 @@ impl NativeFrameLoop {
             .update(&main.frame, &mut main.scene, &mut main.render);
         self.spans.begin_postupdate();
         self.projection.publish(&mut main.frame, &mut main.scene);
-        render_frontend::presentation_anim::occupancy::capture_film_frame(&main.scene, &main.net, &mut main.anim);
+        render_frontend::presentation_anim::occupancy::capture_film_frame(
+            &main.scene,
+            &main.net,
+            &mut main.anim,
+        );
         self.overlay_screen
             .update(&main.frame, &main.net, &mut main.ui);
         self.audio_submission

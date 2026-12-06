@@ -1,6 +1,8 @@
 use playerstate_iw4::UserCmd;
 use sim::{ClientId, ClientLifecycle};
 
+use crate::brain::{BotBrain, BrainContext};
+use crate::brains::DEFAULT_BRAIN;
 use crate::intent::{BotIntent, MotorReport, MoveMode, PathOutcome};
 use crate::memory::Memory;
 use crate::motor::Motor;
@@ -65,6 +67,30 @@ pub struct HostController {
     progress_origin: Option<[f32; 3]>,
     progress_tick: u32,
     escape: Option<([f32; 3], u32)>,
+}
+
+impl BotBrain for HostController {
+    fn kind(&self) -> &'static str {
+        DEFAULT_BRAIN
+    }
+
+    fn focus_target(&self) -> Option<ClientId> {
+        HostController::focus_target(self)
+    }
+
+    fn on_inactive(&mut self) {
+        self.cancel_navigation();
+    }
+
+    fn think(&mut self, ctx: &mut BrainContext<'_>) -> UserCmd {
+        self.drive_nav(
+            ctx.obs,
+            &mut ctx.world,
+            ctx.nav,
+            ctx.astar_budget,
+            ctx.dt_ms,
+        )
+    }
 }
 
 impl HostController {

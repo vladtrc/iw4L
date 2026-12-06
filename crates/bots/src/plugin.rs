@@ -4,6 +4,7 @@ use futures_lite::future;
 use net::{AUTHORITY_MS, NetState, look_angles_from_degrees};
 use sim::{ClientAction, ClientLifecycle, SimWorld, Tick};
 
+use crate::brain::BrainContext;
 use crate::nav::{self, NAV_HULL, NAV_SCHEMA, NavGraph};
 use crate::query::{Budgeted, TraceBudget};
 use crate::roster::{
@@ -133,9 +134,7 @@ fn drain_bot_add_queue(net: &NetState, bots: &mut BotsState) {
     }
     for request in requests {
         let count = request.count;
-        let added = bots
-            .roster
-            .add_bots(count, &taken, request.dummy, request.side);
+        let added = bots.roster.add_bot_request(&request, &taken);
         if added.len() < count as usize {
             diag::warn!(
                 Sim,
@@ -145,7 +144,8 @@ fn drain_bot_add_queue(net: &NetState, bots: &mut BotsState) {
         }
         diag::info!(
             Sim,
-            "bots: add {count} (dummy={}) → clients {:?}",
+            "bots: add {count} (brain={} dummy={}) → clients {:?}",
+            request.brain.as_deref().unwrap_or(crate::DEFAULT_BRAIN),
             request.dummy,
             added.iter().map(|id| id.0).collect::<Vec<_>>()
         );
@@ -207,7 +207,15 @@ fn boot_bots(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
             );
             continue;
         }
-        let index = default_class_index(seed, bot.id, bot.class_picks);
+        let index = pick_bot_class_index(
+            &world.0,
+            seed,
+            bot.id,
+            bot.class_picks,
+            bot.fixed_class
+                .as_deref()
+                .or(bots.roster.locked_class.as_deref()),
+        );
         let queued = [
             net.action_inbox.push(bot.id, ClientAction::JoinMatch),
             team.map_or(Ok(()), |team| {
@@ -226,7 +234,7 @@ fn boot_bots(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
             net.action_inbox.push(
                 bot.id,
                 ClientAction::SetName {
-                    name: entity_iw4::pack_client_state_name(bot.name),
+                    name: entity_iw4::pack_client_state_name(&bot.name),
                 },
             ),
         ];
@@ -347,6 +355,7 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
     let count = bots.roster.bots.len();
     let start = (net.authority_clock.tick as usize / 2) % count.max(1);
     let seed = bots.roster.seed;
+    let locked_class = bots.roster.locked_class.clone();
     for offset in 0..count {
         let bot = &mut bots.roster.bots[(start + offset) % count];
         let Some(meta) = snapshot.meta.for_client(bot.id) else {
@@ -354,13 +363,19 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
         };
         if meta.lifecycle != ClientLifecycle::Alive {
             if let Some(brain) = bot.brain.as_mut() {
-                brain.cancel_navigation();
+                brain.on_inactive();
             }
             continue;
         }
         if bot.class_picked_in != Some(meta.life_sequence) {
             bot.class_picked_in = Some(meta.life_sequence);
-            let index = default_class_index(seed, bot.id, bot.class_picks);
+            let index = pick_bot_class_index(
+                &world.0,
+                seed,
+                bot.id,
+                bot.class_picks,
+                bot.fixed_class.as_deref().or(locked_class.as_deref()),
+            );
             match net
                 .action_inbox
                 .push(bot.id, ClientAction::ChooseDefaultClass { index })
@@ -393,13 +408,14 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
             else {
                 continue;
             };
-            let mut cmd = brain.drive_nav(
-                &obs,
-                &mut queried,
-                Some(&bots.nav.graph),
-                &mut astar,
-                AUTHORITY_MS,
-            );
+            let mut ctx = BrainContext {
+                obs: &obs,
+                world: &mut queried,
+                nav: Some(&bots.nav.graph),
+                astar_budget: &mut astar,
+                dt_ms: AUTHORITY_MS,
+            };
+            let mut cmd = brain.think(&mut ctx);
             cmd.server_time = net.authority_clock.time_ms;
             cmd
         } else {
@@ -647,6 +663,29 @@ fn bake_navigation(
     };
     *graph = nav::bake_seeded(collision, bounds, digest, seeds);
     graph.generation = generation;
+}
+
+fn pick_bot_class_index(
+    world: &SimWorld,
+    seed: u64,
+    client: sim::ClientId,
+    pick: u32,
+    preset_name: Option<&str>,
+) -> u8 {
+    if let Some(name) = preset_name {
+        if let Some(showcase_idx) = frame::showcase_classes()
+            .iter()
+            .position(|preset| preset.name.eq_ignore_ascii_case(name))
+            && let Some(index) = world.bot_class_index_for_id(sim::ClassId(showcase_idx as u32))
+        {
+            return index;
+        }
+        diag::warn!(
+            Sim,
+            "bots: class preset `{name}` not found or locked; falling back to random default class"
+        );
+    }
+    default_class_index(seed, client, pick)
 }
 
 fn aim_viewangles(from: [f32; 3], target: [f32; 3]) -> [f32; 3] {

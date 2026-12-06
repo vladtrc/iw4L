@@ -1,0 +1,49 @@
+use crate::brain::BotBrain;
+use crate::controller::HostController;
+
+/// Default built-in bot brain identifier.
+pub const DEFAULT_BRAIN: &str = "default";
+
+/// Registration entry for a selectable [`BotBrain`] implementation.
+#[derive(Clone, Copy)]
+pub struct BrainSpec {
+    pub id: &'static str,
+    pub summary: &'static str,
+    pub build: fn(u64) -> Box<dyn BotBrain>,
+}
+
+fn build_default(seed: u64) -> Box<dyn BotBrain> {
+    Box::new(HostController::new(seed))
+}
+
+/// All registered bot brains available to `bot add ... brain=<id>` and `iw4l arena`.
+///
+/// Contestants add their own module under `crates/bots/src/brains/<slug>.rs`
+/// (or `<slug>/mod.rs`) implementing [`BotBrain`], and register one `BrainSpec`
+/// entry here.
+pub const REGISTRY: &[BrainSpec] = &[BrainSpec {
+    id: DEFAULT_BRAIN,
+    summary: "Built-in IW4L HostController baseline",
+    build: build_default,
+}];
+
+/// Instantiate a registered brain by identifier (case-insensitive).
+pub fn create_brain(id: &str, seed: u64) -> Option<Box<dyn BotBrain>> {
+    REGISTRY
+        .iter()
+        .find(|spec| spec.id.eq_ignore_ascii_case(id))
+        .map(|spec| (spec.build)(seed))
+}
+
+/// Return the canonical identifier for `id` if it is registered.
+pub fn resolve_brain_id(id: &str) -> Option<&'static str> {
+    REGISTRY
+        .iter()
+        .find(|spec| spec.id.eq_ignore_ascii_case(id))
+        .map(|spec| spec.id)
+}
+
+/// All registered brain identifiers in registry order.
+pub fn brain_ids() -> Vec<&'static str> {
+    REGISTRY.iter().map(|spec| spec.id).collect()
+}

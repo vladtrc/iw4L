@@ -1,3 +1,5 @@
+mod brain;
+pub mod brains;
 mod controller;
 mod intent;
 mod memory;
@@ -12,12 +14,16 @@ mod task;
 pub mod unique_loadout;
 mod weapon;
 
+pub use brain::{BotBrain, BrainContext, encode_viewangles};
+pub use brains::{
+    BrainSpec, DEFAULT_BRAIN, REGISTRY as BRAIN_REGISTRY, brain_ids, create_brain, resolve_brain_id,
+};
 pub use controller::HostController;
 pub use intent::{BotIntent, MotorReport, MoveMode, PathOutcome};
 pub use nav::{
     NAV_HULL, NAV_SCHEMA, NavEdge, NavGraph, PathError, RouteStep, RouteWork, SupportProbe,
-    TraversalKind, bake, bake_seeded, brush_bounds, find_route_resumable,
-    playable_bounds, roam_node, supported_walk,
+    TraversalKind, bake, bake_seeded, brush_bounds, find_route_resumable, playable_bounds,
+    roam_node, supported_walk,
 };
 pub use observation::{
     BotEvent, BotObservation, Contact, DEFAULT_OBJECTIVE_RADIUS, KnowledgeSource, ModeObjective,

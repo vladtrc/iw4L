@@ -1,4 +1,4 @@
-use bots::{BotsState, BotTpRequest, BotTpTarget, BotTpWhere};
+use bots::{BotAddRequest, BotTpRequest, BotTpTarget, BotTpWhere, BotsState};
 use net::NetState;
 use render_frontend::presentation_anim::RenderAnimState;
 use sim::{ClientAction, ClientId};
@@ -50,9 +50,88 @@ pub(crate) fn route_debug_feature_commands(
                 {
                     console.echo_line("bot: cheats are off");
                 }
-                Ok(BotVerb::Add(n)) => {
-                    bots.add_queue.push(n);
-                    console.echo_line(format!("bot: queued add {n}"));
+                Ok(BotVerb::Add {
+                    count,
+                    brain,
+                    name,
+                    class,
+                }) => {
+                    if let Some(ref b) = brain
+                        && bots::resolve_brain_id(b).is_none()
+                    {
+                        console.echo_line(format!(
+                            "bot add: unknown brain `{b}` (available: {})",
+                            bots::brain_ids().join(", ")
+                        ));
+                        continue;
+                    }
+                    bots.add_queue.push_configured(BotAddRequest {
+                        count,
+                        dummy: false,
+                        side: None,
+                        brain: brain.clone(),
+                        name: name.clone(),
+                        class: class.clone(),
+                    });
+                    console.echo_line(format!(
+                        "bot: queued add {count} (brain={})",
+                        brain.as_deref().unwrap_or(bots::DEFAULT_BRAIN)
+                    ));
+                }
+                Ok(BotVerb::Brains) => {
+                    for spec in bots::BRAIN_REGISTRY {
+                        let line = format!("bot brain: {} — {}", spec.id, spec.summary);
+                        println!("{line}");
+                        console.echo_line(line);
+                    }
+                }
+                Ok(BotVerb::Class(preset)) => {
+                    bots.roster.locked_class = preset.clone();
+                    match preset {
+                        Some(name) => {
+                            console.echo_line(format!("bot class: locked to `{name}`"));
+                        }
+                        None => {
+                            console.echo_line("bot class: unlocked (random showcase classes)");
+                        }
+                    }
+                }
+                Ok(BotVerb::Stats) => {
+                    let Some(authority) = net.authority_world.as_ref() else {
+                        console.echo_line("bot stats: no authority world");
+                        continue;
+                    };
+                    let scoreboard = authority.0.clients_scoreboard();
+                    let snapshot = authority
+                        .0
+                        .snapshot(sim::Tick(net.authority_clock.tick.saturating_sub(1)));
+                    let mut entries = Vec::new();
+                    for bot in &bots.roster.bots {
+                        let row = scoreboard
+                            .iter()
+                            .find(|(id, _)| *id == bot.id)
+                            .map(|(_, state)| state.clone())
+                            .unwrap_or_default();
+                        entries.push(serde_json::json!({
+                            "client_id": bot.id.0,
+                            "name": bot.name,
+                            "brain": bot.brain_id,
+                            "score": row.score,
+                            "kills": row.kills,
+                            "deaths": row.deaths,
+                        }));
+                    }
+                    let summary = serde_json::json!({
+                        "phase": format!("{:?}", authority.0.phase()),
+                        "tick": net.authority_clock.tick,
+                        "time_ms": net.authority_clock.time_ms,
+                        "score_limit": snapshot.meta.score_limit,
+                        "bots": entries,
+                    });
+                    let line = format!("ARENA_STATS {summary}");
+                    println!("{line}");
+                    diag::info!(Sim, "{line}");
+                    console.echo_line(line);
                 }
                 Ok(BotVerb::Kick(id)) => {
                     if let Some(authority) = net.authority_world.as_mut()
@@ -146,7 +225,9 @@ pub(crate) fn route_debug_feature_commands(
                         .unwrap_or(0);
                     hud.pending_splash.key = Some(key.clone());
                     hud.pending_splash.optional_number = optional;
-                    console.echo_line(format!("splash: queued `{key}` optional={optional} (slot 0)"));
+                    console.echo_line(format!(
+                        "splash: queued `{key}` optional={optional} (slot 0)"
+                    ));
                 }
             },
 
@@ -278,7 +359,7 @@ pub fn register_feature_commands(registry: &mut crate::ConsoleRegistry, maps: &[
         ),
         (
             "bot",
-            "bot add [N] | kick <id> | dummy [N] [enemy|friendly] | hold [on|off] | give <id> <weapon> [att...] [camo=<name>] | fire [all|<id>] | tp all|<id> above <h> | tp all|<id> <x> <y> <z>",
+            "bot add [N] [brain=<id>] [name=<label>] [class=<preset>] | brains | class <preset|random> | stats | kick <id> | dummy [N] [enemy|friendly] | hold [on|off] | give <id> <weapon> [att...] [camo=<name>] | fire [all|<id>] | tp all|<id> above <h> | tp all|<id> <x> <y> <z>",
         ),
         (
             "menu",
@@ -300,11 +381,19 @@ pub fn register_feature_commands(registry: &mut crate::ConsoleRegistry, maps: &[
     }
 }
 
-pub(crate) const BOT_USAGE: &str = "usage: bot add [N] | kick <id> | dummy [N] [enemy|friendly] | hold [on|off] | give <id> <weapon> [att...] [camo=<name>] | fire [all|<id>] | tp all|<id> above <h> | tp all|<id> <x> <y> <z> [yaw] [pitch]";
+pub(crate) const BOT_USAGE: &str = "usage: bot add [N] [brain=<id>] [name=<label>] [class=<preset>] | brains | class <preset|random> | stats | kick <id> | dummy [N] [enemy|friendly] | hold [on|off] | give <id> <weapon> [att...] [camo=<name>] | fire [all|<id>] | tp all|<id> above <h> | tp all|<id> <x> <y> <z> [yaw] [pitch]";
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum BotVerb {
-    Add(u32),
+    Add {
+        count: u32,
+        brain: Option<String>,
+        name: Option<String>,
+        class: Option<String>,
+    },
+    Brains,
+    Class(Option<String>),
+    Stats,
     Kick(ClientId),
     Dummy(u32),
     DummySide(u32, bots::BotSide),
@@ -326,13 +415,41 @@ pub(crate) fn parse_bot_args(args: &[String]) -> Result<BotVerb, String> {
             .map(|id| BotVerb::Kick(ClientId(id)))
             .map_err(|_| "usage: bot kick <id>".into()),
         "add" => {
-            let n = args
-                .get(1)
-                .and_then(|s| s.parse::<u32>().ok())
-                .unwrap_or(1)
-                .clamp(1, 16);
-            Ok(BotVerb::Add(n))
+            let mut count = 1u32;
+            let mut brain = None;
+            let mut name = None;
+            let mut class = None;
+            for (idx, arg) in args[1..].iter().enumerate() {
+                if let Some(val) = arg.strip_prefix("brain=") {
+                    brain = Some(val.to_owned());
+                } else if let Some(val) = arg.strip_prefix("name=") {
+                    name = Some(val.to_owned());
+                } else if let Some(val) = arg.strip_prefix("class=") {
+                    class = Some(val.to_owned());
+                } else if idx == 0
+                    && let Ok(n) = arg.parse::<u32>()
+                {
+                    count = n.clamp(1, 16);
+                } else {
+                    return Err(
+                        "usage: bot add [N] [brain=<id>] [name=<label>] [class=<preset>]".into(),
+                    );
+                }
+            }
+            Ok(BotVerb::Add {
+                count,
+                brain,
+                name,
+                class,
+            })
         }
+        "brains" => Ok(BotVerb::Brains),
+        "class" => match args.get(1).map(String::as_str) {
+            Some("random") | Some("none") | Some("off") => Ok(BotVerb::Class(None)),
+            Some(preset) => Ok(BotVerb::Class(Some(preset.to_owned()))),
+            None => Err("usage: bot class <preset|random>".into()),
+        },
+        "stats" => Ok(BotVerb::Stats),
         "dummy" => {
             if args.len() > 3 {
                 return Err("usage: bot dummy [N] [enemy|friendly]".into());
