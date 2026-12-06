@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 const PCM_LIMIT_BYTES: usize = 256 * 1024 * 1024;
+fn limit_bytes() -> usize {
+    if asset_transport::iwpack::recording() { 1024 * 1024 * 1024 } else { PCM_LIMIT_BYTES }
+}
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
@@ -15,7 +18,7 @@ pub struct PcmMemory {
 
 pub fn pcm_memory() -> PcmMemory {
     PcmMemory {
-        limit_bytes: PCM_LIMIT_BYTES,
+        limit_bytes: limit_bytes(),
         live_bytes: LIVE.load(Ordering::Acquire),
         peak_bytes: PEAK.load(Ordering::Relaxed),
         refused: REFUSED.load(Ordering::Relaxed),
@@ -29,7 +32,7 @@ impl PcmReservation {
     pub fn reserve(bytes: usize) -> Result<Self, crate::media::PcmError> {
         if let Ok(before) = LIVE.try_update(Ordering::AcqRel, Ordering::Relaxed, |live| {
             live.checked_add(bytes)
-                .filter(|&total| total <= PCM_LIMIT_BYTES)
+                .filter(|&total| total <= limit_bytes())
         }) {
             PEAK.fetch_max(before + bytes, Ordering::Relaxed);
             return Ok(Self(bytes));

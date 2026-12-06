@@ -1,6 +1,6 @@
 use fx_iw4::{
     FxElemType, FxRandomChannel, FxTrailEmittedVert, FxTrailSegmentDrawState, FxTrailVertex,
-    draw_elem_handler_present, elem_norm_time, sample_life_span_msec, sample_u16,
+    elem_norm_time, sample_life_span_msec, sample_u16,
     spark_fountain_cluster_draw_allows, spark_fountain_slot_for_handle, trail_compute_u,
     trail_emit_index_quad, trail_emit_segment_verts, trail_uncompress_basis, vec3_length_sq,
     vec3_normalize,
@@ -146,23 +146,6 @@ pub struct FxTrailMeshInstance {
 pub struct FxGenerateVertsOut {
     pub sprites: Vec<FxSpriteInstance>,
     pub trail_meshes: Vec<FxTrailMeshInstance>,
-    pub skipped_dormant: u32,
-    pub skipped_no_visual: u32,
-    pub skipped_null_handler: u32,
-
-    pub skipped_unsupported_type: u32,
-    pub skipped_cloud: u32,
-    pub skipped_spark_cloud: u32,
-    pub skipped_spark_fountain: u32,
-    pub skipped_model: u32,
-    pub skipped_omni_light: u32,
-    pub skipped_spot_light: u32,
-
-    pub skipped_other_type: u32,
-    pub skipped_no_lookup: u32,
-    pub skipped_stopped: u32,
-
-    pub skipped_no_trail_def: u32,
 
     pub spark_clouds: Vec<crate::spark::FxSparkCloudInstance>,
 
@@ -175,10 +158,6 @@ pub struct FxGenerateVertsOut {
     pub spot_lights: Vec<FxElemLightInstance>,
 
     pub models: Vec<FxModelInstance>,
-
-    pub spark_cloud_history_empty: u32,
-
-    pub spark_cloud_no_size1: u32,
 }
 
 #[derive(Clone, Debug)]
@@ -338,7 +317,6 @@ fn draw_effect_sprites(
         _ => return,
     };
     if (effect.status & FX_STATUS_DRAW_SKIP) != 0 {
-        out.skipped_stopped = out.skipped_stopped.saturating_add(1);
         return;
     }
 
@@ -418,26 +396,20 @@ fn draw_one_elem(
         return;
     };
     if elem.visual_count == 0 {
-        out.skipped_no_visual = out.skipped_no_visual.saturating_add(1);
         return;
     }
     if host.msec_now < elem.msec_begin {
-        out.skipped_dormant = out.skipped_dormant.saturating_add(1);
         return;
     }
     let death = elem.msec_begin.wrapping_add(elem.life_span_msec);
     if host.msec_now >= death {
-        out.skipped_dormant = out.skipped_dormant.saturating_add(1);
         return;
     }
 
     let Some(elem_ty) = FxElemType::from_u8(elem.elem_type) else {
-        out.skipped_unsupported_type = out.skipped_unsupported_type.saturating_add(1);
-        out.skipped_other_type = out.skipped_other_type.saturating_add(1);
         return;
     };
     if elem_ty.draw_elem_handler_is_null() {
-        out.skipped_null_handler = out.skipped_null_handler.saturating_add(1);
         return;
     }
     let age = host.msec_now.wrapping_sub(elem.msec_begin);
@@ -455,14 +427,11 @@ fn draw_one_elem(
                 Some(inst) if cloud_has_size(&inst.cloud) => {
                     out.clouds.push(inst);
                 }
-                _ => {
-                    out.skipped_cloud = out.skipped_cloud.saturating_add(1);
-                }
+                _ => {}
             }
             return;
         }
-        let _ = draw_elem_handler_present(elem.elem_type);
-        out.skipped_unsupported_type = out.skipped_unsupported_type.saturating_add(1);
+
         match elem_ty {
             FxElemType::SparkCloud => {
                 let effect = match host.effect_at(effect_slot) {
@@ -480,8 +449,6 @@ fn draw_one_elem(
                     life_msec: elem.life_span_msec,
                     elem_random_seed: seed,
                 }) else {
-                    out.spark_cloud_no_size1 = out.spark_cloud_no_size1.saturating_add(1);
-                    out.skipped_spark_cloud = out.skipped_spark_cloud.saturating_add(1);
                     return;
                 };
                 match crate::spark::build_spark_cloud_instance(
@@ -494,11 +461,7 @@ fn draw_one_elem(
                     size1,
                 ) {
                     Some(inst) => out.spark_clouds.push(inst),
-                    None => {
-                        out.spark_cloud_history_empty =
-                            out.spark_cloud_history_empty.saturating_add(1);
-                        out.skipped_spark_cloud = out.skipped_spark_cloud.saturating_add(1);
-                    }
+                    None => {}
                 }
             }
             FxElemType::SparkFountain => {
@@ -506,7 +469,6 @@ fn draw_one_elem(
                     .and_then(|s| host.spark_fountains.get(s));
                 let (ready, spark_n) = cluster.map(|c| (c.ready, c.spark_n)).unwrap_or((0, 0));
                 if !spark_fountain_cluster_draw_allows(ready, spark_n, i32::from(spark_n)) {
-                    out.skipped_spark_fountain = out.skipped_spark_fountain.saturating_add(1);
                     return;
                 }
                 let effect = match host.effect_at(effect_slot) {
@@ -516,7 +478,6 @@ fn draw_one_elem(
                 let Some((origin, cull_reach)) =
                     crate::spark_fountain::spark_fountain_reach(host, elem.spark_cloud_handle, age)
                 else {
-                    out.skipped_spark_fountain = out.skipped_spark_fountain.saturating_add(1);
                     return;
                 };
                 let ctx = elem_draw_context(effect, elem, handle, age, origin, cull_reach);
@@ -532,10 +493,7 @@ fn draw_one_elem(
                             inst.cloud.size0,
                             age,
                         );
-                        if cells.is_empty() {
-                            out.skipped_spark_fountain =
-                                out.skipped_spark_fountain.saturating_add(1);
-                        } else {
+                        if !cells.is_empty() {
                             out.fountains.push(FxFountainInstance {
                                 def_name: inst.def_name,
                                 catalog_index: inst.catalog_index,
@@ -545,9 +503,7 @@ fn draw_one_elem(
                             });
                         }
                     }
-                    _ => {
-                        out.skipped_spark_fountain = out.skipped_spark_fountain.saturating_add(1);
-                    }
+                    _ => {}
                 }
             }
             FxElemType::Model => {
@@ -558,7 +514,7 @@ fn draw_one_elem(
                 let ctx = world_elem_draw_context(effect, elem, handle, age);
                 match resolver.model(ctx) {
                     Some(model) if model.scale != 0.0 => out.models.push(model),
-                    _ => out.skipped_model = out.skipped_model.saturating_add(1),
+                    _ => {},
                 }
             }
             FxElemType::OmniLight | FxElemType::SpotLight => {
@@ -570,17 +526,10 @@ fn draw_one_elem(
                 match resolver.light(ctx) {
                     Some(inst) if inst.is_spot => out.spot_lights.push(inst),
                     Some(inst) => out.omni_lights.push(inst),
-                    None if elem_ty == FxElemType::SpotLight => {
-                        out.skipped_spot_light = out.skipped_spot_light.saturating_add(1);
-                    }
-                    None => {
-                        out.skipped_omni_light = out.skipped_omni_light.saturating_add(1);
-                    }
+                    None => {}
                 }
             }
-            _ => {
-                out.skipped_other_type = out.skipped_other_type.saturating_add(1);
-            }
+            _ => {}
         }
         return;
     }
@@ -598,7 +547,7 @@ fn draw_one_elem(
                 .contains(&dobj);
             out.sprites.push(sprite);
         }
-        None => out.skipped_no_lookup = out.skipped_no_lookup.saturating_add(1),
+        None => {},
     }
 }
 
@@ -637,7 +586,6 @@ fn draw_effect_trails(
             def_index,
         };
         let Some(trail_def) = resolver.trail_def(ctx, def_index) else {
-            out.skipped_no_trail_def = out.skipped_no_trail_def.saturating_add(1);
             handle = next;
             continue;
         };
@@ -666,7 +614,6 @@ fn generate_trail_verts(
         ..
     } = trail;
     if trail_def.visual_count == 0 {
-        out.skipped_no_visual = out.skipped_no_visual.saturating_add(1);
         return;
     }
     if first_elem == FX_TRAIL_HANDLE_NONE {
@@ -677,7 +624,6 @@ fn generate_trail_verts(
         || trail_def.inds.len() < 2
         || !trail_def.inds.len().is_multiple_of(2)
     {
-        out.skipped_no_trail_def = out.skipped_no_trail_def.saturating_add(1);
         return;
     }
 
@@ -727,7 +673,6 @@ fn generate_trail_verts(
     let mut last_norm = 1.0_f32;
     let mut segment_count: u16 = 0;
     let mut sample_handle = first_live;
-    let mut lookup_miss = false;
 
     while sample_handle != FX_TRAIL_HANDLE_NONE {
         let Some(slot) = trail_elem_slot_for_handle(sample_handle) else {
@@ -762,7 +707,6 @@ fn generate_trail_verts(
             elem_random_seed: seed,
         };
         let Some(visual) = resolver.trail_sample(sample_ctx) else {
-            lookup_miss = true;
             sample_handle = next;
             continue;
         };
@@ -833,10 +777,6 @@ fn generate_trail_verts(
         last_norm = norm_time;
         last_state = Some(state);
         sample_handle = next;
-    }
-
-    if lookup_miss {
-        out.skipped_no_lookup = out.skipped_no_lookup.saturating_add(1);
     }
 
     if segment_count > 1 {

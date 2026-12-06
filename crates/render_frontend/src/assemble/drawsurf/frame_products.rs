@@ -17,7 +17,6 @@ use super::material_runtime::{
     RuntimeProgramPort, RuntimeProgramRegistry, SurfaceSamplerInputs,
 };
 use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
-use render_frame::ShadowGeometryStreams;
 pub use render_frame::{
     FrameProduct, FrameProductKind, FrameProductStatus, FrameProductsSnapshot, MissingProductCause,
     ProductTarget, SpotShadowFrameSlot,
@@ -72,7 +71,6 @@ pub struct RenderFrameProducts {
 
     world_run_revision: u64,
 
-    pub last_bank_new: u8,
 }
 
 impl Default for RenderFrameProducts {
@@ -89,7 +87,6 @@ impl Default for RenderFrameProducts {
             write: 0,
             published: 0,
             world_run_revision: 0,
-            last_bank_new: 0,
         }
     }
 }
@@ -111,10 +108,8 @@ impl RenderFrameProducts {
         } else {
             b
         };
-        self.last_bank_new = 0;
         if Arc::strong_count(&self.banks[self.write]) > 1 {
             self.banks[self.write] = Arc::new(FrameProductsSnapshot::empty());
-            self.last_bank_new = 1;
         }
         let snap = Arc::get_mut(&mut self.banks[self.write]).expect("write bank is unique");
         snap.frame_id = 0;
@@ -228,131 +223,82 @@ pub(crate) fn admit_material_generation(
     }
 }
 
+/// Only the input-to-admitted row map persists beside the published product.
+/// Technique/refusal/geometry metadata belongs to the published snapshot.
 #[derive(Debug, Default)]
-struct ProductBindPersist {
-    generation: MaterialGenerationId,
+struct ProductCompaction {
     compact_seen: HashMap<LogicalInputKey, u32>,
     compact_remap: Vec<u32>,
-    compacted: bool,
-    compact_tech: Vec<TechType>,
-    last_refusals: Vec<render_frame::FrameMaterialRefusal>,
-    last_mask: u64,
-    last_has_codemesh: bool,
-    last_world_geometry_id: u64,
-    last_sun_near_n: usize,
 }
 
-impl ProductBindPersist {
-    fn prepare(&mut self, generation: MaterialGenerationId) {
-        self.generation = generation;
-    }
+fn compact_product_matches(
+    previous: &FrameProduct,
+    generation: MaterialGenerationId,
+    digest: u64,
+    tech_type: TechType,
+    target: ProductTarget,
+) -> bool {
+    previous.generation_id == generation
+        && previous.list_digest == digest
+        && previous.status == (FrameProductStatus::Ready { tech_type, target })
+        && previous.ordered_draws.len() == previous.draw_tech.len()
+}
 
-    fn remember_compacted(&mut self, product: &FrameProduct) {
-        self.compact_tech.clone_from(&product.draw_tech);
-        self.last_refusals.clone_from(&product.material_refusals);
-        self.last_mask = product.code_sampler_mask;
-        self.last_has_codemesh = product.has_codemesh;
-        self.last_world_geometry_id = product.world_geometry_id;
-        self.last_sun_near_n = product.sun_near_n;
-        self.compacted = true;
-    }
+fn restore_compact_metadata(product: &mut FrameProduct, previous: &FrameProduct) {
+    product.draw_tech.clone_from(&previous.draw_tech);
+    product.code_sampler_mask = previous.code_sampler_mask;
+    product.material_refusals.clone_from(&previous.material_refusals);
+    product.has_codemesh = previous.has_codemesh;
+    product.world_geometry_id = previous.world_geometry_id;
+    product.sun_near_n = previous.sun_near_n;
+    product.generation_id = previous.generation_id;
+    product.list_digest = previous.list_digest;
+    product.status = previous.status;
+}
 
-    fn restore_metadata(&self, product: &mut FrameProduct) {
-        product.draw_tech.clone_from(&self.compact_tech);
-        product.code_sampler_mask = self.last_mask;
-        product.material_refusals.clone_from(&self.last_refusals);
-        product.has_codemesh = self.last_has_codemesh;
-        product.world_geometry_id = self.last_world_geometry_id;
-        product.sun_near_n = self.last_sun_near_n;
-    }
-
-    fn restore_compacted(&self, product: &mut FrameProduct, previous: &FrameProduct) -> bool {
-        if !self.compacted || previous.ordered_draws.len() != self.compact_tech.len() {
-            return false;
-        }
-        product.ordered_draws.clone_from(&previous.ordered_draws);
-        self.restore_metadata(product);
-        true
-    }
-
+impl ProductCompaction {
     fn reuse_payload(
         &self,
         product: &mut FrameProduct,
-        generation_id: MaterialGenerationId,
-        list_digest: u64,
+        previous: &FrameProduct,
+        generation: MaterialGenerationId,
+        digest: u64,
         tech_type: TechType,
         target: ProductTarget,
     ) -> bool {
-        if !apply_payload_update(product, self) {
+        if !compact_product_matches(previous, generation, digest, tech_type, target)
+            || self.compact_remap.len() != product.ordered_draws.len()
+        {
             return false;
         }
-        product.generation_id = generation_id;
-        product.list_digest = list_digest;
-        product.status = FrameProductStatus::Ready { tech_type, target };
+        // Validate the entire retained mapping before overwriting any input.
+        // A refused reuse must leave the uncompacted inputs intact.
+        let mut n = 0;
+        for &slot in &self.compact_remap {
+            if slot as usize == n { n += 1; }
+        }
+        if n != previous.draw_tech.len() {
+            return false;
+        }
+        let mut filled = 0;
+        for (input, &slot) in self.compact_remap.iter().enumerate() {
+            if slot as usize == filled {
+                product.ordered_draws[filled] = product.ordered_draws[input];
+                filled += 1;
+            }
+        }
+        product.ordered_draws.truncate(filled);
+        restore_compact_metadata(product, previous);
         true
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CameraFillStamp {
-    static_membership: u64,
-    xmodel_membership: u64,
-    fx_membership: u64,
-    xmodel_payload: u64,
-    fx_payload: u64,
-    catalog: u64,
-    colour_tech: u8,
-    emissive_tech: u8,
-    dfog: bool,
-    sun_present: super::SunShadowReceivers,
-    distortion_enabled: bool,
-    distortion_sort_key: Option<u32>,
-    light_types_id: u64,
-    spot_lights_id: u64,
-}
-
-impl CameraFillStamp {
-    fn composition_eq(self, other: Self) -> bool {
-        self.static_membership == other.static_membership
-            && self.xmodel_membership == other.xmodel_membership
-            && self.fx_membership == other.fx_membership
-            && self.catalog == other.catalog
-            && self.colour_tech == other.colour_tech
-            && self.emissive_tech == other.emissive_tech
-            && self.dfog == other.dfog
-            && self.sun_present == other.sun_present
-            && self.distortion_enabled == other.distortion_enabled
-            && self.distortion_sort_key == other.distortion_sort_key
-            && self.light_types_id == other.light_types_id
-            && self.spot_lights_id == other.spot_lights_id
+fn content_digest(words: impl IntoIterator<Item = u64>) -> u64 {
+    let mut id = super::list::CONTENT_ID_SEED;
+    for word in words {
+        super::list::mix_content_id(&mut id, word);
     }
-
-    fn payload_eq(self, other: Self) -> bool {
-        self.xmodel_payload == other.xmodel_payload && self.fx_payload == other.fx_payload
-    }
-
-    fn digest(self) -> u64 {
-        let mut id = super::list::CONTENT_ID_SEED;
-        super::list::mix_content_id(&mut id, self.static_membership);
-        super::list::mix_content_id(&mut id, self.xmodel_membership);
-        super::list::mix_content_id(&mut id, self.fx_membership);
-        super::list::mix_content_id(&mut id, self.catalog);
-        super::list::mix_content_id(&mut id, u64::from(self.colour_tech));
-        super::list::mix_content_id(&mut id, u64::from(self.emissive_tech));
-        super::list::mix_content_id(&mut id, u64::from(self.dfog));
-        super::list::mix_content_id(&mut id, u64::from(self.sun_present.present));
-        for word in self.sun_present.unmatched.0 {
-            super::list::mix_content_id(&mut id, word);
-        }
-        super::list::mix_content_id(&mut id, u64::from(self.distortion_enabled));
-        super::list::mix_content_id(
-            &mut id,
-            self.distortion_sort_key.map_or(0, |k| u64::from(k) + 1),
-        );
-        super::list::mix_content_id(&mut id, self.light_types_id);
-        super::list::mix_content_id(&mut id, self.spot_lights_id);
-        id
-    }
+    id
 }
 
 fn light_types_id(types: &[u8]) -> u64 {
@@ -447,34 +393,6 @@ fn fill_vis_in_place(buf: &mut Vec<u8>, n: usize) {
     }
 }
 
-fn apply_payload_update(product: &mut FrameProduct, persist: &ProductBindPersist) -> bool {
-    let merged_len = product.ordered_draws.len();
-    if persist.compacted && persist.compact_remap.len() == merged_len {
-        let expect = persist.compact_tech.len();
-        let mut filled = 0usize;
-        for (input, &compact) in persist.compact_remap.iter().enumerate() {
-            let slot = compact as usize;
-            if slot != filled {
-                continue;
-            }
-            let Some(src) = product.ordered_draws.get(input).copied() else {
-                return false;
-            };
-            let Some(dst) = product.ordered_draws.get_mut(slot) else {
-                return false;
-            };
-            *dst = src;
-            filled += 1;
-        }
-        if filled == expect {
-            product.ordered_draws.truncate(persist.compact_tech.len());
-            persist.restore_metadata(product);
-            return true;
-        }
-    }
-    false
-}
-
 #[derive(Clone, Copy)]
 struct ProductTechniquePolicy<'a> {
     base: TechType,
@@ -519,37 +437,12 @@ impl ProductTechniquePolicy<'_> {
 
 struct ProductListWriter<'a> {
     product: &'a mut FrameProduct,
-    persist: &'a mut ProductBindPersist,
+    persist: &'a mut ProductCompaction,
     catalog: &'a RuntimeMaterialCatalog,
     prepared: &'a PreparedMaterialTable,
 }
 
 impl ProductListWriter<'_> {
-    fn apply_camera(
-        &mut self,
-        generation_id: MaterialGenerationId,
-        policy: ProductTechniquePolicy<'_>,
-        target: ProductTarget,
-        composition_digest: u64,
-        reuse_compact: bool,
-    ) {
-        let tech_type = policy.base;
-        let product = &mut *self.product;
-        let persist = &mut *self.persist;
-        if reuse_compact
-            && persist.reuse_payload(
-                product,
-                generation_id,
-                composition_digest,
-                tech_type,
-                target,
-            )
-        {
-            return;
-        }
-        self.fill(generation_id, policy, target, composition_digest);
-    }
-
     fn compact(&mut self, policy: ProductTechniquePolicy<'_>) {
         let product = &mut *self.product;
         let persist = &mut *self.persist;
@@ -663,7 +556,6 @@ impl ProductListWriter<'_> {
         self.product.list_digest = composition_digest;
         self.compact(policy);
         self.product.world_geometry_id = world_geometry_id(self.product);
-        self.persist.remember_compacted(self.product);
         self.product.status = FrameProductStatus::Ready { tech_type, target };
     }
     fn fill_dlight(
@@ -676,10 +568,8 @@ impl ProductListWriter<'_> {
         policy: ProductTechniquePolicy<'_>,
     ) {
         let light = &mut *self.product;
-        let persist = &mut *self.persist;
 
         light.begin_fill(COLOUR_MISSING);
-        persist.prepare(inputs.catalog_generation);
         if inputs.primary_lights.len() <= inputs.map_light_n {
             return;
         }
@@ -707,12 +597,11 @@ impl ProductListWriter<'_> {
                 }
             }
         }
-        self.apply_camera(
+        self.fill(
             colour.generation_id,
             policy,
             ProductTarget::Core3dViewColour,
             dlight_list_digest(colour.list_digest, inputs),
-            false,
         );
     }
 }
@@ -729,22 +618,35 @@ pub(crate) fn frame_product_kind_for_camera_region(region: Option<u8>) -> Option
     }
 }
 
-fn merge_draw_lanes(out: &mut Vec<RetainedDrawItem>, lanes: [&[RetainedDrawItem]; 3]) {
+fn merge_draw_lanes<'a>(
+    out: &mut Vec<RetainedDrawItem>,
+    static_rows: impl ExactSizeIterator<Item = &'a RetainedDrawItem>,
+    xmodel: &'a [RetainedDrawItem],
+    fx: &'a [RetainedDrawItem],
+) {
     out.clear();
-    out.reserve(lanes.iter().map(|lane| lane.len()).sum());
-    let mut cursors = [0usize; 3];
-    while let Some(lane_index) = next_merge_lane(lanes, &cursors) {
-        out.push(lanes[lane_index][cursors[lane_index]]);
-        cursors[lane_index] += 1;
+    out.reserve(static_rows.len() + xmodel.len() + fx.len());
+    let mut static_rows = static_rows.peekable();
+    let mut xmodel = xmodel.iter().peekable();
+    let mut fx = fx.iter().peekable();
+    while let Some(next) = next_merge_lane([
+        static_rows.peek().copied(),
+        xmodel.peek().copied(),
+        fx.peek().copied(),
+    ]) {
+        let item = match next {
+            0 => static_rows.next(),
+            1 => xmodel.next(),
+            _ => fx.next(),
+        };
+        out.push(*item.expect("selected merge lane is nonempty"));
     }
 }
 
-fn next_merge_lane(lanes: [&[RetainedDrawItem]; 3], cursors: &[usize; 3]) -> Option<usize> {
+fn next_merge_lane(lanes: [Option<&RetainedDrawItem>; 3]) -> Option<usize> {
     let mut next: Option<(usize, (u64, u32))> = None;
-    for (lane_index, lane) in lanes.iter().enumerate() {
-        let Some(item) = lane.get(cursors[lane_index]) else {
-            continue;
-        };
+    for (lane_index, item) in lanes.into_iter().enumerate() {
+        let Some(item) = item else { continue };
         let key = (
             item.key,
             super::retained_list::retained_draw_order_tie(&item.kind),
@@ -907,10 +809,9 @@ pub struct CameraProducts {
     emissive: FrameProduct,
     distortion: FrameProduct,
     light: FrameProduct,
-    colour_persist: ProductBindPersist,
-    emissive_persist: ProductBindPersist,
-    light_persist: ProductBindPersist,
-    last_fill: Option<CameraFillStamp>,
+    colour_persist: ProductCompaction,
+    emissive_persist: ProductCompaction,
+    light_persist: ProductCompaction,
 }
 
 impl Default for CameraProducts {
@@ -920,10 +821,9 @@ impl Default for CameraProducts {
             emissive: FrameProduct::missing(FrameProductKind::Emissive),
             distortion: FrameProduct::missing(FrameProductKind::Distortion),
             light: FrameProduct::missing(FrameProductKind::Light),
-            colour_persist: ProductBindPersist::default(),
-            emissive_persist: ProductBindPersist::default(),
-            light_persist: ProductBindPersist::default(),
-            last_fill: None,
+            colour_persist: ProductCompaction::default(),
+            emissive_persist: ProductCompaction::default(),
+            light_persist: ProductCompaction::default(),
         }
     }
 }
@@ -931,44 +831,15 @@ impl Default for CameraProducts {
 #[derive(Debug)]
 pub struct SunProduct {
     product: FrameProduct,
-    persist: ProductBindPersist,
-    last_stamp: Option<SunPackStamp>,
-    last_packed: Option<Arc<[ShadowGeometryStreams; 2]>>,
+    persist: ProductCompaction,
 }
 
 impl Default for SunProduct {
     fn default() -> Self {
         Self {
             product: FrameProduct::missing(FrameProductKind::SunShadow),
-            persist: ProductBindPersist::default(),
-            last_stamp: None,
-            last_packed: None,
+            persist: ProductCompaction::default(),
         }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SunPackStamp {
-    membership: u64,
-    catalog: u64,
-    world_verts: u32,
-    world_range_n: usize,
-    smodel_range_n: usize,
-    xmodel_topology: u64,
-    xmodel_range_n: usize,
-}
-
-impl SunPackStamp {
-    fn digest(self) -> u64 {
-        let mut id = super::list::CONTENT_ID_SEED;
-        super::list::mix_content_id(&mut id, self.membership);
-        super::list::mix_content_id(&mut id, self.catalog);
-        super::list::mix_content_id(&mut id, u64::from(self.world_verts));
-        super::list::mix_content_id(&mut id, self.world_range_n as u64);
-        super::list::mix_content_id(&mut id, self.smodel_range_n as u64);
-        super::list::mix_content_id(&mut id, self.xmodel_topology);
-        super::list::mix_content_id(&mut id, self.xmodel_range_n as u64);
-        id
     }
 }
 
@@ -982,75 +853,39 @@ fn caster_membership(draws: &[RetainedDrawItem], sun_near_n: usize) -> u64 {
     id
 }
 
-fn try_reuse_sun_pack(
-    product: &mut FrameProduct,
-    persist: &ProductBindPersist,
-    last_stamp: Option<SunPackStamp>,
-    stamp: SunPackStamp,
-    last_packed: &Option<Arc<[ShadowGeometryStreams; 2]>>,
-    generation_id: MaterialGenerationId,
-) -> bool {
-    if last_stamp != Some(stamp) {
-        return false;
-    }
-    let Some(packed) = last_packed.clone() else {
-        return false;
-    };
-    if !persist.reuse_payload(
-        product,
-        generation_id,
-        stamp.digest(),
-        TechType(super::SUN_SHADOW_CASTER_TECH),
-        ProductTarget::SunShadowFallbackAtlas,
-    ) {
-        return false;
-    }
-    product.sun_packed = Some(packed);
-    true
-}
-
 #[derive(Debug)]
 pub struct SpotProduct {
     product: FrameProduct,
-    persist: ProductBindPersist,
-    last_stamp: Option<SpotFillStamp>,
-    last_pack_id: Option<u64>,
-    last_packed: Vec<Arc<ShadowGeometryStreams>>,
+    persist: ProductCompaction,
 }
 
 impl Default for SpotProduct {
     fn default() -> Self {
         Self {
             product: FrameProduct::missing(FrameProductKind::SpotShadow),
-            persist: ProductBindPersist::default(),
-            last_stamp: None,
-            last_pack_id: None,
-            last_packed: Vec::new(),
+            persist: ProductCompaction::default(),
         }
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct SpotFillStamp {
-    membership: u64,
-    catalog: u64,
-    slot_n: usize,
+struct ResidentSunBsp {
+    words: Vec<u32>,
+    all_cells: bool,
+    sun_light: Option<u8>,
+    rows: SunShadowCasterPlan,
 }
 
-impl SpotFillStamp {
-    fn digest(self) -> u64 {
-        let mut id = super::list::CONTENT_ID_SEED;
-        super::list::mix_content_id(&mut id, self.membership);
-        super::list::mix_content_id(&mut id, self.catalog);
-        super::list::mix_content_id(&mut id, self.slot_n as u64);
-        id
-    }
+struct ResidentSunRows {
+    world: u64,
+    catalog: MaterialGenerationId,
+    smodels: super::retained_list::ResidentSunSmodels,
+    bsp: Option<ResidentSunBsp>,
 }
 
 #[derive(Default)]
 pub(crate) struct StaticSunCasters {
     partitions: Option<[super::SunShadowCasterPlan; 2]>,
-    visibility_counts: [usize; 4],
+    resident: Option<ResidentSunRows>,
 }
 
 pub(crate) fn bake_static_sun_shadow_casters_into(
@@ -1073,7 +908,6 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
         surface_vis: sun_surface_vis,
         smodel_vis: sun_smodel_vis,
         frustum_draw_msb: sun_frustum_draw_msb,
-        draw_cell_n: sun_draw_cell_n,
     } = sun_staging;
     let (Some(sun_frame), Some(scene), Some(world_plan), Some(smodel_plan)) =
         (frame.sun_shadow, scene, world_plan, smodel_plan)
@@ -1083,11 +917,8 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
     if let Some(cull) = scene.cull.as_ref() {
         let surf_n = cull.surface_materials.len();
         let smodel_n = cull.smodel_vis.len().max(cull.dpvs.smodel_bounds.len());
-        fill_vis_in_place(&mut sun_surface_vis[0], surf_n);
-        fill_vis_in_place(&mut sun_surface_vis[1], surf_n);
         fill_vis_in_place(&mut sun_smodel_vis[0], smodel_n);
         fill_vis_in_place(&mut sun_smodel_vis[1], smodel_n);
-        *sun_draw_cell_n = 0;
         let planes0 = sun_frame.partitions[0].clip_planes;
         let planes1 = sun_frame.partitions[1].clip_planes;
         let lod_origin_eye = camera_view.map(|view| view.inverse().transform_point3(Vec3::ZERO));
@@ -1110,19 +941,71 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
         };
         let cell_vis = cull.cell_vis.as_slice();
         let cell_vis_all = cull.cell_vis_all;
+        let catalog = &generation.catalog;
+        let catalog_id = catalog.generation_id();
+        if staged.resident.as_ref().is_none_or(|rows| {
+            rows.world != scene.products_id || rows.catalog != catalog_id
+        }) {
+            staged.resident = Some(ResidentSunRows {
+                world: scene.products_id,
+                catalog: catalog_id,
+                smodels: super::retained_list::ResidentSunSmodels::new(
+                    smodel_plan, catalog, smodel_lighting,
+                ),
+                bsp: None,
+            });
+        }
+        let resident = staged.resident.as_mut().expect("resident sun rows");
+        // Atlas/portal instances use their original world-specific visibility
+        // and placement rules. The root world has one ordinary authored surface
+        // table, which the GPU can cull independently for both cascades.
+        let root_resident = cull.cell_vis_world == 0 && cull.atlas_layers.is_empty()
+            && scene.portal_view.is_none();
+        if root_resident
+            && resident.bsp.as_ref().is_none_or(|bsp| {
+                bsp.words != cell_vis || bsp.all_cells != cell_vis_all
+                    || bsp.sun_light != scene.active_sun_light
+            })
+        {
+            // Capture all authored caster surfaces in the same caster cells
+            // as the old per-partition DPVS path, without clipping by camera.
+            // The actual cascade clipping is performed in the unified GPU pass.
+            let mut broad = vec![0; surf_n];
+            crate::prepare::scene::cull::add_world_surfaces_frustum_only(
+                dpvs, &[], cell_vis, cell_vis_all, &mut broad, &mut [],
+                &mut sun_frustum_draw_msb[0],
+            );
+            let rows = super::retained_list::bake_resident_sun_bsp(
+                &broad, cull, world_plan, catalog, &mut casters.bsp_ids,
+            );
+            resident.bsp = Some(ResidentSunBsp {
+                words: cell_vis.to_vec(),
+                all_cells: cell_vis_all,
+                sun_light: scene.active_sun_light,
+                rows,
+            });
+        }
+        let resident_bsp = if root_resident { resident.bsp.as_ref() } else { None };
+        let extra_brushes = super::retained_list::extra_bmodel_surfs_with_pose(
+            &cull.brush_models, &cull.capture.casters, &cull.bmodel_world_from_local,
+        ).next().is_some();
+        let exact_surface_vis = resident_bsp.is_none() || extra_brushes;
+        if exact_surface_vis {
+            fill_vis_in_place(&mut sun_surface_vis[0], surf_n);
+            fill_vis_in_place(&mut sun_surface_vis[1], surf_n);
+        } else {
+            sun_surface_vis.iter_mut().for_each(Vec::clear);
+        }
         let (surf_near, surf_far) = sun_surface_vis.split_at_mut(1);
         let (smodel_near, smodel_far) = sun_smodel_vis.split_at_mut(1);
         let (msb_near, msb_far) = sun_frustum_draw_msb.split_at_mut(1);
 
-        let buckets = super::retained_list::SmodelBucketBakeSrc {
-            lighting: smodel_lighting,
-        };
         let mut bsp_ids = std::mem::take(&mut casters.bsp_ids);
-        let mut smodel_ids = std::mem::take(&mut casters.smodel_ids);
         let mut bsp_ids_far = std::mem::take(&mut casters.bsp_ids_far);
-        let mut smodel_ids_far = std::mem::take(&mut casters.smodel_ids_far);
-        let catalog = &generation.catalog;
         let ramp = lod_ramp.args();
+        let bake = super::retained_list::SunShadowBake {
+            cull, world_plan, smodel_plan, catalog, smodel_rows: &resident.smodels,
+        };
 
         // Each partition owns its visibility -> LOD -> bake chain. Only the
         // final merge needs both results; intermediate joins serialize the chains.
@@ -1130,47 +1013,28 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
                               surface_vis: &mut Vec<u8>,
                               smodel_vis: &mut Vec<u8>,
                               frustum_msb: &mut Vec<u32>,
-                              bsp_ids: &mut Vec<u16>,
-                              smodel_ids: &mut Vec<u16>| {
-            let ramp = ramp.clone();
-            let (_, draw_cells) = crate::prepare::scene::cull::add_world_surfaces_frustum_only(
+                              bsp_ids: &mut Vec<u16>| {
+            crate::prepare::scene::cull::add_world_surfaces_frustum_only(
                 dpvs,
                 planes,
                 cell_vis,
                 cell_vis_all,
-                &mut surface_vis[surface_base..surface_base + surface_count],
+                if exact_surface_vis {
+                    &mut surface_vis[surface_base..surface_base + surface_count]
+                } else {
+                    &mut []
+                },
                 &mut smodel_vis[smodel_base..],
                 frustum_msb,
             );
-            if let Some(eye) = lod_origin_eye {
-                dpvs_iw4::cull_smodel_sun_shadow_vis(
-                    smodel_vis,
-                    &smodel_plan.shadow_draw_insts,
-                    eye.to_array(),
-                    ramp.scale_last,
-                );
-            }
-            let plan = super::retained_list::SunShadowBake::new(
-                cull,
-                &smodel_plan.shadow_draw_insts,
-                world_plan,
-                smodel_plan,
-                catalog,
-                buckets,
+            bake.bake(
+                surface_vis, smodel_vis, resident_bsp.map(|bsp| &bsp.rows),
+                lod_origin_eye, &ramp, bsp_ids,
             )
-            .bake(
-                Some(surface_vis),
-                Some(smodel_vis),
-                lod_origin_eye,
-                ramp,
-                bsp_ids,
-                smodel_ids,
-            );
-            (plan, draw_cells)
         };
         // Already executing on the frame compute pool; join the two fixed
         // partitions directly instead of allocating job and result vectors.
-        let ((near, draw0), (far, draw1)) = rayon::join(
+        let (near, far) = rayon::join(
             || {
                 bake_partition(
                     planes0.as_slice(),
@@ -1178,7 +1042,6 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
                     &mut smodel_near[0],
                     &mut msb_near[0],
                     &mut bsp_ids,
-                    &mut smodel_ids,
                 )
             },
             || {
@@ -1188,23 +1051,11 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
                     &mut smodel_far[0],
                     &mut msb_far[0],
                     &mut bsp_ids_far,
-                    &mut smodel_ids_far,
                 )
             },
         );
-        *sun_draw_cell_n = draw0.max(draw1);
         casters.bsp_ids = bsp_ids;
-        casters.smodel_ids = smodel_ids;
         casters.bsp_ids_far = bsp_ids_far;
-        casters.smodel_ids_far = smodel_ids_far;
-        if casters.generation_id != generation.catalog.generation_id() {
-            staged.visibility_counts = [
-                sun_surface_vis[0].iter().filter(|&&b| b != 0).count(),
-                sun_surface_vis[1].iter().filter(|&&b| b != 0).count(),
-                sun_smodel_vis[0].iter().filter(|&&b| b != 0).count(),
-                sun_smodel_vis[1].iter().filter(|&&b| b != 0).count(),
-            ];
-        }
         staged.partitions = Some([near, far]);
     }
 }
@@ -1237,9 +1088,7 @@ fn bake_sun_shadow_casters(
     let planes1 = sun_frame.partitions[1].clip_planes;
     let gen_changed = casters.generation_id != inputs.catalog_generation;
     near.bsp_ids = std::mem::take(&mut casters.bsp_ids);
-    near.smodel_ids = std::mem::take(&mut casters.smodel_ids);
     near.bsp_ids_far = std::mem::take(&mut casters.bsp_ids_far);
-    near.smodel_ids_far = std::mem::take(&mut casters.smodel_ids_far);
     let (mut ordered0, mut ordered1) = super::retained_list::merge_sun_shadow_caster_partitions(
         &mut near,
         &mut far,
@@ -1257,45 +1106,8 @@ fn bake_sun_shadow_casters(
     *casters = near;
     casters.sun_near_n = sun_near_n;
     casters.items = ordered0;
-    casters.world_eligible = casters.world_eligible.saturating_add(far.world_eligible);
-    casters.world_missing_key = casters
-        .world_missing_key
-        .saturating_add(far.world_missing_key);
-    casters.smodel_eligible = casters.smodel_eligible.saturating_add(far.smodel_eligible);
-    casters.smodel_excluded = casters.smodel_excluded.saturating_add(far.smodel_excluded);
-    casters.smodel_missing_key = casters
-        .smodel_missing_key
-        .saturating_add(far.smodel_missing_key);
-    casters.xmodel_eligible = casters.xmodel_eligible.saturating_add(far.xmodel_eligible);
-    casters.xmodel_skipped_viewmodel = casters
-        .xmodel_skipped_viewmodel
-        .saturating_add(far.xmodel_skipped_viewmodel);
-    casters.xmodel_missing_key = casters
-        .xmodel_missing_key
-        .saturating_add(far.xmodel_missing_key);
-    casters.cutout_plus23 = casters.cutout_plus23.saturating_add(far.cutout_plus23);
-    casters.cutout_missing_key = casters
-        .cutout_missing_key
-        .saturating_add(far.cutout_missing_key);
-    casters.cutout_empty_ib = casters.cutout_empty_ib.saturating_add(far.cutout_empty_ib);
-    casters.cutout_custom0 = casters.cutout_custom0.saturating_add(far.cutout_custom0);
-
     if gen_changed {
-        diag::info!(
-            World,
-            "sun-shadow casters: world eligible={} missing_key={} smodel eligible={} excluded={} missing_key={} drawn_items={} vis0={} vis1={} smodel_vis0={} smodel_vis1={} near_n={}",
-            casters.world_eligible,
-            casters.world_missing_key,
-            casters.smodel_eligible,
-            casters.smodel_excluded,
-            casters.smodel_missing_key,
-            casters.items.len(),
-            staged.visibility_counts[0],
-            staged.visibility_counts[1],
-            staged.visibility_counts[2],
-            staged.visibility_counts[3],
-            casters.sun_near_n,
-        );
+        diag::info!(World, "sun-shadow casters: drawn_items={} near_n={}", casters.items.len(), casters.sun_near_n);
     }
 
     present.0 = !casters.items.is_empty();
@@ -1312,6 +1124,7 @@ fn execute_sun_product(
     smodel_gpu_plan: &Option<SmodelGpuPlan>,
     sun_shadow_map_present: &SunShadowMapPresent,
     sun_shadow_caster_plan: &mut SunShadowCasterPlan,
+    previous: &FrameProduct,
     sun_product: &mut SunProduct,
 ) {
     let inputs = frame_assembly_inputs;
@@ -1324,19 +1137,13 @@ fn execute_sun_product(
     let smodel_plan = smodel_gpu_plan.as_ref();
     let present = sun_shadow_map_present;
     let casters = sun_shadow_caster_plan;
-    let SunProduct {
-        product,
-        persist,
-        last_stamp,
-        last_packed,
-    } = sun_product;
+    let SunProduct { product, persist } = sun_product;
     product.begin_fill(SUN_MISSING);
-    persist.prepare(inputs.catalog_generation);
     if !present.0 {
         return;
     }
     let light_types = lights.types.as_slice();
-    let (_, _, _, _, world_run_surfs) = retained.draws();
+    let world_run_surfs = retained.world_run_surfs.as_slice();
 
     let (Some(_), Some(world_plan), Some(smodel_plan)) = (*sun_shadow, world_plan, smodel_plan)
     else {
@@ -1353,23 +1160,22 @@ fn execute_sun_product(
 
     product.ordered_draws = std::mem::take(&mut casters.items);
     product.sun_near_n = casters.sun_near_n;
-    let stamp = SunPackStamp {
-        membership: caster_membership(&product.ordered_draws, product.sun_near_n),
-        catalog: inputs.catalog_generation.get(),
-        world_verts,
-        world_range_n: world_ranges.len(),
-        smodel_range_n: smodel_ranges.len(),
+    let digest = content_digest([
+        caster_membership(&product.ordered_draws, product.sun_near_n),
+        inputs.catalog_generation.get(),
+        u64::from(world_verts),
+        world_ranges.len() as u64,
+        smodel_ranges.len() as u64,
         xmodel_topology,
-        xmodel_range_n: xmodel_ranges.len(),
-    };
-    if try_reuse_sun_pack(
-        product,
-        persist,
-        *last_stamp,
-        stamp,
-        last_packed,
-        retained.generation_id,
-    ) {
+        xmodel_ranges.len() as u64,
+    ]);
+    if let Some(packed) = previous.sun_packed.as_ref()
+        && persist.reuse_payload(
+            product, previous, retained.generation_id, digest,
+            TechType(super::SUN_SHADOW_CASTER_TECH), ProductTarget::SunShadowFallbackAtlas,
+        )
+    {
+        product.sun_packed = Some(Arc::clone(packed));
         return;
     }
     ProductListWriter {
@@ -1389,7 +1195,7 @@ fn execute_sun_product(
             spot_shadowed: &[],
         },
         ProductTarget::SunShadowFallbackAtlas,
-        stamp.digest(),
+        digest,
     );
     {
         let sun = &mut *product;
@@ -1411,8 +1217,6 @@ fn execute_sun_product(
             .expect("two sun pack partitions");
         sun.sun_packed = Some(Arc::new([packed0, packed1]));
     }
-    *last_packed = product.sun_packed.clone();
-    *last_stamp = Some(stamp);
 }
 
 fn bake_spot_shadow_casters(
@@ -1451,7 +1255,8 @@ fn bake_spot_shadow_casters(
         spot_receivers.clear();
         return;
     };
-    let (retained_items, _, _, _, world_run_surfs) = retained.draws();
+    let retained_items = retained.items();
+    let world_run_surfs = retained.world_run_surfs.as_slice();
     super::spot_shadow_casters::fill_spot_shadow_caster_plan(
         spot_casters,
         spot_occ,
@@ -1482,6 +1287,7 @@ fn execute_spot_product(
     static_draw_lane: &StaticDrawLane,
     map_primary_light_types: &MapPrimaryLightTypes,
     spot_shadow_caster_plan: &mut SpotShadowCasterPlan,
+    previous: &FrameProduct,
     spot_product: &mut SpotProduct,
 ) {
     let inputs = frame_assembly_inputs;
@@ -1489,15 +1295,8 @@ fn execute_spot_product(
     let retained = static_draw_lane;
     let lights = map_primary_light_types;
     let spot_casters = spot_shadow_caster_plan;
-    let SpotProduct {
-        product,
-        persist,
-        last_stamp,
-        last_pack_id,
-        last_packed,
-    } = spot_product;
+    let SpotProduct { product, persist } = spot_product;
     product.begin_fill(SPOT_MISSING);
-    persist.prepare(inputs.catalog_generation);
     let spot_ready = spot_casters.packed.iter().any(|packed| !packed.is_empty());
     if !spot_ready {
         return;
@@ -1505,46 +1304,37 @@ fn execute_spot_product(
     let light_types = lights.types.as_slice();
 
     product.ordered_draws = std::mem::take(&mut spot_casters.items);
-    let stamp = SpotFillStamp {
-        membership: caster_membership(&product.ordered_draws, 0),
-        catalog: inputs.catalog_generation.get(),
-        slot_n: spot_casters.packed.len(),
-    };
-    if *last_stamp == Some(stamp)
-        && persist.reuse_payload(
+    let digest = content_digest([
+        caster_membership(&product.ordered_draws, 0),
+        inputs.catalog_generation.get(),
+        spot_casters.packed.len() as u64,
+    ]);
+    if !persist.reuse_payload(
+        product, previous, retained.generation_id, digest,
+        TechType(super::SUN_SHADOW_CASTER_TECH), ProductTarget::SpotShadowMaps,
+    ) {
+        ProductListWriter {
             product,
+            persist,
+            catalog: &generation.catalog,
+            prepared: &generation.prepared,
+        }
+        .fill(
             retained.generation_id,
-            stamp.digest(),
-            TechType(super::SUN_SHADOW_CASTER_TECH),
+            ProductTechniquePolicy {
+                base: TechType(super::SUN_SHADOW_CASTER_TECH),
+                light_types,
+                dfog: inputs.dfog,
+                remap_lit: false,
+                sun_shadow_map: super::SunShadowReceivers::NONE,
+                spot_shadowed: &[],
+            },
             ProductTarget::SpotShadowMaps,
-        )
-    {
-        product.spot_slots =
-            spot_casters.adopt_frame_slots(&persist.compact_remap, last_pack_id, last_packed);
-        return;
+            digest,
+        );
     }
-    ProductListWriter {
-        product,
-        persist,
-        catalog: &generation.catalog,
-        prepared: &generation.prepared,
-    }
-    .fill(
-        retained.generation_id,
-        ProductTechniquePolicy {
-            base: TechType(super::SUN_SHADOW_CASTER_TECH),
-            light_types,
-            dfog: inputs.dfog,
-            remap_lit: false,
-            sun_shadow_map: super::SunShadowReceivers::NONE,
-            spot_shadowed: &[],
-        },
-        ProductTarget::SpotShadowMaps,
-        stamp.digest(),
-    );
     product.spot_slots =
-        spot_casters.adopt_frame_slots(&persist.compact_remap, last_pack_id, last_packed);
-    *last_stamp = Some(stamp);
+        spot_casters.take_frame_slots(&persist.compact_remap, &previous.spot_slots);
 }
 
 fn execute_camera_products(
@@ -1578,7 +1368,7 @@ fn execute_camera_products(
     let sun_unmatched = sun_shadow_unmatched_lights;
     let spot_lights = spot_shadow_map_lights;
     let published = render_frame_products;
-    let (_, static_colour, static_emissive, static_distortion, world_run_surfs) = retained.draws();
+    let world_run_surfs = retained.world_run_surfs.as_slice();
     let sort_key_distortion = scene
         .and_then(|scene| scene.cull.as_ref())
         .and_then(|cull| cull.sort_key_distortion);
@@ -1589,35 +1379,26 @@ fn execute_camera_products(
         unmatched: *sun_unmatched,
     };
     let light_types = map_types;
-    let stamp = CameraFillStamp {
-        static_membership: retained.membership_revision,
-        xmodel_membership: xmodel_lane.membership_revision,
-        fx_membership: fx_lane.membership_revision,
-        xmodel_payload: xmodel_lane.payload_revision,
-        fx_payload: fx_lane.payload_revision,
-        catalog: inputs.catalog_generation.get(),
-        colour_tech: draw_method.tech_type().0,
-        emissive_tech: draw_method.emissive_tech_type().0,
-        dfog: inputs.dfog,
-        sun_present: sun_receivers,
-        distortion_enabled: distortion_settings.enabled,
-        distortion_sort_key: sort_key_distortion,
-        light_types_id: light_types_id(light_types),
-        spot_lights_id: light_types_id(&spot_lights.0),
-    };
-    let composition_digest = stamp.digest();
+    let composition_digest = content_digest([
+        retained.membership_revision,
+        xmodel_lane.membership_revision,
+        fx_lane.membership_revision,
+        inputs.catalog_generation.get(),
+        u64::from(draw_method.tech_type().0),
+        u64::from(draw_method.emissive_tech_type().0),
+        u64::from(inputs.dfog),
+        u64::from(sun_receivers.present),
+    ].into_iter().chain(sun_receivers.unmatched.0).chain([
+        u64::from(distortion_settings.enabled),
+        sort_key_distortion.map_or(0, |key| u64::from(key) + 1),
+        light_types_id(light_types),
+        light_types_id(&spot_lights.0),
+    ]));
     let CameraProducts {
-        colour,
-        emissive,
-        distortion,
-        light,
-        colour_persist,
-        emissive_persist,
-        light_persist,
-        last_fill,
+        colour, emissive, distortion, light, colour_persist, emissive_persist, light_persist,
     } = camera_products;
-    let payload_hold =
-        last_fill.is_some_and(|prev| prev.composition_eq(stamp) && prev.payload_eq(stamp));
+    let previous = &published.banks[published.published];
+    let payload = [xmodel_lane.payload_revision, fx_lane.payload_revision];
     let colour_policy = ProductTechniquePolicy {
         base: draw_method.tech_type(),
         light_types,
@@ -1634,45 +1415,37 @@ fn execute_camera_products(
         sun_shadow_map: super::SunShadowReceivers::NONE,
         spot_shadowed: &[],
     };
-    if payload_hold
-        && colour_persist.restore_compacted(colour, published.product(FrameProductKind::Colour))
-        && emissive_persist
-            .restore_compacted(emissive, published.product(FrameProductKind::Emissive))
+    let target = ProductTarget::Core3dViewColour;
+    if previous.camera_payload_revision == payload
+        && compact_product_matches(previous.product(FrameProductKind::Colour),
+            retained.generation_id, composition_digest, colour_policy.base, target)
+        && compact_product_matches(previous.product(FrameProductKind::Emissive),
+            retained.generation_id, composition_digest, emissive_policy.base, target)
     {
-        colour.generation_id = retained.generation_id;
-        colour.list_digest = composition_digest;
-        colour.status = FrameProductStatus::Ready {
-            tech_type: colour_policy.base,
-            target: ProductTarget::Core3dViewColour,
-        };
-        emissive.generation_id = retained.generation_id;
-        emissive.list_digest = composition_digest;
-        emissive.status = FrameProductStatus::Ready {
-            tech_type: emissive_policy.base,
-            target: ProductTarget::Core3dViewColour,
-        };
-        distortion.generation_id = inputs.catalog_generation;
-        distortion.ordered_draws.clone_from(
-            &published
-                .product(FrameProductKind::Distortion)
-                .ordered_draws,
-        );
-        distortion.status = published.product(FrameProductKind::Distortion).status;
+        for product in [&mut *colour, &mut *emissive] {
+            let held = previous.product(product.kind());
+            product.ordered_draws.clone_from(&held.ordered_draws);
+            restore_compact_metadata(product, held);
+        }
+        let held = previous.product(FrameProductKind::Distortion);
+        distortion.generation_id = held.generation_id;
+        distortion.ordered_draws.clone_from(&held.ordered_draws);
+        distortion.status = held.status;
     } else {
         colour.begin_fill(COLOUR_MISSING);
         emissive.begin_fill(COLOUR_MISSING);
         distortion.begin_fill(COLOUR_MISSING);
-        colour_persist.prepare(inputs.catalog_generation);
-        emissive_persist.prepare(inputs.catalog_generation);
-
-        let reuse_compact = last_fill.is_some_and(|prev| prev.composition_eq(stamp));
         merge_draw_lanes(
             &mut colour.ordered_draws,
-            [static_colour, &xmodel_lane.colour, &fx_lane.colour],
+            retained.camera_rows(FrameProductKind::Colour),
+            &xmodel_lane.colour,
+            &fx_lane.colour,
         );
         merge_draw_lanes(
             &mut emissive.ordered_draws,
-            [static_emissive, &xmodel_lane.emissive, &fx_lane.emissive],
+            retained.camera_rows(FrameProductKind::Emissive),
+            &xmodel_lane.emissive,
+            &fx_lane.emissive,
         );
         if !distortion_settings.enabled {
             colour
@@ -1686,19 +1459,18 @@ fn execute_camera_products(
             (&mut *colour, colour_persist, colour_policy),
             (&mut *emissive, emissive_persist, emissive_policy),
         ] {
+            if persist.reuse_payload(product, previous.product(product.kind()),
+                retained.generation_id, composition_digest, policy.base, target)
+            {
+                continue;
+            }
             ProductListWriter {
                 product,
                 persist,
                 catalog: &generation.catalog,
                 prepared: &generation.prepared,
             }
-            .apply_camera(
-                retained.generation_id,
-                policy,
-                ProductTarget::Core3dViewColour,
-                composition_digest,
-                reuse_compact,
-            );
+            .fill(retained.generation_id, policy, target, composition_digest);
         }
 
         distortion.generation_id = inputs.catalog_generation;
@@ -1706,11 +1478,9 @@ fn execute_camera_products(
             Some(sort_key) if distortion_settings.enabled => {
                 merge_draw_lanes(
                     &mut distortion.ordered_draws,
-                    [
-                        static_distortion,
-                        &xmodel_lane.distortion,
-                        &fx_lane.distortion,
-                    ],
+                    retained.camera_rows(FrameProductKind::Distortion),
+                    &xmodel_lane.distortion,
+                    &fx_lane.distortion,
                 );
                 distortion
                     .ordered_draws
@@ -1751,7 +1521,6 @@ fn execute_camera_products(
             spot_shadowed: &spot_lights.0,
         },
     );
-    *last_fill = Some(stamp);
 }
 
 fn dlight_list_digest(composition_digest: u64, inputs: &FrameAssemblyInputs) -> u64 {
@@ -1784,7 +1553,7 @@ pub fn publish_frame_products(
     let camera = &mut frontend.camera_products;
     let sun = &mut frontend.sun_product;
     let spot = &mut frontend.spot_product;
-    let (_, _, _, _, world_run_surfs) = retained.draws();
+    let world_run_surfs = retained.world_run_surfs.as_slice();
     frame.frame_id = inputs.frame_id;
     frame.camera_world = material_frame.portal.as_ref().map_or(0, |p| p.camera_world);
     frame.view_origin = material_frame.view_origin;
@@ -1847,6 +1616,7 @@ pub fn execute_frame_products(
         let world_draw_gpu_plan = &frontend.world_draw_gpu_plan;
         let smodel_gpu_plan = &frontend.smodel_gpu_plan;
         let sun_product = &mut frontend.sun_product;
+        let previous_sun = frontend.render_frame_products.product(FrameProductKind::SunShadow);
         let sun_ready = sun_ready;
         scope.spawn(move |_| {
             let _s = perf::span!("assemble_sun_shadow", "iw4l.render");
@@ -1876,6 +1646,7 @@ pub fn execute_frame_products(
                 smodel_gpu_plan,
                 &*sun_shadow_map_present,
                 sun_shadow_caster_plan,
+                previous_sun,
                 sun_product,
             );
         });
@@ -1905,6 +1676,7 @@ pub fn execute_frame_products(
                 &frontend.static_draw_lane,
                 &frontend.map_primary_light_types,
                 &mut frontend.spot_shadow_caster_plan,
+                frontend.render_frame_products.product(FrameProductKind::SpotShadow),
                 &mut frontend.spot_product,
             );
         });

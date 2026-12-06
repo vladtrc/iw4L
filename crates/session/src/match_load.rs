@@ -82,6 +82,11 @@ impl LoadTaskRuntime {
             frame.map_load_failed.push(failed);
             return;
         }
+        // Discovery validated this pack without changing the old world's
+        // selection. Wait for all old loader leases before starting map/audio.
+        if !asset_transport::iwpack::try_activate(&request.pack) {
+            return;
+        }
         let profile = request.profile;
         let zone_ff = request.zone_ff.clone();
         let common_mp = request.common_mp.clone();
@@ -178,7 +183,26 @@ impl LoadTaskRuntime {
                                     .namespace
                                     .expect("prepared map family"),
                                 map,
-                            );
+                            ).map_err(|error| frame::MapLoadFailed {
+                                match_key, zone: zone.clone(), error,
+                            })?;
+                            if asset_transport::iwpack::recording() {
+                                let mut trees = asset_transport::NamespaceTrees::discover(&games);
+                                trees.adopt_zone(&path);
+                                trees.retain(|ns| families.enabled(ns.as_str()));
+                                let (iwd, lines) = asset_transport::NamespaceSoundIwd::open(&trees);
+                                for line in lines {
+                                    diag::info!(Audio, "{line}");
+                                }
+                                let stage = progress.begin_scoped(asset_transport::StageId::Audio, "cook streams", None);
+                                if let Err(error) = audio::cook_map_streams(&bank.catalog, &iwd, &stage) {
+                                    stage.fail();
+                                    return Err(frame::MapLoadFailed {
+                                        match_key, zone: zone.clone(), error,
+                                    });
+                                }
+                                stage.done();
+                            }
                             prepared.sound_gaps = bank.gaps.len();
                             prepared.script_sound_aliases =
                                 Some(bank.catalog.script_alias_looping());

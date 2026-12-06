@@ -38,9 +38,7 @@ pub use admit::{
     portal_admits_eye, projected_winding_contains_coplanar_point, vec3_projection_coords,
 };
 pub use bsp_drawsurf::{
-    BspDrawSurfKind, BspDrawSurfRanges, BspDrawSurfRun, BspSurfaceDrawFields,
-    GfxSurfaceDrawFields, add_bsp_draw_surfs_camera, bsp_draw_surf_run_continues,
-    bsp_draw_surf_setup_key,
+    BspSurfaceDrawFields, bsp_draw_surf_run_continues, bsp_draw_surf_setup_key,
 };
 pub use cell::DpvsPlanes;
 pub use cell_caster::{
@@ -115,8 +113,8 @@ pub use scene_ent_skin::{
 pub use sort_key_uses::MATERIAL_SORT_KEY_ROW_MASK;
 pub use sun_shadow_bsp::{add_bsp_draw_surfs_range_sun_shadow_fast};
 pub use sun_shadow_smodel::{
-    GfxStaticModelDrawInstShadow, STATIC_MODEL_FLAG_NO_CAST_SHADOW, add_smodel_range_sun_shadow,
-    cull_smodel_sun_shadow_vis, smodel_cull_dist_hides,
+    GfxStaticModelDrawInstShadow, STATIC_MODEL_FLAG_NO_CAST_SHADOW, sun_shadow_smodel_slots,
+    smodel_cull_dist_hides,
 };
 pub use vis::{MsbBitIter, MsbBits, VisBits, msb_get, msb_iter, msb_set, words_for_bits};
 pub use walk::{

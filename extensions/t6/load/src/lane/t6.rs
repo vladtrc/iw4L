@@ -2325,7 +2325,7 @@ fn load_world_inner(
     let entities = (crate::world::policy::POLICY.normalize_entities)(entity_string(&load)?);
     let spawns = crate::world::policy::spawn_points(&entities);
     let mut scripts = assets::ScriptSources::default();
-    scripts.set_entities(entities.clone());
+    scripts.set_entities_for_policy(entities.clone());
 
     let light_grid = crate::world::world_t6::light_grid(&load, world_asset).ok();
     let mut smodel_lighting_samples = match &light_grid {

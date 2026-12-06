@@ -150,6 +150,17 @@ pub(super) fn record_shadowmap_draws<'a>(
     let mut constants_bound = false;
     let mut bound_slice = None;
     let mut indexed = 0u32;
+    // Bindless static rows already carry their individual constant base in
+    // the indirect command. Preserve order and owner bounds, but issue each
+    // contiguous compatible run once rather than recording thousands of calls.
+    let mut indirect_batch: Option<(&wgpu::Buffer, u64, u32)> = None;
+    macro_rules! flush_indirect {
+        () => {
+            if let Some((buffer, offset, count)) = indirect_batch.take() {
+                pass.multi_draw_indexed_indirect(buffer, offset, count);
+            }
+        };
+    }
     for (draw_index, draw) in draws.into_iter().enumerate() {
         let Some(gpu_pipeline) = registry.ready(draw.pipeline) else {
             diag::warn_once!(World, "shadow pipeline not ready");
@@ -169,10 +180,28 @@ pub(super) fn record_shadowmap_draws<'a>(
             diag::warn_once!(World, "shadow tess buffer missing");
             continue;
         };
-        if bound_pipeline != Some(draw.pipeline)
+        let indirect = static_indirect.as_ref().and_then(|lane| {
+            let index = if draw_index < lane.world_count {
+                draw_index
+            } else if draw_index >= lane.world_count + lane.dynamic_count {
+                draw_index - lane.dynamic_count
+            } else {
+                return None;
+            };
+            Some((lane.buffer, (lane.base as usize + index) as u64 * 20))
+        });
+        let bind_changed = bound_pipeline != Some(draw.pipeline)
             || bound_tess != Some(draw.tess)
-            || bound_epoch != Some(draw.ring_epoch)
-        {
+            || bound_epoch != Some(draw.ring_epoch);
+        let depth_changed = bound_depth != Some((draw.depth_min, draw.depth_max));
+        let slice = draw.slice_clip.as_deref();
+        let contiguous = indirect_batch.is_some_and(|(buffer, offset, count)| {
+            indirect.is_some_and(|(next, at)| buffer == next && at == offset + u64::from(count) * 20)
+        });
+        if bind_changed || depth_changed || bound_slice != slice || !contiguous {
+            flush_indirect!();
+        }
+        if bind_changed {
             pass.set_pipeline(gpu_pipeline);
             pass.set_vertex_buffer(0, vertex.slice(..));
             if let Some(lighting) = mesh.lighting {
@@ -194,7 +223,7 @@ pub(super) fn record_shadowmap_draws<'a>(
             bound_epoch = Some(draw.ring_epoch);
         }
 
-        if bound_depth != Some((draw.depth_min, draw.depth_max)) {
+        if depth_changed {
             pass.set_viewport(
                 vp.x as f32,
                 vp.y as f32,
@@ -205,7 +234,6 @@ pub(super) fn record_shadowmap_draws<'a>(
             );
             bound_depth = Some((draw.depth_min, draw.depth_max));
         }
-        let slice = draw.slice_clip.as_deref();
         if bound_slice != slice {
             if let Some(group) = draw.slice_clip.as_deref() {
                 pass.set_bind_group(2, Some(group), &[]);
@@ -217,19 +245,12 @@ pub(super) fn record_shadowmap_draws<'a>(
             pass.set_bind_group(1, Some(textures_bind), &[]);
             constants_bound = true;
         }
-        let indirect = static_indirect.as_ref().and_then(|lane| {
-            let index = if draw_index < lane.world_count {
-                draw_index
-            } else if draw_index >= lane.world_count + lane.dynamic_count {
-                draw_index - lane.dynamic_count
-            } else {
-                return None;
-            };
-            let slot = lane.base as usize + index;
-            Some((lane.buffer, slot as u64 * 20))
-        });
         if let Some((buffer, offset)) = indirect {
-            pass.draw_indexed_indirect(buffer, offset);
+            if let Some((_, _, count)) = indirect_batch.as_mut() {
+                *count += 1;
+            } else {
+                indirect_batch = Some((buffer, offset, 1));
+            }
         } else {
             pass.draw_indexed(
                 draw.start..draw.start.saturating_add(draw.count),
@@ -239,6 +260,7 @@ pub(super) fn record_shadowmap_draws<'a>(
         }
         indexed = indexed.saturating_add(1);
     }
+    flush_indirect!();
     drop(pass);
     result.indexed = indexed;
     result

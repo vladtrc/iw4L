@@ -5,7 +5,7 @@ use render_frame::{NativeDevice, NativeQueue};
 use wgpu::{
     BindGroup, BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages,
-    CommandEncoder, ComputePassDescriptor, ComputePipeline, ComputePipelineDescriptor, Features,
+    CommandEncoder, ComputePassDescriptor, ComputePipeline, ComputePipelineDescriptor,
     PipelineLayoutDescriptor, ShaderModuleDescriptor, ShaderSource, ShaderStages,
 };
 
@@ -181,7 +181,7 @@ impl GpuIndirectCompactor {
         queue: &NativeQueue,
         encoder: &mut CommandEncoder,
     ) -> bool {
-        if !device.features().contains(Features::MULTI_DRAW_INDIRECT_COUNT) || draws.is_empty() {
+        if draws.is_empty() {
             return false;
         }
         self.ensure(device);

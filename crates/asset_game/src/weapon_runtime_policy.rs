@@ -6,14 +6,6 @@ pub enum AdsOverlayConvention {
     PlayAdsAnim,
 }
 
-impl AdsOverlayConvention {
-    pub const fn dump_token(self) -> &'static str {
-        match self {
-            Self::WeightIsFrac => "weight_is_frac",
-            Self::PlayAdsAnim => "play_ads_anim",
-        }
-    }
-}
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default, serde::Serialize, serde::Deserialize)]
 pub enum FpvHideMode {
     #[default]

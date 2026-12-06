@@ -5,7 +5,7 @@ use crate::life_front::LifeFrontCursors;
 use crate::lifecycle::{LiveWorldIdentity, SessionSwapRequest, TeardownRequest};
 use crate::match_load::PreparedMatchReady;
 use crate::readiness::SessionReadinessPolicy;
-use crate::scope_control::{MatchUiImages, RoundClock, ScopeControl};
+use crate::scope_control::{RoundClock, ScopeControl};
 use crate::startup::{PendingConsoleLines, StartupCommands};
 use render_frontend::adapters::anim::dyn_ent::{DynEntPhysClip, DynEntPhysWorld};
 use render_frontend::adapters::anim::killcam::AtlasClips;
@@ -99,7 +99,6 @@ pub struct SessionState {
     // Match-scoped state (MatchScope::Live)
     pub live_world_identity: Option<LiveWorldIdentity>,
     pub content_manifest: Option<SessionContentManifest>,
-    pub(crate) match_ui_images: Option<MatchUiImages>,
     pub prepared_weapons: Option<frame::Tracked<assets::PreparedWeapons>>,
     pub prepared_killstreaks: Option<frame::Tracked<assets::prepared::PreparedKillstreaks>>,
     pub prepared_model_content: Option<frame::Tracked<assets::PreparedModelContent>>,
@@ -163,9 +162,6 @@ impl SessionState {
         if let Some(pub_images) = self.active_ui_images.take() {
             frame.retiring.hand_over(pub_images);
         }
-        if let Some(ui_images) = self.match_ui_images.take() {
-            frame.retiring.hand_over(ui_images);
-        }
         if let Some(manifest) = self.content_manifest.take() {
             frame.retiring.hand_over(manifest);
         }
@@ -223,7 +219,6 @@ impl SessionState {
             self.local_player_data.set(player_data);
         }
 
-        self.match_ui_images = Some(MatchUiImages(install.ui_images.clone()));
         if let Some(previous) = self
             .active_ui_images
             .replace(assets::ActiveUiImages(install.ui_images))

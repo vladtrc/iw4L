@@ -20,7 +20,6 @@ ui.workspace = true
 asset_core.workspace = true
 asset_game.workspace = true
 asset_transport.workspace = true
-asset_world.workspace = true
 assets.workspace = true
 audio = { workspace = true }
 bink.workspace = true

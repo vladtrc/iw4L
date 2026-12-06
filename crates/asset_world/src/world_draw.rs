@@ -326,12 +326,6 @@ impl WorldVertexPayload {
         }
     }
 
-    pub fn dump_kind(&self) -> &'static str {
-        match self {
-            Self::Captured { family, .. } => family.as_str(),
-            Self::Unavailable { source_layout } => source_layout,
-        }
-    }
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -1004,7 +998,7 @@ pub fn build_world_draw_region_cached(
     let key = source.filter(|_| region.is_none()).and_then(|path| {
         let meta = std::fs::metadata(path).ok()?;
         let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-        Some(asset_transport::cooked_vault::cooked_cas_key("world_geometry", &[
+        Some(asset_transport::artifact_cache::cooked_key("world_geometry", &[
             path.to_string_lossy().as_bytes(), &meta.len().to_le_bytes(),
             &modified.as_nanos().to_le_bytes(), &admission.to_le_bytes(),
             &[u8::from(std::env::var_os("IW4L_LIGHTMAP_FLAT").is_some())],
@@ -1945,25 +1939,6 @@ fn extract_reflection_probes(
     Ok(probes)
 }
 
-fn read_cell_reflection_probes(
-    s: &ZoneStream<'_>,
-    cell: Ptr,
-    count_off: usize,
-    ptr_off: usize,
-) -> Result<Vec<u8>, WorldMeshError> {
-    let count = s.u8_at(cell, count_off)? as usize;
-    let mut list = Vec::with_capacity(count);
-    if count == 0 {
-        return Ok(list);
-    }
-    if let ZonePtr::Offset(arr) = s.ptr_at(cell, ptr_off)? {
-        for k in 0..count {
-            list.push(s.u8_at(arr, k)?);
-        }
-    }
-    Ok(list)
-}
-
 fn read_bounds(s: &ZoneStream<'_>, p: fastfile_iw4::Ptr) -> Result<Bounds, WorldMeshError> {
     Ok(Bounds::from_mid_half(
         [s.f32_at(p, 0)?, s.f32_at(p, 4)?, s.f32_at(p, 8)?],
@@ -2075,55 +2050,28 @@ fn extract_sun_effects(
 }
 
 fn extract_dpvs(s: &ZoneStream<'_>, g: GfxWorldGeometry) -> Result<DpvsWorldData, WorldMeshError> {
-    let mut out = DpvsWorldData::new(CameraSurfRanges::new(
-        CameraSurfRange {
-            kind: CameraRangeKind::LitOpaque,
-            begin: g.lit_opaque_surfs_begin,
-            end: g.lit_opaque_surfs_end,
-        },
+    let mut out = crate::native_world::begin_dpvs(
+        [g.lit_opaque_surfs_begin, g.lit_opaque_surfs_end],
+        [g.emissive_surfs_begin, g.emissive_surfs_end],
         vec![
-            CameraSurfRange {
-                kind: CameraRangeKind::LitTrans,
-                begin: g.lit_trans_surfs_begin,
-                end: g.lit_trans_surfs_end,
-            },
-            CameraSurfRange {
-                kind: CameraRangeKind::Emissive,
-                begin: g.emissive_surfs_begin,
-                end: g.emissive_surfs_end,
-            },
+            CameraSurfRange { kind: CameraRangeKind::LitTrans, begin: g.lit_trans_surfs_begin, end: g.lit_trans_surfs_end },
+            CameraSurfRange { kind: CameraRangeKind::Emissive, begin: g.emissive_surfs_begin, end: g.emissive_surfs_end },
         ],
-    ));
-    out.cell_count = g.cell_count;
-    out.lit_opaque_begin = g.lit_opaque_surfs_begin;
-    out.lit_opaque_end = g.lit_opaque_surfs_end;
-    out.emissive_surfs_begin = g.emissive_surfs_begin;
-    out.emissive_surfs_end = g.emissive_surfs_end;
-    out.static_surface_count = g.static_surface_count;
-    out.static_surface_count_no_decal = g.static_surface_count_no_decal;
+        g.cell_count,
+        [g.static_surface_count, g.static_surface_count_no_decal],
+    );
 
-    if let (Some(planes_ptr), Some(nodes_ptr)) = (g.planes, g.nodes) {
-        out.planes.reserve(g.plane_count);
-        for i in 0..g.plane_count {
-            let p = planes_ptr.at(i * sz::CPLANE);
-            out.planes.push(CPlane {
-                normal: [s.f32_at(p, 0)?, s.f32_at(p, 4)?, s.f32_at(p, 8)?],
-                dist: s.f32_at(p, 12)?,
-                r#type: s.u8_at(p, 16)?,
-            });
-        }
-        out.nodes.reserve(g.node_count);
-        for i in 0..g.node_count {
-            out.nodes.push(s.u16_at(nodes_ptr, i * 2)?);
-        }
-    }
-
-    if let Some(sorted_ptr) = g.sorted_surf_index {
-        let n = g.static_surface_count + g.static_surface_count_no_decal;
-        out.sorted_surf_index.reserve(n);
-        for i in 0..n {
-            out.sorted_surf_index.push(s.u16_at(sorted_ptr, i * 2)?);
-        }
+    crate::native_world::capture_bsp(
+        &mut out, g.planes, g.nodes, g.plane_count, g.node_count,
+        |ptr, row, off| Ok(s.f32_at(ptr.at(row), off)?),
+        |ptr, row, off| Ok(s.u8_at(ptr.at(row), off)?),
+        |ptr, off| Ok(s.u16_at(ptr, off)?),
+    )?;
+    if let Some(sorted) = g.sorted_surf_index {
+        crate::native_world::capture_sorted_surfaces(
+            &mut out, g.static_surface_count + g.static_surface_count_no_decal,
+            |off| Ok(s.u16_at(sorted, off)?),
+        )?;
     }
 
     if let Some(bounds_ptr) = g.surfaces_bounds {
@@ -2157,9 +2105,7 @@ fn extract_dpvs(s: &ZoneStream<'_>, g: GfxWorldGeometry) -> Result<DpvsWorldData
         }
     }
 
-    out.cell_roots = vec![SurfRange::default(); g.cell_count].into();
-    out.aabb_trees = vec![Vec::new(); g.cell_count];
-    out.aabb_smodel_indices = vec![Vec::new(); g.cell_count];
+    crate::native_world::initialize_dpvs_cells(&mut out);
     if let (Some(counts_ptr), Some(trees_ptr)) = (g.aabb_tree_counts, g.aabb_trees) {
         for i in 0..g.cell_count {
             let count = s.i32_at(counts_ptr, i * 4)?.max(0) as usize;
@@ -2170,106 +2116,47 @@ fn extract_dpvs(s: &ZoneStream<'_>, g: GfxWorldGeometry) -> Result<DpvsWorldData
                 ZonePtr::Offset(p) => p,
                 _ => continue,
             };
-            out.cell_roots[i] = SurfRange {
-                start: s.u16_at(tree, 28)?,
-                count: s.u16_at(tree, 26)?,
-            };
-            let mut nodes = Vec::with_capacity(count);
-            let mut smodel_indices: Vec<u16> = Vec::with_capacity(count);
-            for j in 0..count {
-                let n = tree.at(j * s.layout(sz::GFX_AABB_TREE, 56));
-                let smodel_count = s.u16_at(n, 34)?;
-                let smodel_index_start = smodel_indices.len() as u32;
-                let mut smodel_index_count = 0u16;
-                if let ZonePtr::Offset(indexes) = s.ptr_at(n, s.layout(36, 40))? {
-                    for k in 0..usize::from(smodel_count) {
-                        smodel_indices.push(s.u16_at(indexes, k * 2)?);
-                        smodel_index_count += 1;
-                    }
-                }
-
-                nodes.push(AabbNodeView {
-                    bounds: Bounds::from_mid_half(
-                        [s.f32_at(n, 0)?, s.f32_at(n, 4)?, s.f32_at(n, 8)?],
-                        [s.f32_at(n, 12)?, s.f32_at(n, 16)?, s.f32_at(n, 20)?],
-                    ),
-                    child_count: s.u16_at(n, 24)?,
-                    children_offset: aabb_children_offset(s, n)?,
-                    start_surf: s.u16_at(n, 28)?,
-                    surface_count: s.u16_at(n, 26)?,
-                    start_surf_no_decal: s.u16_at(n, 32)?,
-                    surface_count_no_decal: s.u16_at(n, 30)?,
-                    smodel_index_start,
-                    smodel_index_count,
-                });
-            }
-            out.aabb_trees[i] = nodes;
-            out.aabb_smodel_indices[i] = smodel_indices;
+            crate::native_world::capture_aabb_tree(
+                &mut out, i, count, s.layout(sz::GFX_AABB_TREE, 56), 34, false, true,
+                |row, off| Ok(s.u16_at(tree.at(row), off)?),
+                |row| Ok(match s.ptr_at(tree.at(row), s.layout(36, 40))? {
+                    ZonePtr::Offset(indices) => Some(indices), _ => None,
+                }),
+                |indices, off| Ok(s.u16_at(indices, off)?),
+                |row| read_bounds(s, tree.at(row)),
+                |row| aabb_children_offset(s, tree.at(row)),
+            )?;
         }
     }
 
+    let layout = crate::native_world::NativePortalLayout {
+        portal_count: 24,
+        portals: s.layout(28, 32),
+        portal_stride: s.layout(sz::GFX_PORTAL, 80),
+        plane: s.layout(12, 24),
+        vertex_count: s.layout(34, 50),
+        vertices: s.layout(28, 40),
+        hull_axis: s.layout(sz::GFX_PORTAL_HULL_AXIS, 52),
+        probe_count: s.layout(0x20, 40),
+        probes: s.layout(0x24, 48),
+        read_empty_portals: true,
+        read_empty_probes: false,
+    };
+    let reader = crate::native_world::NativePortalReader {
+        offset: &|p: Ptr, off| p.at(off),
+        i32: &|p, off| Ok(s.i32_at(p, off)?),
+        u8: &|p, off| Ok(s.u8_at(p, off)?),
+        f32: &|p, off| Ok(s.f32_at(p, off)?),
+        pointer: &|p, off| Ok(match s.ptr_at(p, off)? {
+            ZonePtr::Offset(ptr) => Some(ptr), _ => None,
+        }),
+    };
     if let Some(cells_ptr) = g.cells {
         out.portals_per_cell = Vec::with_capacity(g.cell_count);
         out.cell_reflection_probes = Vec::with_capacity(g.cell_count);
         for i in 0..g.cell_count {
             let cell = cells_ptr.at(i * s.layout(sz::GFX_CELL, 56));
-            let portal_count = s.i32_at(cell, 24)?.max(0) as usize;
-            let mut cell_portals = Vec::with_capacity(portal_count);
-            let portals_ptr = match s.ptr_at(cell, s.layout(28, 32))? {
-                ZonePtr::Offset(p) => Some(p),
-                ZonePtr::Null => None,
-                _ => None,
-            };
-            if let Some(arr) = portals_ptr {
-                for j in 0..portal_count {
-                    let portal = arr.at(j * s.layout(sz::GFX_PORTAL, 80));
-                    let plane = [
-                        s.f32_at(portal, s.layout(12, 24))?,
-                        s.f32_at(portal, s.layout(16, 28))?,
-                        s.f32_at(portal, s.layout(20, 32))?,
-                        s.f32_at(portal, s.layout(24, 36))?,
-                    ];
-                    let neighbor = s.u16_at(portal, s.layout(32, 48))?;
-                    let vertex_count = s.u8_at(portal, s.layout(34, 50))? as usize;
-                    let vert_start = out.portal_verts.len();
-                    if let ZonePtr::Offset(verts) = s.ptr_at(portal, s.layout(28, 40))? {
-                        for k in 0..vertex_count {
-                            let v = verts.at(k * 12);
-                            out.portal_verts.push([
-                                s.f32_at(v, 0)?,
-                                s.f32_at(v, 4)?,
-                                s.f32_at(v, 8)?,
-                            ]);
-                        }
-                    }
-                    let hull_axis = [
-                        [
-                            s.f32_at(portal, s.layout(sz::GFX_PORTAL_HULL_AXIS, 52))?,
-                            s.f32_at(portal, s.layout(sz::GFX_PORTAL_HULL_AXIS, 52) + 4)?,
-                            s.f32_at(portal, s.layout(sz::GFX_PORTAL_HULL_AXIS, 52) + 8)?,
-                        ],
-                        [
-                            s.f32_at(portal, s.layout(sz::GFX_PORTAL_HULL_AXIS, 52) + 12)?,
-                            s.f32_at(portal, s.layout(sz::GFX_PORTAL_HULL_AXIS, 52) + 16)?,
-                            s.f32_at(portal, s.layout(sz::GFX_PORTAL_HULL_AXIS, 52) + 20)?,
-                        ],
-                    ];
-                    cell_portals.push(OwnedPortal {
-                        plane,
-                        neighbor,
-                        vert_start,
-                        vert_count: out.portal_verts.len() - vert_start,
-                        hull_axis: Some(hull_axis),
-                    });
-                }
-            }
-            out.portals_per_cell.push(cell_portals);
-            out.cell_reflection_probes.push(read_cell_reflection_probes(
-                s,
-                cell,
-                s.layout(0x20, 40),
-                s.layout(0x24, 48),
-            )?);
+            crate::native_world::capture_cell_portals(&mut out, cell, layout, &reader, |portal| Ok(s.u16_at(portal, s.layout(32, 48))?))?;
         }
     }
 

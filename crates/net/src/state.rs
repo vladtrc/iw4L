@@ -3,10 +3,9 @@ use frame::{EventJournal, JournalCursor, RuntimeRole, Tracked};
 use crate::authority::inbox::{AuthorityClock, ClientActionInbox, ClientCommandInbox};
 use crate::authority::runtime::{
     AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples,
-    LastAuthorityRoster, ListenFanoutCensus, NetDiagnostics, PendingAcks, PendingAuthorityInput,
+    LastAuthorityRoster, NetDiagnostics, PendingAcks, PendingAuthorityInput,
     PendingConnectionFaults, PendingStepResult, ServerTick,
 };
-use crate::client::frame_census::UpdatePhaseCensus;
 use crate::client::frame_clock::{FrameClock, GameActive};
 use crate::client::input::{ClientActionInput, LookState};
 use crate::client::presentation::entities::{
@@ -19,7 +18,7 @@ use crate::client::presentation::entity_event_dispatch::{
     WeaponFirePingBus,
 };
 use crate::client::presentation::presented::{
-    LocalPresentClient, LocalPresentation, PresentLocalCensus, PresentedSnapshot, ViewweaponAim,
+    LocalPresentClient, LocalPresentation, PresentedSnapshot, ViewweaponAim,
 };
 use crate::client::realtime::ClientRealtime;
 use crate::client::runtime::{
@@ -130,7 +129,6 @@ pub struct NetState {
     pub pending_game_notify: PendingGameNotify,
     pub pending_scoreboard: PendingScoreboard,
     pub(crate) fixed_span_open: bool,
-    pub listen_fanout_census: ListenFanoutCensus,
     pub last_authority_roster: LastAuthorityRoster,
     pub pending_connection_faults: PendingConnectionFaults,
 
@@ -149,7 +147,6 @@ pub struct NetState {
     pub client_realtime: ClientRealtime,
     pub received_ticks: ReceivedTicks,
     pub last_adopted: LastAdoptedSnapshot,
-    pub present_local_census: PresentLocalCensus,
     pub pending_presented_entity_events: PendingPresentedEntityEvents,
     pub pending_pellet_fx: PendingPelletFx,
     pub pending_accepted_impacts: PendingAcceptedImpacts,
@@ -163,7 +160,6 @@ pub struct NetState {
     pub gameplay_send_pacer: GameplaySendPacer,
     pub remote_proxy: RemoteProxyState,
     pub scoreboard: Scoreboard,
-    pub update_phase_census: UpdatePhaseCensus,
     pub viewweapon_aim: ViewweaponAim,
     pub selected_entity_tick: SelectedEntityTick,
     pub centity_slots: CEntitySlots,
@@ -203,7 +199,6 @@ pub struct NetState {
     pub archive_budget: Option<ArchiveBudget>,
 
     // Internal per-system state (formerly Local<T>)
-    pub(crate) ingress_queue_census: Option<i64>,
     pub(crate) signon_last_installed_serial: u64,
     pub(crate) signon_bridge_observation: SignonBridgeObservation,
     pub(crate) map_load_sent: Option<(u64, u32)>,
@@ -255,7 +250,6 @@ impl NetState {
             pending_game_notify: PendingGameNotify::default(),
             pending_scoreboard: PendingScoreboard::default(),
             fixed_span_open: false,
-            listen_fanout_census: ListenFanoutCensus::default(),
             last_authority_roster: LastAuthorityRoster::default(),
             pending_connection_faults: PendingConnectionFaults::default(),
             look_state: LookState::default(),
@@ -272,7 +266,6 @@ impl NetState {
             client_realtime: ClientRealtime::default(),
             received_ticks: ReceivedTicks::default(),
             last_adopted: LastAdoptedSnapshot::default(),
-            present_local_census: PresentLocalCensus::default(),
             pending_presented_entity_events: PendingPresentedEntityEvents::default(),
             pending_pellet_fx: PendingPelletFx::default(),
             pending_accepted_impacts: PendingAcceptedImpacts::default(),
@@ -286,7 +279,6 @@ impl NetState {
             gameplay_send_pacer: GameplaySendPacer::default(),
             remote_proxy: RemoteProxyState::default(),
             scoreboard: Scoreboard::default(),
-            update_phase_census: UpdatePhaseCensus::default(),
             viewweapon_aim: ViewweaponAim::default(),
             selected_entity_tick: SelectedEntityTick::default(),
             centity_slots: CEntitySlots::default(),
@@ -320,7 +312,6 @@ impl NetState {
             match_descriptor: None,
             local_account: None,
             archive_budget: None,
-            ingress_queue_census: None,
             signon_last_installed_serial: 0,
             signon_bridge_observation: SignonBridgeObservation::default(),
             map_load_sent: None,
@@ -363,7 +354,6 @@ impl NetState {
         self.frame_clock = FrameClock::default();
         self.game_active = GameActive::default();
         self.last_adopted = LastAdoptedSnapshot::default();
-        self.present_local_census = PresentLocalCensus::default();
         self.pending_presented_entity_events = PendingPresentedEntityEvents::default();
         self.pending_pellet_fx = PendingPelletFx::default();
         self.pending_accepted_impacts = PendingAcceptedImpacts::default();

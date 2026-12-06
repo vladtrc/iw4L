@@ -185,7 +185,7 @@ pub(crate) fn advance_weapon_command(
         old_buttons,
         old_angles,
         msec,
-        time_scale: meta.staged_weapon_rate,
+        time_scale: 1,
         can_fire,
         linked_origin: None,
     };
@@ -689,7 +689,7 @@ pub(crate) fn phase_trace(
                         crate::level_time_ms(tick),
                     )
                 {
-                    world.round_script.fault = Some(crate::script::Fault::at(
+                    world.round_script.vm.fault = Some(crate::script::Fault::at(
                         &crate::script::Location {
                             module: "<engine>".into(),
                             function: "actor suppression".into(),

@@ -79,9 +79,9 @@ pub(crate) fn origin_of(world: &mut World, value: &Value) -> Result<[f32; 3], St
 
 pub(crate) fn keyed_array(world: &mut World, pairs: Vec<(&str, Value)>) -> Result<Value, String> {
     let runtime = runtime(world);
-    let id = runtime.next_object;
-    runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
-    runtime.arrays.insert(
+    let id = runtime.vm.next_object;
+    runtime.vm.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
+    runtime.vm.arrays.insert(
         id,
         pairs
             .into_iter()
@@ -302,7 +302,7 @@ fn matching_entities(
         .map(|(id, _)| *id)
         .filter(|id| {
             matches!(
-                runtime.objects.get(id).and_then(|f| f.get(&field)),
+                runtime.vm.objects.get(id).and_then(|f| f.get(&field)),
                 Some(Value::String(s)) if **s == *value
             )
         })
@@ -738,7 +738,7 @@ fn enum_name(names: &[&str], index: i32) -> Value {
 }
 
 fn signal(world: &mut World, name: &str) -> Result<Value, String> {
-    runtime(world).signals.push(name.into());
+    runtime(world).vm.signals.push(name.into());
     Ok(Value::Undefined)
 }
 
@@ -1011,8 +1011,8 @@ fn register_placement(registry: &mut NativeRegistry) {
             })))
         },
     );
-    engine_fns!(registry, set;
-        "sethalfresparticles" => |world, args| {
+    engine_fns!(registry, result;
+        "sethalfresparticles" set => |world, args| {
             if args.len() != 1 {
                 return Err("SetHalfResParticles expects one integer".into());
             }
@@ -1152,15 +1152,15 @@ fn register_appearance(registry: &mut NativeRegistry) {
         "stopusinglessfrequentlighting" => less_frequent_lighting = false,
     );
 
-    entity_methods!(registry, set;
-        "setmodel" => |world, receiver, args| {
+    entity_methods!(registry, result;
+        "setmodel" set => |world, receiver, args| {
             let model = string(args, 0)?;
             let id = entity_id(world, receiver)?;
             runtime(world).set_object_field(id, "model", Value::string(&model));
             players::dress_insertion_glow(world, id, &model);
             player_appearance::sync_receiver(world, id);
         },
-        "clonebrushmodeltoscriptmodel" => |world, receiver, args| {
+        "clonebrushmodeltoscriptmodel" set => |world, receiver, args| {
             let id = entity_id(world, receiver)?;
             let source = entity_id(world, arg(args, 0)?)?;
             let runtime = runtime(world);
@@ -1883,24 +1883,24 @@ fn register_match(registry: &mut NativeRegistry) {
         "setteamscore", "getteamscore" => team_scores,
         "setteamradar", "getteamradar" => team_radar,
     );
-    engine_fns!(registry, set;
-        "blockteamradar" => |world, args| {
+    engine_fns!(registry, result;
+        "blockteamradar" set => |world, args| {
             let team = team_key(args)?;
             runtime(world).engine.team_radar_blocked.insert(team);
         },
-        "unblockteamradar" => |world, args| {
+        "unblockteamradar" set => |world, args| {
             let team = team_key(args)?;
             runtime(world).engine.team_radar_blocked.remove(&team);
         },
-        "setgameendtime" => |world, args| {
+        "setgameendtime" set => |world, args| {
             let time = int(args, 0)?;
             runtime(world).engine.game_end_time = time;
         },
-        "setmapcenter" => |world, args| {
+        "setmapcenter" set => |world, args| {
             let center = vector(args, 0)?;
             runtime(world).engine.map_center = center;
         },
-        "setwinningteam" => |world, args| {
+        "setwinningteam" set => |world, args| {
             let team = team_key(args)?;
             runtime(world).engine.winning_team = Some(team);
         },
@@ -1987,9 +1987,9 @@ fn register_match(registry: &mut NativeRegistry) {
             let new_angles = math_iw4::axis_to_angles(new_axis);
 
             let rt = runtime(world);
-            let id = rt.next_object;
-            rt.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
-            rt.objects.insert(id, std::collections::BTreeMap::new());
+            let id = rt.vm.next_object;
+            rt.vm.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
+            rt.vm.objects.insert(id, std::collections::BTreeMap::new());
             rt.set_object_field(id, "origin", Value::Vector(new_pos));
             rt.set_object_field(id, "angles", Value::Vector(new_angles));
             Ok(Value::Object(id))
@@ -2026,18 +2026,18 @@ fn register_match(registry: &mut NativeRegistry) {
             }
         },
     );
-    engine_fns!(registry, set;
-        "resetsunlight" => |world, _| {
+    engine_fns!(registry, result;
+        "resetsunlight" set => |world, _| {
             runtime(world).engine.worldspawn.remove("sunlight");
             super::iw4::set_dvar(world, "r_lightTweakSunLight", "1 1 1");
         },
-        "resetsundirection" => |world, _| super::iw4::set_dvar(world, "r_lightTweakSunDirection", "0 0 0"),
-        "enableforcedsunshadows" => |world, _| super::iw4::set_dvar(world, "sm_sunEnable", "1"),
-        "disableforcedsunshadows" => |world, _| super::iw4::set_dvar(world, "sm_sunEnable", "0"),
-        "enableforcednosunshadows" => |world, _| super::iw4::set_dvar(world, "sm_sunEnable", "0"),
-        "enableouterspacemodellighting" => |world, _| super::iw4::set_dvar(world, "r_outerSpaceModelLighting", "1"),
-        "disableouterspacemodellighting" => |world, _| super::iw4::set_dvar(world, "r_outerSpaceModelLighting", "0"),
-        "sethalfresparticles" => |world, args| {
+        "resetsundirection" set => |world, _| super::iw4::set_dvar(world, "r_lightTweakSunDirection", "0 0 0"),
+        "enableforcedsunshadows" set => |world, _| super::iw4::set_dvar(world, "sm_sunEnable", "1"),
+        "disableforcedsunshadows" set => |world, _| super::iw4::set_dvar(world, "sm_sunEnable", "0"),
+        "enableforcednosunshadows" set => |world, _| super::iw4::set_dvar(world, "sm_sunEnable", "0"),
+        "enableouterspacemodellighting" set => |world, _| super::iw4::set_dvar(world, "r_outerSpaceModelLighting", "1"),
+        "disableouterspacemodellighting" set => |world, _| super::iw4::set_dvar(world, "r_outerSpaceModelLighting", "0"),
+        "sethalfresparticles" set => |world, args| {
             let enable = if !args.is_empty() {
                 int(args, 0)? != 0
             } else {

@@ -7,10 +7,10 @@ use super::{
     ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
     ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct, FrameProductKind,
     GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, MaterialExecView, MaterialGenerationId,
-    MaterialRunExecutor, MaterialSlotRows, ModelIndexRingCopyRefuse, ModelIndexStream,
+    MaterialDrawExecutor, MaterialSlotRows, ModelIndexRingCopyRefuse, ModelIndexStream,
     NativeDevice, NativeQueue, PackedArenaUpdate, PackedCodeConstantLane, PackedCodeConstants,
     PassConstantBuffers, PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame,
-    RenderContext, RetainedDrawItem, RetainedDrawKind, RunPackCache, RuntimeCodeSources,
+    RenderContext, RetainedDrawItem, RetainedDrawKind, ConstantBankIntern, RuntimeCodeSources,
     RuntimeShaderStage, RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT,
     SHADOWMAP_SPOT_DEPTH_FORMAT, SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT,
     SamplerTable, ShadowTextureTable, ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush,
@@ -83,7 +83,7 @@ impl ShadowmapSpotArena {
 
 #[derive(Default)]
 struct ShadowExecScratch {
-    executor: MaterialRunExecutor,
+    executor: MaterialDrawExecutor,
     code_sources: RuntimeCodeSources,
 }
 
@@ -126,10 +126,14 @@ fn sun_frame_hash(extracted: ExtractedColourRefs<'_>) -> Option<u64> {
     let sun_frame = extracted.frame.sun_shadow.as_ref()?;
     let mut h: u64 = 0xcbf29ce484222325;
     for part in &sun_frame.partitions {
-        for f in part.clip_from_world.to_cols_array() {
+        for f in part.clip_from_world.to_cols_array().into_iter()
+            .chain(part.clip_planes.as_slice().iter().flatten().copied())
+        {
             h ^= u64::from(f.to_bits());
             h = h.wrapping_mul(0x100000001b3);
         }
+        h ^= part.clip_planes.len() as u64;
+        h = h.wrapping_mul(0x100000001b3);
     }
     Some(h)
 }
@@ -139,7 +143,6 @@ pub(crate) struct ShadowSubmitScratch {
     sun_exec: ShadowExecScratch,
     spot_exec: ShadowExecScratch,
     sun_prepared: PreparedSunWork,
-    sun_indirect: super::sun_indirect::SunIndirect,
     spot_prepared: PreparedSpotWork,
     spot_cache: Vec<SpotShadowContent>,
     cached_sun: Option<(ShadowCacheKey, SunShadowSubmit)>,
@@ -563,7 +566,7 @@ impl ResidentSunCommands {
         for flush in smodel.iter().flatten() {
             self.push_flush(flush, &mut seen, &mut smodel_draws);
         }
-        coalesce_shadow_draws(&mut world_draws);
+        // Sun world commands retain one cullable surface owner per row.
         coalesce_shadow_draws(&mut smodel_draws);
         self.world_draws = world_draws;
         self.smodel_draws = smodel_draws;
@@ -821,7 +824,7 @@ fn shadowmap_spot_overlay(
 impl ExactPrepare<'_> {
     fn prepare_shadow_flush_draws(
         &mut self,
-        executor: &mut MaterialRunExecutor,
+        executor: &mut MaterialDrawExecutor,
         view: Option<MaterialExecView<'_>>,
         flush: ShadowFlush<'_>,
         product: &FrameProduct,
@@ -839,9 +842,9 @@ impl ExactPrepare<'_> {
                 flush.kind,
             )?;
             let view = view.ok_or_else(|| "MaterialTablesMissing".to_string())?;
-            let vertex_type = MaterialRunExecutor::vertex_type(view, item, tech);
+
             executor
-                .execute(view, item, tech, vertex_type, false)
+                .execute(view, item, tech)
                 .map_err(|_| "ExecRefused".to_string())?;
             let execution = executor.execution();
             let mut prepared = Vec::new();
@@ -880,7 +883,7 @@ impl ExactPrepare<'_> {
 
 struct ShadowPassContext<'a, 'b> {
     prepare: ExactPrepare<'a>,
-    executor: &'b mut MaterialRunExecutor,
+    executor: &'b mut MaterialDrawExecutor,
     view: Option<MaterialExecView<'b>>,
     product: &'a FrameProduct,
     target: ExactPrepareTarget,
@@ -1155,6 +1158,7 @@ impl SpotShadowContent {
 struct PreparedSunPartition {
     pi: usize,
     clip: Mat4,
+    authored_planes: render_frame::SunShadowClipPlanes,
     envelope: crate::drawsurf::backend::SunShadowPartitionPass,
     xmodel_draws: Vec<PreparedExactDraw>,
     skinned_draws: Vec<PreparedExactDraw>,
@@ -1255,7 +1259,7 @@ impl<'a> ShadowPrepareInput<'a> {
                 shared: self.textures,
             },
             arena: None,
-            run_pack: RunPackCache::default(),
+            bank_intern: ConstantBankIntern::default(),
         }
     }
 
@@ -1747,6 +1751,7 @@ impl<'a> ShadowPrepareInput<'a> {
             partitions.push(PreparedSunPartition {
                 pi,
                 clip: frame.partitions[pi].clip_from_world,
+                authored_planes: frame.partitions[pi].clip_planes,
                 envelope,
                 xmodel_draws,
                 skinned_draws,
@@ -2124,7 +2129,7 @@ impl ShadowRecorder<'_> {
         mut work: PreparedSunWork,
         shadow_arena: &ShadowmapSunArena,
         static_draws: &ResidentShadowStaticDraws,
-        indirect: Option<super::sun_indirect::SunIndirectViews<'_>>,
+        indirect: Option<super::gpu_cull::SunIndirectViews<'_>>,
         skinned: encode::RecordMesh<'_>,
     ) -> SunShadowSubmit {
         if let Some(submit) = work.early.take() {
@@ -2198,6 +2203,27 @@ impl ShadowRecorder<'_> {
 }
 
 impl ShadowSubmitScratch {
+    pub(super) fn sun_cull<'a>(
+        &self,
+        static_draws: &'a ResidentShadowStaticDraws,
+    ) -> super::gpu_cull::SunCull<'a> {
+        let lists = std::array::from_fn(|pi| {
+            let part = self.sun_prepared.partitions.iter().find(|part| part.pi == pi)?;
+            let plan = &static_draws.commands[pi];
+            Some(super::gpu_cull::SunDrawList {
+                world: &plan.world_draws,
+                smodel: &plan.smodel_draws,
+                revision: plan.revision,
+                clip: part.clip,
+                authored_planes: part.authored_planes,
+            })
+        });
+        super::gpu_cull::SunCull {
+            lists,
+            generation: static_draws.generation.unwrap_or(0),
+        }
+    }
+
     pub(super) fn record(
         &mut self,
         mut recorder: ShadowRecorder<'_>,
@@ -2205,25 +2231,10 @@ impl ShadowSubmitScratch {
         sun_arena: &ShadowmapSunArena,
         spot_arena: &ShadowmapSpotArena,
         static_draws: &ResidentShadowStaticDraws,
+        indirect: Option<super::gpu_cull::SunIndirectViews<'_>>,
     ) -> ShadowSubmitResult {
         let sun_prepared = std::mem::take(&mut self.sun_prepared);
         let spot_prepared = std::mem::take(&mut self.spot_prepared);
-        let lists = std::array::from_fn(|pi| {
-            let part = sun_prepared.partitions.iter().find(|part| part.pi == pi)?;
-            let plan = &static_draws.commands[pi];
-            Some(super::sun_indirect::SunDrawList {
-                world: &plan.world_draws,
-                smodel: &plan.smodel_draws,
-                revision: plan.revision,
-                clip: part.clip,
-            })
-        });
-        let indirect = self.sun_indirect.dispatch(
-            lists,
-            static_draws.generation.unwrap_or(0),
-            recorder.device,
-            recorder.context.command_encoder(),
-        );
         let sun =
             recorder.record_shadowmap_sun(sun_prepared, sun_arena, static_draws, indirect, skinned);
         if let Some(key) = self.pending_sun_key.take() {

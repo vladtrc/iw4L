@@ -15,7 +15,6 @@ diag.workspace = true
 ext_t6_fastfile.workspace = true
 ext_t6_content.workspace = true
 fx_iw4.workspace = true
-gamemode_iw4.workspace = true
 weapon_iw4.workspace = true
 
 [lints]

@@ -17,12 +17,12 @@ pub(crate) struct InitialState {
 }
 
 fn run_entry(world: &mut World, id: u64, entry: &str, now: i64) -> Result<(), String> {
-    let errors = world.round_script.errors.clone();
+    let errors = world.round_script.vm.errors.clone();
     crate::script::runtime::run_now(world, entry, Value::Object(id), vec![], now)
         .map_err(|error| error.to_string())?;
     let runtime = &world.round_script;
     if let Some(((site, message), _)) = runtime
-        .errors
+        .vm.errors
         .iter()
         .find(|(key, hits)| errors.get(*key) != Some(*hits))
     {

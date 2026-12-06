@@ -8,7 +8,9 @@ pub const POLICY: WeaponFamilyPolicy = WeaponFamilyPolicy {
     preparation: None,
     capture_decode: None,
     attachment_hide_tags: None,
-    configuration: super::weapon_catalog::configuration::compile,
+    configuration: |content, family, selection| {
+        compile_authored_weapon_configuration(content, family, authored_name(&family.key.base, &selection.attachments))
+    },
     attachments: None,
     semantics: compile_semantics,
     authored_name,

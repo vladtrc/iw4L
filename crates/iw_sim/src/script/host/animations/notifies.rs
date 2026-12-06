@@ -193,7 +193,7 @@ pub(crate) fn advance(world: &mut World, seconds: f32, now: i64) -> Result<(), S
                 vec![Value::String(event.track.into())],
             );
             crate::script::runtime::deliver_external(world, now);
-            if world.round_script.fault.is_some() {
+            if world.round_script.vm.fault.is_some() {
                 return Ok(());
             }
         }

@@ -60,9 +60,8 @@ enum CookedPortOutcome {
 fn cooked_ports_key(catalog: &RuntimeMaterialCatalog, unique: &[(CompileJob, u32)]) -> Option<String> {
     let source = catalog.parts().source_key.as_ref()?;
     let jobs = bincode::serialize(unique).ok()?;
-    let shader_schema = super::wgsl_disk_cache::WGSL_CACHE_FORMAT.to_le_bytes();
     let uber = [u8::from(render_material::uber::uber_shaders_enabled())];
-    Some(asset_transport::cooked_vault::cooked_cas_key("compiled_ports_v1", &[source.as_bytes(), &shader_schema, &uber, &jobs]))
+    Some(asset_transport::artifact_cache::cooked_key("compiled_ports_v2", &[source.as_bytes(), &uber, &jobs]))
 }
 
 fn restore_cooked_ports(
@@ -93,9 +92,6 @@ fn restore_cooked_ports(
 }
 
 fn record_cooked_ports(key: &str, outcomes: &[PassOutcome]) {
-    if !asset_transport::iwpack::recording() {
-        return;
-    }
     let rows: Vec<_> = outcomes.iter().map(|outcome| match outcome {
         PassOutcome::Missing => CookedPortOutcome::Missing,
         PassOutcome::Port { port, .. } => CookedPortOutcome::Port(super::material_runtime::CookedProgramPort::capture(port)),
@@ -166,6 +162,16 @@ fn compile_jobs_parallel(
         if let Some(stage) = stage { stage.advance(u64::from(count)); }
         diag::info!(World, "compiled ports: restored {} resident ABI/source rows", outcomes.len());
         outcomes
+    } else if asset_transport::iwpack::selected_pack_active() {
+        diag::error!(World, "selected iwpack has no valid compiled_ports product; recook this map");
+        let count = jobs.len() as u32;
+        progress.fetch_add(count, Ordering::Relaxed);
+        if let Some(stage) = stage { stage.advance(u64::from(count)); }
+        unique.iter().map(|(job, _)| PassOutcome::Refused {
+            tech: job.tech,
+            vertex_type: job.vertex_type,
+            key: "MissingCookedPort".into(),
+        }).collect()
     } else {
         use rayon::prelude::*;
         let outcomes: Vec<_> = assets::load_pool()
@@ -213,12 +219,21 @@ fn compile_jobs_parallel(
 }
 
 fn log_catalog_generation(catalog: &RuntimeMaterialCatalog) {
-    let baked_materials = catalog
-        .parts()
-        .materials
-        .iter()
-        .filter(|material| material.baked_draw_surf.is_some())
-        .count();
+    let mut stamp = [0usize; 4];
+    let mut baked_materials = 0;
+    let mut state_entry_n = 0;
+    for material in &catalog.parts().materials {
+        match material.namespace.as_str() {
+            "iw4" => stamp[0] += 1,
+            "iw5" => stamp[1] += 1,
+            "t5" => stamp[2] += 1,
+            "t6" => stamp[3] += 1,
+            _ => {}
+        }
+        baked_materials += usize::from(material.baked_draw_surf.is_some());
+        state_entry_n += usize::from(material.state_bits_entry.is_some());
+    }
+    diag::info!(World, "Material stamp iw4={} iw5={} t5={} t6={}", stamp[0], stamp[1], stamp[2], stamp[3]);
     match &catalog.parts().sorted_materials {
         super::RuntimeSortedMaterialTable::Ready {
             asset_ids_by_ordinal,
@@ -243,12 +258,6 @@ fn log_catalog_generation(catalog: &RuntimeMaterialCatalog) {
             )
         }
     }
-    let state_entry_n = catalog
-        .parts()
-        .materials
-        .iter()
-        .filter(|material| material.state_bits_entry.is_some())
-        .count();
     for (family, diagnostics) in &catalog.parts().native_diagnostics {
         let mut gaps: Vec<_> = diagnostics.argument_gaps.iter().collect();
         gaps.sort_by(|a, b| b.1.cmp(a.1).then_with(|| a.0.cmp(b.0)));

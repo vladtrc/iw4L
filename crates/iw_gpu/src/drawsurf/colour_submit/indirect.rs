@@ -1,25 +1,9 @@
-use gpu_core::wgpu::Features;
-use render_frame::{NativeAdapter, NativeDevice, NativeQueue};
-use wgpu::{BufferUsages, DownlevelFlags};
+use render_frame::{NativeDevice, NativeQueue};
+use wgpu::BufferUsages;
 
 use gpu_core::BufferStream;
 
 const ARG_WORDS: usize = 5;
-
-/// Whether this run asked for the indirect path.
-///
-/// Enabled by default; `IW4L_MULTI_DRAW=0` turns it off for paired runs.
-pub(super) fn multi_draw_requested() -> bool {
-    static REQUESTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *REQUESTED.get_or_init(|| {
-        std::env::var("IW4L_MULTI_DRAW").map_or(true, |value| {
-            let value = value.trim();
-            !(value == "0"
-                || value.eq_ignore_ascii_case("false")
-                || value.eq_ignore_ascii_case("off"))
-        })
-    })
-}
 
 #[derive(Default)]
 pub(super) struct ExactIndirectDraws {
@@ -36,23 +20,12 @@ pub(super) struct ExactIndirectDraws {
 }
 
 impl ExactIndirectDraws {
-    pub(super) fn capable(device: &NativeDevice, adapter: &NativeAdapter) -> bool {
-        adapter
-            .get_downlevel_capabilities()
-            .flags
-            .contains(DownlevelFlags::INDIRECT_EXECUTION)
-            && device
-                .features()
-                .contains(Features::INDIRECT_FIRST_INSTANCE)
-    }
-
     pub(super) fn publish(
         &mut self,
         draws: &mut [super::PreparedExactDraw],
         revision: u64,
         reset_visibility: bool,
         device: &NativeDevice,
-        adapter: &NativeAdapter,
         queue: &NativeQueue,
     ) {
         if self.revision == Some(revision) && self.live != 0
@@ -63,12 +36,6 @@ impl ExactIndirectDraws {
         }
         self.revision = None;
         self.live = 0;
-        if !multi_draw_requested() || !Self::capable(device, adapter) {
-            for draw in draws.iter_mut() {
-                draw.indirect_arg = None;
-            }
-            return;
-        }
         let needed = draws.len() * ARG_WORDS;
 
         let mut dirty = if self.words.len() == needed {

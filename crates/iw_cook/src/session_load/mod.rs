@@ -43,8 +43,18 @@ pub use common_cache::{
 pub use match_walk::{load_prepared_match_with_atlas};
 
 pub use frame::workers::{
-    load_pool, load_workers, publish_process_cpus, spawn_load, use_process_cpus,
+    load_pool, load_workers, publish_process_cpus, use_process_cpus,
 };
+
+pub fn spawn_load<T: Send + 'static>(
+    future: impl std::future::Future<Output = T> + Send + 'static,
+) -> async_task::Task<T> {
+    let lease = asset_transport::iwpack::lease_active();
+    frame::workers::spawn_load(async move {
+        let _lease = lease;
+        future.await
+    })
+}
 
 pub struct PreparedAtlasWorld {
     pub id: asset_core::atlas::WorldId,

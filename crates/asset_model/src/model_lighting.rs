@@ -137,7 +137,7 @@ impl OwnedLightGrid {
         let key = (|| {
             let meta = std::fs::metadata(source).ok()?;
             let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
-            Some(asset_transport::cooked_vault::cooked_cas_key("light_grid", &[
+            Some(asset_transport::artifact_cache::cooked_key("light_grid", &[
                 source.to_string_lossy().as_bytes(), &meta.len().to_le_bytes(),
                 &modified.as_nanos().to_le_bytes(),
             ]))

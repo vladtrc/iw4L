@@ -1,7 +1,7 @@
 use super::*;
 use crate::presentation_anim::anim::xmodel_pose::{
-    BlendedSkel, PosedSmodelSurface, SkinSurfaceLayout, build_skin_layout, packed_skin_shape,
-    smodel_surfaces_from_blended,
+    PosedSmodelSurface, SkinSurfaceLayout, build_skin_layout, packed_skin_shape,
+    script_model_surfaces,
 };
 use render_frame::skinning::{PackedSkinShape, SkinVertexRange};
 use std::sync::Arc;
@@ -170,12 +170,8 @@ fn build_geometry(
         }
         let visible = |surface: usize| key.surfaces.get(surface).is_none_or(|flags| flags & 1 != 0);
         let first_surface = skel.surfaces_for_lod(lod).start;
-        let posed = smodel_surfaces_from_blended(
+        let posed = script_model_surfaces(
             skel,
-            BlendedSkel {
-                decoded: None,
-                packed: Some(skel.packed_vertices.to_vec()),
-            },
             lod,
             |local| visible(first_surface + local),
         )?;

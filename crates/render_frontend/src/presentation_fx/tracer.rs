@@ -11,8 +11,6 @@ use fx_iw4::{
     beam_segment_count, vec3_normalize,
 };
 
-use crate::presentation_fx::host::CombatFxDump;
-
 type TracerShotHistory = HashMap<(Option<sim::FireCause>, u32, u32, u16), (i32, u16, Option<bool>)>;
 
 #[derive(Default)]
@@ -146,19 +144,10 @@ impl TracerWorld {
         tracer: AssetEdge<TracerSpace>,
         segment: TracerSegment,
         clock: FxMsec,
-        combat: &mut CombatFxDump,
     ) -> Result<(), TracerSpawnSkip> {
         let Some(def) = tracer.bound_index().and_then(|index| catalog.def_at(index)) else {
             return Err(TracerSpawnSkip::NoDef);
         };
-        combat.last_tracer_name = Some(def.name.clone());
-
-        combat.last_tracer_material = def.present_name().map(str::to_owned);
-        combat.last_tracer_bind = def
-            .present_name()
-            .map(|name| asset_game::material_bind_name(name).to_owned());
-        combat.last_tracer_speed = Some(def.speed);
-        combat.last_tracer_beam_length = Some(def.beam_length);
 
         match gate.should_spawn_pellet(segment.pellet, def.draw_interval) {
             Some(true) => {}

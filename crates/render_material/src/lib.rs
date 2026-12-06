@@ -8,7 +8,7 @@ mod program_abi;
 pub use program_abi::{
     LightingConstantBindings, MaterialAdapter, MaterialAdapters, PreparedMaterialProgram,
     PreparedProgramAbi, PreparedShaderProgram, ProgramAbiRefusal, ProgramLoweringError,
-    ProgramLoweringRecipe, ProgramPreparation, install_material_adapters,
+    ProgramPreparation, install_material_adapters,
     material_lighting_bindings, prepare_program_abi,
 };
 pub mod setup;
@@ -36,11 +36,10 @@ pub use code_sources::{
 pub use execute::{
     ExecutablePass, ExecutablePassView, MaterialDrawKey, MaterialExecution, MaterialRefusal,
     PackedCodeConstantLane, PackedCodeConstants, PackedCodeSamplerLane, PackedCodeSamplers,
-    StableMaterialShell, StablePassShell, add_surf_has_technique,
+    MaterialPassRows, MaterialVertexType, add_surf_has_technique,
     draw_binds_code_texture, draw_code_sampler_mask, execute_material,
-    hash_packed_code_lanes, prepared_draw_technique, rebind_stable_material,
-    resolve_material_technique, resolve_sorted_material, smodel_tess_vertex_type,
-    world_tess_vertex_type, world_tess_vertex_type_authored,
+    hash_packed_code_lanes, prepared_draw_technique, prepared_material_rows, rebind_stable_material,
+    resolve_material_technique, resolve_sorted_material,
 };
 pub use pass_color_space::PassColorSpace;
 pub use prepared::{

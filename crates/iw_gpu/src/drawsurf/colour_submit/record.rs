@@ -14,7 +14,6 @@ pub(super) struct ColourPassBindings<'w> {
     registry: &'w ExactPipelineRegistry,
     device: &'w NativeDevice,
     queue: &'w NativeQueue,
-    adapter: &'w render_frame::NativeAdapter,
     binding_cache: &'w ExactColourBindingCache,
     constant_arena: &'w ExactConstantArena,
 }
@@ -73,6 +72,7 @@ impl ColourShadowRecorder<'_> {
         bindings: &ColourPassBindings,
         geometry: &ExactColourGeometry,
         skinned: RecordMesh<'_>,
+        indirect: Option<super::gpu_cull::SunIndirectViews<'_>>,
         context: &mut RenderContext,
     ) -> shadow_prepare::ShadowSubmitResult {
         self.shadow_scratch.record(
@@ -88,13 +88,52 @@ impl ColourShadowRecorder<'_> {
             &self.shadow_arena,
             &self.spot_arena,
             &self.static_draws,
+            indirect,
         )
     }
 }
 
 impl ColourPassRecorder<'_> {
+    /// Freeze the actual camera slot domain before visibility dispatch.
+    /// On a shadow refusal the filtered domain is republished explicitly.
+    fn publish_camera(
+        &mut self,
+        prepared: &mut Vec<PreparedExactDraw>,
+        portal: bool,
+        clip: Option<glam::Mat4>,
+        bindings: &ColourPassBindings,
+    ) -> Option<std::ops::Range<usize>> {
+        let revision = self.scratch.prepared_revision;
+        if self.scratch.recorded_revision != Some(revision) {
+            coalesce_exact_draws(prepared);
+            if !portal {
+                self.scratch.retained_pass_runs.rebuild(prepared);
+            }
+            let mut deps = super::ShadowProductDependencies::NONE;
+            for draw in prepared.iter() {
+                deps.merge(draw.shadow_dependencies);
+            }
+            self.scratch.recorded_dependencies = deps;
+            self.scratch.recorded_revision = Some(revision);
+        }
+        let hiz_range = clip.and_then(|_| self.hiz.opaque_block(prepared, revision, bindings.pipeline));
+        if hiz_range.is_some() {
+            // Hi-Z mutates the indirect visibility after the frustum pass.
+            self.gpu_cull.invalidate_visibility();
+            self.compact.invalidate();
+        }
+        self.indirect.publish(
+            prepared,
+            revision,
+            clip.is_none(),
+            &bindings.device,
+            &bindings.queue,
+        );
+        hiz_range
+    }
+
     fn record(
-        self,
+        mut self,
         view: &FrameCamera,
         source: ColourFrameSource,
         bindings: ColourPassBindings,
@@ -150,13 +189,46 @@ impl ColourPassRecorder<'_> {
         let emissive = products.0.product(FrameProductKind::Emissive);
         let tess = source
             .geometry
-            .upload_skinned(&bindings.device, &bindings.queue);
+            .upload_skinned(&bindings.device, context.command_encoder());
         let skinned = tess.as_record_mesh();
+        let camera_ready = self.cam.active
+            && view.target.is_some()
+            && view.depth.is_some()
+            && !(colour.ordered_draws.is_empty()
+                && light.ordered_draws.is_empty()
+                && emissive.ordered_draws.is_empty());
+        let exec_frame = &extracted.frame.exec_frame;
+        let portal = exec_frame.portal.is_some();
+        // Portal rows are admitted in their unfolded spaces, never by the root frustum.
+        let cull_clip = exec_frame.clip_from_world.filter(|_| !portal);
+        let first_record = self.scratch.recorded_revision != Some(self.scratch.prepared_revision);
+        let mut prepared = camera_ready.then(|| std::mem::take(&mut self.scratch.prepared));
+        let mut hiz_range = prepared.as_mut().and_then(|rows| {
+            self.publish_camera(rows, portal, cull_clip, &bindings)
+        });
+        let camera_cull = prepared.as_ref().and_then(|rows| {
+            let (args, clip) = self.indirect.buffer().zip(cull_clip)?;
+            Some(super::gpu_cull::CameraCull {
+                draws: rows,
+                revision: self.scratch.prepared_revision,
+                args,
+                clip,
+            })
+        });
+        // Both sun cascades and the ordinary camera consume the same compute pass.
+        // Cached shadow maps have no sun rows; portal cameras have no camera rows.
+        let sun_cull = shadow.shadow_scratch.sun_cull(shadow.static_draws);
+        let sun_indirect = self.gpu_cull.dispatch(
+            camera_cull,
+            Some(sun_cull),
+            &bindings.device,
+            context.command_encoder(),
+        );
         let shadow_prepare::ShadowSubmitResult {
             sun: sun_submit,
             spot: spot_submit,
             ..
-        } = shadow.record(&bindings, &source.geometry, skinned, context);
+        } = shadow.record(&bindings, &source.geometry, skinned, sun_indirect, context);
         perf::counter!(
             "spot_shadow_cache_hit",
             "iw4l.render",
@@ -173,34 +245,21 @@ impl ColourPassRecorder<'_> {
                 ctx.arg("cause", spot_submit.cause.as_deref().unwrap_or("unknown"));
             });
         }
-        if colour.ordered_draws.is_empty()
-            && light.ordered_draws.is_empty()
-            && emissive.ordered_draws.is_empty()
-        {
-            return;
-        }
-        let (Some(target), Some(depth)) = (view.target.as_ref(), view.depth.as_ref()) else {
+        let Some(mut prepared) = prepared else {
+            self.hiz.invalidate_history();
             return;
         };
+        let target = view.target.as_ref().expect("camera target checked");
+        let depth = view.depth.as_ref().expect("camera depth checked");
         let extracted_view = &view.view;
-        if !self.cam.active {
-            return;
-        }
         let ready_draws = self.cam.ready_draws;
         let mut refused_draws = self.cam.refused_draws;
         let mut pipeline_not_ready = self.cam.pipeline_not_ready;
         let needs_floatz = self.cam.needs_floatz;
         let needs_resolved_scene = self.cam.needs_resolved_scene;
-        let mut prepared = std::mem::take(&mut self.scratch.prepared);
-
         let sun_shadow_produced = sun_submit.gpu != 0;
         let spot_shadow_produced = spot_submit.slots != 0 || spot_submit.gpu != 0;
-        let first_record = self.scratch.recorded_revision != Some(self.scratch.prepared_revision);
-        let deps = if first_record {
-            super::ShadowProductDependencies::NONE
-        } else {
-            self.scratch.recorded_dependencies
-        };
+        let deps = self.scratch.recorded_dependencies;
         let may_filter = (!sun_shadow_produced && (first_record || deps.sun))
             || (!spot_shadow_produced && (first_record || deps.spot));
         if may_filter {
@@ -210,56 +269,24 @@ impl ColourPassRecorder<'_> {
             if held > 0 {
                 refused_draws = refused_draws.saturating_add(held);
                 self.scratch.invalidate_filtered_camera();
+                // Actual shadow failure invalidates the camera's slot domain.
+                // Republish and cull only the surviving camera rows; sun indirect
+                // commands have already been consumed and are never overwritten.
+                hiz_range = self.publish_camera(&mut prepared, portal, cull_clip, &bindings);
+                let camera_cull = self.indirect.buffer().zip(cull_clip).map(|(args, clip)| {
+                    super::gpu_cull::CameraCull {
+                        draws: &prepared,
+                        revision: self.scratch.prepared_revision,
+                        args,
+                        clip,
+                    }
+                });
+                self.gpu_cull.dispatch(camera_cull, None, &bindings.device, context.command_encoder());
             }
         }
 
         if !prepared.is_empty() {
             let revision = self.scratch.prepared_revision;
-            if self.scratch.recorded_revision != Some(revision) {
-                coalesce_exact_draws(&mut prepared);
-                if extracted.frame.exec_frame.portal.is_none() {
-                    self.scratch.retained_pass_runs.rebuild(&prepared);
-                }
-                let mut deps = super::ShadowProductDependencies::NONE;
-                for draw in &prepared {
-                    deps.merge(draw.shadow_dependencies);
-                }
-                self.scratch.recorded_dependencies = deps;
-                self.scratch.recorded_revision = Some(revision);
-            }
-            // Portal camera rows are already admitted in their own unfolded
-            // spaces; the root camera frustum cannot cull those rows.
-            let cull_clip = extracted.frame.exec_frame.clip_from_world.filter(|_| {
-                extracted.frame.exec_frame.portal.is_none()
-                    && super::gpu_cull::gpu_cull_enabled()
-            });
-            let hiz_split = cull_clip.and_then(|_| super::hiz::split(&prepared));
-            if hiz_split.is_some() { self.gpu_cull.invalidate_visibility(); }
-            self.indirect.publish(
-                &mut prepared,
-                revision,
-                cull_clip.is_none(),
-                &bindings.device,
-                &bindings.adapter,
-                &bindings.queue,
-            );
-            if let (Some(indirect_buf), Some(clip_from_world)) = (
-                self.indirect.buffer(),
-                cull_clip,
-            ) {
-                self.gpu_cull.dispatch(
-                    &prepared,
-                    revision,
-                    indirect_buf,
-                    clip_from_world,
-                    &bindings.device,
-                    &bindings.queue,
-                    context.command_encoder(),
-                );
-            } else {
-                self.gpu_cull.invalidate_visibility();
-            }
-            let exec_frame = &extracted.frame.exec_frame;
             // Only this adapter sees the camera implementation. All recorded
             // pass groups below share one native surface and load state.
             let native_target = gpu_core::texture::ColourSurface::from_cached_views(
@@ -323,44 +350,52 @@ impl ColourPassRecorder<'_> {
                 }
                 true
             };
-            let output = if let (Some(split), Some(clip), Some(args)) =
-                (hiz_split, cull_clip, self.indirect.buffer())
+            // Previous depth is a hint only. Rasterize predicted-visible
+            // opaque rows into private attachments, retest every predicted
+            // miss, and submit the real camera exactly once in original order.
+            let history_generation = extracted.world.generation.get();
+            let history_format = target.main_texture_format();
+            if let (Some(range), Some(clip), Some(args)) =
+                (hiz_range.as_ref(), cull_clip, self.indirect.buffer())
             {
-                let run = &self.scratch.retained_pass_runs;
-                let early_binds = [table_binds[0], table_binds[1]];
-                let mut out = run.record_range(false, None, &colour_input, encoder, target,
-                    early_binds, &prepared, "hiz first pass", 0..split);
-                let viewport = colour_input.viewport;
-                self.hiz.dispatch(&prepared, revision, split, clip, viewport, depth,
-                    args, &bindings.device, &bindings.queue, encoder);
-                self.compact.invalidate();
-                let compacted = self.compact.dispatch(&prepared, revision, args, clip,
-                    &bindings.device, &bindings.queue, encoder).then(|| self.compact.view()).flatten();
-                let suffix = ColourPassInputs { compacted, ..colour_input };
-                out.add(run.record_range(false, None, &suffix, encoder, target,
-                    early_binds, &prepared, "hiz second pass", split..usize::MAX));
-                if run.has_late() && resolve(encoder) {
-                    out.add(run.record(true, None, &suffix, encoder, target,
-                        [table_binds[2], table_binds[3]], &prepared, "portal view late"));
+                if self.hiz.predict(
+                    &prepared, revision, range, bindings.pipeline,
+                    history_generation, depth, history_format, args,
+                    &bindings.device, encoder,
+                ) {
+                    let scratch_depth = {
+                        let (scratch_depth, scratch_target, scratch_effect) = self.hiz.prepass_targets();
+                        let input = ColourPassInputs {
+                            depth: &scratch_depth,
+                            effect_depth: scratch_effect,
+                            ..colour_input
+                        };
+                        let _ = self.scratch.retained_pass_runs.record_range(
+                            false, None, &input, encoder, &scratch_target,
+                            [table_binds[0], table_binds[1]], &prepared,
+                            "hiz predicted visible", range.clone(),
+                        );
+                        scratch_depth
+                    };
+                    self.hiz.retest(range, clip, colour_input.viewport, &scratch_depth,
+                        args, &bindings.device, encoder);
                 }
-                out
-            } else {
-                let compacted = if let (Some(args), Some(clip)) = (self.indirect.buffer(), cull_clip) {
-                    self.compact.dispatch(&prepared, revision, args, clip,
-                        &bindings.device, &bindings.queue, encoder).then(|| self.compact.view()).flatten()
-                } else { None };
-                let colour_input = ColourPassInputs { compacted, ..colour_input };
-                super::portal_scene::PortalScene {
-                    input: &colour_input,
-                    target,
-                    binds: table_binds,
-                    draws: &prepared,
-                    retained_runs: &self.scratch.retained_pass_runs,
-                    retained_revision: (!first_record).then_some(revision),
-                    samples: view.msaa.samples(),
-                    diagnostics,
-                }.record(encoder, exec_frame, &mut resolve)
-            };
+            }
+            let compacted = if let (Some(args), Some(clip)) = (self.indirect.buffer(), cull_clip) {
+                self.compact.dispatch(&prepared, revision, args, clip,
+                    &bindings.device, &bindings.queue, encoder).then(|| self.compact.view()).flatten()
+            } else { None };
+            let colour_input = ColourPassInputs { compacted, ..colour_input };
+            let output = super::portal_scene::PortalScene {
+                input: &colour_input,
+                target,
+                binds: table_binds,
+                draws: &prepared,
+                retained_runs: &self.scratch.retained_pass_runs,
+                retained_revision: (!first_record).then_some(revision),
+                samples: view.msaa.samples(),
+                diagnostics,
+            }.record(encoder, exec_frame, &mut resolve);
             if needs_floatz {
                 let span =
                     diagnostics.time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_FLOATZ);
@@ -371,6 +406,12 @@ impl ColourPassRecorder<'_> {
                 }
                 span.end(encoder);
             }
+            if let (Some(_), Some(clip)) = (hiz_range.as_ref(), cull_clip) {
+                self.hiz.capture_history(clip, colour_input.viewport, history_generation, depth,
+                    history_format, &bindings.device, encoder);
+            } else {
+                self.hiz.invalidate_history();
+            }
             gpu_span.end(encoder);
             if resolve_failures > 0 {
                 refused_draws = refused_draws.saturating_add(resolve_failures);
@@ -379,10 +420,19 @@ impl ColourPassRecorder<'_> {
             if output.encode_not_ready > 0 {
                 pipeline_not_ready = pipeline_not_ready.saturating_add(output.encode_not_ready);
             }
+        } else {
+            self.hiz.invalidate_history();
         }
         *accounting.working_set = crate::ColourWorkingSet {
             hits: ready_draws.saturating_add(refused_draws),
             pipeline_not_ready,
+            smodel_index: source.geometry.static_identity.world_products.0
+                .zip(source.geometry.smodel_index.as_ref())
+                .map(|(owner, buffer)| super::super::gpu_resources::SmodelIndexResidency {
+                    owner,
+                    revision: source.geometry.static_epoch,
+                    words: buffer.size() / std::mem::size_of::<u32>() as u64,
+                }),
         };
 
         self.scratch.prepared = prepared;
@@ -407,7 +457,6 @@ pub(super) fn draw_exact_colour(
         registry: &state.registry,
         device: &gpu.device,
         queue: &gpu.queue,
-        adapter: &gpu.adapter,
         binding_cache: &state.binding_cache,
         constant_arena: &state.constant_arena,
     };

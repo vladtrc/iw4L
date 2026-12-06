@@ -52,20 +52,7 @@ struct ModuleKey {
     wgsl_len: usize,
 }
 
-#[derive(Clone)]
-pub(super) enum ExactModuleSource {
-    Port(Arc<ValidatedPassWgsl>),
-    Clipped(Arc<d3d9_sm3::PassWgsl>),
-}
-
-impl ExactModuleSource {
-    fn wgsl(&self) -> &str {
-        match self {
-            Self::Port(module) => module.source(),
-            Self::Clipped(module) => &module.source,
-        }
-    }
-}
+pub(super) type ExactModuleSource = Arc<ValidatedPassWgsl>;
 
 pub(super) struct ExactPipelinePlan {
     pub(super) label: String,
@@ -116,8 +103,6 @@ pub(super) struct ExactPipelineRegistry {
 
     layouts: Mutex<HashMap<gpu_core::pipeline::BindingLayout, wgpu::BindGroupLayout>>,
 
-    discovered: Mutex<Vec<super::colour_submit::ExactColourPipelineKey>>,
-
     portal_masks: Mutex<
         HashMap<
             (wgpu::TextureFormat, u32),
@@ -160,22 +145,6 @@ impl ExactPipelineRegistry {
             .clone()
     }
 
-    pub(super) fn discover(&self, key: super::colour_submit::ExactColourPipelineKey) {
-        self.discovered
-            .lock()
-            .expect("exact pipeline discovery list is never poisoned")
-            .push(key);
-    }
-
-    pub(super) fn take_discovered(&mut self) -> Vec<super::colour_submit::ExactColourPipelineKey> {
-        std::mem::take(
-            &mut *self
-                .discovered
-                .lock()
-                .expect("exact pipeline discovery list is never poisoned"),
-        )
-    }
-
     pub(super) fn slot(
         &self,
         key: &super::colour_submit::ExactColourPipelineKey,
@@ -203,7 +172,7 @@ impl ExactPipelineRegistry {
         if let Some(slot) = self.by_key.get(&key).copied() {
             return slot;
         }
-        let wgsl = source.wgsl();
+        let wgsl = source.source();
         let canonical = CanonicalPipelineKey::from_source_and_plan(wgsl, &plan);
         if let Some(existing) = self.by_canonical.get(&canonical).copied() {
             self.by_key.insert(key, existing);
@@ -267,11 +236,24 @@ impl ExactPipelineRegistry {
             };
 
             drop(self.jobs.swap_remove(index));
-            self.modules_built += 1;
-            self.pipeline_cache_dirty = true;
-            for (slot, pipeline) in build.pipelines {
-                self.slots[slot.0 as usize] = SlotState::Ready(pipeline);
-            }
+            self.install_build(build);
+        }
+    }
+
+    fn install_build(&mut self, build: PortBuild) {
+        self.modules_built += 1;
+        self.pipeline_cache_dirty = true;
+        for (slot, pipeline) in build.pipelines {
+            self.slots[slot.0 as usize] = SlotState::Ready(pipeline);
+        }
+    }
+
+    /// A target-format/settings change outside loading is an admission
+    /// barrier, not permission to publish a partial draw list.
+    pub(super) fn finish_pending(&mut self) {
+        while let Some(task) = self.jobs.pop() {
+            let build = future::block_on(task);
+            self.install_build(build);
         }
     }
 
@@ -355,7 +337,7 @@ fn build_port(
     );
 
     let shader = {
-        let wgsl = source.wgsl();
+        let wgsl = source.source();
         create_exact_shader_module(device, &label, wgsl)
     };
     let pipelines = {

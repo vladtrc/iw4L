@@ -12,7 +12,7 @@ pub use dip::{
     prim_args_u32_index_span,
 };
 pub use render_frame::DEPTH_RANGE_BAND;
-pub use material_exec::{MaterialExecView, MaterialRunExecutor};
+pub use material_exec::{MaterialExecView, MaterialDrawExecutor};
 pub use partition::*;
 pub use spot::*;
 pub use tess::*;

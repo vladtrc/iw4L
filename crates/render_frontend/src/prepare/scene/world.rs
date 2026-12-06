@@ -43,7 +43,6 @@ pub enum WorldDrawItemKind {
 #[derive(Debug, Default)]
 pub struct WorldDrawItems {
     pub items: Vec<WorldDrawItem>,
-    pub(crate) bsp_run_scratch: Vec<dpvs_iw4::BspDrawSurfRun<asset_world::CameraRangeKind>>,
     pub(crate) content_id: u64,
     pub(crate) static_len: usize,
     pub(crate) static_id: u64,
@@ -85,7 +84,7 @@ pub struct WorldCull {
     pub surface_vis: Vec<u8>,
 
     pub draws: WorldDrawItems,
-    pub(crate) static_visibility_hold: Option<super::cull::StaticVisibilityHold>,
+    pub(crate) world_cell_candidates: Option<super::cull::WorldCellCandidates>,
     pub(crate) gpu_cell_candidates: Option<super::cull::GpuCellCandidates>,
 
     pub static_model_present: Vec<bool>,
@@ -693,7 +692,7 @@ impl WorldScene {
             batch_count,
             surface_vis: Vec::new(),
             draws: WorldDrawItems::default(),
-            static_visibility_hold: None,
+            world_cell_candidates: None,
             gpu_cell_candidates: None,
             static_model_present: Vec::new(),
             static_model_cull_dists: Vec::new(),

@@ -315,9 +315,13 @@ fn is_material_local(argument: &RuntimeArgumentBinding) -> bool {
 pub struct PreparedTechnique {
     pub source_selection: Option<crate::SourceTechniqueSelection>,
     pub flags: u16,
-    pub passes: Vec<PreparedPass>,
+    pub passes: Arc<[PreparedPass]>,
 
     pub code_sampler_mask: u64,
+    pub code_constant_mask: u128,
+    pub(crate) admitted_vertices: u16,
+    pub(crate) world_vertex_type: u8,
+    pub(crate) authored_world_vertex_type: u8,
 }
 
 impl PreparedTechnique {
@@ -542,6 +546,9 @@ fn prepare_one_material(
     let Some(set) = catalog.parts().technique_sets.get(set_id.0 as usize) else {
         return prepared;
     };
+    if set.namespace != material.namespace {
+        return prepared;
+    }
     let Some(entries) = material.state_bits_entry.as_ref() else {
         return prepared;
     };
@@ -604,12 +611,38 @@ fn prepare_one_material(
             });
         }
         if !passes.is_empty() {
-            let code_sampler_mask = code_sampler_mask_from_passes(&passes);
+            let (code_sampler_mask, code_constant_mask) = code_masks_from_passes(&passes);
+            let admitted_vertices = if passes.len() > usize::from(u8::MAX) + 1 {
+                0
+            } else {
+                passes.iter().fold(u16::MAX, |mask, pass| {
+                    if pass.shader_pair.is_none() || pass.belts.is_none() || pass.state.unsupported_host_fields().is_some() {
+                        return 0;
+                    }
+                    mask & pass.port.iter().enumerate().fold(0u16, |row, (vertex, port)| {
+                        row | (u16::from(port.is_some()) << vertex)
+                    })
+                })
+            };
+            let authored_world_vertex_type = asset_iw4::vertex_decl::world_vert_decl_type(
+                technique.flags, set.world_vert_format,
+            );
+            let world_vertex_type = if authored_world_vertex_type == asset_iw4::vertex_decl::WORLD_VERTEX_TYPE
+                && crate::execute::technique_routes_optional_source(catalog, technique)
+            {
+                authored_world_vertex_type.saturating_add(1)
+            } else {
+                authored_world_vertex_type
+            };
             prepared.tech.insert(slot, PreparedTechnique {
                 source_selection: technique.source_selection,
                 flags: technique.flags,
-                passes,
+                passes: passes.into(),
                 code_sampler_mask,
+                code_constant_mask,
+                admitted_vertices,
+                world_vertex_type,
+                authored_world_vertex_type,
             });
         }
     }
@@ -775,21 +808,22 @@ fn prebind_local_slice(
     local
 }
 
-fn code_sampler_mask_from_passes(passes: &[PreparedPass]) -> u64 {
-    let mut mask = 0u64;
+fn code_masks_from_passes(passes: &[PreparedPass]) -> (u64, u128) {
+    let mut samplers = 0u64;
+    let mut constants = 0u128;
     for pass in passes {
         let Some(belts) = pass.belts.as_ref() else {
             continue;
         };
         for slice in [&belts.per_prim, &belts.per_obj, &belts.stable] {
             for arg in &slice.code {
-                if let PackedCodeArg::Sampler { index, .. } = arg
-                    && *index < 64
-                {
-                    mask |= 1u64 << index;
+                match *arg {
+                    PackedCodeArg::Sampler { index, .. } if index < 64 => samplers |= 1u64 << index,
+                    PackedCodeArg::Constant { index, .. } if index < 128 => constants |= 1u128 << index,
+                    _ => {}
                 }
             }
         }
     }
-    mask
+    (samplers, constants)
 }

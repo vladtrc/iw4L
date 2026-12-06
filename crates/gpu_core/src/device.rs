@@ -54,13 +54,10 @@ impl GpuRuntime {
         // Native runtime backends; GL is available only by an explicit
         // WGPU_BACKEND override on platforms where it was compiled.
         desc.backends = Backends::VULKAN | Backends::METAL | Backends::DX12;
-        let mut desc = desc.with_env();
-        #[cfg(not(debug_assertions))]
-        if !desc.backends.contains(Backends::DX12) {
-            desc.flags.remove(InstanceFlags::VALIDATION_INDIRECT_CALL);
-        }
-        // In debug builds this value is not modified after reading the env.
-        let _ = &mut desc;
+        // Retained GPU-written indirect commands use wgpu's standard
+        // validation in release too. Disabling it made map replacement
+        // intermittently lose the device on the pipelined renderer.
+        let desc = desc.with_env();
         let backends = desc.backends;
         let instance = Instance::new(desc);
         let named = if let Some(name) = &options.adapter_name {
@@ -116,6 +113,11 @@ impl GpuRuntime {
             })
             .await
             .map_err(|error| format!("GPU device {}: {error}", info.name))?;
+        device.set_device_lost_callback(|reason, message| {
+            if reason != DeviceLostReason::Destroyed {
+                diag::error!(Launch, "native GPU device lost: {reason:?}: {message}");
+            }
+        });
         Ok(Self {
             instance,
             adapter,

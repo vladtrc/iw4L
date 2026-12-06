@@ -1,92 +1,117 @@
 use playerstate_iw4::PlayerState;
+use std::sync::Arc;
 
 use crate::carrier::SimWorld;
 use crate::gentity::{EntityRunKind, ScriptMoverGentity};
 use crate::identities::ScriptModelId;
 use crate::item::DroppedItem;
-use crate::world::{ClientId, PlayerBodyCheckpoint, SimRows, SimState, Tick, blank_player_state};
+use crate::world::{ClientId, PlayerBodyCheckpoint, SimCheckpoint, SimState, Tick, blank_player_state};
 use crate::{ClientLifecycle, ProjectileState};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub(crate) enum DynamicPayload {
     Projectile(ProjectileState),
     DroppedItem(DroppedItem),
     ScriptMover(ScriptMoverGentity),
 }
 
-#[derive(Debug, Default)]
-pub(crate) struct PayloadStore {
+impl DynamicPayload {
+    fn identity(&self) -> (EntityRunKind, i32) {
+        match self {
+            Self::Projectile(row) => (EntityRunKind::Missile, row.entnum),
+            Self::DroppedItem(row) => (EntityRunKind::Item, row.state.number),
+            Self::ScriptMover(row) => (EntityRunKind::ScriptMover, row.state.number),
+        }
+    }
+}
+
+/// The live authority payload rows, indexed by entity slot and sorted client ID.
+/// The checkpoint format writes these rows directly, including vacant slots.
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct FlatPayloadRows {
     by_number: Vec<Option<DynamicPayload>>,
     by_client: Vec<(ClientId, PlayerState)>,
 }
 
-/// A flat payload table, independent of render and asset resources. The same
-/// typed rows back in-process checkpoints and the serialized payload block.
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
-pub struct FlatPayloadRows {
-    players: Vec<(ClientId, PlayerState)>,
-    projectiles: Vec<ProjectileState>,
-    movers: Vec<ScriptMoverGentity>,
-    items: Vec<DroppedItem>,
-}
-
 impl FlatPayloadRows {
-    pub fn capture(world: &SimWorld) -> Result<Self, String> {
-        validate_entity_payloads(world)?;
-        Ok(Self {
-            players: collect_players(world),
-            projectiles: collect_projectiles(world),
-            movers: collect_script_movers(world),
-            items: collect_dropped_items(world),
+    fn projectiles(&self) -> impl Iterator<Item = &ProjectileState> {
+        self.by_number.iter().flatten().filter_map(|row| match row {
+            DynamicPayload::Projectile(row) => Some(row),
+            _ => None,
         })
     }
 
+    fn movers(&self) -> impl Iterator<Item = &ScriptMoverGentity> {
+        self.by_number.iter().flatten().filter_map(|row| match row {
+            DynamicPayload::ScriptMover(row) => Some(row),
+            _ => None,
+        })
+    }
+
+    fn items(&self) -> impl Iterator<Item = &DroppedItem> {
+        self.by_number.iter().flatten().filter_map(|row| match row {
+            DynamicPayload::DroppedItem(row) => Some(row),
+            _ => None,
+        })
+    }
+
+    // The old payload block grouped dynamic rows by type; version 2 encodes
+    // the actual slot table, retaining vacant slots and exact index positions.
     pub fn encode(&self) -> Result<Vec<u8>, bincode::Error> {
-        crate::flat_codec::encode(b"IWPAYL01", self)
+        crate::flat_codec::encode(b"IWPAYL02", self)
     }
 
     pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
-        crate::flat_codec::decode(b"IWPAYL01", bytes)
+        let rows: Self = crate::flat_codec::decode(b"IWPAYL02", bytes)?;
+        let valid = rows.by_number.len() <= trace_iw4::ENTITYNUM_WORLD as usize
+            && rows.by_number.iter().enumerate().all(|(index, slot)| {
+                slot.as_ref().is_none_or(|payload| {
+                    index >= crate::gentity::GENTITY_RESERVED_COUNT as usize
+                        && payload.identity().1 == index as i32
+                })
+            })
+            && rows.by_client.windows(2).all(|pair| pair[0].0 < pair[1].0);
+        if !valid {
+            return Err(Box::new(bincode::ErrorKind::Custom("invalid payload slot rows".into())));
+        }
+        Ok(rows)
     }
 }
 
-// Checkpoints restore the kernel first, then rebuild its payload indexes.
+// The collision runtime and retained animation bindings are separate from
+// the serialized scalar and payload rows in an in-process checkpoint.
 #[derive(Clone)]
 pub(crate) struct FrameCheckpoint {
-    state: SimRows,
+    state: SimCheckpoint,
     bodies: PlayerBodyCheckpoint,
-    payloads: FlatPayloadRows,
+    payloads: Arc<[u8]>,
 }
 
 impl FrameCheckpoint {
     pub(crate) fn capture(world: &SimWorld) -> Result<Self, String> {
+        validate_entity_payloads(world)?;
         Ok(Self {
-            state: world.state.checkpoint_rows(),
+            state: world.state.checkpoint_rows()?,
             bodies: world.state.checkpoint_bodies(),
-            payloads: FlatPayloadRows::capture(world)?,
+            payloads: world.payloads.encode().map_err(|error| error.to_string())?.into(),
         })
     }
 
     pub(crate) fn restore(&self, world: &mut SimWorld) {
-        clear_payload_rows(world);
-        world.state.restore_rows(self.state.clone());
+        let payloads = FlatPayloadRows::decode(&self.payloads)
+            .expect("validated checkpoint payload rows");
+        world.state.restore_rows(&self.state);
         world.state.restore_bodies(&self.bodies);
-        for &(client, state) in &self.payloads.players {
-            spawn_player_row(world, client, state);
-        }
-        for &projectile in &self.payloads.projectiles {
-            spawn_projectile(world, projectile);
-        }
-        for &mover in &self.payloads.movers {
-            spawn_script_mover_row(world, mover);
-        }
-        for &item in &self.payloads.items {
-            spawn_dropped_item(world, item);
-        }
+        world.payloads = payloads;
+        validate_entity_payloads(world).expect("restored payloads match the entity kernel");
     }
 }
 
 impl SimWorld {
+    pub fn flat_payload_rows(&self) -> &FlatPayloadRows {
+        &self.payloads
+    }
+
     pub(crate) fn missile_collision_models(&self, id: crate::ProjectileId) -> Vec<ScriptModelId> {
         self.round_script.missile_collision_models(id)
     }
@@ -465,33 +490,15 @@ pub(crate) fn collect_players(world: &SimWorld) -> Vec<(ClientId, PlayerState)> 
 }
 
 pub(crate) fn collect_projectiles(world: &SimWorld) -> Vec<ProjectileState> {
-    let mut rows = Vec::new();
-    for entnum in projectile_numbers_sorted(world) {
-        if let Some(projectile) = projectile_ref(world, entnum) {
-            rows.push(*projectile);
-        }
-    }
-    rows
+    world.payloads.projectiles().copied().collect()
 }
 
 pub(crate) fn collect_script_movers(world: &SimWorld) -> Vec<ScriptMoverGentity> {
-    let mut rows = Vec::new();
-    for number in script_mover_numbers_sorted(world) {
-        if let Some(mover) = script_mover_by_number(world, number) {
-            rows.push(mover);
-        }
-    }
-    rows
+    world.payloads.movers().copied().collect()
 }
 
 pub(crate) fn collect_dropped_items(world: &SimWorld) -> Vec<DroppedItem> {
-    let mut rows = Vec::new();
-    for number in dropped_item_numbers_sorted(world) {
-        if let Some(item) = dropped_item_by_number(world, number) {
-            rows.push(item);
-        }
-    }
-    rows
+    world.payloads.items().copied().collect()
 }
 
 pub(crate) fn visit_players(world: &SimWorld, mut visit: impl FnMut(ClientId, &PlayerState)) {
@@ -500,20 +507,12 @@ pub(crate) fn visit_players(world: &SimWorld, mut visit: impl FnMut(ClientId, &P
     }
 }
 
-pub(crate) fn visit_projectiles(world: &SimWorld, mut visit: impl FnMut(&ProjectileState)) {
-    for entnum in projectile_numbers_sorted(world) {
-        if let Some(projectile) = projectile_ref(world, entnum) {
-            visit(projectile);
-        }
-    }
+pub(crate) fn visit_projectiles(world: &SimWorld, visit: impl FnMut(&ProjectileState)) {
+    world.payloads.projectiles().for_each(visit);
 }
 
-pub(crate) fn visit_script_movers(world: &SimWorld, mut visit: impl FnMut(&ScriptMoverGentity)) {
-    for number in script_mover_numbers_sorted(world) {
-        if let Some(mover) = script_mover_by_number(world, number) {
-            visit(&mover);
-        }
-    }
+pub(crate) fn visit_script_movers(world: &SimWorld, visit: impl FnMut(&ScriptMoverGentity)) {
+    world.payloads.movers().for_each(visit);
 }
 
 pub(crate) fn player_row_count(world: &SimWorld) -> usize {
@@ -535,18 +534,11 @@ pub(crate) fn script_mover_by_id(
     world: &SimWorld,
     id: ScriptModelId,
 ) -> Option<ScriptMoverGentity> {
-    for number in script_mover_numbers_sorted(world) {
-        if let Some(mover) = script_mover_by_number(world, number)
-            && mover.id == id
-        {
-            return Some(mover);
-        }
-    }
-    None
+    world.payloads.movers().find(|mover| mover.id == id).copied()
 }
 
 pub(crate) fn clear_payload_rows(world: &mut SimWorld) {
-    world.payloads = PayloadStore::default();
+    world.payloads = FlatPayloadRows::default();
 }
 
 fn occupancy(world: &SimWorld, number: i32) -> Option<EntityRunKind> {
@@ -623,10 +615,6 @@ fn projectile_ref(world: &SimWorld, entnum: i32) -> Option<&ProjectileState> {
     }
 }
 
-fn projectile_numbers_sorted(world: &SimWorld) -> Vec<i32> {
-    kernel(world).occupied_numbers(|kind| kind == EntityRunKind::Missile)
-}
-
 fn script_mover_numbers_sorted(world: &SimWorld) -> Vec<i32> {
     kernel(world).occupied_numbers(|kind| {
         matches!(
@@ -637,11 +625,7 @@ fn script_mover_numbers_sorted(world: &SimWorld) -> Vec<i32> {
 }
 
 fn dropped_item_numbers_sorted(world: &SimWorld) -> Vec<i32> {
-    kernel(world)
-        .occupied_numbers(|kind| kind == EntityRunKind::Item)
-        .into_iter()
-        .filter(|&number| dropped_item_by_number(world, number).is_some())
-        .collect()
+    world.payloads.items().map(|item| item.state.number).collect()
 }
 
 fn spawn_dropped_item(world: &mut SimWorld, item: DroppedItem) {
@@ -753,16 +737,6 @@ fn begin_script_movers_rotate_velocity_supplied(
     n
 }
 
-fn numbered_payload_numbers(world: &SimWorld) -> Vec<i32> {
-    world
-        .payloads
-        .by_number
-        .iter()
-        .enumerate()
-        .filter_map(|(number, payload)| payload.map(|_| number as i32))
-        .collect()
-}
-
 pub(crate) fn validate_entity_payloads(world: &SimWorld) -> Result<(), String> {
     let live_kernel = kernel(world);
     let kernel = live_kernel.to_snapshot();
@@ -817,16 +791,13 @@ pub(crate) fn validate_entity_payloads(world: &SimWorld) -> Result<(), String> {
             ));
         }
     }
-    for number in numbered_payload_numbers(world) {
+    for (index, payload) in world.payloads.by_number.iter().enumerate() {
+        let Some(payload) = payload else { continue };
+        let number = index as i32;
         let kind = kernel
             .occupied_kind(number)
             .ok_or_else(|| format!("payload {number} has no occupied slot"))?;
-        let payload = payload_by_number(world, number).expect("numbered payload index");
-        let (expected, row_number) = match payload {
-            DynamicPayload::Projectile(row) => (EntityRunKind::Missile, row.entnum),
-            DynamicPayload::DroppedItem(row) => (EntityRunKind::Item, row.state.number),
-            DynamicPayload::ScriptMover(row) => (EntityRunKind::ScriptMover, row.state.number),
-        };
+        let (expected, row_number) = payload.identity();
         if row_number != number {
             return Err(format!("index {number} points to payload {row_number}"));
         }

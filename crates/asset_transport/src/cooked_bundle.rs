@@ -21,19 +21,144 @@ struct Section {
     hash: u64,
 }
 
+/// Stable identity of a byte range within one immutable cooked product.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductRange {
+    pub kind: std::sync::Arc<str>,
+    pub key: std::sync::Arc<str>,
+    pub offset: u64,
+    pub len: u64,
+}
+
+/// A checked reference to a product slice. The digest also binds a metadata
+/// snapshot to the exact bytes it saw before a cache inode was republished.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProductReference {
+    pub range: ProductRange,
+    pub checksum: [u8; 32],
+}
+
+impl ProductReference {
+    pub fn mapped(map: &MappedCache, allowed: impl Fn(&str) -> bool) -> Option<Self> {
+        let origin = map.origin.as_ref()?;
+        if map.is_empty() || !allowed(&origin.kind) {
+            return None;
+        }
+        let range = map.record_range()?;
+        Some(Self { range, checksum: *blake3::hash(map).as_bytes() })
+    }
+
+    /// Generated rows/texels have no source product. Keep one immutable
+    /// content-addressed payload per byte sequence.
+    pub fn content_addressed(kind: &str, bytes: &[u8]) -> Result<Self, String> {
+        if bytes.is_empty() {
+            return Err("empty cooked payload must use no reference".into());
+        }
+        let hash = blake3::hash(bytes);
+        let key = hash.to_hex().to_string();
+        if crate::artifact_cache::writing_product(kind, &key) {
+            return Err(format!("self-referential cooked product {kind}/{key}"));
+        }
+        if MappedCache::open(kind, &key)
+            .is_none_or(|existing| existing.len() != bytes.len() || blake3::hash(&existing) != hash)
+        {
+            crate::cache_put(kind, &key, bytes)?;
+        }
+        Ok(Self {
+            range: ProductRange {
+                kind: std::sync::Arc::from(kind),
+                key: std::sync::Arc::from(key),
+                offset: 0,
+                len: bytes.len() as u64,
+            },
+            checksum: *hash.as_bytes(),
+        })
+    }
+
+    pub fn open(&self, allowed: impl Fn(&str) -> bool) -> Result<MappedCache, String> {
+        let range = &self.range;
+        if !allowed(&range.kind) || range.len == 0 {
+            return Err("invalid cooked range product".into());
+        }
+        let start = usize::try_from(range.offset).map_err(|_| "cooked range offset overflow")?;
+        let end = range.offset.checked_add(range.len)
+            .and_then(|end| usize::try_from(end).ok())
+            .ok_or("cooked range length overflow")?;
+        let product = if crate::iwpack::selected_pack_active() {
+            MappedCache::open_selected(&range.kind, &range.key)
+        } else {
+            MappedCache::open(&range.kind, &range.key)
+        }.ok_or("missing cooked range product")?;
+        let mapped = product.view(start..end).ok_or("cooked range outside product")?;
+        if blake3::hash(&mapped).as_bytes() != &self.checksum {
+            return Err("cooked range checksum mismatch".into());
+        }
+        Ok(mapped)
+    }
+}
+
+#[derive(Debug)]
+struct ProductOrigin {
+    kind: std::sync::Arc<str>,
+    key: std::sync::Arc<str>,
+    start: usize,
+    end: usize,
+}
+
 /// A read-only cache inode. All cache updates publish by atomic replacement.
+/// Views retain the originating product and its relative range.
 #[derive(Clone, Debug)]
 pub struct MappedCache {
     map: std::sync::Arc<Mmap>,
     bytes: Range<usize>,
+    origin: Option<std::sync::Arc<ProductOrigin>>,
 }
 
 impl MappedCache {
     pub fn open(kind: &str, key: &str) -> Option<Self> {
-        if let Some(bytes) = crate::iwpack::selected_product(kind, key) {
+        if let Some(bytes) = Self::open_selected(kind, key) {
             return Some(bytes);
         }
-        Self::from_file(&crate::cache_open(kind, key)?)
+        Some(Self::from_file(&crate::cache_open(kind, key)?)?.with_product(kind, key))
+    }
+
+    /// Resolve exclusively from the selected pack (no loose-cache fallback).
+    pub fn open_selected(kind: &str, key: &str) -> Option<Self> {
+        Some(crate::iwpack::selected_product(kind, key)?.with_product(kind, key))
+    }
+
+    fn with_product(mut self, kind: &str, key: &str) -> Self {
+        self.origin = Some(std::sync::Arc::new(ProductOrigin {
+            kind: std::sync::Arc::from(kind),
+            key: std::sync::Arc::from(key),
+            start: self.bytes.start,
+            end: self.bytes.end,
+        }));
+        self
+    }
+
+    /// Publish this view's dependency when serializing a containing product.
+    /// The range is relative to the product, not to the archive's mmap.
+    fn record_range(&self) -> Option<ProductRange> {
+        let origin = self.origin.as_ref()?;
+        if crate::artifact_cache::writing_product(&origin.kind, &origin.key) {
+            return None;
+        }
+        let offset = u64::try_from(self.bytes.start.checked_sub(origin.start)?).ok()?;
+        let len = u64::try_from(self.bytes.len()).ok()?;
+        if crate::iwpack::recording() {
+            crate::iwpack::record_product_mapping(&origin.kind, &origin.key, Self {
+                map: self.map.clone(),
+                bytes: origin.start..origin.end,
+                origin: self.origin.clone(),
+            });
+        }
+        Some(ProductRange {
+            kind: origin.kind.clone(),
+            key: origin.key.clone(),
+            offset,
+            len,
+        })
     }
 
     /// Map a published immutable file. Its inode must not be edited or
@@ -46,12 +171,20 @@ impl MappedCache {
         // SAFETY: the cache writer never edits/truncates a published inode.
         let map = unsafe { MmapOptions::new().map(file).ok()? };
         let bytes = 0..map.len();
-        Some(Self { map: std::sync::Arc::new(map), bytes })
+        Some(Self { map: std::sync::Arc::new(map), bytes, origin: None })
     }
     pub fn view(&self, bytes: Range<usize>) -> Option<Self> {
         if bytes.start > bytes.end || bytes.end > self.bytes.len() { return None; }
-        Some(Self { map: self.map.clone(), bytes: self.bytes.start + bytes.start..self.bytes.start + bytes.end })
+        Some(Self {
+            map: self.map.clone(),
+            bytes: self.bytes.start + bytes.start..self.bytes.start + bytes.end,
+            origin: self.origin.clone(),
+        })
     }
+    pub fn release_clean_pages(&self) {
+        self.release_clean_range(0..self.len());
+    }
+
     pub(crate) fn release_clean_range(&self, bytes: Range<usize>) {
         #[cfg(unix)]
         if bytes.start < bytes.end && bytes.end <= self.bytes.len() {
@@ -218,6 +351,13 @@ impl<T: bytemuck::Pod> CookedRows<T> {
         Some(Self(RowBacking::Mapped(mapped, std::marker::PhantomData)))
     }
 
+    pub fn mapped(&self) -> Option<&MappedCache> {
+        match &self.0 {
+            RowBacking::Mapped(mapped, _) => Some(mapped),
+            RowBacking::Owned(_) => None,
+        }
+    }
+
     pub fn as_slice(&self) -> &[T] {
         match &self.0 {
             RowBacking::Owned(rows) => rows,
@@ -289,37 +429,45 @@ impl<T: bytemuck::Pod + PartialEq> PartialEq for CookedRows<T> {
 }
 impl<T: bytemuck::Pod + Eq> Eq for CookedRows<T> {}
 
+// Only raw byte/row products can be the dependency of a serialized row.
+// Snapshot/metadata containers are deliberately excluded, so re-serializing
+// their decoded objects cannot produce a reference back to themselves.
+fn row_product(kind: &str) -> bool {
+    matches!(kind,
+        "typed_rows" | "world_geometry" | "clip_geometry" | "light_grid"
+        | "static_draws" | "gpu_materials" | "map_entities"
+        | "iwd_image_index" | "iwd_sound_index"
+    )
+}
+
 pub struct BorrowedCookedRows<'a, T: bytemuck::Pod>(pub &'a [T]);
 
 impl<T: bytemuck::Pod> serde::Serialize for BorrowedCookedRows<'_, T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let bytes: &[u8] = bytemuck::cast_slice(self.0);
-        if bytes.is_empty() {
-            return serde::Serialize::serialize(&None::<(String, u64)>, serializer);
-        }
-        let key = blake3::hash(bytes).to_hex().to_string();
-        if MappedCache::open("typed_rows", &key).is_none() {
-            crate::cache_put("typed_rows", &key, bytes).map_err(serde::ser::Error::custom)?;
-        }
-        serde::Serialize::serialize(&Some((key, bytes.len() as u64)), serializer)
+        let reference = if bytes.is_empty() {
+            None
+        } else {
+            Some(ProductReference::content_addressed("typed_rows", bytes).map_err(serde::ser::Error::custom)?)
+        };
+        serde::Serialize::serialize(&reference, serializer)
     }
 }
 impl<T: bytemuck::Pod> serde::Serialize for CookedRows<T> {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Some(reference) = self.mapped().and_then(|map| ProductReference::mapped(map, row_product)) {
+            return serde::Serialize::serialize(&Some(reference), serializer);
+        }
         serde::Serialize::serialize(&BorrowedCookedRows(self.as_slice()), serializer)
     }
 }
 impl<'de, T: bytemuck::Pod> serde::Deserialize<'de> for CookedRows<T> {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let Some((key, len)) = <Option<(String, u64)> as serde::Deserialize>::deserialize(deserializer)? else {
+        let Some(reference) = <Option<ProductReference> as serde::Deserialize>::deserialize(deserializer)? else {
             return Ok(Self::default());
         };
-        let mapped = MappedCache::open("typed_rows", &key).ok_or_else(|| serde::de::Error::custom("missing typed rows"))?;
-        if mapped.len() as u64 != len || blake3::hash(&mapped).to_hex().as_str() != key
-            || bytemuck::try_cast_slice::<u8, T>(&mapped).is_err()
-        {
-            return Err(serde::de::Error::custom("invalid typed rows"));
-        }
+        let mapped = reference.open(row_product).map_err(serde::de::Error::custom)?;
+        bytemuck::try_cast_slice::<u8, T>(&mapped).map_err(serde::de::Error::custom)?;
         Ok(Self(RowBacking::Mapped(mapped, std::marker::PhantomData)))
     }
 }

@@ -1,4 +1,4 @@
-use dpvs_iw4::{Bounds, SurfRange};
+use dpvs_iw4::Bounds;
 use ext_iw5_fastfile::size as sz;
 use ext_iw5_fastfile::{
     GfxImageGeometry, GfxWorldGeometry, MAX_LIGHTMAP_PAGES, ZonePtr, ZoneStream,
@@ -8,8 +8,8 @@ use wgpu_types::TextureFormat;
 use asset_material::MaterialCatalog;
 use asset_world::native_world;
 use asset_world::world_draw::{
-    CameraRangeKind, CameraSurfRange, CameraSurfRanges, CapturedLightDef, DpvsWorldData,
-    OwnedPortal, WorldDraw, WorldLightRegionHull, WorldLightmap, WorldLightmapGap,
+    CameraRangeKind, CameraSurfRange, CapturedLightDef, DpvsWorldData,
+    WorldDraw, WorldLightRegionHull, WorldLightmap, WorldLightmapGap,
     WorldPrimaryLight, WorldReflectionProbe, primary_mask_payload, scatter_vertex_layer_type3,
     secondary_page_payload,
 };
@@ -148,33 +148,16 @@ fn extract_iw5_dpvs(
     s: &ZoneStream<'_>,
     g: GfxWorldGeometry,
 ) -> Result<DpvsWorldData, WorldMeshError> {
-    let mut out = DpvsWorldData::new(CameraSurfRanges::new(
-        CameraSurfRange {
-            kind: CameraRangeKind::LitOpaque,
-            begin: g.lit_surfs_begin,
-            end: g.lit_surfs_end,
-        },
+    let mut out = native_world::begin_dpvs(
+        [g.lit_surfs_begin, g.lit_surfs_end],
+        [g.emissive_surfs_begin, g.emissive_surfs_end],
         vec![
-            CameraSurfRange {
-                kind: CameraRangeKind::LitTrans,
-                begin: g.lit_trans_surfs_begin,
-                end: g.lit_trans_surfs_end,
-            },
-            CameraSurfRange {
-                kind: CameraRangeKind::Emissive,
-                begin: g.emissive_surfs_begin,
-                end: g.emissive_surfs_end,
-            },
+            CameraSurfRange { kind: CameraRangeKind::LitTrans, begin: g.lit_trans_surfs_begin, end: g.lit_trans_surfs_end },
+            CameraSurfRange { kind: CameraRangeKind::Emissive, begin: g.emissive_surfs_begin, end: g.emissive_surfs_end },
         ],
-    ));
-    out.cell_count = g.cell_count;
-    out.lit_opaque_begin = g.lit_surfs_begin;
-    out.lit_opaque_end = g.lit_surfs_end;
-    out.emissive_surfs_begin = g.emissive_surfs_begin;
-    out.emissive_surfs_end = g.emissive_surfs_end;
-
-    out.static_surface_count = g.static_surface_count;
-    out.static_surface_count_no_decal = g.static_surface_count_no_decal;
+        g.cell_count,
+        [g.static_surface_count, g.static_surface_count_no_decal],
+    );
 
     native_world::capture_bsp(
         &mut out,
@@ -222,9 +205,7 @@ fn extract_iw5_dpvs(
         }
     }
 
-    out.cell_roots = vec![SurfRange::default(); g.cell_count].into();
-    out.aabb_trees = vec![Vec::new(); g.cell_count];
-    out.aabb_smodel_indices = vec![Vec::new(); g.cell_count];
+    native_world::initialize_dpvs_cells(&mut out);
     if let (Some(counts_ptr), Some(trees_ptr)) = (g.aabb_tree_counts, g.aabb_trees) {
         for i in 0..g.cell_count {
             let count = s.i32_at(counts_ptr, i * 4).map_err(native_error)?.max(0) as usize;
@@ -245,6 +226,7 @@ fn extract_iw5_dpvs(
                 s.layout(sz::GFX_AABB_TREE, 56),
                 34,
                 false,
+                false,
                 |row, off| s.u16_at(tree.at(row), off).map_err(native_error),
                 |row| {
                     Ok(
@@ -264,62 +246,34 @@ fn extract_iw5_dpvs(
         }
     }
 
+    let layout = native_world::NativePortalLayout {
+        portal_count: 24,
+        portals: s.layout(28, 32),
+        portal_stride: s.layout(sz::GFX_PORTAL, 80),
+        plane: s.layout(12, 24),
+        vertex_count: s.layout(34, 50),
+        vertices: s.layout(28, 40),
+        hull_axis: s.layout(sz::GFX_PORTAL_HULL_AXIS, 52),
+        probe_count: s.layout(0x20, 40),
+        probes: s.layout(0x24, 48),
+        read_empty_portals: true,
+        read_empty_probes: true,
+    };
+    let reader = native_world::NativePortalReader {
+        offset: &|p: ext_iw5_fastfile::Ptr, off| p.at(off),
+        i32: &|p, off| s.i32_at(p, off).map_err(native_error),
+        u8: &|p, off| s.u8_at(p, off).map_err(native_error),
+        f32: &|p, off| s.f32_at(p, off).map_err(native_error),
+        pointer: &|p, off| Ok(match s.ptr_at(p, off).map_err(native_error)? {
+            ZonePtr::Offset(ptr) => Some(ptr), _ => None,
+        }),
+    };
     if let Some(cells_ptr) = g.cells {
         out.portals_per_cell = Vec::with_capacity(g.cell_count);
         out.cell_reflection_probes = Vec::with_capacity(g.cell_count);
         for i in 0..g.cell_count {
             let cell = cells_ptr.at(i * s.layout(sz::GFX_CELL, 72));
-            let portal_count = s.i32_at(cell, 0x18).map_err(native_error)?.max(0) as usize;
-            let mut cell_portals = Vec::with_capacity(portal_count);
-            let portals_ptr = match s.ptr_at(cell, s.layout(0x1c, 32)).map_err(native_error)? {
-                ZonePtr::Offset(p) => Some(p),
-                ZonePtr::Null => None,
-                _ => None,
-            };
-            if let Some(arr) = portals_ptr {
-                for j in 0..portal_count {
-                    let portal = arr.at(j * s.layout(sz::GFX_PORTAL, 80));
-                    let plane_off = s.layout(12, 24);
-                    let plane = native_world::read_vec4(|off| {
-                        s.f32_at(portal, plane_off + off).map_err(native_error)
-                    })?;
-                    let neighbor = s.u16_at(portal, s.layout(32, 48)).map_err(native_error)?;
-                    let vertex_count =
-                        s.u8_at(portal, s.layout(0x22, 50)).map_err(native_error)? as usize;
-                    let vert_start = out.portal_verts.len();
-                    if let ZonePtr::Offset(verts) =
-                        s.ptr_at(portal, s.layout(0x1c, 40)).map_err(native_error)?
-                    {
-                        native_world::append_portal_vertices(
-                            &mut out.portal_verts,
-                            vertex_count,
-                            |row, off| s.f32_at(verts.at(row), off).map_err(native_error),
-                        )?;
-                    }
-                    let axis_off = s.layout(sz::GFX_PORTAL_HULL_AXIS, 52);
-                    let hull_axis = native_world::read_hull_axis(|off| {
-                        s.f32_at(portal, axis_off + off).map_err(native_error)
-                    })?;
-                    cell_portals.push(OwnedPortal {
-                        plane,
-                        neighbor,
-                        vert_start,
-                        vert_count: out.portal_verts.len() - vert_start,
-                        hull_axis: Some(hull_axis),
-                    });
-                }
-            }
-            out.portals_per_cell.push(cell_portals);
-            let probe_count = s.u8_at(cell, s.layout(0x20, 40)).map_err(native_error)? as usize;
-            let mut probes = Vec::with_capacity(probe_count);
-            if let ZonePtr::Offset(arr) =
-                s.ptr_at(cell, s.layout(0x24, 48)).map_err(native_error)?
-            {
-                for k in 0..probe_count {
-                    probes.push(s.u8_at(arr, k).map_err(native_error)?);
-                }
-            }
-            out.cell_reflection_probes.push(probes);
+            native_world::capture_cell_portals(&mut out, cell, layout, &reader, |portal| s.u16_at(portal, s.layout(32, 48)).map_err(native_error))?;
         }
     }
 

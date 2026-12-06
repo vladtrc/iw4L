@@ -448,12 +448,6 @@ fn create_grenade(
         attached_to: None,
         cause,
     };
-    if let Some(client) = owner.client()
-        && let Some(run) = world.input_program_run.as_mut()
-        && let Some(actor) = run.actor_mut(client)
-    {
-        actor.launches.push(projectile);
-    }
     world.push_projectile(projectile);
     Some(projectile)
 }
@@ -1850,7 +1844,7 @@ pub(crate) fn think_projectile(world: &mut SimWorld, tick: Tick, entnum: i32) {
             entnum: info.projectile.entnum,
         });
     }
-    world.record_projectile_impacts(tick, &impacts);
+    world.record_projectile_impacts(&impacts);
     for (projectile, target) in direct_hits {
         let facts = required_projectile_facts(world, projectile.weapon);
         let intent = crate::damage::OwnedDamage {

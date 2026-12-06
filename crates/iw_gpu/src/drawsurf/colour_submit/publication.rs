@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 #[derive(Clone, Debug, Default)]
 pub struct ExtractedStaticGeometry {
+    pub world_authored_bounds: asset_transport::cooked_bundle::CookedRows<dpvs_iw4::Bounds>,
     pub world_draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
     pub smodel_draw_rows: asset_transport::cooked_bundle::CookedRows<asset_world::StaticDrawRow>,
     pub world_vertices: asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_WORLD_VERTEX]>,
@@ -121,6 +122,7 @@ pub struct RenderFrameData {
     pub warm_pipelines: bool,
     pub pipeline_world_materials: Arc<std::collections::HashSet<u16>>,
     pub pipeline_smodel_materials: Arc<std::collections::HashSet<u16>>,
+    pub pipeline_mark_materials: Arc<std::collections::HashSet<u16>>,
     pub pipeline_demand_revision: u64,
     pub xmodel_vertices: Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>,
     pub xmodel_indices: Arc<Vec<u32>>,

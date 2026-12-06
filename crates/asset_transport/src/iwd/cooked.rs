@@ -26,7 +26,7 @@ struct SoundRow {
 }
 
 fn key(kind: &str, directory: &Path, revision: u64) -> String {
-    crate::cooked_vault::cooked_cas_key(
+    crate::artifact_cache::cooked_key(
         kind,
         &[
             directory.to_string_lossy().as_bytes(),
@@ -80,7 +80,6 @@ pub(super) fn open_images(directory: &Path, revision: u64) -> Option<IwdIndex> {
             crc32: row.crc32,
             size: row.size,
             archive_revision: row.archive_revision,
-            reader: None,
         };
         index.images.entry(name).or_default().push(file);
     }

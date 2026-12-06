@@ -471,18 +471,18 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             new_hud_elem(world, HudAudience::All)
         },
     );
-    entity_methods!(registry, set;
-        "setcod7decodefx" => |world, receiver, args| {
+    entity_methods!(registry, result;
+        "setcod7decodefx" set => |world, receiver, args| {
             slot_of(world, receiver)?;
             for index in 0..3 {
                 int(args, index)?;
             }
         },
-        "destroy" => |world, receiver, _| {
+        "destroy" set => |world, receiver, _| {
             let (id, _) = slot_of(world, receiver)?;
             destroy(world, id);
         },
-        "reset" => |world, receiver, _| {
+        "reset" set => |world, receiver, _| {
             let (id, slot) = slot_of(world, receiver)?;
             edit(world, slot, |s| {
                 s.elem = crate::hudelem::default_hud_elem();
@@ -493,7 +493,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 runtime.set_object_field(id, name, value());
             }
         },
-        "settext" => |world, receiver, args| {
+        "settext" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let text = string_index(world, arg(args, 0)?)?;
             edit(world, slot, |s| {
@@ -501,7 +501,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 s.elem.text = text;
             });
         },
-        "setvalue" => |world, receiver, args| {
+        "setvalue" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let value = float(args, 0)?;
             edit(world, slot, |s| {
@@ -509,7 +509,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 s.elem.value = value;
             });
         },
-        "setshader" => |world, receiver, args| {
+        "setshader" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let material = string(args, 0)?;
             let width = optional(args, 1, int)?.unwrap_or(0);
@@ -542,8 +542,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "setclock" => |world, receiver, args| clock(world, receiver, args, HE_TYPE_CLOCK_DOWN),
         "setclockup" => |world, receiver, args| clock(world, receiver, args, HE_TYPE_CLOCK_UP),
     );
-    entity_methods!(registry, set;
-        "setplayernamestring" => |world, receiver, args| {
+    entity_methods!(registry, result;
+        "setplayernamestring" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let client = super::natives::player::player(world, arg(args, 0)?)?;
             edit(world, slot, |s| {
@@ -551,7 +551,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 s.elem.value = client as f32;
             });
         },
-        "setwaypoint" => |world, receiver, args| {
+        "setwaypoint" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let flag = |at: usize| optional(args, at, int).map(|v| v.unwrap_or(0) != 0);
             let mut bits = 0;
@@ -574,7 +574,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 s.elem.value = bits as f32;
             });
         },
-        "settargetent" => |world, receiver, args| {
+        "settargetent" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let number = match world.round_script.entity(arg(args, 0)?) {
                 Some((_, e)) if e.kind != EntityKind::HudElem && e.number >= 0 => e.number,
@@ -582,12 +582,12 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             };
             edit(world, slot, |s| s.elem.target_ent_num = number);
         },
-        "cleartargetent" => |world, receiver, _| {
+        "cleartargetent" set => |world, receiver, _| {
             let (_, slot) = slot_of(world, receiver)?;
             edit(world, slot, |s| s.elem.target_ent_num = ENTITYNUM_NONE);
         },
-        "clearalltextafterhudelem" => |world, receiver, _| slot_of(world, receiver)?,
-        "fadeovertime" => |world, receiver, args| {
+        "clearalltextafterhudelem" set => |world, receiver, _| slot_of(world, receiver)?,
+        "fadeovertime" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let ms = seconds_ms(float(args, 0)?);
             let now = now_ms(world);
@@ -597,7 +597,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 s.elem.fade_time = ms;
             });
         },
-        "moveovertime" => |world, receiver, args| {
+        "moveovertime" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let ms = seconds_ms(float(args, 0)?);
             let now = now_ms(world);
@@ -619,7 +619,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 e.move_time = ms;
             });
         },
-        "scaleovertime" => |world, receiver, args| {
+        "scaleovertime" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let ms = seconds_ms(float(args, 0)?);
             let width = int(args, 1)?;
@@ -645,7 +645,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 e.height = height;
             });
         },
-        "changefontscaleovertime" => |world, receiver, args| {
+        "changefontscaleovertime" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let ms = seconds_ms(float(args, 0)?);
             let now = now_ms(world);
@@ -655,7 +655,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 s.elem.font_scale_time = ms;
             });
         },
-        "setpulsefx" => |world, receiver, args| {
+        "setpulsefx" set => |world, receiver, args| {
             let (_, slot) = slot_of(world, receiver)?;
             let speed = int(args, 0)?;
             let decay_start = int(args, 1)?;
@@ -674,20 +674,20 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }
             world.set_hud_elem_sound_ids(ids);
         },
-        "setwaypointedgestyle_rotatingicon" => |world, receiver, _| {
+        "setwaypointedgestyle_rotatingicon" set => |world, receiver, _| {
             let (_, slot) = slot_of(world, receiver)?;
             edit(world, slot, |s| {
                 s.elem.elem_type = HE_TYPE_WAYPOINT;
             });
         },
-        "setwaypointiconoffscreenonly" => |world, receiver, _| {
+        "setwaypointiconoffscreenonly" set => |world, receiver, _| {
             let (_, slot) = slot_of(world, receiver)?;
             edit(world, slot, |s| {
                 s.elem.elem_type = HE_TYPE_WAYPOINT;
                 s.elem.value = (s.elem.value as i32 | hud_iw4::WAYPOINT_HIDE_OFFSCREEN) as f32;
             });
         },
-        "setmotiontrackervisible" => |world, receiver, args| {
+        "setmotiontrackervisible" set => |world, receiver, args| {
             let id = super::natives::engine::entity_id(world, receiver)?;
             let visible = optional(args, 0, int)?.unwrap_or(1) != 0;
             world.round_script.set_object_field(

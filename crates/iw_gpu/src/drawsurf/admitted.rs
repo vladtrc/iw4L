@@ -3,7 +3,7 @@ use std::sync::Arc;
 use render_frame::CompiledPassWgsl;
 use render_frame::WgpuPassLayout;
 use render_material::{
-    ExecutablePassView, PackedCodeConstantLane, PassProgramAbi, PortId, RuntimeShaderStage,
+    ExecutablePassView, PassProgramAbi, PortId, RuntimeShaderStage,
 };
 
 use super::gpu_prepare::{
@@ -17,7 +17,7 @@ pub struct AdmittedExactPort {
     pub abi: Arc<PassProgramAbi>,
     pub module: Arc<CompiledPassWgsl>,
     pub layout: Arc<WgpuPassLayout>,
-    pub lowering: render_material::ProgramLoweringRecipe,
+    pub clipped: [Option<render_frame::CompiledShaderVariant>; 2],
     pub uber_class: Option<render_material::uber::UberClass>,
 }
 
@@ -50,7 +50,6 @@ impl AdmittedExactPort {
         &self,
         uber_class: render_material::uber::UberClass,
         pass: ExecutablePassView<'_>,
-        overlay: &[PackedCodeConstantLane],
     ) -> Result<[[f32; 4]; 16], ConstantPackRefusal> {
         if !self.accepts_pass(pass) {
             return Err(ConstantPackRefusal::ExecutablePairMismatch);
@@ -79,7 +78,7 @@ impl AdmittedExactPort {
         ];
         let mut have_specific_wvp = false;
         let mut have_any_wvp = false;
-        for lane in pass.code_constants.iter().chain(overlay) {
+        for lane in pass.code_constants.iter() {
             let first = usize::from(lane.first_row);
             let count = usize::from(lane.row_count);
             if render_material::uber::is_wvp_code_index(lane.stage, lane.index) {
@@ -219,7 +218,7 @@ impl AdmittedExactPort {
         pass: ExecutablePassView<'_>,
     ) -> Result<PassConstantBuffers, ConstantPackRefusal> {
         if let Some(uber_class) = self.uber_class {
-            let rows = self.pack_uber_rows(uber_class, pass, &[])?;
+            let rows = self.pack_uber_rows(uber_class, pass)?;
             let words: [[u32; 4]; 16] = bytemuck::cast(rows);
             return Ok(PassConstantBuffers {
                 vertex: words[0..8].to_vec(),
@@ -252,11 +251,10 @@ impl AdmittedExactPort {
     pub fn pack_hit_into(
         &self,
         pass: ExecutablePassView<'_>,
-        overlay: &[PackedCodeConstantLane],
         out: &mut Vec<u8>,
     ) -> Result<(), ConstantPackRefusal> {
         if let Some(uber_class) = self.uber_class {
-            let rows = self.pack_uber_rows(uber_class, pass, overlay)?;
+            let rows = self.pack_uber_rows(uber_class, pass)?;
             out.extend_from_slice(bytemuck::cast_slice(&rows));
             return Ok(());
         }
@@ -295,7 +293,6 @@ impl AdmittedExactPort {
         let result = pass
             .code_constants
             .iter()
-            .chain(overlay)
             .try_for_each(|lane| {
                 overlay_lane_bytes(lane, &mut out[start..], seed.vertex.len(), seed.pixel.len())
             });

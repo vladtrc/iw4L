@@ -106,3 +106,16 @@ impl<V: std::fmt::Debug> std::fmt::Debug for ScriptTable<V> {
         self.rows.fmt(f)
     }
 }
+
+
+impl<V: serde::Serialize> serde::Serialize for ScriptTable<V> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.rows.serialize(serializer)
+    }
+}
+
+impl<'de, V: serde::Deserialize<'de>> serde::Deserialize<'de> for ScriptTable<V> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        BTreeMap::deserialize(deserializer).map(Self::from)
+    }
+}

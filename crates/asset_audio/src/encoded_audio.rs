@@ -14,33 +14,38 @@ pub struct EncodedAudio {
     content_id: [u8; 32],
 }
 
+// Audio banks are already content-addressed raw byte products, so retain
+// their compact hash/length wire format. One validated mapping/publication
+// path handles capture, serialization and restoration.
+fn bank_mapping(hash: blake3::Hash, len: usize) -> Option<MappedCache> {
+    let mapped = MappedCache::open("audio_bank", &hash.to_hex())?;
+    (mapped.len() == len && blake3::hash(&mapped) == hash).then_some(mapped)
+}
+
+fn publish_bank(bytes: &[u8], hash: blake3::Hash) -> Result<MappedCache, String> {
+    if let Some(mapped) = bank_mapping(hash, bytes.len()) {
+        return Ok(mapped);
+    }
+    asset_transport::cache_put("audio_bank", &hash.to_hex(), bytes)?;
+    bank_mapping(hash, bytes.len()).ok_or_else(|| "published audio bank checksum mismatch".to_owned())
+}
+
 impl From<Vec<u8>> for EncodedAudio {
     fn from(bytes: Vec<u8>) -> Self {
         let hash = blake3::hash(&bytes);
-        let content_id = *hash.as_bytes();
-        let bytes = if bytes.is_empty() {
-            AudioBytes::Owned(bytes.into())
+        let mapped = if bytes.is_empty() {
+            None
+        } else if iwpack::recording() {
+            publish_bank(&bytes, hash).map_err(|error| {
+                diag::error!(Zone, "iwpack audio bank: {error}");
+            }).ok()
+        } else if iwpack::selected_contains("audio_bank", &hash.to_hex()) {
+            bank_mapping(hash, bytes.len())
         } else {
-            let key = hash.to_hex();
-            let mapped = iwpack::selected_product("audio_bank", &key).or_else(|| {
-                if !iwpack::recording() {
-                    return None;
-                }
-                if let Some(mapped) = MappedCache::open("audio_bank", &key) {
-                    return Some(mapped);
-                }
-                if let Err(e) = asset_transport::cache_put("audio_bank", &key, &bytes) {
-                    diag::error!(Zone, "iwpack audio bank: {e}");
-                    return None;
-                }
-                MappedCache::open("audio_bank", &key)
-            });
-            match mapped {
-                Some(mapped) if blake3::hash(&mapped) == hash => AudioBytes::Mapped(mapped),
-                _ => AudioBytes::Owned(bytes.into()),
-            }
+            None
         };
-        Self { bytes, content_id }
+        let bytes = mapped.map_or_else(|| AudioBytes::Owned(bytes.into()), AudioBytes::Mapped);
+        Self { bytes, content_id: *hash.as_bytes() }
     }
 }
 
@@ -73,11 +78,9 @@ impl std::ops::Deref for EncodedAudio {
 impl serde::Serialize for EncodedAudio {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         use serde::ser::Error;
-        let key = blake3::Hash::from_bytes(self.content_id).to_hex();
-        if !self.bytes().is_empty() && MappedCache::open("audio_bank", &key).is_none() {
-            asset_transport::cache_put("audio_bank", &key, self.bytes())
+        if !self.bytes().is_empty() {
+            publish_bank(self.bytes(), blake3::Hash::from_bytes(self.content_id))
                 .map_err(S::Error::custom)?;
-            let _ = MappedCache::open("audio_bank", &key);
         }
         serde::Serialize::serialize(&(self.content_id, self.bytes().len() as u64), serializer)
     }
@@ -91,11 +94,9 @@ impl<'de> serde::Deserialize<'de> for EncodedAudio {
         if len == 0 {
             return Ok(Self::default());
         }
-        let mapped = MappedCache::open("audio_bank", &hash.to_hex())
-            .ok_or_else(|| D::Error::custom("missing audio bank product"))?;
-        if mapped.len() as u64 != len || blake3::hash(&mapped) != hash {
-            return Err(D::Error::custom("audio bank product checksum mismatch"));
-        }
+        let len = usize::try_from(len).map_err(D::Error::custom)?;
+        let mapped = bank_mapping(hash, len)
+            .ok_or_else(|| D::Error::custom("missing or invalid audio bank product"))?;
         Ok(Self { bytes: AudioBytes::Mapped(mapped), content_id })
     }
 }

@@ -169,7 +169,7 @@ pub(crate) fn advance_mechanics(world: &mut World) {
     let request = world.step_request.as_ref().expect("step_request");
     let now = i64::from(request.tick.0) * i64::from(crate::MATCH_TICK_MS);
     let runtime = &world.round_script;
-    if runtime.fault.is_some() || runtime.program.is_none() {
+    if runtime.vm.fault.is_some() || runtime.program.is_none() {
         return;
     }
     advance_motions(world, now);

@@ -68,7 +68,7 @@ pub(crate) fn adopt(
             Err(error) => {
                 let runtime = &mut world.round_script;
                 runtime.entities.remove(&object);
-                runtime.objects.remove(&object);
+                runtime.vm.objects.remove(&object);
                 return Err(error);
             }
         }
@@ -345,7 +345,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 pub(crate) fn sync_engine_events(world: &mut World) {
     let notes = std::mem::take(&mut world.weapon_notes);
     let runtime = &world.round_script;
-    if runtime.program.is_none() || runtime.fault.is_some() || !runtime.started {
+    if runtime.program.is_none() || runtime.vm.fault.is_some() || !runtime.vm.started {
         return;
     }
     notify_weapon_changes(world);
@@ -415,7 +415,7 @@ fn notify_weapon_changes(world: &mut World) {
 }
 
 pub(crate) fn publish_projectile_launches(world: &mut World) {
-    if world.round_script.started {
+    if world.round_script.vm.started {
         adopt_fired(world);
     }
 }

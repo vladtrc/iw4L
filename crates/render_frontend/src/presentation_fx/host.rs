@@ -41,23 +41,7 @@ pub struct FxWorldColorImages {
     pub keys: HashMap<String, (u8, u16)>,
     pub colors_by_asset: HashMap<usize, TextureHandle>,
     pub keys_by_asset: HashMap<usize, (u8, u16)>,
-    pub mark_colors_by_asset: HashMap<usize, TextureHandle>,
-    pub mark_keys_by_asset: HashMap<usize, (u8, u16)>,
-}
-
-#[derive(Debug)]
-pub struct FxDumpRequest {
-    pub pending: bool,
-    pub radius: f32,
-}
-
-impl Default for FxDumpRequest {
-    fn default() -> Self {
-        Self {
-            pending: false,
-            radius: 800.0,
-        }
-    }
+    pub mark_materials: std::sync::Arc<std::collections::HashSet<u16>>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -106,23 +90,16 @@ impl Default for LaserDvars {
 #[derive(Clone, Debug, Default)]
 pub struct HostFxDlights {
     pub scene: Vec<lighting_iw4::GfxLightPack>,
-    pub cap_full: u32,
 }
 
 #[derive(Clone, Debug, Default)]
 pub struct HostFxPostLights {
     pub queued: Vec<FxPostLight>,
-    pub cap_full: u32,
-    pub drawn: u32,
-    pub skipped_short: u32,
-
-    pub miss_material: u32,
 }
 
 impl HostFxPostLights {
     pub fn add(&mut self, light: FxPostLight) {
         if !fx_iw4::post_light_add_allows(self.queued.len() as u32) {
-            self.cap_full = self.cap_full.saturating_add(1);
             return;
         }
         self.queued.push(light);
@@ -142,60 +119,6 @@ pub struct PresentedVehicleFx {
 
 #[derive(Default)]
 pub struct HostFxSystem(pub FxSystemHost);
-
-#[derive(Default)]
-pub struct FxJournalCursor {
-    pub impact_played: u32,
-    pub impact_miss_table: u32,
-    pub impact_miss_def: u32,
-    pub impact_miss_def_warned: bool,
-    pub boom_played: u32,
-    pub muzzle_gap: u32,
-    pub tracer_gap: u32,
-    pub tracer_skip_interval: u32,
-    pub tracer_skip_short: u32,
-    pub tracer_skip_no_def: u32,
-    pub fire_sound_gap: u32,
-    pub explosion_sound_gap: u32,
-    pub explosion_gap: u32,
-    pub muzzle_played: u32,
-    pub muzzle_bolted: u32,
-    pub tracer_from_tag: u32,
-    pub brass_gap: u32,
-    pub brass_played: u32,
-
-    pub pellet_played: u32,
-    pub createfx_miss: u32,
-    pub createfx_booted: bool,
-
-    pub createfx_boot_msec: Option<i32>,
-    pub draw_logged: bool,
-    pub draw_miss_material: u32,
-    pub skipped_no_ordinal: u32,
-    pub skipped_not_emissive: u32,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct CombatFxDump {
-pub last_tracer_name: Option<String>,
-    pub last_tracer_material: Option<String>,
-    pub last_tracer_bind: Option<String>,
-    pub last_tracer_has_color: Option<i64>,
-    pub last_tracer_speed: Option<f32>,
-    pub last_tracer_beam_length: Option<f32>,
-    pub tracer_spawned: u32,
-    pub tracer_skip_interval: u32,
-    pub tracer_skip_short: u32,
-    pub tracer_skip_no_def: u32,
-    pub tracer_live: u32,
-    pub beam_queued: u32,
-    pub beam_drawn: u32,
-    pub beam_miss_material: u32,
-    pub beam_miss_color: u32,
-    pub beam_miss_ordinal: u32,
-    pub beam_miss_emissive: u32,
-    pub beam_miss_unprepared: u32,
-}
 
 #[derive(Default)]
 pub struct FxCameraOrigin(pub [f32; 3]);

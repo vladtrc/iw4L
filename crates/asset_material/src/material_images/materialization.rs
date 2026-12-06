@@ -1,4 +1,4 @@
-use super::decode::{CubemapFaces, DecodedMips, MipStorage};
+use super::decode::{DecodedCubemap, DecodedMips, MipStorage};
 use super::sampler_from_iw4;
 use crate::{SharedTexels, TextureData};
 use std::collections::{HashMap, HashSet};
@@ -15,7 +15,7 @@ pub(super) fn resident_payload_bytes() -> u64 {
 
 enum PayloadData {
     Mips(std::sync::Mutex<PreparedMip>),
-    Cubemap { size: u32, faces: Box<CubemapFaces> },
+    Cubemap(DecodedCubemap),
 }
 
 struct PreparedMip {
@@ -56,13 +56,8 @@ pub(super) struct PreparedPayload {
 }
 
 impl PreparedPayload {
-    pub(super) fn cubemap(size: u32, faces: CubemapFaces) -> Self {
-        Self {
-            data: PayloadData::Cubemap {
-                size,
-                faces: Box::new(faces),
-            },
-        }
+    pub(super) fn cubemap(cube: DecodedCubemap) -> Self {
+        Self { data: PayloadData::Cubemap(cube) }
     }
     pub(super) fn mips(mips: DecodedMips) -> Self {
         Self {
@@ -84,7 +79,7 @@ impl PreparedPayload {
                         image_bytes(image)
                     })
             }
-            PayloadData::Cubemap { faces, .. } => faces.iter().map(|face| face.len() as u64).sum(),
+            PayloadData::Cubemap(cube) => cube.texels.len() as u64,
         }
     }
 
@@ -105,10 +100,12 @@ impl Drop for PreparedPayload {
 
 type Prepared = (std::sync::Mutex<PreparedPayloads>, std::sync::Condvar);
 
+type PayloadKey = (u64, u64);
+
 #[derive(Default)]
 struct PreparedPayloads {
-    live: HashMap<u64, std::sync::Weak<PreparedPayload>>,
-    decoding: HashSet<u64>,
+    live: HashMap<PayloadKey, std::sync::Weak<PreparedPayload>>,
+    decoding: HashSet<PayloadKey>,
 }
 
 fn prepared() -> &'static Prepared {
@@ -124,6 +121,7 @@ pub(super) fn share_or_decode<E>(
     payload: u64,
     decode: impl FnOnce() -> Result<PreparedPayload, E>,
 ) -> Result<(Arc<PreparedPayload>, bool), E> {
+    let payload = (asset_transport::iwpack::selection_id(), payload);
     let (lock, signal) = prepared();
     let mut state = lock.lock().unwrap_or_else(|poison| poison.into_inner());
     loop {
@@ -162,7 +160,7 @@ pub(super) fn share_or_decode<E>(
     prepared
 }
 
-struct Flight(u64);
+struct Flight(PayloadKey);
 
 impl Drop for Flight {
     fn drop(&mut self) {
@@ -177,9 +175,8 @@ impl Drop for Flight {
 
 pub(super) fn wrap_payload(payload: &PreparedPayload, wrap: WrapRecipe) -> Arc<TextureData> {
     match &payload.data {
-        PayloadData::Cubemap { size, faces } => Arc::new(pack_material_cubemap(
-            *size,
-            faces,
+        PayloadData::Cubemap(cube) => Arc::new(pack_material_cubemap(
+            cube,
             wrap.use_srgb_reads && !wrap.force_linear,
         )),
         PayloadData::Mips(state) => {
@@ -240,39 +237,42 @@ pub(super) fn wrap_mips(mips: &DecodedMips, data: SharedTexels, wrap: WrapRecipe
 }
 
 fn mip_metadata(mips: &DecodedMips, wrap: WrapRecipe) -> TextureData {
-    let format = texture_format(mips.layout().storage, wrap.linear());
-    let levels = mips.layout().levels;
+    mip_metadata_with(
+        mips,
+        texture_format(mips.layout().storage, wrap.linear()),
+        Some(sampler_from_iw4(wrap.sampler_state, mips.layout().levels, wrap.alpha_test_color)),
+    )
+}
+
+pub(super) fn mip_metadata_with(
+    mips: &DecodedMips,
+    format: TextureFormat,
+    sampler: Option<wgpu_types::SamplerDescriptor<Option<&'static str>>>,
+) -> TextureData {
+    let layout = mips.layout();
     let mut image = TextureData::new_uninit(
         Extent3d {
-            width: mips.layout().width,
-            height: mips.layout().height,
+            width: layout.width,
+            height: layout.height,
             depth_or_array_layers: 1,
         },
         TextureDimension::D2,
         format,
         false,
     );
-    image.texture_descriptor.mip_level_count = levels;
-    image.sampler = Some(sampler_from_iw4(
-        wrap.sampler_state,
-        levels,
-        wrap.alpha_test_color,
-    ));
+    image.texture_descriptor.mip_level_count = layout.levels;
+    image.sampler = sampler;
     image.high_mip_cache_key = mips.high_mip_cache_key();
     image
 }
 
-pub(super) fn pack_material_cubemap(size: u32, faces: &CubemapFaces, srgb: bool) -> TextureData {
-    let mut pixels = Vec::with_capacity(6 * size as usize * size as usize * 4);
-    for face in faces {
-        pixels.extend_from_slice(face);
-    }
-    let mut image = cubemap_metadata(size, srgb);
-    image.data = Some(pixels.into());
+pub(super) fn pack_material_cubemap(cube: &DecodedCubemap, srgb: bool) -> TextureData {
+    let mut image = cubemap_metadata(cube.size, srgb, false);
+    image.data = Some(cube.texels.clone());
     image
 }
 
-fn cubemap_metadata(size: u32, srgb: bool) -> TextureData {
+pub(super) fn cubemap_metadata(size: u32, srgb: bool, retain_cpu: bool) -> TextureData {
     let mut image = TextureData::new_uninit(
         Extent3d {
             width: size,
@@ -285,7 +285,7 @@ fn cubemap_metadata(size: u32, srgb: bool) -> TextureData {
         } else {
             TextureFormat::Rgba8Unorm
         },
-        false,
+        retain_cpu,
     );
     image.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::Cube),

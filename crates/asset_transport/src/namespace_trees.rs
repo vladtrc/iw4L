@@ -115,8 +115,8 @@ impl NamespaceSoundIwd {
     pub fn index(&self, id: FamilyId) -> Option<&crate::iwd::IwdSoundIndex> {
         self.indices.get(&id)
     }
-    pub fn read_sound(&self, id: FamilyId, relative: &str) -> Option<Result<Vec<u8>, String>> {
-        self.index(id)?.read_sound(relative)
+    pub fn read_sound_source(&self, id: FamilyId, relative: &str) -> Option<Result<Vec<u8>, String>> {
+        self.index(id)?.read_sound_source(relative)
     }
     pub fn is_empty(&self) -> bool {
         self.indices.is_empty()

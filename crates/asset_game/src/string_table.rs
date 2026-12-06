@@ -46,3 +46,41 @@ impl CapturedStringTable {
         None
     }
 }
+
+pub fn is_cac_table(name: &str) -> bool {
+    crate::is_stats_table_name(name)
+        || name.eq_ignore_ascii_case("mp/perkTable.csv")
+        || name.eq_ignore_ascii_case("mp/rankTable.csv")
+        || name.eq_ignore_ascii_case("mp/rankIconTable.csv")
+        || name.eq_ignore_ascii_case("mp/unlockTable.csv")
+        || name.eq_ignore_ascii_case("mp/unlockTableMP.csv")
+        || name.eq_ignore_ascii_case("mp/attachmentTable.csv")
+        || name.eq_ignore_ascii_case("mp/attachmentCombos.csv")
+        || name.eq_ignore_ascii_case("mp/weaponoptions.csv")
+        || name.eq_ignore_ascii_case("mp/camoTable.csv")
+}
+
+/// Decode a string-table row store using caller-provided native field geometry.
+/// Native zone pointers and family-specific table admission stay with the adapter.
+pub fn capture_string_table<P: Copy>(
+    header: P,
+    [columns_at, rows_at, cells_at, cell_stride]: [usize; 4],
+    pointer: impl Fn(P, usize) -> Option<P>,
+    integer: impl Fn(P, usize) -> i32,
+    string: impl Fn(P) -> String,
+    offset: impl Fn(P, usize) -> P,
+    accept: impl Fn(&str) -> bool,
+) -> Option<CapturedStringTable> {
+    let name = string(pointer(header, 0)?);
+    if !accept(&name) {
+        return None;
+    }
+    let columns = integer(header, columns_at).max(0) as usize;
+    let rows = integer(header, rows_at).max(0) as usize;
+    let cells = pointer(header, cells_at).map_or_else(Vec::new, |array| {
+        (0..columns.saturating_mul(rows)).map(|i| {
+            pointer(offset(array, i * cell_stride), 0).map_or_else(String::new, &string)
+        }).collect()
+    });
+    Some(CapturedStringTable { name, columns, rows, cells })
+}

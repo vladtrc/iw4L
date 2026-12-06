@@ -57,9 +57,6 @@ impl PreparedShaderProgram for PreparedSm3 {
             census_key: lowering_census(&error),
         })
     }
-    fn cache_key(&self, abi: &PassProgramAbi) -> Option<Vec<u8>> {
-        Some(format!("sm3-v2:{:?}", pass_lowering_abi(abi)).into_bytes())
-    }
     fn lower(&self, abi: &PassProgramAbi) -> Result<d3d9_sm3::PassWgsl, ProgramLoweringError> {
         d3d9_sm3::lower_pass_to_wgsl(&pass_lowering_abi(abi), &self.vertex, &self.pixel).map_err(
             |error| ProgramLoweringError {

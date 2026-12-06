@@ -89,9 +89,13 @@ pub(crate) fn world_color_images(
     let mut mark_colors_by_asset = HashMap::<usize, TextureHandle>::new();
     let mut mark_keys_by_asset = HashMap::<usize, (u8, u16)>::new();
     let mut mark_bound = 0usize;
+    let mut mark_materials = std::collections::HashSet::new();
     if let Some(fx) = fx_catalog {
         for (asset_id, _) in fx.0.unique_decal_mark_hints() {
             mark_bound += 1;
+            if let Ok(id) = u16::try_from(asset_id) {
+                mark_materials.insert(id);
+            }
             stitch_fx_color_by_asset(
                 &mut mark_colors_by_asset,
                 &mut mark_keys_by_asset,
@@ -209,8 +213,7 @@ pub(crate) fn world_color_images(
         keys: fx_keys,
         colors_by_asset,
         keys_by_asset,
-        mark_colors_by_asset,
-        mark_keys_by_asset,
+        mark_materials: std::sync::Arc::new(mark_materials),
     }
 }
 
@@ -267,10 +270,9 @@ pub(crate) fn prepare_fx_model_geometry(
             .lod
             .map_or(1, |selector| selector.num_lods().clamp(0, 4) as u8)
         {
-            let Some(lod_surfaces) = crate::presentation_anim::anim::xmodel_pose::skin_model_filtered(
+            let Some(lod_surfaces) = crate::presentation_anim::anim::xmodel_pose::bake_model_bind_pose(
                 &entry.skel,
                 |bone| skin[bone],
-                &[],
                 |surface| {
                     dobj.surface_visible(
                         0,
@@ -278,15 +280,7 @@ pub(crate) fn prepare_fx_model_geometry(
                         &request.hide_part_bits,
                     )
                 },
-                |surface| {
-                    crate::presentation_anim::anim::xmodel_pose::stream_lod_surface_rigid(
-                        &entry.skel,
-                        lod,
-                        &[],
-                        0,
-                        surface,
-                    )
-                },
+                |_| false,
                 lod,
             ) else {
                 diag::warn!(

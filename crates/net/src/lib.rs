@@ -6,7 +6,6 @@ mod account_identity;
 pub use account_identity::{AccountChallenge, AccountIdentityError, AccountKey, AccountProof};
 pub mod authority;
 pub mod client;
-mod observe;
 pub mod policy;
 pub mod schedule;
 pub mod session_core;
@@ -30,10 +29,9 @@ pub use authority::inbox::{
     ServerTime, };
 pub use authority::runtime::{
     AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples,
-    ListenFanoutCensus, NetDiagnostics, PendingAcks, PendingAuthorityInput, PendingStepResult,
+    NetDiagnostics, PendingAcks, PendingAuthorityInput, PendingStepResult,
     ServerTick, ServerTickData, authority_bookkeeping, authority_should_tick,
 };
-pub use client::frame_census::{HUD_STAGE_N, UpdatePhaseCensus};
 pub use client::frame_clock::{FrameClock, GameActive};
 pub use client::input::{
     ClientActionInput, KEY_FRAME_MSEC_MAX, LookState, build_usercmd, frame_time_msec, key_frame_msec, look_angles_from_degrees,
@@ -65,7 +63,7 @@ pub use client::presentation::entity_event_registry::{
 };
 pub use client::presentation::presented::{
     FpvEventCues, LocalPresentClient, LocalPresentation,
-    PresentLocalCensus, PresentedSnapshot, ViewweaponAim,
+    PresentedSnapshot, ViewweaponAim,
 };
 pub use client::presentation::projectiles::{ClientPredictedProjectile, ProjectileMotion};
 pub use client::proxy::{

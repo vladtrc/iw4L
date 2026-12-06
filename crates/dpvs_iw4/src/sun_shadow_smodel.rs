@@ -30,47 +30,19 @@ pub fn smodel_cull_dist_hides(cull_dist: u16, dist_sq: f32, lod_scale: Option<f3
     cull * cull <= scaled_sq
 }
 
-pub fn cull_smodel_sun_shadow_vis(
-    vis: &mut [u8],
-    insts: &[GfxStaticModelDrawInstShadow],
-    lod_origin: [f32; 3],
+pub fn sun_shadow_smodel_slots<'a>(
+    vis: &'a [u8],
+    insts: &'a [GfxStaticModelDrawInstShadow],
+    lod_origin: Option<[f32; 3]>,
     lod_scale: Option<f32>,
-) {
-    let n = vis.len().min(insts.len());
-    for i in 0..n {
-        if vis[i] == 0 {
-            continue;
-        }
-        let inst = insts[i];
-        let dist_sq = origin_dist_sq(inst.origin, lod_origin);
-        if smodel_cull_dist_hides(inst.cull_dist, dist_sq, lod_scale) {
-            vis[i] = 0;
-        }
-    }
-}
-
-pub fn add_smodel_range_sun_shadow(
-    vis: &[u8],
-    insts: &[GfxStaticModelDrawInstShadow],
-    out: &mut [u16],
-) -> usize {
-    let mut n = 0usize;
-    let last = vis.len().min(insts.len());
-    for (i, insts_entry) in insts[..last].iter().enumerate() {
-        if n >= out.len() {
-            break;
-        }
-        if vis.get(i).copied().unwrap_or(0) == 0 {
-            continue;
-        }
-        if insts_entry.flags & STATIC_MODEL_FLAG_NO_CAST_SHADOW != 0 {
-            continue;
-        }
-        let Ok(id) = u16::try_from(i) else {
-            continue;
-        };
-        out[n] = id;
-        n += 1;
-    }
-    n
+) -> impl Iterator<Item = usize> + 'a {
+    vis.iter().zip(insts).enumerate().filter_map(move |(i, (&visible, inst))| {
+        (visible != 0
+            && inst.flags & STATIC_MODEL_FLAG_NO_CAST_SHADOW == 0
+            && i <= usize::from(u16::MAX)
+            && lod_origin.is_none_or(|eye| {
+                !smodel_cull_dist_hides(inst.cull_dist, origin_dist_sq(inst.origin, eye), lod_scale)
+            }))
+        .then_some(i)
+    })
 }

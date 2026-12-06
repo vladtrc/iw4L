@@ -63,12 +63,6 @@ fn authority_toc_span(slot: usize) -> perf::Span {
     }
 }
 
-#[derive(Debug, Clone, Default)]
-pub struct ListenFanoutCensus {
-    pub seat_applied: Option<i32>,
-    pub seat_lookup_tick: Option<i32>,
-}
-
 pub(crate) fn begin_fixed_span(net: &mut NetState) {
     if !net.fixed_span_open {
         perf::span!("FixedUpdate", "iw4l.sim", begin);
@@ -380,15 +374,11 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
             seat_lookup_tick = sample.lookup.tick.map(|t| t.0 as i32);
         }
     }
-    net.listen_fanout_census = ListenFanoutCensus {
-        seat_applied: Some(seat_applied),
-        seat_lookup_tick,
-    };
     let local_life = local_id.and_then(|local| {
         tick.snapshot
             .meta
             .for_client(local)
-            .map(|m| crate::observe::lifecycle_label(m.lifecycle))
+            .map(|m| lifecycle_label(m.lifecycle))
     });
     perf::instant!("feel", "iw4l.sim", |ctx| {
         let (
@@ -401,7 +391,7 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
             now_ms,
             local_life,
             Some(seat_applied),
-            net.listen_fanout_census.seat_lookup_tick,
+            seat_lookup_tick,
             local_id.and_then(|id| listen_snapshot.players.iter().find(|(client, _)| *client == id).map(|(_, ps)| ps.delta_time)),
         );
         ctx.arg("time_ms", i64::from(time_ms));
@@ -528,5 +518,18 @@ pub fn authority_bookkeeping(net: &mut NetState) {
     if let Some(tick) = net.server_tick.0.as_ref() {
         net.frame_archive
             .push_snapshot(&tick.snapshot, &net.active_killcams.viewers());
+    }
+}
+
+fn lifecycle_label(life: sim::ClientLifecycle) -> &'static str {
+    match life {
+        sim::ClientLifecycle::Connecting => "Connecting",
+        sim::ClientLifecycle::ChoosingClass => "ChoosingClass",
+        sim::ClientLifecycle::SpawnPending => "SpawnPending",
+        sim::ClientLifecycle::Alive => "Alive",
+        sim::ClientLifecycle::Dead => "Dead",
+        sim::ClientLifecycle::RespawnPending => "RespawnPending",
+        sim::ClientLifecycle::Spectating => "Spectating",
+        sim::ClientLifecycle::Intermission => "Intermission",
     }
 }

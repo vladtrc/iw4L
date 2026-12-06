@@ -450,10 +450,10 @@ pub(crate) fn update(s: &mut EngineState) {
     session::update_drive_class_select_screen(&mut s.frame, &s.net, &mut s.session);
     {
         let ha = hud_assets!(s);
-        hud::update_ui_setup(&s.frame, &mut s.scene, &mut s.net, &mut s.hud, ha);
+        hud::update_ui_setup(&s.frame, &mut s.scene, &mut s.hud, ha);
     }
     ui::update_menu_stores(&mut s.frame, &s.session, &mut s.ui);
-    hud::update_ui_visibility(&s.frame, &mut s.net, &mut s.hud);
+    hud::update_ui_visibility(&s.frame, &mut s.hud);
     net::schedule::update_edge_8(&s.frame);
     drop(_ui_span);
 
@@ -494,7 +494,7 @@ pub(crate) fn update(s: &mut EngineState) {
         let mut deps = console_deps!(s);
         console::update_dispatch_menus_and_diag(&mut s.console, &mut deps);
     }
-    net::schedule::update_diag(&s.frame, &mut s.net);
+    net::schedule::update_diag(&mut s.net);
     theater::update_diag(
         &mut s.theater,
         &mut s.frame,

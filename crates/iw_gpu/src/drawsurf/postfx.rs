@@ -20,7 +20,7 @@ use render_frame::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
 use render_frame::{NativeDevice, NativeQueue};
 use render_material::{
     ExecutablePassView, MaterialGenerationId, MaterialRefusal, PortId, RuntimeCodeSources,
-    SamplerSource, SamplerTextureDimension, StableMaterialShell, rebind_stable_material,
+    SamplerSource, SamplerTextureDimension, MaterialPassRows, rebind_stable_material,
 };
 use std::collections::HashMap;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
@@ -32,7 +32,7 @@ pub struct ExtractedFilm {
     pub generation: MaterialGenerationId,
     pub catalog: std::sync::Arc<render_material::RuntimeMaterialCatalog>,
     pub port: AdmittedExactPort,
-    pub shell: std::sync::Arc<StableMaterialShell>,
+    pub shell: std::sync::Arc<MaterialPassRows>,
 }
 
 #[derive(Clone, Debug)]
@@ -500,7 +500,7 @@ fn build_postfx_pipeline(
     film: &ExtractedFilm,
     device: &Device,
 ) -> Result<PostFxPipeline, PostFxGpuRefusal> {
-    let state = super::state::GfxPassState::from_prepared(film.shell.passes()[0].state());
+    let state = super::state::GfxPassState::from_prepared(film.shell.passes()[0].state);
     if let Some(fields) = state.unsupported_host_fields() {
         return Err(PostFxGpuRefusal::UnsupportedState {
             fields,
@@ -1124,7 +1124,7 @@ impl PostFxRecorder<'_> {
                 post.destination
             } else {
                 let state =
-                    super::state::GfxPassState::from_prepared(ready.film.shell.passes()[0].state());
+                    super::state::GfxPassState::from_prepared(ready.film.shell.passes()[0].state);
                 targets.attachment(step.target, state.srgb_write_enable())
             };
             let attachments = [Some(RenderPassColorAttachment {

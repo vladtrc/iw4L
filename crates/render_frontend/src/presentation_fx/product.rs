@@ -2,7 +2,6 @@ use frame::pose::LocalPose;
 use fx::{FxGenerateVertsOut, GfxMarkMesh};
 use fx_iw4::FxPostLight;
 
-use crate::presentation_fx::present::FxVertsGaps;
 use crate::presentation_fx::tracer::TracerWorld;
 
 #[derive(Debug)]
@@ -12,7 +11,6 @@ pub enum FxUnavailableCause {
 
 pub struct FxGeneratedFrame {
     pub out: FxGenerateVertsOut,
-    pub verts_gaps: FxVertsGaps,
     pub mark_mesh: Option<std::sync::Arc<GfxMarkMesh>>,
     pub post_lights: Vec<FxPostLight>,
     pub tracers: TracerWorld,

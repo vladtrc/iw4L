@@ -17,7 +17,7 @@ const START_TIMER_BEGINNING: &str = "match_start_timer_beginning";
 
 pub(crate) fn force_match_start(world: &mut World, tick: crate::Tick) -> bool {
     let runtime = &world.round_script;
-    if runtime.fault.is_some() || runtime.program.is_none() {
+    if runtime.vm.fault.is_some() || runtime.program.is_none() {
         return false;
     }
     let counting = level_endon_armed(world, START_TIMER_BEGINNING);
@@ -38,7 +38,7 @@ pub(crate) fn force_match_start(world: &mut World, tick: crate::Tick) -> bool {
 /// and from then on a dead team ends the round.
 pub(crate) fn end_grace_period(world: &mut World) -> bool {
     let runtime = &mut world.round_script;
-    if runtime.fault.is_some() || runtime.program.is_none() {
+    if runtime.vm.fault.is_some() || runtime.program.is_none() {
         return false;
     }
     match runtime.object_field(0, "ingraceperiod") {

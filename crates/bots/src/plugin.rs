@@ -349,9 +349,6 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
     let seed = bots.roster.seed;
     for offset in 0..count {
         let bot = &mut bots.roster.bots[(start + offset) % count];
-        if world.0.input_program_owns(bot.id) {
-            continue;
-        }
         let Some(meta) = snapshot.meta.for_client(bot.id) else {
             continue;
         };

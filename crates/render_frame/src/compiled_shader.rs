@@ -1,12 +1,12 @@
 //! Validated shader source residency. Cooked sources retain the immutable
 //! mapping instead of allocating a String for each admitted material port.
-use asset_transport::cooked_bundle::CookedRows;
-use std::sync::Arc;
+use asset_transport::cooked_bundle::{MappedCache, ProductReference};
+use std::sync::{Arc, OnceLock};
 
 #[derive(Clone)]
 enum ShaderText {
     Native(Arc<d3d9_sm3::PassWgsl>),
-    Cached { bytes: CookedRows<u8>, range: std::ops::Range<usize> },
+    Mapped(MappedCache),
 }
 
 #[derive(Clone)]
@@ -31,27 +31,43 @@ impl CompiledPassWgsl {
         }
     }
 
-    pub fn from_cached(
-        bytes: CookedRows<u8>,
-        range: std::ops::Range<usize>,
-        counts: [usize; 5],
-    ) -> Option<Self> {
-        std::str::from_utf8(bytes.get(range.clone())?).ok()?;
-        Some(Self {
-            text: ShaderText::Cached { bytes, range },
-            attribute_count: counts[0],
-            varying_count: counts[1],
-            vertex_constant_len: counts[2],
-            pixel_constant_len: counts[3],
-            sampler_count: counts[4],
+    fn from_reference(reference: &ShaderReference) -> Result<Self, String> {
+        let bytes = reference.product.open(|kind| kind == "typed_rows")?;
+        std::str::from_utf8(&bytes).map_err(|_| "invalid cooked WGSL source")?;
+        let [attribute_count, varying_count, vertex_constant_len, pixel_constant_len, sampler_count] = reference.counts;
+        Ok(Self {
+            text: ShaderText::Mapped(bytes),
+            attribute_count, varying_count, vertex_constant_len, pixel_constant_len, sampler_count,
         })
+    }
+
+    fn reference(&self) -> Result<ShaderReference, String> {
+        let product = match &self.text {
+            ShaderText::Mapped(bytes) => ProductReference::mapped(bytes, |kind| kind == "typed_rows"),
+            ShaderText::Native(_) => None,
+        }.map_or_else(|| ProductReference::content_addressed("typed_rows", self.source().as_bytes()), Ok)?;
+        Ok(ShaderReference {
+            product,
+            counts: [self.attribute_count, self.varying_count, self.vertex_constant_len,
+                self.pixel_constant_len, self.sampler_count],
+        })
+    }
+
+    pub fn is_mapped(&self) -> bool {
+        matches!(self.text, ShaderText::Mapped(_))
+    }
+
+    pub fn release_clean_pages(&self) {
+        if let ShaderText::Mapped(bytes) = &self.text {
+            bytes.release_clean_pages();
+        }
     }
 
     pub fn source(&self) -> &str {
         match &self.text {
             ShaderText::Native(module) => &module.source,
-            ShaderText::Cached { bytes, range } =>
-                std::str::from_utf8(&bytes[range.clone()]).expect("validated immutable WGSL source"),
+            ShaderText::Mapped(bytes) =>
+                std::str::from_utf8(bytes).expect("validated immutable WGSL source"),
         }
     }
 }
@@ -81,22 +97,89 @@ impl std::fmt::Debug for CompiledPassWgsl {
     }
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+struct ShaderReference {
+    product: ProductReference,
+    counts: [usize; 5],
+}
+
 impl serde::Serialize for CompiledPassWgsl {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let counts = [
-            self.attribute_count,
-            self.varying_count,
-            self.vertex_constant_len,
-            self.pixel_constant_len,
-            self.sampler_count,
-        ];
-        serde::Serialize::serialize(&(counts, asset_transport::cooked_bundle::BorrowedCookedRows(self.source().as_bytes())), serializer)
+        serde::Serialize::serialize(&self.reference().map_err(serde::ser::Error::custom)?, serializer)
     }
 }
 impl<'de> serde::Deserialize<'de> for CompiledPassWgsl {
     fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let (counts, bytes) = <([usize; 5], CookedRows<u8>) as serde::Deserialize>::deserialize(deserializer)?;
-        let len = bytes.len();
-        Self::from_cached(bytes, 0..len, counts).ok_or_else(|| serde::de::Error::custom("cooked WGSL source"))
+        let reference = ShaderReference::deserialize(deserializer)?;
+        Self::from_reference(&reference).map_err(serde::de::Error::custom)
+    }
+}
+
+/// A cooked optional shader variant is resolved only when the matching GPU
+/// pipeline is admitted. Normal maps never fault unused exit-clip sources.
+#[derive(Clone, Debug)]
+pub struct CompiledShaderVariant {
+    source: VariantSource,
+    resolved: Arc<OnceLock<Arc<CompiledPassWgsl>>>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum VariantSource {
+    Native(Arc<CompiledPassWgsl>),
+    Cooked(ShaderReference),
+}
+
+impl CompiledShaderVariant {
+    pub fn new(module: CompiledPassWgsl) -> Self {
+        Self { source: VariantSource::Native(Arc::new(module)), resolved: Arc::new(OnceLock::new()) }
+    }
+
+    pub fn release_clean_pages(&self) {
+        if let Some(module) = self.resolved.get() {
+            module.release_clean_pages();
+        }
+    }
+
+    pub fn resolve(&self) -> Option<Arc<CompiledPassWgsl>> {
+        match &self.source {
+            VariantSource::Native(module) => Some(module.clone()),
+            VariantSource::Cooked(reference) => {
+                if let Some(module) = self.resolved.get() {
+                    return Some(module.clone());
+                }
+                let module = Arc::new(CompiledPassWgsl::from_reference(reference).ok()?);
+                let _ = self.resolved.set(module);
+                self.resolved.get().cloned()
+            }
+        }
+    }
+}
+
+impl PartialEq for CompiledShaderVariant {
+    fn eq(&self, other: &Self) -> bool { self.source == other.source }
+}
+impl Eq for CompiledShaderVariant {}
+
+impl serde::Serialize for CompiledShaderVariant {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let reference = match &self.source {
+            VariantSource::Native(module) => module.reference().map_err(serde::ser::Error::custom)?,
+            VariantSource::Cooked(reference) => reference.clone(),
+        };
+        // A reused loose cooked metadata product must record unused variants
+        // too, so a later portal does not require the loose cache.
+        if asset_transport::iwpack::recording() {
+            reference.product.open(|kind| kind == "typed_rows").map_err(serde::ser::Error::custom)?;
+        }
+        serde::Serialize::serialize(&reference, serializer)
+    }
+}
+impl<'de> serde::Deserialize<'de> for CompiledShaderVariant {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let reference = ShaderReference::deserialize(deserializer)?;
+        if asset_transport::iwpack::recording() {
+            reference.product.open(|kind| kind == "typed_rows").map_err(serde::de::Error::custom)?;
+        }
+        Ok(Self { source: VariantSource::Cooked(reference), resolved: Arc::new(OnceLock::new()) })
     }
 }

@@ -6,7 +6,6 @@ license.workspace = true
 
 [dependencies]
 asset_core.workspace = true
-asset_world.workspace = true
 diag.workspace = true
 entity_iw4.workspace = true
 glam.workspace = true

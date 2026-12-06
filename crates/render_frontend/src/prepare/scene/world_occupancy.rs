@@ -166,7 +166,6 @@ pub fn place(
             unresolved_slots,
         );
         if let Some(cull) = scene.cull.as_mut() {
-            cull.static_visibility_hold = None;
             cull.static_model_present = present;
             cull.static_model_cull_dists = cull_dists;
             cull.smodel_vis.resize(slot_count, 0);

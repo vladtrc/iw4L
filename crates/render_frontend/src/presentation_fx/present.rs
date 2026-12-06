@@ -56,13 +56,6 @@ pub struct FxCreateFxBoot {
 #[derive(Debug, Default, Clone)]
 pub struct FxVertsGaps {
     pub lighting_frac_def_indices: Vec<u8>,
-    pub no_def: u32,
-    pub no_elem: u32,
-    pub no_material_visual: u32,
-    pub no_size0_sample: u32,
-    pub size0_not_positive: u32,
-    pub no_size1_sample: u32,
-    pub size1_not_positive: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -1043,32 +1036,25 @@ impl<'a> CatalogDrawResolver<'a> {
 impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
     fn sprite(&mut self, ctx: FxDrawElemContext<'_>) -> Option<FxSpriteInstance> {
         let Some(effect) = catalog_lookup(self.catalog, ctx.catalog_index) else {
-            self.gaps.no_def = self.gaps.no_def.saturating_add(1);
             return None;
         };
         let Some(elem) = effect.elems.get(ctx.def_index as usize) else {
-            self.gaps.no_elem = self.gaps.no_elem.saturating_add(1);
             return None;
         };
         let Some((material_index, material_name)) = elem.primary_material() else {
-            self.gaps.no_material_visual = self.gaps.no_material_visual.saturating_add(1);
             return None;
         };
         let Some(size0) = elem_size0(elem, ctx.norm_time, ctx.elem_random_seed) else {
-            self.gaps.no_size0_sample = self.gaps.no_size0_sample.saturating_add(1);
             return None;
         };
         if size0 <= 0.0 {
-            self.gaps.size0_not_positive = self.gaps.size0_not_positive.saturating_add(1);
             return None;
         }
         let size1 = if ctx.elem_type == 2 {
             let Some(s1) = elem_size1(elem, ctx.norm_time, ctx.elem_random_seed) else {
-                self.gaps.no_size1_sample = self.gaps.no_size1_sample.saturating_add(1);
                 return None;
             };
             if s1 <= 0.0 {
-                self.gaps.size1_not_positive = self.gaps.size1_not_positive.saturating_add(1);
                 return None;
             }
             s1

@@ -1,6 +1,3 @@
-use std::collections::HashMap;
-use std::sync::Arc;
-
 use glam::{Mat4, Vec3};
 
 use crate::drawsurf::backend::overlay::{
@@ -12,10 +9,9 @@ use render_frame::{
     MaterialExecFrame, RetainedDrawItem, RetainedDrawKind, host_viewmodel_render_fx_flags,
 };
 use render_material::{
-    LayeredCodeSources, MaterialDrawKey, MaterialExecution, MaterialGenerationId, MaterialRefusal,
-    PackedCodeConstantLane, PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog,
-    StableMaterialShell, TechType, execute_material, smodel_tess_vertex_type,
-    world_tess_vertex_type, world_tess_vertex_type_authored,
+    LayeredCodeSources, MaterialDrawKey, MaterialExecution, MaterialRefusal,
+    PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog,
+    MaterialVertexType, TechType, prepared_material_rows,
 };
 
 #[derive(Clone, Copy)]
@@ -31,9 +27,6 @@ pub struct MaterialExecView<'a> {
     pub code_sources: &'a RuntimeCodeSources,
 
     pub view_origin: Vec3,
-    /// The atlas world whose camera this is (`MaterialExecFrame::world_cameras`);
-    /// `None` for the frame's own.
-    pub world: Option<u8>,
 }
 
 impl<'a> MaterialExecView<'a> {
@@ -50,7 +43,6 @@ impl<'a> MaterialExecView<'a> {
             view_from_world: frame.view_from_world,
             code_sources: &frame.code_sources,
             view_origin: frame.view_origin,
-            world: None,
         }
     }
 
@@ -69,7 +61,6 @@ impl<'a> MaterialExecView<'a> {
             view_from_world: Some(camera.view_from_world),
             code_sources: &camera.code_sources,
             view_origin: camera.view_origin,
-            world: Some(tag - 1),
             ..self
         }
     }
@@ -90,115 +81,22 @@ impl<'a> MaterialExecView<'a> {
             view_from_world: Some(view_from_world),
             code_sources,
             view_origin: frame.view_origin,
-            world: None,
         }
     }
 }
 
-pub fn draw_vertex_type(
-    catalog: &RuntimeMaterialCatalog,
-    key: MaterialDrawKey,
-    kind: &RetainedDrawKind,
-    tech_type: TechType,
-) -> u8 {
+fn draw_vertex_type(kind: &RetainedDrawKind) -> MaterialVertexType {
+    use MaterialVertexType::{Fixed, World, AuthoredWorld};
     match kind {
-        RetainedDrawKind::Smodel { stream, .. } => smodel_tess_vertex_type(*stream),
-
-        RetainedDrawKind::XModel { .. } => render_frame::xmodel_tess_info_vert_decl_type(1),
-
-        RetainedDrawKind::CodeMesh { .. } | RetainedDrawKind::Glass { .. } => {
-            asset_iw4::vertex_decl::PACKED_VERTEX_TYPE
-        }
-        RetainedDrawKind::World { .. } => world_tess_vertex_type(catalog, key, tech_type),
-
-        RetainedDrawKind::MarkMesh { packed: true, .. } => {
-            asset_iw4::vertex_decl::PACKED_VERTEX_TYPE
-        }
-        RetainedDrawKind::MarkMesh { packed: false, .. } => {
-            world_tess_vertex_type_authored(catalog, key, tech_type)
-        }
-        RetainedDrawKind::ParticleCloud { .. } => asset_iw4::vertex_decl::POS_TEX_VERTEX_TYPE,
+        RetainedDrawKind::Smodel { .. } | RetainedDrawKind::CodeMesh { .. }
+        | RetainedDrawKind::Glass { .. } | RetainedDrawKind::MarkMesh { packed: true, .. } =>
+            Fixed(asset_iw4::vertex_decl::PACKED_VERTEX_TYPE),
+        RetainedDrawKind::XModel { .. } =>
+            Fixed(render_frame::xmodel_tess_info_vert_decl_type(1)),
+        RetainedDrawKind::World { .. } => World,
+        RetainedDrawKind::MarkMesh { packed: false, .. } => AuthoredWorld,
+        RetainedDrawKind::ParticleCloud { .. } => Fixed(asset_iw4::vertex_decl::POS_TEX_VERTEX_TYPE),
     }
-}
-
-fn execution_gpu_packed(packed: u64) -> u64 {
-    packed & !0x3fff_ffff
-}
-
-fn execution_smodel_packed(packed: u64) -> u64 {
-    packed & !0xffff
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct ExecutionShareKey {
-    gpu_packed: u64,
-
-    material_rank: u32,
-    material_id: Option<render_material::MaterialAssetId>,
-    tech: u8,
-    vertex_type: u8,
-    extra: ExecutionShareExtra,
-}
-
-/// Stable shells contain material/pass state only. Instance, probe, lighting
-/// and packed draw-order bits belong to the open run, not the shell cache.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct ShellInternKey {
-    material: ShellMaterial,
-    tech: TechType,
-    vertex_type: u8,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ShellMaterial {
-    Asset(render_material::MaterialAssetId),
-    Rank(u32),
-}
-
-impl ShellInternKey {
-    fn new(draw: &RetainedDrawItem, tech: TechType, vertex_type: u8) -> Self {
-        Self {
-            material: draw.material_id.map_or(ShellMaterial::Rank(draw.material_rank), ShellMaterial::Asset),
-            tech,
-            vertex_type,
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum ExecutionShareExtra {
-    Identity,
-    ReflectionProbe(u8),
-    ViewmodelCodeMesh,
-    LightingHandle(u32),
-
-    Instance { depth_hack: bool },
-    Unique(u32),
-    MarkMesh,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-struct OverlayKeepKey {
-    scene_light: u8,
-    extra: OverlayKeepExtra,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-enum OverlayKeepExtra {
-    World(Option<u8>),
-    ViewmodelCodeMesh,
-    Lighting {
-        handle: u32,
-        packed: Option<[u8; 4]>,
-        depth_hack: bool,
-    },
-    Unique(u32),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum OverlayMode {
-    Full,
-    ObjOnly,
 }
 
 pub fn draw_material_key(draw: &RetainedDrawItem) -> MaterialDrawKey {
@@ -267,71 +165,6 @@ fn overlay_smodel_lighting_sh(
     }
 }
 
-fn execution_share_extra(
-    frame: &MaterialExecFrame,
-    draw: &RetainedDrawItem,
-) -> ExecutionShareExtra {
-    match draw.kind {
-        RetainedDrawKind::MarkMesh { .. } => ExecutionShareExtra::MarkMesh,
-        RetainedDrawKind::World { .. } => match per_surface_reflection_sh(frame, draw) {
-            Some((probe, _)) => ExecutionShareExtra::ReflectionProbe(probe),
-            None => ExecutionShareExtra::Identity,
-        },
-        RetainedDrawKind::Glass {
-            lighting_handle, ..
-        } => ExecutionShareExtra::LightingHandle(lighting_handle),
-        RetainedDrawKind::Smodel { .. } => ExecutionShareExtra::Instance { depth_hack: false },
-        RetainedDrawKind::XModel { .. } => ExecutionShareExtra::Instance {
-            depth_hack: xmodel_depth_hack(draw.key),
-        },
-        RetainedDrawKind::ParticleCloud { draw, .. } => ExecutionShareExtra::Unique(draw),
-        RetainedDrawKind::CodeMesh {
-            draw, arg_count, ..
-        } if arg_count != 0 => ExecutionShareExtra::Unique(draw),
-        RetainedDrawKind::CodeMesh {
-            viewmodel: true, ..
-        } => ExecutionShareExtra::ViewmodelCodeMesh,
-        RetainedDrawKind::CodeMesh { .. } => ExecutionShareExtra::Identity,
-    }
-}
-
-fn execution_share_key(
-    frame: &MaterialExecFrame,
-    draw: &RetainedDrawItem,
-    tech: TechType,
-    vertex_type: u8,
-) -> ExecutionShareKey {
-    let gpu_packed = match draw.kind {
-        RetainedDrawKind::Smodel { .. } | RetainedDrawKind::XModel { .. } => {
-            execution_smodel_packed(draw.key)
-        }
-        _ => execution_gpu_packed(draw.key),
-    };
-    ExecutionShareKey {
-        gpu_packed,
-        material_rank: draw.material_rank,
-        material_id: draw.material_id,
-        tech: tech.0,
-        vertex_type,
-        extra: execution_share_extra(frame, draw),
-    }
-}
-
-fn instance_matrix_bits(draw: &RetainedDrawItem) -> Option<[u32; 16]> {
-    match draw.kind {
-        RetainedDrawKind::World {
-            world_from_local, ..
-        }
-        | RetainedDrawKind::Smodel {
-            world_from_local, ..
-        }
-        | RetainedDrawKind::XModel {
-            world_from_local, ..
-        } => Some(world_from_local.to_cols_array().map(f32::to_bits)),
-        _ => None,
-    }
-}
-
 fn draw_code_world_from_local(kind: &RetainedDrawKind) -> Mat4 {
     match *kind {
         RetainedDrawKind::Smodel {
@@ -351,79 +184,20 @@ fn draw_code_world_from_local(kind: &RetainedDrawKind) -> Mat4 {
     }
 }
 
-fn overlay_keep_key(frame: &MaterialExecFrame, draw: &RetainedDrawItem) -> OverlayKeepKey {
-    let scene_light = dpvs_iw4::GfxDrawSurf { packed: draw.key }.scene_light_index();
-    let extra = match draw.kind {
-        RetainedDrawKind::CodeMesh {
-            viewmodel: true, ..
-        } => OverlayKeepExtra::ViewmodelCodeMesh,
-        RetainedDrawKind::World { .. } => {
-            OverlayKeepExtra::World(per_surface_reflection_sh(frame, draw).map(|(probe, _)| probe))
-        }
-        RetainedDrawKind::CodeMesh { .. } => OverlayKeepExtra::World(None),
-        RetainedDrawKind::MarkMesh {
-            lighting_handle, ..
-        } => OverlayKeepExtra::Lighting {
-            handle: lighting_handle,
-            packed: None,
-            depth_hack: false,
-        },
-        RetainedDrawKind::Glass {
-            lighting_handle, ..
-        } => OverlayKeepExtra::Lighting {
-            handle: lighting_handle,
-            packed: None,
-            depth_hack: false,
-        },
-        RetainedDrawKind::Smodel {
-            lighting_handle,
-            packed_lighting,
-            ..
-        } => OverlayKeepExtra::Lighting {
-            handle: lighting_handle,
-            packed: packed_lighting,
-            depth_hack: false,
-        },
-        RetainedDrawKind::XModel {
-            lighting_handle,
-            packed_lighting,
-            ..
-        } => OverlayKeepExtra::Lighting {
-            handle: lighting_handle,
-            packed: packed_lighting,
-            depth_hack: xmodel_depth_hack(draw.key),
-        },
-        RetainedDrawKind::ParticleCloud { draw, .. } => OverlayKeepExtra::Unique(draw),
-    };
-    OverlayKeepKey { scene_light, extra }
-}
-
-/// Fill the overlay sources this draw's material will read.
-///
-/// `need` is what the shell this run is about to bind says it reads. A shell
-/// that has been seen before answers that question *before* the overlay is
-/// built, which is the point: a world-view-projection nobody samples is a
-/// matrix multiply, a transpose and an allocation for a value that is then
-/// dropped. When the shell is new the need is unknown and everything is
-/// filled — once per shell per generation, and that miss is what teaches it.
+/// Fill only the draw-specific code constants named by its prepared pass rows.
 fn overlay_draw_execution(
     runtime: MaterialExecView<'_>,
     draw: &RetainedDrawItem,
     scratch: &mut RuntimeCodeSources,
-    overlay: OverlayMode,
     need: OverlayCodeNeed,
 ) -> Result<(), MaterialRefusal> {
     let inv_image_height = runtime.frame.inv_image_height;
-    if overlay == OverlayMode::Full {
-        scratch.begin_overlay();
-    }
+    scratch.begin_overlay();
     overlay_reflection_sh(runtime.frame, draw, scratch);
     overlay_smodel_lighting_sh(runtime.frame, draw, scratch);
-    if overlay == OverlayMode::Full {
-        apply_shadowable_light(
-            scratch, draw.key, runtime.frame, runtime.catalog, runtime.view_origin,
-        )?;
-    }
+    apply_shadowable_light(
+        scratch, draw.key, runtime.frame, runtime.catalog, runtime.view_origin,
+    )?;
     match draw.kind {
         RetainedDrawKind::World {
             world_from_local, ..
@@ -516,136 +290,18 @@ fn overlay_draw_execution(
     Ok(())
 }
 
-fn overlay_need_from_execution(exec: &MaterialExecution) -> OverlayCodeNeed {
-    let mut need = OverlayCodeNeed::NONE;
-    for pass in exec.iter_passes() {
-        for lane in pass.code_constants {
-            need.note(lane.index);
-        }
-    }
-    need
-}
-
-fn patch_code_lane(
-    pass_index: u8,
-    lane: &PackedCodeConstantLane,
-    sources: &RuntimeCodeSources,
-) -> Result<PackedCodeConstantLane, MaterialRefusal> {
-    let Some(src) = sources.constant_arc(lane.index) else {
-        return Ok(lane.clone());
-    };
-    let start = usize::from(lane.first_row);
-    let end = start.saturating_add(usize::from(lane.row_count));
-    if src.get(start..end).is_none() {
-        return Err(MaterialRefusal::CodeConstantRowsOutOfRange {
-            pass_index,
-            stage: lane.stage,
-            index: lane.index,
-            first_row: lane.first_row,
-            row_count: lane.row_count,
-            available_rows: src.len(),
-        });
-    }
-    Ok(PackedCodeConstantLane {
-        stage: lane.stage,
-        destination: lane.destination,
-        index: lane.index,
-        first_row: lane.first_row,
-        row_count: lane.row_count,
-        rows: src,
-    })
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct PlaceLanes<'a> {
-    rows: &'a [(u32, u32)],
-    lanes: &'a [PackedCodeConstantLane],
-}
-
-impl<'a> PlaceLanes<'a> {
-    pub fn pass(&self, index: usize) -> Option<&'a [PackedCodeConstantLane]> {
-        let &(start, len) = self.rows.get(index)?;
-        let start = start as usize;
-        self.lanes.get(start..start.saturating_add(len as usize))
-    }
-}
-
-struct RunState {
-    share: ExecutionShareKey,
-    execution: MaterialExecution,
-
-    first_matrix: Option<[u32; 16]>,
-    first_overlay: OverlayKeepKey,
-
-    need: OverlayCodeNeed,
-}
-
+/// Binds one prepared row to the actual draw's code sources. No run,
+/// placement overlay sharing, or cloned material pass cache.
 #[derive(Debug, Default)]
-pub struct MaterialRunExecutor {
+pub struct MaterialDrawExecutor {
     scratch: RuntimeCodeSources,
-    place_scratch: RuntimeCodeSources,
-    last_overlay: Option<OverlayKeepKey>,
-    run: Option<RunState>,
-    place_rows: Vec<(u32, u32)>,
-    place_lanes: Vec<PackedCodeConstantLane>,
-
-    run_serial: u64,
-    shells: HashMap<ShellInternKey, ShellEntry>,
-    shell_generation: Option<MaterialGenerationId>,
-    /// The camera of the open run and overlay (`MaterialExecView::world`).
-    world: Option<u8>,
+    execution: Option<MaterialExecution>,
 }
 
-/// A material shell kept across runs, and what it reads.
-///
-/// The need is a property of the shell — the code constants its passes bind —
-/// so it is stored where the shell is and answers before the overlay for every
-/// draw after the first of its kind.
-#[derive(Debug)]
-struct ShellEntry {
-    shell: Arc<StableMaterialShell>,
-    need: OverlayCodeNeed,
-}
-
-impl std::fmt::Debug for RunState {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("RunState")
-            .field("share", &self.share)
-            .finish()
-    }
-}
-
-impl MaterialRunExecutor {
+impl MaterialDrawExecutor {
     pub fn begin_list(&mut self) {
         self.scratch.reset_overlay();
-        self.place_scratch.reset_overlay();
-        self.last_overlay = None;
-        self.run = None;
-        self.place_rows.clear();
-        self.place_lanes.clear();
-        self.run_serial = self.run_serial.wrapping_add(1);
-    }
-
-    fn retain_shells_for(&mut self, generation: MaterialGenerationId) {
-        if self.shell_generation != Some(generation) {
-            self.shells.clear();
-            self.run = None;
-            self.last_overlay = None;
-            self.scratch.reset_overlay();
-            self.shell_generation = Some(generation);
-        }
-    }
-
-    pub fn run_serial(&self) -> u64 {
-        self.run_serial
-    }
-
-    pub fn vertex_type(
-        view: MaterialExecView<'_>,
-        draw: &RetainedDrawItem,
-        tech_type: TechType,
-    ) -> u8 {
-        draw_vertex_type(view.catalog, draw_material_key(draw), &draw.kind, tech_type)
+        self.execution = None;
     }
 
     pub fn execute(
@@ -653,10 +309,7 @@ impl MaterialRunExecutor {
         view: MaterialExecView<'_>,
         draw: &RetainedDrawItem,
         tech_type: TechType,
-        vertex_type: u8,
-        patch_instance_code: bool,
     ) -> Result<(), MaterialRefusal> {
-        self.retain_shells_for(view.catalog.generation_id());
         let scene_light = dpvs_iw4::GfxDrawSurf { packed: draw.key }.scene_light_index();
         if scene_light != 0
             && view
@@ -675,146 +328,20 @@ impl MaterialRunExecutor {
                 return Err(cause);
             }
         }
-        self.place_rows.clear();
-        self.place_lanes.clear();
-        if self.world != view.world {
-            self.world = view.world;
-            self.run = None;
-            self.last_overlay = None;
-        }
-        let share = execution_share_key(view.frame, draw, tech_type, vertex_type);
-        let overlay_key = overlay_keep_key(view.frame, draw);
-        if self.run.as_ref().is_some_and(|run| run.share == share) {
-            let Self {
-                run,
-                place_scratch,
-                place_rows,
-                place_lanes,
-                ..
-            } = self;
-            let run = run.as_ref().expect("run checked above");
-            let matrix = instance_matrix_bits(draw);
-            if patch_instance_code
-                && matrix.is_some()
-                && (run.first_matrix != matrix || run.first_overlay != overlay_key)
-            {
-                place_scratch.begin_overlay();
-                overlay_draw_execution(view, draw, place_scratch, OverlayMode::ObjOnly, run.need)?;
-                for pass in run.execution.iter_passes() {
-                    let start =
-                        u32::try_from(place_lanes.len()).expect("place-code lane buffer fits u32");
-                    for lane in pass.code_constants {
-                        if !place_scratch.has_constant(lane.index) {
-                            continue;
-                        }
-                        match patch_code_lane(pass.pass_index, lane, place_scratch) {
-                            Ok(patched) => place_lanes.push(patched),
-                            Err(cause) => {
-                                place_rows.clear();
-                                place_lanes.clear();
-                                return Err(cause);
-                            }
-                        }
-                    }
-                    let len = u32::try_from(place_lanes.len())
-                        .expect("place-code lane buffer fits u32")
-                        .saturating_sub(start);
-                    place_rows.push((start, len));
-                }
-            }
-            return Ok(());
-        }
-        let overlay = if self.last_overlay == Some(overlay_key) {
-            OverlayMode::ObjOnly
-        } else {
-            OverlayMode::Full
-        };
-        self.last_overlay = Some(overlay_key);
-        let mut recycled = self.run.take().map(|run| run.execution);
-        if let Some(execution) = recycled.as_mut() {
-            execution.release_code_rows();
-        }
-        // Before the overlay, not after: the shell a run will bind is decided
-        // by the stable material identity, so what it reads is known while there is
-        // still a chance not to compute the rest. `retain_shells_for` comes
-        // first because a shell from a previous material generation answers
-        // for a material that is gone.
-        let shell_key = ShellInternKey::new(draw, tech_type, vertex_type);
-        let known_need = self.shells.get(&shell_key).map(|entry| entry.need);
-        let need = known_need.unwrap_or(OverlayCodeNeed::ALL);
-        if let Err(cause) = overlay_draw_execution(view, draw, &mut self.scratch, overlay, need) {
-            self.last_overlay = None;
-            return Err(cause);
-        }
-        let execution = {
-            let Self {
-                shells,
-                scratch,
-                ..
-            } = self;
-            let sources = LayeredCodeSources {
-                base: view.code_sources,
-                overlay: scratch,
-            };
-            if let Some(entry) = shells.get(&shell_key) {
-                let mut execution = recycled.unwrap_or_else(MaterialExecution::vacant);
-                match execution.rebind_into(&entry.shell, view.catalog, &sources) {
-                    Ok(()) => Ok(execution),
-                    Err(cause) => Err(cause),
-                }
-            } else {
-                drop(recycled);
-                execute_material(
-                    view.catalog,
-                    view.prepared,
-                    &sources,
-                    draw_material_key(draw),
-                    tech_type,
-                    vertex_type,
-                )
-                .inspect(|execution| {
-                    shells.insert(
-                        shell_key,
-                        ShellEntry {
-                            shell: Arc::clone(execution.shell_arc()),
-                            need: overlay_need_from_execution(execution),
-                        },
-                    );
-                })
-            }
-        };
-        match execution {
-            Ok(execution) => {
-                self.run_serial = self.run_serial.wrapping_add(1);
-                self.run = Some(RunState {
-                    share,
-                    need: self.shells.get(&shell_key).map_or_else(
-                        || overlay_need_from_execution(&execution), |entry| entry.need),
-                    execution,
-                    first_matrix: instance_matrix_bits(draw),
-                    first_overlay: overlay_key,
-                });
-                Ok(())
-            }
-            Err(cause) => {
-                self.last_overlay = None;
-                Err(cause)
-            }
-        }
+        let mut execution = self.execution.take().unwrap_or_else(MaterialExecution::vacant);
+        execution.release_code_rows();
+        let rows = prepared_material_rows(
+            view.catalog, view.prepared, draw_material_key(draw), tech_type, draw_vertex_type(&draw.kind),
+        )?;
+        let need = OverlayCodeNeed::from_mask(rows.code_constant_mask);
+        overlay_draw_execution(view, draw, &mut self.scratch, need)?;
+        let sources = LayeredCodeSources { base: view.code_sources, overlay: &self.scratch };
+        execution.rebind_into(&rows, view.catalog, &sources)?;
+        self.execution = Some(execution);
+        Ok(())
     }
 
     pub fn execution(&self) -> &MaterialExecution {
-        &self
-            .run
-            .as_ref()
-            .expect("execution() after a refused or unopened run")
-            .execution
-    }
-
-    pub fn place(&self) -> Option<PlaceLanes<'_>> {
-        (!self.place_rows.is_empty()).then_some(PlaceLanes {
-            rows: &self.place_rows,
-            lanes: &self.place_lanes,
-        })
+        self.execution.as_ref().expect("execution() after a refused draw")
     }
 }

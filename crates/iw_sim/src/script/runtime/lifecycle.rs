@@ -89,14 +89,14 @@ pub(crate) fn install_level(
     runtime.profile = plan.profile;
     runtime.program = Some(program.clone());
     runtime.natives = bound;
-    runtime.objects.insert(0, BTreeMap::new());
-    runtime.objects.insert(1, BTreeMap::new());
-    runtime.objects.insert(2, BTreeMap::new());
-    runtime.next_object = 3;
+    runtime.vm.objects.insert(0, BTreeMap::new());
+    runtime.vm.objects.insert(1, BTreeMap::new());
+    runtime.vm.objects.insert(2, BTreeMap::new());
+    runtime.vm.next_object = 3;
     runtime.next_entity_number = playerstate_iw4::GENTITY_SPAWN_BASE;
     runtime.tables = plan.tables.clone();
-    runtime.rng = u32::from_le_bytes(program.fingerprint()[..4].try_into().unwrap()) | 1;
-    runtime.loading = true;
+    runtime.vm.rng = u32::from_le_bytes(program.fingerprint()[..4].try_into().unwrap()) | 1;
+    runtime.vm.loading = true;
     world.native_registry = natives;
     if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
         host::natives::iw4::saved::install(world);
@@ -106,17 +106,17 @@ pub(crate) fn install_level(
     if let Some(&function) = program.names.get(STRUCT_INIT) {
         let mut thread = new_thread(world, &program, function, Value::Object(0), Vec::new())
             .map_err(|m| Fault::at(&location, m))?;
-        world.round_script.budget = INSTRUCTION_BUDGET;
+        world.round_script.vm.budget = INSTRUCTION_BUDGET;
         thread.state = ThreadState::Runnable;
         execute(world, &program, &mut thread, 0);
         let runtime = &mut world.round_script;
-        if let Some(fault) = runtime.fault.clone() {
+        if let Some(fault) = runtime.vm.fault.clone() {
             return Err(fault);
         }
         if thread.state != ThreadState::Complete {
             return Err(Fault::at(&location, format!("{STRUCT_INIT} must not wait")));
         }
-        runtime.started = false;
+        runtime.vm.started = false;
     }
     let entities = plan.entities.clone();
     let keys = plan.keys.clone();

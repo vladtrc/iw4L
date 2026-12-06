@@ -131,10 +131,10 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
                     format!("required actor type entry {entry} is missing"),
                 ));
             }
-            let errors = world.round_script.errors.clone();
+            let errors = world.round_script.vm.errors.clone();
             crate::script::runtime::run_now(world, &entry, receiver, vec![], 0)?;
             if let Some(((site, message), _)) = world
-                .round_script.errors
+                .round_script.vm.errors
                 .iter()
                 .find(|(key, hits)| errors.get(*key) != Some(*hits))
             {
@@ -172,7 +172,7 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
             )
         })?;
     }
-    world.round_script.started = false;
+    world.round_script.vm.started = false;
     Ok(())
 }
 

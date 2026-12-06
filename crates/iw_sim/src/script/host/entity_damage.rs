@@ -425,7 +425,7 @@ pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> 
         if world.round_script.actors.contains_key(&object)
             && let Err(message) = super::actors::death::begin(world, object, hit, &weapon, attacker)
         {
-            world.round_script.fault = Some(crate::script::Fault::at(
+            world.round_script.vm.fault = Some(crate::script::Fault::at(
                 &crate::script::Location {
                     module: "<engine>".into(),
                     function: "actor death".into(),

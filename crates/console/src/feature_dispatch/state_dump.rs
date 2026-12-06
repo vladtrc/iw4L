@@ -220,6 +220,17 @@ pub(crate) fn route_state_dump_commands(
             scene.device(),
             Some(&frontend.render_frame_products),
         ));
+        if let (Some(world), Some(index)) = (
+            frontend.world_scene.as_ref(),
+            render.colour_working_set.smodel_index,
+        ) {
+            extra.push_str(&format!("smodel_index_upload {}\n", serde_json::json!({
+                "scene_owner": world.products_id,
+                "uploaded_owner": index.owner,
+                "revision": index.revision,
+                "words": index.words,
+            })));
+        }
         append_scene_lifetimes(
             &mut extra, frame, net, audio, scene, anim, frontend, session,
         );

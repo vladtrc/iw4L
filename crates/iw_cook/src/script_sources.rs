@@ -298,7 +298,17 @@ impl ScriptSources {
 
     pub fn set_entities(&mut self, entities: String) {
         self.entities = Some(std::sync::Arc::new(crate::cooked_entities::load(&entities)));
+        self.entity_text = None;
+    }
+
+    /// Keep authored text only until a foreign-family cook policy consumes it.
+    pub fn set_entities_for_policy(&mut self, entities: String) {
+        self.entities = Some(std::sync::Arc::new(crate::cooked_entities::load(&entities)));
         self.entity_text = Some(entities.into());
+    }
+
+    pub(crate) fn finish_entity_policy(&mut self) {
+        self.entity_text = None;
     }
 
     pub fn overlay(&mut self, other: Self) {

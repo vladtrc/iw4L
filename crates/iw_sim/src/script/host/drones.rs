@@ -20,7 +20,7 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             .module
             .clone();
         let classname = runtime.entities[&parent].classname.clone();
-        let fields = runtime.objects[&parent].clone();
+        let fields = runtime.vm.objects[&parent].clone();
         let origin = match runtime.object_field(parent, "origin") {
             Value::Vector(origin) => origin,
             _ => [0.0; 3],
@@ -52,7 +52,7 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             .ok_or("new drone has no entity number")?;
         let errors = {
             let runtime = &mut world.round_script;
-            runtime.objects.insert(child, copied.into_iter().collect());
+            runtime.vm.objects.insert(child, copied.into_iter().collect());
             runtime.set_object_field(child, "activator", Value::Undefined);
             runtime.set_object_field(child, "targetname", targetname);
             let flags = match runtime.object_field(child, "spawnflags") {
@@ -64,7 +64,7 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             entity.presence = Some(presence);
             entity.number = number;
             initialize(runtime, child);
-            runtime.errors.clone()
+            runtime.vm.errors.clone()
         };
         let now = world
             .step_request
@@ -81,7 +81,7 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         let origin = {
             let runtime = &mut world.round_script;
             if let Some(((site, message), _)) = runtime
-                .errors
+                .vm.errors
                 .iter()
                 .find(|(key, hits)| errors.get(*key) != Some(*hits))
             {

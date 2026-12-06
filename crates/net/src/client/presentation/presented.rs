@@ -4,19 +4,11 @@ use std::sync::Arc;
 use playerstate_iw4::PlayerState;
 use sim::{ClientId, ClientLifecycle, EntityEventRecord, EventRecord, SimEvent, Snapshot};
 
-use crate::client::proxy::PresentationSampleProvenance;
-
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FpvEventCues {
     pub shot_accepted: bool,
     pub attack_released: bool,
     pub spawned: bool,
-}
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct PresentLocalCensus {
-    pub choice: Option<&'static str>,
-    pub snapshot_delta_time: Option<i32>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -31,7 +23,6 @@ pub struct PresentedSnapshot {
 
     pose: HashMap<ClientId, PlayerState>,
     view_offset: [f32; 3],
-    remote_provenance: HashMap<ClientId, PresentationSampleProvenance>,
 }
 
 impl PresentedSnapshot {
@@ -61,7 +52,6 @@ impl PresentedSnapshot {
         self.trajectory_next = None;
         self.pose.clear();
         self.view_offset = [0.0; 3];
-        self.remote_provenance.clear();
     }
 
     pub fn presentation_local_player_state(
@@ -80,25 +70,6 @@ impl PresentedSnapshot {
             .unwrap_or(PlayerState::ZERO)
     }
 
-    pub fn presentation_local_choice(
-        snapshot_local: Option<&PlayerState>,
-        predicted: Option<&PlayerState>,
-        previous_presented: Option<&PlayerState>,
-    ) -> &'static str {
-        if snapshot_local.is_some_and(|ps| !ps.is_live_frame()) {
-            return "archived";
-        }
-        if predicted.is_some() {
-            "predicted"
-        } else if previous_presented.is_some() {
-            "previous"
-        } else if snapshot_local.is_some() {
-            "snapshot"
-        } else {
-            "zero"
-        }
-    }
-
     pub fn presentation_local_player_state_unarmed(
         snapshot_local: Option<&PlayerState>,
     ) -> PlayerState {
@@ -110,34 +81,22 @@ impl PresentedSnapshot {
         snapshot_local.copied().unwrap_or(PlayerState::ZERO)
     }
 
-    pub fn presentation_local_choice_unarmed(snapshot_local: Option<&PlayerState>) -> &'static str {
-        if snapshot_local.is_some_and(|ps| !ps.is_live_frame()) {
-            "archived"
-        } else if snapshot_local.is_some() {
-            "snapshot"
-        } else {
-            "zero"
-        }
-    }
-
     pub fn publish_proxied(
         &mut self,
         snapshot: Arc<Snapshot>,
         local: ClientId,
         predicted_ps: PlayerState,
-        mut remote_poses: HashMap<ClientId, PlayerState>,
-        remote_provenance: HashMap<ClientId, PresentationSampleProvenance>,
-    ) {
+        remote_poses: impl IntoIterator<Item = (ClientId, PlayerState)>,
+        ) {
         self.trajectory_time_ms = None;
         self.trajectory_next = None;
         self.pose.clear();
         self.pose.insert(local, predicted_ps);
-        self.pose.extend(remote_poses.drain());
+        self.pose.extend(remote_poses);
         self.inner = Some(snapshot);
         self.previous_inner = None;
         self.frame_interpolation = 0.0;
         self.entity_pose_time_ms = None;
-        self.remote_provenance = remote_provenance;
     }
 
     pub fn interpolation_pair(&self) -> Option<(&Snapshot, &Snapshot, f32)> {
@@ -227,10 +186,6 @@ impl PresentedSnapshot {
             .projectiles
             .iter()
             .find(|p| p.entnum == i32::from(number))
-    }
-
-    pub fn remote_sample_provenance(&self, id: ClientId) -> Option<PresentationSampleProvenance> {
-        self.remote_provenance.get(&id).copied()
     }
 
     pub fn view_offset(&self) -> [f32; 3] {

@@ -7,7 +7,7 @@ pub fn array_values(world: &World, value: &Value) -> Result<Vec<Value>, String> 
         return Err(format!("{} is not an array", kind(value)));
     };
     Ok(world
-        .round_script.arrays
+        .round_script.vm.arrays
         .get(id)
         .ok_or("invalid array reference")?
         .values()
@@ -17,9 +17,9 @@ pub fn array_values(world: &World, value: &Value) -> Result<Vec<Value>, String> 
 
 pub fn new_array(world: &mut World, values: Vec<Value>) -> Result<Value, String> {
     let runtime = &mut world.round_script;
-    let id = runtime.next_object;
-    runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
-    runtime.arrays.insert(
+    let id = runtime.vm.next_object;
+    runtime.vm.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
+    runtime.vm.arrays.insert(
         id,
         values
             .into_iter()
@@ -39,7 +39,7 @@ pub(crate) fn iteration_key(
         return Err(format!("{} is not an array", kind(value)));
     };
     let runtime = &world.round_script;
-    let array = runtime.arrays.get(id).ok_or("invalid array reference")?;
+    let array = runtime.vm.arrays.get(id).ok_or("invalid array reference")?;
     let entry = if let Some(previous) = previous {
         let key = match previous {
             Value::Int(n) => ArrayKey::Integer(*n),

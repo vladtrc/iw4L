@@ -313,18 +313,19 @@ macro_rules! wire_type {
 }
 
 macro_rules! write_field {
-    ($out:ident, $value:ident, text($limit:ident)) => { $out.string($value, $limit)? };
-    ($out:ident, $value:ident, bool) => { $out.u8(u8::from(*$value)) };
-    ($out:ident, $value:ident, AdvertId) => { $out.bytes(&$value.0) };
-    ($out:ident, $value:ident, MemberId) => { $out.bytes(&$value.0) };
-    ($out:ident, $value:ident, ContentFamilies) => { $value.write($out) };
-    ($out:ident, $value:ident, AdmissionFailure) => { encode_admission_failure($value, $out)? };
-    ($out:ident, $value:ident, StatusResponse) => { encode_status($value, $out)? };
-    ($out:ident, $value:ident, RoomView) => { encode_room_view($value, $out)? };
-    ($out:ident, $value:ident, ServiceError) => { encode_service_error($value, $out)? };
-    ($out:ident, $value:ident, advert_cursor) => { write_advert_cursor($out, *$value) };
-    ($out:ident, $value:ident, advert_list) => { write_advert_list($out, $value)? };
-    ($out:ident, $value:ident, $ty:ident) => { $out.$ty(*$value) };
+    ($out:ident, $value:expr, text($limit:ident)) => { $out.string($value, $limit)? };
+    ($out:ident, $value:expr, bool) => { $out.u8(u8::from(*$value)) };
+    ($out:ident, $value:expr, AdvertId) => { $out.bytes(&($value).0) };
+    ($out:ident, $value:expr, MemberId) => { $out.bytes(&($value).0) };
+    ($out:ident, $value:expr, ContentFamilies) => { ($value).write($out) };
+    ($out:ident, $value:expr, AdmissionFailure) => { encode_admission_failure($value, $out)? };
+    ($out:ident, $value:expr, StatusResponse) => { encode_status($value, $out)? };
+    ($out:ident, $value:expr, RoomView) => { encode_room_view($value, $out)? };
+    ($out:ident, $value:expr, ServiceError) => { encode_service_error($value, $out)? };
+    ($out:ident, $value:expr, advert_cursor) => { write_advert_cursor($out, *$value) };
+    ($out:ident, $value:expr, advert_list) => { write_advert_list($out, $value)? };
+    ($out:ident, $value:expr, tagged($ty:ident)) => { $out.u8(($value).wire()) };
+    ($out:ident, $value:expr, $ty:ident) => { $out.$ty(*$value) };
 }
 
 macro_rules! read_field {
@@ -339,6 +340,7 @@ macro_rules! read_field {
     ($body:ident, ServiceError) => { decode_service_error($body)? };
     ($body:ident, advert_cursor) => { read_advert_cursor($body)? };
     ($body:ident, advert_list) => { read_advert_list($body)? };
+    ($body:ident, tagged($ty:ident)) => { $ty::from_wire($body.u8()?)? };
     ($body:ident, $ty:ident) => { $body.$ty()? };
 }
 
@@ -883,17 +885,17 @@ fn read_room_members(
 
 macro_rules! wire_record {
     ($ty:ident, $encode:ident, $decode:ident;
-        $($field:ident: $codec:ident $(($arg:expr))?),* $(,)?
+        $($field:ident: $codec:ident $(($arg:ident))?),* $(,)?
         $(; ($ef1:ident, $ef2:ident): $ewrite:ident / $eread:ident)?
     ) => {
         fn $encode(value: &$ty, out: &mut Writer) -> Result<(), ProtocolError> {
-            $(wire_record!(@write out, value.$field, $codec $(($arg))?);)*
+            $(write_field!(out, &value.$field, $codec $(($arg))?);)*
             $($ewrite(&value.$ef1, &value.$ef2, out)?;)?
             Ok(())
         }
 
         fn $decode(input: &mut Reader<'_>) -> Result<$ty, ProtocolError> {
-            $(let $field = wire_record!(@read input, $codec $(($arg))?);)*
+            $(let $field = read_field!(input, $codec $(($arg))?);)*
             $(let ($ef1, $ef2) = $eread(input)?;)?
             Ok($ty {
                 $($field,)*
@@ -901,41 +903,29 @@ macro_rules! wire_record {
             })
         }
     };
-    (@write $out:ident, $value:expr, string($limit:expr)) => { $out.string(&$value, $limit)? };
-    (@read $input:ident, string($limit:expr)) => { $input.string($limit)? };
-    (@write $out:ident, $value:expr, flag) => { $out.u8(u8::from($value)) };
-    (@read $input:ident, flag) => { bool_byte($input.u8()?)? };
-    (@write $out:ident, $value:expr, id($ctor:expr)) => { $out.bytes(&$value.0) };
-    (@read $input:ident, id($ctor:expr)) => { $ctor($input.array()?) };
-    (@write $out:ident, $value:expr, families) => { $value.write($out) };
-    (@read $input:ident, families) => { ContentFamilies::read($input)? };
-    (@write $out:ident, $value:expr, tagged($decode:expr)) => { $out.u8($value.wire()) };
-    (@read $input:ident, tagged($decode:expr)) => { $decode($input.u8()?)? };
-    (@write $out:ident, $value:expr, $codec:ident) => { $out.$codec($value) };
-    (@read $input:ident, $codec:ident) => { $input.$codec()? };
 }
 
 wire_record!(Advert, encode_advert, decode_advert;
-    id: id(AdvertId),
-    name: string(MAX_ADVERT_NAME_BYTES),
-    map: string(MAX_MAP_BYTES),
-    mode: string(MAX_MODE_BYTES),
+    id: AdvertId,
+    name: text(MAX_ADVERT_NAME_BYTES),
+    map: text(MAX_MAP_BYTES),
+    mode: text(MAX_MODE_BYTES),
     players: u8,
     max_players: u8,
-    locked: flag,
-    in_match: flag,
-    requires: families,
-    available: families,
-    password_protected: flag,
+    locked: bool,
+    in_match: bool,
+    requires: ContentFamilies,
+    available: ContentFamilies,
+    password_protected: bool,
     generation: u64,
 );
 
 wire_record!(ControlHello, encode_hello, decode_hello;
     protocol_version: u16,
     game_protocol: u32,
-    role: tagged(EndpointRole::from_wire),
-    build: string(MAX_BUILD_BYTES),
-    player_name: string(MAX_PLAYER_NAME_BYTES),
+    role: tagged(EndpointRole),
+    build: text(MAX_BUILD_BYTES),
+    player_name: text(MAX_PLAYER_NAME_BYTES),
 );
 
 wire_record!(StatusResponse, encode_status, decode_status;
@@ -945,19 +935,19 @@ wire_record!(StatusResponse, encode_status, decode_status;
 );
 
 wire_record!(RoomView, encode_room_view_fields, decode_room_view;
-    room_id: id(AdvertId),
-    host: id(MemberId),
+    room_id: AdvertId,
+    host: MemberId,
     revision: u64,
     epoch: u32,
-    phase: tagged(RoomPhase::from_wire),
-    joinable: flag,
+    phase: tagged(RoomPhase),
+    joinable: bool,
     max_players: u8,
-    requires: families,
-    available: families,
-    password_protected: flag,
-    name: string(MAX_ADVERT_NAME_BYTES),
-    map: string(MAX_MAP_BYTES),
-    mode: string(MAX_MODE_BYTES);
+    requires: ContentFamilies,
+    available: ContentFamilies,
+    password_protected: bool,
+    name: text(MAX_ADVERT_NAME_BYTES),
+    map: text(MAX_MAP_BYTES),
+    mode: text(MAX_MODE_BYTES);
     (members, member_names): write_room_members / read_room_members
 );
 

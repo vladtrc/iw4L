@@ -181,13 +181,6 @@ impl XAnimCatalog {
         self.order.iter().filter(|k| k.namespace == ns).count()
     }
 
-    pub fn collide_name_count(&self) -> usize {
-        let mut seen: HashMap<&str, std::collections::BTreeSet<FamilyId>> = HashMap::new();
-        for key in &self.order {
-            seen.entry(&key.name).or_default().insert(key.namespace);
-        }
-        seen.values().filter(|families| families.len() >= 2).count()
-    }
 }
 
 impl XAnimBuild {

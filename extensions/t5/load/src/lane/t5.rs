@@ -221,7 +221,7 @@ impl ZoneLane for T5Lane {
         let script_sound = std::mem::take(&mut sink.script_sound).finish();
         let mut scripts = std::mem::take(&mut sink.scripts);
         if let Some(entities) = crate::world::entities::map_ents_entity_string_t5(&stream) {
-            scripts.set_entities(entities.to_owned());
+            scripts.set_entities_for_policy(entities.to_owned());
         }
         stage.finish_from(&walked);
         let stage = progress.begin_scoped(StageId::Images, "map", None);

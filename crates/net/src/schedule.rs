@@ -7,7 +7,6 @@ use crate::client::presentation::entities;
 use crate::client::presentation::entity_event_dispatch as ev;
 use crate::client::presentation::projectiles;
 use crate::client::runtime as client;
-use crate::observe;
 use crate::signon;
 use crate::transport::master;
 
@@ -18,7 +17,6 @@ pub fn pre_update_begin(frame: &FrameState, net: &mut NetState) {
         return;
     }
     census::stamp_preupdate_edge::<0>();
-    census::begin_update_census(&mut net.update_phase_census);
     client::advance_cls_realtime(&mut net.client_realtime, &frame.time_real);
 }
 
@@ -123,7 +121,6 @@ pub fn fixed_bookkeeping(frame: &FrameState, net: &mut NetState) {
 // --- Update ---
 
 pub fn update_reconcile_begin(frame: &FrameState, net: &mut NetState) {
-    observe::latch_ingress_queue(net);
     if !frame.role.runs_client() {
         return;
     }
@@ -214,12 +211,7 @@ pub fn update_edge_9(frame: &FrameState) {
     census::stamp_client_edge::<9>();
 }
 
-pub fn update_diag(frame: &FrameState, net: &mut NetState) {
-    if frame.role.runs_client() {
-        census::publish_present_census(&net.update_phase_census);
-    }
-    observe::emit_feel(net, frame.role.runs_client());
-    observe::emit_remote(net, frame.role.runs_client());
+pub fn update_diag(net: &mut NetState) {
     master::step_master_diag(net);
 }
 

@@ -112,37 +112,19 @@ pub struct OverlayCodeNeed {
 }
 
 impl OverlayCodeNeed {
-    pub const ALL: Self = Self {
-        world0: true,
-        world_view: true,
-        inverse_world_view: true,
-        world_view_proj: true,
-        inverse_transpose_world_view: true,
-        lighting_coords: true,
-        light_probe: true,
-    };
-    pub const NONE: Self = Self {
-        world0: false,
-        world_view: false,
-        inverse_world_view: false,
-        world_view_proj: false,
-        inverse_transpose_world_view: false,
-        lighting_coords: false,
-        light_probe: false,
-    };
-
-    pub fn note(&mut self, index: u16) {
-        match index {
-            CODE_TRANSPOSE_WORLD0 => self.world0 = true,
-            CODE_TRANSPOSE_WORLD_VIEW0 => self.world_view = true,
-            CODE_INVERSE_WORLD_VIEW0 => self.inverse_world_view = true,
-            CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0 => self.world_view_proj = true,
-            CODE_INVERSE_TRANSPOSE_WORLD_VIEW0 => self.inverse_transpose_world_view = true,
-            CODE_BASE_LIGHTING_COORDS => self.lighting_coords = true,
-            CODE_LIGHT_PROBE_AMBIENT => self.light_probe = true,
-            _ => {}
+    pub fn from_mask(mask: u128) -> Self {
+        let has = |index| mask & (1u128 << index) != 0;
+        Self {
+            world0: has(CODE_TRANSPOSE_WORLD0),
+            world_view: has(CODE_TRANSPOSE_WORLD_VIEW0),
+            inverse_world_view: has(CODE_INVERSE_WORLD_VIEW0),
+            world_view_proj: has(CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0),
+            inverse_transpose_world_view: has(CODE_INVERSE_TRANSPOSE_WORLD_VIEW0),
+            lighting_coords: has(CODE_BASE_LIGHTING_COORDS),
+            light_probe: has(CODE_LIGHT_PROBE_AMBIENT),
         }
     }
+
 }
 
 pub fn overlay_world_matrix(

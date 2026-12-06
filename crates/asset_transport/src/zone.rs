@@ -100,23 +100,13 @@ impl std::error::Error for ZoneOpenError {
     }
 }
 
-/// Inflated source bytes. A warm vault read borrows the immutable cache
-/// inode; a cold decode shares its allocation with the asynchronous writer.
+/// Shared inflated source bytes used during cooking.
 #[derive(Clone)]
-pub struct ZoneBytes(ZoneBacking);
-
-#[derive(Clone)]
-enum ZoneBacking {
-    Owned(Arc<Vec<u8>>),
-    Mapped {
-        map: crate::cooked_bundle::MappedCache,
-        range: std::ops::Range<usize>,
-    },
-}
+pub struct ZoneBytes(Arc<Vec<u8>>);
 
 impl From<Vec<u8>> for ZoneBytes {
     fn from(bytes: Vec<u8>) -> Self {
-        Self(ZoneBacking::Owned(Arc::new(bytes)))
+        Self(Arc::new(bytes))
     }
 }
 
@@ -124,10 +114,7 @@ impl std::ops::Deref for ZoneBytes {
     type Target = [u8];
 
     fn deref(&self) -> &[u8] {
-        match &self.0 {
-            ZoneBacking::Owned(bytes) => bytes.as_slice(),
-            ZoneBacking::Mapped { map, range } => &map[range.clone()],
-        }
+        self.0.as_slice()
     }
 }
 
@@ -180,6 +167,10 @@ impl ZoneImage {
 
 pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOpenError> {
     let path = path.as_ref();
+    // A source-mode weak cache must never bypass packed admission.
+    if crate::iwpack::selected_pack_active() {
+        return open_zone(path).map(Arc::new);
+    }
     let Some(key) = source_key(path) else {
         return open_zone(path).map(Arc::new);
     };
@@ -240,125 +231,16 @@ fn flight_for(key: &ZoneSourceKey) -> Arc<Mutex<()>> {
     Arc::clone(flights.entry(key.clone()).or_default())
 }
 
-const ZONE_VAULT_MAGIC_V1: &[u8; 8] = b"IWLZV1\0\0";
-const ZONE_VAULT_MAGIC_V2: &[u8; 8] = b"IWLZV2\0\0";
-
-fn zone_vault_key(path: &Path) -> Option<String> {
-    let rev = crate::iwd::file_revision(path);
-    if rev == 0 {
-        return None;
-    }
-    let path_str = path.to_string_lossy();
-    let mut hash = crate::fnv1a64(ZONE_VAULT_MAGIC_V2);
-    hash = crate::fnv1a64_more(hash, path_str.as_bytes());
-    hash = crate::fnv1a64_more(hash, &rev.to_le_bytes());
-    Some(format!("{hash:016x}"))
-}
-
-fn decode_zone_vault(data: crate::cooked_bundle::MappedCache) -> Option<ZoneImage> {
-    // V2 trailer format: [zone bytes...][family_bytes][version:4][wire_tag:1][family_len:1][magic:8]
-    // Allows O(1) `truncate` with zero `memmove` of 100+ MiB inflated zones.
-    if data.len() >= 14 && &data[data.len() - 8..] == ZONE_VAULT_MAGIC_V2 {
-        let len = data.len();
-        let family_len = usize::from(data[len - 9]);
-        let trailer_len = 14 + family_len;
-        if len < trailer_len {
-            return None;
-        }
-        let payload_len = len - trailer_len;
-        let wire_tag = data[len - 10];
-        let iw4_wire_format = match wire_tag {
-            0 => None,
-            1 => Some(Iw4WireFormat::X86),
-            2 => Some(Iw4WireFormat::X64),
-            _ => return None,
-        };
-        let version = u32::from_le_bytes(data[len - 14..len - 10].try_into().ok()?);
-        let family_str = std::str::from_utf8(&data[payload_len..payload_len + family_len]).ok()?;
-        let game = FamilyId::parse(family_str)?;
-        return Some(ZoneImage {
-            game,
-            version,
-            bytes: ZoneBytes(ZoneBacking::Mapped { map: data, range: 0..payload_len }),
-            iw4_wire_format,
-        });
-    }
-    // V1 header fallback
-    if data.len() < 14 || &data[..8] != ZONE_VAULT_MAGIC_V1 {
-        return None;
-    }
-    let family_len = usize::from(data[8]);
-    let header_len = 14 + family_len;
-    if data.len() < header_len {
-        return None;
-    }
-    let iw4_wire_format = match data[9] {
-        0 => None,
-        1 => Some(Iw4WireFormat::X86),
-        2 => Some(Iw4WireFormat::X64),
-        _ => return None,
-    };
-    let version = u32::from_le_bytes(data[10..14].try_into().ok()?);
-    let family_str = std::str::from_utf8(&data[14..header_len]).ok()?;
-    let game = FamilyId::parse(family_str)?;
-    let end = data.len();
-    Some(ZoneImage {
-        game,
-        version,
-        bytes: ZoneBytes(ZoneBacking::Mapped { map: data, range: header_len..end }),
-        iw4_wire_format,
-    })
-}
-
-fn persist_zone_vault_async(key: String, image: &ZoneImage) {
-    let family_bytes = image.game.as_str().as_bytes();
-    let Ok(family_len) = u8::try_from(family_bytes.len()) else {
-        return;
-    };
-    let wire_tag = match image.iw4_wire_format {
-        None => 0u8,
-        Some(Iw4WireFormat::X86) => 1u8,
-        Some(Iw4WireFormat::X64) => 2u8,
-    };
-    let bytes = image.bytes.clone();
-    let mut trailer = Vec::with_capacity(family_bytes.len() + 14);
-    trailer.extend_from_slice(family_bytes);
-    trailer.extend_from_slice(&image.version.to_le_bytes());
-    trailer.push(wire_tag);
-    trailer.push(family_len);
-    trailer.extend_from_slice(ZONE_VAULT_MAGIC_V2);
-    let _ = std::thread::Builder::new()
-        .name("zone-vault-put".into())
-        .spawn(move || {
-            use std::io::Write;
-            let _ = crate::cache_put_with("zone_vault", &key, |file| {
-                file.write_all(&bytes)?;
-                file.write_all(&trailer)
-            });
-        });
-}
-
 pub fn open_zone(path: impl AsRef<Path>) -> Result<ZoneImage, ZoneOpenError> {
     let path = path.as_ref();
     crate::iwpack::note_raw_zone(path).map_err(|reason| ZoneOpenError::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason)))?;
-    let vault_key = zone_vault_key(path);
-    if let Some(key) = &vault_key
-        && let Some(cached) = crate::cooked_bundle::MappedCache::open("zone_vault", key)
-        && let Some(image) = decode_zone_vault(cached)
-    {
-        return Ok(image);
-    }
     let result = std::fs::read(path)
         .map_err(ZoneOpenError::Io)
         .and_then(|bytes| parse_zone_image(&bytes));
-    let image = result.map_err(|source| ZoneOpenError::AtPath {
+    result.map_err(|source| ZoneOpenError::AtPath {
         path: path.to_owned(),
         source: Box::new(source),
-    })?;
-    if let Some(key) = vault_key {
-        persist_zone_vault_async(key, &image);
-    }
-    Ok(image)
+    })
 }
 
 fn select_iw4_table(image: &[u8]) -> Result<WireAssetTable<'_>, ZoneOpenError> {

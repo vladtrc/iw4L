@@ -314,16 +314,12 @@ pub fn spawn_world(
             job.admit = crate::assemble::drawsurf::MaterialProgramAdmit::default();
         }
         let compile_finished = job.compile.until(&scene.runtime_material_catalog, deadline);
-        if compile_finished {
-            crate::assemble::drawsurf::flush_wgsl_cache_pack();
-        }
         job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         let gap_ms = job.slice_gap_ms(std::time::Instant::now());
         if compile_finished || job.last_work_ms >= 20.0 || job.compile.done().is_multiple_of(32) {
-            let (wgsl_hit, wgsl_miss, wgsl_io_ms) = crate::assemble::drawsurf::wgsl_cache_stats();
             diag::info!(
                 World,
-                "world spawn slice: phase=programs {} {}/{} {:.1}ms gap={gap_ms:.1}ms wgsl_cache=hit:{wgsl_hit} miss:{wgsl_miss} io:{wgsl_io_ms:.0}ms (budget 40ms)",
+                "world spawn slice: phase=programs {} {}/{} {:.1}ms gap={gap_ms:.1}ms (budget 40ms)",
                 job.compile.last_label(),
                 job.compile.done(),
                 job.compile.total(),

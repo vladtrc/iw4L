@@ -115,4 +115,4 @@ pub mod canvas_layer;
 pub mod layers;
 
 pub mod compiled_shader;
-pub use compiled_shader::CompiledPassWgsl;
+pub use compiled_shader::{CompiledPassWgsl, CompiledShaderVariant};

@@ -383,9 +383,7 @@ fn read_dpvs(load: &ZoneLoad, asset: &LoadedAsset) -> Result<DpvsWorldData, Stri
         out.surface_bounds
             .push(Bounds::from_mins_maxs(r.xyz(p)?, r.xyz(p.at(12))?));
     }
-    out.cell_roots = vec![Default::default(); out.cell_count].into();
-    out.aabb_trees.resize(out.cell_count, Vec::new());
-    out.aabb_smodel_indices.resize(out.cell_count, Vec::new());
+    native_world::initialize_dpvs_cells(&mut out);
     let cells = ptr(392)?;
     for i in 0..out.cell_count {
         let p = cells.at(i as u32 * 48);
@@ -400,6 +398,7 @@ fn read_dpvs(load: &ZoneLoad, asset: &LoadedAsset) -> Result<DpvsWorldData, Stri
                 40,
                 30,
                 true,
+                false,
                 |row, off| r.u16(trees.at((row + off) as u32)).map_err(mesh_err),
                 |row| Ok(Reader::ptr(r.bytes(trees.at(row as u32), 40).map_err(mesh_err)?, 32).ok()),
                 |ids, off| r.u16(ids.at(off as u32)).map_err(mesh_err),

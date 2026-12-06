@@ -3,7 +3,6 @@ use crate::assemble::drawsurf::tess::smodel::{SmodelGpuPlan, SmodelMeshSurfaces}
 use dpvs_iw4::{GfxDrawSurfFields, material_sort_key_row, pack};
 use glam::prelude::Mat4;
 use render_frame::{RetainedDrawItem, RetainedDrawKind};
-use std::collections::HashSet;
 
 fn smodel_drawsurf_key(
     sort_key: u8,
@@ -61,19 +60,6 @@ pub(super) struct SmodelExpandStats {
     pub(super) skipped_custom: u32,
 }
 
-fn note_custom_only_skip(
-    stats: SmodelExpandStats,
-    placement: u32,
-    custom_skip: Option<&mut HashSet<u32>>,
-) {
-    if stats.emitted == 0
-        && stats.skipped_custom > 0
-        && let Some(set) = custom_skip
-    {
-        set.insert(placement);
-    }
-}
-
 pub(super) fn smodel_vis_skips_slot(smodel_vis: &[u8], slot: usize) -> bool {
     if smodel_vis.is_empty() {
         return false;
@@ -126,10 +112,6 @@ pub(super) struct SmodelDestinationRecord {
 }
 
 impl SmodelDestinationRecord {
-    pub(super) fn placement(&self) -> u32 {
-        self.placement
-    }
-
     pub(super) fn into_item(
         self,
         catalog: &crate::assemble::drawsurf::material_runtime::RuntimeMaterialCatalog,
@@ -165,7 +147,6 @@ impl SmodelDestinationWriter<'_> {
         &mut self,
         source: SmodelBucketEmitSource,
         source_path: Option<lighting_iw4::SmodelSurfPath>,
-        custom_skip: Option<&mut HashSet<u32>>,
     ) -> SmodelExpandStats {
         let smodel_plan = self.smodel_plan;
         let catalog = self.catalog;
@@ -258,7 +239,6 @@ impl SmodelDestinationWriter<'_> {
             });
             stats.emitted = stats.emitted.saturating_add(1);
         }
-        note_custom_only_skip(stats, source.placement, custom_skip);
         stats
     }
 

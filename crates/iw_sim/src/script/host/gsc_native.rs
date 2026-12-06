@@ -124,26 +124,4 @@ macro_rules! gsc_native_fns {
     };
 }
 
-/// Register typed GSC entity methods without manual `args::*` unpacking or `Value::*` wrapping.
-#[allow(unused_macros)]
-macro_rules! gsc_native_methods {
-    ($registry:expr; $(
-        $name:literal => fn($world:pat_param, $receiver:pat_param $(, $arg:ident : $ty:ty)* $(,)?) $body:block
-    )*) => {
-        $(
-            $registry.register(crate::script::Namespace::Method, $name, |$world, $receiver, _args| {
-                #[allow(unused_mut, unused_variables)]
-                let mut _idx: usize = 0;
-                $(
-                    let $arg: $ty = <$ty as crate::script::host::gsc_native::FromGscArg>::from_gsc_arg(_args, _idx)?;
-                    _idx += 1;
-                )*
-                let _ = _idx;
-                crate::script::host::gsc_native::IntoGscReturn::into_gsc_return({ $body })
-            });
-        )*
-    };
-}
-
-#[allow(unused_imports)]
-pub(crate) use {gsc_native_fns, gsc_native_methods};
+pub(crate) use gsc_native_fns;

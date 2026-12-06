@@ -14,7 +14,7 @@ pub use drawsurf::*;
 pub use entity_marks::{EntityMarkAttachment, EntityMarkRequest, EntityMarkStore, EntityMarks};
 pub use fire_occurrence::{FireFxOccurrence, FireFxOutcome, FireFxRequest, PresentedFireFx};
 pub use host::{
-    CombatFxDump, FxCameraOrigin, FxDumpRequest, FxJournalCursor, FxMarkDvars, FxWorldColorImages,
+    FxCameraOrigin, FxMarkDvars, FxWorldColorImages,
     HostFxDlights, HostFxPostLights, HostFxSystem, LaserDvars, PreparedFxCatalog,
     PreparedFxElemInfos, PreparedFxModels, PreparedImpactFx, PresentedVehicleFx,
     PresentedVehicleFxRow,

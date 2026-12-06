@@ -1,6 +1,9 @@
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 const DECODE_LIMIT_BYTES: usize = 64 * 1024 * 1024;
+fn limit_bytes() -> usize {
+    if asset_transport::iwpack::recording() { 256 * 1024 * 1024 } else { DECODE_LIMIT_BYTES }
+}
 static LIVE: AtomicUsize = AtomicUsize::new(0);
 static PEAK: AtomicUsize = AtomicUsize::new(0);
 static REFUSED: AtomicU64 = AtomicU64::new(0);
@@ -15,7 +18,7 @@ pub struct DecodeMemory {
 
 pub fn decode_memory() -> DecodeMemory {
     DecodeMemory {
-        limit_bytes: DECODE_LIMIT_BYTES,
+        limit_bytes: limit_bytes(),
         live_bytes: LIVE.load(Ordering::Acquire),
         peak_bytes: PEAK.load(Ordering::Relaxed),
         refused: REFUSED.load(Ordering::Relaxed),
@@ -28,7 +31,7 @@ impl DecodeReservation {
     pub fn reserve(bytes: usize) -> Result<Self, crate::media::PcmError> {
         if let Ok(before) = LIVE.try_update(Ordering::AcqRel, Ordering::Relaxed, |live| {
             live.checked_add(bytes)
-                .filter(|&total| total <= DECODE_LIMIT_BYTES)
+                .filter(|&total| total <= limit_bytes())
         }) {
             PEAK.fetch_max(before + bytes, Ordering::Relaxed);
             return Ok(Self(bytes));

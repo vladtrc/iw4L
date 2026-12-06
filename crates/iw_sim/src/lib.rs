@@ -30,7 +30,6 @@ mod gentity;
 pub mod hudelem;
 pub mod identities;
 pub mod input;
-pub mod input_program;
 mod item;
 mod local_input;
 mod local_profile;

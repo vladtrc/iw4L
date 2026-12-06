@@ -229,6 +229,7 @@ macro_rules! extension_family {
         localized: $localized:expr,
         folder: ($key:expr, $title:expr, $order:expr),
         bot_weapons: $weapons:expr,
+        impact_fx: $impact_fx:expr,
         lane: $lane:expr,
         compiler: $compiler:expr,
         adapter: $adapter:expr,
@@ -293,7 +294,7 @@ macro_rules! extension_family {
                 $root::presentation::teams::POLICY
             }
             fn impact_fx(&self) -> asset_game::ImpactRowResolver {
-                $root::presentation::impact_fx::impact_row
+                $impact_fx
             }
             fn localization(&self) -> asset_game::LocalizationFamily {
                 $root::presentation::localize::POLICY

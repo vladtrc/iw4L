@@ -52,6 +52,9 @@ pub(crate) fn publish_audio_context(frame: &FrameState, net: &NetState, audio: &
         .as_ref()
         .map(|clips| clips.service())
         .or_else(|| {
+            if asset_transport::iwpack::selected_pack_active() {
+                return None;
+            }
             audio
                 .frontend_audio
                 .as_ref()

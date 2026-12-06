@@ -12,7 +12,6 @@ pub(crate) struct SunShadowStaging {
     pub surface_vis: [Vec<u8>; 2],
     pub smodel_vis: [Vec<u8>; 2],
     pub frustum_draw_msb: [Vec<u32>; 2],
-    pub draw_cell_n: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -390,23 +389,6 @@ fn sun_shadow_projection_fit(
 
 pub const fn smodel_casts_sun_shadow(flags: u8) -> bool {
     flags & STATIC_MODEL_FLAG_NO_CAST_SHADOW == 0
-}
-
-pub fn sun_shadow_cutout_name(name: &str) -> bool {
-    let n = name.as_bytes();
-    contains_ignore_ascii_case(n, b"chainlink")
-        || contains_ignore_ascii_case(n, b"chain_link")
-        || contains_ignore_ascii_case(n, b"chain-link")
-        || contains_ignore_ascii_case(n, b"fence")
-        || contains_ignore_ascii_case(n, b"grate")
-        || contains_ignore_ascii_case(n, b"grating")
-        || contains_ignore_ascii_case(n, b"razorwire")
-}
-
-fn contains_ignore_ascii_case(haystack: &[u8], needle: &[u8]) -> bool {
-    haystack
-        .windows(needle.len())
-        .any(|window| window.eq_ignore_ascii_case(needle))
 }
 
 pub const fn forced_fallback_metrics() -> SunShadowMapMetrics {

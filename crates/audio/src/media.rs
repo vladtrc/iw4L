@@ -389,15 +389,36 @@ impl PcmBuffer {
         out.write_all(&self.channels.to_le_bytes())?;
         out.write_all(&16u16.to_le_bytes())?;
         out.write_all(&(self.len as u64).to_le_bytes())?;
-        let mut bytes = Vec::with_capacity(CHUNK_SAMPLES * 2);
-        for start in (0..self.len).step_by(CHUNK_SAMPLES) {
-            bytes.clear();
-            for at in start..(start + CHUNK_SAMPLES).min(self.len) {
-                bytes.extend_from_slice(&((self.sample(at) * 32768.0) as i16).to_le_bytes());
+        match &self.allocation.samples {
+            Samples::Packed(bytes) => out.write_all(&bytes[..self.len * 2]),
+            Samples::Zone { bytes, wide: true } => out.write_all(&bytes[..self.len * 2]),
+            Samples::Chunked(chunks) => {
+                let mut bytes = Vec::with_capacity(CHUNK_SAMPLES * 2);
+                let mut remaining = self.len;
+                for chunk in chunks {
+                    let count = remaining.min(chunk.len());
+                    bytes.clear();
+                    for &sample in &chunk[..count] {
+                        bytes.extend_from_slice(&sample.to_le_bytes());
+                    }
+                    out.write_all(&bytes)?;
+                    remaining -= count;
+                    if remaining == 0 { break; }
+                }
+                Ok(())
             }
-            out.write_all(&bytes)?;
+            Samples::Zone { bytes, wide: false } => {
+                let mut packed = Vec::with_capacity(CHUNK_SAMPLES * 2);
+                for chunk in bytes[..self.len].chunks(CHUNK_SAMPLES) {
+                    packed.clear();
+                    for &sample in chunk {
+                        packed.extend_from_slice(&((i16::from(sample) - 128) * 256).to_le_bytes());
+                    }
+                    out.write_all(&packed)?;
+                }
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     pub(crate) fn prefix_frames(&self, frames: usize) -> Result<Self, PcmError> {

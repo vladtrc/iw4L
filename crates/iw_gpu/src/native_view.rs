@@ -78,12 +78,20 @@ impl NativeRenderer {
     }
     pub fn apply_scope_boundaries(&mut self, boundaries: frame::scope::ScopeBoundaries) {
         if boundaries.live_scope {
+            // The retiring map owns GPU resources as well as CPU products.
+            // Drain its final submissions before destroying retained bind
+            // tables, pipeline state and texture allocations.
+            if let Some(gpu) = &self.gpu {
+                if let Err(error) = gpu.device.wgpu_device().poll(wgpu::PollType::Wait {
+                    submission_index: None,
+                    timeout: Some(std::time::Duration::from_secs(5)),
+                }) {
+                    diag::warn!(Launch, "GPU scope retirement wait: {error}");
+                }
+            }
             self.shared.reset_live_scope();
             if let Some(scene) = self.passes.scene.as_mut() {
                 scene.reset();
-            }
-            if let Some(gpu) = &self.gpu {
-                let _ = gpu.device.wgpu_device().poll(wgpu::PollType::Poll);
             }
         }
         if boundaries.live_scope || boundaries.timeline {

@@ -21,18 +21,22 @@ impl OpenedMap {
 
 fn loaded_world_key(path: &Path, common: &Path, families: &frame::AssetFamilies) -> String {
     let revision = games_root().map_or(0, |root| asset_transport::installation_revision(&root.0));
-    asset_transport::cooked_vault::cooked_cas_key("loaded_world_v1", &[
+    asset_transport::artifact_cache::cooked_key("loaded_world_v3", &[
         path.to_string_lossy().as_bytes(), common.to_string_lossy().as_bytes(),
         &revision.to_le_bytes(), format!("{families:?}").as_bytes(),
     ])
 }
 
-fn read_loaded_world(key: &str, path: &Path) -> Option<OpenedMap> {
-    let mapped = asset_transport::iwpack::selected_product("loaded_world", key)?;
-    let (profile, family, mut loaded) = bincode::deserialize::<(asset_core::RuntimeProfile, asset_core::FamilyId, LoadedWorld)>(&mapped).ok()?;
-    if loaded.world.policy.family != family { return None; }
+fn read_loaded_world(key: &str, path: &Path) -> Result<OpenedMap, String> {
+    let mapped = asset_transport::iwpack::selected_product("loaded_world", key)
+        .ok_or_else(|| format!("selected iwpack is missing loaded world {}", path.display()))?;
+    let (profile, family, mut loaded) = bincode::deserialize::<(asset_core::RuntimeProfile, asset_core::FamilyId, LoadedWorld)>(&mapped)
+        .map_err(|error| format!("invalid cooked loaded world {}: {error}", path.display()))?;
+    if loaded.world.policy.family != family {
+        return Err(format!("cooked world family mismatch: {}", path.display()));
+    }
     loaded.xanims.restore_cooked_decode_slots();
-    Some(OpenedMap::Cooked(path.to_owned(), family, profile, Box::new(loaded)))
+    Ok(OpenedMap::Cooked(path.to_owned(), family, profile, Box::new(loaded)))
 }
 
 fn record_loaded_world(key: &str, profile: asset_core::RuntimeProfile, family: asset_core::FamilyId, loaded: &LoadedWorld) {
@@ -97,9 +101,11 @@ pub async fn load_prepared_match_with_atlas(
                     return Err(format!("zone not found: {error}"));
                 }
             };
-            if let Some(map) = pack_key.as_deref().and_then(|key| read_loaded_world(key, &path)) {
+            if asset_transport::iwpack::selected_pack_active() {
                 progress.record_skipped_scoped(StageId::MapAssets, "open");
-                return Ok(map);
+                let key = pack_key.as_deref()
+                    .ok_or_else(|| "selected iwpack does not admit this composed map".to_owned())?;
+                return read_loaded_world(key, &path);
             }
             let stage = progress.begin_scoped(StageId::MapAssets, "open", None);
             progress.begin_zone_open();
@@ -182,8 +188,16 @@ pub async fn load_prepared_match_with_atlas(
         profile,
     );
     let waiting = progress.begin_scoped(StageId::CommonAssets, "shared common", None);
-    let (common, _) = ensure_common(key).await;
-    waiting.done();
+    let common = match ensure_common(key).await {
+        Ok((common, _)) => {
+            waiting.done();
+            common
+        }
+        Err(error) => {
+            waiting.fail();
+            return MatchLoadOutcome::Refused(error);
+        }
+    };
     if progress.is_canceled() {
         diag::info!(
             World,
@@ -384,6 +398,7 @@ pub async fn load_prepared_match_with_atlas(
     };
     let mut scripts = iw4_scripts;
     scripts.overlay(map_scripts);
+    scripts.finish_entity_policy();
     scripts.insert_source("iw4l_maps/barrels", crate::map_scripts::BARRELS.to_owned());
     for (module, source) in crate::map_script_builtin_sources() {
         scripts.insert_source(module, source.to_owned());

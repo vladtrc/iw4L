@@ -37,6 +37,34 @@ macro_rules! zone_struct {
             }
         }
     };
+    (
+        #[family($($family:ident),+ $(,)?)]
+        $vis:vis struct $name:ident {
+            stream: $stream:ty,
+            result: $result:ident,
+            pointer: $ptr:ty,
+            embedded($s:ident, $p:ident);
+            $($field:ident : $field_ty:ty = $read:expr;)*
+            {
+                $(#[ $kind:ident($value:expr)] $member:ident : $member_ty:ty;)*
+            }
+        }
+    ) => {
+        $(const _: () = $crate::zone_struct!(@family $family);)+
+        $vis struct $name {
+            $(pub $field: $field_ty,)*
+            $(pub $member: $member_ty,)*
+        }
+
+        impl $name {
+            $vis fn read($s: &mut $stream, $p: $ptr) -> $result<Self> {
+                $(let $field: $field_ty = $read;)*
+                $(let $member: $member_ty =
+                    $crate::zone_struct!(@field $s, $p, $kind, $value);)*
+                Ok(Self { $($field,)* $($member,)* })
+            }
+        }
+    };
     (@family iw4) => { () };
     (@family iw5) => { () };
     (@family t5) => { () };
@@ -77,6 +105,41 @@ macro_rules! raw_file_layout {
                     #[array((s.layout(12, 16), 1, 1, bytes))] data: Option<$ptr>;
                 }
             }
+        }
+    };
+}
+
+/// VIRTUAL-block trigger tables embedded in MapEnts and AddonMapEnts.
+#[macro_export]
+macro_rules! map_trigger_layout {
+    ($stream:ty, $result:ident, $ptr:ty, $sizes:ident, $geometry:ty) => {
+        $crate::zone_struct! {
+            #[family(iw4, iw5)]
+            struct MapTriggerRows {
+                stream: $stream,
+                result: $result,
+                pointer: $ptr,
+                embedded(s, p);
+                trigger_model_count: usize = s.i32_at(p, 0)?.max(0) as usize;
+                trigger_hull_count: usize = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
+                trigger_slab_count: usize = s.i32_at(p, s.layout(16, 32))?.max(0) as usize;
+                {
+                    #[array((s.layout(4, 8), 4, $sizes::TRIGGER_MODEL, trigger_model_count))] trigger_models: Option<$ptr>;
+                    #[array((s.layout(12, 24), 4, $sizes::TRIGGER_HULL, trigger_hull_count))] trigger_hulls: Option<$ptr>;
+                    #[array((s.layout(20, 40), 4, $sizes::TRIGGER_SLAB, trigger_slab_count))] trigger_slabs: Option<$ptr>;
+                }
+            }
+        }
+        fn load_map_triggers(s: &mut $stream, p: $ptr) -> $result<$geometry> {
+            let MapTriggerRows {
+                trigger_models, trigger_model_count, trigger_hulls, trigger_hull_count,
+                trigger_slabs, trigger_slab_count,
+            } = MapTriggerRows::read(s, p)?;
+            type Geometry = $geometry;
+            Ok(Geometry {
+                trigger_models, trigger_model_count, trigger_hulls, trigger_hull_count,
+                trigger_slabs, trigger_slab_count, ..Default::default()
+            })
         }
     };
 }

@@ -48,6 +48,7 @@ impl FrontendAudioRuntime {
     ) {
         if self.task.is_none()
             && audio.frontend_audio.is_none()
+            && !asset_transport::iwpack::selected_pack_active()
             && !audio.silent
             && !load.is_some_and(|state| state.pending())
             && audio.sound_bank_compose.is_none()
@@ -85,6 +86,11 @@ impl FrontendAudioRuntime {
             return;
         };
         self.task = None;
+        // The source task may finish just before a packed map is activated.
+        // Do not install a source bank with workers pinned to that new pack.
+        if asset_transport::iwpack::selected_pack_active() {
+            return;
+        }
         for line in walked.lines {
             diag::info!(Audio, "audio: frontend {line}");
         }
@@ -107,6 +113,9 @@ fn resolve_ui_bank(audio: &AudioState) -> Option<Arc<SoundCatalog>> {
         .as_ref()
         .map(|bank| Arc::clone(&bank.0))
         .or_else(|| {
+            if asset_transport::iwpack::selected_pack_active() {
+                return None;
+            }
             audio
                 .frontend_audio
                 .as_ref()

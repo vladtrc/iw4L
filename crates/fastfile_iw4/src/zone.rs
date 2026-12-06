@@ -211,10 +211,6 @@ impl<const SHIFT: u32> ZonePointer<SHIFT> {
         (((p.block as u32) << SHIFT) | (p.offset & ((1u32 << SHIFT) - 1))).wrapping_add(1)
     }
 
-    pub fn is_following(self) -> bool {
-        matches!(self, Self::Following | Self::Insert)
-    }
-
     pub fn is_null(self) -> bool {
         matches!(self, Self::Null)
     }

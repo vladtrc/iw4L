@@ -16,7 +16,6 @@ use render_frame::ShadowGeometryStreams;
 use std::ops::Range;
 use std::sync::Arc;
 
-use super::list;
 use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
 use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, smodel_camera_lod};
 use super::tess::xmodel::{XModelDrawPlan, XModelSurfaceDraw};
@@ -90,7 +89,11 @@ impl SpotShadowCasterPlan {
         out
     }
 
-    pub(crate) fn take_frame_slots(&mut self, compact: &[u32]) -> Vec<SpotShadowFrameSlot> {
+    pub(crate) fn take_frame_slots(
+        &mut self,
+        compact: &[u32],
+        previous: &[SpotShadowFrameSlot],
+    ) -> Vec<SpotShadowFrameSlot> {
         assert_eq!(self.packed.len(), self.emitted.len());
         assert_eq!(self.packed.len(), self.input_ranges.len());
         let packed = std::mem::take(&mut self.packed);
@@ -100,7 +103,8 @@ impl SpotShadowCasterPlan {
             .into_iter()
             .zip(emitted)
             .zip(ranges)
-            .map(|((mut packed, emitted), input)| {
+            .enumerate()
+            .map(|(i, ((mut packed, emitted), input))| {
                 remap_sidecar(
                     &mut packed.world,
                     &mut packed.world_draw_indices,
@@ -125,72 +129,30 @@ impl SpotShadowCasterPlan {
                     &input,
                     compact,
                 );
-                SpotShadowFrameSlot {
-                    emitted,
-                    packed: Arc::new(packed),
-                }
+                // The published slot owns the immutable packed geometry. Reuse
+                // it only when the actual remapped streams agree, never on a
+                // sidecar-only hash that can miss topology changes.
+                let packed = previous.get(i)
+                    .filter(|held| held.emitted.slot_index == emitted.slot_index
+                        && held.emitted.light_index == emitted.light_index
+                        && same_shadow_streams(&held.packed, &packed))
+                    .map_or_else(|| Arc::new(packed), |held| Arc::clone(&held.packed));
+                SpotShadowFrameSlot { emitted, packed }
             })
             .collect()
     }
 
-    pub(crate) fn packed_sidecar_identity(&self, compact: &[u32]) -> u64 {
-        let mut id = list::CONTENT_ID_SEED;
-        list::mix_content_id(&mut id, compact.len() as u64);
-        for &slot in compact {
-            list::mix_content_id(&mut id, u64::from(slot));
-        }
-        list::mix_content_id(&mut id, self.packed.len() as u64);
-        for ((packed, emitted), input) in self
-            .packed
-            .iter()
-            .zip(self.emitted.iter())
-            .zip(self.input_ranges.iter())
-        {
-            list::mix_content_id(&mut id, u64::from(emitted.slot_index));
-            list::mix_content_id(&mut id, u64::from(emitted.light_index));
-            list::mix_content_id(&mut id, input.start as u64);
-            list::mix_content_id(&mut id, input.end as u64);
-            mix_sidecar(&mut id, &packed.world_draw_indices);
-            mix_sidecar(&mut id, &packed.xmodel_draw_indices);
-            mix_sidecar(&mut id, &packed.smodel_draw_indices);
-            mix_sidecar(&mut id, &packed.smodel_skinned_draw_indices);
-        }
-        id
-    }
-
-    pub(crate) fn adopt_frame_slots(
-        &mut self,
-        compact: &[u32],
-        last_id: &mut Option<u64>,
-        last_packed: &mut Vec<Arc<ShadowGeometryStreams>>,
-    ) -> Vec<SpotShadowFrameSlot> {
-        let id = self.packed_sidecar_identity(compact);
-        if *last_id == Some(id) && last_packed.len() == self.emitted.len() {
-            let emitted = std::mem::take(&mut self.emitted);
-            self.packed.clear();
-            self.input_ranges.clear();
-            return emitted
-                .into_iter()
-                .zip(last_packed.iter())
-                .map(|(emitted, packed)| SpotShadowFrameSlot {
-                    emitted,
-                    packed: Arc::clone(packed),
-                })
-                .collect();
-        }
-        let slots = self.take_frame_slots(compact);
-        *last_id = Some(id);
-        last_packed.clear();
-        last_packed.extend(slots.iter().map(|slot| Arc::clone(&slot.packed)));
-        slots
-    }
 }
 
-fn mix_sidecar(id: &mut u64, indices: &[u32]) {
-    list::mix_content_id(id, indices.len() as u64);
-    for &index in indices {
-        list::mix_content_id(id, u64::from(index));
-    }
+fn same_shadow_streams(a: &ShadowGeometryStreams, b: &ShadowGeometryStreams) -> bool {
+    a.world == b.world
+        && a.smodel == b.smodel
+        && a.xmodel == b.xmodel
+        && a.smodel_skinned == b.smodel_skinned
+        && a.world_draw_indices == b.world_draw_indices
+        && a.smodel_draw_indices == b.smodel_draw_indices
+        && a.xmodel_draw_indices == b.xmodel_draw_indices
+        && a.smodel_skinned_draw_indices == b.smodel_skinned_draw_indices
 }
 
 fn host_dvars(sun_sample_size_near: f32) -> SpotShadowChooseDvars {

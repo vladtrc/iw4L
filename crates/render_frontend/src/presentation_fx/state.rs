@@ -2,7 +2,7 @@ use crate::presentation_fx::drawsurf::{FxCodeMeshPlan, FxParticleCloudPlan, GfxM
 use crate::presentation_fx::entity_marks::EntityMarks;
 use crate::presentation_fx::fire_occurrence::PresentedFireFx;
 use crate::presentation_fx::host::{
-    CombatFxDump, FxCameraOrigin, FxDumpRequest, FxJournalCursor, FxMarkDvars, FxWorldColorImages,
+    FxCameraOrigin, FxMarkDvars, FxWorldColorImages,
     HostFxDlights, HostFxPostLights, HostFxSystem, LaserDvars, PreparedFxCatalog,
     PreparedFxElemInfos, PreparedFxModels, PreparedImpactFx, PresentedVehicleFx,
 };
@@ -17,7 +17,8 @@ pub struct RenderFxState {
     pub(crate) last_half_res_particles: Option<bool>,
 
     // Timeline-scoped (cleared on exit_timeline_scope and exit_match_scope)
-    pub journal_cursor: FxJournalCursor,
+    pub(crate) createfx_booted: bool,
+    pub(crate) impact_miss_def_warned: bool,
     pub host_fx_system: HostFxSystem,
     pub host_fx_dlights: HostFxDlights,
     pub host_fx_post_lights: HostFxPostLights,
@@ -35,11 +36,9 @@ pub struct RenderFxState {
     pub code_mesh_plan: FxCodeMeshPlan,
     pub particle_cloud_plan: FxParticleCloudPlan,
     pub mark_mesh_plan: GfxMarkMeshPlan,
-    pub combat_fx_dump: CombatFxDump,
     pub prepared_elem_infos: PreparedFxElemInfos,
     pub camera_origin: FxCameraOrigin,
     pub world_color_images: FxWorldColorImages,
-    pub dump_request: FxDumpRequest,
     pub presented_vehicle_fx: PresentedVehicleFx,
     pub model_draw_plan: FxModelDrawPlan,
     pub prepared_model_geometry: Option<PreparedFxModelGeometry>,
@@ -100,7 +99,8 @@ impl RenderFxState {
     }
 
     pub fn exit_timeline_scope(&mut self) {
-        self.journal_cursor = FxJournalCursor::default();
+        self.createfx_booted = false;
+        self.impact_miss_def_warned = false;
         self.host_fx_system = HostFxSystem::default();
         self.host_fx_dlights = HostFxDlights::default();
         self.host_fx_post_lights = HostFxPostLights::default();
@@ -136,11 +136,9 @@ impl RenderFxState {
         self.code_mesh_plan = FxCodeMeshPlan::default();
         self.particle_cloud_plan = FxParticleCloudPlan::default();
         self.mark_mesh_plan = GfxMarkMeshPlan::default();
-        self.combat_fx_dump = CombatFxDump::default();
         self.prepared_elem_infos = PreparedFxElemInfos::default();
         self.camera_origin = FxCameraOrigin::default();
         self.world_color_images = FxWorldColorImages::default();
-        self.dump_request = FxDumpRequest::default();
         self.presented_vehicle_fx = PresentedVehicleFx::default();
         self.model_draw_plan = FxModelDrawPlan::default();
         self.last_half_res_particles = None;

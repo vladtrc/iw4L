@@ -50,7 +50,7 @@ fn detach(runtime: &RoundScript, value: &Value, depth: usize) -> Option<Detached
         | Value::Vector(_) => Some(Detached::Value(value.clone())),
         Value::Array(id) if depth < MAX_DEPTH => Some(Detached::Array(
             runtime
-                .arrays
+                .vm.arrays
                 .get(id)?
                 .iter()
                 .filter_map(|(key, value)| Some((key.clone(), detach(runtime, value, depth + 1)?)))
@@ -68,9 +68,9 @@ pub(crate) fn attach(runtime: &mut RoundScript, value: Detached) -> Result<Value
             for (key, value) in rows {
                 array.insert(key, attach(runtime, value)?);
             }
-            let id = runtime.next_object;
-            runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
-            runtime.arrays.insert(id, array.into());
+            let id = runtime.vm.next_object;
+            runtime.vm.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
+            runtime.vm.arrays.insert(id, array.into());
             Ok(Value::Array(id))
         }
     }
@@ -80,7 +80,7 @@ fn symbol_name(runtime: &RoundScript, id: u32) -> Option<Arc<str>> {
     let program = runtime.program.as_ref()?;
     program.symbols.get(id as usize).cloned().or_else(|| {
         runtime
-            .dynamic_symbols
+            .vm.dynamic_symbols
             .iter()
             .find(|(_, symbol)| **symbol == id)
             .map(|(name, _)| name.clone())
@@ -92,8 +92,8 @@ fn field(runtime: &RoundScript, object: u64, name: &str) -> Option<Value> {
     let id = program
         .symbol_ids
         .get(name)
-        .or_else(|| runtime.dynamic_symbols.get(name))?;
-    runtime.objects.get(&object)?.get(id).cloned()
+        .or_else(|| runtime.vm.dynamic_symbols.get(name))?;
+    runtime.vm.objects.get(&object)?.get(id).cloned()
 }
 
 pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
@@ -101,14 +101,14 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
     let Some(persist) = runtime.pending_restart else {
         return;
     };
-    if runtime.fault.is_some() {
+    if runtime.vm.fault.is_some() {
         return;
     }
     let (Some(program), Some(plan)) = (runtime.program.clone(), runtime.restart.clone()) else {
         return;
     };
     let game: Vec<(Arc<str>, Detached)> = runtime
-        .objects
+        .vm.objects
         .get(&1)
         .into_iter()
         .flatten()
@@ -188,17 +188,17 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
     super::super::runtime::reset_round(world);
     world.round_script.server_info_defaults = server_info_defaults;
     if let Err(fault) = install_level(world, program, (*plan).clone()) {
-        world.round_script.fault = Some(fault);
+        world.round_script.vm.fault = Some(fault);
         return;
     }
     let runtime = &mut world.round_script;
-    runtime.last_tick = Some(tick);
+    runtime.vm.last_tick = Some(tick);
     runtime.restored_pers = pers;
     for (name, value) in game {
         match attach(runtime, value) {
             Ok(value) => runtime.set_object_field(1, &name, value),
             Err(message) => {
-                runtime.fault = Some(Fault::at(
+                runtime.vm.fault = Some(Fault::at(
                     &Location {
                         module: "<engine>".into(),
                         function: "map_restart".into(),
@@ -220,7 +220,7 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
             Vec::new(),
             i64::from(crate::level_time_ms(tick)),
         ) {
-            world.round_script.fault = Some(fault);
+            world.round_script.vm.fault = Some(fault);
             return;
         }
     }

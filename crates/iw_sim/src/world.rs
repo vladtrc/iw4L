@@ -31,7 +31,7 @@ use crate::snapshot::Snapshot;
 use crate::spawn::MatchBootstrap;
 use crate::world_objects::WorldObjectState;
 use crate::{WeaponScriptSounds, WeaponSetup};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use weapon_iw4::WeaponCombatFacts;
 
@@ -125,14 +125,14 @@ pub struct SimState {
 }
 
 #[derive(Clone, Debug)]
-pub struct SimRows {
-    flat: FlatSimRows,
+pub(crate) struct SimCheckpoint {
+    flat: Arc<[u8]>,
     entity_collision_capabilities: Vec<EntityCollisionCapabilities>,
     collision_runtime: CollisionRuntime,
 }
 /// Authority-owned scalar and row state. Collision materializations and their
 /// historical geometry are kept separately from the serializable state.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FlatSimRows {
     timeline: SimTimeline,
     clients: Vec<(ClientId, ClientMatchState)>,
@@ -149,7 +149,6 @@ pub struct FlatSimRows {
     events: EventJournal,
     shot_collision_verdicts: Vec<crate::combat::ShotCollisionVerdict>,
     projectile_impacts: Vec<ProjectileImpact>,
-    projectile_impact_log: Vec<(Tick, ProjectileImpact)>,
     world_objects: WorldObjectState,
     portal_clearance_signature: Option<u64>,
     portal_clearance_rows: Vec<[Option<u64>; 2]>,
@@ -158,21 +157,16 @@ pub struct FlatSimRows {
     effect_name_cs: crate::EffectNameCs,
     hud_material_cs: crate::HudMaterialCs,
     hud_string_cs: crate::HudStringCs,
-    pub(crate) recent_kills: Vec<(ClientId, i32, u32)>,
     pub(crate) weapon_notes: Vec<crate::equipment::WeaponNote>,
     presentation: PresentationQueue,
     pending_final_kill: Option<(ClientId, ClientId)>,
-    #[serde(with = "ordered_rows")]
-    last_pmove_walking: HashMap<ClientId, i32>,
+    last_pmove_walking: BTreeMap<ClientId, i32>,
     last_stuck_ejects: Vec<(ClientId, ClientId)>,
-    #[serde(with = "ordered_rows")]
-    last_anim_movement: HashMap<ClientId, (u8, u8)>,
-    #[serde(with = "ordered_rows")]
-    anim_command_buttons: HashMap<ClientId, u32>,
+    last_anim_movement: BTreeMap<ClientId, (u8, u8)>,
+    anim_command_buttons: BTreeMap<ClientId, u32>,
     corpses: crate::PlayerCorpsePool,
     entity_kernel: crate::gentity::EntityKernel,
-    #[serde(with = "ordered_rows")]
-    dobj_anim_mats: HashMap<(i32, i32), entity_iw4::DObjAnimMat>,
+    dobj_anim_mats: BTreeMap<(i32, i32), entity_iw4::DObjAnimMat>,
     kernel_phases: Vec<crate::gentity::KernelPhase>,
     last_think_order: Vec<crate::gentity::EntityRef>,
     last_think_dispatch: Vec<(i32, crate::gentity::EntityRunKind)>,
@@ -181,27 +175,12 @@ pub struct FlatSimRows {
     item_pickups: Vec<crate::ItemPickupRecord>,
 }
 
-mod ordered_rows {
-    use std::collections::{BTreeMap, HashMap};
-    use std::hash::Hash;
-    pub fn serialize<K: Ord + serde::Serialize, V: serde::Serialize, S: serde::Serializer>(
-        rows: &HashMap<K, V>, serializer: S,
-    ) -> Result<S::Ok, S::Error> {
-        serde::Serialize::serialize(&rows.iter().collect::<BTreeMap<_, _>>(), serializer)
-    }
-    pub fn deserialize<'de, K: Eq + Hash + serde::Deserialize<'de>, V: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(
-        deserializer: D,
-    ) -> Result<HashMap<K, V>, D::Error> {
-        serde::Deserialize::deserialize(deserializer)
-    }
-}
-
 impl FlatSimRows {
     pub fn encode(&self) -> Result<Vec<u8>, bincode::Error> {
-        crate::flat_codec::encode(b"IWSIMR01", self)
+        crate::flat_codec::encode(b"IWSIMR02", self)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
-        let rows: Self = crate::flat_codec::decode(b"IWSIMR01", bytes)?;
+        let rows: Self = crate::flat_codec::decode(b"IWSIMR02", bytes)?;
         rows.entity_kernel.validate_checkpoint_storage().map_err(|error| Box::new(bincode::ErrorKind::Custom(error.to_string())))?;
         Ok(rows)
     }
@@ -228,49 +207,7 @@ impl Default for SimState {
             player_bodies: PlayerBodyRuntime::default(),
             entity_collision_capabilities: Vec::new(),
             collision_runtime: CollisionRuntime::default(),
-            rows: FlatSimRows {
-                timeline: SimTimeline::default(),
-                clients: Vec::new(),
-                area_entity_world: None,
-                collision_revision: 0,
-                old_buttons: Vec::new(),
-                old_cmd_angles: Vec::new(),
-                g_hudelems: Vec::new(),
-                hud_elem_sound_ids: crate::hudelem::PulseFxSoundIds::default(),
-                dying_missiles: Vec::new(),
-                bootstrap: MatchBootstrap::default(),
-                content_digest: 0,
-                content_components: crate::ContentComponents::default(),
-                events: EventJournal::default(),
-                shot_collision_verdicts: Vec::new(),
-                projectile_impacts: Vec::new(),
-                projectile_impact_log: Vec::new(),
-                world_objects: WorldObjectState::default(),
-                portal_clearance_signature: None,
-                portal_clearance_rows: Vec::new(),
-                portal_clearance_validated: Vec::new(),
-                sound_alias_cs: crate::SoundAliasCs::default(),
-                effect_name_cs: crate::EffectNameCs::default(),
-                hud_material_cs: crate::HudMaterialCs::default(),
-                hud_string_cs: crate::HudStringCs::default(),
-                recent_kills: Vec::new(),
-                weapon_notes: Vec::new(),
-                presentation: PresentationQueue::default(),
-                pending_final_kill: None,
-                last_pmove_walking: HashMap::new(),
-                last_stuck_ejects: Vec::new(),
-                last_anim_movement: HashMap::new(),
-                anim_command_buttons: HashMap::new(),
-                corpses: crate::PlayerCorpsePool::default(),
-                entity_kernel: crate::gentity::EntityKernel::default(),
-                dobj_anim_mats: HashMap::new(),
-                kernel_phases: Vec::new(),
-                last_think_order: Vec::new(),
-                last_think_dispatch: Vec::new(),
-                last_use_presses: Vec::new(),
-                objectives: crate::ObjectiveMatch::default(),
-                item_pickups: Vec::new(),
-            },
+            rows: FlatSimRows::default(),
         };
         world.recompute_content_digest();
         world
@@ -293,18 +230,19 @@ impl SimState {
             .expect("checkpoint animation definitions match the validated live content");
     }
 
-    pub(crate) fn checkpoint_rows(&self) -> SimRows {
-        SimRows {
-            flat: self.rows.clone(),
+    pub(crate) fn checkpoint_rows(&self) -> Result<SimCheckpoint, String> {
+        Ok(SimCheckpoint {
+            flat: self.rows.encode().map_err(|error| error.to_string())?.into(),
             entity_collision_capabilities: self.entity_collision_capabilities.clone(),
             collision_runtime: self.collision_runtime.clone(),
-        }
+        })
     }
 
-    pub(crate) fn restore_rows(&mut self, rows: SimRows) {
-        self.rows = rows.flat;
-        self.entity_collision_capabilities = rows.entity_collision_capabilities;
-        self.collision_runtime = rows.collision_runtime;
+    pub(crate) fn restore_rows(&mut self, checkpoint: &SimCheckpoint) {
+        self.rows = FlatSimRows::decode(&checkpoint.flat)
+            .expect("validated checkpoint simulation rows");
+        self.entity_collision_capabilities = checkpoint.entity_collision_capabilities.clone();
+        self.collision_runtime = checkpoint.collision_runtime.clone();
         // The old asynchronous worker captures a live collision scene and
         // cannot be replayed as immutable data. Re-evaluate on the next tick.
         self.portal_clearance_job = None;
@@ -347,13 +285,11 @@ impl SimState {
         self.collision_runtime.reset();
         self.rows.shot_collision_verdicts.clear();
         self.rows.projectile_impacts.clear();
-        self.rows.projectile_impact_log.clear();
         self.rows.g_hudelems.clear();
         self.rows.hud_material_cs = crate::HudMaterialCs::default();
         self.rows.hud_string_cs = crate::HudStringCs::default();
         self.bind_required_hud_materials();
         self.rows.timeline.num_kills = 0;
-        self.rows.recent_kills.clear();
         self.rows.presentation.reset();
         self.recompute_content_digest();
         Ok(())
@@ -1915,7 +1851,7 @@ impl SimState {
         let Some(slot) = self.player_bodies.player_anim_trees.get(&id.0) else {
             return bind();
         };
-        if slot.leaf != legs {
+        if slot.rows.leaf != legs {
             return bind();
         }
         let state = slot.runtime.states().get(legs as usize);
@@ -1935,7 +1871,7 @@ impl SimState {
             "anim",
             legs,
             sample,
-            Some(slot.persist),
+            Some(slot.rows.persist),
             node_time,
             goal_weight,
         )
@@ -2028,9 +1964,9 @@ impl SimState {
                 .player_anim_trees
                 .get(&id.0)
                 .is_some_and(|slot| {
-                    slot.leaf == legs
-                        && slot.torso == torso
-                        && slot.kit == self.collision_kit_index(id)
+                    slot.rows.leaf == legs
+                        && slot.rows.torso == torso
+                        && slot.rows.kit == self.collision_kit_index(id)
                 })
         {
             return Err(format!(
@@ -2777,18 +2713,8 @@ impl SimState {
         &self.rows.projectile_impacts
     }
 
-    pub fn projectile_impact_log(&self) -> &[(Tick, ProjectileImpact)] {
-        &self.rows.projectile_impact_log
-    }
-
-    pub(crate) fn record_projectile_impacts(&mut self, tick: Tick, impacts: &[ProjectileImpact]) {
+    pub(crate) fn record_projectile_impacts(&mut self, impacts: &[ProjectileImpact]) {
         self.rows.projectile_impacts.extend_from_slice(impacts);
-        for impact in impacts {
-            if self.rows.projectile_impact_log.len() >= 64 {
-                self.rows.projectile_impact_log.remove(0);
-            }
-            self.rows.projectile_impact_log.push((tick, *impact));
-        }
     }
 
     pub fn hitvol_dump(
@@ -2812,7 +2738,7 @@ impl SimState {
                         .player_bodies
                         .player_dobjs
                         .get(&pose.client.0)
-                        .map(|s| (s.persist, s.dobj.models.len() as i64))
+                        .map(|s| (s.rows.persist, s.dobj.models.len() as i64))
                         .map_or((None, None), |(p, n)| (Some(p), Some(n)));
                     let cycle_count = self
                         .player_bodies
@@ -2821,7 +2747,7 @@ impl SimState {
                         .and_then(|s| {
                             s.runtime
                                 .states()
-                                .get(s.leaf as usize)
+                                .get(s.rows.leaf as usize)
                                 .map(|st| i64::from(st.cycle_count))
                         });
                     let bone_count = pose.bones.len() as u32;

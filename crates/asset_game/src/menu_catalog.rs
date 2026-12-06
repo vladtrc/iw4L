@@ -672,7 +672,7 @@ pub fn load_ui_menu_catalog(games: &GamesRoot) -> (MenuCatalog, Vec<String>) {
         Err(error) => return (catalog, vec![format!("menu catalog unavailable: {error}")]),
     };
     let revision = asset_transport::installation_revision(&games.0);
-    let key = asset_transport::cooked_vault::cooked_cas_key(
+    let key = asset_transport::artifact_cache::cooked_key(
         "ui_menu_catalog_v1",
         &[games.0.to_string_lossy().as_bytes(), &revision.to_le_bytes()],
     );

@@ -61,16 +61,6 @@ pub enum PresentationSampleOutcome {
     },
 }
 
-impl PresentationSampleOutcome {
-    pub fn dump_kind(self) -> &'static str {
-        match self {
-            Self::Exact { .. } => "exact",
-            Self::Interpolated { .. } => "interpolated",
-            Self::Starved { .. } => "starved",
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PresentationSampleProvenance {
     pub policy_revision: ProxyPolicyRevision,

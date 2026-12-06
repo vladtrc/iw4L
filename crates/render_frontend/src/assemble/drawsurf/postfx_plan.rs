@@ -3,7 +3,7 @@ use glam::prelude::*;
 use super::{
     MaterialGenerationId, MaterialRefusal, PortId, PreparedMaterialTable, RemapResolution,
     RuntimeCodeSources, RuntimeMaterial, RuntimeMaterialCatalog, RuntimeProgramPort,
-    RuntimeProgramRegistry, RuntimeTechnique, RuntimeTechniqueSetId, StableMaterialShell, TechType,
+    RuntimeProgramRegistry, RuntimeTechnique, RuntimeTechniqueSetId, MaterialPassRows, TechType,
 };
 use super::{SamplerSource, SamplerTextureDimension};
 
@@ -63,7 +63,7 @@ pub struct RuntimePostFx {
     pub name: &'static str,
     pub generation: MaterialGenerationId,
     pub port: RuntimeProgramPort,
-    pub shell: std::sync::Arc<StableMaterialShell>,
+    pub shell: std::sync::Arc<MaterialPassRows>,
 }
 
 #[derive(Clone, Debug)]
@@ -288,7 +288,7 @@ fn admit_unlit_2d(
     let Some(port) = programs.get(pass.port).cloned() else {
         return Err(PostFxAdmissionRefusal::PortMissing { port: pass.port });
     };
-    let shell = execution.shell_arc().clone();
+    let shell = std::sync::Arc::new(execution.pass_rows().clone());
     Ok(RuntimePostFx {
         name: material_name,
         generation: catalog.generation_id(),

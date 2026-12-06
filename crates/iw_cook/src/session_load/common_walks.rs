@@ -591,7 +591,7 @@ pub(super) async fn walk_startup_material_zones(
     };
     let games = games_root().ok();
     let revision = games.as_ref().map_or(0, |games| asset_transport::installation_revision(&games.0));
-    let key = asset_transport::cooked_vault::cooked_cas_key("startup_material_v3", &[
+    let key = asset_transport::artifact_cache::cooked_key("startup_material_v5", &[
         map_path.to_string_lossy().as_bytes(),
         format!("{profile:?}").as_bytes(),
         &revision.to_le_bytes(),
@@ -751,44 +751,6 @@ pub(super) fn load_localized_strings_for_root(
     // not there is not part of the volume, and counting it would report work
     // nobody is going to do.
     stage.set_total(plan.len() as u64);
-    let mut cas_key_buf = Vec::with_capacity(plan.len() * 64);
-    let mut cas_key_valid = !plan.is_empty();
-    for (namespace, found) in &plan {
-        if let Ok(meta) = std::fs::metadata(&found.path) {
-            let mtime = meta
-                .modified()
-                .ok()
-                .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
-                .map(|d| d.as_nanos())
-                .unwrap_or(0);
-            cas_key_buf.extend_from_slice(namespace.as_str().as_bytes());
-            cas_key_buf.push(0);
-            cas_key_buf.extend_from_slice(found.path.to_string_lossy().as_bytes());
-            cas_key_buf.push(0);
-            cas_key_buf.extend_from_slice(&meta.len().to_le_bytes());
-            cas_key_buf.extend_from_slice(&mtime.to_le_bytes());
-        } else {
-            cas_key_valid = false;
-            break;
-        }
-    }
-    const LOCALIZE_CAS_VERSION: u32 = 1;
-    let cas_key = cas_key_valid.then(|| {
-        asset_transport::cooked_vault::cooked_cas_key("localize_catalog", &[&cas_key_buf])
-    });
-    if let Some(ref key) = cas_key
-        && let Some(bytes) =
-            asset_transport::cooked_vault::cooked_cas_get("localize_catalog", LOCALIZE_CAS_VERSION, key)
-        && let Some(cached) = LocalizeCatalog::from_cooked_bytes(&bytes)
-    {
-        stage.advance(plan.len() as u64);
-        report.push(format!(
-            "localize: {} strings loaded from cooked_vault CAS ({} sources skipped)",
-            cached.len(),
-            plan.len()
-        ));
-        return cached;
-    }
     for (namespace, found) in plan {
         let name = &found.zone_name;
         match load_localize_catalog_in_lane(&found.path) {
@@ -808,16 +770,6 @@ pub(super) fn load_localized_strings_for_root(
         }
         // A zone that failed to open is still a unit this pass has handled.
         stage.advance(1);
-    }
-    if let Some(key) = cas_key
-        && !catalog.is_empty()
-    {
-        asset_transport::cooked_vault::cooked_cas_put_async(
-            "localize_catalog",
-            LOCALIZE_CAS_VERSION,
-            key,
-            catalog.to_cooked_bytes(),
-        );
     }
     report.push(format!(
         "localize: {} strings for on-screen text",

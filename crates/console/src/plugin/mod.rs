@@ -165,6 +165,7 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
     );
     crate::cinematic::tick(d.frame, d.scene, d.session, console);
     if live {
+        fd::route_sound_commands(&cmds, d.audio, &mut console.echo());
         fd::route_debug_feature_commands(&cmds, d.net, d.bots, d.hud, d.anim, d.session, console);
     }
     fd::route_session_commands(&cmds, d.frame, d.net, d.session, d.replay, console);
@@ -1333,23 +1334,6 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 authority.is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
                 "match Playing",
             ),
-            WaitKind::FinalKillcam => (
-                authority.is_some_and(|world| {
-                    world.0.input_program().is_some_and(|run| {
-                        run.final_killcams.iter().any(|cam| {
-                            cam.client == run.program.client
-                                && cam.target == run.program.client.0 as i32
-                                && cam.closed.is_some()
-                                && cam.last.0 > cam.start.0
-                        })
-                    }) && !world
-                        .0
-                        .script_seats()
-                        .iter()
-                        .any(|(_, seat)| seat.final_kill)
-                }),
-                "native final killcam completed",
-            ),
             WaitKind::Alive(client, life) => (
                 authority
                     .and_then(|world| world.0.client_meta(*client))
@@ -1361,15 +1345,6 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             WaitKind::Ticks(until) => (
                 clock.tick.wrapping_sub(*until) < u32::MAX / 2,
                 "authority tick reached",
-            ),
-            WaitKind::Take(ms) => (
-                authority
-                    .and_then(|world| world.0.input_program())
-                    .and_then(|run| run.start_tick)
-                    .is_some_and(|start| {
-                        u64::from(clock.tick.saturating_sub(start.0)) * 50 >= *ms as u64
-                    }),
-                "input program time reached",
             ),
             WaitKind::SessionWorld | WaitKind::SessionTorn => {
                 (false, "session transaction completed")

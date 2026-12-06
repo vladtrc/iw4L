@@ -81,13 +81,13 @@ impl ExactColourGeometry {
     pub(super) fn upload_skinned(
         &self,
         device: &NativeDevice,
-        queue: &NativeQueue,
+        encoder: &mut wgpu::CommandEncoder,
     ) -> SkinnedBuffers {
         let mut tess = self
             .smodel_skinned
             .lock()
             .expect("skinned static model cache is never poisoned");
-        tess.upload(device, queue);
+        tess.upload(device, encoder, self.smodel_vertex.as_ref(), self.smodel_index.as_ref(), self.smodel_vertex_lighting.as_ref());
         SkinnedBuffers {
             vertex: tess.vertex_buffer().cloned(),
             index: tess.index_buffer().cloned(),
@@ -147,6 +147,9 @@ pub(super) fn upload_exact_geometry(
         geometry.smodel_vertex_lighting = None;
         geometry.smodel_index = None;
         geometry.smodel_surface_ranges.clear();
+        // A map without unique-skinned placements must not keep the previous
+        // map's baked GPU buffers or mapped source geometry alive.
+        *geometry.smodel_skinned.get_mut().expect("static model placement cache") = Default::default();
         geometry.static_identity.smodel_vertex_count =
             source.world().static_geometry.smodel_vertices.len();
         geometry.static_identity.smodel_index_count =
@@ -212,7 +215,7 @@ pub(super) fn upload_exact_geometry(
                     contents: bytemuck::cast_slice(
                         source.world().static_geometry.smodel_vertices.as_slice(),
                     ),
-                    usage: BufferUsages::VERTEX,
+                    usage: BufferUsages::VERTEX | BufferUsages::STORAGE,
                 },
             ));
             if source.world().static_geometry.smodel_vertex_lighting.len()
@@ -230,7 +233,7 @@ pub(super) fn upload_exact_geometry(
                                     .smodel_vertex_lighting
                                     .as_slice(),
                             ),
-                            usage: BufferUsages::VERTEX,
+                            usage: BufferUsages::VERTEX | BufferUsages::STORAGE,
                         }),
                 );
             }
@@ -240,7 +243,7 @@ pub(super) fn upload_exact_geometry(
                     contents: bytemuck::cast_slice(
                         source.world().static_geometry.smodel_indices.as_slice(),
                     ),
-                    usage: BufferUsages::INDEX,
+                    usage: BufferUsages::INDEX | BufferUsages::STORAGE,
                 },
             ));
             geometry.smodel_surface_ranges.clone_from(

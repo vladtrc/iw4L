@@ -13,6 +13,7 @@ mod hitvol;
 mod process;
 mod replay;
 mod session;
+mod sound;
 mod state_dump;
 mod ui;
 
@@ -22,6 +23,7 @@ pub(crate) use film::drive_film_render;
 pub use process::{ConsoleTailRuntime, finish_exit};
 pub(crate) use replay::route_replay_commands;
 pub(crate) use session::route_session_commands;
+pub(crate) use sound::route_sound_commands;
 pub(crate) use state_dump::route_state_dump_commands;
 pub(crate) use ui::route_ui_commands;
 
@@ -180,10 +182,6 @@ pub fn register_feature_commands(registry: &mut crate::ConsoleRegistry, maps: &[
         );
     }
     for (name, usage) in [
-        (
-            "input_program",
-            "input_program load <path> | dump <path> | status — exclusive authority command tape (cheats; ownership until map reload)",
-        ),
         ("help", "help — list registered commands"),
         (
             "sound",

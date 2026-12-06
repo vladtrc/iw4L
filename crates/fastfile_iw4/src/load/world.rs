@@ -359,16 +359,7 @@ pub(super) fn load_gameworld_sp(s: &mut ZoneStream<'_>) -> Result<()> {
     s.pop()
 }
 
-fn load_map_triggers(s: &mut ZoneStream<'_>, triggers: Ptr) -> Result<(Option<Ptr>, usize, Option<Ptr>, usize, Option<Ptr>, usize)> {
-    let model_count = s.i32_at(triggers, 0)?.max(0) as usize;
-    let hull_count = s.i32_at(triggers, s.layout(8, 16))?.max(0) as usize;
-    let slab_count = s.i32_at(triggers, s.layout(16, 32))?.max(0) as usize;
-    Ok((
-        s.plain_array(triggers, s.layout(4, 8), 4, sz::TRIGGER_MODEL, model_count)?, model_count,
-        s.plain_array(triggers, s.layout(12, 24), 4, sz::TRIGGER_HULL, hull_count)?, hull_count,
-        s.plain_array(triggers, s.layout(20, 40), 4, sz::TRIGGER_SLAB, slab_count)?, slab_count,
-    ))
-}
+crate::map_trigger_layout!(ZoneStream<'_>, Result, Ptr, sz, MapEntsGeometry);
 
 pub(super) fn load_addonmapents(s: &mut ZoneStream<'_>) -> Result<()> {
     let p = s.alloc_load(4, s.layout(sz::ADDON_MAP_ENTS, 72))?;
@@ -387,8 +378,7 @@ pub(super) fn load_mapents(s: &mut ZoneStream<'_>) -> Result<()> {
     s.push(XFILE_BLOCK_VIRTUAL)?;
     follow_name(s, p, 0)?;
     let entity_string = s.plain_array(p, s.layout(4, 8), 1, 1, entity_chars)?;
-    let (trigger_models, trigger_model_count, trigger_hulls, trigger_hull_count, trigger_slabs, trigger_slab_count) =
-        load_map_triggers(s, p.at(s.layout(12, 24)))?;
+    let triggers = load_map_triggers(s, p.at(s.layout(12, 24)))?;
     let mut stages = None;
     if s.begin_body(p.at(s.layout(36, 72)))? {
         let stage = s.layout(sz::STAGE, 24);
@@ -397,9 +387,9 @@ pub(super) fn load_mapents(s: &mut ZoneStream<'_>) -> Result<()> {
         stages = Some(arr);
     }
     s.record_map_ents(MapEntsGeometry {
-        entity_string, entity_chars, trigger_models, trigger_model_count, trigger_hulls,
-        trigger_hull_count, trigger_slabs, trigger_slab_count, stages,
+        entity_string, entity_chars, stages,
         stage_count: if stages.is_some() { stage_count } else { 0 },
+        ..triggers
     });
     s.pop()
 }

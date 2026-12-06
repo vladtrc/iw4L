@@ -15,7 +15,7 @@ use crate::client::input::{
 };
 use crate::client::predict::{ClientPrediction, CmdSeq};
 use crate::client::presentation::presented::{
-    PresentLocalCensus, PresentedSnapshot, interpolate_player_state, keep_interpolated_player_clear,
+    PresentedSnapshot, interpolate_player_state, keep_interpolated_player_clear,
 };
 use crate::client::proxy::{ProxySample, RemoteProxy};
 use crate::client::realtime::ClientRealtime;
@@ -469,15 +469,6 @@ pub fn arm_listen_prediction(frame: &FrameState, net: &mut NetState) {
     let Some(authority) = net.authority_world.as_ref() else {
         return;
     };
-    if authority
-        .0
-        .input_program_owns(net.client_prediction.0.local())
-    {
-        if net.client_prediction.0.is_armed() {
-            net.client_prediction.get_mut().0.disarm();
-        }
-        return;
-    }
     if !listen_prediction_needs_content(
         &net.client_prediction.0,
         &net.client_level,
@@ -916,11 +907,7 @@ struct InputFrameTimes {
 
 pub fn sample_client_input(frame: &FrameState, net: &mut NetState) {
     let local_id = net.local_present_client.0;
-    let enabled = net.authority_input_gate.local_cmds_enabled
-        && !net
-            .authority_world
-            .as_ref()
-            .is_some_and(|a| a.0.input_program_owns(local_id));
+    let enabled = net.authority_input_gate.local_cmds_enabled;
     if !enabled {
         net.client_cmd_template.ready = false;
         net.action_input.client.weapon_cycles.clear();
@@ -1873,28 +1860,13 @@ impl GameplaySendPacer {
 pub struct ClientReliableAck(pub u16);
 
 pub fn publish_presented(frame: &FrameState, net: &mut NetState) {
-    let publish_started = std::time::Instant::now();
-    publish_presented_inner(frame, net);
-    net.update_phase_census.publish_presented_ms =
-        Some(publish_started.elapsed().as_secs_f32() * 1000.0);
-}
-
-fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
     let role = frame.role;
     let local = net.local_present_client.0;
     if frame.lifecycle.scope != frame::MatchScope::Live {
         net.presented.clear();
-        net.present_local_census = PresentLocalCensus {
-            choice: Some("no_next"),
-            snapshot_delta_time: None,
-        };
         return;
     }
     let Some(snap_arc) = net.last_adopted.next_snap.clone() else {
-        net.present_local_census = PresentLocalCensus {
-            choice: Some("no_next"),
-            snapshot_delta_time: None,
-        };
         return;
     };
     let archived = snap_arc
@@ -1996,20 +1968,6 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
             hit.startsolid == 0 && hit.allsolid == 0
         })
     });
-    net.present_local_census = PresentLocalCensus {
-        choice: Some(if interpolated.is_some() {
-            "interpolated"
-        } else if armed {
-            PresentedSnapshot::presentation_local_choice(
-                snapshot_local,
-                predicted_ps.as_ref(),
-                previous.as_ref(),
-            )
-        } else {
-            PresentedSnapshot::presentation_local_choice_unarmed(snapshot_local)
-        }),
-        snapshot_delta_time: snapshot_local.map(|ps| ps.delta_time),
-    };
     let mut predicted = match interpolated {
         Some(interpolated) if role != RuntimeRole::Replay => {
             let next = snapshot_local.expect("interpolation needs a decoded player");
@@ -2043,26 +2001,27 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
     };
 
     let mut remote_poses = HashMap::new();
-    let mut remote_provenance = HashMap::new();
     for (id, _) in &snapshot.players {
         if *id == local && !archived {
             continue;
         }
-        match net.remote_proxy.0.interpolate_at(*id, render_time_ms) {
-            ProxySample::Pose { ps, provenance } => {
-                remote_poses.insert(*id, ps);
-                remote_provenance.insert(*id, provenance);
-            }
-            ProxySample::Starved { held, provenance } => {
-                if let Some(held_ps) = held {
-                    remote_poses.insert(*id, held_ps);
-                }
-                remote_provenance.insert(*id, provenance);
-            }
-        }
+        let (ps, provenance) = match net.remote_proxy.0.interpolate_at(*id, render_time_ms) {
+            ProxySample::Pose { ps, provenance } => (ps, provenance),
+            ProxySample::Starved { held: Some(ps), provenance } => (ps, provenance),
+            ProxySample::Starved { held: None, .. } => continue,
+        };
+        let sample_time = match provenance.outcome {
+            crate::PresentationSampleOutcome::Exact { snapshot }
+            | crate::PresentationSampleOutcome::Starved { held_snapshot: Some(snapshot), .. } =>
+                snapshot.0 as i32 * AUTHORITY_MS,
+            crate::PresentationSampleOutcome::Interpolated { .. } => provenance.effective_time.0,
+            crate::PresentationSampleOutcome::Starved { held_snapshot: None, .. } =>
+                unreachable!("a timeline.proxy pose always has a source snapshot"),
+        };
+        remote_poses.insert(*id, (ps, sample_time));
     }
 
-    if archived && let Some(seat) = remote_poses.remove(&local) {
+    if archived && let Some((seat, _)) = remote_poses.remove(&local) {
         predicted = seat;
     }
     for entry in net.centity_slots.iter_entries_mut() {
@@ -2070,28 +2029,13 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
         runtime.presented_player = None;
         if runtime.pose_e_type as i32 == entity_iw4::ET_PLAYER
             && let Ok(number) = u32::try_from(runtime.next_state.client_num)
-            && let Some(ps) = remote_poses.get(&sim::ClientId(number))
+            && let Some((ps, sample_time)) = remote_poses.get(&sim::ClientId(number))
         {
             runtime.origin = ps.origin;
             runtime.angles = ps.viewangles;
-            let provenance = remote_provenance[&sim::ClientId(number)];
-            let sample_time = match provenance.outcome {
-                crate::PresentationSampleOutcome::Exact { snapshot }
-                | crate::PresentationSampleOutcome::Starved {
-                    held_snapshot: Some(snapshot),
-                    ..
-                } => snapshot.0 as i32 * AUTHORITY_MS,
-                crate::PresentationSampleOutcome::Interpolated { .. } => {
-                    provenance.effective_time.0
-                }
-                crate::PresentationSampleOutcome::Starved {
-                    held_snapshot: None,
-                    ..
-                } => unreachable!("a timeline.proxy pose always has a source snapshot"),
-            };
             runtime.presented_player = Some((
                 crate::player_state_to_entity_state(sim::ClientId(number), ps),
-                sample_time,
+                *sample_time,
             ));
         } else {
             runtime.present_pose(body_time_ms);
@@ -2107,7 +2051,7 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
             .offset_for_pm_type(predicted.pm_type)
     };
     net.presented
-        .publish_proxied(snap_arc, local, predicted, remote_poses, remote_provenance);
+        .publish_proxied(snap_arc, local, predicted, remote_poses.into_iter().map(|(id, (ps, _))| (id, ps)));
     net.presented.set_view_offset(view_offset);
     net.presented.set_snapshot_interpolation(
         interpolation_previous,

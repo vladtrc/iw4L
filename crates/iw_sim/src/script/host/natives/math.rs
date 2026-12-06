@@ -29,11 +29,11 @@ fn nearest_on_segment(a: [f32; 3], b: [f32; 3], point: [f32; 3]) -> [f32; 3] {
 
 pub fn random(world: &mut World) -> u32 {
     let runtime = &mut world.round_script;
-    let mut x = runtime.rng;
+    let mut x = runtime.vm.rng;
     x ^= x << 13;
     x ^= x >> 17;
     x ^= x << 5;
-    runtime.rng = x;
+    runtime.vm.rng = x;
     x
 }
 
@@ -297,7 +297,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             };
             let keys: Vec<_> = world
                 .round_script
-                .arrays
+                .vm.arrays
                 .get(id)
                 .ok_or("invalid array reference")?
                 .keys()

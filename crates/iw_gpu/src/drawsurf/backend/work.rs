@@ -31,14 +31,31 @@ fn group_runs<T, F>(
     out
 }
 
-pub fn draw_surf_list_work_shadow(lists: &ShadowGeometryStreams) -> ShadowDrawListWork {
-    let world_flushes = group_runs(&lists.world, |e| e.sort_key, |run, base| {
-        let mut rows = tess_triangles_list_generic(run, |_, _| false);
-        for row in &mut rows {
-            row.entry_start += base;
-        }
-        rows
-    });
+pub fn draw_surf_list_work_shadow(
+    lists: &ShadowGeometryStreams,
+    independent_world_bounds: bool,
+) -> ShadowDrawListWork {
+    let world_flushes = if independent_world_bounds {
+        // Every GPU sun candidate needs its own authored surface domain.
+        // Combining owners would either lose bounds or admit hidden casters.
+        lists.world.iter().enumerate().map(|(i, span)| TrianglesListFlush {
+            vertex_count: span.vertex_count,
+            base_index: span.base_index,
+            tri_count: span.tri_count,
+            rebind_streams: true,
+            first_vertex: span.first_vertex,
+            entry_start: i as u32,
+            entry_count: 1,
+        }).collect()
+    } else {
+        group_runs(&lists.world, |e| e.sort_key, |run, base| {
+            let mut rows = tess_triangles_list_generic(run, |_, _| false);
+            for row in &mut rows {
+                row.entry_start += base;
+            }
+            rows
+        })
+    };
     let smodel_skinned_flushes = group_runs(&lists.smodel_skinned, |e| e.setup_key, |run, base| {
         let mut rows = Vec::<SmodelRigidFlush>::new();
         let mut end = None;

@@ -1,4 +1,5 @@
 use std::sync::Arc;
+use asset_transport::cooked_bundle::{MappedCache, ProductReference};
 
 use wgpu_types::{
     Extent3d, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureDataOrder, TextureDescriptor,
@@ -10,15 +11,11 @@ use wgpu_types::{
 #[derive(Clone, Debug)]
 enum TexelBacking {
     Owned(Arc<Vec<u8>>),
-    Mapped(asset_transport::cooked_bundle::MappedCache),
-    Cooked(asset_transport::cooked_bundle::CookedRows<u8>),
+    Mapped(MappedCache),
 }
 
 #[derive(Clone, Debug)]
-pub struct SharedTexels {
-    backing: TexelBacking,
-    offset: usize,
-}
+pub struct SharedTexels(TexelBacking);
 
 impl Default for SharedTexels {
     fn default() -> Self { Vec::new().into() }
@@ -26,20 +23,21 @@ impl Default for SharedTexels {
 
 impl SharedTexels {
     pub fn from_cooked(rows: asset_transport::cooked_bundle::CookedRows<u8>) -> Self {
-        Self { backing: TexelBacking::Cooked(rows), offset: 0 }
+        if let Some(mapped) = rows.mapped() {
+            Self(TexelBacking::Mapped(mapped.clone()))
+        } else {
+            rows.as_slice().to_vec().into()
+        }
     }
 
-    pub(crate) fn from_mapped(
-        map: asset_transport::cooked_bundle::MappedCache,
-        offset: usize,
-    ) -> Option<Self> {
-        (offset <= map.len()).then_some(Self { backing: TexelBacking::Mapped(map), offset })
+    pub(crate) fn from_mapped(map: MappedCache, offset: usize) -> Option<Self> {
+        Some(Self(TexelBacking::Mapped(map.view(offset..map.len())?)))
     }
 }
 
 impl From<Vec<u8>> for SharedTexels {
     fn from(buf: Vec<u8>) -> Self {
-        Self { backing: TexelBacking::Owned(Arc::new(buf)), offset: 0 }
+        Self(TexelBacking::Owned(Arc::new(buf)))
     }
 }
 
@@ -50,23 +48,20 @@ impl AsRef<[u8]> for SharedTexels {
 impl std::ops::Deref for SharedTexels {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
-        let bytes: &[u8] = match &self.backing {
+        match &self.0 {
             TexelBacking::Owned(buf) => buf,
             TexelBacking::Mapped(map) => map,
-            TexelBacking::Cooked(rows) => rows,
-        };
-        &bytes[self.offset..]
+        }
     }
 }
 
 impl std::ops::DerefMut for SharedTexels {
     fn deref_mut(&mut self) -> &mut [u8] {
-        if !matches!(self.backing, TexelBacking::Owned(_)) {
-            self.backing = TexelBacking::Owned(Arc::new(self.to_vec()));
-            self.offset = 0;
+        if !matches!(self.0, TexelBacking::Owned(_)) {
+            self.0 = TexelBacking::Owned(Arc::new(self.to_vec()));
         }
-        let TexelBacking::Owned(buf) = &mut self.backing else { unreachable!() };
-        &mut Arc::make_mut(buf)[self.offset..]
+        let TexelBacking::Owned(buf) = &mut self.0 else { unreachable!() };
+        Arc::make_mut(buf).as_mut_slice()
     }
 }
 
@@ -85,26 +80,34 @@ pub struct TextureData {
     pub high_mip_cache_key: Option<Arc<str>>,
 }
 
+fn is_texel_product(kind: &str) -> bool {
+    matches!(kind, "mips" | "mip_tail" | "cubemap" | "world_geometry" | "texel_payload" | "typed_rows")
+}
+
 impl serde::Serialize for SharedTexels {
     fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
         let bytes: &[u8] = self;
-        let key = blake3::hash(bytes).to_hex().to_string();
-        if !bytes.is_empty() && asset_transport::cooked_bundle::MappedCache::open("texel_payload", &key).is_none() {
-            asset_transport::cache_put("texel_payload", &key, bytes).map_err(serde::ser::Error::custom)?;
+        if bytes.is_empty() {
+            return serde::Serialize::serialize(&None::<ProductReference>, s);
         }
-        serde::Serialize::serialize(&(key, bytes.len() as u64), s)
+        let reference = if let TexelBacking::Mapped(map) = &self.0
+            && let Some(reference) = ProductReference::mapped(map, is_texel_product)
+        {
+            reference
+        } else {
+            ProductReference::content_addressed("texel_payload", bytes).map_err(serde::ser::Error::custom)?
+        };
+        serde::Serialize::serialize(&Some(reference), s)
     }
 }
+
 impl<'de> serde::Deserialize<'de> for SharedTexels {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (key, len) = <(String, u64) as serde::Deserialize>::deserialize(d)?;
-        if len == 0 { return Ok(Self::default()); }
-        let mapped = asset_transport::cooked_bundle::MappedCache::open("texel_payload", &key)
-            .ok_or_else(|| serde::de::Error::custom("missing cooked texels"))?;
-        if mapped.len() as u64 != len || blake3::hash(&mapped).to_hex().as_str() != key {
-            return Err(serde::de::Error::custom("cooked texel checksum"));
-        }
-        Ok(Self { backing: TexelBacking::Mapped(mapped), offset: 0 })
+        let Some(reference) = <Option<ProductReference> as serde::Deserialize>::deserialize(d)? else {
+            return Ok(Self::default());
+        };
+        let mapped = reference.open(is_texel_product).map_err(serde::de::Error::custom)?;
+        Ok(Self(TexelBacking::Mapped(mapped)))
     }
 }
 
@@ -136,16 +139,60 @@ impl serde::Serialize for TextureData {
 }
 impl<'de> serde::Deserialize<'de> for TextureData {
     fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
-        let (metadata, data) = <(TextureMetadata, Option<SharedTexels>) as serde::Deserialize>::deserialize(d)?;
-        Ok(Self {
-            data,
+        // SharedTexels serializes as Option<ProductReference>; keep that
+        // reference until choosing the runtime mip residency policy. A full
+        // golden/cook snapshot must not force full-resolution gameplay upload.
+        let (metadata, reference) = <(TextureMetadata, Option<Option<ProductReference>>) as serde::Deserialize>::deserialize(d)?;
+        let mut image = Self {
+            data: None,
             data_order: metadata.order,
             texture_descriptor: metadata.descriptor.map_label_and_view_formats(|_| None, |_| &[] as &'static [TextureFormat]),
             sampler: metadata.sampler.map(|row| row.map_label(|_| None)),
             texture_view_descriptor: metadata.view.map(|row| row.map_label(|_| None)),
             retain_cpu: metadata.retain_cpu,
             high_mip_cache_key: metadata.high_mip_cache_key,
-        })
+        };
+        image.data = match reference {
+            None => None,
+            Some(None) => Some(SharedTexels::default()),
+            Some(Some(reference)) => {
+                let desc = &image.texture_descriptor;
+                let max_dim = crate::material_images::snapshot_tail_max_dim();
+                if asset_transport::iwpack::selected_pack_active()
+                    && reference.range.kind.as_ref() == "mips"
+                    && max_dim != 0
+                    && desc.dimension == TextureDimension::D2
+                    && desc.size.depth_or_array_layers == 1
+                    && desc.mip_level_count > 1
+                    && desc.size.width.max(desc.size.height) > max_dim
+                    && !image.retain_cpu
+                    && image.texture_view_descriptor.is_none()
+                    && image.high_mip_cache_key.is_none()
+                    && let Some(tail) = crate::material_images::snapshot_mip_tail(
+                        &reference.range.key, desc.format, image.sampler.clone(),
+                    )
+                {
+                    let tail_desc = &tail.texture_descriptor;
+                    let shift = desc.mip_level_count.checked_sub(tail_desc.mip_level_count)
+                        .filter(|&shift| shift > 0 && shift < 32)
+                        .ok_or_else(|| serde::de::Error::custom("invalid snapshot mip tail levels"))?;
+                    if tail_desc.size.width != (desc.size.width >> shift).max(1)
+                        || tail_desc.size.height != (desc.size.height >> shift).max(1)
+                    {
+                        return Err(serde::de::Error::custom("snapshot mip tail layout mismatch"));
+                    }
+                    image.texture_descriptor.size = tail_desc.size;
+                    image.texture_descriptor.mip_level_count = tail_desc.mip_level_count;
+                    image.sampler = tail.sampler;
+                    image.high_mip_cache_key = tail.high_mip_cache_key;
+                    tail.data
+                } else {
+                    let mapped = reference.open(is_texel_product).map_err(serde::de::Error::custom)?;
+                    Some(SharedTexels(TexelBacking::Mapped(mapped)))
+                }
+            }
+        };
+        Ok(image)
     }
 }
 

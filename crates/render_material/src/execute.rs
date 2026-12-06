@@ -6,7 +6,7 @@ use dpvs_iw4::GfxDrawSurf;
 use crate::catalog::{fnv1a64, fnv1a64_more};
 use crate::prepared::{
     PackedCodeArg, PackedLocalBanks, PackedLocalSamplers, PreparedArgBelts, PreparedMaterialTable,
-    PreparedTechnique,
+    PreparedPass, PreparedTechnique,
 };
 use crate::{
     CatalogBuildError, CodeSourceLookup, CompiledPassState, MaterialAssetId, MaterialGenerationId,
@@ -63,7 +63,7 @@ impl ExecutablePass {
 #[derive(Clone, Debug)]
 pub struct MaterialExecution {
     pub vertex_type: u8,
-    shell: Arc<StableMaterialShell>,
+    shell: MaterialPassRows,
     code_constants: Vec<PackedCodeConstants>,
     code_samplers: Vec<PackedCodeSamplers>,
 }
@@ -434,60 +434,7 @@ pub fn resolve_material_technique(
     Ok((material, technique))
 }
 
-pub fn world_tess_vertex_type(
-    catalog: &RuntimeMaterialCatalog,
-    key: MaterialDrawKey,
-    tech_type: TechType,
-) -> u8 {
-    match resolve_material_technique(catalog, key, tech_type) {
-        Ok((material, technique)) => {
-            let authored = world_vert_decl_from_resolved(catalog, material, technique);
-            if authored == asset_iw4::vertex_decl::WORLD_VERTEX_TYPE
-                && technique_routes_optional_source(catalog, technique)
-            {
-                asset_iw4::vertex_decl::WORLD_VERTEX_TYPE.saturating_add(1)
-            } else {
-                authored
-            }
-        }
-        Err(_) => asset_iw4::vertex_decl::WORLD_VERTEX_TYPE,
-    }
-}
-
-pub fn world_tess_vertex_type_authored(
-    catalog: &RuntimeMaterialCatalog,
-    key: MaterialDrawKey,
-    tech_type: TechType,
-) -> u8 {
-    match resolve_material_technique(catalog, key, tech_type) {
-        Ok((material, technique)) => world_vert_decl_from_resolved(catalog, material, technique),
-        Err(_) => asset_iw4::vertex_decl::WORLD_VERTEX_TYPE,
-    }
-}
-
-fn world_vert_decl_from_resolved(
-    catalog: &RuntimeMaterialCatalog,
-    material: &RuntimeMaterial,
-    technique: &RuntimeTechnique,
-) -> u8 {
-    let set_id = match material.remap {
-        RemapResolution::SelfSet => material.local_technique_set,
-        RemapResolution::Resolved(set) => set,
-        RemapResolution::Missing { .. } | RemapResolution::Cycle { .. } => {
-            return asset_iw4::vertex_decl::WORLD_VERTEX_TYPE;
-        }
-    };
-    catalog
-        .parts()
-        .technique_sets
-        .get(set_id.0 as usize)
-        .map(|set| {
-            asset_iw4::vertex_decl::world_vert_decl_type(technique.flags, set.world_vert_format)
-        })
-        .unwrap_or(asset_iw4::vertex_decl::WORLD_VERTEX_TYPE)
-}
-
-fn technique_routes_optional_source(
+pub(crate) fn technique_routes_optional_source(
     catalog: &RuntimeMaterialCatalog,
     technique: &RuntimeTechnique,
 ) -> bool {
@@ -501,10 +448,6 @@ fn technique_routes_optional_source(
         return false;
     };
     decl.routed().iter().any(|route| route[0] >= 5)
-}
-
-pub fn smodel_tess_vertex_type(_stream: Option<lighting_iw4::SmodelSurfPath>) -> u8 {
-    asset_iw4::vertex_decl::PACKED_VERTEX_TYPE
 }
 
 fn missing_prepared_technique(
@@ -663,23 +606,6 @@ fn resolve_pass_code_into(
     )
 }
 
-fn resolve_pass_code(
-    belts: &PreparedArgBelts,
-    code_sources: &impl CodeSourceLookup,
-    pass_index: u8,
-) -> Result<(PackedCodeConstants, PackedCodeSamplers), MaterialRefusal> {
-    let mut constants = PackedCodeConstants::default();
-    let mut samplers = PackedCodeSamplers::default();
-    resolve_pass_code_into(
-        belts,
-        code_sources,
-        pass_index,
-        &mut constants,
-        &mut samplers,
-    )?;
-    Ok((constants, samplers))
-}
-
 fn validate_prepared_generation(
     catalog: &RuntimeMaterialCatalog,
     prepared: &PreparedMaterialTable,
@@ -728,6 +654,99 @@ pub fn draw_binds_code_texture(
     Ok(prepared_tech.binds_code_texture(index))
 }
 
+/// A typed view of the prepared technique's immutable pass rows. The rows
+/// are shared with PreparedMaterialTable, not copied into a per-worker cache.
+#[derive(Clone, Debug)]
+pub struct MaterialPassRows {
+    generation_id: MaterialGenerationId,
+    vertex_type: u8,
+    passes: Arc<[PreparedPass]>,
+    pub code_constant_mask: u128,
+}
+
+impl MaterialPassRows {
+    pub fn passes(&self) -> &[PreparedPass] {
+        &self.passes
+    }
+
+
+}
+
+#[derive(Clone, Copy)]
+pub enum MaterialVertexType {
+    Fixed(u8),
+    World,
+    AuthoredWorld,
+}
+
+impl MaterialVertexType {
+    fn select(self, prepared: &PreparedTechnique) -> u8 {
+        match self {
+            Self::Fixed(vertex_type) => vertex_type,
+            Self::World => prepared.world_vertex_type,
+            Self::AuthoredWorld => prepared.authored_world_vertex_type,
+        }
+    }
+}
+
+pub fn prepared_material_rows(
+    catalog: &RuntimeMaterialCatalog,
+    prepared: &PreparedMaterialTable,
+    key: MaterialDrawKey,
+    tech_type: TechType,
+    vertex: MaterialVertexType,
+) -> Result<MaterialPassRows, MaterialRefusal> {
+    validate_prepared_generation(catalog, prepared)?;
+    let material = resolve_sorted_material(catalog, key)?;
+    if let Some(prepared_tech) = prepared.technique(material.asset_id, tech_type)
+        && let Some(vertex_bit) = 1u16.checked_shl(u32::from(vertex.select(prepared_tech)))
+        && prepared_tech.admitted_vertices & vertex_bit != 0
+    {
+        return Ok(MaterialPassRows {
+            generation_id: catalog.generation_id(),
+            vertex_type: vertex.select(prepared_tech),
+            passes: Arc::clone(&prepared_tech.passes),
+            code_constant_mask: prepared_tech.code_constant_mask,
+        });
+    }
+    // Only refused rows need the raw authored metadata to report the exact reason.
+    let (material, technique) = resolve_material_technique(catalog, key, tech_type)?;
+    let prepared_tech = prepared
+        .technique(material.asset_id, tech_type)
+        .ok_or_else(|| missing_prepared_technique(material, technique, tech_type))?;
+    let vertex_type = vertex.select(prepared_tech);
+    for (index, pass) in technique.passes.iter().enumerate() {
+        let pass_index = u8::try_from(index)
+            .map_err(|_| MaterialRefusal::PassIndexOverflow { pass_index: index })?;
+        let pair = pass.shader_pair.ok_or(MaterialRefusal::ShaderProgramMissing { pass_index })?;
+        let prepared_pass = prepared_tech.passes.get(index)
+            .ok_or(MaterialRefusal::UnsupportedShaderPair { pass_index, pair })?;
+        if prepared_pass.port.get(usize::from(vertex_type)).copied().flatten().is_none() {
+            return Err(MaterialRefusal::UnsupportedShaderPair { pass_index, pair });
+        }
+        let state = prepared_pass.state;
+        if let Some(fields) = state.unsupported_host_fields() {
+            let [word0, word1] = state.authored_words();
+            return Err(MaterialRefusal::UnsupportedState { pass_index, fields, word0, word1 });
+        }
+        if prepared_pass.belts.is_none() {
+            return Err(MaterialRefusal::PassArgCountMismatch {
+                pass_index,
+                per_prim: pass.per_prim_arg_count,
+                per_obj: pass.per_obj_arg_count,
+                stable: pass.stable_arg_count,
+                arguments: pass.arguments.len(),
+            });
+        }
+    }
+    Ok(MaterialPassRows {
+        generation_id: catalog.generation_id(),
+        vertex_type,
+        passes: Arc::clone(&prepared_tech.passes),
+        code_constant_mask: prepared_tech.code_constant_mask,
+    })
+}
+
 pub fn execute_material(
     catalog: &RuntimeMaterialCatalog,
     prepared: &PreparedMaterialTable,
@@ -736,133 +755,14 @@ pub fn execute_material(
     tech_type: TechType,
     vertex_type: u8,
 ) -> Result<MaterialExecution, MaterialRefusal> {
-    validate_prepared_generation(catalog, prepared)?;
-    let (material, technique) = resolve_material_technique(catalog, key, tech_type)?;
-    let prepared_tech = prepared
-        .technique(material.asset_id, tech_type)
-        .ok_or_else(|| missing_prepared_technique(material, technique, tech_type))?;
-    let mut shell_passes = Vec::with_capacity(technique.passes.len());
-    let mut code_constants = Vec::with_capacity(technique.passes.len());
-    let mut code_samplers = Vec::with_capacity(technique.passes.len());
-
-    for (index, pass) in technique.passes.iter().enumerate() {
-        let pass_index = u8::try_from(index)
-            .map_err(|_| MaterialRefusal::PassIndexOverflow { pass_index: index })?;
-        let pair = pass
-            .shader_pair
-            .ok_or(MaterialRefusal::ShaderProgramMissing { pass_index })?;
-        let prepared_pass = prepared_tech
-            .passes
-            .get(index)
-            .ok_or(MaterialRefusal::UnsupportedShaderPair { pass_index, pair })?;
-        let port_id = prepared_pass
-            .port
-            .get(usize::from(vertex_type))
-            .copied()
-            .flatten()
-            .ok_or(MaterialRefusal::UnsupportedShaderPair { pass_index, pair })?;
-        let state = prepared_pass.state;
-        let load_bits = state.authored_words();
-        if let Some(fields) = state.unsupported_host_fields() {
-            return Err(MaterialRefusal::UnsupportedState {
-                pass_index,
-                fields,
-                word0: load_bits[0],
-                word1: load_bits[1],
-            });
-        }
-        let Some(belts) = prepared_pass.belts.as_ref() else {
-            return Err(MaterialRefusal::PassArgCountMismatch {
-                pass_index,
-                per_prim: pass.per_prim_arg_count,
-                per_obj: pass.per_obj_arg_count,
-                stable: pass.stable_arg_count,
-                arguments: pass.arguments.len(),
-            });
-        };
-        let belts = Arc::clone(belts);
-        let (pass_constants, pass_samplers) = resolve_pass_code(&belts, code_sources, pass_index)?;
-        let local_banks = prepared_pass
-            .local_banks
-            .get(usize::from(vertex_type))
-            .cloned()
-            .flatten();
-        let local_samplers = prepared_pass.local_samplers.clone();
-        shell_passes.push(StablePassShell {
-            pass_index,
-            port: port_id,
-            shader_pair: pair,
-            state,
-            local_banks,
-            local_samplers,
-            belts,
-        });
-        code_constants.push(pass_constants);
-        code_samplers.push(pass_samplers);
-    }
-
-    Ok(MaterialExecution {
-        vertex_type,
-        shell: Arc::new(StableMaterialShell {
-            generation_id: catalog.generation_id(),
-            vertex_type,
-            passes: shell_passes,
-        }),
-        code_constants,
-        code_samplers,
-    })
-}
-
-#[derive(Clone, Debug)]
-pub struct StablePassShell {
-    pass_index: u8,
-    port: PortId,
-    shader_pair: RuntimeShaderPair,
-    state: CompiledPassState,
-    local_banks: Option<Arc<PackedLocalBanks>>,
-    local_samplers: Option<Arc<PackedLocalSamplers>>,
-    belts: Arc<PreparedArgBelts>,
-}
-
-#[derive(Clone, Debug)]
-pub struct StableMaterialShell {
-    generation_id: crate::MaterialGenerationId,
-    vertex_type: u8,
-    passes: Vec<StablePassShell>,
-}
-
-impl StableMaterialShell {
-    pub fn passes(&self) -> &[StablePassShell] {
-        &self.passes
-    }
-}
-
-impl StablePassShell {
-    pub fn state(&self) -> CompiledPassState {
-        self.state
-    }
-    pub fn bind<'a>(
-        &'a self,
-        constants: &'a PackedCodeConstants,
-        samplers: &'a PackedCodeSamplers,
-    ) -> ExecutablePassView<'a> {
-        ExecutablePassView {
-            pass_index: self.pass_index,
-            port: self.port,
-            shader_pair: self.shader_pair,
-            state: self.state,
-            local_banks: self.local_banks.as_ref(),
-            local_samplers: self.local_samplers.as_ref(),
-            code_constants: &constants.lanes,
-            code_samplers: &samplers.lanes,
-            code_constant_id: constants.id,
-            code_sampler_id: samplers.id,
-        }
-    }
+    let rows = prepared_material_rows(catalog, prepared, key, tech_type, MaterialVertexType::Fixed(vertex_type))?;
+    let mut execution = MaterialExecution::vacant();
+    execution.rebind_into(&rows, catalog, code_sources)?;
+    Ok(execution)
 }
 
 pub fn rebind_stable_material(
-    shell: &Arc<StableMaterialShell>,
+    shell: &MaterialPassRows,
     catalog: &RuntimeMaterialCatalog,
     code_sources: &impl CodeSourceLookup,
 ) -> Result<MaterialExecution, MaterialRefusal> {
@@ -872,24 +772,15 @@ pub fn rebind_stable_material(
 }
 
 impl MaterialExecution {
-    fn vacant_shell() -> Arc<StableMaterialShell> {
-        use std::sync::OnceLock;
-        static VACANT: OnceLock<Arc<StableMaterialShell>> = OnceLock::new();
-        VACANT
-            .get_or_init(|| {
-                Arc::new(StableMaterialShell {
-                    generation_id: crate::MaterialGenerationId::default(),
-                    vertex_type: 0,
-                    passes: Vec::new(),
-                })
-            })
-            .clone()
-    }
-
     pub fn vacant() -> Self {
         Self {
             vertex_type: 0,
-            shell: Self::vacant_shell(),
+            shell: MaterialPassRows {
+                generation_id: MaterialGenerationId::default(),
+                vertex_type: 0,
+                passes: Arc::from([]),
+                code_constant_mask: 0,
+            },
             code_constants: Vec::new(),
             code_samplers: Vec::new(),
         }
@@ -902,15 +793,13 @@ impl MaterialExecution {
     pub fn release_code_rows(&mut self) {
         for constants in &mut self.code_constants {
             constants.lanes.clear();
-            constants.refresh_id();
         }
         for samplers in &mut self.code_samplers {
             samplers.lanes.clear();
-            samplers.id = hash_packed_code_lanes(&samplers.lanes);
         }
     }
 
-    pub fn shell_arc(&self) -> &Arc<StableMaterialShell> {
+    pub fn pass_rows(&self) -> &MaterialPassRows {
         &self.shell
     }
 
@@ -922,7 +811,18 @@ impl MaterialExecution {
         let pass = self.shell.passes.get(index)?;
         let constants = self.code_constants.get(index)?;
         let samplers = self.code_samplers.get(index)?;
-        Some(pass.bind(constants, samplers))
+        Some(ExecutablePassView {
+            pass_index: u8::try_from(index).ok()?,
+            port: pass.port.get(usize::from(self.vertex_type)).copied().flatten()?,
+            shader_pair: pass.shader_pair?,
+            state: pass.state,
+            local_banks: pass.local_banks.get(usize::from(self.vertex_type))?.as_ref(),
+            local_samplers: pass.local_samplers.as_ref(),
+            code_constants: &constants.lanes,
+            code_samplers: &samplers.lanes,
+            code_constant_id: constants.id,
+            code_sampler_id: samplers.id,
+        })
     }
 
     pub fn iter_passes(&self) -> impl Iterator<Item = ExecutablePassView<'_>> + '_ {
@@ -931,7 +831,7 @@ impl MaterialExecution {
 
     pub fn rebind_into(
         &mut self,
-        shell: &Arc<StableMaterialShell>,
+        shell: &MaterialPassRows,
         catalog: &RuntimeMaterialCatalog,
         code_sources: &impl CodeSourceLookup,
     ) -> Result<(), MaterialRefusal> {
@@ -943,9 +843,7 @@ impl MaterialExecution {
             });
         }
         self.vertex_type = shell.vertex_type;
-        if !Arc::ptr_eq(&self.shell, shell) {
-            self.shell = Arc::clone(shell);
-        }
+        self.shell = shell.clone();
         let n = shell.passes.len();
         if self.code_constants.len() > n {
             self.code_constants.truncate(n);
@@ -956,18 +854,11 @@ impl MaterialExecution {
             self.code_samplers.push(PackedCodeSamplers::default());
         }
         for (index, pass) in shell.passes.iter().enumerate() {
-            if let Some(fields) = pass.state.unsupported_host_fields() {
-                return Err(MaterialRefusal::UnsupportedState {
-                    pass_index: pass.pass_index,
-                    fields,
-                    word0: pass.state.authored_words()[0],
-                    word1: pass.state.authored_words()[1],
-                });
-            }
+            // MaterialPassRows is admitted by prepared_material_rows.
             resolve_pass_code_into(
-                &pass.belts,
+                pass.belts.as_ref().expect("admitted pass belts"),
                 code_sources,
-                pass.pass_index,
+                index as u8,
                 &mut self.code_constants[index],
                 &mut self.code_samplers[index],
             )?;

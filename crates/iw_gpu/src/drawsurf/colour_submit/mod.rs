@@ -52,7 +52,7 @@ use super::texture_table::{
 };
 use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
 use crate::diag::render_frame_diag::{GPU_SPAN_COLOUR, GPU_SPAN_SPOT, GPU_SPAN_SUN};
-use crate::drawsurf::backend::{MaterialExecView, MaterialRunExecutor};
+use crate::drawsurf::backend::{MaterialExecView, MaterialDrawExecutor};
 use asset_iw4::{D3DCMP_ALWAYS, D3DCMP_EQUAL, D3DCMP_LESS, D3DCMP_LESSEQUAL};
 use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 use render_frame::{
@@ -101,7 +101,6 @@ mod record;
 mod residency;
 mod skinning;
 mod smodel_skinned;
-mod sun_indirect;
 
 struct SkinningDispatch<'w> {
     skin: &'w mut skinning::SkinGpu,
@@ -211,7 +210,6 @@ struct ExactColourPortGpu {
     constants_layout: gpu_core::pipeline::BindingLayout,
     textures_layout: gpu_core::pipeline::BindingLayout,
     vertex_buffers: Vec<VertexBufferLayout>,
-    clipped_sources: [std::sync::OnceLock<Arc<d3d9_sm3::PassWgsl>>; 2],
     port: super::AdmittedExactPort,
 }
 
@@ -232,6 +230,8 @@ pub(super) struct ExactPipelineKickCache {
     generation: Option<MaterialGenerationId>,
     views: Vec<(TextureFormat, u32)>,
     demand_revision: u64,
+    mark_materials: Arc<std::collections::HashSet<u16>>,
+    sources_released: bool,
     portal_mode: Option<d3d9_sm3::ExitClipMode>,
 }
 
@@ -302,19 +302,9 @@ fn exact_pipeline_plan(
     let depth_to_colour = port.port.abi().depth_to_colour;
     let source = if let Some(mode) = key.exit_clip {
         let index = usize::from(mode == d3d9_sm3::ExitClipMode::FragmentDiscard);
-        let module = port.clipped_sources[index]
-            .get_or_init(|| {
-                Arc::new(
-                    port.port
-                        .lowering
-                        .lower_exit_clip(port.port.abi(), mode)
-                        .expect("admitted material supports exit clipping"),
-                )
-            })
-            .clone();
-        ExactModuleSource::Clipped(module)
+        port.port.clipped[index].as_ref().and_then(render_frame::CompiledShaderVariant::resolve).expect("admitted material supports cooked exit clipping")
     } else {
-        ExactModuleSource::Port(port.port.shared_module())
+        port.port.shared_module()
     };
     let effect_depth = !key.forward_z;
     let mut fragment_entry = exact_fragment_entry(
@@ -714,9 +704,6 @@ fn is_viewmodel_colour_draw(kind: &RetainedDrawKind, key: u64) -> bool {
     depth_range_type_for_draw(kind, key) == GFX_DEPTH_RANGE_VIEWMODEL
 }
 
-fn viewmodel_colour_submits_when_pipelines_ready(any_viewmodel_pipeline_not_ready: bool) -> bool {
-    !any_viewmodel_pipeline_not_ready
-}
 
 fn sun_shadow_view_missing(view_ready: bool, binds_sun_shadow: bool) -> bool {
     binds_sun_shadow && !view_ready
@@ -960,12 +947,7 @@ fn identity_placement_kind(kind: &RetainedDrawKind) -> bool {
 }
 
 #[derive(Default)]
-struct RunPackCache {
-    serial: u64,
-    exit_clip: Option<d3d9_sm3::ExitClipMode>,
-    passes: Vec<Option<Arc<PassConstantBuffers>>>,
-
-    pipelines: Vec<Option<(usize, ExactPipelineSlot)>>,
+struct ConstantBankIntern {
     intern: HashMap<PackedBankKey, (Arc<PassConstantBuffers>, u32)>,
     intern_stamp: u32,
 }
@@ -1004,20 +986,7 @@ fn intern_packed_bank<E>(
     Ok((packed, false))
 }
 
-impl RunPackCache {
-    fn begin(&mut self, serial: u64, pass_len: usize, exit_clip: Option<d3d9_sm3::ExitClipMode>) {
-        if self.serial != serial || self.exit_clip != exit_clip {
-            self.exit_clip = exit_clip;
-            self.serial = serial;
-            self.passes.clear();
-            self.pipelines.clear();
-        }
-        if self.passes.len() < pass_len {
-            self.passes.resize(pass_len, None);
-            self.pipelines.resize(pass_len, None);
-        }
-    }
-
+impl ConstantBankIntern {
     fn begin_pack_intern_frame(&mut self) {
         self.intern_stamp = self.intern_stamp.wrapping_add(1);
     }
@@ -1029,13 +998,9 @@ impl RunPackCache {
 
     fn pack(
         &mut self,
-        pass_index: usize,
         port: &super::AdmittedExactPort,
         executable: ExecutablePassView<'_>,
     ) -> Result<Arc<PassConstantBuffers>, ConstantPackRefusal> {
-        if let Some(Some(existing)) = self.passes.get(pass_index) {
-            return Ok(Arc::clone(existing));
-        }
         let key = packed_bank_key(
             executable.port,
             executable.local_banks,
@@ -1044,9 +1009,6 @@ impl RunPackCache {
         let (packed, _) = intern_packed_bank(&mut self.intern, self.intern_stamp, key, || {
             port.pack_hit(executable).map(Arc::new)
         })?;
-        if let Some(slot) = self.passes.get_mut(pass_index) {
-            *slot = Some(Arc::clone(&packed));
-        }
         Ok(packed)
     }
 }
@@ -1216,7 +1178,7 @@ struct ExactPrepare<'a> {
     textures: PrepareTextureTables<'a>,
 
     arena: Option<&'a mut ArenaPack>,
-    run_pack: RunPackCache,
+    bank_intern: ConstantBankIntern,
 }
 
 #[derive(Clone, Copy)]
@@ -1434,6 +1396,8 @@ fn push_expanded_world_row_plan(
 
 fn exact_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
     prev.after_scene_resolve == next.after_scene_resolve
+        && prev.shadow_dependencies.sun == next.shadow_dependencies.sun
+        && prev.shadow_dependencies.spot == next.shadow_dependencies.spot
         && prev.tess == next.tess
         && prev.pipeline == next.pipeline
         && prev.port == next.port
@@ -1830,15 +1794,13 @@ impl ExactPrepare<'_> {
     fn prepare_ready_hit(
         &mut self,
         item: &RetainedDrawItem,
-        executor: &MaterialRunExecutor,
+        executor: &MaterialDrawExecutor,
         target: ExactPrepareTarget,
         source_cache: &mut Option<PreparedDrawSource>,
         dependencies: ShadowProductDependencies,
         out: &mut Vec<PreparedExactDraw>,
     ) -> Result<usize, GpuSubmitRefusal> {
         let execution = executor.execution();
-        let run_serial = executor.run_serial();
-        let place_code = executor.place();
         let surface = item.surface_samplers;
         let after_scene_resolve = matches!(self.textures, PrepareTextureTables::SceneShared { .. })
             && (item.camera_region == Some(asset_iw4::CAMERA_REGION_EMISSIVE)
@@ -1932,8 +1894,54 @@ impl ExactPrepare<'_> {
                     }
                 })
         };
-        self.run_pack
-            .begin(run_serial, execution.pass_count(), exit_clip);
+        let static_geometry = &self.extracted.world.static_geometry;
+        let cull_bounds = match kind {
+            RetainedDrawKind::World { surf, run, run_off, .. }
+                if identity_placement_kind(&kind) =>
+            {
+                let rows = &static_geometry.world_draw_rows;
+                if run <= 1 {
+                    if target.forward_z {
+                        static_geometry.world_authored_bounds.get(usize::from(surf))
+                            .copied().filter(|bounds| !bounds.is_cleared()
+                                && bounds.half().iter().all(|v| v.is_finite() && *v >= 0.0)
+                                && bounds.mid().iter().all(|v| v.is_finite()))
+                            .map(|bounds| (bounds.mins(), bounds.maxs()))
+                    } else {
+                        rows.get(usize::from(surf)).and_then(asset_world::StaticDrawRow::bounds)
+                    }
+                } else if !target.forward_z {
+                    // The producer run is a span in the surface-ID table, not
+                    // necessarily consecutive IDs. Every member must contribute
+                    // a valid bound; otherwise leave the whole draw unbounded.
+                    let table = &self.extracted.frame.frame_products.0.world_run_surfs;
+                    let start = run_off as usize;
+                    table.get(start..start.saturating_add(usize::from(run)))
+                        .and_then(|surfs| {
+                            let mut lo = [f32::INFINITY; 3];
+                            let mut hi = [f32::NEG_INFINITY; 3];
+                            for &id in surfs {
+                                let (a, b) = rows.get(usize::from(id))?.bounds()?;
+                                for axis in 0..3 {
+                                    lo[axis] = lo[axis].min(a[axis]);
+                                    hi[axis] = hi[axis].max(b[axis]);
+                                }
+                            }
+                            Some((lo, hi))
+                        })
+                } else {
+                    None
+                }
+            }
+            RetainedDrawKind::Smodel { surface, world_from_local, .. }
+                if tess == ExactTessBind::Smodel =>
+            {
+                static_geometry.smodel_draw_rows.get(surface as usize)
+                    .and_then(asset_world::StaticDrawRow::bounds)
+                    .map(|(lo, hi)| transform_aabb(lo, hi, world_from_local))
+            }
+            _ => None,
+        };
         append_with_rollback(out, |out| {
             for (pass_index, executable) in execution.iter_passes().enumerate() {
                 debug_assert_eq!(
@@ -1941,73 +1949,60 @@ impl ExactPrepare<'_> {
                     "ExecutablePass.port was admitted for a different tess vertex type"
                 );
                 let pipeline_res = self.pipeline_res;
-                let (port_index, pipeline) = match self.run_pack.pipelines.get(pass_index).copied()
-                {
-                    Some(Some(hit)) => hit,
-                    _ => {
-                        let port_index = pipeline_res.by_id.get(&executable.port).copied().ok_or(
-                            GpuSubmitRefusal::NoExactPort {
-                                pair: executable.shader_pair,
-                            },
-                        )?;
-                        let host_state = GfxPassState::from_prepared(executable.state);
-                        let state0 = host_state.apply_change_state_0_host(false);
-                        let state1 = host_state.apply_change_state_1_host();
-                        let color = exact_colour_target_format(target.color, state0.srgb_write);
-                        let key = ExactColourPipelineKey {
-                            target: color,
-                            depth_format: target.depth,
-                            samples: target.samples,
-                            state0,
-                            state1,
-                            port: executable.port,
-                            mark_mesh: tess == ExactTessBind::MarkMesh
-                                && vertex_type == asset_iw4::vertex_decl::PACKED_VERTEX_TYPE,
-                            forward_z: target.forward_z,
-                            portal_stencil: !target.forward_z && self.portal_view.unwrap_or(0) != 0,
-                            exit_clip,
-                        };
-
-                        let Some(pipeline) = self.registry.slot(&key) else {
-                            self.registry.discover(key);
-                            return Err(GpuSubmitRefusal::PipelineNotReady);
-                        };
-                        if !self.registry.is_ready(pipeline) {
-                            return Err(GpuSubmitRefusal::PipelineNotReady);
-                        }
-                        if let Some(slot) = self.run_pack.pipelines.get_mut(pass_index) {
-                            *slot = Some((port_index, pipeline));
-                        }
-                        (port_index, pipeline)
-                    }
+                let port_index = pipeline_res.by_id.get(&executable.port).copied().ok_or(
+                    GpuSubmitRefusal::NoExactPort {
+                        pair: executable.shader_pair,
+                    },
+                )?;
+                let host_state = GfxPassState::from_prepared(executable.state);
+                let state0 = host_state.apply_change_state_0_host(false);
+                let state1 = host_state.apply_change_state_1_host();
+                let color = exact_colour_target_format(target.color, state0.srgb_write);
+                let pipeline_key = ExactColourPipelineKey {
+                    target: color,
+                    depth_format: target.depth,
+                    samples: target.samples,
+                    state0,
+                    state1,
+                    port: executable.port,
+                    mark_mesh: tess == ExactTessBind::MarkMesh
+                        && vertex_type == asset_iw4::vertex_decl::PACKED_VERTEX_TYPE,
+                    forward_z: target.forward_z,
+                    portal_stencil: !target.forward_z && self.portal_view.unwrap_or(0) != 0,
+                    exit_clip,
                 };
+
+                let Some(pipeline) = self.registry.slot(&pipeline_key) else {
+                    diag::warn_once!(World, "material pipeline absent from cooked admission: {pipeline_key:?}");
+                    return Err(GpuSubmitRefusal::PipelineNotReady);
+                };
+                if !self.registry.is_ready(pipeline) {
+                    return Err(GpuSubmitRefusal::PipelineNotReady);
+                }
                 let port_gpu = &pipeline_res.ports[port_index];
                 let texture_slots =
                     self.bind_hit_textures(executable, surface, after_scene_resolve)?;
                 // Shadow placement is applied after preparation, independently for each
-                // light and object. Its unplaced banks belong to the material run.
-                let unplaced_shadow = matches!(self.textures, PrepareTextureTables::Shadow { .. })
-                    && place_code.is_none();
+                // light and object. Its unplaced banks belong to the prepared draw.
+                let unplaced_shadow = matches!(self.textures, PrepareTextureTables::Shadow { .. });
                 let (constants, constant_base) = if identity_placement_kind(&kind)
                     || unplaced_shadow
                 {
                     let constants = self
-                        .run_pack
-                        .pack(pass_index, &port_gpu.port, executable)
+                        .bank_intern
+                        .pack(&port_gpu.port, executable)
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
                     match self.arena.as_deref_mut() {
                         Some(arena) => (None, Some(arena.base_for(&constants, &texture_slots))),
                         None => (Some(constants), None),
                     }
                 } else if let Some(arena) = self.arena.as_deref_mut() {
-                    let overlay = place_code.and_then(|c| c.pass(pass_index)).unwrap_or(&[]);
                     let base = arena
                         .append_hit(
                             &port_gpu.port,
                             executable,
                             &texture_slots,
                             PlacedConstants {
-                                overlay,
                                 drawsurf_key: key,
                                 execution_pass_index: pass_index as u32,
                                 placement_domain: (u32::from(self.portal_view.unwrap_or(0)) << 16)
@@ -2017,18 +2012,10 @@ impl ExactPrepare<'_> {
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
                     (None, Some(base))
                 } else {
-                    let mut packed = port_gpu
+                    let packed = port_gpu
                         .port
                         .pack_hit(executable)
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
-                    if let Some(overlay) = place_code.and_then(|c| c.pass(pass_index)) {
-                        overlay_packed_code_on_banks(
-                            &mut packed.vertex,
-                            &mut packed.pixel,
-                            overlay,
-                        )
-                        .map_err(GpuSubmitRefusal::ConstantPack)?;
-                    }
                     (Some(Arc::new(packed)), None)
                 };
                 let portal_tag = self
@@ -2038,31 +2025,6 @@ impl ExactPrepare<'_> {
                     (0.0, 1.0)
                 } else {
                     reverse_z_viewport_depth(depth_range_type_for_draw(&kind, key))
-                };
-                let cull_bounds = match kind {
-                    RetainedDrawKind::World { surf, .. }
-                        if identity_placement_kind(&kind) && bsp_surf_count <= 1 =>
-                    {
-                        self.extracted
-                            .world
-                            .static_geometry
-                            .world_draw_rows
-                            .get(usize::from(surf))
-                            .and_then(asset_world::StaticDrawRow::bounds)
-                    }
-                    RetainedDrawKind::Smodel {
-                        surface,
-                        world_from_local,
-                        ..
-                    } if tess == ExactTessBind::Smodel => self
-                        .extracted
-                        .world
-                        .static_geometry
-                        .smodel_draw_rows
-                        .get(surface as usize)
-                        .and_then(asset_world::StaticDrawRow::bounds)
-                        .map(|(lo, hi)| transform_aabb(lo, hi, world_from_local)),
-                    _ => None,
                 };
                 out.push(PreparedExactDraw {
                     slice_clip: slice_clip.clone(),

@@ -169,10 +169,6 @@ impl ClientCommandInbox {
         self.queued.get(&id).map_or(0, VecDeque::len)
     }
 
-    pub fn unique_queue_depth(&self, id: ClientId) -> usize {
-        self.pending(id)
-    }
-
     pub fn backlog_fault(&mut self, id: ClientId, time_ms: i32) -> Option<InputBacklogFault> {
         let queue = self.queued.get(&id)?;
         let sequenced = queue.len() - queue.iter().filter(|(seq, _, _)| seq.is_none()).count();

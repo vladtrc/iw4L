@@ -40,14 +40,6 @@ impl From<FxModelDrawPlan> for PreparedFxModelGeometry {
 pub struct FxModelDrawPlan {
     pub(crate) geometry: Arc<FxModelGeometry>,
     pub(crate) draws: Vec<XModelSurfaceDraw>,
-    pub generated: u32,
-    pub skipped_no_catalog: u32,
-    pub skipped_no_pose: u32,
-    pub skipped_no_lod: u32,
-    pub skipped_culled: u32,
-    pub skipped_no_material: u32,
-    pub skipped_no_lighting: u32,
-    pub skipped_render_fx_flags: u32,
     pub revision: u64,
     pub generation: u64,
     pub revisions: SourceRevisions,
@@ -71,14 +63,6 @@ impl FxModelDrawPlan {
 
     pub fn clear(&mut self) {
         self.draws.clear();
-        self.generated = 0;
-        self.skipped_no_catalog = 0;
-        self.skipped_no_pose = 0;
-        self.skipped_no_lod = 0;
-        self.skipped_culled = 0;
-        self.skipped_no_material = 0;
-        self.skipped_no_lighting = 0;
-        self.skipped_render_fx_flags = 0;
     }
 
     pub fn use_prepared(&mut self, prepared: &PreparedFxModelGeometry) {
@@ -97,14 +81,6 @@ impl FxModelDrawPlan {
         if render_frame::publish_rows(&mut self.draws, &mut staged.draws) || geometry {
             self.revisions.bump_draws();
         }
-        self.generated = staged.generated;
-        self.skipped_no_catalog = staged.skipped_no_catalog;
-        self.skipped_no_pose = staged.skipped_no_pose;
-        self.skipped_no_lod = staged.skipped_no_lod;
-        self.skipped_culled = staged.skipped_culled;
-        self.skipped_no_material = staged.skipped_no_material;
-        self.skipped_no_lighting = staged.skipped_no_lighting;
-        self.skipped_render_fx_flags = staged.skipped_render_fx_flags;
     }
 
     pub fn asset(&self, model_index: usize, lod: u8) -> Option<&FxModelAssetDraw> {
@@ -115,13 +91,7 @@ impl FxModelDrawPlan {
     }
 
     pub fn finalize_lighting(&mut self, resolved: &crate::scene::ResolvedModelLightingTable) {
-        let mut failed =
-            finalize_surface_draws_lighting(resolved, &mut self.draws, &mut self.revisions);
-        if !failed.is_empty() {
-            failed.sort_unstable();
-            failed.dedup();
-            self.skipped_no_lighting = self.skipped_no_lighting.saturating_add(failed.len() as u32);
-        }
+        let _ = finalize_surface_draws_lighting(resolved, &mut self.draws, &mut self.revisions);
     }
 }
 

@@ -31,6 +31,6 @@ pub fn draw_spot_shadow_map(
         render_target_id: plan.render_target_id,
         scissor,
         viewport,
-        work: packed.map(draw_surf_list_work_shadow),
+        work: packed.map(|lists| draw_surf_list_work_shadow(lists, false)),
     }
 }

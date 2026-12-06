@@ -217,8 +217,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             })
         },
     );
-    entity_methods!(registry, set;
-        "weaponlockstart" => |world, receiver, args| {
+    entity_methods!(registry, result;
+        "weaponlockstart" set => |world, receiver, args| {
             let aim = super::guidance::target(world, super::args::arg(args, 0)?, [0.0; 3])?;
             let now = now_ms(world);
             edit_lock(world, receiver, |lock, ps, life| {
@@ -235,7 +235,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             })?;
             sync_script_locks(world);
         },
-        "weaponlockfinalize" => |world, receiver, args| {
+        "weaponlockfinalize" set => |world, receiver, args| {
             let offset = optional(args, 1, vector)?.unwrap_or([0.0; 3]);
             let aim = super::guidance::target(world, super::args::arg(args, 0)?, offset)?;
             let top = optional(args, 2, int)?.unwrap_or(0) != 0;
@@ -251,7 +251,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             })?;
             sync_script_locks(world);
         },
-        "weaponlockfree" => |world, receiver, _| {
+        "weaponlockfree" set => |world, receiver, _| {
             edit_lock(world, receiver, |lock, _, _| {
                 lock.flags &= !(POINT_LOCK | LOCKING | LOCKED | TOP | DIRECT);
                 lock.aim = None;

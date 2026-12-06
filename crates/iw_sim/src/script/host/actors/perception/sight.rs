@@ -296,7 +296,7 @@ fn update_cache(
     }
     if newly_seen && target_is_enemy {
         runtime
-            .pending_notifies
+            .vm.pending_notifies
             .push((Value::Object(id), "enemy_visible".into(), vec![]));
     }
     Ok(())

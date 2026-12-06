@@ -15,17 +15,6 @@ pub enum ClipWorldWinner {
     StaticModel,
 }
 
-impl ClipWorldWinner {
-    pub const fn as_dump(self) -> Option<&'static str> {
-        match self {
-            Self::Open => None,
-            Self::Brush => Some("brush"),
-            Self::Mesh => Some("mesh"),
-            Self::StaticModel => Some("smodel"),
-        }
-    }
-}
-
 pub fn trace_brush_and_mesh<B: BrushView>(
     map: &ClipMapRef<'_, B>,
     mesh: &ClipMeshRef<'_>,

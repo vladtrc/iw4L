@@ -131,7 +131,8 @@ impl CommonSet {
 
 struct CommonFlight {
     pub(super) key: CommonKey,
-    set: async_lock::OnceCell<Option<Arc<CommonSet>>>,
+    selection: u64,
+    set: async_lock::OnceCell<Result<Arc<CommonSet>, String>>,
 }
 
 static COMMON: std::sync::Mutex<Option<Arc<CommonFlight>>> = std::sync::Mutex::new(None);
@@ -151,15 +152,16 @@ impl Drop for FlightGuard {
             *slot = None;
         }
         drop(slot);
-        let _ = flight.set.set_blocking(None);
+        let _ = flight.set.set_blocking(Err(format!("common set for {} was not prepared", flight.key)));
     }
 }
 
-pub(super) async fn ensure_common(key: CommonKey) -> (Arc<CommonSet>, &'static str) {
+pub(super) async fn ensure_common(key: CommonKey) -> Result<(Arc<CommonSet>, &'static str), String> {
+    let selection = asset_transport::iwpack::selection_id();
     let (flight, reach) = {
         let mut slot = COMMON.lock().unwrap_or_else(|poison| poison.into_inner());
         match slot.as_ref() {
-            Some(flight) if flight.key == key => {
+            Some(flight) if flight.key == key && flight.selection == selection => {
                 let reach = if flight.set.get().is_some() {
                     "reused"
                 } else {
@@ -170,6 +172,7 @@ pub(super) async fn ensure_common(key: CommonKey) -> (Arc<CommonSet>, &'static s
             _ => {
                 let flight = Arc::new(CommonFlight {
                     key: key.clone(),
+                    selection,
                     set: async_lock::OnceCell::new(),
                 });
                 if let Some(previous) = slot.replace(Arc::clone(&flight)) {
@@ -180,7 +183,7 @@ pub(super) async fn ensure_common(key: CommonKey) -> (Arc<CommonSet>, &'static s
                     let mut guard = FlightGuard(Some(running));
                     let set = prepare_common(key).await;
                     if let Some(flight) = guard.0.take() {
-                        let _ = flight.set.set(Some(set)).await;
+                        let _ = flight.set.set(set).await;
                     }
                 })
                 .detach();
@@ -190,8 +193,8 @@ pub(super) async fn ensure_common(key: CommonKey) -> (Arc<CommonSet>, &'static s
     };
     diag::info!(World, "common set: {reach} for {}", flight.key);
     match flight.set.wait().await {
-        Some(set) => (Arc::clone(set), reach),
-        None => panic!("common set for {} was not prepared", flight.key),
+        Ok(set) => Ok((Arc::clone(set), reach)),
+        Err(error) => Err(error.clone()),
     }
 }
 
@@ -369,7 +372,10 @@ fn walk_shell_family(
 /// Shell publication owns only menu data. Temporary CAC model/animation
 /// evidence is needed for the same native dependency and camouflage checks
 /// as a match, but no match materials, geometry, FX, or image plans survive.
-pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon {
+pub async fn load_shell_common(games: asset_transport::GamesRoot) -> Result<ShellCommon, String> {
+    if asset_transport::iwpack::selected_pack_active() || asset_transport::iwpack::strict_requested() {
+        return Err("shell CAC requires source mode; selected map packs do not contain shell products".into());
+    }
     let started = std::time::Instant::now();
     let progress = LoadProgress::default();
     let profile = asset_core::RuntimeProfile::Multiplayer;
@@ -635,7 +641,7 @@ pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon
             table.rows
         ));
     }
-    ShellCommon {
+    Ok(ShellCommon {
         player_defaults_config: scripts.config("mp/stats_init.cfg").map(str::to_owned),
         challenges: scripts.tables().get("mp/allchallengestable.csv").cloned(),
         player_schemas: scripts.schemas().clone(),
@@ -644,7 +650,7 @@ pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon
         strings,
         tables,
         report,
-    }
+    })
 }
 
 type PackedCommon = (
@@ -653,7 +659,7 @@ type PackedCommon = (
 );
 
 fn common_pack_key(key: &CommonKey) -> String {
-    asset_transport::cooked_vault::cooked_cas_key("common_products_v4", &[format!("{key:?}").as_bytes()])
+    asset_transport::artifact_cache::cooked_key("common_products_v6", &[format!("{key:?}").as_bytes()])
 }
 
 fn common_label(label: &str) -> Option<&'static str> {
@@ -731,12 +737,14 @@ fn record_common(key: &str, common: &CommonSet) {
     }
 }
 
-async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
+async fn prepare_common(key: CommonKey) -> Result<Arc<CommonSet>, String> {
     let started = std::time::Instant::now();
     let pack_key = common_pack_key(&key);
-    if let Some(common) = restore_common(&pack_key) {
+    if asset_transport::iwpack::selected_pack_active() {
+        let common = restore_common(&pack_key)
+            .ok_or_else(|| format!("selected iwpack is missing or invalid common products for {key}"))?;
         diag::info!(World, "common set: {key} loaded from iwpack in {:.0}ms", started.elapsed().as_secs_f32() * 1000.0);
-        return common;
+        return Ok(common);
     }
     let progress = LoadProgress::default();
     let anchor = key.runtime.clone();
@@ -1239,5 +1247,5 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         fpv_plan,
     });
     record_common(&pack_key, &common);
-    common
+    Ok(common)
 }

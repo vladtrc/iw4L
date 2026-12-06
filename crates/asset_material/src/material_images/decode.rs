@@ -196,7 +196,10 @@ pub(super) struct MipLayout {
     pub(super) levels: u32,
 }
 
-pub(super) type CubemapFaces = [Vec<u8>; 6];
+pub(super) struct DecodedCubemap {
+    pub(super) size: u32,
+    pub(super) texels: crate::SharedTexels,
+}
 
 pub(super) fn decode_iwi_mips(bytes: &[u8]) -> Result<DecodedMips, String> {
     decode_iwi_mips_with(bytes, false)
@@ -748,7 +751,7 @@ pub(super) fn decode_blocks(
     Ok(out)
 }
 
-pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<(u32, CubemapFaces), String> {
+pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<DecodedCubemap, String> {
     let header = parse_iwi_header(bytes)?;
     if header.width == 0 || header.width != header.height {
         return Err(format!(
@@ -771,8 +774,8 @@ pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<(u32, CubemapFaces), St
         .checked_sub(face_bytes * 6)
         .filter(|&start| start >= header.header_len && header.mip0_end <= bytes.len())
         .ok_or_else(|| "truncated cubemap top mip".to_owned())?;
-    let mut faces = std::array::from_fn(|_| Vec::new());
-    for (i, face) in faces.iter_mut().enumerate() {
+    let mut pixels = Vec::with_capacity(header.width as usize * header.height as usize * 4 * 6);
+    for i in 0..6 {
         let start = start + i * face_bytes;
         let (_, _, rgba) = decode_pixels(
             &bytes[start..start + face_bytes],
@@ -780,7 +783,7 @@ pub(super) fn decode_iwi_cubemap(bytes: &[u8]) -> Result<(u32, CubemapFaces), St
             header.height,
             header.format,
         )?;
-        *face = rgba;
+        pixels.extend_from_slice(&rgba);
     }
-    Ok((header.width, faces))
+    Ok(DecodedCubemap { size: header.width, texels: pixels.into() })
 }

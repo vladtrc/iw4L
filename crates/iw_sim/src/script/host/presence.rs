@@ -260,7 +260,7 @@ fn collision_source<'a>(
     entity: &'a ScriptEntity,
 ) -> Option<CollisionSource<'a>> {
     let presence = entity.presence?;
-    let fields = runtime.objects.get(&object);
+    let fields = runtime.vm.objects.get(&object);
     let vector = |symbol| match fields.and_then(|fields| fields.get(&symbol)) {
         Some(Value::Vector(value)) => *value,
         _ => [0.; 3],
@@ -302,7 +302,7 @@ fn collision_turrets(
         .filter_map(|(&object, turret)| {
             let presence = runtime.entities.get(&object)?.presence?;
             let base = match runtime
-                .objects
+                .vm.objects
                 .get(&object)
                 .and_then(|fields| fields.get(&angles))
             {
@@ -346,7 +346,7 @@ impl CollisionSettlement {
         }
         let identities = [
             runtime.entities.identity(),
-            runtime.objects.identity(),
+            runtime.vm.objects.identity(),
             runtime.actors.identity(),
         ];
         let same_maps = self
@@ -362,7 +362,7 @@ impl CollisionSettlement {
         }
         let (Some(entities), Some(objects), Some(actors)) = (
             runtime.entities.changed(),
-            runtime.objects.changed(),
+            runtime.vm.objects.changed(),
             runtime.actors.changed(),
         ) else {
             return self.changes_full(runtime, symbols, revision);
@@ -611,12 +611,12 @@ fn acknowledge_sources(runtime: &mut RoundScript, symbols: [u32; 3], refreshed: 
     runtime.collision_settlement.untracked_sources = incomplete || operations;
     runtime.collision_settlement.source_maps = Some([
         runtime.entities.identity().clone(),
-        runtime.objects.identity().clone(),
+        runtime.vm.objects.identity().clone(),
         runtime.actors.identity().clone(),
     ]);
     runtime.collision_settlement.source_symbols = Some(symbols);
     runtime.entities.acknowledge();
-    runtime.objects.acknowledge();
+    runtime.vm.objects.acknowledge();
     runtime.actors.acknowledge();
 }
 
@@ -648,7 +648,7 @@ pub(crate) fn sync_presence(world: &mut World) {
     super::triggers::dispatch_triggers(world);
     super::actors::suppression::advance(world, now);
     if let Err(message) = super::actors::targeting::advance(world, now) {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor target selection".into(),
@@ -662,7 +662,7 @@ pub(crate) fn sync_presence(world: &mut World) {
     if let Err(message) = super::actors::death::advance(world, now)
         .and_then(|()| super::actors::corpses::advance(world, now))
     {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor death".into(),
@@ -674,7 +674,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::scripted::think(world, now) {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor scripted animation".into(),
@@ -694,7 +694,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         .and_then(|()| super::actors::grenades::think(world, now))
         .and_then(|()| super::actors::animation::think(world, now))
     {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor animation".into(),
@@ -706,7 +706,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::orientation::advance(world) {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor orientation".into(),
@@ -718,7 +718,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::physics::advance(world) {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor physics".into(),
@@ -730,7 +730,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::turret::pose::advance(world) {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor turret pose".into(),
@@ -744,7 +744,7 @@ pub(crate) fn sync_presence(world: &mut World) {
     settle_collision(world);
     present(world, now);
     if let Err(message) = super::actors::prone::advance(world, now) {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor prone update".into(),
@@ -756,7 +756,7 @@ pub(crate) fn sync_presence(world: &mut World) {
         return;
     }
     if let Err(message) = super::actors::goals::advance(world, now) {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor goal update".into(),
@@ -771,7 +771,7 @@ pub(crate) fn sync_presence(world: &mut World) {
     if let Err(message) = super::actors::grenades::advance(world, now)
         .and_then(|()| super::actors::weapon_drops::advance(world, i64::from(now)))
     {
-        world.round_script.fault = Some(crate::script::Fault::at(
+        world.round_script.vm.fault = Some(crate::script::Fault::at(
             &crate::script::Location {
                 module: "<engine>".into(),
                 function: "actor weapon drop".into(),
@@ -1154,12 +1154,13 @@ fn collect_wanted(
     let model_field = runtime.symbol("model");
     let RoundScript {
         entities,
-        objects,
+        vm,
         shown,
         collision_settlement,
         actors,
         ..
     } = &mut *runtime;
+    let objects = &mut vm.objects;
     let mut wanted = Vec::new();
     for (&object, entity) in entities {
         let Some(presence) = entity.presence else {

@@ -1,12 +1,17 @@
 use super::{ClientId, PlayerKitCollision};
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use playerstate_iw4::PlayerState;
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub(super) struct PlayerAnimTreeSlot {
     pub(super) runtime: xmodel_runtime::XAnimTreeRuntime,
+    pub(super) rows: PlayerAnimRows,
+}
+
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
+pub(super) struct PlayerAnimRows {
     // For each retained leaf, the authored torso clip used to remove tracks.
     overlays: Vec<Option<u16>>,
     pub(super) leaf: u16,
@@ -22,6 +27,11 @@ pub(super) struct PlayerAnimTreeSlot {
 #[derive(Clone, Debug)]
 pub(super) struct PlayerDobjSlot {
     pub(super) dobj: xmodel_runtime::DObj,
+    pub(super) rows: PlayerDobjRows,
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub(super) struct PlayerDobjRows {
     pub(super) reuse_key: xmodel_runtime::DObjReuseKey,
     kit_identity: PlayerKitIdentity,
     pub(super) persist: i64,
@@ -35,9 +45,9 @@ pub(super) struct PlayerAnimInputs<'a> {
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct PlayerBodyRuntime {
-    pub(super) player_anim_trees: HashMap<u32, PlayerAnimTreeSlot>,
-    pub(super) corpse_anim_trees: HashMap<i32, xmodel_runtime::XAnimTreeRuntime>,
-    pub(super) player_dobjs: HashMap<u32, PlayerDobjSlot>,
+    pub(super) player_anim_trees: BTreeMap<u32, PlayerAnimTreeSlot>,
+    pub(super) corpse_anim_trees: BTreeMap<i32, xmodel_runtime::XAnimTreeRuntime>,
+    pub(super) player_dobjs: BTreeMap<u32, PlayerDobjSlot>,
     pub(super) materialize_error: Option<String>,
 }
 
@@ -73,10 +83,10 @@ impl PlayerBodyRuntime {
             let reuse = self
                 .player_dobjs
                 .get(&id.0)
-                .is_some_and(|slot| xmodel_runtime::reuse_matches(slot.reuse_key, key));
+                .is_some_and(|slot| xmodel_runtime::reuse_matches(slot.rows.reuse_key, key));
             if reuse {
                 if let Some(slot) = self.player_dobjs.get_mut(&id.0) {
-                    slot.persist = 1;
+                    slot.rows.persist = 1;
                 }
                 continue;
             }
@@ -86,9 +96,11 @@ impl PlayerBodyRuntime {
                         id.0,
                         PlayerDobjSlot {
                             dobj,
-                            reuse_key: key,
-                            kit_identity: PlayerKitIdentity::from_kit(kit),
-                            persist: 0,
+                            rows: PlayerDobjRows {
+                                reuse_key: key,
+                                kit_identity: PlayerKitIdentity::from_kit(kit),
+                                persist: 0,
+                            },
                         },
                     );
                 }
@@ -142,17 +154,17 @@ impl PlayerBodyRuntime {
             let previous = self
                 .player_anim_trees
                 .remove(&id.0)
-                .filter(|slot| slot.kit == kit);
+                .filter(|slot| slot.rows.kit == kit);
             let reused = previous.as_ref().is_some_and(|slot| {
-                slot.leaf == leaf
-                    && slot.torso == torso_index
-                    && slot.restart_toggle == restart
-                    && slot.torso_restart == torso_restart
+                slot.rows.leaf == leaf
+                    && slot.rows.torso == torso_index
+                    && slot.rows.restart_toggle == restart
+                    && slot.rows.torso_restart == torso_restart
             });
             let advanced = (|| -> Result<PlayerAnimTreeSlot, String> {
                 let mut slot = if reused {
                     let mut slot = previous.expect("reuse checked");
-                    slot.persist = 1;
+                    slot.rows.persist = 1;
                     slot
                 } else {
                     let clip_at = |index: u16| match definition
@@ -175,14 +187,14 @@ impl PlayerBodyRuntime {
                         || Arc::clone(&clip),
                         |torso| Arc::new(xmodel_runtime::overlay_legs_clip(&clip, torso)),
                     );
-                    let old_legs = previous.as_ref().map_or(0, |slot| slot.leaf);
-                    let old_torso = previous.as_ref().map_or(0, |slot| slot.torso);
+                    let old_legs = previous.as_ref().map_or(0, |slot| slot.rows.leaf);
+                    let old_torso = previous.as_ref().map_or(0, |slot| slot.rows.torso);
                     let legs_restart = previous
                         .as_ref()
-                        .is_some_and(|slot| slot.restart_toggle != restart);
+                        .is_some_and(|slot| slot.rows.restart_toggle != restart);
                     let torso_restart_changed = previous
                         .as_ref()
-                        .is_some_and(|slot| slot.torso_restart != torso_restart);
+                        .is_some_and(|slot| slot.rows.torso_restart != torso_restart);
                     let mut nodes = definition.nodes().to_vec();
                     let mut overlays = vec![None; nodes.len()];
                     if let Some(slot) = &previous {
@@ -195,7 +207,7 @@ impl PlayerBodyRuntime {
                                     &mut nodes[index].kind
                             {
                                 *bound = clip;
-                                overlays[index] = slot.overlays[index];
+                                overlays[index] = slot.rows.overlays[index];
                             }
                         }
                     }
@@ -223,20 +235,12 @@ impl PlayerBodyRuntime {
                         }
                         None => PlayerAnimTreeSlot {
                             runtime: xmodel_runtime::XAnimTreeRuntime::new(bound),
-                            overlays: Vec::new(),
-                            leaf: 0,
-                            restart_toggle: false,
-                            torso: 0,
-                            torso_restart: false,
-                            kit,
-                            legs_rate_sample: Default::default(),
-                            torso_rate_sample: Default::default(),
-                            persist: 0,
+                            rows: PlayerAnimRows { kit, ..Default::default() },
                         },
                     };
-                    slot.overlays = overlays;
-                    let old_legs_moving = slot.legs_rate_sample.move_speed > 0.0;
-                    let old_torso_moving = slot.torso_rate_sample.move_speed > 0.0;
+                    slot.rows.overlays = overlays;
+                    let old_legs_moving = slot.rows.legs_rate_sample.move_speed > 0.0;
+                    let old_torso_moving = slot.rows.torso_rate_sample.move_speed > 0.0;
                     let properties = |index: u16| {
                         content
                             .properties
@@ -246,21 +250,21 @@ impl PlayerBodyRuntime {
                     };
                     let legs_properties = properties(leaf);
                     let torso_properties = properties(torso_index);
-                    slot.legs_rate_sample.move_speed = if legs_properties.stationary {
+                    slot.rows.legs_rate_sample.move_speed = if legs_properties.stationary {
                         0.0
                     } else {
                         clip.move_speed()
                     };
-                    slot.legs_rate_sample.ladder = legs_properties.ladder;
-                    slot.torso_rate_sample.move_speed = if torso_properties.stationary {
+                    slot.rows.legs_rate_sample.ladder = legs_properties.ladder;
+                    slot.rows.torso_rate_sample.move_speed = if torso_properties.stationary {
                         0.0
                     } else {
                         torso_clip.as_ref().map_or(0.0, |clip| clip.move_speed())
                     };
-                    slot.torso_rate_sample.ladder = torso_properties.ladder;
+                    slot.rows.torso_rate_sample.ladder = torso_properties.ladder;
                     let phase = if old_legs != leaf
                         && old_legs_moving
-                        && slot.legs_rate_sample.move_speed > 0.0
+                        && slot.rows.legs_rate_sample.move_speed > 0.0
                         && clip.looping
                         && slot
                             .runtime
@@ -279,7 +283,7 @@ impl PlayerBodyRuntime {
                             index: leaf,
                             restart: legs_restart,
                             was_moving: old_legs_moving,
-                            moving: slot.legs_rate_sample.move_speed > 0.0,
+                            moving: slot.rows.legs_rate_sample.move_speed > 0.0,
                             authored_blend_ms: legs_properties.blend_ms,
                         },
                         xmodel_runtime::PlayerAnimTransition {
@@ -287,7 +291,7 @@ impl PlayerBodyRuntime {
                             index: torso_index,
                             restart: torso_restart_changed,
                             was_moving: old_torso_moving,
-                            moving: slot.torso_rate_sample.move_speed > 0.0,
+                            moving: slot.rows.torso_rate_sample.move_speed > 0.0,
                             authored_blend_ms: torso_properties.blend_ms,
                         },
                     )?;
@@ -299,17 +303,17 @@ impl PlayerBodyRuntime {
                             .set_state(xmodel_runtime::XAnimNodeId(leaf), state)
                             .map_err(|e| e.to_string())?;
                     }
-                    slot.leaf = leaf;
-                    slot.torso = torso_index;
-                    slot.restart_toggle = restart;
-                    slot.torso_restart = torso_restart;
-                    slot.persist = 0;
+                    slot.rows.leaf = leaf;
+                    slot.rows.torso = torso_index;
+                    slot.rows.restart_toggle = restart;
+                    slot.rows.torso_restart = torso_restart;
+                    slot.rows.persist = 0;
                     slot
                 };
                 xmodel_runtime::apply_player_anim_rates(
                     &mut slot.runtime,
-                    &mut slot.legs_rate_sample,
-                    &mut slot.torso_rate_sample,
+                    &mut slot.rows.legs_rate_sample,
+                    &mut slot.rows.torso_rate_sample,
                     leaf,
                     torso_index,
                     ps.origin,
@@ -370,22 +374,14 @@ impl PlayerKitIdentity {
 pub(crate) struct PlayerBodyCheckpoint {
     players: Vec<(u32, PlayerTreeCheckpoint)>,
     corpses: Vec<(i32, Vec<xmodel_runtime::XAnimNodeState>)>,
-    models: Vec<(u32, xmodel_runtime::DObjReuseKey, PlayerKitIdentity, i64)>,
+    models: Vec<(u32, PlayerDobjRows)>,
     materialize_error: Option<String>,
 }
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct PlayerTreeCheckpoint {
     states: Vec<xmodel_runtime::XAnimNodeState>,
-    overlays: Vec<Option<u16>>,
-    leaf: u16,
-    restart_toggle: bool,
-    torso: u16,
-    torso_restart: bool,
-    kit: usize,
-    legs_rate_sample: xmodel_runtime::ClientAnimSample,
-    torso_rate_sample: xmodel_runtime::ClientAnimSample,
-    persist: i64,
+    rows: PlayerAnimRows,
 }
 
 fn restore_tree(
@@ -406,44 +402,16 @@ fn restore_tree(
 
 impl PlayerBodyRuntime {
     pub(super) fn checkpoint(&self) -> PlayerBodyCheckpoint {
-        let mut players: Vec<_> = self
-            .player_anim_trees
-            .iter()
-            .map(|(&id, slot)| {
-                (
-                    id,
-                    PlayerTreeCheckpoint {
-                        states: slot.runtime.states().to_vec(),
-                        overlays: slot.overlays.clone(),
-                        leaf: slot.leaf,
-                        restart_toggle: slot.restart_toggle,
-                        torso: slot.torso,
-                        torso_restart: slot.torso_restart,
-                        kit: slot.kit,
-                        legs_rate_sample: slot.legs_rate_sample,
-                        torso_rate_sample: slot.torso_rate_sample,
-                        persist: slot.persist,
-                    },
-                )
-            })
-            .collect();
-        let mut corpses: Vec<_> = self
-            .corpse_anim_trees
-            .iter()
-            .map(|(&id, tree)| (id, tree.states().to_vec()))
-            .collect();
-        let mut models: Vec<_> = self
-            .player_dobjs
-            .iter()
-            .map(|(&id, slot)| (id, slot.reuse_key, slot.kit_identity.clone(), slot.persist))
-            .collect();
-        players.sort_unstable_by_key(|row| row.0);
-        corpses.sort_unstable_by_key(|row| row.0);
-        models.sort_unstable_by_key(|row| row.0);
         PlayerBodyCheckpoint {
-            players,
-            corpses,
-            models,
+            players: self.player_anim_trees.iter().map(|(&id, slot)| (
+                id,
+                PlayerTreeCheckpoint {
+                    states: slot.runtime.states().to_vec(),
+                    rows: slot.rows.clone(),
+                },
+            )).collect(),
+            corpses: self.corpse_anim_trees.iter().map(|(&id, tree)| (id, tree.states().to_vec())).collect(),
+            models: self.player_dobjs.iter().map(|(&id, slot)| (id, slot.rows.clone())).collect(),
             materialize_error: self.materialize_error.clone(),
         }
     }
@@ -462,15 +430,15 @@ impl PlayerBodyRuntime {
         ];
         for (id, row) in &checkpoint.players {
             let base = definitions
-                .get(row.kit)
+                .get(row.rows.kit)
                 .copied()
                 .flatten()
                 .ok_or("missing player animation definition")?;
-            if row.overlays.len() != base.nodes().len() {
+            if row.rows.overlays.len() != base.nodes().len() {
                 return Err("animation binding count differs from content".into());
             }
             let mut nodes = base.nodes().to_vec();
-            for (index, &torso) in row.overlays.iter().enumerate() {
+            for (index, &torso) in row.rows.overlays.iter().enumerate() {
                 let Some(torso) = torso else {
                     continue;
                 };
@@ -493,15 +461,7 @@ impl PlayerBodyRuntime {
                 *id,
                 PlayerAnimTreeSlot {
                     runtime,
-                    overlays: row.overlays.clone(),
-                    leaf: row.leaf,
-                    restart_toggle: row.restart_toggle,
-                    torso: row.torso,
-                    torso_restart: row.torso_restart,
-                    kit: row.kit,
-                    legs_rate_sample: row.legs_rate_sample,
-                    torso_rate_sample: row.torso_rate_sample,
-                    persist: row.persist,
+                    rows: row.rows.clone(),
                 },
             );
         }
@@ -514,21 +474,19 @@ impl PlayerBodyRuntime {
                 .corpse_anim_trees
                 .insert(*id, restore_tree(definition, states)?);
         }
-        for (id, key, identity, persist) in &checkpoint.models {
+        for (id, row) in &checkpoint.models {
             let kit = content
                 .player_kits()
                 .iter()
                 .chain(content.character_kits().values())
-                .find(|kit| kit.body.is_some() && kit.reuse_key() == *key && identity.matches(kit))
+                .find(|kit| kit.body.is_some() && kit.reuse_key() == row.reuse_key && row.kit_identity.matches(kit))
                 .ok_or("missing player model kit")?;
             let dobj = build_dobj(kit).ok_or("cannot rebuild player model")?;
             result.player_dobjs.insert(
                 *id,
                 PlayerDobjSlot {
                     dobj,
-                    reuse_key: *key,
-                    kit_identity: identity.clone(),
-                    persist: *persist,
+                    rows: row.clone(),
                 },
             );
         }

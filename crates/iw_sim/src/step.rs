@@ -46,13 +46,12 @@ pub(crate) fn run_frame(
         accepted_shots: Vec::new(),
     });
     advance_time_system(ecs);
-    crate::script::host::players::apply_streak_preparations(ecs);
     expire_transient_events_system(ecs);
     crate::script::apply_disconnects(ecs);
     crate::script::advance_mechanics(ecs);
     crate::script::advance_scheduler(ecs, clamped_msec as f32 / 1000.0);
     let mut output = None;
-    if ecs.round_script.fault.is_none() {
+    if ecs.round_script.vm.fault.is_none() {
         apply_script_signals_system(ecs);
         apply_actions_system(ecs);
         crate::script::sync_players(ecs);
@@ -68,51 +67,18 @@ pub(crate) fn run_frame(
         ecs.step_request.as_mut().expect("step_request").input = input;
         crate::script::host::look_at::update(ecs);
         crate::script::host::natives::iw4::deliver_local_presentation_dvars(ecs);
-        apply_input_scoreboard(ecs);
         crate::campaign_reload::check_death(ecs, tick);
         crate::script::host::players::campaign_damage::feedback(ecs);
         output = Some(publish_snapshot_system(ecs, tick));
     }
     let _request = ecs.step_request.take().expect("simulation request missing");
-    if let Some(fault) = ecs.round_script.fault.as_ref() {
+    if let Some(fault) = ecs.round_script.vm.fault.as_ref() {
         return Err(fault.clone());
     }
     crate::campaign_checkpoint::process_pending(ecs);
     Ok(output.expect("simulation frame did not publish a snapshot"))
 }
 
-fn apply_input_scoreboard(ecs: &mut World) {
-    let tick = ecs.step_request.as_ref().expect("step_request").tick;
-    let Some(run) = ecs.input_program_run.as_ref() else {
-        return;
-    };
-    let windows: Vec<_> = std::iter::once(run)
-        .chain(&run.actors)
-        .filter_map(|actor| {
-            Some((
-                actor.program.client,
-                actor.program.scoreboard_window_ms?,
-                actor.start_tick?,
-            ))
-        })
-        .collect();
-    for (client, [start, end], first) in windows {
-        let elapsed = i64::from(tick.0 - first.0 + 1) * 50;
-        let down = (i64::from(start)..i64::from(end)).contains(&elapsed);
-        if ecs.client_meta(client).is_none() {
-            continue;
-        }
-        let dvars = &mut ecs.client_meta_mut(client).client_dvars;
-        let value = if down { "1" } else { "0" };
-        if let Some((_, current)) = dvars.iter_mut().find(|(key, _)| key == "iw4l_ui_scores") {
-            if current != value {
-                *current = value.into();
-            }
-        } else {
-            dvars.push(("iw4l_ui_scores".into(), value.into()));
-        }
-    }
-}
 
 fn apply_script_signals_system(world: &mut World) {
     let signals = crate::script::take_signals(world);
@@ -367,7 +333,7 @@ fn run_players_system(ecs: &mut World) {
             } else {
                 crate::world_objects::WorldObjectState::default()
             };
-            let mut backend = PlayerCollision::for_scene(
+            let backend = PlayerCollision::for_scene(
                 &content,
                 &objects,
                 ps.origin,
@@ -375,10 +341,6 @@ fn run_players_system(ecs: &mut World) {
                 &bodies,
                 id.0 as u16,
             );
-            backend.disabled = ps.ground_entity_num == playerstate_iw4::ENTITYNUM_NONE
-                && ecs
-                    .client_meta(*id)
-                    .is_some_and(|meta| meta.staged_air_clip_disabled);
             let script = ecs.player_anim_script();
             let mantle = ecs.xanims();
             let crate::bg::player_step::PlayerMoveOutput {
@@ -495,76 +457,15 @@ fn run_players_system(ecs: &mut World) {
                     .expect("step_request")
                     .accepted_shots
                     .push(shot);
-                if let Some(run) = ecs.input_program_run.as_mut()
-                    && let Some(actor) = run.actor_mut(*id)
-                {
-                    actor.shots.push(shot);
-                }
                 crate::missile::fire_accepted_shot(ecs, tick, &shot);
 
                 ecs.record_collision_history(tick, 0);
                 ecs.record_entity_collision_history(tick);
-                let scripted = ecs
-                    .input_program_run
-                    .as_ref()
-                    .is_some_and(|run| run.actor(*id).is_some());
-                if scripted {
-                    let targets = ecs
-                        .hitvol_dump()
-                        .into_iter()
-                        .filter_map(|row| {
-                            let client = row.client?;
-                            Some(crate::input_program::InputTargetSample {
-                                client,
-                                player: *ecs.player(client)?,
-                                head: row
-                                    .head_x
-                                    .zip(row.head_y)
-                                    .zip(row.head_z)
-                                    .map(|((x, y), z)| [x, y, z]),
-                            })
-                        })
-                        .collect();
-                    if let Some(run) = ecs.input_program_run.as_mut()
-                        && let Some(actor) = run.actor_mut(*id)
-                    {
-                        actor
-                            .shot_scenes
-                            .push(crate::input_program::InputShotScene {
-                                tick,
-                                shot: shot.shot_id,
-                                targets,
-                            });
-                    }
-                }
                 let emissions = phase_emit(&ecs.content(), tick, core::slice::from_ref(&shot));
-                let verdict_start = ecs.shot_collision_verdicts().len();
                 phase_trace(ecs, tick, &emissions);
-                let verdicts = ecs.shot_collision_verdicts()[verdict_start..].to_vec();
-                if let Some(run) = ecs.input_program_run.as_mut()
-                    && let Some(actor) = run.actor_mut(*id)
-                {
-                    actor.shot_verdicts.extend(verdicts);
-                }
             }
             crate::equipment::phase_offhand(ecs, tick, &[(*id, cmd)]);
             ecs.set_old_cmd(*id, cmd.buttons, cmd.angles);
-            let applied = crate::PlayerCommand {
-                command: cmd,
-                ..*command
-            };
-            let receipt_player = ecs.player(*id).copied();
-            if let Some(run) = ecs.input_program_run.as_mut()
-                && let Some(actor) = run.actor_mut(*id)
-                && let Some(player) = receipt_player
-            {
-                actor.receipts.push(crate::input_program::InputReceipt {
-                    tick,
-                    source_command: *command,
-                    command: applied,
-                    player,
-                });
-            }
             consumed.push(crate::PlayerCommand {
                 command: cmd,
                 ..*command

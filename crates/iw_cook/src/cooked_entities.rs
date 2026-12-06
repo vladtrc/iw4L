@@ -103,7 +103,7 @@ fn write(key: &str, data: &CookedEntityData) -> Option<()> {
 }
 
 pub(crate) fn load(text: &str) -> CookedEntityData {
-    let key = asset_transport::cooked_vault::cooked_cas_key(
+    let key = asset_transport::artifact_cache::cooked_key(
         KIND,
         &[&VERSION.to_le_bytes(), text.as_bytes()],
     );

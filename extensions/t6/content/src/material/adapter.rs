@@ -62,9 +62,6 @@ impl MaterialAdapter for T6MaterialAdapter {
     }
 }
 impl PreparedShaderProgram for PreparedT6 {
-    fn cache_key(&self, _: &PassProgramAbi) -> Option<Vec<u8>> {
-        None
-    }
     fn lower(&self, abi: &PassProgramAbi) -> Result<d3d9_sm3::PassWgsl, ProgramLoweringError> {
         self.lower_variant(abi, None)
     }

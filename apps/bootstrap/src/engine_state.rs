@@ -114,7 +114,6 @@ impl EngineState {
                 &self.net,
                 &mut self.audio,
                 &mut self.anim,
-                &mut self.fx,
                 &mut self.frontend,
                 frontend_assets,
             );
@@ -315,7 +314,9 @@ pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
         | Features::POLYGON_MODE_LINE
         | Features::TEXTURE_BINDING_ARRAY
         | Features::SAMPLED_TEXTURE_AND_STORAGE_BUFFER_ARRAY_NON_UNIFORM_INDEXING
-        | Features::PARTIALLY_BOUND_BINDING_ARRAY;
+        | Features::PARTIALLY_BOUND_BINDING_ARRAY
+        | Features::INDIRECT_FIRST_INSTANCE
+        | Features::MULTI_DRAW_INDIRECT_COUNT;
     let gpu = std::sync::Arc::new(
         futures_lite::future::block_on(gpu_core::device::GpuRuntime::open(&options))
             .unwrap_or_else(|error| panic!("native renderer initialization: {error}")),

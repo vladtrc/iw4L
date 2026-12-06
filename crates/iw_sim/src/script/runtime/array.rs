@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::script::{ArrayKey, Value};
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ArrayValues(Arc<BTreeMap<ArrayKey, Value>>);
 
 impl Deref for ArrayValues {

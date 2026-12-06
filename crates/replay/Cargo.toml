@@ -11,7 +11,6 @@ frame.workspace = true
 net.workspace = true
 session.workspace = true
 sim.workspace = true
-playerstate_iw4.workspace = true
 perf.workspace = true
 getrandom = "0.3"
 zstd = "0.13.3"

@@ -18,7 +18,6 @@ fn adapt_admitted_port(port: &crate::AdmittedExactPort) -> ExactColourPortGpu {
             true,
         ),
         vertex_buffers,
-        clipped_sources: std::array::from_fn(|_| std::sync::OnceLock::new()),
         port: port.clone(),
     }
 }
@@ -61,17 +60,25 @@ pub(super) fn kick_extracted_colour_pipelines(
     let extracted = frame.map(ExtractedColourRefs::new);
     registry.poll();
 
-    for key in registry.take_discovered() {
-        if pipeline.get(key.port).is_some() {
-            request_exact_pipeline(registry, pipeline, device, key);
-        }
-    }
     kick_admitted_pipelines(
         extracted, views, &device, registry, pipeline, kicked, warmup,
     );
     registry.flush(&device);
+    if frame.is_some_and(|frame| !frame.warm_pipelines) && registry.building_n() != 0 {
+        registry.finish_pending();
+        warmup.ready = kicked.current.iter().filter(|slot| registry.is_ready(**slot)).count() as u32;
+    }
     if warmup.initialized && warmup.ready == warmup.total && registry.building_n() == 0 {
         registry.persist_pipeline_cache();
+        if !kicked.sources_released {
+            for port in &pipeline.ports {
+                port.port.module.release_clean_pages();
+                for clipped in port.port.clipped.iter().flatten() {
+                    clipped.release_clean_pages();
+                }
+            }
+            kicked.sources_released = true;
+        }
     }
 }
 
@@ -123,8 +130,10 @@ pub(super) fn kick_admitted_pipelines(
         .as_ref()
         .map(|_| super::portal_scene::exit_clip_mode(device.wgpu_device()));
     let demand_changed = kicked.demand_revision != extracted.frame.pipeline_demand_revision
-        || kicked.portal_mode != portal_mode;
+        || kicked.portal_mode != portal_mode
+        || !Arc::ptr_eq(&kicked.mark_materials, &extracted.frame.pipeline_mark_materials);
     if generation_changed || views_changed {
+        kicked.sources_released = false;
         if kicked.generation == Some(extracted.world.generation)
             && kicked.views == [crate::LENS_VIEW_SIGNATURE]
         {
@@ -151,6 +160,7 @@ pub(super) fn kick_admitted_pipelines(
         );
         kicked.demand_revision = extracted.frame.pipeline_demand_revision;
         kicked.portal_mode = portal_mode;
+        kicked.mark_materials = extracted.frame.pipeline_mark_materials.clone();
         diag::info!(
             World,
             "exact pipelines: working set={} modules held={} tasks in flight={}",
@@ -159,6 +169,7 @@ pub(super) fn kick_admitted_pipelines(
             registry.building_n()
         );
     } else if demand_changed {
+        kicked.sources_released = false;
         let before = kicked.current.len();
         kicked.schedule_admitted_pipelines(
             extracted,
@@ -170,6 +181,7 @@ pub(super) fn kick_admitted_pipelines(
         );
         kicked.demand_revision = extracted.frame.pipeline_demand_revision;
         kicked.portal_mode = portal_mode;
+        kicked.mark_materials = extracted.frame.pipeline_mark_materials.clone();
         diag::info!(
             World,
             "exact pipelines: demand revision={} added={} working set={}",
@@ -239,7 +251,8 @@ impl ExactPipelineKickCache {
                         use asset_iw4::vertex_decl::{
                             PACKED_VERTEX_TYPE, STATICMODELCACHE_VERTEX_TYPE,
                         };
-                        if tech != 5 && port.vertex_type != PACKED_VERTEX_TYPE {
+                        let mark_material = extracted.frame.pipeline_mark_materials.contains(&material.0);
+                        if tech != 5 && port.vertex_type != PACKED_VERTEX_TYPE && !mark_material {
                             let used = if port.vertex_type == STATICMODELCACHE_VERTEX_TYPE {
                                 extracted
                                     .frame
@@ -274,35 +287,45 @@ impl ExactPipelineKickCache {
                         if scheduled.insert(key) {
                             current.push(request_exact_pipeline(registry, pipeline, device, key));
                         }
-                        // A foreign world first appears with exit clipping, then
-                        // becomes the unclipped root after a crossing. Both use
-                        // portal stencil state, unlike the ordinary warmup key.
-                        // Compile both before releasing the loading screen.
-                        // Donor materials from other games are admitted too, but
-                        // are not geometry of this scene and need no portal variant.
-                        let scene_material = extracted
-                            .frame
-                            .pipeline_world_materials
-                            .contains(&material.0)
-                            || extracted
-                                .frame
-                                .pipeline_smodel_materials
-                                .contains(&material.0);
-                        if !shadow && scene_material && extracted.frame.exec_frame.portal.is_some()
+                        // Decal rows use the packed shader declaration on a world-stride
+                        // vertex stream. Admit that exact variant at map publication.
+                        let mark_key = (!shadow && mark_material && port.vertex_type == PACKED_VERTEX_TYPE)
+                            .then_some(ExactColourPipelineKey { mark_mesh: true, ..key });
+                        if let Some(mark_key) = mark_key
+                            && scheduled.insert(mark_key)
                         {
-                            for exit_clip in [
-                                None,
-                                Some(super::portal_scene::exit_clip_mode(device.wgpu_device())),
-                            ] {
-                                let portal_key = ExactColourPipelineKey {
-                                    portal_stencil: true,
-                                    exit_clip,
-                                    ..key
-                                };
-                                if scheduled.insert(portal_key) {
-                                    current.push(request_exact_pipeline(
-                                        registry, pipeline, device, portal_key,
-                                    ));
+                            current.push(request_exact_pipeline(registry, pipeline, device, mark_key));
+                        }
+                        // Portal variants are prepared for every admitted scene/mark
+                        // material and every packed dynamic-model material, before
+                        // the loading overlay releases the camera.
+                        if let Some(mode) = extracted.frame.exec_frame.portal.as_ref()
+                            .map(|_| super::portal_scene::exit_clip_mode(device.wgpu_device()))
+                        {
+                            let scene_material = extracted.frame.pipeline_world_materials.contains(&material.0)
+                                || extracted.frame.pipeline_smodel_materials.contains(&material.0)
+                                || mark_material || port.vertex_type == PACKED_VERTEX_TYPE;
+                            if scene_material {
+                                let clipped = pipeline.get(*port).is_some_and(|port| {
+                                    port.port.clipped[usize::from(mode == d3d9_sm3::ExitClipMode::FragmentDiscard)].is_some()
+                                });
+                                for base in std::iter::once(key).chain(mark_key) {
+                                    if !shadow {
+                                        let portal_key = ExactColourPipelineKey { portal_stencil: true, ..base };
+                                        if scheduled.insert(portal_key) {
+                                            current.push(request_exact_pipeline(registry, pipeline, device, portal_key));
+                                        }
+                                    }
+                                    if clipped {
+                                        let portal_key = ExactColourPipelineKey {
+                                            portal_stencil: !shadow,
+                                            exit_clip: Some(mode),
+                                            ..base
+                                        };
+                                        if scheduled.insert(portal_key) {
+                                            current.push(request_exact_pipeline(registry, pipeline, device, portal_key));
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -43,9 +43,9 @@ impl Default for NativeRegistry {
                 return Err("spawnstruct expects no arguments".into());
             }
             let runtime = &mut world.round_script;
-            let id = runtime.next_object;
-            runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
-            runtime.objects.insert(id, BTreeMap::new());
+            let id = runtime.vm.next_object;
+            runtime.vm.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
+            runtime.vm.objects.insert(id, BTreeMap::new());
             Ok(Value::Object(id))
         });
         natives::iw4::register(&mut registry);
@@ -140,6 +140,8 @@ macro_rules! native_result {
     ($body:expr) => {
         $body
     };
+    ($body:expr, result) => { $body };
+    ($body:expr, get) => { Ok($body) };
     ($body:expr, set) => {{
         $body;
         Ok(crate::script::Value::Undefined)
@@ -154,23 +156,11 @@ macro_rules! entity_methods {
             crate::script::host::registry::native_result!($body $(, $mode)?)
         });)*
     };
-    ($registry:expr, set; $($name:literal => |$world:pat_param, $receiver:pat_param, $args:pat_param| $body:expr),* $(,)?) => {
-        $($registry.register(crate::script::Namespace::Method, $name, |$world, $receiver, $args| {
-            $body;
-            Ok(crate::script::Value::Undefined)
-        });)*
-    };
 }
 macro_rules! engine_fns {
     ($registry:expr, result; $($name:literal $($mode:ident)? => |$world:pat_param, $args:pat_param| $body:expr),* $(,)?) => {
         $($registry.register(crate::script::Namespace::Function, $name, |$world, _, $args| {
             crate::script::host::registry::native_result!($body $(, $mode)?)
-        });)*
-    };
-    ($registry:expr, set; $($name:literal => |$world:pat_param, $args:pat_param| $body:expr),* $(,)?) => {
-        $($registry.register(crate::script::Namespace::Function, $name, |$world, _, $args| {
-            $body;
-            Ok(crate::script::Value::Undefined)
         });)*
     };
 }

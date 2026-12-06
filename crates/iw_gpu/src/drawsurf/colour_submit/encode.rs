@@ -263,7 +263,7 @@ fn record_colour_run<'a>(
         if draw.count == 0 {
             continue;
         }
-        let (Some(constant_base), Some(constants_bind)) = (
+        let (Some(_), Some(constants_bind)) = (
             draw.first_instance(),
             input
                 .constants
@@ -351,17 +351,12 @@ fn record_colour_run<'a>(
                 continue;
             }
         }
-        match (indirect_args, draw.indirect_arg) {
-            (Some(_), Some(slot)) => {
-                if let Some(done) = batch.push(slot) {
-                    issue_indirect(&mut pass, indirect_args, input.compacted, done);
-                }
-            }
-            _ => pass.draw_indexed(
-                draw.start..draw.start.saturating_add(draw.count),
-                0,
-                constant_base..constant_base.saturating_add(1),
-            ),
+        let (Some(_), Some(slot)) = (indirect_args, draw.indirect_arg) else {
+            result.refused_draws = result.refused_draws.saturating_add(1);
+            continue;
+        };
+        if let Some(done) = batch.push(slot) {
+            issue_indirect(&mut pass, indirect_args, input.compacted, done);
         }
         result.indexed = result.indexed.saturating_add(1);
     }

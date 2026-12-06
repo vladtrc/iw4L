@@ -68,16 +68,25 @@ fn launch_report(
 pub(crate) struct ShellUiImages(asset_material::UiImagePublication);
 
 pub(crate) struct ShellCommonTask {
-    task: async_task::Task<assets::ShellCommon>,
+    task: async_task::Task<Result<assets::ShellCommon, String>>,
     perk_table: Option<asset_game::CapturedStringTable>,
     started: std::time::Instant,
 }
 
 fn start_shell_common_prepare(state: &mut EngineState) {
+    // Teardown displays the main menu briefly even when a replacement map
+    // is queued. It is not a settled frontend session and must not start a
+    // source shell walk (or deselect the outgoing map pack).
     if state.frame.screen != AppScreen::MainMenu
-        || state.shell_common_task.is_some()
-        || state.shell_ui_images.is_some()
+        || state.frame.lifecycle.scope != frame::MatchScope::Absent
+        || state.session.session_swap_request.is_pending()
+        || state.session.load_runtime.pending()
+        || state.frame.retiring.busy()
+        || !assets::pack::try_activate_shell()
     {
+        return;
+    }
+    if state.shell_common_task.is_some() || state.shell_ui_images.is_some() {
         return;
     }
     let Some(identity) = state.frame.launch_identity.as_ref() else {
@@ -113,8 +122,17 @@ fn install_class_catalog(state: &mut EngineState) {
     let Some(shell) = state.shell_common_task.as_mut() else {
         return;
     };
-    let Some(common) = future::block_on(future::poll_once(&mut shell.task)) else {
+    let Some(result) = future::block_on(future::poll_once(&mut shell.task)) else {
         return;
+    };
+    let common = match result {
+        Ok(common) => common,
+        Err(error) => {
+            state.shell_common_task = None;
+            state.frame.frontend_content_loading = false;
+            diag::warn!(Launch, "shell CAC unavailable: {error}");
+            return;
+        }
     };
     let perk_table = shell.perk_table.clone();
     let started = shell.started;
@@ -353,7 +371,8 @@ fn run_menu(
         diag::warn!(Launch, "{error}");
         fatal(&mw2_not_found(&games, steam))
     });
-    let shell_common = assets::spawn_load(assets::load_shell_common(games.clone()));
+    let shell_common = assets::pack::try_activate_shell()
+        .then(|| assets::spawn_load(assets::load_shell_common(games.clone())));
     let (mut menus, menu_report) = load_ui_menu_catalog(&ui_games);
     ui::install_frontend_menus(&mut menus).unwrap_or_else(|error| fatal(&error));
     for line in &menu_report {
@@ -416,12 +435,12 @@ fn run_menu(
             }),
         },
     );
-    state.shell_common_task = Some(ShellCommonTask {
-        task: shell_common,
+    state.shell_common_task = shell_common.map(|task| ShellCommonTask {
+        task,
         perk_table: menus.string_table("mp/perkTable.csv").cloned(),
         started: std::time::Instant::now(),
     });
-    state.frame.frontend_content_loading = true;
+    state.frame.frontend_content_loading = state.shell_common_task.is_some();
     register_shell_common_systems(&mut state);
     let strings = match load_localized_strings_for_zone(&ui_games, "iw4:code_post_gfx_mp") {
         Ok(loc) => {
@@ -434,28 +453,29 @@ fn run_menu(
         }
     };
     state.session.frontend_content = Some(assets::FrontendContent { menus, strings });
-    let menu_bank = match load_mp_sound_bank(&ui_games, "iw4:code_post_gfx_mp") {
-        Ok(loaded) => {
-            diag::info!(Launch, "menu: sound bank ready");
-            for line in loaded.gap_lines() {
-                diag::warn!(Launch, "menu: {line}");
+    let menu_bank = if asset_transport::iwpack::selected_pack_active() {
+        None
+    } else {
+        match load_mp_sound_bank(&ui_games, "iw4:code_post_gfx_mp") {
+            Ok(loaded) => {
+                diag::info!(Launch, "menu: sound bank ready");
+                for line in loaded.gap_lines() {
+                    diag::warn!(Launch, "menu: {line}");
+                }
+                Some(std::sync::Arc::new(loaded.catalog))
             }
-            let bank = std::sync::Arc::new(loaded.catalog);
-            Some(bank)
-        }
-        Err(error) => {
-            diag::warn!(Launch, "menu: sound bank: {error}");
-            None
+            Err(error) => {
+                diag::warn!(Launch, "menu: sound bank: {error}");
+                None
+            }
         }
     };
-
-    let (menu_iwd, lines) = NamespaceSoundIwd::open(&namespace_trees);
-    for line in lines {
-        diag::info!(Launch, "menu: {line}");
-    }
-    let menu_iwd = std::sync::Arc::new(menu_iwd);
     if let Some(bank) = menu_bank {
-        let clips = audio::ClipStore::start(std::sync::Arc::clone(&bank), Some(menu_iwd));
+        let (menu_iwd, lines) = NamespaceSoundIwd::open(&namespace_trees);
+        for line in lines {
+            diag::info!(Launch, "menu: {line}");
+        }
+        let clips = audio::ClipStore::start(std::sync::Arc::clone(&bank), Some(std::sync::Arc::new(menu_iwd)));
         state.audio.frontend_audio = Some(audio::FrontendAudio { bank, clips });
     }
     state.frame.launch_identity = Some(frame::Tracked::new(launch_identity(&config)));
@@ -705,6 +725,7 @@ fn run_map(
         ..Default::default()
     });
     state.session.load_runtime = assets::LoadRuntime::with_request(MatchLoadRequest {
+        pack: asset_transport::iwpack::current_selection(),
         match_key: Default::default(),
         profile: None,
         zone: zone.clone(),

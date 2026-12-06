@@ -59,9 +59,9 @@ pub(crate) fn publish(world: &World, snapshot: &mut crate::Snapshot) {
             .program
             .as_ref()
             .and_then(|program| program.symbol_ids.get("origin"))
-            .or_else(|| runtime.dynamic_symbols.get("origin"));
+            .or_else(|| runtime.vm.dynamic_symbols.get("origin"));
         let target_origin = origin_symbol
-            .and_then(|symbol| runtime.objects.get(&target)?.get(symbol))
+            .and_then(|symbol| runtime.vm.objects.get(&target)?.get(symbol))
             .and_then(|value| {
                 if let Value::Vector(origin) = value {
                     Some(*origin)

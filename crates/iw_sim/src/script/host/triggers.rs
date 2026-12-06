@@ -28,7 +28,7 @@ pub(crate) fn record_grenade_touch(
 ) {
     let runtime = &mut world.round_script;
     if runtime.program.is_some()
-        && runtime.started
+        && runtime.vm.started
         && runtime
             .entities
             .values()
@@ -187,7 +187,7 @@ pub(crate) fn damage_line_from(
     activator: Value,
     means: &'static str,
 ) {
-    if amount <= 0 || world.round_script.program.is_none() || !world.round_script.started {
+    if amount <= 0 || world.round_script.program.is_none() || !world.round_script.vm.started {
         return;
     }
     let mut runtime = std::mem::take(&mut *&mut world.round_script);
@@ -314,7 +314,7 @@ pub(crate) fn damage_blast(world: &mut World, blast: &TriggerBlast) {
             .chain([blast.radius, blast.max, blast.min])
             .all(f32::is_finite)
         || world.round_script.program.is_none()
-        || !world.round_script.started
+        || !world.round_script.vm.started
     {
         return;
     }

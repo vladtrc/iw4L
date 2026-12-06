@@ -84,7 +84,7 @@ fn spawn(
         let last_spawn = spawner.last_spawn_time;
         (
             runtime.entities[&parent].classname.clone(),
-            runtime.objects[&parent].clone(),
+            runtime.vm.objects[&parent].clone(),
             number(runtime, parent, "count"),
             number(runtime, parent, "spawnflags"),
             last_spawn,
@@ -109,7 +109,7 @@ fn spawn(
     if disabled || count == 0 {
         return Ok(Value::Undefined);
     }
-    if !forced && !world.round_script.loading && visible_to_player(world, parent)? {
+    if !forced && !world.round_script.vm.loading && visible_to_player(world, parent)? {
         return Ok(Value::Undefined);
     }
     if world.round_script.actors.len() >= limit {
@@ -127,7 +127,7 @@ fn spawn(
         .create_entity(EntityKind::Actor, &classname)?;
     {
         let runtime = &mut world.round_script;
-        runtime.objects.insert(child, copied);
+        runtime.vm.objects.insert(child, copied);
         runtime.set_object_field(child, "activator", Value::Undefined);
         runtime.set_object_field(
             child,

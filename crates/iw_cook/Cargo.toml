@@ -22,19 +22,16 @@ asset_world.workspace = true
 weapon_iw4.workspace = true
 fastfile_iw4.workspace = true
 asset_iw4.workspace = true
-clipmap_iw4.workspace = true
 # Light-grid CPU sample chain for authored smodel `$model_lighting` tiles.
 lighting_iw4.workspace = true
 rayon.workspace = true
 async-task.workspace = true
-futures-lite.workspace = true
 glam.workspace = true
 frame.workspace = true
 serde_json.workspace = true
 serde.workspace = true
 bincode = "1.3.3"
 async-lock.workspace = true
-png.workspace = true
 mwmatching = "=0.1.1"
 
 [lints]

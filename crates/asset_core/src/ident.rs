@@ -1,107 +1,30 @@
-use std::{collections::BTreeSet, fmt, marker::PhantomData, sync::Mutex};
+use std::{fmt, marker::PhantomData, sync::Mutex};
 
-pub trait IndexSpace:
-    Copy + Clone + fmt::Debug + PartialEq + Eq + std::hash::Hash + 'static
-{
-    const NAME: &'static str;
+pub trait IndexSpace: Copy + Clone + fmt::Debug + PartialEq + Eq + std::hash::Hash + 'static {}
+
+macro_rules! index_spaces {
+    ($($space:ident => $index:ident),+ $(,)?) => {$(
+        #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+        pub enum $space {}
+        impl IndexSpace for $space {}
+        pub type $index = CatalogIndex<$space>;
+    )+};
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MaterialSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TechniqueSetSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TracerSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FxSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FxModelSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum LoadedSoundSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum SoundAliasSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum XAnimSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum MapXModelSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum ProjectileModelSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum FpvMeshSpace {}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum WorldWeaponSpace {}
-
-impl IndexSpace for MaterialSpace {
-    const NAME: &'static str = "material";
+index_spaces! {
+    MaterialSpace => MaterialIndex,
+    TechniqueSetSpace => TechniqueSetIndex,
+    TracerSpace => TracerIndex,
+    FxSpace => FxIndex,
+    FxModelSpace => FxModelIndex,
+    LoadedSoundSpace => LoadedSoundIndex,
+    SoundAliasSpace => SoundAliasIndex,
+    XAnimSpace => XAnimIndex,
+    MapXModelSpace => MapXModelIndex,
+    ProjectileModelSpace => ProjectileModelIndex,
+    FpvMeshSpace => FpvMeshIndex,
+    WorldWeaponSpace => WorldWeaponIndex,
 }
-impl IndexSpace for TechniqueSetSpace {
-    const NAME: &'static str = "technique_set";
-}
-impl IndexSpace for TracerSpace {
-    const NAME: &'static str = "tracer";
-}
-impl IndexSpace for FxSpace {
-    const NAME: &'static str = "fx";
-}
-impl IndexSpace for FxModelSpace {
-    const NAME: &'static str = "fx_model";
-}
-impl IndexSpace for LoadedSoundSpace {
-    const NAME: &'static str = "loaded_sound";
-}
-impl IndexSpace for SoundAliasSpace {
-    const NAME: &'static str = "sound_alias";
-}
-impl IndexSpace for XAnimSpace {
-    const NAME: &'static str = "xanim";
-}
-impl IndexSpace for MapXModelSpace {
-    const NAME: &'static str = "map_xmodel";
-}
-impl IndexSpace for ProjectileModelSpace {
-    const NAME: &'static str = "projectile_model";
-}
-impl IndexSpace for FpvMeshSpace {
-    const NAME: &'static str = "fpv_mesh";
-}
-impl IndexSpace for WorldWeaponSpace {
-    const NAME: &'static str = "world_weapon";
-}
-
-pub type MaterialIndex = CatalogIndex<MaterialSpace>;
-
-pub type TechniqueSetIndex = CatalogIndex<TechniqueSetSpace>;
-
-pub type TracerIndex = CatalogIndex<TracerSpace>;
-
-pub type FxIndex = CatalogIndex<FxSpace>;
-
-pub type FxModelIndex = CatalogIndex<FxModelSpace>;
-
-pub type LoadedSoundIndex = CatalogIndex<LoadedSoundSpace>;
-
-pub type SoundAliasIndex = CatalogIndex<SoundAliasSpace>;
-
-pub type XAnimIndex = CatalogIndex<XAnimSpace>;
-
-pub type MapXModelIndex = CatalogIndex<MapXModelSpace>;
-
-pub type ProjectileModelIndex = CatalogIndex<ProjectileModelSpace>;
-
-pub type FpvMeshIndex = CatalogIndex<FpvMeshSpace>;
-
-pub type WorldWeaponIndex = CatalogIndex<WorldWeaponSpace>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 #[serde(bound = "")]
@@ -122,9 +45,6 @@ impl<S: IndexSpace> CatalogIndex<S> {
         self.order
     }
 
-    pub fn space_name() -> &'static str {
-        S::NAME
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -139,9 +59,6 @@ impl WalkLocalMaterialIndex {
         self.0
     }
 
-    pub fn space_name() -> &'static str {
-        "walk_local_material"
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
@@ -352,23 +269,6 @@ impl<S: IndexSpace> AssetEdge<S> {
         self.bound().map(CatalogIndex::order)
     }
 
-    pub fn space_name() -> &'static str {
-        S::NAME
-    }
-
-    pub fn bound_zone(&self) -> Option<ZoneOwner> {
-        match self {
-            Self::Bound(bound) => Some(bound.zone),
-            Self::Unresolved(_) | Self::Absent => None,
-        }
-    }
-
-    pub fn bound_zone_name(&self) -> Option<&'static str> {
-        self.bound_zone()
-            .filter(|zone| zone.is_known())
-            .map(ZoneOwner::as_str)
-    }
-
     pub fn is_bound(&self) -> bool {
         matches!(self, Self::Bound(_))
     }
@@ -399,17 +299,4 @@ impl<S: IndexSpace> AssetEdge<S> {
             Self::Unresolved(AssetEdgeReason::CatalogMiss)
         }
     }
-}
-
-pub fn bound_zone_names<'a, S: IndexSpace + 'a, I>(edges: I) -> String
-where
-    I: IntoIterator<Item = &'a AssetEdge<S>>,
-{
-    let mut names = BTreeSet::new();
-    for edge in edges {
-        if let Some(name) = edge.bound_zone_name() {
-            names.insert(name);
-        }
-    }
-    names.into_iter().collect::<Vec<_>>().join(",")
 }

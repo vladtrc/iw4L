@@ -41,7 +41,7 @@ pub fn draw_sun_shadow_map_partition(
         cleared: partition == 0,
         scissor,
         viewport,
-        work: packed.map(draw_surf_list_work_shadow),
+        work: packed.map(|lists| draw_surf_list_work_shadow(lists, true)),
     })
 }
 

@@ -16,12 +16,11 @@ pub use render_material::{
     RuntimeMaterial, RuntimeMaterialCatalog, RuntimePass, RuntimeProgramIdentity,
     RuntimeShaderPair, RuntimeShaderProgram, RuntimeShaderProgramId, RuntimeShaderStage,
     RuntimeSortedMaterialTable, RuntimeTechnique, RuntimeTechniqueSet, RuntimeTechniqueSetId,
-    RuntimeTextureBinding, RuntimeVertexDecl, SortedMaterialOrdinal, StableMaterialShell,
-    StablePassShell, TECHNIQUE_SLOT_COUNT, add_surf_has_technique,
+    RuntimeTextureBinding, RuntimeVertexDecl, SortedMaterialOrdinal, MaterialPassRows,
+    TECHNIQUE_SLOT_COUNT, add_surf_has_technique,
     draw_binds_code_texture, draw_code_sampler_mask, execute_material, pack_local_banks,
     pack_local_samplers, prepared_draw_technique, rebind_stable_material,
-    resolve_material_technique, resolve_sorted_material, smodel_tess_vertex_type, sort_pass_args,
-    world_tess_vertex_type, world_tess_vertex_type_authored,
+    resolve_material_technique, resolve_sorted_material, sort_pass_args,
 };
 
 pub use crate::scene::runtime_cull_face;
@@ -50,7 +49,7 @@ pub struct RuntimeProgramPort {
     hardware_shadow_compare: bool,
     abi: std::sync::Arc<super::PassProgramAbi>,
     module: std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl>,
-    lowering: render_material::ProgramLoweringRecipe,
+    clipped: [Option<render_frame::CompiledShaderVariant>; 2],
     wgpu_layout: std::sync::Arc<super::WgpuPassLayout>,
     uber_class: Option<render_material::uber::UberClass>,
 }
@@ -59,6 +58,7 @@ pub struct RuntimeProgramPort {
 pub(crate) struct CookedProgramPort {
     abi: render_material::sm3_abi::CookedPassAbi,
     module: std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl>,
+    clipped: [Option<render_frame::CompiledShaderVariant>; 2],
     uber_class: Option<render_material::uber::UberClass>,
 }
 
@@ -67,6 +67,7 @@ impl CookedProgramPort {
         Self {
             abi: render_material::sm3_abi::CookedPassAbi::capture(&port.abi),
             module: port.module.clone(),
+            clipped: port.clipped.clone(),
             uber_class: port.uber_class,
         }
     }
@@ -98,7 +99,7 @@ impl CookedProgramPort {
             hardware_shadow_compare: pass.hardware_shadow_compare,
             abi: std::sync::Arc::new(abi),
             module: self.module,
-            lowering: render_material::ProgramLoweringRecipe::new(id, catalog, pass.clone())?,
+            clipped: self.clipped,
             wgpu_layout: std::sync::Arc::new(wgpu_layout),
             uber_class: self.uber_class,
         })
@@ -125,31 +126,21 @@ impl RuntimeProgramPort {
             let layout = render_frame::uber_wgpu_pass_layout(class);
             (module, layout)
         } else {
-            let cache_key = programs.cache_key(&abi);
-            let module = if let Some(cached) = cache_key.as_deref().and_then(|key| {
-                super::wgsl_disk_cache::load(pair, abi.vertex_layout.owner.as_str(), key)
-            }) {
-                cached
-            } else {
-                let module = programs
-                    .lower(&abi)
-                    .map_err(ProgramRegistryError::Lowering)?;
-                super::shader_wgsl::validate_wgsl(&module.source)
-                    .map_err(ProgramRegistryError::Wgsl)?;
-                if let Some(key) = cache_key.as_deref() {
-                    super::wgsl_disk_cache::store(
-                        pair,
-                        abi.vertex_layout.owner.as_str(),
-                        key,
-                        &module,
-                    );
-                }
-                render_frame::CompiledPassWgsl::from_native(std::sync::Arc::new(module))
-            };
+            let module = programs.lower(&abi).map_err(ProgramRegistryError::Lowering)?;
+            super::shader_wgsl::validate_wgsl(&module.source)
+                .map_err(ProgramRegistryError::Wgsl)?;
+            let module = render_frame::CompiledPassWgsl::from_native(std::sync::Arc::new(module));
             let wgpu_layout =
                 super::derive_wgpu_pass_layout(&abi).map_err(ProgramRegistryError::WgpuLayout)?;
             (std::sync::Arc::new(module), wgpu_layout)
         };
+        let clipped = [
+            d3d9_sm3::ExitClipMode::ClipDistance,
+            d3d9_sm3::ExitClipMode::FragmentDiscard,
+        ].map(|mode| programs.lower_exit_clip(&abi, mode).ok()
+            .filter(|module| super::shader_wgsl::validate_wgsl(&module.source).is_ok())
+            .map(|module| render_frame::CompiledShaderVariant::new(
+                render_frame::CompiledPassWgsl::from_native(std::sync::Arc::new(module)))));
         Ok(Self {
             id,
             pair,
@@ -160,7 +151,7 @@ impl RuntimeProgramPort {
             hardware_shadow_compare: pass.hardware_shadow_compare,
             abi: std::sync::Arc::new(abi),
             module,
-            lowering: render_material::ProgramLoweringRecipe::new(id, catalog, pass.clone()).expect("prepared port has exact source"),
+            clipped,
             wgpu_layout: std::sync::Arc::new(wgpu_layout),
             uber_class,
         })
@@ -194,6 +185,7 @@ impl RuntimeProgramPort {
         same_shader_pair_content(self.pair, other.pair)
             && self.abi == other.abi
             && self.module.source() == other.module.source()
+            && self.clipped == other.clipped
             && self.custom_sampler_flags == other.custom_sampler_flags
             && self.t5_custom_sampler_flags == other.t5_custom_sampler_flags
             && self.arguments == other.arguments
@@ -202,8 +194,8 @@ impl RuntimeProgramPort {
             && self.abi.vertex_type == other.abi.vertex_type
     }
 
-    pub fn lowering_recipe(&self) -> render_material::ProgramLoweringRecipe {
-        self.lowering.clone()
+    pub fn clipped_modules(&self) -> [Option<render_frame::CompiledShaderVariant>; 2] {
+        self.clipped.clone()
     }
 
     pub fn shared_module(&self) -> std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl> {
@@ -353,20 +345,19 @@ impl RuntimeProgramRegistry {
         let mut modules = std::collections::HashMap::<u64, Vec<_>>::new();
         let mut shared_bytes = 0usize;
         let mut shared_ports = 0usize;
-        for port in &mut admitted {
+        for module in admitted.iter_mut().map(|port| &mut port.module) {
+            // Restored sources already share the immutable pack mapping.
+            if module.is_mapped() { continue; }
             use std::hash::{Hash, Hasher};
             let mut hash = std::collections::hash_map::DefaultHasher::new();
-            port.module.source().hash(&mut hash);
+            module.source().hash(&mut hash);
             let candidates = modules.entry(hash.finish()).or_default();
-            if let Some(shared) = candidates
-                .iter()
-                .find(|shared| std::sync::Arc::as_ref(shared) == port.module.as_ref())
-            {
-                shared_bytes += port.module.source().len();
+            if let Some(shared) = candidates.iter().find(|shared| std::sync::Arc::as_ref(shared) == module.as_ref()) {
+                shared_bytes += module.source().len();
                 shared_ports += 1;
-                port.module = std::sync::Arc::clone(shared);
+                *module = std::sync::Arc::clone(shared);
             } else {
-                candidates.push(std::sync::Arc::clone(&port.module));
+                candidates.push(std::sync::Arc::clone(module));
             }
         }
         diag::info!(

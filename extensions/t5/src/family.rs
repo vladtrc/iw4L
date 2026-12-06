@@ -10,6 +10,7 @@ game_family::extension_family! {
     localized: |language: &str| vec![format!("{language}_code_post_gfx_mp"), format!("{language}_common_mp"), format!("{language}_ui_mp")],
     folder: ("black_ops", "Black Ops", 10),
     bot_weapons: crate::bots::WEAPONS,
+    impact_fx: asset_game::extended_impact_row,
     lane: &crate::lane::t5::T5Lane,
     compiler: &crate::material::compiler::T5Compiler,
     adapter: Some(&render_material::Sm3MaterialAdapter),

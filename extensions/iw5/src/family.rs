@@ -10,6 +10,7 @@ game_family::extension_family! {
     localized: |_: &str| vec!["localized_common_mp".to_owned()],
     folder: ("modern_warfare_3", "Modern Warfare 3", 30),
     bot_weapons: crate::bots::WEAPONS,
+    impact_fx: asset_game::extended_impact_row,
     lane: &crate::lane::iw5::Iw5Lane,
     compiler: &crate::material::compiler::Iw5Compiler,
     // IW5 captures the IW4 vertex layout, so the reference adapter prepares it.

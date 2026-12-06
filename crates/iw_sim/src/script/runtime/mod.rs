@@ -21,11 +21,11 @@ pub use table::ScriptTable;
 pub(super) const INSTRUCTION_BUDGET: usize = 16 * 1_000_000;
 
 pub(crate) fn take_signals(world: &mut World) -> Vec<Arc<str>> {
-    std::mem::take(&mut world.round_script.signals)
+    std::mem::take(&mut world.round_script.vm.signals)
 }
 
 pub(super) fn level_endon_armed(world: &World, name: &str) -> bool {
-    world.round_script.waiters.iter().any(|w| {
+    world.round_script.vm.waiters.iter().any(|w| {
         w.receiver == Value::level()
             && &*w.name == name
             && matches!(w.kind, WaiterKind::Endon { .. })
@@ -43,7 +43,7 @@ pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize 
     };
     let inside: Vec<_> = world
         .round_script
-        .threads
+        .vm.threads
         .iter()
         .filter_map(|(serial, thread)| {
             let depth = thread.frames.iter().position(|f| f.function == function)?;
@@ -53,7 +53,7 @@ pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize 
     for &(serial, depth) in &inside {
         let mut thread = take_thread(world, serial).unwrap();
         unwind(world, &mut thread, depth, now, false);
-        world.round_script.threads.insert(thread.serial, thread);
+        world.round_script.vm.threads.insert(thread.serial, thread);
     }
     inside.len()
 }
@@ -61,13 +61,13 @@ pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize 
 pub(super) fn raise(world: &mut World, receiver: Value, name: &str, args: Vec<Value>) {
     world
         .round_script
-        .pending_notifies
+        .vm.pending_notifies
         .push((receiver, name.into(), args));
 }
 
 fn deliver_pending(world: &mut World, thread: &mut Thread, now: i64) -> Result<(), String> {
     loop {
-        let pending = std::mem::take(&mut world.round_script.pending_notifies);
+        let pending = std::mem::take(&mut world.round_script.vm.pending_notifies);
         if pending.is_empty() {
             return Ok(());
         }
@@ -84,12 +84,12 @@ pub(super) fn deliver_external(world: &mut World, now: i64) {
         stack: Vec::new(),
         state: ThreadState::Complete,
     };
-    let pending = std::mem::take(&mut world.round_script.pending_notifies);
+    let pending = std::mem::take(&mut world.round_script.vm.pending_notifies);
     let program = world.round_script.program.clone().unwrap();
     for (receiver, name, args) in pending {
         let result = notify(world, &mut carrier, &receiver, &name, &args, now);
         if let Err(message) = result {
-            world.round_script.fault = Some(Fault::at(
+            world.round_script.vm.fault = Some(Fault::at(
                 &Location {
                     module: "<engine>".into(),
                     function: "notify".into(),
@@ -102,7 +102,7 @@ pub(super) fn deliver_external(world: &mut World, now: i64) {
         }
         // A touch handler can wait again before the next toucher is notified.
         run_ready(world, &program, now);
-        if world.round_script.fault.is_some() {
+        if world.round_script.vm.fault.is_some() {
             break;
         }
     }
@@ -137,7 +137,7 @@ fn entry(world: &World, name: &str) -> Result<(Arc<Program>, usize, Location), F
         column: 0,
     };
     let runtime = &world.round_script;
-    if let Some(fault) = &runtime.fault {
+    if let Some(fault) = &runtime.vm.fault {
         return Err(fault.clone());
     }
     let program = runtime
@@ -160,7 +160,7 @@ pub(crate) fn start(
 ) -> Result<u64, Fault> {
     let (program, function, location) = entry(world, name)?;
     let runtime = &mut world.round_script;
-    if runtime.last_tick.is_none()
+    if runtime.vm.last_tick.is_none()
         && receiver == Value::level()
         && args.is_empty()
         && let Some(plan) = runtime.restart.as_mut()
@@ -188,7 +188,7 @@ pub(super) fn run_current_threads(world: &mut World, now: i64) {
 
 pub(super) fn engine_thread_alive(world: &World, serial: u64) -> bool {
     let runtime = &world.round_script;
-    runtime.threads.contains_key(&serial) || runtime.suspended.contains(&serial)
+    runtime.vm.threads.contains_key(&serial) || runtime.vm.suspended.contains(&serial)
 }
 
 pub(super) fn run_now_owned(
@@ -203,15 +203,15 @@ pub(super) fn run_now_owned(
         .map_err(|m| Fault::at(&location, m))?;
     let serial = thread.serial;
     thread.state = ThreadState::Runnable;
-    let budget = std::mem::replace(&mut world.round_script.budget, INSTRUCTION_BUDGET);
+    let budget = std::mem::replace(&mut world.round_script.vm.budget, INSTRUCTION_BUDGET);
     execute(world, &program, &mut thread, now);
-    world.round_script.budget = budget;
+    world.round_script.vm.budget = budget;
     if thread.state == ThreadState::Complete {
         retire(&mut &mut world.round_script, thread.serial);
     } else {
-        world.round_script.threads.insert(thread.serial, thread);
+        world.round_script.vm.threads.insert(thread.serial, thread);
     }
-    match world.round_script.fault.clone() {
+    match world.round_script.vm.fault.clone() {
         Some(fault) => Err(fault),
         None => Ok(serial),
     }
@@ -226,8 +226,8 @@ fn spawn_thread(
 ) -> Result<u64, String> {
     let thread = new_thread(world, program, function, receiver, args)?;
     let serial = thread.serial;
-    world.round_script.spawned.push(serial);
-    world.round_script.threads.insert(thread.serial, thread);
+    world.round_script.vm.spawned.push(serial);
+    world.round_script.vm.threads.insert(thread.serial, thread);
     Ok(serial)
 }
 
@@ -243,12 +243,12 @@ pub(super) fn new_thread(
         .map(|value| copy_value(world, value))
         .collect::<Result<Vec<_>, _>>()?;
     let runtime = &mut world.round_script;
-    if runtime.suspended_frames >= MAX_FRAMES {
+    if runtime.vm.suspended_frames >= MAX_FRAMES {
         return Err("script stack overflow (too many embedded function calls)".into());
     }
-    runtime.started = true;
-    let serial = runtime.next_serial;
-    runtime.next_serial = serial.checked_add(1).ok_or("thread identifier exhausted")?;
+    runtime.vm.started = true;
+    let serial = runtime.vm.next_serial;
+    runtime.vm.next_serial = serial.checked_add(1).ok_or("thread identifier exhausted")?;
     Ok(Thread {
         serial,
         frames: vec![frame(program, function, args, 0, receiver)],
@@ -260,7 +260,7 @@ pub(super) fn new_thread(
 const MAX_FRAMES: usize = 31;
 
 fn frame_room(world: &World, thread: &Thread) -> Result<(), String> {
-    if world.round_script.suspended_frames + thread.frames.len() >= MAX_FRAMES {
+    if world.round_script.vm.suspended_frames + thread.frames.len() >= MAX_FRAMES {
         return Err("script stack overflow (too many embedded function calls)".into());
     }
     Ok(())
@@ -274,28 +274,28 @@ fn settle_owed_deaths(world: &mut World, parent: &mut Thread, now: i64) -> Resul
         }
     }
     let runtime = &mut world.round_script;
-    runtime.suspended.push(parent.serial);
-    runtime.suspended_frames += parent.frames.len();
+    runtime.vm.suspended.push(parent.serial);
+    runtime.vm.suspended_frames += parent.frames.len();
     super::host::players::settle_deaths(world);
     let runtime = &mut world.round_script;
-    runtime.suspended.pop();
-    runtime.suspended_frames -= parent.frames.len();
+    runtime.vm.suspended.pop();
+    runtime.vm.suspended_frames -= parent.frames.len();
     resume_suspended(world, parent, now)
 }
 
 fn resume_suspended(world: &mut World, parent: &mut Thread, now: i64) -> Result<(), String> {
     let runtime = &mut world.round_script;
-    if runtime.fault.is_some() {
+    if runtime.vm.fault.is_some() {
         return Err(String::new());
     }
     let depth = runtime
-        .pending_unwinds
+        .vm.pending_unwinds
         .iter()
         .filter(|(serial, _)| *serial == parent.serial)
         .map(|(_, depth)| *depth)
         .min();
     runtime
-        .pending_unwinds
+        .vm.pending_unwinds
         .retain(|(serial, _)| *serial != parent.serial);
     if let Some(depth) = depth.filter(|depth| *depth < parent.frames.len()) {
         unwind(world, parent, depth, now, true);
@@ -306,7 +306,7 @@ fn resume_suspended(world: &mut World, parent: &mut Thread, now: i64) -> Result<
 fn inherit_endons(world: &mut World, parent: &Thread, serial: u64) {
     let runtime = &mut world.round_script;
     let mut inherited: Vec<_> = runtime
-        .waiters
+        .vm.waiters
         .iter()
         .filter_map(|waiter| {
             if waiter.thread != parent.serial {
@@ -329,7 +329,7 @@ fn inherit_endons(world: &mut World, parent: &Thread, serial: u64) {
     // Copy the current function's handlers before its enclosing calls' handlers.
     inherited.sort_by_key(|(frame, _)| std::cmp::Reverse(*frame));
     runtime
-        .waiters
+        .vm.waiters
         .extend(inherited.into_iter().map(|(_, waiter)| waiter));
 }
 
@@ -341,18 +341,18 @@ fn run_inline(
     now: i64,
 ) -> Result<(), String> {
     let runtime = &mut world.round_script;
-    runtime.suspended.push(parent.serial);
-    runtime.suspended_frames += parent.frames.len();
+    runtime.vm.suspended.push(parent.serial);
+    runtime.vm.suspended_frames += parent.frames.len();
     child.state = ThreadState::Runnable;
     execute(world, program, &mut child, now);
     let runtime = &mut world.round_script;
-    runtime.suspended.pop();
-    runtime.suspended_frames -= parent.frames.len();
+    runtime.vm.suspended.pop();
+    runtime.vm.suspended_frames -= parent.frames.len();
     let result = if child.state == ThreadState::Complete {
         retire(runtime, child.serial);
         child.stack.pop().unwrap_or(Value::Undefined)
     } else {
-        world.round_script.threads.insert(child.serial, child);
+        world.round_script.vm.threads.insert(child.serial, child);
         Value::Undefined
     };
     parent.stack.push(result);
@@ -663,7 +663,7 @@ fn instruction(
             };
             let keys: Vec<_> = world
                 .round_script
-                .arrays
+                .vm.arrays
                 .get(&id)
                 .ok_or("invalid array reference")?
                 .keys()
@@ -677,7 +677,7 @@ fn instruction(
                 unreachable!()
             };
             let runtime = &mut world.round_script;
-            let array = runtime.arrays.get_mut(&id).unwrap();
+            let array = runtime.vm.arrays.get_mut(&id).unwrap();
             for (i, key) in keys.into_iter().enumerate() {
                 array.insert(ArrayKey::Integer(i as i32), key);
             }
@@ -706,7 +706,7 @@ fn instruction(
             )?;
             let value = world
                 .round_script
-                .objects
+                .vm.objects
                 .get(&id)
                 .ok_or("invalid object reference")?
                 .get(&field)
@@ -716,7 +716,7 @@ fn instruction(
                 let value = allocate_array(world)?;
                 world
                     .round_script
-                    .objects
+                    .vm.objects
                     .get_mut(&id)
                     .unwrap()
                     .insert(field, value.clone());
@@ -733,7 +733,7 @@ fn instruction(
             let (value, field) = match &receiver {
                 Value::Array(id) => (
                     runtime
-                        .arrays
+                        .vm.arrays
                         .get(id)
                         .ok_or("invalid array reference")?
                         .get(&key)
@@ -758,7 +758,7 @@ fn instruction(
                     let field = object_key(runtime, key.clone())?;
                     (
                         runtime
-                            .objects
+                            .vm.objects
                             .get(id)
                             .ok_or("invalid object reference")?
                             .get(&field)
@@ -776,14 +776,14 @@ fn instruction(
                     match receiver {
                         Value::Array(id) => {
                             runtime
-                                .arrays
+                                .vm.arrays
                                 .get_mut(&id)
                                 .unwrap()
                                 .insert(key, value.clone());
                         }
                         Value::Object(id) => {
                             runtime
-                                .objects
+                                .vm.objects
                                 .get_mut(&id)
                                 .unwrap()
                                 .insert(field.unwrap(), value.clone());
@@ -804,7 +804,7 @@ fn instruction(
             let runtime = &mut world.round_script;
             let value = match receiver {
                 Value::Array(id) => runtime
-                    .arrays
+                    .vm.arrays
                     .get(&id)
                     .ok_or("invalid array reference")?
                     .get(&key)
@@ -823,7 +823,7 @@ fn instruction(
                     }
                     let field = object_key(runtime, key)?;
                     runtime
-                        .objects
+                        .vm.objects
                         .get(&id)
                         .ok_or("invalid object reference")?
                         .get(&field)
@@ -857,7 +857,7 @@ fn instruction(
             match receiver {
                 Value::Array(id) => {
                     let values = runtime
-                        .arrays
+                        .vm.arrays
                         .get_mut(&id)
                         .ok_or("invalid array reference")?;
                     if value == Value::Undefined {
@@ -886,7 +886,7 @@ fn instruction(
                     }
                     let field = object_key(runtime, key)?;
                     let fields = runtime
-                        .objects
+                        .vm.objects
                         .get_mut(&id)
                         .ok_or("invalid object reference")?;
                     if value == Value::Undefined {
@@ -986,8 +986,8 @@ fn instruction(
                     // Keep the caller's endons reachable until that callback returns.
                     {
                         let runtime = &mut world.round_script;
-                        runtime.suspended.push(thread.serial);
-                        runtime.suspended_frames += thread.frames.len();
+                        runtime.vm.suspended.push(thread.serial);
+                        runtime.vm.suspended_frames += thread.frames.len();
                     }
                     // A defect in one builtin costs its caller an undefined result, not the match.
                     let native_started = detailed_vm_costs().then(std::time::Instant::now);
@@ -1001,8 +1001,8 @@ fn instruction(
                     }
                     {
                         let runtime = &mut world.round_script;
-                        runtime.suspended.pop();
-                        runtime.suspended_frames -= thread.frames.len();
+                        runtime.vm.suspended.pop();
+                        runtime.vm.suspended_frames -= thread.frames.len();
                     }
                     let value = match value {
                         Ok(value) => value,
@@ -1027,7 +1027,7 @@ fn instruction(
             thread.state = ThreadState::Queued;
             world
                 .round_script
-                .buckets
+                .vm.buckets
                 .entry(now)
                 .or_default()
                 .push_back(thread.serial);
@@ -1055,7 +1055,7 @@ fn instruction(
             thread.state = ThreadState::Queued;
             world
                 .round_script
-                .buckets
+                .vm.buckets
                 .entry(until)
                 .or_default()
                 .push_front(thread.serial);
@@ -1065,7 +1065,7 @@ fn instruction(
             let size = match &receiver {
                 Value::Array(id) => world
                     .round_script
-                    .arrays
+                    .vm.arrays
                     .get(id)
                     .ok_or("invalid array reference")?
                     .len(),
@@ -1111,7 +1111,7 @@ fn instruction(
             }
             let runtime = &world.round_script;
             let fields = runtime
-                .objects
+                .vm.objects
                 .get(&id)
                 .ok_or("invalid script object reference")?;
             thread
@@ -1158,7 +1158,7 @@ fn instruction(
             super::host::hud::store_field(world, id, &program.symbols[field as usize], &value)?;
             let runtime = &mut world.round_script;
             let fields = runtime
-                .objects
+                .vm.objects
                 .get_mut(&id)
                 .ok_or("invalid script object reference")?;
             if value == Value::Undefined {
@@ -1204,7 +1204,7 @@ fn instruction(
             let name = event_name(pop(thread)?)?;
             let receiver = event_receiver(pop(thread)?)?;
             let frame = thread.frames.len() - 1;
-            world.round_script.waiters.push(Waiter {
+            world.round_script.vm.waiters.push(Waiter {
                 receiver,
                 name,
                 thread: thread.serial,
@@ -1215,7 +1215,7 @@ fn instruction(
             let value = pop(thread)?;
             let depth = thread.frames.len() - 1;
             let serial = thread.serial;
-            world.round_script.waiters.retain(|w| {
+            world.round_script.vm.waiters.retain(|w| {
                 w.thread != serial
                     || !matches!(w.kind, WaiterKind::Endon { frame } if frame >= depth)
             });
@@ -1257,7 +1257,7 @@ fn register(
     kind: WaiterKind,
 ) {
     thread.state = ThreadState::Awaiting;
-    world.round_script.waiters.push(Waiter {
+    world.round_script.vm.waiters.push(Waiter {
         receiver,
         name,
         thread: thread.serial,
@@ -1266,7 +1266,7 @@ fn register(
 }
 
 fn take_thread(world: &mut World, serial: u64) -> Option<Thread> {
-    world.round_script.threads.swap_remove(&serial)
+    world.round_script.vm.threads.swap_remove(&serial)
 }
 
 fn with_thread<R>(
@@ -1281,28 +1281,28 @@ fn with_thread<R>(
     let mut thread = take_thread(world, serial)?;
     let result = f(world, &mut thread, false);
     if thread.state != ThreadState::Complete {
-        world.round_script.threads.insert(thread.serial, thread);
+        world.round_script.vm.threads.insert(thread.serial, thread);
     }
     Some(result)
 }
 
 fn retire(runtime: &mut RoundScript, serial: u64) {
-    runtime.waiters.retain(|w| w.thread != serial);
+    runtime.vm.waiters.retain(|w| w.thread != serial);
     dequeue(runtime, serial);
 }
 
 fn dequeue(runtime: &mut RoundScript, serial: u64) {
-    for bucket in runtime.buckets.values_mut() {
+    for bucket in runtime.vm.buckets.values_mut() {
         bucket.retain(|s| *s != serial);
     }
-    runtime.spawned.retain(|s| *s != serial);
+    runtime.vm.spawned.retain(|s| *s != serial);
 }
 
 fn resume_now(world: &mut World, thread: &mut Thread, now: i64) {
     thread.state = ThreadState::Queued;
     world
         .round_script
-        .buckets
+        .vm.buckets
         .entry(now)
         .or_default()
         .push_front(thread.serial);
@@ -1311,7 +1311,7 @@ fn resume_now(world: &mut World, thread: &mut Thread, now: i64) {
 fn unwind(world: &mut World, thread: &mut Thread, depth: usize, now: i64, running: bool) {
     let serial = thread.serial;
     let runtime = &mut world.round_script;
-    runtime.waiters.retain(|w| {
+    runtime.vm.waiters.retain(|w| {
         w.thread != serial || matches!(w.kind, WaiterKind::Endon { frame } if frame < depth)
     });
     if !running {
@@ -1349,11 +1349,11 @@ fn notify(
     now: i64,
 ) -> Result<(), String> {
     if *receiver == Value::Object(0) {
-        world.round_script.signals.push(name.clone());
+        world.round_script.vm.signals.push(name.clone());
     }
     loop {
         let runtime = &world.round_script;
-        let Some(index) = runtime.waiters.iter().position(|w| {
+        let Some(index) = runtime.vm.waiters.iter().position(|w| {
             &w.receiver == receiver
                 && &w.name == name
                 && match &w.kind {
@@ -1363,13 +1363,13 @@ fn notify(
         }) else {
             return Ok(());
         };
-        let waiter = world.round_script.waiters.remove(index);
+        let waiter = world.round_script.vm.waiters.remove(index);
         let result = match waiter.kind {
             WaiterKind::Endon { frame } => {
                 let runtime = &mut world.round_script;
-                if runtime.suspended.contains(&waiter.thread) {
-                    runtime.pending_unwinds.push((waiter.thread, frame));
-                    runtime.waiters.retain(|w| {
+                if runtime.vm.suspended.contains(&waiter.thread) {
+                    runtime.vm.pending_unwinds.push((waiter.thread, frame));
+                    runtime.vm.waiters.retain(|w| {
                         w.thread != waiter.thread
                             || matches!(w.kind, WaiterKind::Endon { frame: f } if f < frame)
                     });
@@ -1405,7 +1405,7 @@ fn notify(
 }
 
 fn kill(world: &mut World, serial: u64) {
-    world.round_script.threads.swap_remove(&serial);
+    world.round_script.vm.threads.swap_remove(&serial);
     retire(&mut &mut world.round_script, serial);
 }
 
@@ -1421,17 +1421,17 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
     let request = world.step_request.as_ref().expect("step_request");
     let tick = request.tick;
     let runtime = &world.round_script;
-    if runtime.fault.is_some() {
+    if runtime.vm.fault.is_some() {
         return;
     }
     let Some(program) = runtime.program.clone() else {
         return;
     };
     if runtime
-        .last_tick
+        .vm.last_tick
         .is_some_and(|previous| previous.0 >= tick.0)
     {
-        world.round_script.fault = Some(Fault::at(
+        world.round_script.vm.fault = Some(Fault::at(
             &Location {
                 module: "<scheduler>".into(),
                 function: String::new(),
@@ -1442,10 +1442,10 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         ));
         return;
     }
-    world.round_script.last_tick = Some(tick);
+    world.round_script.vm.last_tick = Some(tick);
     let now = i64::from(tick.0) * i64::from(crate::MATCH_TICK_MS);
     if let Err(message) = super::host::actors::spatial::initialize_pending(world) {
-        world.round_script.fault = Some(Fault::at(
+        world.round_script.vm.fault = Some(Fault::at(
             &Location {
                 module: "<engine>".into(),
                 function: "actor spatial initialization".into(),
@@ -1459,7 +1459,7 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
     super::host::mechanics::deliver_finished(world);
     deliver_external(world, now);
     if let Err(message) = super::host::animations::advance(world, animation_seconds, now) {
-        world.round_script.fault = Some(Fault::at(
+        world.round_script.vm.fault = Some(Fault::at(
             &Location {
                 module: "<engine>".into(),
                 function: "animation".into(),
@@ -1469,7 +1469,7 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
             message,
         ));
     }
-    if world.round_script.fault.is_some() {
+    if world.round_script.vm.fault.is_some() {
         return;
     }
     let doomed = threads_waiting_on_deleted(world);
@@ -1478,7 +1478,7 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
     } else {
         world
             .round_script
-            .threads
+            .vm.threads
             .values()
             .filter(|thread| doomed.contains(&thread.serial))
             .map(|thread| thread.serial)
@@ -1489,15 +1489,15 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
     }
     {
         let runtime = &mut world.round_script;
-        let due: Vec<_> = runtime.buckets.range(..=now).map(|(k, _)| *k).collect();
+        let due: Vec<_> = runtime.vm.buckets.range(..=now).map(|(k, _)| *k).collect();
         let mut current = VecDeque::new();
         for key in due {
-            current.extend(runtime.buckets.remove(&key).unwrap());
+            current.extend(runtime.vm.buckets.remove(&key).unwrap());
         }
-        for serial in std::mem::take(&mut runtime.spawned).into_iter().rev() {
+        for serial in std::mem::take(&mut runtime.vm.spawned).into_iter().rev() {
             current.push_front(serial);
         }
-        runtime.buckets.insert(now, current);
+        runtime.vm.buckets.insert(now, current);
     }
     run_ready(world, &program, now);
     let deletes = world.round_script.take_finishing();
@@ -1524,15 +1524,15 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         world.round_script.delete_entity(object);
     }
     let runtime = &mut world.round_script;
-    for id in std::mem::take(&mut runtime.dying) {
-        if let Some(fields) = runtime.objects.get_mut(&id) {
+    for id in std::mem::take(&mut runtime.vm.dying) {
+        if let Some(fields) = runtime.vm.objects.get_mut(&id) {
             fields.clear();
         }
     }
-    if runtime.buckets.get(&now).is_some_and(VecDeque::is_empty) {
-        runtime.buckets.remove(&now);
+    if runtime.vm.buckets.get(&now).is_some_and(VecDeque::is_empty) {
+        runtime.vm.buckets.remove(&now);
     }
-    runtime.loading = false;
+    runtime.vm.loading = false;
     if tick.0.is_multiple_of(HEAP_COLLECT_TICKS) {
         collect_heap(world);
     }
@@ -1543,13 +1543,13 @@ fn run_ready(world: &mut World, program: &Program, now: i64) {
     loop {
         let next = world
             .round_script
-            .buckets
+            .vm.buckets
             .get_mut(&now)
             .and_then(VecDeque::pop_front);
         let Some(serial) = next else {
             break;
         };
-        let Some(thread) = world.round_script.threads.get(&serial) else {
+        let Some(thread) = world.round_script.vm.threads.get(&serial) else {
             continue;
         };
         let receivers = entity_receivers(world, thread);
@@ -1559,14 +1559,14 @@ fn run_ready(world: &mut World, program: &Program, now: i64) {
         }
         let mut thread = take_thread(world, serial).unwrap();
         thread.state = ThreadState::Runnable;
-        world.round_script.budget = INSTRUCTION_BUDGET;
+        world.round_script.vm.budget = INSTRUCTION_BUDGET;
         execute(world, program, &mut thread, now);
         if thread.state == ThreadState::Complete {
             kill(world, serial);
         } else {
-            world.round_script.threads.insert(thread.serial, thread);
+            world.round_script.vm.threads.insert(thread.serial, thread);
         }
-        if world.round_script.fault.is_some() {
+        if world.round_script.vm.fault.is_some() {
             break;
         }
     }
@@ -1577,13 +1577,13 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
     // copy is only current around instructions that can run other threads.
     let started = detailed_vm_costs().then(std::time::Instant::now);
     let entry = started.and_then(|_| thread.frames.last().map(|frame| frame.function));
-    let mut budget = world.round_script.budget;
+    let mut budget = world.round_script.vm.budget;
     while thread.state == ThreadState::Runnable {
         let frame = thread.frames.last().unwrap();
         let function = &program.functions[frame.function];
         let (at_function, at_pc) = (frame.function, frame.pc);
         let Some(op) = function.code.get(frame.pc).map(|(_, op)| op.clone()) else {
-            world.round_script.fault = Some(Fault::at(
+            world.round_script.vm.fault = Some(Fault::at(
                 &function.location,
                 "invalid IR: instruction position out of range",
             ));
@@ -1603,11 +1603,11 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
                 Op::Call(..) | Op::Spawn(..) | Op::Indirect(..) | Op::Notify(_)
             );
             if nested {
-                world.round_script.budget = budget;
+                world.round_script.vm.budget = budget;
             }
             let result = instruction(world, program, thread, op, now);
             if nested {
-                budget = world.round_script.budget;
+                budget = world.round_script.vm.budget;
             }
             result
         };
@@ -1615,7 +1615,7 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             continue;
         };
         let location = &program.functions[at_function].code[at_pc].0;
-        if world.round_script.fault.is_some() {
+        if world.round_script.vm.fault.is_some() {
             break;
         }
         let mut fault = Fault::at(location, message);
@@ -1632,7 +1632,7 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             })
             .collect();
         if terminal(&fault.message) {
-            world.round_script.fault = Some(fault);
+            world.round_script.vm.fault = Some(fault);
             break;
         }
         report(world, &fault);
@@ -1640,7 +1640,7 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             let serial = thread.serial;
             let runtime = &mut world.round_script;
             budget = INSTRUCTION_BUDGET;
-            runtime.waiters.retain(|w| w.thread != serial);
+            runtime.vm.waiters.retain(|w| w.thread != serial);
             thread.frames.clear();
             thread.stack.clear();
             thread.state = ThreadState::Complete;
@@ -1650,7 +1650,7 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
         // its results and the thread carries on.
         let base = thread.frames.last().map_or(0, |f| f.stack_base);
         let Some(kept) = before.checked_sub(pops).filter(|kept| *kept >= base) else {
-            world.round_script.fault = Some(Fault::at(location, "invalid IR: stack underflow"));
+            world.round_script.vm.fault = Some(Fault::at(location, "invalid IR: stack underflow"));
             break;
         };
         thread.stack.truncate(kept);
@@ -1661,13 +1661,13 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
             match allocate_array(world) {
                 Ok(empty) => *thread.stack.last_mut().unwrap() = empty,
                 Err(message) => {
-                    world.round_script.fault = Some(Fault::at(location, message));
+                    world.round_script.vm.fault = Some(Fault::at(location, message));
                     break;
                 }
             }
         }
     }
-    world.round_script.budget = budget;
+    world.round_script.vm.budget = budget;
     if let (Some(started), Some(entry)) = (started, entry) {
         let location = &program.functions[entry].location;
         perf::instant!("gsc_execution_cost", "iw4l.sim",
@@ -1713,7 +1713,7 @@ fn report(world: &mut World, fault: &Fault) {
     );
     let runtime = &mut world.round_script;
     let hits = runtime
-        .errors
+        .vm.errors
         .entry((site.clone(), fault.message.clone()))
         .or_default();
     *hits += 1;
@@ -1735,10 +1735,10 @@ fn report(world: &mut World, fault: &Fault) {
 
 pub(crate) fn preflight(world: &World, tick: crate::Tick) -> Result<(), Fault> {
     let runtime = &world.round_script;
-    if let Some(fault) = &runtime.fault {
+    if let Some(fault) = &runtime.vm.fault {
         return Err(fault.clone());
     }
-    if runtime.last_tick.is_some_and(|last| last.0 >= tick.0) {
+    if runtime.vm.last_tick.is_some_and(|last| last.0 >= tick.0) {
         return Err(Fault::at(
             &Location {
                 module: "<scheduler>".into(),
@@ -1749,7 +1749,7 @@ pub(crate) fn preflight(world: &World, tick: crate::Tick) -> Result<(), Fault> {
             "authority script ticks must increase; restore the runtime before replaying",
         ));
     }
-    if !runtime.started || runtime.program.is_none() {
+    if !runtime.vm.started || runtime.program.is_none() {
         return Err(Fault::at(
             &Location {
                 module: "<runtime>".into(),
@@ -1780,9 +1780,9 @@ fn allocate_array(world: &mut World) -> Result<Value, String> {
 
 fn allocate_array_values(world: &mut World, values: ArrayValues) -> Result<Value, String> {
     let runtime = &mut world.round_script;
-    let id = runtime.next_object;
-    runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
-    runtime.arrays.insert(id, values);
+    let id = runtime.vm.next_object;
+    runtime.vm.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
+    runtime.vm.arrays.insert(id, values);
     Ok(Value::Array(id))
 }
 
@@ -1802,7 +1802,7 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
         *remaining -= 1;
         let entries = world
             .round_script
-            .arrays
+            .vm.arrays
             .get(&id)
             .ok_or("invalid array reference")?
             .clone();
@@ -1824,7 +1824,7 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
             let value = copy(world, value.clone(), depth + 1, remaining)?;
             world
                 .round_script
-                .arrays
+                .vm.arrays
                 .get_mut(&new_id)
                 .unwrap()
                 .insert(key.clone(), value);
@@ -1838,7 +1838,7 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
 fn entity_receivers(world: &World, thread: &Thread) -> Vec<Value> {
     world
         .round_script
-        .waiters
+        .vm.waiters
         .iter()
         .filter(|w| w.thread == thread.serial)
         .map(|w| &w.receiver)
@@ -1850,10 +1850,10 @@ fn entity_receivers(world: &World, thread: &Thread) -> Vec<Value> {
 fn threads_waiting_on_deleted(world: &World) -> std::collections::HashSet<u64> {
     let runtime = &world.round_script;
     runtime
-        .waiters
+        .vm.waiters
         .iter()
         .filter(|w| {
-            matches!(w.receiver, Value::Object(id) if runtime.dead.contains(&id) || !runtime.objects.contains_key(&id))
+            matches!(w.receiver, Value::Object(id) if runtime.vm.dead.contains(&id) || !runtime.vm.objects.contains_key(&id))
         })
         .map(|w| w.thread)
         .collect()
@@ -1862,7 +1862,7 @@ fn threads_waiting_on_deleted(world: &World) -> std::collections::HashSet<u64> {
 fn any_deleted(world: &World, receivers: &[Value]) -> bool {
     let runtime = &world.round_script;
     receivers.iter().any(|value| {
-        matches!(value, Value::Object(id) if runtime.dead.contains(id) || !runtime.objects.contains_key(id))
+        matches!(value, Value::Object(id) if runtime.vm.dead.contains(id) || !runtime.vm.objects.contains_key(id))
     })
 }
 
@@ -1877,7 +1877,7 @@ impl RoundScript {
             pending.extend(actor.turret.requested.map(Value::Object));
         }
         pending.extend(self.presented.values().flatten().cloned());
-        for (receiver, _, args) in &self.pending_notifies {
+        for (receiver, _, args) in &self.vm.pending_notifies {
             pending.push(receiver.clone());
             pending.extend(args.iter().cloned());
         }
@@ -1933,7 +1933,7 @@ fn collect_heap(world: &mut World) {
     for id in world.round_script.entities.keys() {
         marks.reach(&Value::Object(*id));
     }
-    for thread in world.round_script.threads.values() {
+    for thread in world.round_script.vm.threads.values() {
         thread.stack.iter().for_each(|value| marks.reach(value));
         for frame in &thread.frames {
             marks.reach(&frame.receiver);
@@ -1944,7 +1944,7 @@ fn collect_heap(world: &mut World) {
     let mut native = Vec::new();
     runtime.native_roots(&mut native);
     native.iter().for_each(|value| marks.reach(value));
-    for waiter in &runtime.waiters {
+    for waiter in &runtime.vm.waiters {
         marks.reach(&waiter.receiver);
         if let WaiterKind::Match { values } = &waiter.kind {
             values.iter().for_each(|value| marks.reach(value));
@@ -1952,18 +1952,18 @@ fn collect_heap(world: &mut World) {
     }
     loop {
         if let Some(id) = marks.pending_objects.pop() {
-            if let Some(fields) = runtime.objects.get(&id) {
+            if let Some(fields) = runtime.vm.objects.get(&id) {
                 fields.values().for_each(|value| marks.reach(value));
             }
         } else if let Some(id) = marks.pending_arrays.pop() {
-            if let Some(values) = runtime.arrays.get(&id) {
+            if let Some(values) = runtime.vm.arrays.get(&id) {
                 values.values().for_each(|value| marks.reach(value));
             }
         } else {
             break;
         }
     }
-    runtime.objects.retain(|id, _| marks.objects.contains(id));
-    runtime.dead.retain(|id| marks.objects.contains(id));
-    runtime.arrays.retain(|id, _| marks.arrays.contains(id));
+    runtime.vm.objects.retain(|id, _| marks.objects.contains(id));
+    runtime.vm.dead.retain(|id| marks.objects.contains(id));
+    runtime.vm.arrays.retain(|id, _| marks.arrays.contains(id));
 }

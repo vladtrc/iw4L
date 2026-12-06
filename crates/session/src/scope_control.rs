@@ -110,6 +110,3 @@ pub(crate) fn follow_round(net: &net::NetState, session: &mut crate::SessionStat
     }
     session.round_clock.0 = Some(next);
 }
-
-#[allow(dead_code)]
-pub(crate) struct MatchUiImages(pub asset_material::UiImagePublication);

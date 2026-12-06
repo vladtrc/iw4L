@@ -42,7 +42,7 @@ pub(crate) fn request(world: &mut SimWorld, cause: CampaignReloadCause) -> Resul
         return Ok(());
     }
     let delay_ms = value("g_deathdelay").max(0) as u32;
-    let tick = world.round_script.last_tick.unwrap_or(crate::Tick(0));
+    let tick = world.round_script.vm.last_tick.unwrap_or(crate::Tick(0));
     world
         .campaign_reload
         .as_mut()

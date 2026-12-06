@@ -6,6 +6,7 @@ use crate::merged_map::MergedMap;
 use asset_transport::progress::LoadProgress;
 
 pub struct MatchLoadRequest {
+    pub pack: asset_transport::iwpack::PackSelection,
     pub match_key: frame::MatchKey,
     pub profile: Option<asset_core::RuntimeProfile>,
 
@@ -108,49 +109,53 @@ pub fn resolve_map_load(
     } else {
         None
     };
-    let games = asset_transport::GamesRoot(identity.games_root.clone());
-    let trees = asset_transport::NamespaceTrees::discover(&games);
-    let have = frame::AssetFamilies::from_families(trees.present().map(|(ns, _)| ns.as_str())).0;
-    let selection = match server_selection {
-        Some(families) => Ok(families),
-        None => frame::AssetFamilies::from_inventory(&have, dvars),
-    };
-    let families = selection
-        .and_then(|families| {
-            match &merged {
-                Some(merged) => merged
-                    .scene()
-                    .worlds
-                    .iter()
-                    .try_for_each(|zone| families.require_map(zone))?,
-                None => families.require_map(&request.zone)?,
-            }
-            if let Some(message) = families.missing_notice(&have) {
-                return Err(message);
-            }
-            Ok(families)
-        })
-        .map_err(fail)?;
-    let map_zone = merged
-        .as_ref()
-        .map_or(request.zone.as_str(), MergedMap::zone);
-    let found =
-        asset_transport::find_zone_file(&games, map_zone).map_err(|error| MapLoadFailed {
+    let pack = crate::pack::selection_for_map(&request.zone).map_err(fail)?;
+    pack.scope(|| {
+        let games = asset_transport::GamesRoot(identity.games_root.clone());
+        let trees = asset_transport::NamespaceTrees::discover(&games);
+        let have = frame::AssetFamilies::from_families(trees.present().map(|(ns, _)| ns.as_str())).0;
+        let selection = match server_selection {
+            Some(families) => Ok(families),
+            None => frame::AssetFamilies::from_inventory(&have, dvars),
+        };
+        let families = selection
+            .and_then(|families| {
+                match &merged {
+                    Some(merged) => merged
+                        .scene()
+                        .worlds
+                        .iter()
+                        .try_for_each(|zone| families.require_map(zone))?,
+                    None => families.require_map(&request.zone)?,
+                }
+                if let Some(message) = families.missing_notice(&have) {
+                    return Err(message);
+                }
+                Ok(families)
+            })
+            .map_err(fail)?;
+        let map_zone = merged
+            .as_ref()
+            .map_or(request.zone.as_str(), MergedMap::zone);
+        let found =
+            asset_transport::find_zone_file(&games, map_zone).map_err(|error| MapLoadFailed {
+                match_key: request.match_key,
+                zone: map_zone.to_owned(),
+                error,
+            })?;
+        let common_mp =
+            asset_transport::find_runtime_common_mp(&games, &found.path).map(|zone| zone.path);
+        // Each request owns its progress; previous tasks cannot publish into it.
+        Ok(MatchLoadRequest {
+            pack: pack.clone(),
             match_key: request.match_key,
-            zone: map_zone.to_owned(),
-            error,
-        })?;
-    let common_mp =
-        asset_transport::find_runtime_common_mp(&games, &found.path).map(|zone| zone.path);
-    // Each request owns its progress; previous tasks cannot publish into it.
-    Ok(MatchLoadRequest {
-        match_key: request.match_key,
-        profile: request.profile,
-        zone: found.zone_name,
-        zone_ff: Ok(found.path),
-        common_mp,
-        progress: LoadProgress::new(),
-        families,
-        merged,
+            profile: request.profile,
+            zone: found.zone_name,
+            zone_ff: Ok(found.path),
+            common_mp,
+            progress: LoadProgress::new(),
+            families,
+            merged,
+        })
     })
 }

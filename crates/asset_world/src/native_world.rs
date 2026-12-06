@@ -84,6 +84,31 @@ fn append_surface_indices(
     Ok(Some((tri_count * 3) as u32))
 }
 
+/// Common camera ranges and fixed cell-row allocation for native world walks.
+pub fn begin_dpvs(
+    lit: [u32; 2],
+    emissive: [u32; 2],
+    additional: Vec<crate::CameraSurfRange>,
+    cell_count: usize,
+    static_counts: [usize; 2],
+) -> crate::DpvsWorldData {
+    let mut out = crate::DpvsWorldData::new(crate::CameraSurfRanges::new(
+        crate::CameraSurfRange { kind: crate::CameraRangeKind::LitOpaque, begin: lit[0], end: lit[1] },
+        additional,
+    ));
+    out.cell_count = cell_count;
+    [out.lit_opaque_begin, out.lit_opaque_end] = lit;
+    [out.emissive_surfs_begin, out.emissive_surfs_end] = emissive;
+    [out.static_surface_count, out.static_surface_count_no_decal] = static_counts;
+    out
+}
+
+pub fn initialize_dpvs_cells(out: &mut crate::DpvsWorldData) {
+    out.cell_roots = vec![dpvs_iw4::SurfRange::default(); out.cell_count].into();
+    out.aabb_trees = vec![Vec::new(); out.cell_count];
+    out.aabb_smodel_indices = vec![Vec::new(); out.cell_count];
+}
+
 pub fn capture_bsp<P: Copy>(
     out: &mut crate::DpvsWorldData,
     planes: Option<P>,
@@ -513,6 +538,76 @@ pub fn capture_reflection_probes(
     Ok(probes)
 }
 
+/// A native cell layout supplies offsets; readers normalize pointers and
+/// retain their family's error handling. Adapters may resolve neighbors by
+/// stored index or by a cell address without duplicating portal decoding.
+#[derive(Clone, Copy)]
+pub struct NativePortalLayout {
+    pub portal_count: usize,
+    pub portals: usize,
+    pub portal_stride: usize,
+    pub plane: usize,
+    pub vertex_count: usize,
+    pub vertices: usize,
+    pub hull_axis: usize,
+    pub probe_count: usize,
+    pub probes: usize,
+    pub read_empty_portals: bool,
+    pub read_empty_probes: bool,
+}
+
+pub struct NativePortalReader<'a, P> {
+    pub offset: &'a dyn Fn(P, usize) -> P,
+    pub i32: &'a dyn Fn(P, usize) -> Result<i32, WorldMeshError>,
+    pub u8: &'a dyn Fn(P, usize) -> Result<u8, WorldMeshError>,
+    pub f32: &'a dyn Fn(P, usize) -> Result<f32, WorldMeshError>,
+    pub pointer: &'a dyn Fn(P, usize) -> Result<Option<P>, WorldMeshError>,
+}
+
+pub fn capture_cell_portals<P: Copy>(
+    out: &mut crate::DpvsWorldData,
+    cell: P,
+    layout: NativePortalLayout,
+    reader: &NativePortalReader<'_, P>,
+    neighbor: impl Fn(P) -> Result<u16, WorldMeshError>,
+) -> Result<(), WorldMeshError> {
+    let count = (reader.i32)(cell, layout.portal_count)?.max(0) as usize;
+    let mut portals = Vec::with_capacity(count);
+    if (count > 0 || layout.read_empty_portals)
+        && let Some(base) = (reader.pointer)(cell, layout.portals)?
+    {
+        for i in 0..count {
+            let portal = (reader.offset)(base, i * layout.portal_stride);
+            let plane = read_vec4(|off| (reader.f32)(portal, layout.plane + off))?;
+            let neighbor = neighbor(portal)?;
+            let vertex_count = (reader.u8)(portal, layout.vertex_count)? as usize;
+            let vert_start = out.portal_verts.len();
+            if let Some(vertices) = (reader.pointer)(portal, layout.vertices)? {
+                append_portal_vertices(&mut out.portal_verts, vertex_count, |row, off| {
+                    (reader.f32)((reader.offset)(vertices, row), off)
+                })?;
+            }
+            let hull_axis = read_hull_axis(|off| (reader.f32)(portal, layout.hull_axis + off))?;
+            portals.push(crate::OwnedPortal {
+                plane, neighbor, vert_start, vert_count: out.portal_verts.len() - vert_start,
+                hull_axis: Some(hull_axis),
+            });
+        }
+    }
+    out.portals_per_cell.push(portals);
+    let count = (reader.u8)(cell, layout.probe_count)? as usize;
+    let mut probes = Vec::with_capacity(count);
+    if (count > 0 || layout.read_empty_probes)
+        && let Some(base) = (reader.pointer)(cell, layout.probes)?
+    {
+        for i in 0..count {
+            probes.push((reader.u8)(base, i)?);
+        }
+    }
+    out.cell_reflection_probes.push(probes);
+    Ok(())
+}
+
 pub fn capture_aabb_tree<P: Copy>(
     out: &mut crate::DpvsWorldData,
     cell: usize,
@@ -520,6 +615,7 @@ pub fn capture_aabb_tree<P: Copy>(
     stride: usize,
     smodel_count_offset: usize,
     children_first: bool,
+    no_decal_ranges: bool,
     read_u16: impl Fn(usize, usize) -> Result<u16, WorldMeshError>,
     read_indices_ptr: impl Fn(usize) -> Result<Option<P>, WorldMeshError>,
     read_index: impl Fn(P, usize) -> Result<u16, WorldMeshError>,
@@ -556,8 +652,8 @@ pub fn capture_aabb_tree<P: Copy>(
             },
             start_surf: read_u16(row, 28)?,
             surface_count: read_u16(row, 26)?,
-            start_surf_no_decal: 0,
-            surface_count_no_decal: 0,
+            start_surf_no_decal: if no_decal_ranges { read_u16(row, 32)? } else { 0 },
+            surface_count_no_decal: if no_decal_ranges { read_u16(row, 30)? } else { 0 },
             smodel_index_start,
             smodel_index_count,
         });

@@ -6,14 +6,6 @@ pub enum NotetrackConvention {
     InlinePrefix,
 }
 
-impl NotetrackConvention {
-    pub const fn dump_token(self) -> &'static str {
-        match self {
-            Self::SoundMap => "sound_map",
-            Self::InlinePrefix => "inline_prefix",
-        }
-    }
-}
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponSoundAliases {

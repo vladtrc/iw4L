@@ -8,7 +8,7 @@ use glam::prelude::*;
 
 use crate::presentation_anim::anim::scene_submission::{AnimDObjSceneModel, AnimDObjSceneSubmission};
 use crate::presentation_anim::anim::xmodel_pose::{
-    PosedModelSurface, lod_local_surface, skin_model_filtered, stream_lod_surface_rigid,
+    PosedModelSurface, lod_local_surface, bake_model_bind_pose, stream_lod_surface_rigid,
 };
 use crate::presentation_anim::occupancy::dyn_ent::{fpv_frustum_planes, sphere_behind_frustum};
 use crate::presentation_anim::{
@@ -1306,10 +1306,9 @@ pub fn pose_script_dobj_with_materials(
             continue;
         }
         let base = dobj.models.get(model)?.base;
-        let posed = skin_model_filtered(
+        let posed = bake_model_bind_pose(
             skel,
             |bone| skin[base + bone],
-            &[],
             |surface_index| {
                 dobj.surface_visible(
                     model,

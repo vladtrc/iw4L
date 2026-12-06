@@ -25,7 +25,6 @@ mod smodel_alloc;
 mod smodel_path;
 mod smodel_inst;
 mod smodel_lighting;
-mod smodel_skin;
 mod spot_shadow;
 mod spot_shadow_choose;
 mod trace;
@@ -167,11 +166,6 @@ pub use smodel_lighting::{
     SMODEL_LIGHTING_RESERVED_ENTRY0_AFTER_WALK, SMODEL_LIGHTING_WARN_TOO_MUCH, STATIC_MODEL_FLAG_NO_CAST_SHADOW, draw_inst_defers_lighting,
     draw_inst_lighting_handle_entry, lighting_origin_from_inst_bytes,
     model_lighting_handle_from_entry, smodel_lighting_bits_mask, smodel_lighting_msb_local_bit,
-};
-pub use smodel_skin::{
-    SMC_UNIT_VEC_FIXED_SCALE, SMC_UNIT_VEC_OUT_W, SMC_UNIT_VEC_PACK_BIAS,
-    SmcSkinError, local_transform_unit_vec, setup_transform_unit_vec,
-    skin_xsurface_unique_vert, skin_xsurface_unique_verts,
 };
 pub use spot_shadow::{
     GFX_SPOT_SHADOW_RT_LARGE,

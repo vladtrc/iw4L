@@ -8,7 +8,7 @@ pub(crate) use common::{mix_draw_membership, retained_draw_order_tie};
 pub use fx_lane::FxDrawLane;
 pub(crate) use fx_lane::rebuild_fx_draw_lane_into;
 use smodel::{
-    SmodelBucketEmitSource, SmodelDestinationPass, SmodelDestinationRecord,
+    SmodelBucketEmitSource, SmodelDestinationPass,
     SmodelDestinationWriter, smodel_lod_path,
 };
 pub(crate) use static_lane::rebuild_static_draw_lane_into;
@@ -16,13 +16,12 @@ pub use static_lane::StaticDrawLane;
 pub use xmodel_lane::XModelDrawLane;
 pub(crate) use xmodel_lane::rebuild_xmodel_draw_lane_into;
 
-use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, SmodelPlacement, smodel_camera_lod};
+use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, smodel_camera_lod};
 use super::tess::xmodel::{XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan};
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use common::world_surface_rank;
 use dpvs_iw4::{GfxDrawSurf, pack_xmodel_rigid_skinned_draw_surf};
 use glam::prelude::*;
-use std::collections::HashSet;
 
 pub use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 
@@ -31,34 +30,8 @@ pub struct SunShadowCasterPlan {
     pub generation_id: super::MaterialGenerationId,
     pub items: Vec<RetainedDrawItem>,
 
-    pub world_eligible: u32,
-    pub world_missing_key: u32,
-    pub smodel_eligible: u32,
-    pub smodel_excluded: u32,
-    pub smodel_missing_key: u32,
-
-    pub cutout_plus23: u32,
-
-    pub cutout_missing_key: u32,
-
-    pub cutout_empty_ib: u32,
-
-    pub cutout_custom0: u32,
-
     pub bsp_ids: Vec<u16>,
-    pub smodel_ids: Vec<u16>,
     pub bsp_ids_far: Vec<u16>,
-    pub smodel_ids_far: Vec<u16>,
-
-    pub xmodel_eligible: u32,
-
-    pub xmodel_skipped_viewmodel: u32,
-
-    pub xmodel_missing_key: u32,
-
-    pub xmodel_no_technique: u32,
-
-    pub smodel_no_custom: u32,
 
     pub lists: render_frame::SunShadowCasterLists,
 
@@ -118,32 +91,7 @@ fn emit_world_sun_shadow_surf(
     plan: &mut SunShadowCasterPlan,
     world_from_local: Mat4,
 ) {
-    plan.world_eligible = plan.world_eligible.saturating_add(1);
-    let material = cull
-        .surface_materials
-        .get(surf)
-        .copied()
-        .flatten()
-        .and_then(|id| catalog.derived(id));
-    let cutout = material
-        .map(|material| super::sun_shadow_cutout_name(&material.name))
-        .unwrap_or(false);
-    if cutout {
-        plan.cutout_plus23 = plan.cutout_plus23.saturating_add(1);
-    }
-    let empty_ib = world_plan
-        .surface_ranges()
-        .get(surf)
-        .map(|&(_, count)| count == 0)
-        .unwrap_or(true);
-    if cutout && empty_ib {
-        plan.cutout_empty_ib = plan.cutout_empty_ib.saturating_add(1);
-    }
     let Some(surf_u16) = u16::try_from(surf).ok() else {
-        plan.world_missing_key = plan.world_missing_key.saturating_add(1);
-        if cutout {
-            plan.cutout_missing_key = plan.cutout_missing_key.saturating_add(1);
-        }
         return;
     };
     let packed = if let Some(word) = cull
@@ -156,28 +104,17 @@ fn emit_world_sun_shadow_surf(
         word.packed
     } else {
         let Some(material_id) = cull.surface_materials.get(surf).copied().flatten() else {
-            plan.world_missing_key = plan.world_missing_key.saturating_add(1);
-            if cutout {
-                plan.cutout_missing_key = plan.cutout_missing_key.saturating_add(1);
-            }
             return;
         };
         let Some(packed) = catalog
             .derived(material_id)
             .and_then(|material| material.baked_draw_surf)
         else {
-            plan.world_missing_key = plan.world_missing_key.saturating_add(1);
-            if cutout {
-                plan.cutout_missing_key = plan.cutout_missing_key.saturating_add(1);
-            }
             return;
         };
         let scene_light = cull.surface_primary_lights.get(surf).copied().unwrap_or(0);
         super::with_scene_light_index(packed, scene_light)
     };
-    if cutout && GfxDrawSurf::from_packed(packed).custom_index() == 0 {
-        plan.cutout_custom0 = plan.cutout_custom0.saturating_add(1);
-    }
     let samplers = world_plan
         .surface_sampler_inputs
         .get(surf)
@@ -215,7 +152,7 @@ pub(crate) fn sun_shadow_bsp_range(
     (begin, end.min(surf_count as u32))
 }
 
-fn emit_world_sun_shadow_from_vis(
+fn emit_bsp_sun_shadow_from_vis(
     vis: &[u8],
     cull: &crate::prepare::scene::world::WorldCull,
     world_plan: &super::WorldDrawGpuPlan,
@@ -275,6 +212,15 @@ fn emit_world_sun_shadow_from_vis(
             emit_world_sun_shadow_surf(surf, cull, world_plan, catalog, plan, Mat4::IDENTITY);
         }
     }
+}
+
+fn emit_extra_bmodel_sun_shadow_from_vis(
+    vis: &[u8],
+    cull: &crate::prepare::scene::world::WorldCull,
+    world_plan: &super::WorldDrawGpuPlan,
+    catalog: &super::RuntimeMaterialCatalog,
+    plan: &mut SunShadowCasterPlan,
+) {
     for (surf, pose) in extra_bmodel_surfs_with_pose(
         &cull.brush_models,
         &cull.capture.casters,
@@ -287,220 +233,141 @@ fn emit_world_sun_shadow_from_vis(
     }
 }
 
-pub struct SunShadowBake<'a> {
-    cull: &'a crate::prepare::scene::world::WorldCull,
-    smodel_draw_insts: &'a [dpvs_iw4::GfxStaticModelDrawInstShadow],
-    world_plan: &'a super::WorldDrawGpuPlan,
-    smodel_plan: &'a SmodelGpuPlan,
-    catalog: &'a super::RuntimeMaterialCatalog,
-    buckets: SmodelBucketBakeSrc<'a>,
-    custom_skip: HashSet<u32>,
-    destination_sources: Vec<u32>,
-    destinations: Vec<SmodelDestinationRecord>,
-    plan: SunShadowCasterPlan,
+/// The world rows of a caster-cell set are immutable across the two sun
+/// cascades. The GPU tests each resident surface against the current cascade
+/// clip planes; moving brush submodels keep their exact CPU admission.
+pub(crate) fn bake_resident_sun_bsp(
+    vis: &[u8],
+    cull: &crate::prepare::scene::world::WorldCull,
+    world_plan: &super::WorldDrawGpuPlan,
+    catalog: &super::RuntimeMaterialCatalog,
+    bsp_ids: &mut Vec<u16>,
+) -> SunShadowCasterPlan {
+    let mut plan = SunShadowCasterPlan { generation_id: catalog.generation_id(), ..Default::default() };
+    emit_bsp_sun_shadow_from_vis(vis, cull, world_plan, catalog, &mut plan, bsp_ids);
+    sort_sun_rows(&mut plan.items);
+    plan
 }
 
-impl<'a> SunShadowBake<'a> {
-    pub fn new(
-        cull: &'a crate::prepare::scene::world::WorldCull,
-        smodel_draw_insts: &'a [dpvs_iw4::GfxStaticModelDrawInstShadow],
-        world_plan: &'a super::WorldDrawGpuPlan,
-        smodel_plan: &'a SmodelGpuPlan,
-        catalog: &'a super::RuntimeMaterialCatalog,
-        buckets: SmodelBucketBakeSrc<'a>,
+fn sort_sun_rows(items: &mut [RetainedDrawItem]) {
+    items.sort_unstable_by_key(|item| (item.host_sort_key(), retained_draw_order_tie(&item.kind)));
+}
+
+/// Every placement/LOD has one retained set of shadow material commands. The
+/// LOD and distance gate still answer the current camera, but no material
+/// lookup, surface expansion or custom-surface bookkeeping runs per cascade.
+pub(crate) struct ResidentSunSmodels {
+    lods: Vec<[Vec<RetainedDrawItem>; 4]>,
+}
+
+impl ResidentSunSmodels {
+    pub(crate) fn new(
+        plan: &SmodelGpuPlan,
+        catalog: &super::RuntimeMaterialCatalog,
+        lighting: Option<&WorldSmodelLighting>,
     ) -> Self {
-        let plan = SunShadowCasterPlan {
-            generation_id: catalog.generation_id(),
-            ..Default::default()
-        };
-        let destinations = Vec::new();
-        let destination_sources = Vec::new();
-        let custom_skip = HashSet::new();
-        Self {
-            cull,
-            smodel_draw_insts,
-            world_plan,
-            smodel_plan,
-            catalog,
-            buckets,
-            custom_skip,
-            destination_sources,
-            destinations,
-            plan,
-        }
+        let mut destinations = Vec::new();
+        let lods = plan.placements.iter().enumerate().map(|(i, placement)| {
+            std::array::from_fn(|lod| {
+                let Some(mesh) = plan.meshes.get(placement.mesh) else { return Vec::new() };
+                if mesh.surfaces_by_lod[lod].is_empty() {
+                    return Vec::new();
+                }
+                if !super::smodel_casts_sun_shadow(placement.flags)
+                    || u16::try_from(placement.lighting_slot.unwrap_or(i)).is_err()
+                {
+                    return Vec::new();
+                }
+                let packed_lighting = placement.packed_lighting.or_else(|| {
+                    placement.lighting_slot.and_then(|slot| lighting.and_then(|l| l.packed_lighting_for_slot(slot)))
+                });
+                let source = SmodelBucketEmitSource {
+                    placement: i as u32,
+                    lod: lod as u8,
+                    world_from_local: placement.world_from_local,
+                    lighting_handle: 0,
+                    packed_lighting,
+                    pass: SmodelDestinationPass::SunShadow,
+                };
+                destinations.clear();
+                SmodelDestinationWriter {
+                    smodel_plan: plan, catalog, out: &mut destinations,
+                }.expand(source, smodel_lod_path(mesh, lod));
+                destinations.iter().copied().map(|r| r.into_item(catalog)).collect()
+            })
+        }).collect();
+        Self { lods }
     }
 
-    pub fn bake(
-        self,
-        world_vis: Option<&[u8]>,
-        smodel_vis: Option<&[u8]>,
-        eye: Option<Vec3>,
-        ramp: LodRampArgs,
-        bsp_ids: &mut Vec<u16>,
-        smodel_ids: &mut Vec<u16>,
-    ) -> SunShadowCasterPlan {
-        let mut pass = self;
-        let cull = pass.cull;
-        let smodel_draw_insts = pass.smodel_draw_insts;
-        let world_plan = pass.world_plan;
-        let smodel_plan = pass.smodel_plan;
-        let catalog = pass.catalog;
-        if let Some(vis) = world_vis {
-            emit_world_sun_shadow_from_vis(vis, cull, world_plan, catalog, &mut pass.plan, bsp_ids);
-        } else {
-            let n = cull.capture.casters.len().max(cull.surface_materials.len());
-            for surf in 0..n {
-                if !cull.capture.casters.get(surf) {
-                    continue;
-                }
-                emit_world_sun_shadow_surf(
-                    surf,
-                    cull,
-                    world_plan,
-                    catalog,
-                    &mut pass.plan,
-                    Mat4::IDENTITY,
-                );
-            }
-            for (surf, pose) in extra_bmodel_surfs_with_pose(
-                &cull.brush_models,
-                &cull.capture.casters,
-                &cull.bmodel_world_from_local,
-            ) {
-                emit_world_sun_shadow_surf(surf, cull, world_plan, catalog, &mut pass.plan, pose);
-            }
-        }
-        if let Some(vis) = smodel_vis {
-            let cap = vis.len().min(smodel_draw_insts.len());
-            if smodel_ids.len() < cap {
-                smodel_ids.resize(cap, 0);
-            }
-            let got = dpvs_iw4::add_smodel_range_sun_shadow(
-                vis,
-                smodel_draw_insts,
-                &mut smodel_ids[..cap],
-            );
-            for &id in &smodel_ids[..got] {
-                let authored_slot = usize::from(id);
-                let Some(placement_i) = smodel_plan
-                    .authored_placement_indices
-                    .get(authored_slot)
-                    .copied()
-                    .flatten()
-                else {
-                    pass.plan.smodel_missing_key = pass.plan.smodel_missing_key.saturating_add(1);
-                    continue;
-                };
-                let Some(placement) = smodel_plan.placements.get(placement_i) else {
-                    pass.plan.smodel_missing_key = pass.plan.smodel_missing_key.saturating_add(1);
-                    continue;
-                };
-                if let Some(source) = pass.emit_one(placement_i, placement, eye, &ramp) {
-                    pass.destination_sources.push(source);
-                }
-            }
-        } else {
-            for (placement_i, placement) in smodel_plan.placements.iter().enumerate() {
-                if let Some(source) = pass.emit_one(placement_i, placement, eye, &ramp) {
-                    pass.destination_sources.push(source);
-                }
-            }
-        }
-        if !pass.destination_sources.is_empty() {
-            let mut seen_dest = vec![false; smodel_plan.placements.len()];
-            for record in &pass.destinations {
-                if let Some(slot) = seen_dest.get_mut(record.placement() as usize) {
-                    *slot = true;
-                }
-            }
-            pass.plan.smodel_missing_key = pass.plan.smodel_missing_key.saturating_add(
-                pass.destination_sources
-                    .into_iter()
-                    .filter(|source| {
-                        !seen_dest.get(*source as usize).copied().unwrap_or(false)
-                            && !pass.custom_skip.contains(source)
-                    })
-                    .count() as u32,
-            );
-        }
-        pass.plan.items.extend(
-            pass.destinations
-                .into_iter()
-                .map(|record| record.into_item(catalog)),
-        );
-        pass.plan.items.sort_unstable_by_key(|item| {
-            (item.host_sort_key(), retained_draw_order_tie(&item.kind))
-        });
-        pass.plan
-    }
-
-    fn emit_one(
-        &mut self,
-        placement_i: usize,
-        placement: &SmodelPlacement,
+    fn append_selected(
+        &self,
+        plan: &mut SunShadowCasterPlan,
+        smodel_plan: &SmodelGpuPlan,
+        authored_slot: usize,
         eye: Option<Vec3>,
         ramp: &LodRampArgs,
-    ) -> Option<u32> {
-        let smodel_plan = self.smodel_plan;
-        let catalog = self.catalog;
-        let buckets = self.buckets;
-        let plan = &mut self.plan;
-        let destinations = &mut self.destinations;
-        let custom_skip = &mut self.custom_skip;
-
+    ) {
+        let Some(i) = smodel_plan.authored_placement_indices.get(authored_slot).copied().flatten() else {
+            return;
+        };
+        let Some(placement) = smodel_plan.placements.get(i) else {
+            return;
+        };
         if !super::smodel_casts_sun_shadow(placement.flags) {
-            plan.smodel_excluded = plan.smodel_excluded.saturating_add(1);
-            return None;
+            return;
         }
-        plan.smodel_eligible = plan.smodel_eligible.saturating_add(1);
-        let Some(mesh) = smodel_plan.meshes.get(placement.mesh) else {
-            plan.smodel_missing_key = plan.smodel_missing_key.saturating_add(1);
-            return None;
+
+        let rows = smodel_plan.meshes.get(placement.mesh)
+            .and_then(|mesh| smodel_camera_lod(mesh.lod, placement.origin, placement.scale, eye, ramp))
+            .and_then(|lod| self.lods.get(i)?.get(usize::from(lod)));
+        let Some(rows) = rows else {
+            return;
         };
-        let Some(lod) = smodel_camera_lod(mesh.lod, placement.origin, placement.scale, eye, ramp)
-        else {
-            plan.smodel_missing_key = plan.smodel_missing_key.saturating_add(1);
-            return None;
-        };
-        let lod_surfs = mesh
-            .surfaces_by_lod
-            .get(usize::from(lod))
-            .map(|v| v.as_slice())
-            .unwrap_or(&[]);
-        if lod_surfs.is_empty() {
-            plan.smodel_missing_key = plan.smodel_missing_key.saturating_add(1);
-            return None;
-        }
-        let lod_i = usize::from(lod);
-        let packed = placement.packed_lighting.or_else(|| {
-            placement.lighting_slot.and_then(|slot| {
-                buckets
-                    .lighting
-                    .and_then(|l| l.packed_lighting_for_slot(slot))
-            })
-        });
-        u16::try_from(placement.lighting_slot.unwrap_or(placement_i)).ok()?;
-        let source = SmodelBucketEmitSource {
-            placement: placement_i as u32,
-            lod,
-            world_from_local: placement.world_from_local,
-            lighting_handle: 0,
-            packed_lighting: packed,
-            pass: SmodelDestinationPass::SunShadow,
-        };
-        let stats = SmodelDestinationWriter {
-            smodel_plan,
-            catalog,
-            out: destinations,
-        }.expand(source, smodel_lod_path(mesh, lod_i), Some(custom_skip));
-        plan.smodel_no_custom = plan.smodel_no_custom.saturating_add(stats.skipped_custom);
-        Some(source.placement)
+
+        plan.items.extend_from_slice(rows);
     }
 }
 
-#[derive(Clone, Copy, Default)]
-pub struct SmodelBucketBakeSrc<'a> {
-    pub lighting: Option<&'a WorldSmodelLighting>,
+pub(crate) struct SunShadowBake<'a> {
+    pub(crate) cull: &'a crate::prepare::scene::world::WorldCull,
+    pub(crate) world_plan: &'a super::WorldDrawGpuPlan,
+    pub(crate) smodel_plan: &'a SmodelGpuPlan,
+    pub(crate) catalog: &'a super::RuntimeMaterialCatalog,
+    pub(crate) smodel_rows: &'a ResidentSunSmodels,
+}
+
+impl SunShadowBake<'_> {
+    pub(crate) fn bake(
+        &self,
+        world_vis: &[u8],
+        smodel_vis: &[u8],
+        resident_bsp: Option<&SunShadowCasterPlan>,
+        eye: Option<Vec3>,
+        ramp: &LodRampArgs,
+        bsp_ids: &mut Vec<u16>,
+    ) -> SunShadowCasterPlan {
+        let mut plan = SunShadowCasterPlan {
+            generation_id: self.catalog.generation_id(), ..Default::default()
+        };
+        if resident_bsp.is_none() {
+            emit_bsp_sun_shadow_from_vis(world_vis, self.cull, self.world_plan, self.catalog, &mut plan, bsp_ids);
+        }
+        if !world_vis.is_empty() {
+            emit_extra_bmodel_sun_shadow_from_vis(world_vis, self.cull, self.world_plan, self.catalog, &mut plan);
+        }
+
+        for slot in dpvs_iw4::sun_shadow_smodel_slots(
+            smodel_vis, &self.smodel_plan.shadow_draw_insts,
+            eye.map(|eye| eye.to_array()), ramp.scale_last,
+        ) {
+            self.smodel_rows.append_selected(&mut plan, self.smodel_plan, slot, eye, ramp);
+        }
+        sort_sun_rows(&mut plan.items);
+        if let Some(resident) = resident_bsp {
+            plan.items = merge_presorted_retained(&resident.items, &plan.items);
+        }
+        plan
+    }
 }
 
 pub(crate) fn fill_smodel_draw_inst_shadow(
@@ -581,18 +448,10 @@ pub(crate) fn merge_sun_shadow_caster_partitions(
     partition_planes: [&[[f32; 4]]; 2],
     portal: Option<&render_frame::PortalView>,
 ) -> (Vec<RetainedDrawItem>, Vec<RetainedDrawItem>) {
-    near.xmodel_eligible = 0;
-    near.xmodel_skipped_viewmodel = 0;
-    near.xmodel_missing_key = 0;
-    near.xmodel_no_technique = 0;
     let mut dynamic = match xmodel {
-        Some(xmodel) => collect_xmodel_sun_shadow_casters(xmodel, catalog, near, portal),
+        Some(xmodel) => collect_xmodel_sun_shadow_casters(xmodel, catalog, portal),
         None => Vec::new(),
     };
-    far.xmodel_eligible = near.xmodel_eligible;
-    far.xmodel_skipped_viewmodel = near.xmodel_skipped_viewmodel;
-    far.xmodel_missing_key = near.xmodel_missing_key;
-    far.xmodel_no_technique = near.xmodel_no_technique;
     if dynamic.is_empty() {
         return (
             std::mem::take(&mut near.items),
@@ -616,18 +475,15 @@ pub(crate) fn merge_sun_shadow_caster_partitions(
 fn collect_xmodel_sun_shadow_casters(
     xmodel: &XModelDrawPlan,
     catalog: &super::RuntimeMaterialCatalog,
-    plan: &mut SunShadowCasterPlan,
     portal: Option<&render_frame::PortalView>,
 ) -> Vec<DynamicSunCaster> {
     let mut items = Vec::new();
     for draw in &xmodel.draws {
         if draw.object_id == XMODEL_OBJECT_ID_VIEWMODEL || draw.is_scope {
-            plan.xmodel_skipped_viewmodel = plan.xmodel_skipped_viewmodel.saturating_add(1);
             continue;
         }
-        plan.xmodel_eligible = plan.xmodel_eligible.saturating_add(1);
+
         let Some(item) = xmodel_shadow_draw(xmodel, draw, catalog) else {
-            plan.xmodel_missing_key = plan.xmodel_missing_key.saturating_add(1);
             continue;
         };
         if !super::material_runtime::add_surf_has_technique(
@@ -635,7 +491,6 @@ fn collect_xmodel_sun_shadow_casters(
             render_material::MaterialDrawKey::new(item.key, item.material_rank),
             super::TechType(super::SUN_SHADOW_CASTER_TECH),
         ) {
-            plan.xmodel_no_technique = plan.xmodel_no_technique.saturating_add(1);
             continue;
         }
         if let Some(portal) = portal {

@@ -386,12 +386,6 @@ fn spawn_owned_missile(
         attached_to: None,
         cause,
     };
-    if let Some(client) = owner.client()
-        && let Some(run) = world.input_program_run.as_mut()
-        && let Some(actor) = run.actor_mut(client)
-    {
-        actor.launches.push(projectile);
-    }
     world.push_projectile(projectile);
     Some(projectile)
 }

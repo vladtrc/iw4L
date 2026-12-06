@@ -9,7 +9,7 @@ use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
 use crate::drawsurf::gpu_resources::padded_upload_len;
 use frame::collections::HashMap;
 use render_material::{
-    ExecutablePassView, PackedCodeConstantLane, PackedCodeConstants, PortId, RuntimeShaderStage,
+    ExecutablePassView, PackedCodeConstantLane, PortId, RuntimeShaderStage,
 };
 use std::num::NonZeroU64;
 use std::sync::Arc;
@@ -205,14 +205,13 @@ fn span_lane_writes<'a>(
     })
 }
 
-pub(super) struct PlacedConstants<'a> {
-    pub(super) overlay: &'a [PackedCodeConstantLane],
+pub(super) struct PlacedConstants {
     pub(super) drawsurf_key: u64,
     pub(super) execution_pass_index: u32,
     pub(super) placement_domain: u32,
 }
 
-impl PlacedConstants<'_> {
+impl PlacedConstants {
     fn key(&self, executable: ExecutablePassView<'_>, slots: &Arc<[u32]>) -> PlacedPackKey {
         PlacedPackKey {
             placement_domain: self.placement_domain,
@@ -227,9 +226,6 @@ impl PlacedConstants<'_> {
         }
     }
 
-    fn version(&self, code: u64) -> u64 {
-        code ^ PackedCodeConstants::hash_lanes(self.overlay)
-    }
 }
 
 type FreeSpans = HashMap<usize, Vec<u32>>;
@@ -244,7 +240,6 @@ fn recycle_span(free: &mut FreeSpans, base: u32, len: usize) {
 
 struct SpanSource<'a, F> {
     lanes: &'a [PackedCodeConstantLane],
-    overlay: &'a [PackedCodeConstantLane],
     vertex_len: usize,
     pixel_len: usize,
     material_base: Option<u32>,
@@ -254,7 +249,7 @@ struct SpanSource<'a, F> {
 
 impl<F> SpanSource<'_, F> {
     fn writes(&self) -> impl Iterator<Item = SpanLaneWrite<'_>> + Clone {
-        span_lane_writes(self.lanes.iter().chain(self.overlay))
+        span_lane_writes(self.lanes.iter())
     }
 
     fn sites(&self) -> Vec<SpanLane> {
@@ -448,7 +443,7 @@ impl ArenaPack {
                 entry.lanes.clear();
                 entry
                     .lanes
-                    .extend(source.lanes.iter().chain(source.overlay).map(SpanLane::of));
+                    .extend(source.lanes.iter().map(SpanLane::of));
                 entry.vertex_len = as_u32(source.vertex_len);
                 entry.pixel_len = as_u32(source.pixel_len);
                 dirty.push((start, start + entry.len));
@@ -462,7 +457,7 @@ impl ArenaPack {
             entry.lanes.clear();
             entry
                 .lanes
-                .extend(source.lanes.iter().chain(source.overlay).map(SpanLane::of));
+                .extend(source.lanes.iter().map(SpanLane::of));
             entry.vertex_len = as_u32(source.vertex_len);
             entry.pixel_len = as_u32(source.pixel_len);
             dirty.push((start, start + packed.len()));
@@ -604,11 +599,10 @@ impl ArenaPack {
         port: &crate::drawsurf::AdmittedExactPort,
         executable: ExecutablePassView<'_>,
         slots: &Arc<[u32]>,
-        placed: PlacedConstants<'_>,
+        placed: PlacedConstants,
     ) -> Result<u32, ConstantPackRefusal> {
-        let overlay = placed.overlay;
         let key = placed.key(executable, slots);
-        let version = placed.version(executable.code_constant_id);
+        let version = executable.code_constant_id;
         let Some(banks) = executable.local_banks else {
             return Err(ConstantPackRefusal::MissingLocalBanks);
         };
@@ -627,13 +621,12 @@ impl ArenaPack {
             version,
             SpanSource {
                 lanes: executable.code_constants,
-                overlay,
                 vertex_len,
                 pixel_len,
                 material_base,
                 allow_patch: port.uber_class.is_none(),
                 pack: |placed: &mut Vec<u8>| {
-                    port.pack_hit_into(executable, overlay, placed)?;
+                    port.pack_hit_into(executable, placed)?;
                     append_material_base(placed, material_base);
                     Ok(())
                 },

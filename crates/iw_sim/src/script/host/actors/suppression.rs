@@ -188,7 +188,7 @@ fn now(world: &World) -> i32 {
 }
 fn notify(runtime: &mut RoundScript, owner: u64, name: &'static str, args: Vec<Value>) {
     runtime
-        .pending_notifies
+        .vm.pending_notifies
         .push((Value::Object(owner), name.into(), args));
 }
 

@@ -2,8 +2,6 @@ use asset_core::TriangleMesh;
 
 use glam::{Mat4, Vec3};
 
-use anim_iw4::{set_hide_part_bit, surface_hidden};
-
 use crate::presentation_anim::anim::FpvSkel;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -34,57 +32,19 @@ pub struct PosedSmodelSurface {
     pub packed_vertices: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
 }
 
-pub fn skin_model_filtered(
+// FX and rigid model bind poses are baked for retained geometry. Dynamic
+// script models, remote bodies and FPV share the resident GPU skin path.
+pub(crate) fn bake_model_bind_pose(
     skel: &FpvSkel,
     bone_to_local: impl Fn(usize) -> Mat4,
-    hide_tags: &[String],
     surface_is_visible: impl Fn(usize) -> bool,
     surface_rigid: impl Fn(usize) -> bool,
     lod: u8,
 ) -> Option<Vec<PosedModelSurface>> {
-    let blended = {
-        let _scope = perf::span!("present_pose_vertices", "iw4l.render");
-        blend_skel_vertices_inner::<true>(
-            skel,
-            bone_to_local,
-            &surface_is_visible,
-            surface_rigid,
-            lod,
-        )
-    };
-    let _scope = perf::span!("present_pose_meshes", "iw4l.render");
-    meshes_from_blended(skel, hide_tags, surface_is_visible, lod, blended)
-}
-
-pub struct BlendedSkel {
-    pub decoded: Option<DecodedSkel>,
-    pub packed: Option<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>,
-}
-
-pub struct DecodedSkel {
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-}
-
-fn blend_skel_vertices_inner<const DECODED: bool>(
-    skel: &FpvSkel,
-    bone_to_local: impl Fn(usize) -> Mat4,
-    surface_is_visible: impl Fn(usize) -> bool,
-    surface_rigid: impl Fn(usize) -> bool,
-    lod: u8,
-) -> BlendedSkel {
-    let (active_vert, rigid_vert) =
-        vertex_stream_masks(skel, lod, surface_is_visible, surface_rigid);
-    let mut positions = if DECODED {
-        skel.positions.to_vec()
-    } else {
-        Vec::new()
-    };
-    let mut normals = if DECODED {
-        skel.normals().collect::<Vec<_>>()
-    } else {
-        Vec::new()
-    };
+    let _scope = perf::span!("present_pose_vertices", "iw4l.render");
+    let (active_vert, rigid_vert) = vertex_stream_masks(skel, lod, &surface_is_visible, surface_rigid);
+    let mut positions = skel.positions.to_vec();
+    let mut normals = skel.normals().collect::<Vec<_>>();
     let mut posed_packed =
         (skel.packed_vertices.len() == skel.positions.len()).then(|| skel.packed_vertices.to_vec());
     let max_bone = skel
@@ -113,37 +73,29 @@ fn blend_skel_vertices_inner<const DECODED: bool>(
             continue;
         }
         let p = Vec3::from_array(skel.positions[i]);
-        let n = DECODED.then(|| Vec3::from_array(normals[i]));
-
-        let (mut posed_position, mut posed_normal, primary_basis) =
+        let n = Vec3::from_array(normals[i]);
+        let (mut posed_position, mut posed_normal, primary) =
             if rigid_vert.get(i).copied().unwrap_or(false) {
                 let matrix = bone_cache[usize::from(skin.bones[0])].0;
-                (
-                    matrix.transform_point3(p),
-                    n.map(|n| matrix.transform_vector3(n)),
-                    matrix,
-                )
+                (matrix.transform_point3(p), matrix.transform_vector3(n), matrix)
             } else {
                 let (primary, primary_esi) = &bone_cache[usize::from(skin.bones[0])];
                 let mut extras = [(primary_esi, 0u16); 3];
-                let mut extra_n = 0usize;
+                let mut extra_n = 0;
                 for extra in 1..4 {
-                    if !skin.has_extra_weight(extra) {
-                        continue;
+                    if skin.has_extra_weight(extra) {
+                        extras[extra_n] = (
+                            &bone_cache[usize::from(skin.bones[extra])].1,
+                            skin.extra_weight(extra),
+                        );
+                        extra_n += 1;
                     }
-                    extras[extra_n] = (
-                        &bone_cache[usize::from(skin.bones[extra])].1,
-                        skin.extra_weight(extra),
-                    );
-                    extra_n += 1;
                 }
                 (
                     Vec3::from_array(dpvs_iw4::skin_packed_weighted_point(
-                        p.to_array(),
-                        primary_esi,
-                        &extras[..extra_n],
+                        p.to_array(), primary_esi, &extras[..extra_n],
                     )),
-                    n.map(|n| primary.transform_vector3(n)),
+                    primary.transform_vector3(n),
                     *primary,
                 )
             };
@@ -151,22 +103,19 @@ fn blend_skel_vertices_inner<const DECODED: bool>(
             posed_position = p;
             posed_normal = n;
         }
-        if let Some(posed_normal) = posed_normal {
-            positions[i] = posed_position.to_array();
-            normals[i] = if posed_normal == Vec3::ZERO {
-                [0.0, 0.0, 1.0]
-            } else {
-                posed_normal.normalize_or_zero().to_array()
-            };
-        }
+        positions[i] = posed_position.to_array();
+        normals[i] = if posed_normal == Vec3::ZERO {
+            [0.0, 0.0, 1.0]
+        } else {
+            posed_normal.normalize_or_zero().to_array()
+        };
         if let Some(out) = &mut posed_packed {
-            pose_packed_vertex(&mut out[i], posed_position, primary_basis);
+            pose_packed_vertex(&mut out[i], posed_position, primary);
         }
     }
-    BlendedSkel {
-        decoded: DECODED.then_some(DecodedSkel { positions, normals }),
-        packed: posed_packed,
-    }
+    drop(_scope);
+    let _scope = perf::span!("present_pose_meshes", "iw4l.render");
+    meshes_from_bind_pose(skel, surface_is_visible, lod, positions, normals, posed_packed)
 }
 
 pub fn lod_local_surface(skel: &FpvSkel, lod: u8, surface_index: usize) -> usize {
@@ -220,18 +169,14 @@ fn vertex_stream_masks(
     (active, rigid)
 }
 
-pub(crate) fn meshes_from_blended(
+fn meshes_from_bind_pose(
     skel: &FpvSkel,
-    hide_tags: &[String],
     surface_is_visible: impl Fn(usize) -> bool,
     lod: u8,
-    blended: BlendedSkel,
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+    posed_packed: Option<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>,
 ) -> Option<Vec<PosedModelSurface>> {
-    let BlendedSkel {
-        decoded,
-        packed: posed_packed,
-    } = blended;
-    let DecodedSkel { positions, normals } = decoded?;
     let surface_count = skel.surface_vertex_ranges.len();
     if surface_count == 0 {
         let mesh = TriangleMesh {
@@ -261,20 +206,6 @@ pub(crate) fn meshes_from_blended(
         return None;
     }
 
-    let hide_active = !hide_tags.is_empty() && skel.surface_part_bits.len() == surface_count;
-    let mut hide_words = [0u32; 6];
-    if hide_active {
-        for bone in 0..skel.bone_names.len() {
-            if asset_game::bone_has_hidden_ancestor(
-                &skel.bone_names,
-                |b| skel.parent_of(b),
-                bone,
-                hide_tags,
-            ) {
-                set_hide_part_bit(&mut hide_words, bone);
-            }
-        }
-    }
     let mut out = Vec::with_capacity(lod_range.len());
     for surface_index in lod_range {
         let (first_vertex, vertex_count) = skel.surface_vertex_ranges[surface_index];
@@ -288,9 +219,7 @@ pub(crate) fn meshes_from_blended(
         {
             return None;
         }
-        let visible = surface_is_visible(surface_index)
-            && (!hide_active
-                || !surface_hidden(&skel.surface_part_bits[surface_index], &hide_words, 0));
+        let visible = surface_is_visible(surface_index);
         let local_indices = if visible {
             skel.indices[index_start..index_end]
                 .iter()
@@ -474,31 +403,20 @@ pub(crate) fn packed_skin_shape(
     PackedSkinShape::new(vertices)
 }
 
-pub fn smodel_surfaces_from_blended(
+pub(crate) fn script_model_surfaces(
     skel: &FpvSkel,
-    blended: BlendedSkel,
     lod: u8,
     surface_is_visible: impl Fn(usize) -> bool,
 ) -> Option<Vec<PosedSmodelSurface>> {
-    let BlendedSkel {
-        decoded,
-        packed: posed_packed,
-    } = blended;
-    let vertex_n = posed_packed.as_ref().map_or_else(
-        || {
-            decoded.as_ref().map_or(0, |decoded| {
-                decoded.positions.len().min(decoded.normals.len())
-            })
-        },
-        Vec::len,
-    );
+    let packed = &skel.packed_vertices;
+    let vertex_n = packed.len();
     let surface_count = skel.surface_vertex_ranges.len();
     if surface_count == 0 {
         return Some(vec![PosedSmodelSurface {
             surface_index: 0,
             vert_n: vertex_n,
             indices: skel.indices.to_vec(),
-            packed_vertices: posed_packed.unwrap_or(Vec::new()),
+            packed_vertices: packed.to_vec(),
         }]);
     }
     let lod_range = skel.surfaces_for_lod(lod);
@@ -538,11 +456,7 @@ pub fn smodel_surfaces_from_blended(
         } else {
             Vec::new()
         };
-        let packed_vertices = posed_packed
-            .as_ref()
-            .and_then(|vertices| vertices.get(first_vertex..vertex_end))
-            .map(<[_]>::to_vec)
-            .unwrap_or(Vec::new());
+        let packed_vertices = packed[first_vertex..vertex_end].to_vec();
         out.push(PosedSmodelSurface {
             surface_index,
             vert_n: vertex_count,

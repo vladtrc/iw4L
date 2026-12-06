@@ -47,7 +47,7 @@ impl BloodPortGpu {
     ) -> Result<Self, BloodGpuRefusal> {
         let device = device.wgpu_device();
         let port = &blood.film.port;
-        let state = super::state::GfxPassState::from_prepared(blood.film.shell.passes()[0].state());
+        let state = super::state::GfxPassState::from_prepared(blood.film.shell.passes()[0].state);
         if let Some(fields) = state.unsupported_host_fields() {
             return Err(BloodGpuRefusal::UnsupportedState { fields });
         }

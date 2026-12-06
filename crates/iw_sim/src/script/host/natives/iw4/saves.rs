@@ -44,7 +44,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         Function, "issaverecentlyloaded" => |world, _, _| {
             campaign(world)?;
             let now = world
-                .round_script.last_tick
+                .round_script.vm.last_tick
                 .unwrap_or(crate::Tick(0));
             Ok(Value::Int(
                 world.save_memory.as_ref().expect("save_memory").recently_loaded(now).into(),
@@ -95,7 +95,7 @@ fn request(world: &mut World, args: &[Value], commit: bool) -> Result<i32, Strin
     };
     let suppress_print = args.len() > 3 && int(args, 3)? != 0;
     if world
-        .round_script.last_tick
+        .round_script.vm.last_tick
         .is_none_or(|tick| tick.0 == 0)
     {
         return Err("cannot save before level time has advanced".into());

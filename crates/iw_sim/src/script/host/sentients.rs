@@ -69,7 +69,7 @@ pub(super) fn allocate(
         .find(|slot| runtime.sentients.values().all(|s| s.slot != *slot))
         .ok_or("too many sentients")?;
     let field = runtime.symbol("enemy");
-    if let Some(fields) = runtime.objects.get_mut(&id) {
+    if let Some(fields) = runtime.vm.objects.get_mut(&id) {
         fields.remove(&field);
     }
     runtime.sentients.insert(

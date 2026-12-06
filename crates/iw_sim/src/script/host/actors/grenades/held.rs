@@ -102,7 +102,7 @@ pub(crate) fn observe(world: &mut World, grenade: &crate::ProjectileState, now: 
         }
         if has_enemy
             && awareness < 1.0
-            && crate::item::random_unit(&mut world.round_script.rng) > awareness
+            && crate::item::random_unit(&mut world.round_script.vm.rng) > awareness
         {
             continue;
         }

@@ -5,7 +5,6 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
-anim_iw4.workspace = true
 asset_anim.workspace = true
 asset_audio.workspace = true
 asset_core.workspace = true

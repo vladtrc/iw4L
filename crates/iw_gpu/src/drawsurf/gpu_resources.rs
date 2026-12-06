@@ -23,6 +23,15 @@ pub struct ColourWorkingSet {
     pub hits: u32,
 
     pub pipeline_not_ready: u32,
+    /// Actual resident index allocation, not a per-frame upload estimate.
+    pub smodel_index: Option<SmodelIndexResidency>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct SmodelIndexResidency {
+    pub owner: u64,
+    pub revision: u64,
+    pub words: u64,
 }
 
 #[derive(Debug, Default, Clone, Copy)]

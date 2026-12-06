@@ -8,7 +8,7 @@ use crate::presentation_fx::present::{
     FxElemInfoCache, FxScene, play_named_bolted_in_world, play_named_oriented_in_world,
 };
 use crate::presentation_fx::{
-    CombatFxDump, FireFxOccurrence, FireFxOutcome, FireFxRequest, FxJournalCursor, HostFxSystem,
+    FireFxOccurrence, FireFxOutcome, FireFxRequest, HostFxSystem,
     PreparedFxCatalog, PreparedImpactFx, PreparedTracers, PresentedFireFx, TracerDrawGate,
     TracerPellet, TracerSegment, TracerSpawnSkip, TracerWorld,
 };
@@ -21,7 +21,6 @@ pub fn try_play_weapon_fx_at_origin(
     cache: &mut FxElemInfoCache,
     name: Option<asset_game::FxName<'_>>,
     orientation: fx_iw4::FxOrientation,
-    played: &mut u32,
     scene: Option<&dyn FxScene>,
 ) -> bool {
     let Some(name) = name else {
@@ -38,7 +37,6 @@ pub fn try_play_weapon_fx_at_origin(
         scene,
     ) {
         Some(PlayResult::PlayedReleased { .. } | PlayResult::Held { .. }) => {
-            *played = played.saturating_add(1);
             true
         }
         Some(PlayResult::Failed(_)) | None => false,
@@ -51,7 +49,6 @@ pub fn present_weapon_fx_bolted(
     cache: &mut FxElemInfoCache,
     name: Option<asset_game::FxName<'_>>,
     target: Option<fx::FxBoltTarget>,
-    played: &mut u32,
     scene: Option<&dyn FxScene>,
 ) -> FireFxOutcome {
     let Some(name) = name else {
@@ -63,7 +60,6 @@ pub fn present_weapon_fx_bolted(
     cache.sync(catalog);
     match play_named_bolted_in_world(host, catalog, cache, name, target, scene) {
         Some(PlayResult::PlayedReleased { .. } | PlayResult::Held { .. }) => {
-            *played = played.saturating_add(1);
             FireFxOutcome::Created(1)
         }
         Some(PlayResult::Failed(reason)) => FireFxOutcome::RetryableFailure(reason),
@@ -77,11 +73,10 @@ pub fn try_play_weapon_fx_bolted(
     cache: &mut FxElemInfoCache,
     name: Option<asset_game::FxName<'_>>,
     target: Option<fx::FxBoltTarget>,
-    played: &mut u32,
     scene: Option<&dyn FxScene>,
 ) -> bool {
     matches!(
-        present_weapon_fx_bolted(host, catalog, cache, name, target, played, scene),
+        present_weapon_fx_bolted(host, catalog, cache, name, target, scene),
         FireFxOutcome::Created(_)
     )
 }
@@ -100,26 +95,13 @@ impl ShellEjectRequest<'_> {
         host: &mut FxSystemHost,
         catalog: &asset_game::FxDefinitions,
         cache: &mut FxElemInfoCache,
-        cursor: &mut FxJournalCursor,
         scene: Option<&dyn FxScene>,
     ) -> FireFxOutcome {
         let name = self
             .combat_fx
             .and_then(|fx| fx.brass_present_for_event(self.player_view, self.last_shot));
 
-        let outcome = present_weapon_fx_bolted(
-            host,
-            catalog,
-            cache,
-            name,
-            self.target,
-            &mut cursor.brass_played,
-            scene,
-        );
-        if !matches!(outcome, FireFxOutcome::Created(_)) {
-            cursor.brass_gap = cursor.brass_gap.saturating_add(1);
-        }
-        outcome
+        present_weapon_fx_bolted(host, catalog, cache, name, self.target, scene)
     }
 }
 
@@ -178,8 +160,7 @@ struct ImpactFxPresentation<'w> {
     elem_infos: &'w mut crate::presentation_fx::PreparedFxElemInfos,
     impact_fx: Option<&'w PreparedImpactFx>,
     host: &'w mut HostFxSystem,
-    cursor: &'w mut FxJournalCursor,
-    combat: &'w mut CombatFxDump,
+    impact_miss_def_warned: &'w mut bool,
 }
 
 pub struct PelletFxPresentation<'w> {
@@ -220,8 +201,7 @@ impl<'w> PelletFxPresentation<'w> {
                     elem_infos: &mut fx.prepared_elem_infos,
                     impact_fx: fx.prepared_impact_fx.as_ref(),
                     host: &mut fx.host_fx_system,
-                    cursor: &mut fx.journal_cursor,
-                    combat: &mut fx.combat_fx_dump,
+                    impact_miss_def_warned: &mut fx.impact_miss_def_warned,
                 },
             },
             &fx.entity_marks,
@@ -292,7 +272,7 @@ impl<'w> PelletFxPresentation<'w> {
             ) as u32)
         });
         request.occurrence = FireFxOccurrence::Tracer { pellet, segment };
-        let tracer = occurrences.execute(request, || {
+        occurrences.execute(request, || {
             let tracer_edge = weapons
                 .and_then(|weapons| weapons.registry().combat_fx_of(weapon))
                 .map(|fx| fx.tracer)
@@ -334,52 +314,33 @@ impl<'w> PelletFxPresentation<'w> {
                         own_shot,
                     },
                     FxMsec::from_host(&impact.host.0),
-                    &mut impact.combat,
                 )
             }) {
                 None | Some(Err(TracerSpawnSkip::NoDef)) => {
-                    impact.cursor.tracer_gap = impact.cursor.tracer_gap.saturating_add(1);
-                    impact.cursor.tracer_skip_no_def =
-                        impact.cursor.tracer_skip_no_def.saturating_add(1);
                     FireFxOutcome::DependencyRefused("tracer_definition")
                 }
                 Some(Err(TracerSpawnSkip::Interval)) => {
-                    impact.cursor.tracer_gap = impact.cursor.tracer_gap.saturating_add(1);
-                    impact.cursor.tracer_skip_interval =
-                        impact.cursor.tracer_skip_interval.saturating_add(1);
                     FireFxOutcome::PolicySkipped("tracer_interval")
                 }
                 Some(Err(TracerSpawnSkip::HistoryCapacity)) => {
                     FireFxOutcome::HistoryCapacityRefused
                 }
                 Some(Err(TracerSpawnSkip::Short)) => {
-                    impact.cursor.tracer_gap = impact.cursor.tracer_gap.saturating_add(1);
-                    impact.cursor.tracer_skip_short =
-                        impact.cursor.tracer_skip_short.saturating_add(1);
                     FireFxOutcome::NotApplicable("tracer_short")
                 }
                 Some(Ok(())) => {
-                    impact.combat.tracer_spawned = impact.combat.tracer_spawned.saturating_add(1);
-                    if tag_start.is_some() {
-                        impact.cursor.tracer_from_tag =
-                            impact.cursor.tracer_from_tag.saturating_add(1);
-                    }
                     FireFxOutcome::Created(1)
                 }
             }
         });
         let mut play_impact = |products| {
             if normal == [0.0, 0.0, 0.0] {
-                sync_combat_dump(&impact.cursor, &mut impact.combat);
                 return FireFxOutcome::NotApplicable("no_hit_normal");
             }
             let Some(impact_type) = weapons
                 .and_then(|w| w.row(weapon).and_then(|weapon| weapon.event_facts()))
                 .map(|f| f.impact_type)
             else {
-                impact.cursor.impact_miss_table = impact.cursor.impact_miss_table.saturating_add(1);
-
-                sync_combat_dump(&impact.cursor, &mut impact.combat);
                 return FireFxOutcome::DependencyRefused("weapon");
             };
             let previous_mark_entity = impact.host.0.spawn_mark_entity;
@@ -392,17 +353,9 @@ impl<'w> PelletFxPresentation<'w> {
             outcome
         };
         request.occurrence = FireFxOccurrence::Impact { pellet, segment };
-        let impact_outcome =
-            occurrences.execute(request, || play_impact(fx::FxSpawnProducts::Transient));
+        occurrences.execute(request, || play_impact(fx::FxSpawnProducts::Transient));
         request.occurrence = FireFxOccurrence::Marks { pellet, segment };
         occurrences.execute(request, || play_impact(fx::FxSpawnProducts::Marks));
-        if [tracer, impact_outcome]
-            .iter()
-            .any(|outcome| matches!(outcome, FireFxOutcome::Created(_)))
-        {
-            impact.cursor.pellet_played = impact.cursor.pellet_played.saturating_add(1);
-        }
-        sync_combat_dump(&impact.cursor, &mut impact.combat);
     }
 }
 
@@ -423,8 +376,7 @@ impl ImpactFxPresentation<'_> {
         let impact_fx = self.impact_fx;
         let cache = &mut self.elem_infos.0;
         let host = &mut *self.host;
-        let cursor = &mut *self.cursor;
-        let combat = &mut *self.combat;
+        let impact_miss_def_warned = &mut *self.impact_miss_def_warned;
         let previous_products = host.0.spawn_products;
         host.0.spawn_products = products;
         let outcome = (|| {
@@ -434,8 +386,6 @@ impl ImpactFxPresentation<'_> {
                 || impact_table_row(impact_type, exit),
                 |table| table.impact_row(impact_type, exit),
             ) else {
-                cursor.impact_miss_table = cursor.impact_miss_table.saturating_add(1);
-                sync_combat_dump(cursor, combat);
                 return FireFxOutcome::DependencyRefused("impact_row");
             };
 
@@ -454,19 +404,17 @@ impl ImpactFxPresentation<'_> {
                 Some(i64::from(entry.nonflesh[surf].is_empty()))
             });
             if impact_cell_empty == Some(1) {
-                sync_combat_dump(cursor, combat);
                 return FireFxOutcome::NotApplicable("empty_impact_cell");
             }
             let Some(def_name) = table.and_then(|t| t.effect_name(row, surf, flesh_slot)) else {
-                cursor.impact_miss_def = cursor.impact_miss_def.saturating_add(1);
-                if !cursor.impact_miss_def_warned {
-                    cursor.impact_miss_def_warned = true;
+                if !*impact_miss_def_warned {
+                    *impact_miss_def_warned = true;
                     diag::warn!(
                         World,
-                        "fx: BulletImpact row={row} surf={surf} — no ImpactFx cell name; play_oriented skipped (further misses counted)"
+                        "fx: BulletImpact row={row} surf={surf} — no ImpactFx cell name; play_oriented skipped"
                     );
                 }
-                sync_combat_dump(cursor, combat);
+
                 return FireFxOutcome::DependencyRefused("impact_table_cell");
             };
 
@@ -490,31 +438,19 @@ impl ImpactFxPresentation<'_> {
                 axis_from_hit_normal(normal),
                 scene,
             ) else {
-                cursor.impact_miss_def = cursor.impact_miss_def.saturating_add(1);
-                if !cursor.impact_miss_def_warned {
-                    cursor.impact_miss_def_warned = true;
+                if !*impact_miss_def_warned {
+                    *impact_miss_def_warned = true;
                     diag::warn!(
                         World,
                         "fx: BulletImpact cell `{def_name}` not in FxCatalog — play_oriented skipped"
                     );
                 }
-                sync_combat_dump(cursor, combat);
+
                 return FireFxOutcome::DependencyRefused("impact_definition");
             };
-            if matches!(
-                result,
-                PlayResult::PlayedReleased { .. } | PlayResult::Held { .. }
-            ) {
-                if products != fx::FxSpawnProducts::Marks {
-                    cursor.impact_played = cursor.impact_played.saturating_add(1);
-
-                }
-            } else if let PlayResult::Failed(e) = result {
-                cursor.impact_miss_def = cursor.impact_miss_def.saturating_add(1);
+            if let PlayResult::Failed(e) = result {
                 diag::warn!(World, "fx: play_oriented `{def_name}` failed: {e:?}");
             }
-
-            sync_combat_dump(cursor, combat);
             match result {
                 PlayResult::PlayedReleased { handle } | PlayResult::Held { handle } => {
                     if products == fx::FxSpawnProducts::Marks {
@@ -529,12 +465,4 @@ impl ImpactFxPresentation<'_> {
         host.0.spawn_products = previous_products;
         outcome
     }
-}
-
-pub fn sync_combat_dump(cursor: &FxJournalCursor, combat: &mut CombatFxDump) {
-
-    combat.tracer_skip_interval = cursor.tracer_skip_interval;
-    combat.tracer_skip_short = cursor.tracer_skip_short;
-    combat.tracer_skip_no_def = cursor.tracer_skip_no_def;
-
 }

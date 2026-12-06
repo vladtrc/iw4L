@@ -17,12 +17,12 @@ use net::{PlayerDrawGate, WeaponFirePing};
 
 use crate::presentation_fx::combat::{
     IDENTITY_AXIS, PelletFxPresentation, ShellEjectRequest, explosion_fx_names,
-    missile_bolt_target, present_weapon_fx_bolted, sync_combat_dump, try_play_weapon_fx_at_origin,
+    missile_bolt_target, present_weapon_fx_bolted, try_play_weapon_fx_at_origin,
     try_play_weapon_fx_bolted,
 };
 use crate::presentation_fx::{
     FireFxOccurrence, FireFxOutcome, FireFxRequest, FxFrameOutcome, FxGeneratedFrame,
-    FxJournalCursor, FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights,
+    FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights,
     LaserDvars, PreparedFxModels, clear_fx_owned_plans, publish_empty_fx_owned_plans,
     tick_tracer_beams,
 };
@@ -320,7 +320,7 @@ fn boot_createfx_oneshots(
     fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
-    if fx.journal_cursor.createfx_booted || !net.game_active.get() {
+    if fx.createfx_booted || !net.game_active.get() {
         return;
     }
     if net
@@ -328,7 +328,7 @@ fn boot_createfx_oneshots(
         .next()
         .is_some_and(|snap| snap.meta.objectives.scripted_effects)
     {
-        fx.journal_cursor.createfx_booted = true;
+        fx.createfx_booted = true;
         return;
     }
     let (Some(catalog), Some(emitters)) = (
@@ -337,9 +337,8 @@ fn boot_createfx_oneshots(
     ) else {
         return;
     };
-    fx.journal_cursor.createfx_booted = true;
+    fx.createfx_booted = true;
     let msec = fx.host_fx_system.0.msec_now;
-    fx.journal_cursor.createfx_boot_msec = Some(msec);
     if emitters.0.is_empty() {
         return;
     }
@@ -353,10 +352,6 @@ fn boot_createfx_oneshots(
         msec,
         as_fx_scene(&view),
     );
-    fx.journal_cursor.createfx_miss = fx
-        .journal_cursor
-        .createfx_miss
-        .saturating_add(census.miss_def);
     for failure in &census.failed {
         diag::warn!(World, "fx: CreateFX spawn_oriented failed — {failure}");
     }
@@ -424,7 +419,7 @@ fn tick_fx_non_dependent_update(
     };
 
     fx.host_fx_post_lights.queued.clear();
-    fx.host_fx_post_lights.cap_full = 0;
+
     fx.host_fx_system.0.mark_receivers = MarkReceiverEnable {
         fx_marks: fx.mark_dvars.fx_marks,
         fx_marks_ents: fx.mark_dvars.fx_marks_ents,
@@ -580,7 +575,6 @@ pub(crate) fn generate_fx_transaction(
     FxFrameTransaction {
         outcome: FxFrameOutcome::Generated(FxGeneratedFrame {
             out,
-            verts_gaps,
             mark_mesh: fx.host_fx_system.0.last_mark_mesh.take(),
             post_lights: lasers.take(),
             tracers: std::mem::take(&mut fx.tracer_world),
@@ -601,16 +595,10 @@ fn push_scene_dlight(
     radius: f32,
     build: impl FnOnce() -> lighting_iw4::GfxLightPack,
 ) {
-    match lighting_iw4::add_omni_light_to_scene_allows(
-        world_present,
-        radius,
-        dlights.scene.len() as u32,
-    ) {
-        Ok(()) => dlights.scene.push(build()),
-        Err(lighting_iw4::AddOmniLightRefuse::Cap) => {
-            dlights.cap_full = dlights.cap_full.saturating_add(1);
-        }
-        Err(_) => {}
+    if lighting_iw4::add_omni_light_to_scene_allows(
+        world_present, radius, dlights.scene.len() as u32,
+    ).is_ok() {
+        dlights.scene.push(build());
     }
 }
 
@@ -620,7 +608,6 @@ fn bind_spark_elem(
     def_index: u8,
     color_images: &FxWorldColorImages,
     runtime: &MaterialGeneration,
-    cursor: &mut FxJournalCursor,
     spark_plan: &mut crate::presentation_fx::FxParticleCloudPlan,
 ) -> Option<(Option<TextureHandle>, u8, u32)> {
     let Some(asset_id) = spark_elem_asset_id(catalog, catalog_index, def_index) else {
@@ -628,10 +615,7 @@ fn bind_spark_elem(
         return None;
     };
     match code_mesh_bind_asset(asset_id, color_images, runtime) {
-        FxCodeMeshBind::Skip(cause) => {
-            count_fx_present_skip(cursor, cause);
-            None
-        }
+        FxCodeMeshBind::Skip(_) => None,
         FxCodeMeshBind::Ready {
             color,
             sort_key,
@@ -644,8 +628,6 @@ fn bind_code_mesh_for_draw(
     asset_id: usize,
     color_images: &FxWorldColorImages,
     runtime: &MaterialGeneration,
-    cursor: &mut FxJournalCursor,
-    zero_half: &mut u32,
     plan: &mut crate::presentation_fx::FxCodeMeshPlan,
 ) -> Option<u32> {
     let FxCodeMeshBind::Ready {
@@ -654,12 +636,8 @@ fn bind_code_mesh_for_draw(
         ordinal,
     } = code_mesh_bind_asset(asset_id, color_images, runtime)
     else {
-        count_fx_present_skip(cursor, FxPresentSkip::NoOrdinal);
         return None;
     };
-    if sort_key == 0 && ordinal == 0 {
-        *zero_half = zero_half.saturating_add(1);
-    }
     Some(plan.begin_material_draw(color, sort_key, Some(ordinal)))
 }
 
@@ -688,12 +666,8 @@ fn commit_fx_transaction(
         fx.model_staging.0 = FxModelDrawPlan::default();
     }
     fx.host_fx_dlights.scene.clear();
-    fx.host_fx_dlights.cap_full = 0;
+
     fx.host_fx_post_lights.queued.clear();
-    fx.host_fx_post_lights.cap_full = 0;
-    fx.host_fx_post_lights.drawn = 0;
-    fx.host_fx_post_lights.skipped_short = 0;
-    fx.host_fx_post_lights.miss_material = 0;
 
     let generated = match outcome {
         FxFrameOutcome::Generated(generated) => generated,
@@ -706,7 +680,6 @@ fn commit_fx_transaction(
     };
     let FxGeneratedFrame {
         out,
-        verts_gaps,
         mark_mesh,
         post_lights,
         tracers,
@@ -725,7 +698,6 @@ fn commit_fx_transaction(
         return;
     };
 
-    let mut zero_half = 0u32;
     fill_mark_mesh_plan(
         &mut fx.host_fx_system.0,
         mark_mesh,
@@ -766,44 +738,32 @@ fn commit_fx_transaction(
     }
 
     let color_images = &fx.world_color_images;
-    let cursor = &mut fx.journal_cursor;
     let plan = &mut fx.code_mesh_plan;
     let spark_plan = &mut fx.particle_cloud_plan;
 
     let eye = cam_tf.translation.to_array();
     for light in &post_lights {
         let Some(tess) = fx_iw4::post_light_generate_verts(light, eye) else {
-            fx.host_fx_post_lights.skipped_short =
-                fx.host_fx_post_lights.skipped_short.saturating_add(1);
             continue;
         };
         match code_mesh_bind(light.material_name, color_images, runtime) {
-            FxCodeMeshBind::Skip(cause) => {
-                count_fx_present_skip(cursor, cause);
-                fx.host_fx_post_lights.miss_material =
-                    fx.host_fx_post_lights.miss_material.saturating_add(1);
-            }
+            FxCodeMeshBind::Skip(_) => {}
             FxCodeMeshBind::Ready {
                 color,
                 sort_key,
                 ordinal,
             } => {
                 let slot = plan.begin_material_draw(color, sort_key, Some(ordinal));
-                let ok = plan.push_post_light(&tess);
+                plan.push_post_light(&tess);
                 plan.end_material_draw(slot);
-                if ok {
-                    fx.host_fx_post_lights.drawn = fx.host_fx_post_lights.drawn.saturating_add(1);
-                }
             }
         }
     }
 
     let batches = &mut fx.sprite_batches;
     let spares = &mut fx.sprite_batch_spares;
-    let sprites_total = out.sprites.len();
     for (sprite_index, sprite) in out.sprites.iter().enumerate() {
         let Some(asset_id) = sprite.material_index else {
-            cursor.draw_miss_material = cursor.draw_miss_material.saturating_add(1);
             plan.miss_material = plan.miss_material.saturating_add(1);
             continue;
         };
@@ -813,24 +773,12 @@ fn commit_fx_transaction(
             .push(sprite_index);
     }
 
-    let mut drawn = 0usize;
-    let mut alpha_min = u8::MAX;
-    let mut alpha_max = 0u8;
-    let mut size_min = f32::MAX;
-    let mut size_max = 0.0f32;
-    let mut dist_min = f32::MAX;
-    let mut dist_max = 0.0f32;
-    let mut in_front = 0u32;
-    let mut behind = 0u32;
-    let cam_fwd = cam_tf.forward();
-    let collect_sprite_stats = fx.dump_request.pending || !cursor.draw_logged;
     for (&(asset_id, viewmodel), sprites) in batches.iter() {
         let Some(slot) = bind_code_mesh_for_draw(
             asset_id,
             color_images,
             runtime,
-            cursor,
-            &mut zero_half,
+
             plan,
         ) else {
             continue;
@@ -842,34 +790,11 @@ fn commit_fx_transaction(
                 .is_some_and(|m| m.camera_region == asset_iw4::CAMERA_REGION_DEPTH_HACK);
         for &sprite_index in sprites {
             let sprite = &out.sprites[sprite_index];
-            if !plan.push_quad(
-                sprite_transform(sprite, &cam_tf),
-                sprite.color_rgba,
-                sprite.atlas,
-            ) {
-                continue;
-            }
-            drawn = drawn.saturating_add(1);
-            if collect_sprite_stats {
-                alpha_min = alpha_min.min(sprite.color_rgba[3]);
-                alpha_max = alpha_max.max(sprite.color_rgba[3]);
-                size_min = size_min.min(sprite.size0);
-                size_max = size_max.max(sprite.size0);
-                let delta = Vec3::from_array(sprite.origin) - cam_tf.translation;
-                let dist = delta.length();
-                dist_min = dist_min.min(dist);
-                dist_max = dist_max.max(dist);
-                if delta.dot(cam_fwd) > 0.0 {
-                    in_front = in_front.saturating_add(1);
-                } else {
-                    behind = behind.saturating_add(1);
-                }
-            }
+            plan.push_quad(sprite_transform(sprite, &cam_tf), sprite.color_rgba, sprite.atlas);
         }
         plan.end_material_draw(slot);
     }
 
-    let mut trails_drawn = 0usize;
     for mesh in &out.trail_meshes {
         let Some(asset_id) = mesh.material_index else {
             diag::warn_once!(
@@ -877,15 +802,14 @@ fn commit_fx_transaction(
                 "a CPU ribbon was refused at the {step}",
                 step = "material bind"
             );
-            cursor.draw_miss_material = cursor.draw_miss_material.saturating_add(1);
+
             continue;
         };
         let Some(slot) = bind_code_mesh_for_draw(
             asset_id,
             color_images,
             runtime,
-            cursor,
-            &mut zero_half,
+
             plan,
         ) else {
             continue;
@@ -942,7 +866,6 @@ fn commit_fx_transaction(
             );
         }
         plan.end_material_draw(slot);
-        trails_drawn = trails_drawn.saturating_add(1);
     }
 
     present_tracer_beams(
@@ -951,20 +874,13 @@ fn commit_fx_transaction(
         clip_from_world,
         tan_half_fov,
         plan,
-        &mut fx.combat_fx_dump,
-        |asset_id| {
-            (
-                color_images.colors_by_asset.contains_key(&asset_id),
-                code_mesh_bind_asset(asset_id, color_images, runtime),
-            )
-        },
+        |asset_id| code_mesh_bind_asset(asset_id, color_images, runtime),
     );
     fx.tracer_world = tracers;
     frontend
         .flame_streams
         .present(&cam_tf, color_images, runtime, fx.host_fx_system.0.msec_now, plan);
 
-    let mut spark_drawn = 0usize;
     for spark in &out.spark_clouds {
         if let Some((color, sort_key, ordinal)) = bind_spark_elem(
             &catalog.0,
@@ -972,11 +888,10 @@ fn commit_fx_transaction(
             spark.def_index,
             color_images,
             runtime,
-            cursor,
+
             spark_plan,
         ) {
             spark_plan.begin_material_draw(color, sort_key, Some(ordinal), spark.clouds);
-            spark_drawn = spark_drawn.saturating_add(1);
         }
     }
     for cloud in &out.clouds {
@@ -986,7 +901,7 @@ fn commit_fx_transaction(
             cloud.def_index,
             color_images,
             runtime,
-            cursor,
+
             spark_plan,
         ) {
             spark_plan.begin_material_draw(
@@ -1004,7 +919,7 @@ fn commit_fx_transaction(
             fountain.def_index,
             color_images,
             runtime,
-            cursor,
+
             spark_plan,
         ) && spark_plan
             .begin_custom_draw(
@@ -1024,119 +939,6 @@ fn commit_fx_transaction(
     plan.bump();
     plan.publish_share();
 
-    let combat = &fx.combat_fx_dump;
-    let model_plan = &fx.model_draw_plan;
-    let first_census = !cursor.draw_logged
-        && (sprites_total > 0
-            || !out.trail_meshes.is_empty()
-            || out.skipped_unsupported_type > 0
-            || out.skipped_no_trail_def > 0
-            || !out.omni_lights.is_empty()
-            || !out.spot_lights.is_empty()
-            || drawn > 0
-            || trails_drawn > 0
-            || combat.beam_queued > 0
-            || combat.tracer_live > 0);
-    if fx.dump_request.pending || first_census {
-        let (alpha_min, alpha_max, size_min, size_max, dist_min, dist_max) = if drawn == 0 {
-            (0, 0, 0.0, 0.0, 0.0, 0.0)
-        } else {
-            (alpha_min, alpha_max, size_min, size_max, dist_min, dist_max)
-        };
-        diag::info!(
-            World,
-            "fx: generate_verts sprites={sprites_total} drawn={drawn} miss_material={} \
-             trails={} trails_drawn={trails_drawn} miss_lookup={} unsupported={} \
-             cloud={} spark_cloud={} spark_cpu={} spark_hist_empty={} spark_no_size1={} \
-             spark_vis_size1={:?} fountain={} skipped_fountain={} model_cpu={} model_draws={} \
-             model_skip_lookup={} model_skip_catalog={} model_skip_pose={} model_skip_lod={} model_skip_culled={} model_skip_material={} model_skip_lighting={} model_skip_flags={} \
-             omni_cpu={} scene_dlights={} \
-             omni_skip={} omni_cap={} spot_cpu={} spot_skip={} postlight={} skipped_postlight={} postlight_miss={} \
-             vis_blocker_w={} vis_blocker_r={} other_type={} \
-             null_handler={} no_trail_def={} dormant={} \
-             zero_material_half={} codemesh_draws={} \
-             spark_drawn={spark_drawn} sparkcloud_draws={} spark_miss_material={} \
-             skip_no_ordinal={} skip_not_emissive={} \
-             lookup_split=[no_def={} no_elem={} no_material_visual={} no_size0={} \
-             size0<=0={} no_size1={} size1<=0={}] \
-             exact_sprites alpha={alpha_min}..{alpha_max} size0={size_min:.2}..{size_max:.2} \
-             dist={dist_min:.1}..{dist_max:.1} in_front={in_front} behind={behind}",
-            cursor.draw_miss_material,
-            out.trail_meshes.len(),
-            out.skipped_no_lookup,
-            out.skipped_unsupported_type,
-            out.skipped_cloud,
-            out.skipped_spark_cloud,
-            out.spark_clouds.len(),
-            out.spark_cloud_history_empty,
-            out.spark_cloud_no_size1,
-            out.spark_clouds.first().map(|s| s.vis_size1),
-            out.fountains.len(),
-            out.skipped_spark_fountain,
-            out.models.len(),
-            model_plan.draws().len(),
-            out.skipped_model,
-            model_plan.skipped_no_catalog,
-            model_plan.skipped_no_pose,
-            model_plan.skipped_no_lod,
-            model_plan.skipped_culled,
-            model_plan.skipped_no_material,
-            model_plan.skipped_no_lighting,
-            model_plan.skipped_render_fx_flags,
-            out.omni_lights.len(),
-            fx.host_fx_dlights.scene.len(),
-            out.skipped_omni_light,
-            fx.host_fx_dlights.cap_full,
-            out.spot_lights.len(),
-            out.skipped_spot_light,
-            fx.host_fx_post_lights.drawn,
-            fx.host_fx_post_lights.skipped_short,
-            fx.host_fx_post_lights.miss_material,
-            fx.host_fx_system.0.vis_blocker_write.count,
-            fx.host_fx_system.0.vis_blocker_read.count,
-            out.skipped_other_type,
-            out.skipped_null_handler,
-            out.skipped_no_trail_def,
-            out.skipped_dormant,
-            zero_half,
-            plan.draws.len(),
-            spark_plan.draws.len(),
-            spark_plan.miss_material,
-            cursor.skipped_no_ordinal,
-            cursor.skipped_not_emissive,
-            verts_gaps.no_def,
-            verts_gaps.no_elem,
-            verts_gaps.no_material_visual,
-            verts_gaps.no_size0_sample,
-            verts_gaps.size0_not_positive,
-            verts_gaps.no_size1_sample,
-            verts_gaps.size1_not_positive
-        );
-        diag::info!(
-            World,
-            "fx: tracer live={} queued={} drawn={} miss_mat={} miss_color={} miss_unprep={} miss_ord={} miss_emis={} spawned={} skip_interval={} skip_short={} skip_no_def={} name={:?} mat={:?} bind={:?} has_color={:?} speed={:?} beam_len={:?}",
-            combat.tracer_live,
-            combat.beam_queued,
-            combat.beam_drawn,
-            combat.beam_miss_material,
-            combat.beam_miss_color,
-            combat.beam_miss_unprepared,
-            combat.beam_miss_ordinal,
-            combat.beam_miss_emissive,
-            combat.tracer_spawned,
-            combat.tracer_skip_interval,
-            combat.tracer_skip_short,
-            combat.tracer_skip_no_def,
-            combat.last_tracer_name,
-            combat.last_tracer_material,
-            combat.last_tracer_bind,
-            combat.last_tracer_has_color,
-            combat.last_tracer_speed,
-            combat.last_tracer_beam_length
-        );
-        cursor.draw_logged = true;
-        fx.dump_request.pending = false;
-    }
     for (_, mut indices) in batches.drain() {
         indices.clear();
         spares.push(indices);
@@ -1158,12 +960,10 @@ fn fill_model_plan(
     cache: Option<&WorldModelLightingCache>,
     lighting_requests: &mut ModelLightingRequests,
 ) {
-    plan.generated = u32::try_from(instances.len()).unwrap_or(u32::MAX);
     if instances.is_empty() {
         return;
     }
     let Some(models) = models.map(|p| &p.0).filter(|c| !c.is_empty()) else {
-        plan.skipped_no_catalog = plan.generated;
         return;
     };
     let scene_atlas = scene.and_then(|world| {
@@ -1173,18 +973,15 @@ fn fill_model_plan(
         })
     });
     if atlas.or(scene_atlas.as_ref()).is_none() || scene.is_none() || cache.is_none() {
-        plan.skipped_no_lighting = plan.generated;
         return;
     }
     let lod_ramp = lod_skinned.args();
 
     for instance in instances {
         let Some(entry) = models.get_at(instance.model_index) else {
-            plan.skipped_no_catalog = plan.skipped_no_catalog.saturating_add(1);
             continue;
         };
         if instance.flags & 0x800 != 0 {
-            plan.skipped_render_fx_flags = plan.skipped_render_fx_flags.saturating_add(1);
             continue;
         }
         let Some(lod) = crate::assemble::drawsurf::tess::smodel::smodel_camera_lod(
@@ -1194,7 +991,6 @@ fn fill_model_plan(
             Some(camera_origin),
             &lod_ramp,
         ) else {
-            plan.skipped_no_lod = plan.skipped_no_lod.saturating_add(1);
             continue;
         };
         if entry.skel.radius.is_some_and(|radius| {
@@ -1204,16 +1000,13 @@ fn fill_model_plan(
                 frustum_planes,
             )
         }) {
-            plan.skipped_culled = plan.skipped_culled.saturating_add(1);
             continue;
         }
         let Some(asset) = plan.asset(instance.model_index, lod) else {
-            plan.skipped_no_material = plan.skipped_no_material.saturating_add(1);
             continue;
         };
         let asset_surfaces = asset.surfaces.clone();
         if !plan.packed_exact() {
-            plan.skipped_no_material = plan.skipped_no_material.saturating_add(1);
             continue;
         }
         let box_half = entry.skel.radius.and_then(|radius| {
@@ -1274,14 +1067,6 @@ pub(crate) enum FxCodeMeshBind {
         ordinal: u32,
     },
     Skip(FxPresentSkip),
-}
-
-fn count_fx_present_skip(cursor: &mut FxJournalCursor, cause: FxPresentSkip) {
-    match cause {
-        FxPresentSkip::NoOrdinal => {
-            cursor.skipped_no_ordinal = cursor.skipped_no_ordinal.saturating_add(1);
-        }
-    }
 }
 
 fn spark_elem_asset_id(
@@ -1514,7 +1299,6 @@ pub fn on_weapon_fire(
     net: &net::NetState,
     audio: &mut audio::AudioState,
     anim: &mut crate::presentation_anim::RenderAnimState,
-    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -1590,8 +1374,6 @@ pub fn on_weapon_fire(
             origin_inches: (!player_view).then_some(fire.event.payload.origin),
             snd_ent: audio::ent_from_number(fire.event.payload.number),
         });
-    } else {
-        fx.journal_cursor.fire_sound_gap = fx.journal_cursor.fire_sound_gap.saturating_add(1);
     }
 }
 
@@ -1612,11 +1394,9 @@ fn present_brass_occurrence(
                     &mut fx.host_fx_system.0,
                     &catalog.0,
                     &mut fx.prepared_elem_infos.0,
-                    &mut fx.journal_cursor,
                     as_fx_scene(&fx_world),
                 )
             } else {
-                fx.journal_cursor.brass_gap = fx.journal_cursor.brass_gap.saturating_add(1);
                 FireFxOutcome::DependencyRefused("fx_catalog")
             }
         });
@@ -1652,7 +1432,7 @@ fn drain_weapon_fire_fx(
             );
         }
         let last_shot = is_weapon_fire_last_shot_event(fire.event.event);
-        fx.combat_fx_dump.last_tracer_name = combat_fx.and_then(|cfx| cfx.tracer_hint.clone());
+
         let muzzle_name = combat_fx.and_then(|cfx| cfx.flash_present(player_view));
         let hand = usize::from(is_left_hand_fire_event(fire.event.event));
         let in_next_snap = net
@@ -1685,31 +1465,20 @@ fn drain_weapon_fire_fx(
         if let Some(catalog) = fx.prepared_catalog.as_ref() {
             fx.prepared_elem_infos.0.sync(&catalog.0);
             let fx_world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
-            let mut muzzle_played = fx.journal_cursor.muzzle_played;
-            let mut muzzle_gap = fx.journal_cursor.muzzle_gap;
             fx.presented_fire_fx.execute(
                 FireFxRequest::event(&fire.event, FireFxOccurrence::Muzzle, msec),
                 || {
-                    let outcome = present_weapon_fx_bolted(
+                    present_weapon_fx_bolted(
                         &mut fx.host_fx_system.0,
                         &catalog.0,
                         &mut fx.prepared_elem_infos.0,
                         muzzle_name,
                         flash_target,
-                        &mut muzzle_played,
                         as_fx_scene(&fx_world),
-                    );
-                    if matches!(outcome, FireFxOutcome::Created(_)) {
-                        fx.journal_cursor.muzzle_bolted =
-                            fx.journal_cursor.muzzle_bolted.saturating_add(1);
-                    } else {
-                        muzzle_gap = muzzle_gap.saturating_add(1);
-                    }
-                    outcome
+                    )
                 },
             );
-            fx.journal_cursor.muzzle_played = muzzle_played;
-            fx.journal_cursor.muzzle_gap = muzzle_gap;
+
             let delayed_brass = weapon_event_facts(weapons.as_ref(), weapon)
                 .is_some_and(|facts| facts.bolt_action);
             if !delayed_brass {
@@ -1732,8 +1501,6 @@ fn drain_weapon_fire_fx(
                         FireFxOutcome::DependencyRefused("fx_catalog")
                     });
             }
-            fx.journal_cursor.muzzle_gap = fx.journal_cursor.muzzle_gap.saturating_add(1);
-            fx.journal_cursor.brass_gap = fx.journal_cursor.brass_gap.saturating_add(1);
         }
         let hide_fire_ping = weapon_event_facts(weapons.as_ref(), weapon)
             .is_some_and(|facts| facts.hides_fire_ping());
@@ -1743,7 +1510,6 @@ fn drain_weapon_fire_fx(
                 origin_xy: [fire.event.payload.origin[0], fire.event.payload.origin[1]],
             });
         }
-        sync_combat_dump(&fx.journal_cursor, &mut fx.combat_fx_dump);
     }
 }
 
@@ -1789,7 +1555,6 @@ pub fn on_eject_brass(
         fx,
         frontend.world_scene.as_ref(),
     );
-    sync_combat_dump(&fx.journal_cursor, &mut fx.combat_fx_dump);
 }
 
 pub(crate) fn run_tick_missile_present_state(
@@ -1848,7 +1613,6 @@ pub(crate) fn run_tick_missile_present_state(
                 &mut fx.prepared_elem_infos.0,
                 Some(name),
                 Some(target),
-                &mut 0,
                 as_fx_scene(&fx_world),
             ))
         };
@@ -1929,27 +1693,19 @@ pub fn on_explosion(
             origin: payload.origin,
             axis,
         };
-        let mut played_any = false;
         for name in [names.table, names.slot] {
-            played_any |= try_play_weapon_fx_at_origin(
+            try_play_weapon_fx_at_origin(
                 &mut fx.host_fx_system.0,
                 &catalog.0,
                 &mut fx.prepared_elem_infos.0,
                 name,
                 orientation,
-                &mut fx.journal_cursor.boom_played,
                 as_fx_scene(&fx_world),
             );
         }
-        if !played_any {
-            fx.journal_cursor.explosion_gap = fx.journal_cursor.explosion_gap.saturating_add(1);
-        }
-    } else {
-        fx.journal_cursor.explosion_gap = fx.journal_cursor.explosion_gap.saturating_add(1);
     }
 
     let sound_bank = audio.sound_bank.as_ref();
-    let mut sound_submitted = false;
     if explosion.event.event != entity_iw4::EntityEventKind::FLASHBANG_EXPLODE
         && let Some((namespace, alias)) =
             weapons.as_ref().zip(sound_bank).and_then(|(w, bank)| {
@@ -1964,7 +1720,6 @@ pub fn on_explosion(
                 Some((ns, alias))
             })
     {
-        sound_submitted = true;
         audio.weapon_sounds.push(audio::WeaponSound {
             event: Some(audio::AudioEvent::from_entity(
                 explosion.entity,
@@ -2002,11 +1757,7 @@ pub fn on_explosion(
             origin_inches: Some(payload.origin),
             snd_ent: audio::ent_from_number(payload.number),
         });
-    } else if !sound_submitted {
-        fx.journal_cursor.explosion_sound_gap =
-            fx.journal_cursor.explosion_sound_gap.saturating_add(1);
     }
-    sync_combat_dump(&fx.journal_cursor, &mut fx.combat_fx_dump);
 }
 
 pub(crate) fn reset_timeline_fx(
@@ -2431,7 +2182,6 @@ pub fn on_melee_blood(
             .and_then(|entity| anim.remote_bodies.by_entity.get(&entity))
             .and_then(|body| body.bolts.knife)
     };
-    let mut played = 0u32;
     let fx_world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
     try_play_weapon_fx_bolted(
         &mut fx.host_fx_system.0,
@@ -2439,10 +2189,8 @@ pub fn on_melee_blood(
         &mut fx.prepared_elem_infos.0,
         Some(asset_game::FxName::engine("impacts/flesh_hit_knife")),
         target,
-        &mut played,
         as_fx_scene(&fx_world),
     );
-    fx.journal_cursor.impact_played = fx.journal_cursor.impact_played.saturating_add(played);
 }
 
 pub fn on_centity_retired(

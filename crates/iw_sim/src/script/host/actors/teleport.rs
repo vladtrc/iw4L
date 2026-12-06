@@ -39,7 +39,7 @@ fn teleport(
             return Err("actor origin is not a vector".into());
         };
         let distance = (0..3).map(|i| (old[i] - origin[i]).powi(2)).sum::<f32>();
-        let loading = runtime.loading;
+        let loading = runtime.vm.loading;
         if !linked && !loading && mode != Mode::Force {
             if mode == Mode::Safe {
                 let maximum = if args.len() > 2 {

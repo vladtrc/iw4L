@@ -9,21 +9,21 @@ fn field<'a>(runtime: &'a RoundScript, object: u64, name: &str) -> Option<&'a Va
         .as_ref()?
         .symbol_ids
         .get(name)
-        .or_else(|| runtime.dynamic_symbols.get(name))?;
-    runtime.objects.get(&object)?.get(symbol)
+        .or_else(|| runtime.vm.dynamic_symbols.get(name))?;
+    runtime.vm.objects.get(&object)?.get(symbol)
 }
 
 fn body_state(runtime: &RoundScript, object: u64) -> Option<&BTreeMap<ArrayKey, Value>> {
     let Value::Array(parts) = field(runtime, object, "destructible_parts")? else {
         return None;
     };
-    let Value::Object(body) = runtime.arrays.get(parts)?.get(&ArrayKey::Integer(0))? else {
+    let Value::Object(body) = runtime.vm.arrays.get(parts)?.get(&ArrayKey::Integer(0))? else {
         return None;
     };
     let Value::Array(values) = field(runtime, *body, "v")? else {
         return None;
     };
-    runtime.arrays.get(values).map(|values| &**values)
+    runtime.vm.arrays.get(values).map(|values| &**values)
 }
 
 fn integer(values: &BTreeMap<ArrayKey, Value>, key: &str) -> Option<i64> {

@@ -194,41 +194,6 @@ impl HudRasterCache {
     }
 }
 
-/// What the HUD tess flush systems' own bodies cost this frame.
-///
-/// Taken inside the functions, not off the gap between two systems: a gap is
-/// the executor's to fill — `.chain()` fixes the order of the HUD systems and
-/// promises nothing about what runs between them — so it measures the schedule
-/// rather than the HUD.
-static BODY_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static JOBS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-
-/// Charge the scope it is held in to the frame's HUD tess total.
-#[must_use = "the body is timed until this is dropped"]
-pub struct TessBody(std::time::Instant);
-
-impl TessBody {
-    pub fn open() -> Self {
-        Self(std::time::Instant::now())
-    }
-}
-
-impl Drop for TessBody {
-    fn drop(&mut self) {
-        BODY_NS.fetch_add(
-            self.0.elapsed().as_nanos() as u64,
-            std::sync::atomic::Ordering::Relaxed,
-        );
-    }
-}
-
-/// The frame's total and job count, reset for the next frame.
-pub fn take_tess_body_cost() -> (f32, u32) {
-    let ns = BODY_NS.swap(0, std::sync::atomic::Ordering::Relaxed);
-    let jobs = JOBS.swap(0, std::sync::atomic::Ordering::Relaxed);
-    (ns as f32 / 1e6, jobs)
-}
-
 pub(crate) struct HudTessWriter<'w> {
     pub(crate) surface: &'w crate::surface::Hud2dSurface,
     pub(crate) hud_images: &'w mut HudImages,
@@ -270,7 +235,6 @@ impl HudTessWriter<'_> {
         let surface = &*self.surface;
         let surface_w = surface.width();
         let surface_h = surface.height();
-        JOBS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         match job {
             TessJob::None => {
                 if !latch.hidden && !latch.packed.vertices.is_empty() {

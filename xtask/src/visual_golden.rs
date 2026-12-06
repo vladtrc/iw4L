@@ -112,6 +112,8 @@ struct Evidence {
     pipeline_not_ready: u32,
     decode_errors: u32,
     #[serde(default)]
+    material_stamp: Option<[u32; 4]>,
+    #[serde(default)]
     visible_frames: Option<u64>,
     #[serde(default)]
     pack_hits: Option<u64>,
@@ -181,6 +183,36 @@ fn parse_health_summary(log: &str) -> Result<u64, String> {
         ));
     }
     Ok(frames)
+}
+
+fn parse_material_stamp(log: &str, map: &str) -> Result<[u32; 4], String> {
+    let mut seen = None;
+    for row in log.lines().filter_map(|line| line.split_once("Material stamp ").map(|(_, row)| row)) {
+        let mut fields = row.split_whitespace();
+        let mut stamp = [0u32; 4];
+        for (slot, name) in stamp.iter_mut().zip(["iw4=", "iw5=", "t5=", "t6="]) {
+            *slot = fields.next().and_then(|field| field.strip_prefix(name))
+                .and_then(|number| number.parse().ok()).ok_or("invalid material stamp")?;
+        }
+        if fields.next().is_some() || seen.is_some_and(|previous| previous != stamp) {
+            return Err("inconsistent material stamp".into());
+        }
+        seen = Some(stamp);
+    }
+    let stamp = seen.ok_or("missing material stamp")?;
+    // The locked nightshift stamp includes map-specific IW4 materials.
+    // The unchanged baseline logs have 12306, 12074 and 12338 canonical
+    // materials respectively; donor family counts are invariant.
+    let expected = match map {
+        "mp_boneyard" => Some([2569, 2517, 3072, 4148]),
+        "mp_overgrown" => Some([2337, 2517, 3072, 4148]),
+        "mp_nightshift" => Some([2601, 2517, 3072, 4148]),
+        _ => None,
+    };
+    if expected.is_some_and(|expected| expected != stamp) {
+        return Err(format!("material stamp gate failed: {map} actual={stamp:?} expected={expected:?}"));
+    }
+    Ok(stamp)
 }
 
 #[derive(Clone, Copy)]
@@ -311,7 +343,10 @@ fn capture(
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("start {}: {e}", bin.display()))?;
-    let deadline = Instant::now() + Duration::from_secs(180);
+    // A cold cook enumerates and bakes every bound streamed sound, not
+    // merely the sounds reached by the golden frame. Runtime captures retain
+    // their strict three-minute deadline.
+    let deadline = Instant::now() + Duration::from_secs(if matches!(pack_mode, PackMode::Cook(_)) { 1200 } else { 180 });
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
             break s;
@@ -338,6 +373,7 @@ fn capture(
     fs::write(dir.join(format!("{file_map}.engine.log")), &log_text).map_err(|e| e.to_string())?;
     let (pipeline_not_ready, decode_errors) = parse_evidence(&log_text, &image)?;
     let visible_frames = Some(parse_health_summary(&log_text)?);
+    let material_stamp = Some(parse_material_stamp(&log_text, map)?);
     if let PackMode::Cook(pack) = pack_mode {
         let marker = format!("iwpack: wrote {} with ", pack.display());
         if !log_text.lines().any(|line| line.contains(&marker)) {
@@ -366,6 +402,7 @@ fn capture(
         png_sha256: sha(&image)?,
         pipeline_not_ready,
         decode_errors,
+        material_stamp,
         visible_frames,
         pack_hits,
         pack_fallback,
@@ -479,7 +516,7 @@ fn run_inner(root: &Path, args: &[String]) -> Result<(), String> {
                 &read_png(&reference)?,
                 &read_png(&target.join(format!("{map}.png")))?,
             )?;
-            println!("{map}: SSIM={ssim:.6} PSNR={psnr:.3} dB PipelineNotReady=0 decode_errors=0");
+            println!("{map}: SSIM={ssim:.6} PSNR={psnr:.3} dB PipelineNotReady=0 decode_errors=0 Material stamp={:?}", evidence.material_stamp.expect("capture validated stamp"));
             if ssim < MIN_SSIM || psnr < MIN_PSNR {
                 failed.push(map);
             }

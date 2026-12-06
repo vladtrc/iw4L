@@ -123,7 +123,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 
 fn recipients(world: &World, event: Event, source: Option<u64>, teams: u32) -> Vec<u64> {
     let runtime = &world.round_script;
-    if runtime.profile != asset_core::RuntimeProfile::Campaign || !runtime.started {
+    if runtime.profile != asset_core::RuntimeProfile::Campaign || !runtime.vm.started {
         return vec![];
     }
     runtime
@@ -172,7 +172,7 @@ fn origin(world: &mut World, owner: u64) -> Option<[f32; 3]> {
 
 fn notify(world: &mut World, event: Event, owner: u64, source: Option<u64>, at: [f32; 3]) {
     let runtime = &mut world.round_script;
-    runtime.pending_notifies.push((
+    runtime.vm.pending_notifies.push((
         Value::Object(owner),
         "ai_event".into(),
         vec![
@@ -348,7 +348,7 @@ pub(crate) fn new_enemy(world: &mut World, source: u64, target: u64, now: i32) {
     let (team, information, source_is_actor, receivers) = {
         let runtime = &world.round_script;
         if runtime.profile != asset_core::RuntimeProfile::Campaign
-            || !runtime.started
+            || !runtime.vm.started
             || !runtime.can_receive_call(&source)
             || !runtime.can_receive_call(&target)
             || !runtime.sentients.contains_key(&target)

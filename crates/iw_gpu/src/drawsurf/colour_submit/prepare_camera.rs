@@ -1,5 +1,5 @@
 use super::{
-    ArenaPack, MaterialGenerationId, PreparedExactDraw, RunPackCache, TableEpoch,
+    ArenaPack, MaterialGenerationId, PreparedExactDraw, ConstantBankIntern, TableEpoch,
 };
 use dpvs_iw4::GfxDrawSurf;
 use render_frame::native_camera::{FrameCamera, NativeFrameViews};
@@ -12,7 +12,7 @@ use super::{
     ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
     ExactTessBind, ExtractedColourRefs, ExtractedRenderFrameProducts, FrameProduct,
     FrameProductKind, FrameProductStatus, GpuSubmitRefusal, Mat4, MaterialExecView,
-    MaterialRefusal, MaterialRunExecutor, NativeDevice, NativeMsaa, NativeQueue, NativeView,
+    MaterialRefusal, MaterialDrawExecutor, NativeDevice, NativeMsaa, NativeQueue, NativeView,
     PrepareTextureTables, PreparedColourRow, PublishedRenderFrame,
     RetainedDrawKind, RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT,
     SamplerTable, SceneDepthTexture, SceneTextureState, SceneTextureTables, ShadowSubmitScratch,
@@ -24,7 +24,7 @@ use super::{
     is_viewmodel_colour_draw,
     publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view, resolve_arena_base,
     spot_rt_for_light, spot_shadow_view_missing,
-    sun_shadow_view_missing, viewmodel_colour_submits_when_pipelines_ready,
+    sun_shadow_view_missing,
      world_geometry_key,
 };
 
@@ -297,13 +297,13 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         .iter_mut()
         .zip(&mut constant_arena.gpu)
     {
-        if lane.prepared.is_empty() && lane.pending_viewmodel_prepared.is_empty() {
+        if lane.prepared.is_empty() && lane.viewmodel_prepared.is_empty() {
             continue;
         }
         let layout = lane
             .prepared
             .iter()
-            .chain(&lane.pending_viewmodel_prepared)
+            .chain(&lane.viewmodel_prepared)
             .find_map(|draw| pipeline.get(draw.port).map(|port| &port.constants_layout));
         lane.arena_pack.upload(
             gpu,
@@ -330,34 +330,17 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         tally.absorb(lane_tally);
     }
     let mut prepared = std::mem::take(&mut scratch.prepared);
-    let mut pending_viewmodel_prepared = std::mem::take(&mut scratch.pending_viewmodel_prepared);
+    let mut viewmodel_prepared = std::mem::take(&mut scratch.viewmodel_prepared);
     prepared.clear();
-    pending_viewmodel_prepared.clear();
+    viewmodel_prepared.clear();
     for lane in &mut scratch.lanes {
         prepared.append(&mut lane.prepared);
-        pending_viewmodel_prepared.append(&mut lane.pending_viewmodel_prepared);
+        viewmodel_prepared.append(&mut lane.viewmodel_prepared);
     }
-    let CameraRowTally {
-        mut ready_draws,
-        mut refused_draws,
-        mut pipeline_not_ready,
-        viewmodel_pipeline_gap,
-        pending_viewmodel_n,
-    } = tally;
-    let viewmodel_held = if viewmodel_pipeline_gap {
-        pending_viewmodel_n
-    } else {
-        0
-    };
-    if viewmodel_colour_submits_when_pipelines_ready(viewmodel_pipeline_gap) {
-        ready_draws = ready_draws
-            .saturating_add(pending_viewmodel_n);
-        prepared.append(&mut pending_viewmodel_prepared);
-    } else {
-        refused_draws = refused_draws.saturating_add(viewmodel_held);
-        pipeline_not_ready =
-            pipeline_not_ready.saturating_add(viewmodel_held);
-    }
+    let CameraRowTally { ready_draws, refused_draws, pipeline_not_ready } = tally;
+    // Viewmodel rows are last for depth-hack order, never held behind a
+    // separate pipeline retry gate.
+    prepared.append(&mut viewmodel_prepared);
 
     cam.active = true;
     cam.needs_floatz = needs_floatz;
@@ -367,10 +350,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     cam.pipeline_not_ready = pipeline_not_ready;
     scratch.prepared = prepared;
     scratch.prepared_revision = scratch.prepared_revision.wrapping_add(1);
-    scratch.pending_viewmodel_prepared = pending_viewmodel_prepared;
+    scratch.viewmodel_prepared = viewmodel_prepared;
     if refused_draws == 0
         && pipeline_not_ready == 0
-        && viewmodel_held == 0
         && exec_frame.portal.is_none()
         && !scratch.prepared.is_empty()
     {
@@ -738,8 +720,6 @@ struct CameraRowTally {
     ready_draws: u32,
     refused_draws: u32,
     pipeline_not_ready: u32,
-    viewmodel_pipeline_gap: bool,
-    pending_viewmodel_n: u32,
 }
 
 impl CameraRowTally {
@@ -747,8 +727,6 @@ impl CameraRowTally {
         self.ready_draws = self.ready_draws.saturating_add(next.ready_draws);
         self.refused_draws = self.refused_draws.saturating_add(next.refused_draws);
         self.pipeline_not_ready = self.pipeline_not_ready.saturating_add(next.pipeline_not_ready);
-        self.viewmodel_pipeline_gap |= next.viewmodel_pipeline_gap;
-        self.pending_viewmodel_n = self.pending_viewmodel_n.saturating_add(next.pending_viewmodel_n);
     }
 }
 
@@ -783,16 +761,14 @@ fn prepare_camera_rows(
     let mut ready_draws = 0u32;
     let mut refused_draws = 0u32;
     let mut pipeline_not_ready = 0u32;
-    let mut viewmodel_pipeline_gap = false;
-    let mut pending_viewmodel_n = 0u32;
     let mut prepared = std::mem::take(&mut lane.prepared);
-    let mut pending_viewmodel_prepared = std::mem::take(&mut lane.pending_viewmodel_prepared);
+    let mut viewmodel_prepared = std::mem::take(&mut lane.viewmodel_prepared);
     prepared.clear();
-    pending_viewmodel_prepared.clear();
+    viewmodel_prepared.clear();
     lane.arena_pack.begin_list();
     let mut executor = std::mem::take(&mut lane.executor);
     executor.begin_list();
-    let run_pack = std::mem::take(&mut lane.run_pack);
+    let bank_intern = std::mem::take(&mut lane.bank_intern);
     for slots in &mut lane.texture_hits {
         slots.clear();
     }
@@ -815,9 +791,9 @@ fn prepare_camera_rows(
             local: &mut lane.texture_hits,
         },
         arena: Some(&mut lane.arena_pack),
-        run_pack,
+        bank_intern,
     };
-    exact_prepare.run_pack.begin_pack_intern_frame();
+    exact_prepare.bank_intern.begin_pack_intern_frame();
     for planned in rows {
         let Some(live) = colour_draw_at(colour, light, emissive, planned.draw_index as usize)
         else {
@@ -917,8 +893,8 @@ fn prepare_camera_rows(
                     }),
                     |view| {
                         let view = view.in_world(portal_tag);
-                        let vertex_type = MaterialRunExecutor::vertex_type(view, item, tech);
-                        executor.execute(view, item, tech, vertex_type, true)
+
+                        executor.execute(view, item, tech)
                     },
                 );
                 let execution = match executed {
@@ -958,7 +934,7 @@ fn prepare_camera_rows(
                     continue;
                 }
                 let dest = if viewmodel {
-                    &mut pending_viewmodel_prepared
+                    &mut viewmodel_prepared
                 } else {
                     &mut prepared
                 };
@@ -1009,11 +985,7 @@ fn prepare_camera_rows(
                                 continue;
                             }
                         }
-                        if viewmodel {
-                            pending_viewmodel_n = pending_viewmodel_n.saturating_add(1);
-                        } else {
-                            ready_draws = ready_draws.saturating_add(1);
-                        }
+                        ready_draws = ready_draws.saturating_add(1);
                     }
                     Err(cause) => {
                         if matches!(
@@ -1036,22 +1008,20 @@ fn prepare_camera_rows(
                             }
                             pipeline_not_ready = pipeline_not_ready.saturating_add(1);
                         }
-                        if viewmodel && matches!(cause, GpuSubmitRefusal::PipelineNotReady) {
-                            viewmodel_pipeline_gap = true;
-                        }
+
                     }
                 }
             }
         }
     }
-    exact_prepare.run_pack.sweep_pack_intern();
-    lane.run_pack = std::mem::take(&mut exact_prepare.run_pack);
+    exact_prepare.bank_intern.sweep_pack_intern();
+    lane.bank_intern = std::mem::take(&mut exact_prepare.bank_intern);
     drop(exact_prepare);
     lane.executor = executor;
 
-    if !prepared.is_empty() || !pending_viewmodel_prepared.is_empty() {
+    if !prepared.is_empty() || !viewmodel_prepared.is_empty() {
         let reserved = lane.arena_pack.reserve_identity();
-        for draw in prepared.iter_mut().chain(&mut pending_viewmodel_prepared) {
+        for draw in prepared.iter_mut().chain(&mut viewmodel_prepared) {
             // Camera preparation interns both constant paths immediately;
             // only the final identity reservation is unknown until the list ends.
             let base = draw
@@ -1063,13 +1033,11 @@ fn prepare_camera_rows(
         }
     }
     lane.prepared = prepared;
-    lane.pending_viewmodel_prepared = pending_viewmodel_prepared;
+    lane.viewmodel_prepared = viewmodel_prepared;
     CameraRowTally {
         ready_draws,
         refused_draws,
         pipeline_not_ready,
-        viewmodel_pipeline_gap,
-        pending_viewmodel_n,
     }
 }
 
@@ -1094,11 +1062,11 @@ fn open_scene_table_epoch(
 #[derive(Default)]
 struct ColourPrepareLane {
     texture_hits: super::ColourBindingLanes,
-    run_pack: RunPackCache,
+    bank_intern: ConstantBankIntern,
     arena_pack: ArenaPack,
-    executor: MaterialRunExecutor,
+    executor: MaterialDrawExecutor,
     prepared: Vec<PreparedExactDraw>,
-    pending_viewmodel_prepared: Vec<PreparedExactDraw>,
+    viewmodel_prepared: Vec<PreparedExactDraw>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1194,7 +1162,7 @@ pub(crate) struct ColourSubmitScratch {
     pub(super) recorded_revision: Option<u64>,
     pub(super) retained_pass_runs: super::encode::RetainedPassRuns,
     pub(super) recorded_dependencies: super::ShadowProductDependencies,
-    pending_viewmodel_prepared: Vec<PreparedExactDraw>,
+    viewmodel_prepared: Vec<PreparedExactDraw>,
 
     colour_plan: Option<ColourPlan>,
     cached_camera: Option<CachedCameraPrepare>,

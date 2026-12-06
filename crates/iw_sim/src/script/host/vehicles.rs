@@ -416,7 +416,7 @@ fn spawn_campaign_vehicle(world: &mut World, parent: u64, args: &[Value]) -> Res
             vec_field(runtime, parent, "angles"),
             model,
             definition,
-            runtime.objects[&parent].clone(),
+            runtime.vm.objects[&parent].clone(),
             flags,
         )
     };
@@ -444,7 +444,7 @@ fn spawn_campaign_vehicle(world: &mut World, parent: u64, args: &[Value]) -> Res
         return Err("vehicle allocation did not return an entity".into());
     };
     let runtime = &mut world.round_script;
-    runtime.objects.insert(child, fields_copy);
+    runtime.vm.objects.insert(child, fields_copy);
     runtime.set_object_field(
         child,
         "targetname",
@@ -676,22 +676,22 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             Ok(Value::Vector(velocity))
         },
     );
-    entity_methods!(registry, set;
-        "setacceleration" => |world, receiver, args| {
+    entity_methods!(registry, result;
+        "setacceleration" set => |world, receiver, args| {
             let value = float(args, 0)?;
             if !value.is_finite() || value < 0.0 {
                 return Err("acceleration must be finite and nonnegative".into());
             }
             heli(world, receiver)?.accel = value * MPH;
         },
-        "setdeceleration" => |world, receiver, args| {
+        "setdeceleration" set => |world, receiver, args| {
             let value = float(args, 0)?;
             if !value.is_finite() || value < 0.0 {
                 return Err("deceleration must be finite and nonnegative".into());
             }
             heli(world, receiver)?.decel = value * MPH;
         },
-        "vehicle_teleport" => |world, receiver, args| {
+        "vehicle_teleport" set => |world, receiver, args| {
             let origin = vector(args, 0)?;
             let angles = vector(args, 1)?;
             let object = super::natives::engine::entity_id(world, receiver)?;
@@ -723,7 +723,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }
             world.mechanics.cancel(object);
         },
-        "vehicledriveto" => |world, receiver, args| {
+        "vehicledriveto" set => |world, receiver, args| {
             let goal = vector(args, 0)?;
             let speed = float(args, 1)?.max(0.0) * MPH;
             let vehicle = heli(world, receiver)?;
@@ -733,7 +733,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             vehicle.path_running = false;
             set_goal(vehicle, goal, true);
         },
-        "attachpath" => |world, receiver, args| {
+        "attachpath" set => |world, receiver, args| {
             heli(world, receiver)?;
             let object = super::natives::engine::entity_id(world, arg(args, 0)?)?;
             node(&mut &mut world.round_script, object)?;
@@ -742,7 +742,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             vehicle.path_running = false;
             vehicle.goal = None;
         },
-        "startpath" => |world, receiver, args| {
+        "startpath" set => |world, receiver, args| {
             let attached = heli(world, receiver)?.path_node;
             let object = match args.first() {
                 Some(value) => super::natives::engine::entity_id(world, value)?,
@@ -762,7 +762,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             vehicle.path_running = true;
             set_goal(vehicle, origin, true);
         },
-        "setswitchnode" => |world, receiver, args| {
+        "setswitchnode" set => |world, receiver, args| {
             heli(world, receiver)?;
             let vehicle = super::natives::engine::entity_id(world, receiver)?;
             let from = super::natives::engine::entity_id(world, arg(args, 0)?)?;
@@ -915,15 +915,15 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             Ok(vehicle)
         },
     );
-    entity_methods!(registry, set;
-        "setvehgoalpos" => |world, receiver, args| {
+    entity_methods!(registry, result;
+        "setvehgoalpos" set => |world, receiver, args| {
             let goal = vector(args, 0)?;
             let stop = optional(args, 1, int)?.unwrap_or(0) != 0;
             let heli = heli(world, receiver)?;
             heli.path_running = false;
             set_goal(heli, goal, stop);
         },
-        "vehicle_setspeed" => |world, receiver, args| {
+        "vehicle_setspeed" set => |world, receiver, args| {
             let speed = float(args, 0)?.max(0.0) * MPH;
             let accel = optional(args, 1, float)?.unwrap_or(speed / MPH).max(1.0) * MPH;
             let decel = optional(args, 2, float)?.map_or(accel, |d| d.max(1.0) * MPH);
@@ -932,7 +932,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             heli.accel = accel;
             heli.decel = decel;
         },
-        "vehicle_setspeedimmediate" => |world, receiver, args| {
+        "vehicle_setspeedimmediate" set => |world, receiver, args| {
             let speed = float(args, 0)?.max(0.0) * MPH;
             if !speed.is_finite() {
                 return Err("vehicle speed must be finite".into());
@@ -966,14 +966,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             heli.accel = heli.accel.max(speed);
             heli.decel = heli.decel.max(speed);
         },
-        "setwaitspeed" => |world, receiver, args| {
+        "setwaitspeed" set => |world, receiver, args| {
             let speed = float(args, 0)? * MPH;
             if !speed.is_finite() || speed < 0.0 {
                 return Err("wait speed must be finite and nonnegative".into());
             }
             heli(world, receiver)?.max_speed = speed;
         },
-        "resumespeed" => |world, receiver, args| {
+        "resumespeed" set => |world, receiver, args| {
             let accel = float(args, 0)?;
             if !accel.is_finite() || !(accel.max(1.0) * MPH).is_finite() {
                 return Err("resume acceleration must be finite".into());
@@ -986,8 +986,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     entity_methods!(registry, result;
         "vehicle_getspeed" => |world, receiver, _| Ok(Value::Float(heli(world, receiver)?.speed / MPH)),
     );
-    entity_methods!(registry, set;
-        "setyawspeed" => |world, receiver, args| {
+    entity_methods!(registry, result;
+        "setyawspeed" set => |world, receiver, args| {
             let speed = float(args, 0)?.max(0.0);
             let accel = float(args, 1)?.max(0.0);
             let decel = optional(args, 2, float)?.map_or(accel, |decel| decel.max(0.0));
@@ -1003,39 +1003,39 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 heli.yaw_overshoot = overshoot;
             }
         },
-        "settargetyaw" => |world, receiver, args| {
+        "settargetyaw" set => |world, receiver, args| {
             let yaw = float(args, 0)?;
             heli(world, receiver)?.target_yaw = Some(yaw);
         },
-        "cleartargetyaw" => |world, receiver, _| heli(world, receiver)?.target_yaw = None,
-        "setgoalyaw" => |world, receiver, args| {
+        "cleartargetyaw" set => |world, receiver, _| heli(world, receiver)?.target_yaw = None,
+        "setgoalyaw" set => |world, receiver, args| {
             let yaw = float(args, 0)?;
             heli(world, receiver)?.goal_yaw = Some(yaw);
         },
-        "cleargoalyaw" => |world, receiver, _| heli(world, receiver)?.goal_yaw = None,
-        "setmaxpitchroll" => |world, receiver, args| {
+        "cleargoalyaw" set => |world, receiver, _| heli(world, receiver)?.goal_yaw = None,
+        "setmaxpitchroll" set => |world, receiver, args| {
             let (pitch, roll) = (float(args, 0)?.abs(), float(args, 1)?.abs());
             let heli = heli(world, receiver)?;
             heli.max_pitch = pitch;
             heli.max_roll = roll;
         },
-        "setneargoalnotifydist" => |world, receiver, args| {
+        "setneargoalnotifydist" set => |world, receiver, args| {
             let dist = float(args, 0)?.max(0.0);
             heli(world, receiver)?.near_goal = dist;
         },
-        "setlookatent" => |world, receiver, args| {
+        "setlookatent" set => |world, receiver, args| {
             let target = super::natives::engine::entity_id(world, arg(args, 0)?)?;
             heli(world, receiver)?.look_at = Some(target);
         },
-        "clearlookatent" => |world, receiver, _| heli(world, receiver)?.look_at = None,
-        "setturningability" => |world, receiver, args| {
+        "clearlookatent" set => |world, receiver, _| heli(world, receiver)?.look_at = None,
+        "setturningability" set => |world, receiver, args| {
             let ability = float(args, 0)?;
             if !ability.is_finite() || !(0.0..=1.0).contains(&ability) {
                 return Err("turning ability must be between zero and one".into());
             }
             heli(world, receiver)?.turning = ability;
         },
-        "sethoverparams" => |world, receiver, args| {
+        "sethoverparams" set => |world, receiver, args| {
             let (radius, speed, accel) = (float(args, 0)?, float(args, 1)?, float(args, 2)?);
             if [radius, speed, accel]
                 .iter()
@@ -1055,14 +1055,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     phase: 0.0,
                 });
         },
-        "setdamagestage" => |world, receiver, args| {
+        "setdamagestage" set => |world, receiver, args| {
             heli(world, receiver)?;
             if args.len() != 1 {
                 return Err("SetDamageStage expects an integer stage".into());
             }
             int(args, 0)?;
         },
-        "vehicleturretcontrolon" => |world, receiver, args| {
+        "vehicleturretcontrolon" set => |world, receiver, args| {
             let client = world
                 .round_script.player_client_of(arg(args, 0)?)
                 .ok_or("parameter 1: not a player")?;
@@ -1070,7 +1070,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             heli.gunner = Some(client);
             heli.on_target = false;
         },
-        "vehicleturretcontroloff" => |world, receiver, args| {
+        "vehicleturretcontroloff" set => |world, receiver, args| {
             world
                 .round_script.player_client_of(arg(args, 0)?)
                 .ok_or("parameter 1: not a player")?;
@@ -1078,7 +1078,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             heli.gunner = None;
             heli.turret = None;
         },
-        "setvehweapon" => |world, receiver, args| {
+        "setvehweapon" set => |world, receiver, args| {
             let name = string(args, 0)?;
             let weapon = crate::script_player::weapon_named(
                 &world,
@@ -1425,7 +1425,7 @@ pub(crate) fn advance(world: &mut World) {
             match physics::advance(world, id) {
                 Ok(motion) => motion,
                 Err(message) => {
-                    world.round_script.fault = Some(crate::script::Fault::at(
+                    world.round_script.vm.fault = Some(crate::script::Fault::at(
                         &crate::script::Location {
                             module: "<engine>".into(),
                             function: "vehicle physics".into(),
@@ -1501,14 +1501,14 @@ pub(crate) fn advance(world: &mut World) {
                 }
                 Err(error) => {
                     runtime.vehicles.get_mut(&id).unwrap().path_running = false;
-                    runtime.pending_notifies.push((
+                    runtime.vm.pending_notifies.push((
                         Value::Object(id),
                         "path_error".into(),
                         vec![Value::string(&error)],
                     ));
                 }
             }
-            runtime.pending_notifies.push((
+            runtime.vm.pending_notifies.push((
                 Value::Object(reached),
                 "trigger".into(),
                 vec![Value::Object(id)],

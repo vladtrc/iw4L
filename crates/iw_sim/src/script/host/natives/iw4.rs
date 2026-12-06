@@ -34,7 +34,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     saves::register(registry);
     engine_fns!(registry, result;
         "precachenightvisioncodeassets" set => |world, _| {
-            if !world.round_script.loading {
+            if !world.round_script.vm.loading {
                 return Err(
                     "PrecacheNightvisionCodeAssets must be called before any wait statements".into(),
                 );
@@ -157,7 +157,7 @@ pub(crate) fn precache(world: &mut World, kind: &'static str, name: String) -> R
     if let Some(&index) = world.match_script.precached.get(&(kind, name.clone())) {
         return Ok(index);
     }
-    let loading = world.round_script.loading;
+    let loading = world.round_script.vm.loading;
     let runtime = &mut world.match_script;
     if !loading {
         return Err(format!(

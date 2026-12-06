@@ -130,7 +130,7 @@ pub(crate) fn dissociate(runtime: &mut RoundScript, owner: u64) {
         if id == owner || changed.contains(&id) {
             if super::reacquire::clear(actor, false) && id != owner {
                 runtime
-                    .pending_notifies
+                    .vm.pending_notifies
                     .push((Value::Object(id), "movemode".into(), vec![]));
             }
             actor.shot_check = None;
@@ -141,7 +141,7 @@ pub(crate) fn dissociate(runtime: &mut RoundScript, owner: u64) {
     for id in changed {
         if runtime.can_receive_call(&id) {
             runtime
-                .pending_notifies
+                .vm.pending_notifies
                 .push((Value::Object(id), "enemy".into(), vec![]));
         }
     }

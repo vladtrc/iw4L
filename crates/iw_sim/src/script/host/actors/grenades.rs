@@ -266,7 +266,7 @@ fn check(
         if spread > 0.0 {
             let runtime = &mut world.round_script;
             for axis in &mut target.position[..2] {
-                *axis += crate::item::random_signed(&mut runtime.rng) * spread;
+                *axis += crate::item::random_signed(&mut runtime.vm.rng) * spread;
             }
         }
     }

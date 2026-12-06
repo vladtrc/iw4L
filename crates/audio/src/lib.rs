@@ -25,7 +25,7 @@ pub use aliases::{
     StepGait, footstep_aliases, gear_alias, gear_rattle_alias, land_aliases, select_cg_fire_alias, select_fire_alias, step_prefix, surface_alias_candidates,
     };
 pub use ambient::{MapAmbientBooted, SoundIwd};
-pub use clip_store::{ClipPath, ClipPathCost, ClipPrepCost, ClipStore, clip_prep_cost};
+pub use clip_store::{ClipPath, ClipPathCost, ClipPrepCost, ClipStore, clip_prep_cost, cook_map_streams};
 pub use frontend::{FrontendAudio, FrontendAudioRuntime};
 pub use match_set::{AudioReady, AudioSilent};
 pub use messages::{

@@ -2,8 +2,8 @@ use frame::collections::HashSet;
 
 use glam::prelude::*;
 use dpvs_iw4::{
-    AabbTreeCull, BspDrawSurfRun, CellClipPlanes, DpvsPlanes, DpvsVisData, GfxDrawSurf, VisBits,
-    WalkScratch, add_aabb_tree_surfaces_in_frustum, add_bsp_draw_surfs_camera,
+    AabbTreeCull, CellClipPlanes, DpvsPlanes, DpvsVisData, GfxDrawSurf, VisBits,
+    WalkScratch, add_aabb_tree_surfaces_in_frustum, bsp_draw_surf_run_continues, bsp_draw_surf_setup_key,
     add_sky_surfaces_dpvs, admit_cell_root_span, cell_caster_row_words, msb_get,
     or_caster_rows_for_visible, smodel_cull_dist_hides, words_for_bits,
 };
@@ -27,10 +27,6 @@ pub struct DpvsFrameVisibility {
     pub cell_clip_visits: Vec<(u32, CellClipPlanes)>,
 }
 
-/// Retained as an empty marker type for `WorldCull.static_visibility_hold`.
-#[derive(Debug)]
-pub(crate) struct StaticVisibilityHold;
-
 #[derive(Debug)]
 pub(crate) struct GpuCellCandidates {
     words: Vec<u32>,
@@ -38,6 +34,62 @@ pub(crate) struct GpuCellCandidates {
     draw_id: u64,
     submitted_batches: u32,
     g0_world_n: u32,
+}
+
+/// Immutable root-cell surface spans for the GPU world candidate lane.
+/// These refer to the existing sorted surface table; no geometry is copied.
+#[derive(Debug)]
+pub(crate) struct WorldCellCandidates {
+    spans: Vec<std::ops::Range<usize>>,
+    generated: Vec<Vec<usize>>,
+}
+
+impl WorldCellCandidates {
+    fn new(dpvs: &WorldDpvs) -> Self {
+        let table_len = dpvs.sorted_surf_index.len();
+        let spans = (0..dpvs.cell_count).map(|cell| {
+            let (start, count) = dpvs.aabb_trees.get(cell).map_or((0, 0), |tree| {
+                tree.first().map_or_else(
+                    || dpvs.cell_roots.get(cell).map_or((0, 0), |root| (root.start, root.count)),
+                    |root| (root.start_surf, root.surface_count),
+                )
+            });
+            let start = usize::from(start);
+            start.min(table_len)..(start + usize::from(count)).min(table_len)
+        }).collect();
+        let mut generated = vec![Vec::new(); dpvs.cell_count];
+        for row in &dpvs.generated_surfaces {
+            if dpvs.surface_bounds.get(row.surface).is_none() {
+                continue;
+            }
+            for &cell in &row.cells {
+                if let Some(surfaces) = generated.get_mut(cell) {
+                    surfaces.push(row.surface);
+                }
+            }
+        }
+        Self { spans, generated }
+    }
+
+    fn admit(&self, dpvs: &WorldDpvs, visible: &VisBits<'_>, out: &mut [u8]) {
+        for (cell, span) in self.spans.iter().enumerate() {
+            if !visible.get(cell) {
+                continue;
+            }
+            for surf in dpvs.sorted_surf_index[span.clone()].iter().map(|&surf| usize::from(surf))
+                .chain(self.generated[cell].iter().copied())
+            {
+                if let Some(slot) = out.get_mut(surf) {
+                    *slot = 1;
+                }
+            }
+        }
+        for &surf in &dpvs.sky_start_surfs {
+            if let Some(slot) = out.get_mut(surf as usize) {
+                *slot = 1;
+            }
+        }
+    }
 }
 
 const DRAW_DECALS: bool = true;
@@ -568,7 +620,17 @@ pub fn apply_dpvs_cull(
     }
 
     let gpu_static = !lock_pvs.enabled && !portaled && !shared;
+    cull.smodel_vis.clear();
+    cull.smodel_vis.resize(cull.static_model_present.len(), 0);
     if gpu_static {
+        // The ordinary camera only revisits model placement bounds. World
+        // surfaces use the retained cell membership table and GPU frustum.
+        admit_visible_cells(
+            dpvs,
+            |cell| vis.get(cell),
+            &pvs.frustum_planes,
+            &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis },
+        );
         if let Some(held) = cull.gpu_cell_candidates.as_ref()
             && held.words == vis.as_words()
         {
@@ -579,13 +641,6 @@ pub fn apply_dpvs_cull(
             let submitted_batches = held.submitted_batches;
             stats.g0_world_n = held.g0_world_n;
             stats.submitted_batches = submitted_batches;
-            cull.smodel_vis.fill(0);
-            admit_visible_cells(
-                dpvs,
-                |cell| vis.get(cell),
-                &pvs.frustum_planes,
-                &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis },
-            );
             publish_smodel_vis(stats, &cull.smodel_vis);
             let vis_all = eye_cell.is_none();
             publish_cell_vis(
@@ -618,30 +673,24 @@ pub fn apply_dpvs_cull(
     let surf_count = cull.surface_batch_ranges.len();
     cull.surface_vis.clear();
     cull.surface_vis.resize(surf_count, 0);
-    cull.smodel_vis.clear();
-    cull.smodel_vis.resize(cull.static_model_present.len(), 0);
     cull.draws.items.clear();
     cull.draws.g0_surfs.clear();
     stats.g0_world_n = 0;
 
-    if !portaled {
+    if gpu_static {
+        cull.world_cell_candidates
+            .get_or_insert_with(|| WorldCellCandidates::new(dpvs))
+            .admit(dpvs, &vis, &mut cull.surface_vis);
+    } else if !portaled {
         admit_visible_cells(
             dpvs,
             |cell| vis.get(cell),
-            if gpu_static { &[] } else { &pvs.frustum_planes },
+            &pvs.frustum_planes,
             &mut DpvsVisData {
                 surface_vis: &mut cull.surface_vis,
-                smodel_vis: if gpu_static { &mut [] } else { &mut cull.smodel_vis },
+                smodel_vis: &mut cull.smodel_vis,
             },
         );
-        if gpu_static {
-            admit_visible_cells(
-                dpvs,
-                |cell| vis.get(cell),
-                &pvs.frustum_planes,
-                &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis },
-            );
-        }
     }
 
     if shared {
@@ -667,12 +716,8 @@ pub fn apply_dpvs_cull(
         }
     }
 
-    if !portaled {
-        if gpu_static {
-            add_sky_surfaces_dpvs(&dpvs.sky_start_surfs, &dpvs.surface_bounds, &[], &mut cull.surface_vis);
-        } else {
-            admit_sky_without_far(dpvs, &pvs.frustum_planes, &mut cull.surface_vis);
-        }
+    if !portaled && !gpu_static {
+        admit_sky_without_far(dpvs, &pvs.frustum_planes, &mut cull.surface_vis);
     }
     if let Some(view) = portal_view.as_mut() {
         let (reports, root_cells) = portal_cull.admit_views(
@@ -888,7 +933,9 @@ fn admit_visible_cells(
             add_one_cell_frustum_only(dpvs, cell, frustum, vis_data);
         }
     }
-    admit_generated_surfaces(dpvs, visible, frustum, vis_data.surface_vis);
+    if !vis_data.surface_vis.is_empty() {
+        admit_generated_surfaces(dpvs, visible, frustum, vis_data.surface_vis);
+    }
 }
 
 fn admit_generated_surfaces(
@@ -1123,7 +1170,7 @@ pub(crate) fn add_world_surfaces_frustum_only(
     surface_vis: &mut [u8],
     smodel_vis: &mut [u8],
     draw_msb: &mut Vec<u32>,
-) -> ((), u32) {
+) {
     let mut vis_data = DpvsVisData {
         surface_vis,
         smodel_vis,
@@ -1135,13 +1182,12 @@ pub(crate) fn add_world_surfaces_frustum_only(
     } else {
         draw_msb.fill(0);
     }
-    let draw_n = if dpvs.cell_caster_bits.is_empty() {
+    if dpvs.cell_caster_bits.is_empty() {
         for cell in 0..dpvs.cell_count {
             add_one_cell_frustum_only(dpvs, cell, frustum, &mut vis_data);
         }
-        dpvs.cell_count as u32
     } else {
-        let n = or_caster_rows_for_visible(
+        or_caster_rows_for_visible(
             &dpvs.cell_caster_bits,
             dpvs.cell_count,
             camera_cell_vis_lsb,
@@ -1154,7 +1200,6 @@ pub(crate) fn add_world_surfaces_frustum_only(
             }
             add_one_cell_frustum_only(dpvs, cell, frustum, &mut vis_data);
         }
-        n
     };
     admit_generated_surfaces(
         dpvs,
@@ -1162,7 +1207,6 @@ pub(crate) fn add_world_surfaces_frustum_only(
         frustum,
         vis_data.surface_vis,
     );
-    ((), draw_n)
 }
 
 impl WorldDrawItems {
@@ -1185,74 +1229,54 @@ impl WorldDrawItems {
             return;
         }
 
-        let scratch = &mut self.bsp_run_scratch;
-        let draw_items = &mut self.items;
-        let g0_surfs = &mut self.g0_surfs;
+        let mut previous_key = None;
+        let mut run_start = None;
+        let mut previous_surf = begin_i;
+        let mut flush = |first: usize, last: usize, previous_key: &mut Option<_>| {
+            let (Ok(surf), Ok(run), Ok(_)) = (
+                u16::try_from(first), u16::try_from(last - first + 1), u16::try_from(last),
+            ) else {
+                return;
+            };
+            let draw = draw_surfs[first];
+            let setup_key = bsp_draw_surf_setup_key(draw);
+            self.items.push(WorldDrawItem {
+                key: draw.packed,
+                surf,
+                run,
+                kind: WorldDrawItemKind::Bsp(kind),
+                setup_key_changed: previous_key.is_some_and(|previous| previous != setup_key),
+            });
+            *previous_key = Some(setup_key);
+        };
+        let material = |surf: usize| surface_materials.get(surf).copied().flatten();
         for surf in begin_i..end_i {
-            if surface_vis[surf] == 0 || draw_surfs[surf].packed != 0 {
+            if surface_vis[surf] != 0 && draw_surfs[surf].packed == 0 {
+                surface_vis[surf] = 0;
+                if let Ok(surf) = u16::try_from(surf) {
+                    self.g0_surfs.push(surf);
+                }
+            }
+            if surface_vis[surf] == 0 {
+                if let Some(first) = run_start.take() {
+                    flush(first, previous_surf, &mut previous_key);
+                }
                 continue;
             }
-            surface_vis[surf] = 0;
-            if let Ok(surf) = u16::try_from(surf) {
-                g0_surfs.push(surf);
+            if let Some(first) = run_start
+                && (material(first) != material(surf)
+                    || !bsp_draw_surf_run_continues(
+                        surfaces[previous_surf], draw_surfs[previous_surf], surfaces[surf], draw_surfs[surf],
+                    ))
+            {
+                flush(first, previous_surf, &mut previous_key);
+                run_start = None;
             }
+            run_start.get_or_insert(surf);
+            previous_surf = surf;
         }
-
-        let placeholder = BspDrawSurfRun {
-            kind,
-            first_surf: 0,
-            surf_count: 0,
-            draw_surf: GfxDrawSurf::from_packed(0),
-            setup_key_changed: false,
-        };
-        scratch.clear();
-        scratch.resize(end_i - begin_i, placeholder);
-
-        let material = |surf: usize| surface_materials.get(surf).copied().flatten();
-        let mut emitted_n = 0usize;
-        let mut span_begin = begin;
-        let mut previous_key = None;
-        while (span_begin as usize) < end_i {
-            let head = span_begin as usize;
-            let visible = surface_vis[head] != 0;
-            let span_len = surface_vis[head..end_i]
-                .iter()
-                .enumerate()
-                .position(|(offset, &vis)| {
-                    (vis != 0) != visible || (visible && material(head + offset) != material(head))
-                })
-                .unwrap_or(end_i - head);
-            let span_end = span_begin + span_len as u32;
-            if visible {
-                let output = &mut scratch[emitted_n..];
-                let emitted = add_bsp_draw_surfs_camera(
-                    kind,
-                    span_begin,
-                    span_end,
-                    surface_vis,
-                    surfaces,
-                    draw_surfs,
-                    output,
-                );
-                if let Some(first) = output.get_mut(..emitted).and_then(|runs| runs.first_mut()) {
-                    let key = dpvs_iw4::bsp_draw_surf_setup_key(first.draw_surf);
-                    first.setup_key_changed = previous_key.is_some_and(|previous| previous != key);
-                    previous_key = Some(dpvs_iw4::bsp_draw_surf_setup_key(
-                        output[emitted - 1].draw_surf,
-                    ));
-                }
-                emitted_n += emitted;
-            }
-            span_begin = span_end;
-        }
-        for run in scratch.iter().take(emitted_n) {
-            draw_items.push(WorldDrawItem {
-                key: run.draw_surf.packed,
-                surf: run.first_surf,
-                run: run.surf_count,
-                kind: WorldDrawItemKind::Bsp(run.kind),
-                setup_key_changed: run.setup_key_changed,
-            });
+        if let Some(first) = run_start {
+            flush(first, previous_surf, &mut previous_key);
         }
     }
 }

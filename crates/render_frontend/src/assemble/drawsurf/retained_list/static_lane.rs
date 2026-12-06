@@ -1,6 +1,6 @@
 use super::bmodel_owner_for_surf;
 use super::common::{
-    push_direct_lane_item, retained_draw_order_tie, with_catalog, world_surface_rank,
+    retained_draw_order_tie, with_catalog, world_surface_rank,
 };
 use super::smodel::{
     SmodelBucketEmitSource, SmodelDestinationPass, SmodelDestinationWriter, smodel_lod_path,
@@ -16,14 +16,6 @@ use crate::prepare::scene::world::WorldScene;
 use glam::prelude::*;
 use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 
-type StaticDrawSlices<'a> = (
-    &'a [RetainedDrawItem],
-    &'a [RetainedDrawItem],
-    &'a [RetainedDrawItem],
-    &'a [RetainedDrawItem],
-    &'a [u16],
-);
-
 const fn bsp_lane(kind: asset_world::CameraRangeKind) -> BspCameraLane {
     match kind {
         asset_world::CameraRangeKind::LitOpaque => BspCameraLane::LitOpaque,
@@ -38,9 +30,11 @@ pub struct StaticDrawLane {
     pub(crate) generation_id: crate::assemble::drawsurf::MaterialGenerationId,
 
 
-    pub(crate) colour: Vec<RetainedDrawItem>,
-    pub(crate) emissive: Vec<RetainedDrawItem>,
-    pub(crate) distortion: Vec<RetainedDrawItem>,
+    // Compact pass projections share the one sorted retained row table.
+    // A descriptor is never copied just to select another camera pass.
+    colour: Vec<u32>,
+    emissive: Vec<u32>,
+    distortion: Vec<u32>,
 
     last_static: Option<(u64, u64, crate::scene::LodViewKey)>,
 
@@ -62,14 +56,22 @@ pub struct StaticDrawLane {
 }
 
 impl StaticDrawLane {
-    pub(crate) fn draws(&self) -> StaticDrawSlices<'_> {
-        (
-            &self.static_items,
-            &self.colour,
-            &self.emissive,
-            &self.distortion,
-            &self.world_run_surfs,
-        )
+    pub(crate) fn items(&self) -> &[RetainedDrawItem] {
+        &self.static_items
+    }
+
+    pub(crate) fn camera_rows(
+        &self,
+        kind: crate::assemble::drawsurf::FrameProductKind,
+    ) -> impl ExactSizeIterator<Item = &RetainedDrawItem> {
+        use crate::assemble::drawsurf::FrameProductKind;
+        let indices = match kind {
+            FrameProductKind::Colour => &self.colour,
+            FrameProductKind::Emissive => &self.emissive,
+            FrameProductKind::Distortion => &self.distortion,
+            _ => unreachable!("not a static camera pass"),
+        };
+        indices.iter().map(|&index| &self.static_items[index as usize])
     }
 }
 
@@ -312,7 +314,7 @@ fn emit_smodel_static_lane(
             smodel_plan: plan,
             catalog,
             out: &mut destinations,
-        }.expand(source, smodel_lod_path(mesh, usize::from(pick.lod)), None);
+        }.expand(source, smodel_lod_path(mesh, usize::from(pick.lod)));
     }
     for destination in destinations {
         list.smodel_items.push(destination.into_item(catalog));
@@ -328,20 +330,21 @@ fn compose_static_lanes(list: &mut StaticDrawLane) {
     // parallel first and retrying on ties repeats the entire rebuild.
     list.static_items.sort_unstable_by_key(sort_key);
     materialize_world_runs(&mut list.static_items, &mut list.world_run_surfs);
-    let mut colour = std::mem::take(&mut list.colour);
-    let mut emissive = std::mem::take(&mut list.emissive);
-    let mut distortion = std::mem::take(&mut list.distortion);
-    colour.clear();
-    emissive.clear();
-    distortion.clear();
-    for &item in &list.static_items {
-        let distortion_out =
-            matches!(item.kind, RetainedDrawKind::World { .. }).then_some(&mut distortion);
-        push_direct_lane_item(&mut colour, &mut emissive, distortion_out, item);
+    list.colour.clear();
+    list.emissive.clear();
+    list.distortion.clear();
+    use crate::assemble::drawsurf::FrameProductKind;
+    for (index, item) in list.static_items.iter().enumerate() {
+        let index = u32::try_from(index).expect("static draw row index exceeds u32");
+        if matches!(item.kind, RetainedDrawKind::World { .. }) {
+            list.distortion.push(index);
+        }
+        match crate::assemble::drawsurf::frame_product_kind_for_camera_region(item.camera_region) {
+            Some(FrameProductKind::Colour) => list.colour.push(index),
+            Some(FrameProductKind::Emissive) => list.emissive.push(index),
+            Some(_) | None => {}
+        }
     }
-    list.colour = colour;
-    list.emissive = emissive;
-    list.distortion = distortion;
     list.membership_revision = list.membership_revision.wrapping_add(1);
 }
 
@@ -410,10 +413,6 @@ pub(crate) fn rebuild_static_draw_lane_into(
                 list.smodel_items.clear();
                 list.last_smodel_picks.clear();
             }
-            list.static_items.clear();
-            list.colour.clear();
-            list.emissive.clear();
-            list.distortion.clear();
             if !world_hold {
                 emit_world_static_lane(list, world_list.map_or(&[], |l| l.items.as_slice()), world_plan, scene, &runtime.catalog);
             }

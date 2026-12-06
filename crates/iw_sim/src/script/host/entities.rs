@@ -263,7 +263,7 @@ impl RoundScript {
             return sentient.target.map_or(Value::Undefined, Value::Object);
         }
         let field = self.symbol(name);
-        self.objects
+        self.vm.objects
             .get(&id)
             .and_then(|fields| fields.get(&field))
             .cloned()
@@ -282,7 +282,7 @@ impl RoundScript {
                 sentient.target = target;
                 if let Some(actor) = self.actors.get_mut(&id) {
                     if super::actors::reacquire::clear(actor, false) {
-                        self.pending_notifies
+                        self.vm.pending_notifies
                             .push((Value::Object(id), "movemode".into(), vec![]));
                     }
                     actor.shot_check = None;
@@ -294,19 +294,19 @@ impl RoundScript {
                             actor.alert_level.max(super::actors::targeting::ALERT_LEVEL);
                     }
                 }
-                self.pending_notifies
+                self.vm.pending_notifies
                     .push((Value::Object(id), "enemy".into(), vec![]));
             }
             return;
         }
         let field = self.symbol(name);
         if name == "origin"
-            && self.objects.get(&id).and_then(|fields| fields.get(&field)) != Some(&value)
+            && self.vm.objects.get(&id).and_then(|fields| fields.get(&field)) != Some(&value)
             && let Some(sentient) = self.sentients.get_mut(&id)
         {
             sentient.nearest_node_valid = false;
         }
-        if let Some(fields) = self.objects.get_mut(&id) {
+        if let Some(fields) = self.vm.objects.get_mut(&id) {
             if value == Value::Undefined {
                 fields.remove(&field);
             } else {
@@ -316,9 +316,9 @@ impl RoundScript {
     }
 
     pub(crate) fn new_object(&mut self) -> Result<u64, String> {
-        let id = self.next_object;
-        self.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
-        self.objects.insert(id, BTreeMap::new());
+        let id = self.vm.next_object;
+        self.vm.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
+        self.vm.objects.insert(id, BTreeMap::new());
         Ok(id)
     }
 
@@ -454,7 +454,7 @@ impl RoundScript {
             && let Err(error) = super::actors::allocate(self, id, slot)
         {
             self.entities.remove(&id);
-            self.objects.remove(&id);
+            self.vm.objects.remove(&id);
             return Err(error);
         }
         Ok(id)
@@ -575,8 +575,8 @@ impl RoundScript {
         }
         // A deleted entity keeps its fields for the rest of the
         // frame; scripts read them right after `delete()` (UAV bookkeeping).
-        if self.objects.contains_key(&id) && self.dead.insert(id) {
-            self.dying.push(id);
+        if self.vm.objects.contains_key(&id) && self.vm.dead.insert(id) {
+            self.vm.dying.push(id);
         }
     }
 
@@ -640,7 +640,7 @@ impl RoundScript {
                     continue;
                 };
                 let id = self.new_object()?;
-                let values = self.arrays.get_mut(&array).ok_or("level.struct is gone")?;
+                let values = self.vm.arrays.get_mut(&array).ok_or("level.struct is gone")?;
                 let index = values.len() as i32;
                 values.insert(ArrayKey::Integer(index), Value::Object(id));
                 id

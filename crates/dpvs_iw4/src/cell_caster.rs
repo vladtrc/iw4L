@@ -209,13 +209,11 @@ pub fn or_caster_rows_for_visible(
     visible_lsb: &[u32],
     vis_all: bool,
     out_msb: &mut [u32],
-) -> u32 {
+) {
     let row = cell_caster_row_words(cell_count);
-    for w in out_msb.iter_mut() {
-        *w = 0;
-    }
+    out_msb.fill(0);
     if row == 0 || matrix.len() < cell_count * row || out_msb.len() < row {
-        return 0;
+        return;
     }
     for seed in 0..cell_count {
         let visible = vis_all
@@ -230,11 +228,4 @@ pub fn or_caster_rows_for_visible(
             *dst |= *src;
         }
     }
-    let mut n = 0u32;
-    for cell in 0..cell_count {
-        if msb_get(out_msb, cell) {
-            n = n.saturating_add(1);
-        }
-    }
-    n
 }

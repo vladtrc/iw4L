@@ -153,7 +153,7 @@ fn seal_render_frame(
                 abi: port.shared_abi(),
                 module: port.shared_module(),
                 layout: port.shared_layout(),
-                lowering: port.lowering_recipe(),
+                clipped: port.clipped_modules(),
                 uber_class: port.uber_class(),
             })
             .collect();
@@ -293,7 +293,13 @@ fn seal_render_frame(
             &smodel_surface_ranges,
             &smodel_ids,
         );
+        let world_authored_bounds = frontend.world_scene.as_ref()
+            .or(frontend.staged_world_scene.as_ref())
+            .and_then(|scene| scene.cull.as_ref())
+            .map(|cull| cull.dpvs.surface_bounds.clone())
+            .unwrap_or_default();
         Arc::new(render_gpu::ExtractedStaticGeometry {
+            world_authored_bounds,
             world_draw_rows,
             smodel_draw_rows,
             world_vertices,
@@ -419,6 +425,7 @@ fn seal_render_frame(
         warm_pipelines,
         pipeline_world_materials: spawn_job.pipeline_world_materials.clone(),
         pipeline_smodel_materials: spawn_job.pipeline_smodel_materials.clone(),
+        pipeline_mark_materials: fx_state.world_color_images.mark_materials.clone(),
         pipeline_demand_revision: spawn_job.pipeline_demand_revision,
         xmodel_vertices,
         xmodel_indices,
@@ -512,7 +519,7 @@ pub fn extract_postfx(
                         abi: film.port.shared_abi(),
                         module: film.port.shared_module(),
                         layout: film.port.shared_layout(),
-                        lowering: film.port.lowering_recipe(),
+                        clipped: film.port.clipped_modules(),
                         uber_class: None,
                     },
                     shell: film.shell.clone(),
@@ -534,7 +541,7 @@ pub fn extract_postfx(
                     abi: blood.film.port.shared_abi(),
                     module: blood.film.port.shared_module(),
                     layout: blood.film.port.shared_layout(),
-                    lowering: blood.film.port.lowering_recipe(),
+                    clipped: blood.film.port.clipped_modules(),
                     uber_class: None,
                 },
                 shell: blood.film.shell.clone(),

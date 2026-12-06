@@ -27,8 +27,6 @@ impl std::fmt::Display for ProgramLoweringError {
 impl std::error::Error for ProgramLoweringError {}
 
 pub trait PreparedShaderProgram: Send + Sync {
-    /// Backend-specific data affecting emitted source. None disables disk caching.
-    fn cache_key(&self, abi: &PassProgramAbi) -> Option<Vec<u8>>;
     fn lower(&self, abi: &PassProgramAbi) -> Result<d3d9_sm3::PassWgsl, ProgramLoweringError>;
     fn lower_exit_clip(
         &self,
@@ -42,93 +40,6 @@ pub trait PreparedShaderProgram: Send + Sync {
         })
     }
 }
-
-#[derive(Clone)]
-struct ShaderRecipe {
-    id: crate::RuntimeShaderProgramId,
-    stage: RuntimeShaderStage,
-    name: String,
-    bytes: std::sync::Arc<Vec<u8>>,
-}
-
-impl ShaderRecipe {
-    fn capture(program: &RuntimeShaderProgram) -> Self {
-        Self {
-            id: program.id,
-            stage: program.stage,
-            name: program.name.clone(),
-            bytes: program.program.clone(),
-        }
-    }
-
-    fn source(&self) -> RuntimeShaderProgram {
-        RuntimeShaderProgram::new(self.id, self.stage, self.name.clone(), self.bytes.clone())
-    }
-}
-
-#[derive(Clone)]
-pub struct ProgramLoweringRecipe {
-    id: PortId,
-    pass: RuntimePass,
-    declaration: RuntimeVertexDecl,
-    vertex: ShaderRecipe,
-    pixel: ShaderRecipe,
-}
-
-impl ProgramLoweringRecipe {
-    pub fn new(id: PortId, catalog: &RuntimeMaterialCatalog, pass: RuntimePass) -> Option<Self> {
-        let pair = pass.shader_pair?;
-        Some(Self {
-            id,
-            declaration: catalog.vertex_decl(pair.vertex_decl_slot)?.clone(),
-            vertex: ShaderRecipe::capture(exact_stage_source(catalog, pair, RuntimeShaderStage::Vertex).ok()?),
-            pixel: ShaderRecipe::capture(exact_stage_source(catalog, pair, RuntimeShaderStage::Pixel).ok()?),
-            pass,
-        })
-    }
-
-    pub fn lower_exit_clip(
-        &self,
-        abi: &PassProgramAbi,
-        mode: d3d9_sm3::ExitClipMode,
-    ) -> Result<d3d9_sm3::PassWgsl, ProgramLoweringError> {
-        let family = abi.vertex_layout.owner;
-        let adapter = ADAPTERS.get().and_then(|adapters| adapters.0.get(&family))
-            .ok_or_else(|| ProgramLoweringError {
-                family, reason: "material adapter is unavailable".into(), census_key: "Wgsl/ExitClipPreparation".into(),
-            })?;
-        let vertex = self.vertex.source();
-        let pixel = self.pixel.source();
-        let prepared = adapter.prepare(ProgramPreparation {
-            pass: &self.pass,
-            declaration: &self.declaration,
-            vertex_type: abi.vertex_type,
-            vertex: &vertex,
-            pixel: &pixel,
-        }).map_err(|error| ProgramLoweringError {
-            family, reason: format!("{error:?}"), census_key: "Wgsl/ExitClipPreparation".into(),
-        })?;
-        if prepared.abi != *abi {
-            return Err(ProgramLoweringError {
-                family, reason: "exit clip ABI differs from admitted port".into(), census_key: "Wgsl/ExitClipAbi".into(),
-            });
-        }
-        prepared.program.lower_exit_clip(abi, mode)
-    }
-}
-impl std::fmt::Debug for ProgramLoweringRecipe {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_tuple("ProgramLoweringRecipe")
-            .field(&self.id)
-            .finish()
-    }
-}
-impl PartialEq for ProgramLoweringRecipe {
-    fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-    }
-}
-impl Eq for ProgramLoweringRecipe {}
 
 pub struct ProgramPreparation<'a> {
     pub pass: &'a RuntimePass,

@@ -142,7 +142,7 @@ pub(crate) fn dissociate(runtime: &mut RoundScript, id: u64) {
     for (&object, turret) in &mut runtime.engine.turrets {
         if turret.active_user == Some(id) {
             turret.active_user = None;
-            runtime.pending_notifies.push((
+            runtime.vm.pending_notifies.push((
                 Value::Object(object),
                 "turretstatechange".into(),
                 vec![],
@@ -168,7 +168,7 @@ pub(crate) fn dissociate(runtime: &mut RoundScript, id: u64) {
                 actor.previous_anim_script = actor.anim_script_kind.take();
                 actor.pending_anim_end = actor.previous_anim_script;
                 actor.anim_script_thread = None;
-                runtime.pending_notifies.push((
+                runtime.vm.pending_notifies.push((
                     Value::Object(actor_id),
                     "killanimscript".into(),
                     vec![],

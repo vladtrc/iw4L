@@ -1,5 +1,5 @@
 use std::borrow::Borrow;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 use std::hash::Hash;
 use std::ops::Deref;
 use std::sync::Arc;
@@ -237,26 +237,6 @@ impl<K: Eq + Hash, S: Borrow<ModelSkel>> SkelCatalog<K, S> {
         self.identity
     }
 
-    pub fn material_unresolved_hints(&self) -> Vec<&str> {
-        let mut names = Vec::new();
-        for entry in &self.entries {
-            for (edge, key) in entry.material_edges.iter().zip(entry.material_keys.iter()) {
-                if edge.is_unresolved()
-                    && let Some(name) = key.as_ref().map(|k| k.name.as_str())
-                    && !name.is_empty()
-                    && !names.contains(&name)
-                {
-                    names.push(name);
-                }
-            }
-        }
-        names.sort_unstable();
-        names
-    }
-
-    pub fn material_bound_zones(&self) -> String {
-        crate::bound_zone_names(self.entries.iter().flat_map(|e| e.material_edges.iter()))
-    }
 }
 
 impl<S: Borrow<ModelSkel>> SkelCatalog<SkelKey, S> {
@@ -280,13 +260,6 @@ impl<S: Borrow<ModelSkel>> SkelCatalog<SkelKey, S> {
     }
     pub fn namespace_count(&self, ns: FamilyId) -> usize {
         self.order.iter().filter(|k| k.namespace == ns).count()
-    }
-    pub fn collide_name_count(&self) -> usize {
-        let mut seen: HashMap<&str, BTreeSet<FamilyId>> = HashMap::new();
-        for key in &self.order {
-            seen.entry(key.name.as_str()).or_default().insert(key.namespace);
-        }
-        seen.values().filter(|families| families.len() >= 2).count()
     }
 }
 

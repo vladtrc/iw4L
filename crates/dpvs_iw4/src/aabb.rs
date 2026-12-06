@@ -381,6 +381,9 @@ fn admit_vis_indices(
     clip_planes: &[[f32; 4]],
     vis: &mut [u8],
 ) {
+    if vis.is_empty() {
+        return;
+    }
     for i in 0..count {
         let Some(&idx) = indices.get(start + i) else {
             break;

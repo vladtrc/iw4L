@@ -12,27 +12,10 @@ use crate::world::ClientId;
 use players::{LinkView, PlayerLink};
 
 macro_rules! player_methods {
-    ($registry:expr, $resolve:ident, $world:ident, $client:ident; $($name:literal => |$args:pat_param| $body:expr),* $(,)?) => {
-        $($registry.register(Method, $name, |$world, receiver, $args| {
-            let $client = $resolve($world, receiver)?;
-            $body
-        });)*
-    };
-}
-macro_rules! player_setters {
-    ($registry:expr, $resolve:ident, $world:ident, $client:ident; $($name:literal => |$args:pat_param| $body:expr),* $(,)?) => {
-        $($registry.register(Method, $name, |$world, receiver, $args| {
-            let $client = $resolve($world, receiver)?;
-            { $body; Ok(Value::Undefined) }
-        });)*
-    };
-}
-macro_rules! player_getters {
-    ($registry:expr, $resolve:ident, $world:ident, $client:ident; $($name:literal => |$args:pat_param| $body:expr),* $(,)?) => {
-        $($registry.register(Method, $name, |$world, receiver, $args| {
-            let $client = $resolve($world, receiver)?;
-            Ok($body)
-        });)*
+    ($registry:expr, $mode:ident, $resolve:ident, $world:ident, $client:ident; $($name:literal => |$args:pat_param| $body:expr),* $(,)?) => {
+        entity_methods!($registry, result;
+            $($name $mode => |$world, receiver, $args| @[$client = $resolve] $body),*
+        );
     };
 }
 
@@ -295,7 +278,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     );
     players::campaign_damage::register(registry);
     players::links::register(registry);
-    player_getters!(registry, player, world, client;
+    player_methods!(registry, get, player, world, client;
         "ishost" => |_| Value::Int((client == 0).into()),
         "getguid" => |_| Value::String(format!("{:016x}", u64::from(client) + 1).into()),
         "getxuid" => |_| Value::String(format!("{:x}", u64::from(client) + 1).into()),
@@ -306,7 +289,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             Ok(Value::Int(0))
         });
     }
-    player_setters!(registry, player, world, client;
+    player_methods!(registry, set, player, world, client;
         "setclientdvar" => |args| {
             let name: Arc<str> = string(args, 0)?.to_ascii_lowercase().into();
             let value = text(arg(args, 1)?)?;
@@ -348,7 +331,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             Ok(Value::Int(1))
         });
     }
-    player_setters!(registry, player, world, client;
+    player_methods!(registry, set, player, world, client;
         "setcarddisplayslot" => |args| {
             let source = player(world, arg(args, 0)?)?;
             let card = int(args, 1)?;
@@ -410,7 +393,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             })
         },
     );
-    player_setters!(registry, player, world, client;
+    player_methods!(registry, set, player, world, client;
         "setplayerdata" => |args| {
             check_data_write(world)?;
             let client = data_client(world, client)?;
@@ -473,7 +456,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     register_shield(registry);
     register_death(registry);
 
-    player_methods!(registry, player, world, client;
+    player_methods!(registry, result, player, world, client;
         "sayall" => |args| hud::chat(world, client, false, args),
         "sayteam" => |args| hud::chat(world, client, true, args),
     );
@@ -710,7 +693,7 @@ pub(crate) fn new_item_entity(
 }
 
 fn register_death(registry: &mut NativeRegistry) {
-    player_setters!(registry, player, world, client;
+    player_methods!(registry, set, player, world, client;
         "finishplayerdamage" => |args| {
             let now = players::now_ms(world);
             if slot(world, client)?
@@ -843,8 +826,8 @@ fn register_death(registry: &mut NativeRegistry) {
             ))))
         },
     );
-    entity_methods!(registry, set;
-        "startragdoll" => |world, receiver, _| corpse_anim(world, receiver)?,
+    entity_methods!(registry, result;
+        "startragdoll" set => |world, receiver, _| corpse_anim(world, receiver)?,
     );
     engine_fns!(registry, result;
         "getanimlength" => |world, args| Ok(Value::Float(anim_clip(world, args, 0)?.duration())),
@@ -1271,8 +1254,8 @@ fn register_body(registry: &mut NativeRegistry) {
             ))
         },
     );
-    entity_methods!(registry, set;
-        "forcemantle" => |world, receiver, args| {
+    entity_methods!(registry, result;
+        "forcemantle" set => |world, receiver, args| {
             if !args.is_empty() {
                 return Err("ForceMantle expects no arguments".into());
             }
@@ -1422,7 +1405,7 @@ fn register_body(registry: &mut NativeRegistry) {
         "playerlinkweaponviewtodelta" => |world, receiver, args| link_to(world, receiver, args, LinkView::WeaponDelta),
         "playerlinktoabsolute" => |world, receiver, args| link_to(world, receiver, args, LinkView::Absolute),
     );
-    player_setters!(registry, client_of, world, id;
+    player_methods!(registry, set, client_of, world, id;
         "setactionslot" => |args| {
             let index = int(args, 0)?;
             let slot = usize::try_from(index - 1)
@@ -1509,7 +1492,7 @@ fn shield_weapon(frame: &World, id: ClientId, model: &str) -> Option<u32> {
 }
 
 fn register_shield(registry: &mut NativeRegistry) {
-    player_setters!(registry, client_of, world, id;
+    player_methods!(registry, set, client_of, world, id;
         "attachshieldmodel" => |args| {
             let model = string(args, 0)?;
             let on_back = shield_tag(args, 1)?;
@@ -1614,7 +1597,7 @@ fn register_inventory(registry: &mut NativeRegistry) {
         )*};
     }
     weapon_setters!("takeweapon" => take_weapon);
-    player_setters!(registry, client_of, world, id;
+    player_methods!(registry, set, client_of, world, id;
         "takeallweapons" => |_| script_player::take_all_weapons(world, id),
     );
     entity_methods!(registry, result;
@@ -1698,7 +1681,7 @@ fn register_inventory(registry: &mut NativeRegistry) {
         "getweaponslistitems" => Items,
         "getweaponslistexclusives" => Exclusives,
     );
-    player_methods!(registry, client_of, world, id;
+    player_methods!(registry, result, client_of, world, id;
         "getweaponslist" => |args| weapon_list_value(world, id, inventory_types(args)?),
         "getweaponammoclip" => |args| {
             let weapon = player_weapon(world, id, args, 0)?;
@@ -1713,7 +1696,7 @@ fn register_inventory(registry: &mut NativeRegistry) {
         "getfractionstartammo" => |world, receiver, args| ammo_fraction(world, receiver, args, false),
         "getfractionmaxammo" => |world, receiver, args| ammo_fraction(world, receiver, args, true),
     );
-    player_methods!(registry, client_of, world, id;
+    player_methods!(registry, result, client_of, world, id;
         "getammocount" => |args| {
             let weapon = player_weapon(world, id, args, 0)?;
             Ok(Value::Int(
@@ -1765,7 +1748,7 @@ fn register_inventory(registry: &mut NativeRegistry) {
             Ok(Value::Int(any.into()))
         },
     );
-    player_setters!(registry, player, world, client;
+    player_methods!(registry, set, player, world, client;
         "setperk" => |args| {
             let name: Arc<str> = string(args, 0)?.into();
             script_player::set_perk(

@@ -337,29 +337,7 @@ fn runtime_array(
     Ok(())
 }
 
-fn load_map_triggers(
-    s: &mut ZoneStream<'_>,
-    triggers: Ptr,
-) -> Result<crate::zone::MapEntsGeometry> {
-    let model_count = s.i32_at(triggers, 0)?.max(0) as usize;
-    let hull_count = s.i32_at(triggers, s.layout(8, 16))?.max(0) as usize;
-    let slab_count = s.i32_at(triggers, s.layout(16, 32))?.max(0) as usize;
-    let trigger_models =
-        s.plain_array(triggers, s.layout(4, 8), 4, sz::TRIGGER_MODEL, model_count)?;
-    let trigger_hulls =
-        s.plain_array(triggers, s.layout(12, 24), 4, sz::TRIGGER_HULL, hull_count)?;
-    let trigger_slabs =
-        s.plain_array(triggers, s.layout(20, 40), 4, sz::TRIGGER_SLAB, slab_count)?;
-    Ok(crate::zone::MapEntsGeometry {
-        trigger_models,
-        trigger_model_count: model_count,
-        trigger_hulls,
-        trigger_hull_count: hull_count,
-        trigger_slabs,
-        trigger_slab_count: slab_count,
-        ..Default::default()
-    })
-}
+fastfile_iw4::map_trigger_layout!(ZoneStream<'_>, Result, Ptr, sz, crate::zone::MapEntsGeometry);
 
 pub(super) fn load_mapents(s: &mut ZoneStream<'_>) -> Result<()> {
     s.walk_stage = "map_ents";

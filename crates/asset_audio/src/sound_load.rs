@@ -252,7 +252,7 @@ fn sound_bank_key(map: &Path, profile: asset_core::RuntimeProfile, before: &[Sou
 }
 
 pub struct SoundSources {
-    cooked: Option<LoadedSoundBank>,
+    cooked: Option<Result<LoadedSoundBank, String>>,
     cache_key: String,
     before_map: LoadedSoundBank,
     pending_before_map: Vec<PrefetchedSoundSource>,
@@ -304,18 +304,25 @@ pub fn gather_sound_sources_for_profile(
     let before: Vec<_> = before.into_iter().filter(|source| enabled(source.namespace)).collect();
     let after: Vec<_> = after.into_iter().filter(|source| enabled(source.namespace)).collect();
     let key = sound_bank_key(map, profile, &before, &after);
-    if let Some(bytes) = asset_transport::iwpack::selected_product("audio_catalog", &key)
-        && let Ok(mut bank) = bincode::deserialize::<LoadedSoundBank>(&bytes)
-        && bank.catalog.cooked_indices_valid()
-    {
+    if asset_transport::iwpack::selected_pack_active() {
+        let cooked = (|| {
+            let bytes = asset_transport::iwpack::selected_product("audio_catalog", &key)
+                .ok_or_else(|| format!("selected iwpack is missing sound catalog for {}", map.display()))?;
+            let mut bank = bincode::deserialize::<LoadedSoundBank>(&bytes)
+                .map_err(|error| format!("invalid cooked sound catalog: {error}"))?;
+            if !bank.catalog.cooked_indices_valid() {
+                return Err("invalid cooked sound indices".into());
+            }
             bank.catalog.publish();
-            return SoundSources {
-                cooked: Some(bank),
-                cache_key: key,
-                before_map: LoadedSoundBank::default(),
-                pending_before_map: Vec::new(),
-                after_map: Vec::new(),
-            };
+            Ok(bank)
+        })();
+        return SoundSources {
+            cooked: Some(cooked),
+            cache_key: key,
+            before_map: LoadedSoundBank::default(),
+            pending_before_map: Vec::new(),
+            after_map: Vec::new(),
+        };
     }
     let mut before_map = LoadedSoundBank::default();
     let mut pending_before_map = Vec::new();
@@ -405,7 +412,7 @@ pub fn compose_sound_bank(
     zone: &str,
     namespace: FamilyId,
     map: Result<SoundCatalog, String>,
-) -> LoadedSoundBank {
+) -> Result<LoadedSoundBank, String> {
     let SoundSources {
         cooked, cache_key,
         before_map: mut bank,
@@ -468,20 +475,20 @@ pub fn compose_sound_bank(
             gap.reason
         );
     }
-    bank
+    Ok(bank)
 }
 
 pub fn load_mp_sound_bank(games: &GamesRoot, zone: &str) -> Result<LoadedSoundBank, String> {
     let zone_ff = find_zone_file(games, zone)?;
     let mut sources = gather_sound_sources(games, &zone_ff.path);
     if let Some(bank) = sources.cooked.take() {
-        return Ok(bank);
+        return bank;
     }
     let namespace =
         crate::zone_game_for_path(&zone_ff.path).map_or(FamilyId::IW4, namespace_of_game);
     let (map, _) = ensure_zone_sound(&zone_ff.path);
     let map = map.map(|catalog| (*catalog).clone());
-    Ok(compose_sound_bank(sources, zone, namespace, map))
+    compose_sound_bank(sources, zone, namespace, map)
 }
 
 impl LoadedSoundBank {
