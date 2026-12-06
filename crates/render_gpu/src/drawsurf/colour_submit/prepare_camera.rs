@@ -242,8 +242,8 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         .take()
         .expect("colour pack plan is filled");
     if census_on {
-        census.frame.end_depth_restore_n = Some(pack_plan.work.end_restore_n);
-        census.frame.end_depth_range_type = Some(pack_plan.work.end_depth_range_type);
+        census.frame.counters.end_depth_restore_n = Some(pack_plan.work.end_restore_n);
+        census.frame.counters.end_depth_range_type = Some(pack_plan.work.end_depth_range_type);
     }
     let gather_started = colour_census_clock(census_on);
     let world_ib_skip = pretess.layout.as_ref().is_some_and(|layout| {
@@ -297,24 +297,24 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         );
     }
     if census_on {
-        census.frame.world_index_gaps = Some(gathered_index_gaps);
-        census.frame.world_run_indices_n = Some(pretess.logical_index_count());
-        census.frame.world_ib_skip = Some(u32::from(world_ib_skip));
+        census.frame.counters.world_index_gaps = Some(gathered_index_gaps);
+        census.frame.counters.world_run_indices_n = Some(pretess.logical_index_count());
+        census.frame.counters.world_ib_skip = Some(u32::from(world_ib_skip));
     }
     if census_on {
-        census.frame.world_gathered = Some(u32::from(pretess.index().is_some()));
+        census.frame.counters.world_gathered = Some(u32::from(pretess.index().is_some()));
     }
 
     if census_on {
-        census.frame.smodel_pretess_skip = Some(0);
-        census.frame.smodel_pretess_runs = Some(0);
-        census.frame.smodel_pretess_hits = Some(0);
-        census.frame.smodel_pretess_verts = Some(0);
-        census.frame.smodel_pretess_indices = Some(0);
-        census.frame.smodel_cached_lighting = Some(0);
-        census.frame.smodel_pretess_local = Some(0);
-        census.frame.smodel_pretess_length1 = Some(0);
-        census.frame.submit_gather_ms = colour_census_ms(gather_started);
+        census.frame.counters.smodel_pretess_skip = Some(0);
+        census.frame.counters.smodel_pretess_runs = Some(0);
+        census.frame.counters.smodel_pretess_hits = Some(0);
+        census.frame.counters.smodel_pretess_verts = Some(0);
+        census.frame.counters.smodel_pretess_indices = Some(0);
+        census.frame.counters.smodel_cached_lighting = Some(0);
+        census.frame.counters.smodel_pretess_local = Some(0);
+        census.frame.counters.smodel_pretess_length1 = Some(0);
+        census.frame.counters.submit_gather_ms = colour_census_ms(gather_started);
     }
     let prepare_started = colour_census_clock(census_on);
     let exec_frame = &extracted.frame.exec_frame;
@@ -470,14 +470,14 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         last_refusal = Some(GpuSubmitRefusal::PipelineNotReady);
     }
     if census_on {
-        census.frame.submit_prepare_ms = colour_census_ms(prepare_started);
+        census.frame.counters.submit_prepare_ms = colour_census_ms(prepare_started);
     }
     if !prepared.is_empty() {
         if census_on {
-            census.frame.submit_arena_ms = Some(arena_ms);
-            census.frame.pack_arena_share_n = Some(arena_share);
-            census.frame.pack_arena_vertex_n = Some(as_u32(arena_vertex_n));
-            census.frame.pack_arena_pixel_n = Some(as_u32(arena_pixel_n));
+            census.frame.counters.submit_arena_ms = Some(arena_ms);
+            census.frame.counters.pack_arena_share_n = Some(arena_share);
+            census.frame.counters.pack_arena_vertex_n = Some(as_u32(arena_vertex_n));
+            census.frame.counters.pack_arena_pixel_n = Some(as_u32(arena_pixel_n));
         }
         let smodel_ib_skip = smodel_cache_gpu.write_dynamic_indices(
             queue,
@@ -487,9 +487,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         );
         if census_on {
             let upload = smodel_cache_gpu.index_upload();
-            census.frame.smodel_index_owner = upload.and_then(|(owner, _, _)| owner.0);
-            census.frame.smodel_index_revision = upload.map(|(_, revision, _)| revision);
-            census.frame.smodel_index_words = upload.map(|(_, _, words)| words);
+            census.frame.counters.smodel_index_owner = upload.and_then(|(owner, _, _)| owner.0);
+            census.frame.counters.smodel_index_revision = upload.map(|(_, revision, _)| revision);
+            census.frame.counters.smodel_index_words = upload.map(|(_, _, words)| words);
         }
         perf::counter!(
             "smodel_ib_skip",

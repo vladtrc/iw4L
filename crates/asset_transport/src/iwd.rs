@@ -527,11 +527,10 @@ pub fn read_text(path: &Path) -> Result<String, String> {
 }
 
 pub fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {
-    let mut output = Vec::new();
-    flate2::read::ZlibDecoder::new(data)
-        .read_to_end(&mut output)
+    let mut decoder = flate2::write::ZlibDecoder::new(Vec::new());
+    std::io::Write::write_all(&mut decoder, data)
         .map_err(|error| format!("zlib inflate: {error}"))?;
-    Ok(output)
+    decoder.finish().map_err(|error| format!("zlib inflate: {error}"))
 }
 
 pub fn inflate_deflate(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {

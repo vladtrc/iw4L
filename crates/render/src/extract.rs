@@ -70,11 +70,6 @@ fn overlay_xmodel_shares(plan: &XModelDrawPlan) -> OverlaySmodelSharesOutput {
     )
 }
 
-fn clear_colour(world: &mut InstalledRenderWorld, frame: &mut PublishedRenderFrame) {
-    *world = InstalledRenderWorld::default();
-    *frame = PublishedRenderFrame::default();
-}
-
 fn world_colour_extract_counts(plan: Option<&WorldDrawGpuPlan>) -> (usize, usize, usize) {
     match plan {
         Some(plan) => match plan.exact_packed_vertices() {
@@ -138,7 +133,6 @@ pub fn extract_exact_colour(
 pub struct RenderProductRuntime {
     enabled: bool,
     live: bool,
-    installed: InstalledRenderWorld,
 }
 
 impl RenderProductRuntime {
@@ -163,7 +157,7 @@ impl RenderProductRuntime {
         }
         let live = frame.in_match();
         if boundaries.live_scope || self.live != live {
-            clear_colour(&mut self.installed, &mut render.published_render_frame);
+            render.published_render_frame = PublishedRenderFrame::default();
         }
         if live {
             seal_render_frame(
@@ -172,7 +166,6 @@ impl RenderProductRuntime {
                 frontend,
                 fx,
                 render.sampler_table.as_ref(),
-                &mut self.installed,
                 &mut render.published_render_frame,
             );
         }
@@ -186,7 +179,6 @@ fn seal_render_frame(
     frontend: &RenderFrontendState,
     fx_state: &RenderFxState,
     samplers: Option<&SamplerTable>,
-    existing_world: &mut InstalledRenderWorld,
     existing_frame: &mut PublishedRenderFrame,
 ) {
     let runtime = &frontend.material_generation;
@@ -214,13 +206,14 @@ fn seal_render_frame(
     let snapshot = products.published();
     let coherent = frame_submission_matches(Some(assembly), &snapshot, generation);
     if !coherent {
-        clear_colour(existing_world, existing_frame);
+        *existing_frame = PublishedRenderFrame::default();
         return;
     }
+    let existing_world = existing_frame.world();
     let frame_products = ExtractedRenderFrameProducts(snapshot);
     let cpu_port_len = runtime.programs.ports().len();
     let skip_ports = {
-        let world = &*existing_world;
+        let world = existing_world;
         render_gpu::colour_ports_static(
             world.generation,
             world.ports.len(),
@@ -252,7 +245,7 @@ fn seal_render_frame(
     let (smodel_v, smodel_i) = smodel_colour_extract_counts(smodel.as_deref());
 
     let skip_world_smodel = {
-        let world = &*existing_world;
+        let world = existing_world;
         world
             .static_geometry_identity()
             .matches(render_gpu::StaticGeometryIdentity {
@@ -266,19 +259,19 @@ fn seal_render_frame(
     };
     let smc_revision = smc.as_ref().map(|cache| cache.content_revision());
     let skip_smc_maps = skip_world_smodel && existing_world.smc_revision == smc_revision;
-    let empty_static = || {
-        (
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            None,
-        )
-    };
-    let (world_vertices, world_layer, world_indices, world_surface_ranges, world_vertex_refusal) =
-        if skip_world_smodel {
-            empty_static()
-        } else {
+    let static_geometry = if skip_world_smodel {
+        existing_world.static_geometry.clone()
+    } else {
+        let empty_static = || {
+            (
+                Arc::new(Vec::new()),
+                Arc::new(Vec::new()),
+                Arc::new(Vec::new()),
+                Arc::new(Vec::new()),
+                None,
+            )
+        };
+        let (world_vertices, world_layer, world_indices, world_surface_ranges, world_vertex_refusal) =
             match world.as_ref() {
                 Some(plan) => match plan.exact_packed_vertices() {
                     Ok(_) => {
@@ -294,29 +287,25 @@ fn seal_render_frame(
                     }
                 },
                 None => empty_static(),
-            }
+            };
+        let empty_smodel = || {
+            (
+                Arc::new(Vec::new()),
+                Arc::new(Vec::new()),
+                Arc::new(Vec::new()),
+                None,
+                Arc::new(Vec::new()),
+                Arc::new(Vec::new()),
+            )
         };
-    let empty_smodel = || {
-        (
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            None,
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-        )
-    };
-    let (
-        smodel_vertices,
-        smodel_indices,
-        smodel_surface_ranges,
-        smodel_vertex_refusal,
-        smodel_cached_vertices,
-        smodel_surface_verts,
-    ) = if skip_world_smodel {
-        empty_smodel()
-    } else {
-        match smodel.as_ref() {
+        let (
+            smodel_vertices,
+            smodel_indices,
+            smodel_surface_ranges,
+            smodel_vertex_refusal,
+            smodel_cached_vertices,
+            smodel_surface_verts,
+        ) = match smodel.as_ref() {
             Some(plan) => match plan.exact_packed_vertices() {
                 Ok(_) => {
                     let verts = take_published(plan.packed_share.as_ref());
@@ -332,13 +321,37 @@ fn seal_render_frame(
                 }
             },
             None => empty_smodel(),
-        }
-    };
-    let smodel_vertex_lighting = match smodel.as_ref() {
-        Some(plan) if !skip_world_smodel && smodel_vertex_refusal.is_none() => {
-            take_published(plan.vertex_lighting_share.as_ref())
-        }
-        _ => Arc::new(Vec::new()),
+        };
+        let smodel_vertex_lighting = match smodel.as_ref() {
+            Some(plan) if smodel_vertex_refusal.is_none() => {
+                take_published(plan.vertex_lighting_share.as_ref())
+            }
+            _ => Arc::new(Vec::new()),
+        };
+        Arc::new(render_gpu::ExtractedStaticGeometry {
+            world_bounds: render_gpu::surface_bounds(
+                &world_vertices,
+                &world_indices,
+                &world_surface_ranges,
+            ),
+            smodel_bounds: render_gpu::surface_bounds(
+                &smodel_vertices,
+                &smodel_indices,
+                &smodel_surface_ranges,
+            ),
+            world_vertices,
+            world_layer,
+            world_indices,
+            world_surface_ranges,
+            world_vertex_refusal,
+            smodel_vertices,
+            smodel_indices,
+            smodel_surface_ranges,
+            smodel_vertex_refusal,
+            smodel_cached_vertices,
+            smodel_surface_verts,
+            smodel_vertex_lighting,
+        })
     };
     let mut smc_vb_patches = Vec::new();
     let mut smc_ib_patches = Vec::new();
@@ -450,52 +463,37 @@ fn seal_render_frame(
         mat_frame,
         Some(assembly),
     );
-    let mut next_world = render_gpu::RenderWorldData {
+    let next_world = render_gpu::RenderWorldData {
         generation,
         catalog: Some(Arc::clone(&runtime.catalog)),
         prepared: Some(Arc::clone(&runtime.prepared)),
         world_products,
         smc_revision,
-        ports: Arc::new(ports),
-        static_geometry: Arc::new(render_gpu::ExtractedStaticGeometry {
-            world_bounds: render_gpu::surface_bounds(
-                &world_vertices,
-                &world_indices,
-                &world_surface_ranges,
-            ),
-            smodel_bounds: render_gpu::surface_bounds(
-                &smodel_vertices,
-                &smodel_indices,
-                &smodel_surface_ranges,
-            ),
-            world_vertices,
-            world_layer,
-            world_indices,
-            world_surface_ranges,
-            world_vertex_refusal,
-            smodel_vertices,
-            smodel_indices,
-            smodel_surface_ranges,
-            smodel_vertex_refusal,
-            smodel_cached_vertices,
-            smodel_surface_verts,
-            smodel_vertex_lighting,
-        }),
-        smc_index_baked: Arc::new(smc_index_baked),
+        ports: if skip_ports {
+            existing_world.ports.clone()
+        } else {
+            Arc::new(ports)
+        },
+        static_geometry,
+        smc_index_baked: if skip_smc_maps {
+            existing_world.smc_index_baked.clone()
+        } else {
+            Arc::new(smc_index_baked)
+        },
         smodel_pretess_indices,
         smodel_index_layout_revision,
         sampler_table: samplers.cloned(),
         image_handles,
-        sorted_material_names: Arc::new(if skip_ports {
-            Vec::new()
+        sorted_material_names: if skip_ports {
+            existing_world.sorted_material_names.clone()
         } else {
-            render_gpu::dump_sorted_material_names(&runtime.catalog)
-        }),
-        shader_program_names: Arc::new(if skip_ports {
-            Vec::new()
+            Arc::new(render_gpu::dump_sorted_material_names(&runtime.catalog))
+        },
+        shader_program_names: if skip_ports {
+            existing_world.shader_program_names.clone()
         } else {
-            render_gpu::dump_shader_program_names(&runtime.catalog)
-        }),
+            Arc::new(render_gpu::dump_shader_program_names(&runtime.catalog))
+        },
         sun_effects: sun_def,
     };
     let next_frame = render_gpu::RenderFrameData {
@@ -542,47 +540,8 @@ fn seal_render_frame(
             .clone()
             .unwrap_or_else(|| Arc::new(Vec::new())),
     };
-    reuse_installed_rows(
-        &mut next_world,
-        &existing_world,
-        WorldRowReuse {
-            static_geometry: skip_world_smodel,
-            smc_index_baked: skip_smc_maps,
-            ports: skip_ports,
-        },
-    );
     let world = InstalledRenderWorld::new(next_world);
-    *existing_world = world.clone();
     *existing_frame = PublishedRenderFrame::seal(world, next_frame);
-}
-
-/// Which rows of the installed world the seal decided are still the ones the
-/// GPU already holds. The flags come from the static comparisons above; this
-/// only moves the previously published handles across so publication does not
-/// hand the render world a second copy of geometry it did not rebuild.
-#[derive(Clone, Copy, Debug)]
-struct WorldRowReuse {
-    static_geometry: bool,
-    smc_index_baked: bool,
-    ports: bool,
-}
-
-fn reuse_installed_rows(
-    next: &mut render_gpu::RenderWorldData,
-    existing: &InstalledRenderWorld,
-    reuse: WorldRowReuse,
-) {
-    if reuse.static_geometry {
-        next.static_geometry = existing.static_geometry.clone();
-    }
-    if reuse.smc_index_baked {
-        next.smc_index_baked = existing.smc_index_baked.clone();
-    }
-    if reuse.ports {
-        next.ports = existing.ports.clone();
-        next.sorted_material_names = existing.sorted_material_names.clone();
-        next.shader_program_names = existing.shader_program_names.clone();
-    }
 }
 
 fn frame_submission_matches(

@@ -359,11 +359,6 @@ impl PlayerCardDisplay<'_> {
         presentation: net::LocalPresentation<'_>,
         view: Option<&frame::ViewSubject>,
     ) {
-        if !surface.is_ready() {
-            messages.card_slots.clear();
-            messages.open_menus.clear();
-            return;
-        }
         let now_ms = milliseconds() as i32;
         apply_card_slots(
             messages.card_slots,
@@ -378,6 +373,9 @@ impl PlayerCardDisplay<'_> {
             self.exprs,
             now_ms,
         );
+        if !surface.is_ready() {
+            return;
+        }
 
         for cmd in messages
             .splashes

@@ -188,7 +188,7 @@ fn upload_exact_geometry(
     let result = geometry::upload_exact_geometry(frame, geometry, smodel_cache_gpu, device, queue);
     skinning.run(&frame.skin_jobs, &geometry.xmodel.vertex, device, pending);
     if let Some(kind) = result.code_mesh_gpu_kind {
-        census.preparation.code_mesh_gpu_kind = Some(kind);
+        census.preparation.counters.code_mesh_gpu_kind = Some(kind);
     }
 }
 

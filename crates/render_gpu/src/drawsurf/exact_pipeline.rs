@@ -259,6 +259,7 @@ impl ExactPipelineRegistry {
                 let _ = asset_transport::cache_put("vk_pipeline_cache", &key, &data);
                 let _ = done.send(());
             });
+            self.pipeline_cache_dirty = false;
         }
     }
 

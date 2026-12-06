@@ -691,9 +691,9 @@ pub(super) fn portal_dump_section(
             "smodel_index_upload {}\n",
             serde_json::json!({
                 "scene_owner": scene.products_id,
-                "uploaded_owner": timings.smodel_index_owner,
-                "revision": timings.smodel_index_revision,
-                "words": timings.smodel_index_words,
+                "uploaded_owner": timings.colour_frame.smodel_index_owner,
+                "revision": timings.colour_frame.smodel_index_revision,
+                "words": timings.colour_frame.smodel_index_words,
             })
         ));
     }
