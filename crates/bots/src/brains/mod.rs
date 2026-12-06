@@ -1,3 +1,4 @@
+mod gemini_apex;
 mod kestrel;
 
 use crate::brain::BotBrain;
@@ -18,6 +19,10 @@ fn build_default(seed: u64) -> Box<dyn BotBrain> {
     Box::new(HostController::new(seed))
 }
 
+fn build_gemini_apex(seed: u64) -> Box<dyn BotBrain> {
+    Box::new(gemini_apex::GeminiApex::new(seed))
+}
+
 /// All registered bot brains available to `bot add ... brain=<id>` and `iw4l arena`.
 ///
 /// Contestants add their own module under `crates/bots/src/brains/<slug>.rs`
@@ -33,6 +38,11 @@ pub const REGISTRY: &[BrainSpec] = &[
         id: "kestrel",
         summary: "Rust duel controller with exposure-aware aim",
         build: |seed| Box::new(kestrel::Kestrel::new(seed)),
+    },
+    BrainSpec {
+        id: "gemini_apex",
+        summary: "Gemini Apex — mp_rust 1v1 Sniper FFA contestant",
+        build: build_gemini_apex,
     },
 ];
 
