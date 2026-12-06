@@ -719,23 +719,6 @@ pub fn scatter_vertex_layer_type3(
     parallel
 }
 
-pub fn build_world_draw(
-    s: &ZoneStream<'_>,
-    geometry: GfxWorldGeometry,
-    materials: MaterialCatalog,
-) -> Result<(WorldDraw, MaterialCatalog), WorldMeshError> {
-    build_world_draw_region(s, geometry, materials, None)
-}
-
-pub fn build_world_draw_region(
-    s: &ZoneStream<'_>,
-    geometry: GfxWorldGeometry,
-    materials: MaterialCatalog,
-    region: Option<crate::WorldRegion>,
-) -> Result<(WorldDraw, MaterialCatalog), WorldMeshError> {
-    build_world_draw_region_cached(s, geometry, materials, region, None)
-}
-
 use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
 
 const GEOMETRY_VERSION: u32 = 5;

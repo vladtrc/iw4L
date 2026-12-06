@@ -1217,8 +1217,6 @@ struct ExactPrepare<'a> {
 
     arena: Option<&'a mut ArenaPack>,
     run_pack: RunPackCache,
-    skinned_tess: Option<&'a mut smodel_skinned::SmodelSkinnedTess>,
-    skinned_shared: Option<&'a std::sync::Mutex<smodel_skinned::SmodelSkinnedTess>>,
 }
 
 #[derive(Clone, Copy)]
@@ -1668,18 +1666,12 @@ impl ExactPrepare<'_> {
                     )
                 }
                 Some(lighting_iw4::SmodelSurfPath::Skinned) => {
-                    let (start, count) = match (self.skinned_tess.as_mut(), self.skinned_shared) {
-                        (Some(tess), _) => {
-                            tess.append_draw(self.extracted, placement, surface, world_from_local)?
-                        }
-                        (None, Some(shared)) => shared
-                            .lock()
-                            .expect("skinned static model cache is never poisoned")
-                            .append_draw(self.extracted, placement, surface, world_from_local)?,
-                        (None, None) => {
-                            return Err(GpuSubmitRefusal::SmodelSkinnedDestMissing { placement });
-                        }
-                    };
+                    let (start, count) = self
+                        .geometry
+                        .smodel_skinned
+                        .lock()
+                        .expect("skinned static model cache is never poisoned")
+                        .append_draw(self.extracted, placement, surface, world_from_local)?;
                     if count == 0 {
                         return Err(GpuSubmitRefusal::EmptySmodelIndexRange { surface });
                     }

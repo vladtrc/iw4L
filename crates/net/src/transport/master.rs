@@ -1701,6 +1701,24 @@ fn apply_host(core: &mut HostMatchCore, event: HostMatchEvent) -> HostMatchApply
     applied
 }
 
+fn send_request(
+    control_tx: &ControlSender,
+    request_id: &mut u64,
+    role: &'static str,
+    body: RequestBody,
+) -> std::result::Result<u64, TransportFault> {
+    let id = take_id(request_id);
+    enqueue_control(
+        control_tx,
+        ControlFrame::Request(ControlRequest {
+            request_id: id,
+            body,
+        }),
+        role,
+    )?;
+    Ok(id)
+}
+
 fn execute_host_match_effects(
     effects: Vec<HostMatchEffect>,
     map_ready: &Mutex<HashSet<MemberId>>,
@@ -1713,19 +1731,17 @@ fn execute_host_match_effects(
     for effect in effects {
         match effect {
             HostMatchEffect::PublishReady { match_key, ready } => {
-                enqueue_control(
+                send_request(
                     control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(request_id),
-                        body: RequestBody::HostWorldReady {
-                            room_id: AdvertId(match_key.session_id),
-                            epoch: match_key.match_epoch,
-                            map: ready.map,
-                            weapons: ready.weapons,
-                            classes: ready.classes,
-                        },
-                    }),
+                    request_id,
                     role,
+                    RequestBody::HostWorldReady {
+                        room_id: AdvertId(match_key.session_id),
+                        epoch: match_key.match_epoch,
+                        map: ready.map,
+                        weapons: ready.weapons,
+                        classes: ready.classes,
+                    },
                 )?;
             }
             HostMatchEffect::PublishEnd { match_key } => {
@@ -1733,16 +1749,14 @@ fn execute_host_match_effects(
                     .lock()
                     .expect("bootstrap readiness poisoned")
                     .clear();
-                enqueue_control(
+                send_request(
                     control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(request_id),
-                        body: RequestBody::EndMatch {
-                            room_id: AdvertId(match_key.session_id),
-                            epoch: match_key.match_epoch,
-                        },
-                    }),
+                    request_id,
                     role,
+                    RequestBody::EndMatch {
+                        room_id: AdvertId(match_key.session_id),
+                        epoch: match_key.match_epoch,
+                    },
                 )?;
             }
             HostMatchEffect::FlushBootstraps { member } => {
@@ -1768,17 +1782,15 @@ fn execute_host_match_effects(
                         reason,
                     },
                 );
-                enqueue_control(
+                send_request(
                     control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(request_id),
-                        body: RequestBody::AdmissionFailed {
-                            member_id: member,
-                            epoch: match_key.match_epoch,
-                            reason,
-                        },
-                    }),
+                    request_id,
                     role,
+                    RequestBody::AdmissionFailed {
+                        member_id: member,
+                        epoch: match_key.match_epoch,
+                        reason,
+                    },
                 )?;
             }
             HostMatchEffect::Fail { fail: session_fail } => {
@@ -2081,9 +2093,11 @@ async fn session_main(
         tokio::select! {
             _ = cancel.cancelled() => break Ok(()),
             _ = close.cancelled(), if !closing => {
-                let id = take_id(&mut lifecycle.request_id);
                 let body = if is_host { RequestBody::CloseRoom } else { RequestBody::LeaveRoom };
-                if let Err(error) = enqueue_control(&control_tx, ControlFrame::Request(ControlRequest { request_id: id, body }), role) { break Err(error); }
+                let id = match lifecycle.send_request(&control_tx, body) {
+                    Ok(id) => id,
+                    Err(error) => break Err(error),
+                };
                 closing = true;
                 leave_request = Some(id);
                 leave_at = Some(tokio::time::Instant::now() + limits::values().shutdown);
@@ -2109,28 +2123,17 @@ async fn session_main(
                         "prepared mailbox closed",
                     ));
                 };
-                let applied = apply_host(&mut lifecycle.host_match, event);
-                if let Err(error) = execute_host_match_effects(
-                    applied.effects,
-                    map_ready,
-                    &facts,
-                    &control_tx,
-                    &mut lifecycle.request_id,
-                    role,
-                ) {
+                if let Err(error) = lifecycle.apply_host_event(event, map_ready, &facts, &control_tx) {
                     break Err(error);
                 }
             }
             _ = watchdog.tick() => {
                 if is_host {
-                    let tick = apply_host(&mut lifecycle.host_match, HostMatchEvent::Tick { now_ms: now_ms() });
-                    if let Err(error) = execute_host_match_effects(
-                        tick.effects,
+                    if let Err(error) = lifecycle.apply_host_event(
+                        HostMatchEvent::Tick { now_ms: now_ms() },
                         map_ready,
                         &facts,
                         &control_tx,
-                        &mut lifecycle.request_id,
-                        role,
                     ) {
                         break Err(error);
                     }
@@ -2427,6 +2430,42 @@ struct MasterControlSession {
 }
 
 impl MasterControlSession {
+    fn send_request(
+        &mut self,
+        control_tx: &ControlSender,
+        body: RequestBody,
+    ) -> std::result::Result<u64, TransportFault> {
+        send_request(control_tx, &mut self.request_id, self.role, body)
+    }
+
+    fn execute_host_effects(
+        &mut self,
+        effects: Vec<HostMatchEffect>,
+        map_ready: &Mutex<HashSet<MemberId>>,
+        facts: &Mutex<Vec<MasterLifecycleFact>>,
+        control_tx: &ControlSender,
+    ) -> std::result::Result<(), TransportFault> {
+        execute_host_match_effects(
+            effects,
+            map_ready,
+            facts,
+            control_tx,
+            &mut self.request_id,
+            self.role,
+        )
+    }
+
+    fn apply_host_event(
+        &mut self,
+        event: HostMatchEvent,
+        map_ready: &Mutex<HashSet<MemberId>>,
+        facts: &Mutex<Vec<MasterLifecycleFact>>,
+        control_tx: &ControlSender,
+    ) -> std::result::Result<(), TransportFault> {
+        let applied = apply_host(&mut self.host_match, event);
+        self.execute_host_effects(applied.effects, map_ready, facts, control_tx)
+    }
+
     fn handle_command(
         &mut self,
         command: MasterBridgeCommand,
@@ -2435,7 +2474,6 @@ impl MasterControlSession {
         bootstrap: &BootstrapLane,
         closing: bool,
     ) -> std::result::Result<CommandEffect, TransportFault> {
-        let role = self.role;
         let is_host = self.is_host;
         let map_ready = &bootstrap.host_map_ready;
         if closing {
@@ -2446,48 +2484,23 @@ impl MasterControlSession {
                 self.installed_match = installed;
             }
             MasterBridgeCommand::SetPassword { password } => {
-                enqueue_control(
-                    control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(&mut self.request_id),
-                        body: RequestBody::SetPassword { password },
-                    }),
-                    role,
-                )?;
+                self.send_request(control_tx, RequestBody::SetPassword { password })?;
             }
             MasterBridgeCommand::UpdateLobby { map, mode } => {
-                enqueue_control(
+                self.send_request(
                     control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(&mut self.request_id),
-                        body: RequestBody::SetOptions {
-                            map,
-                            mode,
-                            joinable: true,
-                        },
-                    }),
-                    role,
+                    RequestBody::SetOptions {
+                        map,
+                        mode,
+                        joinable: true,
+                    },
                 )?;
             }
             MasterBridgeCommand::StartMatch { map, mode } => {
-                enqueue_control(
-                    control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(&mut self.request_id),
-                        body: RequestBody::StartMatch { map, mode },
-                    }),
-                    role,
-                )?;
+                self.send_request(control_tx, RequestBody::StartMatch { map, mode })?;
             }
             MasterBridgeCommand::VoteToSkip => {
-                enqueue_control(
-                    control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(&mut self.request_id),
-                        body: RequestBody::VoteToSkip,
-                    }),
-                    role,
-                )?;
+                self.send_request(control_tx, RequestBody::VoteToSkip)?;
             }
             MasterBridgeCommand::MapLoaded {
                 epoch,
@@ -2495,22 +2508,17 @@ impl MasterControlSession {
                 weapons,
                 classes,
             } => {
-                enqueue_control(
+                self.send_request(
                     control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(&mut self.request_id),
-                        body: RequestBody::MapLoaded {
-                            epoch,
-                            map,
-                            weapons,
-                            classes,
-                        },
-                    }),
-                    role,
+                    RequestBody::MapLoaded {
+                        epoch,
+                        map,
+                        weapons,
+                        classes,
+                    },
                 )?;
                 if is_host {
-                    let applied = apply_host(
-                        &mut self.host_match,
+                    self.apply_host_event(
                         HostMatchEvent::MapLoaded {
                             member: MemberId([0; 16]),
                             loaded: HostWorldReady {
@@ -2521,14 +2529,9 @@ impl MasterControlSession {
                             },
                             now_ms: now_ms(),
                         },
-                    );
-                    execute_host_match_effects(
-                        applied.effects,
                         map_ready,
                         facts,
                         control_tx,
-                        &mut self.request_id,
-                        role,
                     )?;
                 }
             }
@@ -2564,30 +2567,17 @@ impl MasterControlSession {
                         .effects
                         .insert(0, HostMatchEffect::PublishReady { match_key, ready });
                 }
-                execute_host_match_effects(
-                    applied.effects,
-                    map_ready,
-                    facts,
-                    control_tx,
-                    &mut self.request_id,
-                    role,
-                )?;
+                self.execute_host_effects(applied.effects, map_ready, facts, control_tx)?;
             }
             MasterBridgeCommand::AuthorityProgress { now_ms } => {
                 if !is_host {
                     return Ok(CommandEffect::Continue);
                 }
-                let applied = apply_host(
-                    &mut self.host_match,
+                self.apply_host_event(
                     HostMatchEvent::AuthorityProgress { now_ms },
-                );
-                execute_host_match_effects(
-                    applied.effects,
                     map_ready,
                     facts,
                     control_tx,
-                    &mut self.request_id,
-                    role,
                 )?;
             }
 
@@ -2614,44 +2604,25 @@ impl MasterControlSession {
                 if !applied.accepted {
                     return Ok(CommandEffect::Continue);
                 }
-                execute_host_match_effects(
-                    applied.effects,
-                    map_ready,
-                    facts,
+                self.execute_host_effects(applied.effects, map_ready, facts, control_tx)?;
+                self.send_request(
                     control_tx,
-                    &mut self.request_id,
-                    role,
-                )?;
-                enqueue_control(
-                    control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(&mut self.request_id),
-                        body: RequestBody::EnterMatch {
-                            member_id,
-                            epoch,
-                            bootstrap_id,
-                            connection_id: connection_id.unwrap_or(0),
-                            client_id,
-                        },
-                    }),
-                    role,
+                    RequestBody::EnterMatch {
+                        member_id,
+                        epoch,
+                        bootstrap_id,
+                        connection_id: connection_id.unwrap_or(0),
+                        client_id,
+                    },
                 )?;
             }
             MasterBridgeCommand::Shutdown => {
-                let id = take_id(&mut self.request_id);
                 let body = if is_host {
                     RequestBody::CloseRoom
                 } else {
                     RequestBody::LeaveRoom
                 };
-                enqueue_control(
-                    control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: id,
-                        body,
-                    }),
-                    role,
-                )?;
+                let id = self.send_request(control_tx, body)?;
                 return Ok(CommandEffect::BeginClose { request_id: id });
             }
         }
@@ -2753,7 +2724,6 @@ impl MasterControlSession {
         control_tx: &ControlSender,
         bootstrap: &BootstrapLane,
     ) -> std::result::Result<(), TransportFault> {
-        let role = self.role;
         let is_host = self.is_host;
         let map_ready = &bootstrap.host_map_ready;
         // Acceptance owns the first mutation. Rejected views cannot touch bridge
@@ -2780,26 +2750,19 @@ impl MasterControlSession {
             facts,
         );
         if is_host && view.phase.in_match() && view.epoch != 0 && self.started_epoch != view.epoch {
-            let applied = apply_host(
-                &mut self.host_match,
+            self.apply_host_event(
                 HostMatchEvent::Start {
                     match_key: self.identity.match_key(),
                     now_ms: now_ms(),
                 },
-            );
-            execute_host_match_effects(
-                applied.effects,
                 map_ready,
                 facts,
                 control_tx,
-                &mut self.request_id,
-                role,
             )?;
             self.started_epoch = view.epoch;
         }
         if is_host && view.phase.in_match() {
-            let applied = apply_host(
-                &mut self.host_match,
+            self.apply_host_event(
                 HostMatchEvent::PeerRoster {
                     match_key: self.identity.match_key(),
                     members: view
@@ -2810,30 +2773,19 @@ impl MasterControlSession {
                         .collect(),
                     now_ms: now_ms(),
                 },
-            );
-            execute_host_match_effects(
-                applied.effects,
                 map_ready,
                 facts,
                 control_tx,
-                &mut self.request_id,
-                role,
             )?;
         }
         if is_host && !view.phase.in_match() && self.started_epoch != 0 {
-            let applied = apply_host(
-                &mut self.host_match,
+            self.apply_host_event(
                 HostMatchEvent::MatchEnded {
                     match_key: frame::MatchKey::new(view.room_id.0, self.started_epoch),
                 },
-            );
-            execute_host_match_effects(
-                applied.effects,
                 map_ready,
                 facts,
                 control_tx,
-                &mut self.request_id,
-                role,
             )?;
         }
 
@@ -2859,7 +2811,6 @@ impl MasterControlSession {
         bootstrap: &BootstrapLane,
         state: &Mutex<MasterBridgeState>,
     ) -> std::result::Result<(), TransportFault> {
-        let role = self.role;
         let is_host = self.is_host;
         let map_ready = &bootstrap.host_map_ready;
         match event {
@@ -2869,8 +2820,7 @@ impl MasterControlSession {
                 weapons,
                 classes,
             } if is_host => {
-                let applied = apply_host(
-                    &mut self.host_match,
+                self.apply_host_event(
                     HostMatchEvent::AuthorityReady {
                         ready: HostWorldReady {
                             epoch,
@@ -2880,14 +2830,9 @@ impl MasterControlSession {
                         },
                         now_ms: now_ms(),
                     },
-                );
-                execute_host_match_effects(
-                    applied.effects,
                     map_ready,
                     facts,
                     control_tx,
-                    &mut self.request_id,
-                    role,
                 )?;
             }
             master_protocol::PeerEvent::MapLoaded {
@@ -2925,14 +2870,7 @@ impl MasterControlSession {
                             applied.transition,
                         );
                     }
-                    execute_host_match_effects(
-                        applied.effects,
-                        map_ready,
-                        facts,
-                        control_tx,
-                        &mut self.request_id,
-                        role,
-                    )?;
+                    self.execute_host_effects(applied.effects, map_ready, facts, control_tx)?;
                 }
             }
 
@@ -2950,7 +2888,7 @@ impl MasterControlSession {
                     snapshot_seq,
                     connection: crate::transport::protocol::ConnectionId(connection_id),
                 }) {
-                    return Err(TransportFault::new("bootstrap_ack", role, error));
+                    return Err(TransportFault::new("bootstrap_ack", self.role, error));
                 }
             }
             master_protocol::PeerEvent::AdmissionFailed {
@@ -2963,7 +2901,7 @@ impl MasterControlSession {
                 {
                     return Ok(());
                 }
-                return Err(TransportFault::new("admission", role, reason.to_string()));
+                return Err(TransportFault::new("admission", self.role, reason.to_string()));
             }
             master_protocol::PeerEvent::EnterMatch {
                 member_id,
@@ -3099,18 +3037,16 @@ fn pump_local_queues(
                 connection: conn,
                 ..
             })) => {
-                enqueue_control(
+                send_request(
                     control_tx,
-                    ControlFrame::Request(ControlRequest {
-                        request_id: take_id(request_id),
-                        body: RequestBody::BootstrapApplied {
-                            epoch,
-                            bootstrap_id,
-                            snapshot_seq,
-                            connection: conn.0,
-                        },
-                    }),
+                    request_id,
                     role,
+                    RequestBody::BootstrapApplied {
+                        epoch,
+                        bootstrap_id,
+                        snapshot_seq,
+                        connection: conn.0,
+                    },
                 )?;
             }
             Ok(_) => {}

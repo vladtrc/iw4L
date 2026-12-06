@@ -511,11 +511,6 @@ impl AudioControl {
             cue_budget,
         } = self;
         assets::session_load::use_process_cpus();
-        let _diag_anchor = Instant::now();
-        let _diag_last = Instant::now();
-        let _diag_max_pass = Duration::ZERO;
-        let mut diag_previous_pass = Instant::now();
-        let mut diag_max_gap = Duration::ZERO;
         let mut resolver = CueResolver::new();
         let mut events = crate::event::EventJournal::new();
         let mut pending_cues = VecDeque::<CueWork>::with_capacity(LOGICAL_INSTANCES);
@@ -545,9 +540,6 @@ impl AudioControl {
         let mut silence = [[0.0; 2]; QUANTUM];
         let mut captured = [[0.0; 2]; QUANTUM];
         while !shutdown.load(Ordering::Acquire) {
-            let diag_pass = Instant::now();
-            diag_max_gap = diag_max_gap.max(diag_pass.duration_since(diag_previous_pass));
-            diag_previous_pass = diag_pass;
             let listener_snapshot = listener.get();
             let listener = listener_snapshot.as_ref();
             events.advance(event_context.get());
@@ -786,19 +778,7 @@ impl AudioControl {
                     }
                 }
             }
-            instances.retain(|logical| {
-                if logical.request.instance.status() == InstanceStatus::Retired {
-                    if logical.slot.is_none() {
-                        retire_diagnostic(
-                            &logical.request.instance,
-                            shared.frame.load(Ordering::Acquire),
-                        );
-                    }
-                    false
-                } else {
-                    true
-                }
-            });
+            instances.retain(|logical| logical.request.instance.status() != InstanceStatus::Retired);
 
             let waiting = pending_cues.len().min(CONTROL_BATCH);
             for _ in 0..waiting {
@@ -963,7 +943,6 @@ impl AudioControl {
                         .is_some_and(|release| release.expired(now))
                 {
                     instance.retire();
-                    retire_diagnostic(instance, shared.frame.load(Ordering::Acquire));
                     return false;
                 }
                 if logical.source.is_none()
@@ -989,7 +968,6 @@ impl AudioControl {
                     logical.cursor %= frames;
                 } else if logical.cursor >= frames {
                     instance.retire();
-                    retire_diagnostic(instance, shared.frame.load(Ordering::Acquire));
                     return false;
                 }
                 instance
@@ -1247,9 +1225,6 @@ fn set_transport(instance: &InstanceState, rate: f32, audible: bool) {
     };
     instance.rate.store(rate.to_bits(), Ordering::Relaxed);
     instance.audible.store(audible, Ordering::Release);
-}
-
-fn retire_diagnostic(_instance: &InstanceState, _frame: u64) {
 }
 
 fn protected_attack(logical: &LogicalInstance) -> bool {

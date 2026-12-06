@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::NetState;
 use crate::client::predict::CmdSeq;
 use frame::{CampaignLevelCalled, ExitLevelCalled, FrameState};
-use sim::{ClientId, ClientLifecycle};
+use sim::ClientId;
 
 #[derive(Default)]
 pub struct AuthorityWorld(pub sim::SimWorld);
@@ -67,19 +67,6 @@ fn authority_toc_span(slot: usize) -> perf::Span {
 pub struct ListenFanoutCensus {
     pub seat_applied: Option<i32>,
     pub seat_lookup_tick: Option<i32>,
-}
-
-fn client_lifecycle_dump_label(life: ClientLifecycle) -> &'static str {
-    match life {
-        ClientLifecycle::Connecting => "Connecting",
-        ClientLifecycle::ChoosingClass => "ChoosingClass",
-        ClientLifecycle::SpawnPending => "SpawnPending",
-        ClientLifecycle::Alive => "Alive",
-        ClientLifecycle::Dead => "Dead",
-        ClientLifecycle::RespawnPending => "RespawnPending",
-        ClientLifecycle::Spectating => "Spectating",
-        ClientLifecycle::Intermission => "Intermission",
-    }
 }
 
 pub(crate) fn begin_fixed_span(net: &mut NetState) {
@@ -401,7 +388,7 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
         tick.snapshot
             .meta
             .for_client(local)
-            .map(|m| client_lifecycle_dump_label(m.lifecycle))
+            .map(|m| crate::observe::lifecycle_label(m.lifecycle))
     });
     perf::instant!("feel", "iw4l.sim", |ctx| {
         let (

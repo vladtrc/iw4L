@@ -156,7 +156,7 @@ pub(crate) fn emit_remote(net: &NetState, runs_client: bool) {
     }
 }
 
-fn lifecycle_label(life: ClientLifecycle) -> &'static str {
+pub(crate) fn lifecycle_label(life: ClientLifecycle) -> &'static str {
     match life {
         ClientLifecycle::Connecting => "Connecting",
         ClientLifecycle::ChoosingClass => "ChoosingClass",

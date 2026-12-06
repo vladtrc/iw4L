@@ -24,6 +24,7 @@ pub(super) struct ExactColourGeometry {
     pub(super) smodel_vertex_lighting: Option<Buffer>,
     pub(super) smodel_index: Option<Buffer>,
     pub(super) smodel_surface_ranges: Vec<(u32, u32)>,
+    pub(super) smodel_skinned: std::sync::Mutex<super::smodel_skinned::SmodelSkinnedTess>,
 
     pub(super) xmodel: residency::GpuMesh,
     pub(super) xmodel_surface_ranges: Vec<(u32, u32)>,
@@ -75,6 +76,39 @@ impl ExactColourGeometry {
             .buffer()
             .map(std::slice::from_ref)
             .unwrap_or(&[])
+    }
+
+    pub(super) fn upload_skinned(
+        &self,
+        device: &NativeDevice,
+        queue: &NativeQueue,
+    ) -> SkinnedBuffers {
+        let mut tess = self
+            .smodel_skinned
+            .lock()
+            .expect("skinned static model cache is never poisoned");
+        tess.upload(device, queue);
+        SkinnedBuffers {
+            vertex: tess.vertex_buffer().cloned(),
+            index: tess.index_buffer().cloned(),
+            lighting: tess.vertex_lighting_buffer().cloned(),
+        }
+    }
+}
+
+pub(super) struct SkinnedBuffers {
+    pub(super) vertex: Option<Buffer>,
+    pub(super) index: Option<Buffer>,
+    pub(super) lighting: Option<Buffer>,
+}
+
+impl SkinnedBuffers {
+    pub(super) fn as_record_mesh(&self) -> super::encode::RecordMesh<'_> {
+        super::encode::RecordMesh {
+            vertex: self.vertex.as_ref(),
+            index: self.index.as_ref(),
+            lighting: self.lighting.as_ref(),
+        }
     }
 }
 
@@ -639,7 +673,6 @@ pub(super) fn record_geometry<'a>(
         world_layer: geometry.world_layer.as_ref(),
         world_effect: geometry.world_effect.as_ref(),
         world_index_count: u32::try_from(geometry.static_identity.world_index_count).unwrap_or(u32::MAX),
-        world_layout_epoch: geometry.static_epoch,
     }
 }
 

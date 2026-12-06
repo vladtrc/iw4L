@@ -4459,7 +4459,6 @@ dependencies = [
  "perf",
  "render_frame",
  "render_frontend",
- "serde_json",
  "weapon_iw4",
  "xmodel_runtime",
 ]

@@ -1,5 +1,5 @@
 use super::{
-    ArenaPack, Buffer, MaterialGenerationId, PreparedExactDraw, RunPackCache, TableEpoch,
+    ArenaPack, MaterialGenerationId, PreparedExactDraw, RunPackCache, TableEpoch,
 };
 use dpvs_iw4::GfxDrawSurf;
 use render_frame::native_camera::{FrameCamera, NativeFrameViews};
@@ -23,7 +23,7 @@ use super::{
     exec_tables, floatz,
     is_viewmodel_colour_draw,
     publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view, resolve_arena_base,
-    smodel_skinned, spot_rt_for_light, spot_shadow_view_missing,
+    spot_rt_for_light, spot_shadow_view_missing,
     sun_shadow_view_missing, viewmodel_colour_submits_when_pipelines_ready,
      world_geometry_key,
 };
@@ -253,7 +253,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         slots: Default::default(),
         tables: std::mem::take(&mut texture_table.0),
     });
-    let skinned = std::sync::Mutex::new(std::mem::take(&mut scratch.skinned_tess));
     let input = CameraRowsInput {
         extracted,
         products,
@@ -268,7 +267,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         sampler_table,
         textures: &textures,
         cached_textures: &cached_textures,
-        skinned: &skinned,
         exec_view,
         prepare_target,
         glass_cull: view_cull_planes(exec_frame.clip_from_world),
@@ -324,9 +322,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     }
     binding_cache.textures = cached_textures;
     texture_table.0 = textures.tables;
-    scratch.skinned_tess = skinned
-        .into_inner()
-        .expect("skinned static model cache is never poisoned");
 
     // Draw order is row order only while lanes take contiguous shares and are
     // concatenated in lane order.
@@ -726,7 +721,6 @@ struct CameraRowsInput<'a> {
     sampler_table: &'a SamplerTable,
     textures: &'a std::sync::RwLock<SceneTextureState>,
     cached_textures: &'a super::ColourBindingLanes,
-    skinned: &'a std::sync::Mutex<smodel_skinned::SmodelSkinnedTess>,
     exec_view: Option<MaterialExecView<'a>>,
     prepare_target: ExactPrepareTarget,
     glass_cull: Option<[Vec4; 5]>,
@@ -778,7 +772,6 @@ fn prepare_camera_rows(
         sampler_table,
         textures,
         cached_textures,
-        skinned,
         exec_view,
         prepare_target,
         glass_cull,
@@ -823,8 +816,6 @@ fn prepare_camera_rows(
         },
         arena: Some(&mut lane.arena_pack),
         run_pack,
-        skinned_tess: None,
-        skinned_shared: Some(skinned),
     };
     exact_prepare.run_pack.begin_pack_intern_frame();
     for planned in rows {
@@ -1208,8 +1199,6 @@ pub(crate) struct ColourSubmitScratch {
     colour_plan: Option<ColourPlan>,
     cached_camera: Option<CachedCameraPrepare>,
 
-    skinned_tess: smodel_skinned::SmodelSkinnedTess,
-
     pub(super) prepared_scene_epoch: TableEpoch,
 
 }
@@ -1219,23 +1208,4 @@ impl ColourSubmitScratch {
         self.cached_camera = None;
         self.prepared_revision = self.prepared_revision.wrapping_add(1);
     }
-
-    pub(super) fn upload_skinned(
-        &mut self,
-        device: &NativeDevice,
-        queue: &NativeQueue,
-    ) -> CameraSkinnedBuffers {
-        self.skinned_tess.upload(device, queue);
-        CameraSkinnedBuffers {
-            vertex: self.skinned_tess.vertex_buffer().cloned(),
-            index: self.skinned_tess.index_buffer().cloned(),
-            lighting: self.skinned_tess.vertex_lighting_buffer().cloned(),
-        }
-    }
-}
-
-pub(super) struct CameraSkinnedBuffers {
-    pub(super) vertex: Option<Buffer>,
-    pub(super) index: Option<Buffer>,
-    pub(super) lighting: Option<Buffer>,
 }

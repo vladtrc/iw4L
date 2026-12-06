@@ -83,12 +83,6 @@ pub(super) struct ExactPipelinePlan {
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
 pub(super) struct ExactPipelineSlot(u32);
 
-impl ExactPipelineSlot {
-    pub(crate) const fn index(self) -> u32 {
-        self.0
-    }
-}
-
 enum SlotState {
     Building,
     Ready(wgpu::RenderPipeline),
@@ -130,7 +124,6 @@ pub(super) struct ExactPipelineRegistry {
             Arc<super::colour_submit::portal_scene::PortalMaskPipelines>,
         >,
     >,
-    pub(super) render_bundles: Mutex<super::colour_submit::encode::ColourRenderBundleCache>,
 }
 
 impl ExactPipelineRegistry {

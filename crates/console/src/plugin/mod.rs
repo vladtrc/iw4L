@@ -639,123 +639,113 @@ pub(crate) fn setup_console(console: &mut ConsoleDomain) {
     );
 }
 
+fn register_if_absent(registry: &mut ConsoleRegistry, spec: crate::CommandSpec) {
+    if registry.resolve(&spec.name).is_none() {
+        registry.register(spec);
+    }
+}
+
 fn setup_console_registry(
     registry: &mut ConsoleRegistry,
     binds: &mut KeyBinds,
     weapon_completions: &crate::weapon_dispatch::CompletionSlot,
 ) {
     binds.apply_defaults();
-    if registry.resolve("hold").is_none() {
-        registry.register(
-            crate::CommandSpec::new("hold")
-                .usage("hold <+input> — keep an input active until release")
-                .arg(crate::StaticCompleter::new(command_names())),
-        );
-    }
-    if registry.resolve("press").is_none() {
-        registry.register(
-            crate::CommandSpec::new("press")
-                .usage("press <+input> [seconds] — hold an input, then release it")
-                .arg(crate::StaticCompleter::new(command_names())),
-        );
-    }
-    if registry.resolve("mousemove").is_none() {
-        registry.register(
-            crate::CommandSpec::new("mousemove")
-                .usage("mousemove <dx> [dy] — inject one-shot mouse pixels"),
-        );
-    }
-    if registry.resolve("mouserate").is_none() {
-        registry.register(
-            crate::CommandSpec::new("mouserate")
-                .usage("mouserate <dx> [dy] — add mouse pixels every frame until mouserate 0"),
-        );
-    }
-    if registry.resolve("release").is_none() {
-        registry.register(
-            crate::CommandSpec::new("release")
-                .usage("release <+input|all> — stop a held console input")
-                .arg(crate::StaticCompleter::new(command_names().chain(["all"]))),
-        );
-    }
-    if registry.resolve("bind").is_none() {
-        registry.register(
-            crate::CommandSpec::new("bind")
-                .usage("bind [key] [command] — set or list key binds")
-                .arg(crate::StaticCompleter::new(BINDABLE_KEYS.iter().copied()))
-                .arg(crate::StaticCompleter::new(command_names())),
-        );
-    }
-    if registry.resolve("unbind").is_none() {
-        registry.register(
-            crate::CommandSpec::new("unbind")
-                .usage("unbind <key> — clear a key bind")
-                .arg(crate::StaticCompleter::new(BINDABLE_KEYS.iter().copied())),
-        );
-    }
-    if registry.resolve("unbindall").is_none() {
-        registry.register(
-            crate::CommandSpec::new("unbindall").usage("unbindall — clear every key bind"),
-        );
-    }
-    if registry.resolve("binddefaults").is_none() {
-        registry.register(
-            crate::CommandSpec::new("binddefaults")
-                .usage("binddefaults — restore the default control script"),
-        );
-    }
-    if registry.resolve("con_toggle").is_none() {
-        registry.register(
-            crate::CommandSpec::new("con_toggle")
-                .usage("con_toggle — open/close the overlay (debug)"),
-        );
-    }
-    if registry.resolve("con_feed").is_none() {
-        registry.register(
-            crate::CommandSpec::new("con_feed")
-                .usage("con_feed <text> — inject KeyboardInput.text (debug; not OS winit)"),
-        );
-    }
-    if registry.resolve("con_paste").is_none() {
-        registry.register(
-            crate::CommandSpec::new("con_paste")
-                .usage("con_paste — insert OS clipboard into the prompt (debug)"),
-        );
-    }
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("hold")
+            .usage("hold <+input> — keep an input active until release")
+            .arg(crate::StaticCompleter::new(command_names())),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("press")
+            .usage("press <+input> [seconds] — hold an input, then release it")
+            .arg(crate::StaticCompleter::new(command_names())),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("mousemove")
+            .usage("mousemove <dx> [dy] — inject one-shot mouse pixels"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("mouserate")
+            .usage("mouserate <dx> [dy] — add mouse pixels every frame until mouserate 0"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("release")
+            .usage("release <+input|all> — stop a held console input")
+            .arg(crate::StaticCompleter::new(command_names().chain(["all"]))),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("bind")
+            .usage("bind [key] [command] — set or list key binds")
+            .arg(crate::StaticCompleter::new(BINDABLE_KEYS.iter().copied()))
+            .arg(crate::StaticCompleter::new(command_names())),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("unbind")
+            .usage("unbind <key> — clear a key bind")
+            .arg(crate::StaticCompleter::new(BINDABLE_KEYS.iter().copied())),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("unbindall").usage("unbindall — clear every key bind"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("binddefaults")
+            .usage("binddefaults — restore the default control script"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("con_toggle")
+            .usage("con_toggle — open/close the overlay (debug)"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("con_feed")
+            .usage("con_feed <text> — inject KeyboardInput.text (debug; not OS winit)"),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("con_paste")
+            .usage("con_paste — insert OS clipboard into the prompt (debug)"),
+    );
 
     let presets: Vec<String> = ui::showcase_classes()
         .iter()
         .map(|preset| preset.name.to_owned())
         .collect();
-    if registry.resolve("class").is_none() {
-        registry.register(
-            crate::CommandSpec::new("class")
-                .usage("class [name|index] — list presets, or select one for spawn")
-                .arg(crate::StaticCompleter::new(presets.clone())),
-        );
-    }
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("class")
+            .usage("class [name|index] — list presets, or select one for spawn")
+            .arg(crate::StaticCompleter::new(presets.clone())),
+    );
     registry.register(
         crate::CommandSpec::new("mark")
             .usage("mark <label> — log a monotonic engine timestamp for external timing"),
     );
-    if registry.resolve("spawn").is_none() {
-        registry.register(
-            crate::CommandSpec::new("spawn")
-                .usage("spawn [name|index] — Equip the selected class and enter the match")
-                .arg(crate::StaticCompleter::new(presets)),
-        );
-    }
-    if registry.resolve("unlock").is_none() {
-        registry.register(
-            crate::CommandSpec::new("unlock")
-                .usage("unlock <all|reset> — save maximum unlocks or reset progression (main menu)")
-                .arg(crate::StaticCompleter::new(["all", "reset"])),
-        );
-    }
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("spawn")
+            .usage("spawn [name|index] — Equip the selected class and enter the match")
+            .arg(crate::StaticCompleter::new(presets)),
+    );
+    register_if_absent(
+        registry,
+        crate::CommandSpec::new("unlock")
+            .usage("unlock <all|reset> — save maximum unlocks or reset progression (main menu)")
+            .arg(crate::StaticCompleter::new(["all", "reset"])),
+    );
     crate::weapon_dispatch::register_weapon_commands(registry, weapon_completions);
     crate::debug_move::register_debug_move_commands(registry);
     crate::cinematic::register(registry);
-    binds.apply_defaults();
 
     let maps = asset_transport::games_root()
         .map(|root| asset_transport::list_mp_maps(&root))
@@ -1198,9 +1188,8 @@ fn clear_scrollback_selection(state: &mut ConsoleState) {
     state.scroll_gesture = false;
 }
 
-fn world_is_torn(has_world: Option<&frame::LifecycleState>, scene: Option<&WorldScene>) -> bool {
-    !has_world.is_some_and(|h| h.scope == frame::MatchScope::Live)
-        && !scene.is_some_and(|s| s.spawned)
+fn world_is_torn(has_world: &frame::LifecycleState, scene: Option<&WorldScene>) -> bool {
+    has_world.scope != frame::MatchScope::Live && !scene.is_some_and(|s| s.spawned)
 }
 
 fn promote_interactive_interrupt(
@@ -1263,27 +1252,25 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
     let console_state = &mut console.state;
     let settings = &console.settings;
     let scene = d.frontend.world_scene.as_ref();
-    let screen = Some(&d.frame.screen);
-    let class_phase = Some(&d.ui.class_select_phase);
-    let class_status = Some(&d.ui.class_select_status);
-    let player_data = Some(d.session.local_player_data.get());
-    let has_world = Some(&d.frame.lifecycle);
-    let ambient_booted = Some(&d.audio.map_ambient_booted);
-    let presented = Some(&d.net.presented);
+    let screen = &d.frame.screen;
+    let class_phase = &d.ui.class_select_phase;
+    let class_status = &d.ui.class_select_status;
+    let player_data = d.session.local_player_data.get();
+    let has_world = &d.frame.lifecycle;
+    let ambient_booted = &d.audio.map_ambient_booted;
+    let presented = &d.net.presented;
     let authority = d.net.authority_world.as_ref();
-    let clock = Some(&d.net.authority_clock);
-    let adopted = Some(&d.net.last_adopted);
-    let client_clock = Some(&d.net.client_clock);
-    let local = Some(&d.net.local_present_client);
+    let clock = &d.net.authority_clock;
+    let adopted = &d.net.last_adopted;
+    let client_clock = &d.net.client_clock;
+    let local = &d.net.local_present_client;
     let mark_sequence = &mut console.mark_sequence;
     let headless = d.frame.headless;
     let capacity = settings.log_capacity;
     let world_up = if headless {
-        has_world
-            .as_ref()
-            .is_some_and(|h| h.scope == frame::MatchScope::Live)
+        has_world.scope == frame::MatchScope::Live
     } else {
-        scene.as_ref().is_some_and(|s| s.spawned)
+        scene.is_some_and(|s| s.spawned)
     };
 
     let waiting = dispatch.hold.is_some();
@@ -1310,12 +1297,8 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
         .hold
         .as_ref()
         .is_some_and(|hold| matches!(hold.until, WaitKind::Spawn))
-        && class_phase
-            .as_ref()
-            .is_some_and(|phase| !phase.is_pending());
-    if spawn_refusal
-        && let Some(reason) = class_status.as_ref().and_then(|status| status.0.as_ref())
-    {
+        && !class_phase.is_pending();
+    if spawn_refusal && let Some(reason) = class_status.0.as_ref() {
         dispatch.release();
         let message = format!("spawn: refused — {reason}");
         diag::warn!(Console, "{message}");
@@ -1326,52 +1309,32 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             WaitKind::Seconds(secs) => (hold.elapsed >= *secs, "delay elapsed"),
             WaitKind::World => (world_up, "scene spawned"),
             WaitKind::Progression => (
-                player_data
-                    .as_ref()
-                    .is_some_and(|data| data.unlock_data_ready()),
+                player_data.unlock_data_ready(),
                 "native account content ready",
             ),
             WaitKind::Spawn => (
-                screen
-                    .as_ref()
-                    .is_some_and(|screen| matches!(**screen, frame::AppScreen::InGame))
-                    && class_phase.as_ref().is_none_or(|phase| !phase.is_pending()),
+                matches!(*screen, frame::AppScreen::InGame) && !class_phase.is_pending(),
                 "class equipped and screen InGame",
             ),
             WaitKind::SpawnAdmission(_) => (false, "class selection allowed"),
-            WaitKind::Torn => (
-                world_is_torn(has_world.as_deref(), scene.as_deref()),
-                "match torn down",
-            ),
-            WaitKind::Ambient => (
-                ambient_booted.as_ref().is_some_and(|booted| booted.0),
-                "MapAmbientBooted",
-            ),
+            WaitKind::Torn => (world_is_torn(has_world, scene), "match torn down"),
+            WaitKind::Ambient => (ambient_booted.0, "MapAmbientBooted"),
             WaitKind::Weapon(weapon) => (
                 presented
-                    .as_ref()
-                    .zip(local.as_ref())
-                    .is_some_and(|(presented, local)| {
-                        presented
-                            .player(local.0)
-                            .is_some_and(|player| player.weapon == *weapon)
-                    }),
+                    .player(local.0)
+                    .is_some_and(|player| player.weapon == *weapon),
                 "held weapon",
             ),
             WaitKind::Move(pose) => (
-                presented.as_ref().is_some_and(|presented| {
-                    crate::debug_move::presented_matches_move(presented, *pose)
-                }),
+                crate::debug_move::presented_matches_move(presented, *pose),
                 "presented move target",
             ),
             WaitKind::Playing => (
-                authority
-                    .as_ref()
-                    .is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
+                authority.is_some_and(|world| world.0.phase() == sim::MatchPhase::Playing),
                 "match Playing",
             ),
             WaitKind::FinalKillcam => (
-                authority.as_ref().is_some_and(|world| {
+                authority.is_some_and(|world| {
                     world.0.input_program().is_some_and(|run| {
                         run.final_killcams.iter().any(|cam| {
                             cam.client == run.program.client
@@ -1389,7 +1352,6 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
             ),
             WaitKind::Alive(client, life) => (
                 authority
-                    .as_ref()
                     .and_then(|world| world.0.client_meta(*client))
                     .is_some_and(|meta| {
                         meta.lifecycle == sim::ClientLifecycle::Alive && meta.life_sequence != *life
@@ -1397,18 +1359,14 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 "newer life Alive",
             ),
             WaitKind::Ticks(until) => (
-                clock
-                    .as_ref()
-                    .is_some_and(|clock| clock.tick.wrapping_sub(*until) < u32::MAX / 2),
+                clock.tick.wrapping_sub(*until) < u32::MAX / 2,
                 "authority tick reached",
             ),
             WaitKind::Take(ms) => (
                 authority
-                    .as_ref()
                     .and_then(|world| world.0.input_program())
                     .and_then(|run| run.start_tick)
-                    .zip(clock.as_ref())
-                    .is_some_and(|(start, clock)| {
+                    .is_some_and(|start| {
                         u64::from(clock.tick.saturating_sub(start.0)) * 50 >= *ms as u64
                     }),
                 "input program time reached",
@@ -1506,12 +1464,12 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
                 .map(|bytes| format!(" rss_mib={}", bytes >> 20))
                 .unwrap_or(String::new());
             let facts = mark_match_facts(
-                authority.as_deref(),
-                clock.as_deref(),
-                presented.as_deref(),
-                local.as_deref(),
-                adopted.as_deref(),
-                client_clock.as_deref(),
+                authority,
+                clock,
+                presented,
+                local,
+                adopted,
+                client_clock,
             );
             let line = format!(
                 "benchmark-mark: pid={} seq={} ns={ns} label={label}{rss}{facts}",
@@ -1531,14 +1489,7 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
         }
         if command.name == "wait" {
             match parse_wait_args(&command.args) {
-                WaitKind::Ticks(n) => match clock.as_ref() {
-                    Some(clock) => dispatch.wait(WaitKind::Ticks(clock.tick.wrapping_add(n))),
-                    None => {
-                        let message = format!("wait: {n}t needs an authority clock; not holding");
-                        diag::warn!(Console, "{message}");
-                        console_state.echo(message, capacity);
-                    }
-                },
+                WaitKind::Ticks(n) => dispatch.wait(WaitKind::Ticks(clock.tick.wrapping_add(n))),
                 WaitKind::Seconds(secs) if secs <= 0.0 || !secs.is_finite() => {}
                 until => dispatch.wait(until),
             }
@@ -1550,17 +1501,14 @@ fn dispatch_console_command(d: &mut ConsoleDeps<'_>, console: &mut ConsoleDomain
 
 fn mark_match_facts(
     authority: Option<&net::AuthorityWorld>,
-    clock: Option<&net::AuthorityClock>,
-    presented: Option<&PresentedSnapshot>,
-    local: Option<&net::LocalPresentClient>,
-    adopted: Option<&net::LastAdoptedSnapshot>,
-    client_clock: Option<&net::ClientClock>,
+    clock: &net::AuthorityClock,
+    presented: &PresentedSnapshot,
+    local: &net::LocalPresentClient,
+    adopted: &net::LastAdoptedSnapshot,
+    client_clock: &net::ClientClock,
 ) -> String {
     let Some(authority) = authority else {
-        let Some(snapshot) = adopted
-            .and_then(net::LastAdoptedSnapshot::next)
-            .or_else(|| presented.and_then(PresentedSnapshot::snapshot))
-        else {
+        let Some(snapshot) = adopted.next().or_else(|| presented.snapshot()) else {
             return String::new();
         };
         let mut out = format!(
@@ -1568,26 +1516,19 @@ fn mark_match_facts(
             snapshot.tick.0,
             snapshot.players.len()
         );
-        if let Some(presented_tick) = presented
-            .and_then(PresentedSnapshot::snapshot)
-            .map(|s| s.tick.0)
-        {
+        if let Some(presented_tick) = presented.snapshot().map(|s| s.tick.0) {
             out.push_str(&format!(" presented_tick={presented_tick}"));
         }
-        if let Some(clock) = client_clock {
-            out.push_str(&format!(" clock_debt_ms={:.2}", clock.debt_ms()));
+        out.push_str(&format!(" clock_debt_ms={:.2}", client_clock.debt_ms()));
+        out.push_str(&format!(" local_id={}", local.0.0));
+        if let Some(meta) = snapshot.meta.for_client(local.0) {
+            out.push_str(&format!(" local={:?}", meta.lifecycle));
         }
-        if let Some(local) = local {
-            out.push_str(&format!(" local_id={}", local.0.0));
-            if let Some(meta) = snapshot.meta.for_client(local.0) {
-                out.push_str(&format!(" local={:?}", meta.lifecycle));
-            }
-            if let Some((_, ps)) = snapshot.players.iter().find(|(id, _)| *id == local.0) {
-                out.push_str(&format!(
-                    " origin={:.1},{:.1},{:.1} yaw={:.1}",
-                    ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[1]
-                ));
-            }
+        if let Some((_, ps)) = snapshot.players.iter().find(|(id, _)| *id == local.0) {
+            out.push_str(&format!(
+                " origin={:.1},{:.1},{:.1} yaw={:.1}",
+                ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[1]
+            ));
         }
         return out;
     };
@@ -1599,39 +1540,37 @@ fn mark_match_facts(
     let kills: i32 = board.iter().map(|(_, m)| m.kills).sum();
     let deaths: i32 = board.iter().map(|(_, m)| m.deaths).sum();
     let mut out = format!(
-        " tick={} clients={} alive={alive} kills={kills} deaths={deaths}",
-        clock.map(|c| c.tick).unwrap_or(0),
-        board.len()
+        " tick={} clients={} alive={alive} kills={kills} deaths={deaths} local_id={}",
+        clock.tick,
+        board.len(),
+        local.0.0,
     );
-    if let Some(local) = local {
-        out.push_str(&format!(" local_id={}", local.0.0));
-        for (id, meta) in &board {
-            out.push_str(&format!(
-                " client{}_cmds={} client{}_path={:.1}",
-                id.0, meta.input_receipt.applied_cmds, id.0, meta.input_receipt.path_units
-            ));
-        }
-        let meta = authority.0.client_meta(local.0);
-        let life = meta
-            .map(|m| format!("{:?}", m.lifecycle))
-            .unwrap_or_else(|| "absent".into());
-        out.push_str(&format!(" local={life}"));
-        if let Some(meta) = meta {
-            out.push_str(&format!(
-                " local_life={} local_deaths={} local_cmds={} local_moving_cmds={} local_path={:.1}",
-                meta.life_sequence.0,
-                meta.deaths,
-                meta.input_receipt.applied_cmds,
-                meta.input_receipt.moving_cmds,
-                meta.input_receipt.path_units
-            ));
-        }
-        if let Some(ps) = presented.and_then(|p| p.alive_player(local.0)) {
-            out.push_str(&format!(
-                " origin={:.1},{:.1},{:.1} yaw={:.1}",
-                ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[1]
-            ));
-        }
+    for (id, meta) in &board {
+        out.push_str(&format!(
+            " client{}_cmds={} client{}_path={:.1}",
+            id.0, meta.input_receipt.applied_cmds, id.0, meta.input_receipt.path_units
+        ));
+    }
+    let meta = authority.0.client_meta(local.0);
+    let life = meta
+        .map(|m| format!("{:?}", m.lifecycle))
+        .unwrap_or_else(|| "absent".into());
+    out.push_str(&format!(" local={life}"));
+    if let Some(meta) = meta {
+        out.push_str(&format!(
+            " local_life={} local_deaths={} local_cmds={} local_moving_cmds={} local_path={:.1}",
+            meta.life_sequence.0,
+            meta.deaths,
+            meta.input_receipt.applied_cmds,
+            meta.input_receipt.moving_cmds,
+            meta.input_receipt.path_units
+        ));
+    }
+    if let Some(ps) = presented.alive_player(local.0) {
+        out.push_str(&format!(
+            " origin={:.1},{:.1},{:.1} yaw={:.1}",
+            ps.origin[0], ps.origin[1], ps.origin[2], ps.viewangles[1]
+        ));
     }
     out
 }

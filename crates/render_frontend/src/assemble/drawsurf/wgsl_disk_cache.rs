@@ -93,24 +93,9 @@ pub fn flush_and_release_pack() {
 pub fn load(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8]) -> Option<CompiledPassWgsl> {
     let hash = cache_hash(pair, owner, backend_key);
     ensure_pack_loaded();
-    {
-        let guard = PACK_MAP.read().unwrap_or_else(|p| p.into_inner());
-        if let Some(bytes) = guard.as_ref().and_then(|m| m.get(hash))
-            && let Some(module) = decode(bytes)
-        {
-            HIT.fetch_add(1, Ordering::Relaxed);
-            return Some(module);
-        }
-    }
-    let key = format!("{hash:016x}");
-    let started = std::time::Instant::now();
-    let bytes = assets::cache_get("wgsl", &key)?;
-    IO_NS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    let bytes: CookedRows<u8> = bytes.into();
-    let module = decode(bytes.clone())?;
-    if let Ok(mut add) = PACK_ADDITIONS.lock() {
-        add.push((hash, bytes));
-    }
+    let guard = PACK_MAP.read().unwrap_or_else(|p| p.into_inner());
+    let bytes = guard.as_ref().and_then(|m| m.get(hash))?;
+    let module = decode(bytes)?;
     HIT.fetch_add(1, Ordering::Relaxed);
     Some(module)
 }
@@ -118,16 +103,10 @@ pub fn load(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8]) -> Option<
 pub fn store(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8], module: &PassWgsl) {
     MISS.fetch_add(1, Ordering::Relaxed);
     let hash = cache_hash(pair, owner, backend_key);
-    let key = format!("{hash:016x}");
     let bytes: CookedRows<u8> = encode(module).into();
     if let Ok(mut add) = PACK_ADDITIONS.lock() {
-        add.push((hash, bytes.clone()));
+        add.push((hash, bytes));
     }
-    let started = std::time::Instant::now();
-    if let Err(error) = assets::cache_put("wgsl", &key, &bytes) {
-        diag::warn!(World, "wgsl cache store {key}: {error}");
-    }
-    IO_NS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
 }
 
 fn cache_hash(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8]) -> u64 {

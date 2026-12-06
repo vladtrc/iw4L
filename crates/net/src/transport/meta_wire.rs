@@ -579,32 +579,24 @@ wire_struct!(sim::ScriptControls {
     switch_to,
 });
 
-impl Wire for sim::RemoteMissile {
-    fn put(&self, out: &mut WireWriter) {
-        self.projectile.put(out);
-        self.entnum.put(out);
-        self.angles.put(out);
-        out.put_u8(
-            u8::from(self.armed) | (u8::from(self.boosted) << 1) | (u8::from(self.attack) << 2),
-        );
-        out.put_i32(self.unlink_at_ms.unwrap_or(i32::MIN));
+struct SentinelI32Min;
+
+impl Via<Option<i32>> for SentinelI32Min {
+    fn put(value: &Option<i32>, out: &mut WireWriter) {
+        out.put_i32(value.unwrap_or(i32::MIN));
     }
-    fn get(input: &mut WireReader<'_>) -> Result<Self, WireError> {
-        let projectile = Wire::get(input)?;
-        let entnum = Wire::get(input)?;
-        let angles = Wire::get(input)?;
-        let flags = input.get_u8()?;
-        Ok(Self {
-            projectile,
-            entnum,
-            angles,
-            armed: flags & 1 != 0,
-            boosted: flags & 2 != 0,
-            attack: flags & 4 != 0,
-            unlink_at_ms: Some(input.get_i32()?).filter(|&ms| ms != i32::MIN),
-        })
+    fn get(input: &mut WireReader<'_>) -> Result<Option<i32>, WireError> {
+        Ok(Some(input.get_i32()?).filter(|&ms| ms != i32::MIN))
     }
 }
+
+wire_struct!(sim::RemoteMissile {
+    projectile,
+    entnum,
+    angles,
+    bits(armed, boosted, attack),
+    unlink_at_ms: SentinelI32Min,
+});
 
 wire_struct!(sim::LinkedWeaponView {
     entity_num,
@@ -702,230 +694,219 @@ impl Via<Option<sim::ShieldAttachment>> for ShieldWire {
     }
 }
 
-impl Wire for ClientSnapshotMeta {
-    fn put(&self, out: &mut WireWriter) {
-        let carry = &self.weapon_carry;
-        self.equipped_class.put(out);
-        self.class_refusal.put(out);
-        self.controls.put(out);
-        out.put_u8(match self.killcam_hud {
+struct KillcamHudWire;
+
+impl Via<Option<sim::KillcamHud>> for KillcamHudWire {
+    fn put(value: &Option<sim::KillcamHud>, out: &mut WireWriter) {
+        out.put_u8(match value {
             None => 0,
             Some(hud) => 1 + u8::from(hud.final_kill),
         });
-        self.lifecycle.put(out);
-        self.life_sequence.put(out);
-        self.item_use_spawn_ms.put(out);
-        self.item_use_entity.put(out);
-        self.item_use_press_ms.put(out);
-        carry.ammo_clip.put(out);
-        carry.ammo_stock.put(out);
-        self.score.put(out);
-        self.kills.put(out);
-        self.deaths.put(out);
-        self.kill_streak.put(out);
-        out.put_u8(self.radar.wire_tag());
-        self.radar_blocked.put(out);
-        self.remote_missile.put(out);
-        self.linked_weapon_view.put(out);
-        self.loadout.put(out);
-        carry.ammo_by_weapon.put(out);
-        Len8::put(&carry.taped_mag_spent, out);
-        carry.weapon_shot_count.put(out);
-        out.put_u8(u8::from(carry.burst_latch) | (u8::from(carry.burst_latch_secondary) << 1));
-        out.put_u8(
-            u8::from(carry.rechamber_pending) | (u8::from(carry.rechamber_pending_secondary) << 1),
-        );
-        carry.pending_brass.put(out);
-        self.god_mode.put(out);
-        self.dead_since_tick.put(out);
-        ShieldWire::put(&self.shield, out);
-        put_shield_collision(out, self.shield_collision.as_ref());
-        self.look_at_killer_yaw.put(out);
-        Bytes::put(&self.name, out);
-        put_hud_bank(out, &self.hud_archival);
-        put_hud_bank(out, &self.hud_current);
-        self.ffa_team.put(out);
-        self.client_state_team.put(out);
-        self.viewmodel.put(out);
-        self.actor_overlay.is_some().put(out);
-        if let Some(overlay) = &self.actor_overlay {
-            overlay.entity.put(out);
-            overlay.name.put(out);
-            overlay.description.put(out);
-            overlay.hostile.put(out);
-        }
-        self.rank.put(out);
-        self.prestige.put(out);
-        self.player_card_icon.put(out);
-        self.player_card_title.put(out);
-        self.player_card_nameplate.put(out);
-        self.client_dvars.put(out);
-        ShockWire::put(&self.shellshock, out);
-        let effects = &self.view_effects;
-        effects.naked_vision.put(out);
-        effects.thermal_vision.put(out);
-        effects.missile_vision.put(out);
-        effects.night_vision.put(out);
-        effects.pain_vision.put(out);
-        effects.blur.put(out);
-        effects.depth_of_field.put(out);
-        effects.water_sheeting.put(out);
-        debug_assert!(self.menu_commands.len() <= sim::MENU_COMMAND_TAIL);
-        Len8::put(&self.menu_commands, out);
-        self.location_selection.put(out);
-        self.weapon_lock.put(out);
     }
-
-    fn get(input: &mut WireReader<'_>) -> Result<Self, WireError> {
-        let equipped_class = Wire::get(input)?;
-        let class_refusal = Wire::get(input)?;
-        let controls = Wire::get(input)?;
-        let killcam_hud = match input.get_u8()? {
-            0 => None,
-            tag @ (1 | 2) => Some(sim::KillcamHud {
+    fn get(input: &mut WireReader<'_>) -> Result<Option<sim::KillcamHud>, WireError> {
+        match input.get_u8()? {
+            0 => Ok(None),
+            tag @ (1 | 2) => Ok(Some(sim::KillcamHud {
                 final_kill: tag == 2,
-            }),
-            _ => return Err(WireError::Malformed("bad killcam HUD tag")),
-        };
-        let lifecycle = Wire::get(input)?;
-        let life_sequence = Wire::get(input)?;
-        let item_use_spawn_ms = Wire::get(input)?;
-        let item_use_entity = Wire::get(input)?;
-        let item_use_press_ms = Wire::get(input)?;
-        let ammo_clip = Wire::get(input)?;
-        let ammo_stock = Wire::get(input)?;
-        let score = Wire::get(input)?;
-        let kills = Wire::get(input)?;
-        let deaths = Wire::get(input)?;
-        let kill_streak = Wire::get(input)?;
-        let radar = sim::RadarMode::from_wire_tag(input.get_u8()?)
-            .ok_or(WireError::Malformed("bad radar mode"))?;
-        let radar_blocked = Wire::get(input)?;
-        let remote_missile = Wire::get(input)?;
-        let linked_weapon_view = Wire::get(input)?;
-        let loadout = Wire::get(input)?;
-        let ammo_by_weapon = Wire::get(input)?;
-        let taped_mag_spent = Len8::get(input)?;
-        let weapon_shot_count = Wire::get(input)?;
-        let burst_latch_hands = input.get_u8()?;
-        let rechamber_pending_hands = input.get_u8()?;
-        let pending_brass = Wire::get(input)?;
-        let god_mode = Wire::get(input)?;
-        let dead_since_tick = Wire::get(input)?;
-        let shield = ShieldWire::get(input)?;
-        let shield_collision = get_shield_collision(input, shield.is_some())?;
-        let look_at_killer_yaw = Wire::get(input)?;
-        let name = Bytes::get(input)?;
-        let hud_archival = get_hud_bank(input)?;
-        let hud_current = get_hud_bank(input)?;
-        let ffa_team = Wire::get(input)?;
-        let client_state_team = Wire::get(input)?;
-        let viewmodel = Wire::get(input)?;
-        let actor_overlay = if bool::get(input)? {
-            let entity = u16::get(input)?;
-            if entity >= (playerstate_iw4::ENTITYNUM_NONE - 1) as u16 {
-                return Err(WireError::Malformed("invalid actor overlay entity"));
-            }
-            Some(sim::ActorOverlay {
-                entity,
-                name: Wire::get(input)?,
-                description: Wire::get(input)?,
-                hostile: Wire::get(input)?,
-            })
-        } else {
-            None
-        };
-        let rank = Wire::get(input)?;
-        let prestige = Wire::get(input)?;
-        let player_card_icon = Wire::get(input)?;
-        let player_card_title = Wire::get(input)?;
-        let player_card_nameplate = Wire::get(input)?;
-        let client_dvars = Wire::get(input)?;
-        let shellshock = ShockWire::get(input)?;
-        let view_effects = sim::ViewEffects {
-            naked_vision: Wire::get(input)?,
-            thermal_vision: Wire::get(input)?,
-            missile_vision: Wire::get(input)?,
-            night_vision: Wire::get(input)?,
-            pain_vision: Wire::get(input)?,
-            blur: Wire::get(input)?,
-            depth_of_field: Wire::get(input)?,
-            water_sheeting: Wire::get(input)?,
-        };
-        let menu_commands = Len8::get(input)?;
-        let location_selection = Wire::get(input)?;
-        let weapon_lock = Wire::get(input)?;
-        Ok(ClientSnapshotMeta {
-            weapon_carry: sim::WeaponCarry {
-                ammo_clip,
-                ammo_stock,
-                ammo_by_weapon,
-                taped_mag_spent,
-                weapon_shot_count,
-                burst_latch: burst_latch_hands & 1 != 0,
-                burst_latch_secondary: burst_latch_hands & 2 != 0,
-                rechamber_pending: rechamber_pending_hands & 1 != 0,
-                rechamber_pending_secondary: rechamber_pending_hands & 2 != 0,
-                pending_brass,
-            },
-            equipped_class,
-            class_refusal,
-            god_mode,
-            controls,
-            weapon_lock,
-            killcam_hud,
-            lifecycle,
-            loadout,
-            life_sequence,
-            item_use_spawn_ms,
-            item_use_entity,
-            item_use_press_ms,
-            score,
-            kills,
-            deaths,
-            kill_streak,
-            radar,
-            radar_blocked,
-            remote_missile,
-            linked_weapon_view,
-            dead_since_tick,
-            shield,
-            shield_collision,
-            look_at_killer_yaw,
-            name,
-            hud_archival,
-            hud_current,
-            ffa_team,
-            client_state_team,
-            viewmodel,
-            actor_overlay,
-            rank,
-            prestige,
-            player_card_icon,
-            player_card_title,
-            player_card_nameplate,
-            client_dvars,
-            shellshock,
-            view_effects,
-            menu_commands,
-            location_selection,
-        })
+            })),
+            _ => Err(WireError::Malformed("bad killcam HUD tag")),
+        }
     }
 }
 
-fn put_shield_collision(out: &mut WireWriter, collision: Option<&sim::ShieldCarrierCollision>) {
-    let bones = collision.map_or(&[][..], |collision| collision.bones.as_slice());
-    put_len::<u16>(bones.len(), out);
-    let Some(collision) = collision.filter(|_| !bones.is_empty()) else {
-        return;
+struct RadarModeWire;
+
+impl Via<sim::RadarMode> for RadarModeWire {
+    fn put(value: &sim::RadarMode, out: &mut WireWriter) {
+        out.put_u8(value.wire_tag());
+    }
+    fn get(input: &mut WireReader<'_>) -> Result<sim::RadarMode, WireError> {
+        sim::RadarMode::from_wire_tag(input.get_u8()?).ok_or(WireError::Malformed("bad radar mode"))
+    }
+}
+
+struct MenuCommandsWire;
+
+impl Via<Vec<sim::MenuCommand>> for MenuCommandsWire {
+    fn put(value: &Vec<sim::MenuCommand>, out: &mut WireWriter) {
+        debug_assert!(value.len() <= sim::MENU_COMMAND_TAIL);
+        Len8::put(value, out);
+    }
+    fn get(input: &mut WireReader<'_>) -> Result<Vec<sim::MenuCommand>, WireError> {
+        Len8::get(input)
+    }
+}
+
+wire_struct!(sim::ActorOverlay {
+    entity,
+    name,
+    description,
+    hostile,
+} check |overlay: &sim::ActorOverlay| {
+    overlay.entity < (playerstate_iw4::ENTITYNUM_NONE - 1) as u16
+} => "invalid actor overlay entity";);
+
+wire_struct!(sim::ViewEffects {
+    naked_vision,
+    thermal_vision,
+    missile_vision,
+    night_vision,
+    pain_vision,
+    blur,
+    depth_of_field,
+    water_sheeting,
+});
+
+macro_rules! wire_client_meta {
+    ($( $entry:tt ),* $(,)?) => {
+        impl Wire for ClientSnapshotMeta {
+            fn put(&self, out: &mut WireWriter) {
+                $( wire_client_meta!(@put self, out; $entry); )*
+            }
+            fn get(input: &mut WireReader<'_>) -> Result<Self, WireError> {
+                let mut value = ClientSnapshotMeta::default();
+                $( wire_client_meta!(@get value, input; $entry); )*
+                if value.shield_collision.is_some() && value.shield.is_none() {
+                    return Err(WireError::Malformed("bad shield collision count"));
+                }
+                Ok(value)
+            }
+        }
     };
-    collision.normal.put(out);
-    for bone in bones {
-        bone.bone.put(out);
-        bone.part_classification.put(out);
-        bone.center.put(out);
-        bone.axes.put(out);
-        bone.half_size.put(out);
+    (@put $self:ident, $out:ident; (carry.bits($a:ident, $b:ident))) => {
+        $out.put_u8(u8::from($self.weapon_carry.$a) | (u8::from($self.weapon_carry.$b) << 1));
+    };
+    (@put $self:ident, $out:ident; (carry.$field:ident $(: $via:ty)?)) => {
+        super::codec::wire_field_put!(&$self.weapon_carry.$field, $out $(, $via)?);
+    };
+    (@put $self:ident, $out:ident; ($field:ident : $via:ty)) => {
+        super::codec::wire_field_put!(&$self.$field, $out, $via);
+    };
+    (@put $self:ident, $out:ident; $field:ident) => {
+        super::codec::wire_field_put!(&$self.$field, $out);
+    };
+    (@get $value:ident, $input:ident; (carry.bits($a:ident, $b:ident))) => {
+        let bits = $input.get_u8()?;
+        $value.weapon_carry.$a = bits & 1 != 0;
+        $value.weapon_carry.$b = bits & 2 != 0;
+    };
+    (@get $value:ident, $input:ident; (carry.$field:ident $(: $via:ty)?)) => {
+        $value.weapon_carry.$field = super::codec::wire_field_get!($input $(, $via)?);
+    };
+    (@get $value:ident, $input:ident; ($field:ident : $via:ty)) => {
+        $value.$field = super::codec::wire_field_get!($input, $via);
+    };
+    (@get $value:ident, $input:ident; $field:ident) => {
+        $value.$field = super::codec::wire_field_get!($input);
+    };
+}
+
+wire_client_meta!(
+    equipped_class,
+    class_refusal,
+    controls,
+    (killcam_hud: KillcamHudWire),
+    lifecycle,
+    life_sequence,
+    item_use_spawn_ms,
+    item_use_entity,
+    item_use_press_ms,
+    (carry.ammo_clip),
+    (carry.ammo_stock),
+    score,
+    kills,
+    deaths,
+    kill_streak,
+    (radar: RadarModeWire),
+    radar_blocked,
+    remote_missile,
+    linked_weapon_view,
+    loadout,
+    (carry.ammo_by_weapon),
+    (carry.taped_mag_spent: Len8),
+    (carry.weapon_shot_count),
+    (carry.bits(burst_latch, burst_latch_secondary)),
+    (carry.bits(rechamber_pending, rechamber_pending_secondary)),
+    (carry.pending_brass),
+    god_mode,
+    dead_since_tick,
+    (shield: ShieldWire),
+    (shield_collision: ShieldCollisionWire),
+    look_at_killer_yaw,
+    (name: Bytes),
+    (hud_archival: HudBankWire),
+    (hud_current: HudBankWire),
+    ffa_team,
+    client_state_team,
+    viewmodel,
+    actor_overlay,
+    rank,
+    prestige,
+    player_card_icon,
+    player_card_title,
+    player_card_nameplate,
+    client_dvars,
+    (shellshock: ShockWire),
+    view_effects,
+    (menu_commands: MenuCommandsWire),
+    location_selection,
+    weapon_lock,
+);
+
+struct ShieldCollisionWire;
+
+impl Via<Option<sim::ShieldCarrierCollision>> for ShieldCollisionWire {
+    fn put(value: &Option<sim::ShieldCarrierCollision>, out: &mut WireWriter) {
+        let bones = value.as_ref().map_or(&[][..], |c| c.bones.as_slice());
+        put_len::<u16>(bones.len(), out);
+        let Some(collision) = value.as_ref().filter(|_| !bones.is_empty()) else {
+            return;
+        };
+        collision.normal.put(out);
+        for bone in bones {
+            bone.bone.put(out);
+            bone.part_classification.put(out);
+            bone.center.put(out);
+            bone.axes.put(out);
+            bone.half_size.put(out);
+        }
+    }
+
+    fn get(input: &mut WireReader<'_>) -> Result<Option<sim::ShieldCarrierCollision>, WireError> {
+        let count = usize::from(input.get_u16()?);
+        if count > 256 {
+            return Err(WireError::Malformed("bad shield collision count"));
+        }
+        if count == 0 {
+            return Ok(None);
+        }
+        let normal = get_shield_vector(input)?;
+        let mut bones = Vec::with_capacity(count);
+        for _ in 0..count {
+            let bone = input.get_u16()?;
+            let part_classification = input.get_u8()?;
+            if part_classification > 19 {
+                return Err(WireError::Malformed("bad shield carrier hit location"));
+            }
+            let center = get_shield_vector(input)?;
+            let axes = [
+                get_shield_vector(input)?,
+                get_shield_vector(input)?,
+                get_shield_vector(input)?,
+            ];
+            let half_size = get_shield_vector(input)?;
+            if half_size.iter().any(|v| *v < 0.0) {
+                return Err(WireError::Malformed("negative shield collision size"));
+            }
+            bones.push(xmodel_runtime::CollisionBone {
+                bone,
+                part_classification,
+                center,
+                axes,
+                half_size,
+            });
+        }
+        Ok(Some(sim::ShieldCarrierCollision { normal, bones }))
     }
 }
 
@@ -936,46 +917,6 @@ fn get_shield_vector(input: &mut WireReader<'_>) -> Result<[f32; 3], WireError> 
     } else {
         Err(WireError::Malformed("nonfinite shield collision"))
     }
-}
-
-fn get_shield_collision(
-    input: &mut WireReader<'_>,
-    shielded: bool,
-) -> Result<Option<sim::ShieldCarrierCollision>, WireError> {
-    let count = usize::from(input.get_u16()?);
-    if count > 256 || (count != 0 && !shielded) {
-        return Err(WireError::Malformed("bad shield collision count"));
-    }
-    if count == 0 {
-        return Ok(None);
-    }
-    let normal = get_shield_vector(input)?;
-    let mut bones = Vec::with_capacity(count);
-    for _ in 0..count {
-        let bone = input.get_u16()?;
-        let part_classification = input.get_u8()?;
-        if part_classification > 19 {
-            return Err(WireError::Malformed("bad shield carrier hit location"));
-        }
-        let center = get_shield_vector(input)?;
-        let axes = [
-            get_shield_vector(input)?,
-            get_shield_vector(input)?,
-            get_shield_vector(input)?,
-        ];
-        let half_size = get_shield_vector(input)?;
-        if half_size.iter().any(|v| *v < 0.0) {
-            return Err(WireError::Malformed("negative shield collision size"));
-        }
-        bones.push(xmodel_runtime::CollisionBone {
-            bone,
-            part_classification,
-            center,
-            axes,
-            half_size,
-        });
-    }
-    Ok(Some(sim::ShieldCarrierCollision { normal, bones }))
 }
 
 struct ShockWire;
@@ -1073,20 +1014,24 @@ impl Via<Option<hud_iw4::ShockParams>> for ShockWire {
     }
 }
 
-fn put_hud_bank(out: &mut WireWriter, bank: &[hud_iw4::HudElem]) {
-    let bank = &bank[..bank.len().min(hud_iw4::HUDELEM_BANK_CAPACITY)];
-    put_len::<u8>(bank.len(), out);
-    for elem in bank {
-        elem.put(out);
-    }
-}
+struct HudBankWire;
 
-fn get_hud_bank(input: &mut WireReader<'_>) -> Result<Vec<hud_iw4::HudElem>, WireError> {
-    let bank: Vec<hud_iw4::HudElem> = Len8::get(input)?;
-    if bank.len() > hud_iw4::HUDELEM_BANK_CAPACITY {
-        return Err(WireError::Malformed("hud bank longer than 31"));
+impl Via<Vec<hud_iw4::HudElem>> for HudBankWire {
+    fn put(value: &Vec<hud_iw4::HudElem>, out: &mut WireWriter) {
+        let bank = &value[..value.len().min(hud_iw4::HUDELEM_BANK_CAPACITY)];
+        put_len::<u8>(bank.len(), out);
+        for elem in bank {
+            elem.put(out);
+        }
     }
-    Ok(bank)
+
+    fn get(input: &mut WireReader<'_>) -> Result<Vec<hud_iw4::HudElem>, WireError> {
+        let bank: Vec<hud_iw4::HudElem> = Len8::get(input)?;
+        if bank.len() > hud_iw4::HUDELEM_BANK_CAPACITY {
+            return Err(WireError::Malformed("hud bank longer than 31"));
+        }
+        Ok(bank)
+    }
 }
 
 wire_struct!(hud_iw4::HudElem {
@@ -1200,113 +1145,73 @@ impl Wire for PlayerCorpsePool {
     }
 }
 
-impl Wire for entity_iw4::EntityState {
-    fn put(&self, out: &mut WireWriter) {
-        self.number.put(out);
-        self.e_type.put(out);
-        self.e_flags.put(out);
-        self.tr_time.put(out);
-        self.tr_type.put(out);
-        self.tr_duration.put(out);
-        self.tr_delta.put(out);
-        self.tr_base.put(out);
-        self.apos_tr_time.put(out);
-        self.apos_tr_type.put(out);
-        self.apos_tr_duration.put(out);
-        self.apos_tr_delta.put(out);
-        self.apos_tr_base.put(out);
-        self.solid.put(out);
-        self.index.put(out);
-        self.launch_time().put(out);
-        self.client_num.put(out);
-        self.legs_anim.put(out);
-        self.torso_anim.put(out);
-        self.ground_entity_num.put(out);
-        self.event_sequence.put(out);
-        self.events.put(out);
-        self.event_parms.put(out);
-    }
+struct F32AsI32Bits;
 
-    fn get(input: &mut WireReader<'_>) -> Result<Self, WireError> {
-        Ok(Self {
-            number: Wire::get(input)?,
-            e_type: Wire::get(input)?,
-            e_flags: Wire::get(input)?,
-            tr_time: Wire::get(input)?,
-            tr_type: Wire::get(input)?,
-            tr_duration: Wire::get(input)?,
-            tr_delta: Wire::get(input)?,
-            tr_base: Wire::get(input)?,
-            apos_tr_time: Wire::get(input)?,
-            apos_tr_type: Wire::get(input)?,
-            apos_tr_duration: Wire::get(input)?,
-            apos_tr_delta: Wire::get(input)?,
-            apos_tr_base: Wire::get(input)?,
-            solid: Wire::get(input)?,
-            index: Wire::get(input)?,
-            cull_dist: f32::from_bits(i32::get(input)? as u32),
-            client_num: Wire::get(input)?,
-            legs_anim: Wire::get(input)?,
-            torso_anim: Wire::get(input)?,
-            ground_entity_num: Wire::get(input)?,
-            event_sequence: Wire::get(input)?,
-            events: Wire::get(input)?,
-            event_parms: Wire::get(input)?,
-            ..Self::default()
-        })
+impl Via<f32> for F32AsI32Bits {
+    fn put(value: &f32, out: &mut WireWriter) {
+        out.put_i32(value.to_bits() as i32);
+    }
+    fn get(input: &mut WireReader<'_>) -> Result<f32, WireError> {
+        Ok(f32::from_bits(input.get_i32()? as u32))
     }
 }
 
-impl Wire for sim::EntityBodyBounds {
-    fn put(&self, out: &mut WireWriter) {
-        self.midpoint.put(out);
-        self.half_size.put(out);
-        self.contents.put(out);
+wire_struct!(entity_iw4::EntityState {
+    number,
+    e_type,
+    e_flags,
+    tr_time,
+    tr_type,
+    tr_duration,
+    tr_delta,
+    tr_base,
+    apos_tr_time,
+    apos_tr_type,
+    apos_tr_duration,
+    apos_tr_delta,
+    apos_tr_base,
+    solid,
+    index,
+    cull_dist: F32AsI32Bits,
+    client_num,
+    legs_anim,
+    torso_anim,
+    ground_entity_num,
+    event_sequence,
+    events,
+    event_parms,
+} rest Self::default(););
+
+wire_struct!(sim::EntityBodyBounds {
+    midpoint,
+    half_size,
+    contents,
+} check |value: &sim::EntityBodyBounds| value.valid() => "entity body bounds";);
+
+struct KillCamModeWire;
+
+impl Via<Option<playerstate_iw4::KillCamMode>> for KillCamModeWire {
+    fn put(value: &Option<playerstate_iw4::KillCamMode>, out: &mut WireWriter) {
+        out.put_u8(value.map_or(0, |mode| mode.as_u8()));
     }
-    fn get(input: &mut WireReader<'_>) -> Result<Self, WireError> {
-        let value = Self {
-            midpoint: Wire::get(input)?,
-            half_size: Wire::get(input)?,
-            contents: Wire::get(input)?,
-        };
-        if !value.valid() {
-            return Err(WireError::Malformed("entity body bounds"));
+    fn get(input: &mut WireReader<'_>) -> Result<Option<playerstate_iw4::KillCamMode>, WireError> {
+        match input.get_u8()? {
+            0 => Ok(None),
+            1 => Ok(Some(playerstate_iw4::KillCamMode::Mode1Heli)),
+            6 => Ok(Some(playerstate_iw4::KillCamMode::Mode6Turret)),
+            _ => Err(WireError::Malformed("script mover camera")),
         }
-        Ok(value)
     }
 }
 
-impl Wire for sim::ScriptMoverGentity {
-    fn put(&self, out: &mut WireWriter) {
-        self.id.put(out);
-        self.nonsolid.put(out);
-        self.thermal_draw.put(out);
-        out.put_u8(self.killcam_camera.map_or(0, |mode| mode.as_u8()));
-        self.state.put(out);
-        self.body.put(out);
-    }
-
-    fn get(input: &mut WireReader<'_>) -> Result<Self, WireError> {
-        let id = Wire::get(input)?;
-        let nonsolid = Wire::get(input)?;
-        let thermal_draw = Wire::get(input)?;
-        let killcam_camera = match input.get_u8()? {
-            0 => None,
-            1 => Some(playerstate_iw4::KillCamMode::Mode1Heli),
-            6 => Some(playerstate_iw4::KillCamMode::Mode6Turret),
-            _ => return Err(WireError::Malformed("script mover camera")),
-        };
-        Ok(Self {
-            id,
-            state: Wire::get(input)?,
-            body: Wire::get(input)?,
-            killcam_camera,
-            thermal_draw,
-            nonsolid,
-            ..Default::default()
-        })
-    }
-}
+wire_struct!(sim::ScriptMoverGentity {
+    id,
+    nonsolid,
+    thermal_draw,
+    killcam_camera: KillCamModeWire,
+    state,
+    body,
+} rest Default::default(););
 
 wire_struct!(DroppedItemAmmo {
     entnum,

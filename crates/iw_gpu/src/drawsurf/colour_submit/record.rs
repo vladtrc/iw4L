@@ -72,6 +72,7 @@ impl ColourShadowRecorder<'_> {
         &mut self,
         bindings: &ColourPassBindings,
         geometry: &ExactColourGeometry,
+        skinned: RecordMesh<'_>,
         context: &mut RenderContext,
     ) -> shadow_prepare::ShadowSubmitResult {
         self.shadow_scratch.record(
@@ -83,7 +84,7 @@ impl ColourShadowRecorder<'_> {
                 table: &mut self.shadow_table,
                 context,
             },
-            &bindings.queue,
+            skinned,
             &self.shadow_arena,
             &self.spot_arena,
             &self.static_draws,
@@ -147,17 +148,15 @@ impl ColourPassRecorder<'_> {
         let colour = products.0.product(FrameProductKind::Colour);
         let light = products.0.product(FrameProductKind::Light);
         let emissive = products.0.product(FrameProductKind::Emissive);
-        let tess = self
-            .scratch
+        let tess = source
+            .geometry
             .upload_skinned(&bindings.device, &bindings.queue);
-        let smodel_skinned_vertex = tess.vertex.as_ref();
-        let smodel_skinned_index = tess.index.as_ref();
-        let smodel_skinned_vertex_lighting = tess.lighting.as_ref();
+        let skinned = tess.as_record_mesh();
         let shadow_prepare::ShadowSubmitResult {
             sun: sun_submit,
             spot: spot_submit,
             ..
-        } = shadow.record(&bindings, &source.geometry, context);
+        } = shadow.record(&bindings, &source.geometry, skinned, context);
         perf::counter!(
             "spot_shadow_cache_hit",
             "iw4l.render",
@@ -281,14 +280,7 @@ impl ColourPassRecorder<'_> {
                 device: bindings.device.wgpu_device(),
                 depth,
                 viewport: extracted_view.viewport.as_vec4().to_array(),
-                geometry: geometry::record_geometry(
-                    &source.geometry,
-                    RecordMesh {
-                        vertex: smodel_skinned_vertex,
-                        lighting: smodel_skinned_vertex_lighting,
-                        index: smodel_skinned_index,
-                    },
-                ),
+                geometry: geometry::record_geometry(&source.geometry, skinned),
                 indirect_args: self.indirect.buffer(),
                 compacted: None,
                 registry: &bindings.registry,

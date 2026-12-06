@@ -17,7 +17,7 @@ use super::{
     append_constant_span, as_u32, coalesce_indexed_runs, draw_spot_shadow_map,
     draw_sun_shadow_map_forced, encode, ensure_shadowmap_spot_targets, ensure_shadowmap_sun_target,
     exec_tables, geometry, overlay_packed_code_on_banks, prepare_constant_bases,
-    prim_args_from_world_flush, prim_args_u32_index_span, same_texture_slots, smodel_skinned,
+    prim_args_from_world_flush, prim_args_u32_index_span, same_texture_slots,
     texture_table_layout,
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
@@ -141,8 +141,6 @@ fn spot_shadow_cache_key(
 pub(crate) struct ShadowSubmitScratch {
     sun_exec: ShadowExecScratch,
     spot_exec: ShadowExecScratch,
-
-    skinned_tess: smodel_skinned::SmodelSkinnedTess,
 
     sun_prepared: PreparedSunWork,
     sun_indirect: super::sun_indirect::SunIndirect,
@@ -1153,7 +1151,6 @@ struct ShadowPrepareInput<'a> {
     queue: &'a NativeQueue,
     uploaded: &'a RuntimeUploadedImageRegistry,
     textures: &'a SharedShadowTextures,
-    skinned: &'a std::sync::Mutex<smodel_skinned::SmodelSkinnedTess>,
 }
 
 impl ShadowPrepareInput<'_> {
@@ -1217,8 +1214,6 @@ impl ShadowPrepareInput<'_> {
             },
             arena: None,
             run_pack: RunPackCache::default(),
-            skinned_tess: None,
-            skinned_shared: Some(self.skinned),
         };
         let target = ExactPrepareTarget {
             color: SHADOWMAP_SPOT_COLOR_FORMAT,
@@ -1693,8 +1688,6 @@ impl ShadowPrepareInput<'_> {
             },
             arena: None,
             run_pack: RunPackCache::default(),
-            skinned_tess: None,
-            skinned_shared: Some(self.skinned),
         };
         let mut miss = 0u32;
         let mut retry_n = 0u32;
@@ -2159,7 +2152,6 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
         slots: std::mem::take(&mut lane.binding_cache.textures),
         table: std::mem::take(&mut lane.shadow_table.0),
     });
-    let skinned = std::sync::Mutex::new(std::mem::take(&mut lane.scratch.skinned_tess));
     let input = ShadowPrepareInput {
         geometry: lane.geometry,
         pipeline: lane.pipeline,
@@ -2168,7 +2160,6 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
         queue: lane.queue,
         uploaded: lane.uploaded,
         textures: &textures,
-        skinned: &skinned,
     };
     let scratch = &mut *lane.scratch;
     frame::workers::compute_pool().in_place_scope(|scope| {
@@ -2202,9 +2193,6 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
         .expect("shadow texture tables are never poisoned");
     lane.binding_cache.textures = textures.slots;
     lane.shadow_table.0 = textures.table;
-    scratch.skinned_tess = skinned
-        .into_inner()
-        .expect("skinned static model cache is never poisoned");
 }
 
 impl ShadowmapSunArena {
@@ -2461,20 +2449,11 @@ impl ShadowSubmitScratch {
     pub(super) fn record(
         &mut self,
         mut recorder: ShadowRecorder<'_>,
-        queue: &NativeQueue,
+        skinned: encode::RecordMesh<'_>,
         sun_arena: &ShadowmapSunArena,
         spot_arena: &ShadowmapSpotArena,
         static_draws: &ResidentShadowStaticDraws,
     ) -> ShadowSubmitResult {
-        self.skinned_tess.upload(recorder.device, queue);
-        let vertex = self.skinned_tess.vertex_buffer().cloned();
-        let lighting = self.skinned_tess.vertex_lighting_buffer().cloned();
-        let index = self.skinned_tess.index_buffer().cloned();
-        let skinned = encode::RecordMesh {
-            vertex: vertex.as_ref(),
-            index: index.as_ref(),
-            lighting: lighting.as_ref(),
-        };
         let sun_prepared = std::mem::take(&mut self.sun_prepared);
         let spot_prepared = std::mem::take(&mut self.spot_prepared);
         let lists = std::array::from_fn(|pi| {
