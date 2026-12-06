@@ -7,11 +7,11 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Instant;
 
+use frame::collections::{HashMap, HashSet};
 use glam::prelude::*;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use gpu_core::timing::RecordDiagnostics;
 use render_contracts::FrameViewTarget as ViewTarget;
-use frame::collections::{HashMap, HashSet};
 use wgpu::{BindGroup, Buffer};
 use wgpu::{
     BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CompareFunction, DepthBiasState,
@@ -48,7 +48,6 @@ use super::shadowmap_sun_gpu::{
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, ShadowmapSunGpu,
     ensure_shadowmap_sun_target,
 };
-use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
 use super::smodel_cache_gpu::SmodelCacheGpu;
 use super::smodel_cached::{
     cached_lighting_location, cached_lighting_vertex_buffers, inject_cached_lighting_attribute,
@@ -59,6 +58,7 @@ use super::texture_table::{
     self, ExactTextureTable, SceneTextureTables, ShadowTextureTable, TableEpoch,
     TextureTableRefusal,
 };
+use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
 use crate::diag::render_frame_diag::{GPU_SPAN_COLOUR, GPU_SPAN_SPOT, GPU_SPAN_SUN};
 use crate::drawsurf::backend::{MaterialExecView, MaterialRunExecutor};
 use asset_iw4::{D3DCMP_ALWAYS, D3DCMP_EQUAL, D3DCMP_LESS, D3DCMP_LESSEQUAL};
@@ -1245,7 +1245,10 @@ fn world_pretess_dest_ib(
         Some(existing) if existing.size() >= need => existing,
         _ => device.wgpu_device().create_buffer(&BufferDescriptor {
             label: Some("iw4_world_pretess_dest_ib"),
-            size: need,
+            size: need
+                .next_power_of_two()
+                .min(device.limits().max_buffer_size)
+                .max(need),
             usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
@@ -2326,15 +2329,19 @@ fn build_colour_row_plan(
     work: &super::backend::ColourDrawListWork,
     world_run_surfs: &[u16],
     pretess: &CameraWorldPretess,
-) -> Vec<ColourRowPlan> {
+    rows: &mut Vec<ColourRowPlan>,
+    emitted: &mut Vec<bool>,
+) {
     let layout_epoch = pretess.layout_epoch();
     let skip_end = colour
         .ordered_draws
         .len()
         .saturating_add(light.ordered_draws.len())
         .saturating_add(emissive.ordered_draws.len());
-    let mut emitted = vec![false; skip_end];
-    let mut rows = Vec::with_capacity(work.emit_order.len().max(skip_end));
+    emitted.clear();
+    emitted.resize(skip_end, false);
+    rows.clear();
+    rows.reserve(work.emit_order.len().max(skip_end));
     for emit in &work.emit_order {
         let Some(di) = packed_draw_index(packed, *emit) else {
             continue;
@@ -2360,14 +2367,7 @@ fn build_colour_row_plan(
                     layout_epoch,
                 });
             } else {
-                push_expanded_world_row_plan(
-                    item,
-                    di,
-                    tech,
-                    world_run_surfs,
-                    layout_epoch,
-                    &mut rows,
-                );
+                push_expanded_world_row_plan(item, di, tech, world_run_surfs, layout_epoch, rows);
             }
             continue;
         }
@@ -2391,16 +2391,8 @@ fn build_colour_row_plan(
             continue;
         };
         let tech = intended_colour_tech(colour, light, emissive, i);
-        push_expanded_world_row_plan(
-            item,
-            i as u32,
-            tech,
-            world_run_surfs,
-            layout_epoch,
-            &mut rows,
-        );
+        push_expanded_world_row_plan(item, i as u32, tech, world_run_surfs, layout_epoch, rows);
     }
-    rows
 }
 
 fn world_emit_run_dest_span(

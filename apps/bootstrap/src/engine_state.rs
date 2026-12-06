@@ -36,6 +36,7 @@ pub struct EngineState {
 
 impl EngineState {
     pub fn new() -> Self {
+        render_frontend::register_early_program_compiler();
         let mut scene = render_scene::RenderSceneState::default();
         let (render, render_transfer) = render::RenderState::new(&mut scene);
         let ui = ui::UiState::default();

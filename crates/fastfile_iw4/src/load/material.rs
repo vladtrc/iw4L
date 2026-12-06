@@ -879,8 +879,9 @@ macro_rules! impl_fastfile_material_loaders {
                     }),
                 )?;
                 level_count = s.u8_at(d, 0)?;
-                format = s.u32_at(d, 8)?;
-                source_len = s.u32_at(d, 12)? as usize;
+                let (format_off, source_len_off) = $crate::fastfile_iw_t5!($family, { (8, 12) }, { (4, 8) });
+                format = s.u32_at(d, format_off)?;
+                source_len = s.u32_at(d, source_len_off)? as usize;
                 source_offset = s.cursor();
                 s.alloc_load(1, source_len)?;
             }

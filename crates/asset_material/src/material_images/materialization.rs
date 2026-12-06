@@ -1,6 +1,6 @@
 use super::decode::{CubemapFaces, DecodedMips, MipStorage};
 use super::sampler_from_iw4;
-use crate::TextureData;
+use crate::{SharedTexels, TextureData};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -71,17 +71,6 @@ impl PreparedPayload {
                 images: Vec::new(),
             })),
         }
-    }
-
-    pub(super) fn metadata(&self, wrap: WrapRecipe) -> Arc<TextureData> {
-        Arc::new(match &self.data {
-            PayloadData::Mips(state) => {
-                mip_metadata(&state.lock().unwrap_or_else(|p| p.into_inner()).mips, wrap)
-            }
-            PayloadData::Cubemap { size, .. } => {
-                cubemap_metadata(*size, wrap.use_srgb_reads && !wrap.force_linear)
-            }
-        })
     }
 
     pub(super) fn bytes(&self) -> u64 {
@@ -237,8 +226,9 @@ pub(super) fn wrap_payload(payload: &PreparedPayload, wrap: WrapRecipe) -> Arc<T
                 .as_ref()
                 .expect("prepared image owns its payload")
                 .clone();
-            WRAPPED_BYTES.fetch_add(data.len() as u64, Ordering::Relaxed);
-            Arc::new(wrap_mips(&state.mips, data, wrap))
+            let image = Arc::new(wrap_mips(&state.mips, data, wrap));
+            state.images.push((wrap, Arc::clone(&image)));
+            image
         }
     }
 }
@@ -258,7 +248,7 @@ pub(super) fn texture_format(storage: MipStorage, linear: bool) -> TextureFormat
     }
 }
 
-pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> TextureData {
+pub(super) fn wrap_mips(mips: &DecodedMips, data: SharedTexels, wrap: WrapRecipe) -> TextureData {
     let mut image = mip_metadata(mips, wrap);
     image.data = Some(data);
     image
@@ -292,7 +282,7 @@ pub(super) fn pack_material_cubemap(size: u32, faces: &CubemapFaces, srgb: bool)
         pixels.extend_from_slice(face);
     }
     let mut image = cubemap_metadata(size, srgb);
-    image.data = Some(pixels);
+    image.data = Some(pixels.into());
     image
 }
 
@@ -324,5 +314,5 @@ fn cubemap_metadata(size: u32, srgb: bool) -> TextureData {
 }
 
 pub(super) fn image_bytes(image: &TextureData) -> u64 {
-    image.data.as_ref().map_or(0, Vec::len) as u64
+    image.data.as_ref().map_or(0, |data| data.len()) as u64
 }

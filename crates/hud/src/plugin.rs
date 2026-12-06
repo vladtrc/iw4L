@@ -121,6 +121,7 @@ pub fn update_overhead_and_flush(
     hud: &mut HudState,
     assets: HudAssets<'_>,
 ) {
+    let _body = perf::span!("hud_overhead_and_flush_body", "iw4l.frame");
     if frame.in_match() {
         crate::overhead_names::update_overhead_names(frame, scene, net, hud, assets);
     }
@@ -130,11 +131,7 @@ pub fn update_overhead_and_flush(
     hide_tess_when_hud_hidden(frame, hud);
 }
 
-pub fn update_ui_open(
-    frame: &frame::FrameState,
-    hud: &mut HudState,
-    assets: HudAssets<'_>,
-) {
+pub fn update_ui_open(frame: &frame::FrameState, hud: &mut HudState, assets: HudAssets<'_>) {
     hud_stamp_open(hud);
     sync_games_root(frame, hud, assets);
     sync_map_zone_tree(frame, hud);
@@ -325,10 +322,7 @@ fn warm_hud_images(
     hud.images.warm_present_stems(&gpu, catalog, assets.compass);
 }
 
-fn sync_frontend_camera(
-    frame: &frame::FrameState,
-    scene: &mut render_scene::RenderSceneState,
-) {
+fn sync_frontend_camera(frame: &frame::FrameState, scene: &mut render_scene::RenderSceneState) {
     if frame.screen == AppScreen::MainMenu && frame.lifecycle.scope == frame::MatchScope::Absent {
         if scene.cameras.frontend.is_none() {
             scene.cameras.frontend = Some(render_scene::OverlayCameraSlot::scene_3d(

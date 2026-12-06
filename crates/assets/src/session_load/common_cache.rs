@@ -109,162 +109,44 @@ pub(super) struct CommonProducts {
     pub(super) localize_report: Vec<String>,
 }
 
-pub(super) struct KeptImages {
-    pub(super) label: &'static str,
-    pub(super) namespace: &'static str,
-    pub(super) batch: std::sync::Mutex<asset_material::material_images::DecodedImageBatch>,
-    pub(super) job: load_jobs::Job,
-}
-
-impl KeptImages {
-    pub(super) fn share(&self) -> asset_material::material_images::DecodedImageBatch {
-        self.batch.lock().unwrap_or_else(|p| p.into_inner()).share()
-    }
-
-    fn release_uploaded(
-        &self,
-        uploaded: &std::collections::HashSet<asset_material::ImageVariantId>,
-    ) {
-        self.batch
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .release_uploaded(uploaded);
-    }
-}
-
 pub struct CommonSet {
     pub(super) ui_images: asset_material::UiImagePublication,
     pub(super) id: u64,
     pub(super) key: CommonKey,
     pub(super) products: CommonProducts,
-    donor_images: async_lock::OnceCell<Result<Vec<KeptImages>, String>>,
-    donor_plans: std::sync::Mutex<Option<Vec<(&'static str, HeldImagePlan)>>>,
+    donor_started: std::sync::atomic::AtomicBool,
+    donor_plans: Vec<(&'static str, HeldImagePlan)>,
     pub(super) fpv_plan: Option<ImageDemandPlan>,
-    pub(super) retained: std::sync::Mutex<asset_material::material_images::PayloadRetention>,
     pub(super) prepared_ms: f32,
     pub(super) ready_at: std::time::Instant,
 }
 
 impl CommonSet {
-    fn release_uploaded(
-        &self,
-        uploaded: &std::collections::HashSet<asset_material::ImageVariantId>,
-    ) -> u64 {
-        if let Some(Ok(images)) = self.donor_images.get() {
-            for kept in images {
-                kept.release_uploaded(uploaded);
-            }
-        }
-        self.retained
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .release_uploaded(uploaded)
-    }
-
-    pub(super) fn start_donor_images(self: &Arc<Self>) {
-        let Some(plans) = self
-            .donor_plans
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-        else {
-            return;
-        };
-        let completion = DonorImagesGuard(Arc::clone(self));
-        // A canceled match must not poison the shared image publication.
-        let progress = LoadProgress::default();
-        let pending: Vec<_> = plans
-            .into_iter()
-            .map(|(namespace, plan)| (namespace, plan.enqueue(&progress)))
-            .collect();
-        spawn_load(diag::tag_future(diag::AllocTag::Images, async move {
-            let completion = completion;
-            let keeping = &completion.0;
-            let mut kept = Vec::new();
-            for (namespace, pending) in pending {
-                let job = pending.job;
-                let (label, batch) = pending.join().await;
-                let batch = batch.into_kept();
-                keeping.retain(&batch);
-                kept.push(KeptImages {
-                    label,
-                    namespace,
-                    batch: std::sync::Mutex::new(batch),
-                    job,
-                });
-            }
-            diag::info!(
-                World,
-                "common set: {} donor image batches kept, {} payloads ({:.1}MiB)",
-                kept.len(),
-                keeping.retained_payloads(),
-                keeping.retained_bytes() as f64 / (1024.0 * 1024.0),
-            );
-            let _ = keeping.donor_images.set(Ok(kept)).await;
-        }))
-        .detach();
-    }
-
-    pub(super) async fn donor_images(&self) -> Result<&[KeptImages], &str> {
-        match self.donor_images.wait().await {
-            Ok(images) => Ok(images),
-            Err(error) => Err(error),
-        }
-    }
-
-    pub(super) fn donor_batches(&self) -> usize {
-        self.donor_images
-            .get()
-            .and_then(|result| result.as_ref().ok())
-            .map_or(0, Vec::len)
-    }
-
-    pub(super) fn retain(&self, batch: &asset_material::material_images::DecodedImageBatch) -> u64 {
-        self.retained
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .keep(batch)
-    }
-
-    pub(super) fn retained_bytes(&self) -> u64 {
-        self.retained
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .bytes()
-    }
-
-    pub(super) fn retained_payloads(&self) -> usize {
-        self.retained
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .payloads()
-    }
-}
-
-// A detached worker can unwind before it publishes. Wake its waiters with a
-// refusal and let a later load rebuild the failed common set.
-struct DonorImagesGuard(Arc<CommonSet>);
-
-impl Drop for DonorImagesGuard {
-    fn drop(&mut self) {
-        let common = &self.0;
-        if common.donor_images.get().is_some() {
-            return;
-        }
-        let failed = {
-            let mut slot = COMMON.lock().unwrap_or_else(|poison| poison.into_inner());
-            let owns_slot = slot
-                .as_ref()
-                .and_then(|flight| flight.set.get())
-                .and_then(Option::as_ref)
-                .is_some_and(|current| Arc::ptr_eq(current, common));
-            if owns_slot { slot.take() } else { None }
-        };
-        let _ = common.donor_images.set_blocking(Err(format!(
-            "donor image preparation for {} did not complete",
-            common.key
-        )));
-        drop(failed);
+    // Keep the claims and source recipes, not the decoded CPU images. Each
+    // match owns its batches; disk-cache misses can still decode from source.
+    pub(super) fn start_donor_images(&self, progress: &LoadProgress) -> Vec<PendingImages> {
+        let replay = self
+            .donor_started
+            .swap(true, std::sync::atomic::Ordering::Relaxed);
+        self.donor_plans
+            .iter()
+            .map(|(namespace, held)| {
+                HeldImagePlan {
+                    label: held.label,
+                    plan: held.plan.clone(),
+                    job: if replay {
+                        load_jobs::open(JobKind::ImageDecode)
+                            .namespace(namespace)
+                            .canonical(held.label)
+                            .items(held.plan.canonical_variants() as u64)
+                            .plan_ready()
+                    } else {
+                        held.job
+                    },
+                }
+                .enqueue(progress)
+            })
+            .collect()
     }
 }
 
@@ -274,21 +156,6 @@ struct CommonFlight {
 }
 
 static COMMON: std::sync::Mutex<Option<Arc<CommonFlight>>> = std::sync::Mutex::new(None);
-
-pub fn release_common_uploaded_texels(
-    profile_id: u64,
-    uploaded: &std::collections::HashSet<asset_material::ImageVariantId>,
-) -> u64 {
-    let common = COMMON
-        .lock()
-        .unwrap_or_else(|p| p.into_inner())
-        .as_ref()
-        .and_then(|flight| flight.set.get())
-        .and_then(Option::as_ref)
-        .filter(|set| set.id == profile_id)
-        .cloned();
-    common.map_or(0, |set| set.release_uploaded(uploaded))
-}
 
 struct FlightGuard(Option<Arc<CommonFlight>>);
 
@@ -1365,16 +1232,13 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             report: common_report,
             localize_report,
         },
-        donor_images: async_lock::OnceCell::new(),
-        donor_plans: std::sync::Mutex::new(Some(
-            seed_images
-                .into_iter()
-                .chain(camouflage_images)
-                .chain(donor_plans)
-                .collect(),
-        )),
+        donor_started: std::sync::atomic::AtomicBool::new(false),
+        donor_plans: seed_images
+            .into_iter()
+            .chain(camouflage_images)
+            .chain(donor_plans)
+            .collect(),
         fpv_plan,
-        retained: std::sync::Mutex::new(Default::default()),
         prepared_ms,
         ready_at: std::time::Instant::now(),
     })

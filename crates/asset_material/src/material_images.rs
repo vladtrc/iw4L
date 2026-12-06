@@ -670,7 +670,7 @@ pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<Texture
         mipmap_filter: wgpu_types::MipmapFilterMode::Linear,
         ..Default::default()
     });
-    image.data = Some(data);
+    image.data = Some(data.into());
     Ok(image)
 }
 
@@ -1009,7 +1009,7 @@ pub fn decode_iwi_texture_native(
     sampler_state: u8,
     use_srgb_reads: bool,
 ) -> Result<TextureData, String> {
-    let mips = decode_iwi_mips_with(bytes, true)?;
+    let mut mips = decode_iwi_mips_with(bytes, true)?;
     let wrap = WrapRecipe {
         sampler_state,
         is_normal: false,
@@ -1017,7 +1017,7 @@ pub fn decode_iwi_texture_native(
         force_linear: !use_srgb_reads,
         use_srgb_reads,
     };
-    let data = mips.payload().to_vec();
+    let data = mips.take_payload();
     Ok(wrap_mips(&mips, data, wrap))
 }
 
@@ -1053,7 +1053,7 @@ pub fn with_opaque_alpha(image: &TextureData) -> TextureData {
 }
 
 pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> TextureData {
-    let mips = DecodedMips::single(1, 1, rgba.to_vec());
+    let mut mips = DecodedMips::single(1, 1, rgba.to_vec());
     let wrap = WrapRecipe {
         sampler_state: 0,
         is_normal: false,
@@ -1061,7 +1061,8 @@ pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> TextureData {
         force_linear: !srgb,
         use_srgb_reads: srgb,
     };
-    wrap_mips(&mips, rgba.to_vec(), wrap)
+    let data = mips.take_payload();
+    wrap_mips(&mips, data, wrap)
 }
 
 pub fn decoded_image_top_level_rgba8(image: &TextureData) -> Result<(u32, u32, Vec<u8>), String> {
@@ -1143,8 +1144,7 @@ pub struct ImageDemandPlan {
 #[derive(Clone)]
 struct PreparedImage {
     name: String,
-    payload: Option<Arc<PreparedPayload>>,
-    released: Option<Arc<TextureData>>,
+    payload: Arc<PreparedPayload>,
     wrap: WrapRecipe,
     variant: Option<ImageVariantId>,
     /// Another asker had prepared these texels first; no decode was repeated
@@ -1183,119 +1183,6 @@ impl Drop for DecodedImageBatch {
             self.queued = false;
             UNAPPLIED_BATCHES.fetch_sub(1, Ordering::Relaxed);
         }
-    }
-}
-
-#[derive(Default)]
-pub struct PayloadRetention {
-    held: HashMap<usize, (Arc<PreparedPayload>, HashSet<Option<ImageVariantId>>)>,
-    // Layout-only entries are scoped to this retained common set.
-    metadata: HashMap<ImageVariantId, Arc<TextureData>>,
-    uploaded: HashSet<ImageVariantId>,
-    bytes: u64,
-}
-
-impl PayloadRetention {
-    pub fn keep(&mut self, batch: &DecodedImageBatch) -> u64 {
-        let mut added = 0;
-        for image in &batch.decoded {
-            let Some(payload) = &image.payload else {
-                continue;
-            };
-            let key = Arc::as_ptr(payload) as usize;
-            let (_, variants) = self.held.entry(key).or_insert_with(|| {
-                added += payload.bytes();
-                (Arc::clone(payload), HashSet::new())
-            });
-            variants.insert(image.variant);
-            if let Some(variant) = image.variant {
-                self.metadata
-                    .entry(variant)
-                    .or_insert_with(|| payload.metadata(image.wrap));
-            }
-        }
-        self.bytes += added;
-        RETAINED_PAYLOAD_BYTES.fetch_add(added, Ordering::Relaxed);
-        added
-    }
-
-    /// Drop retained ownership only when every known use of the physical
-    /// payload has a GPU handle. A different sampler/colour-space variant
-    /// may still need these same texels on the next map.
-    pub fn release_uploaded(&mut self, uploaded: &HashSet<ImageVariantId>) -> u64 {
-        self.uploaded.extend(uploaded.iter().copied());
-        let mut freed = 0;
-        self.held.retain(|_, (payload, variants)| {
-            if variants
-                .iter()
-                .all(|variant| variant.is_some_and(|id| self.uploaded.contains(&id)))
-            {
-                freed += payload.bytes();
-                false
-            } else {
-                true
-            }
-        });
-        self.bytes -= freed;
-        RETAINED_PAYLOAD_BYTES.fetch_sub(freed, Ordering::Relaxed);
-        freed
-    }
-
-    /// Satisfy the repeatable FPV plan's claims before it is pruned and queued.
-    /// The renderer resolves these layout-only images by their variant IDs.
-    pub fn apply_uploaded(&self, plan: &ImageDemandPlan, catalog: &mut MaterialDefinitions) {
-        if self.uploaded.is_empty() {
-            return;
-        }
-        let Ok(index) = game_main_for_zone(&plan.zone_ff).and_then(|main| IwdIndex::open(&main))
-        else {
-            return;
-        };
-        let variants: HashMap<_, _> = plan
-            .demands
-            .iter()
-            .zip(&plan.requests)
-            .filter_map(|(source, &request)| {
-                let variant = variant_of(
-                    &index,
-                    source,
-                    crate::AssetRef::bare_name(source.name.as_str()),
-                    request,
-                )?;
-                if !source.payload.is_empty() || !self.uploaded.contains(&variant) {
-                    return None;
-                }
-                Some((
-                    source.name.as_str(),
-                    (variant, self.metadata.get(&variant)?),
-                ))
-            })
-            .collect();
-        for image in &mut catalog.images {
-            if image.pending_decode == Some(plan.id)
-                && image.decoded.is_none()
-                && let Some(&(variant, texture)) = variants.get(image.name.as_str())
-            {
-                image.decoded = Some(Arc::clone(texture));
-                image.common_owned = true;
-                image.decoded_variant = Some(variant);
-                image.decoded_by = Some(plan.id);
-            }
-        }
-    }
-
-    pub fn bytes(&self) -> u64 {
-        self.bytes
-    }
-
-    pub fn payloads(&self) -> usize {
-        self.held.len()
-    }
-}
-
-impl Drop for PayloadRetention {
-    fn drop(&mut self) {
-        RETAINED_PAYLOAD_BYTES.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
 
@@ -1396,8 +1283,6 @@ impl ImageMergeCensus {
     }
 }
 
-static RETAINED_PAYLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
-
 /// Decoded payload bytes resident right now: every prepared buffer alive in
 /// the process, each counted once whoever is pointing at it.
 ///
@@ -1422,7 +1307,7 @@ static RETAINED_PAYLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
 /// queued results, and a batch that has been applied still holds nothing
 /// while its payloads stay alive for whoever else asked.
 fn gated_payload_bytes() -> u64 {
-    resident_payload_bytes().saturating_sub(RETAINED_PAYLOAD_BYTES.load(Ordering::Relaxed))
+    resident_payload_bytes()
 }
 
 /// Plans that finished and whose results nobody has applied yet. It is the
@@ -1686,8 +1571,7 @@ impl ImageDemandPlan {
                     }
                     decoded.push(PreparedImage {
                         name: source.name.as_str().to_owned(),
-                        payload: Some(payload),
-                        released: None,
+                        payload,
                         wrap,
                         variant,
                         shared,
@@ -1726,46 +1610,6 @@ impl ImageDemandPlan {
 }
 
 impl DecodedImageBatch {
-    pub fn release_uploaded(&mut self, uploaded: &HashSet<ImageVariantId>) {
-        for image in &mut self.decoded {
-            if image.variant.is_some_and(|id| uploaded.contains(&id))
-                && let Some(payload) = image.payload.take()
-            {
-                image.released = Some(payload.metadata(image.wrap));
-            }
-        }
-    }
-
-    #[must_use]
-    pub fn into_kept(mut self) -> Self {
-        if self.queued {
-            self.queued = false;
-            UNAPPLIED_BATCHES.fetch_sub(1, Ordering::Relaxed);
-        }
-        self
-    }
-
-    pub fn share(&self) -> Self {
-        let served = self
-            .decoded
-            .iter()
-            .map(|image| image.payload.as_ref().map_or(0, |p| p.bytes()))
-            .sum();
-        Self {
-            plan: self.plan,
-            decoded: self.decoded.clone(),
-            stats: self.stats.clone(),
-            queued: false,
-            newly_prepared_bytes: 0,
-            reused_bytes: served,
-            reused_variants: self.decoded.len(),
-            claimed_rows: self.claimed_rows,
-            canonical_variants: self.canonical_variants,
-            pruned_variants: self.pruned_variants,
-            pruned_rows: self.pruned_rows,
-        }
-    }
-
     /// Hand the decoded images to the merged catalog and say what happened.
     ///
     /// A claimed row does not always survive the merge: another source can
@@ -1818,18 +1662,11 @@ impl DecodedImageBatch {
             let Some(first) = indices.next() else {
                 continue;
             };
-            let common_resident = prepared.released.is_some();
-            let image = prepared.released.unwrap_or_else(|| {
-                wrap_payload(
-                    prepared.payload.as_ref().expect("prepared payload"),
-                    prepared.wrap,
-                )
-            });
+            let image = wrap_payload(&prepared.payload, prepared.wrap);
             census.final_cpu_bytes += image_bytes(&image);
             for index in indices {
                 if let Some(slot) = catalog.images.get_mut(index) {
                     slot.decoded = Some(image.clone());
-                    slot.common_owned |= common_resident;
                     slot.decoded_variant = variant;
                     slot.decoded_by = Some(id);
                     census.filled_rows += 1;
@@ -1837,7 +1674,6 @@ impl DecodedImageBatch {
             }
             if let Some(slot) = catalog.images.get_mut(first) {
                 slot.decoded = Some(image);
-                slot.common_owned |= common_resident;
                 slot.decoded_variant = variant;
                 slot.decoded_by = Some(id);
                 census.filled_rows += 1;
@@ -1848,7 +1684,7 @@ impl DecodedImageBatch {
         let mut disputed: HashMap<(&'static str, Option<u64>), (usize, String)> = HashMap::new();
         for (name, prepared) in decoded {
             census.discarded_variants += 1;
-            census.discarded_decoded_bytes += prepared.payload.as_ref().map_or(0, |p| p.bytes());
+            census.discarded_decoded_bytes += prepared.payload.bytes();
             census.first_discarded.get_or_insert_with(|| name.clone());
             *reasons.entry(discard_reason(catalog, &name)).or_default() += 1;
             let (winner, by) = winner_of(catalog, &name, prepared.variant);

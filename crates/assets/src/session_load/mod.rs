@@ -39,7 +39,6 @@ use common_walks::*;
 
 pub use common_cache::{
     CommonKey, CommonSet, ShellCommon, load_shell_common, prewarm_match_common,
-    release_common_uploaded_texels,
 };
 pub use common_walks::{
     MatchMaterialSeed, apply_match_material_map, load_match_material_catalog,

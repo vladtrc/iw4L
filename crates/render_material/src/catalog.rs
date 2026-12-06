@@ -244,13 +244,51 @@ pub enum RemapResolution {
     Cycle { first_set: RuntimeTechniqueSetId },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct RuntimeShaderProgram {
     pub id: RuntimeShaderProgramId,
     pub stage: RuntimeShaderStage,
     pub name: String,
     pub program: Vec<u8>,
+    sm3: std::sync::OnceLock<Result<std::sync::Arc<crate::Sm3ProgramIr>, crate::Sm3IrError>>,
 }
+
+impl RuntimeShaderProgram {
+    pub fn new(
+        id: RuntimeShaderProgramId,
+        stage: RuntimeShaderStage,
+        name: String,
+        program: Vec<u8>,
+    ) -> Self {
+        Self {
+            id,
+            stage,
+            name,
+            program,
+            sm3: Default::default(),
+        }
+    }
+
+    pub(crate) fn decoded_sm3(
+        &self,
+    ) -> Result<std::sync::Arc<crate::Sm3ProgramIr>, crate::Sm3IrError> {
+        self.sm3
+            .get_or_init(|| {
+                crate::decode_sm3_program(&self.program, self.stage).map(std::sync::Arc::new)
+            })
+            .clone()
+    }
+}
+
+impl PartialEq for RuntimeShaderProgram {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+            && self.stage == other.stage
+            && self.name == other.name
+            && self.program == other.program
+    }
+}
+impl Eq for RuntimeShaderProgram {}
 
 pub fn sort_pass_args(pass: &mut RuntimePass) {
     let prim = usize::from(pass.per_prim_arg_count);
@@ -630,6 +668,19 @@ impl RuntimeMaterialCatalog {
             .binary_search_by_key(&pointer_identity, |(identity, _)| *identity)
             .ok()
             .map(|index| &self.parts.vertex_decls[index].1)
+    }
+
+    /// Compilation is complete. Keep shader identities and names for diagnostics,
+    /// but release bytecode and the loader's decoded-IR cache. Admitted recipes
+    /// own the shared IR needed by subsequent pipeline variants.
+    pub fn release_compiled_shader_sources(&mut self) -> usize {
+        let mut released = 0;
+        for program in self.parts.shader_programs.iter_mut().flatten() {
+            released += program.program.capacity();
+            program.program = Vec::new();
+            program.sm3 = Default::default();
+        }
+        released
     }
 
     pub fn opcode_surface_coverage(&self) -> crate::OpcodeSurfaceCoverage {

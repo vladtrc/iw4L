@@ -238,9 +238,11 @@ pub(crate) struct HudTessWriter<'w> {
 
 impl HudTessWriter<'_> {
     pub(crate) fn begin_frame(&mut self) {
-        let shellshock_screen = self.frame.shellshock_screen;
-        *self.frame = HudTessGpuFrame::default();
-        self.frame.shellshock_screen = shellshock_screen;
+        self.frame.clear_geometry();
+        self.frame.surface_w = 0.0;
+        self.frame.surface_h = 0.0;
+        self.frame.visible = false;
+        self.frame.saved_screen_sequence = 0;
         if self.surface.is_ready() {
             self.frame.surface_w = self.surface.width();
             self.frame.surface_h = self.surface.height();

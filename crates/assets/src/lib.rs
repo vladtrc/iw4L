@@ -70,7 +70,7 @@ pub use session_load::{
     MatchLoadOutcome, MatchMaterialSeed, PreparedAtlasWorld, PreparedMatch, ShellCommon,
     apply_match_material_map, load_match_material_catalog, load_match_material_seed, load_pool,
     load_prepared_match, load_shell_common, load_workers, prewarm_match_common,
-    publish_process_cpus, release_common_uploaded_texels, spawn_load, use_process_cpus,
+    publish_process_cpus, spawn_load, use_process_cpus,
 };
 pub use zone_lane::*;
 
@@ -88,7 +88,9 @@ pub use lane::helpers::{
 };
 
 mod prepared_world;
-pub use prepared_world::PreparedWorld;
+pub use prepared_world::{
+    EarlyProgramCompiler, EarlyPrograms, PreparedWorld, register_early_program_compiler,
+};
 
 mod map_script_family;
 pub use map_script_family::{

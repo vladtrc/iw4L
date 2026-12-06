@@ -117,6 +117,8 @@ pub struct WorldSpawnJob {
 
     pub images: super::world_images::WorldImageUpload,
 
+    images_armed: bool,
+
     compile: crate::assemble::drawsurf::MaterialProgramCompile,
 
     admit: crate::assemble::drawsurf::MaterialProgramAdmit,
@@ -261,8 +263,9 @@ pub fn spawn_world(
         return;
     }
 
-    if job.phase == WorldSpawnPhase::Programs && !job.compile.armed {
+    if job.phase == WorldSpawnPhase::Programs && !job.images_armed {
         job.images.arm(scene, progress.as_ref());
+        job.images_armed = true;
     }
     let images_finished = if job.images.unfinished() {
         let gap_ms = job.slice_gap_ms(frame_started);
@@ -308,6 +311,23 @@ pub fn spawn_world(
     };
 
     if job.phase == WorldSpawnPhase::Programs {
+        if let Some(task) = scene.early_programs.as_mut() {
+            let ready = if paced {
+                futures_lite::future::block_on(futures_lite::future::poll_once(task))
+            } else {
+                Some(futures_lite::future::block_on(task))
+            };
+            let Some(compiled) = ready else {
+                return;
+            };
+            scene.early_programs = None;
+            job.compile = compiled;
+            diag::info!(
+                World,
+                "world spawn: early programs received jobs={}",
+                job.compile.total()
+            );
+        }
         if !job.compile.armed {
             job.compile
                 .arm(&scene.runtime_material_catalog, progress.as_ref());
@@ -371,6 +391,13 @@ pub fn spawn_world(
             }
         }
         let programs = job.admit.take_generation();
+        let released = std::sync::Arc::make_mut(&mut scene.runtime_material_catalog)
+            .release_compiled_shader_sources();
+        diag::info!(
+            World,
+            "material admission: released shader bytecode capacity={released} bytes"
+        );
+        job.compile = Default::default();
         let generation = crate::assemble::drawsurf::admit_material_generation(
             scene.runtime_material_catalog.clone(),
             programs,
@@ -643,6 +670,7 @@ pub fn spawn_world(
         if let Some(stage) = job.admit.take_stage() {
             stage.done();
         }
+        job.admit = Default::default();
         job.phase = WorldSpawnPhase::Images;
         job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         diag::info!(
@@ -666,12 +694,7 @@ pub fn spawn_world(
     }
 
     if job.phase == WorldSpawnPhase::Plan {
-        super::world_plan::install(
-            scene,
-            &job.images,
-            fx,
-            &mut frontend.runtime_image_handles,
-        );
+        super::world_plan::install(scene, &job.images, fx, &mut frontend.runtime_image_handles);
         tess.get_mut().material_images = std::sync::Arc::new(job.images.exact_handles().to_vec());
         match scene.fx_glass.as_ref() {
             Some(glass) => fx.host_fx_system.0.glass.reset(fx::FxGlassInitTables {

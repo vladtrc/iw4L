@@ -26,6 +26,10 @@ pub struct RenderFxState {
     pub entity_marks: EntityMarks,
     pub presented_fire_fx: PresentedFireFx,
     pub model_staging: FxModelStaging,
+    pub verts_scratch: fx::FxGenerateVertsOut,
+    pub sprite_batches: std::collections::HashMap<(usize, bool), Vec<usize>>,
+    pub sprite_batch_spares: Vec<Vec<usize>>,
+    pub visibility_blocker_scratch: crate::present::VisibilityBlockerAdds,
 
     // Match-scoped (cleared on exit_match_scope)
     pub code_mesh_plan: FxCodeMeshPlan,
@@ -105,6 +109,10 @@ impl RenderFxState {
         self.entity_marks = EntityMarks::default();
         self.presented_fire_fx = PresentedFireFx::default();
         self.model_staging = FxModelStaging::default();
+        self.verts_scratch = fx::FxGenerateVertsOut::default();
+        self.sprite_batches.clear();
+        self.sprite_batch_spares.clear();
+        self.visibility_blocker_scratch.clear();
     }
 
     pub fn exit_match_scope(&mut self, retiring: &mut frame::Retiring) {

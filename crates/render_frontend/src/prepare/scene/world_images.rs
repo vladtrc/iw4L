@@ -236,7 +236,6 @@ pub struct WorldImageUpload {
     exact_handles: Vec<Option<TextureHandle>>,
     exact_common: Vec<bool>,
     common_profile_id: u64,
-    common_texels_released: bool,
     exact_at: usize,
     probes: Vec<Option<TextureData>>,
     probe_handles: Vec<Option<TextureHandle>>,
@@ -314,7 +313,6 @@ impl WorldImageUpload {
         self.exact_common = std::mem::take(&mut scene.exact_material_common);
         self.exact_common.resize(self.exact_images.len(), false);
         self.common_profile_id = scene.common_profile_id;
-        self.common_texels_released = false;
         self.exact_variants = std::mem::take(&mut scene.exact_material_variants);
         self.exact_variants.resize(self.exact_images.len(), None);
         self.exact_by_variant.clear();
@@ -593,23 +591,8 @@ impl WorldImageUpload {
             stepped = true;
             self.sync_stage();
         }
-        if !self.common_texels_released && self.common_profile_id != 0 {
-            self.common_texels_released = true;
-            let uploaded = common
-                .by_variant
-                .iter()
-                .filter(|(_, handle)| handle.belongs_to(device.wgpu_device()))
-                .map(|(&variant, _)| variant)
-                .collect();
-            let freed = assets::release_common_uploaded_texels(self.common_profile_id, &uploaded);
-            diag::trim_allocator_memory();
-            diag::info!(
-                World,
-                "common GPU images: released {:.1}MiB CPU texels",
-                freed as f64 / (1024.0 * 1024.0)
-            );
-        }
         if let Some(stage) = self.upload_stage.take() {
+            diag::trim_allocator_memory();
             stage.set_completed(u64::from(self.done));
             stage.set_bytes(self.handed_bytes);
             stage.done();
@@ -653,7 +636,7 @@ fn upload_native_image(
     queue: &NativeQueue,
     texture: TextureData,
 ) -> TextureHandle {
-    gpu_core::texture::NativeTexture::upload(
+    gpu_core::texture::NativeTexture::upload_shared(
         device.wgpu_device(),
         queue,
         gpu_core::texture::TextureUpload {

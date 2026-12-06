@@ -282,6 +282,33 @@ pub fn generate_verts_with_trails(
     camera: [f32; 3],
 ) -> FxGenerateVertsOut {
     let mut out = FxGenerateVertsOut::default();
+    generate_verts_with_trails_into(host, resolver, camera, &mut out);
+    out
+}
+
+pub fn generate_verts_with_trails_into(
+    host: &FxSystemHost,
+    resolver: &mut dyn FxDrawResolver,
+    camera: [f32; 3],
+    out: &mut FxGenerateVertsOut,
+) {
+    let mut previous = std::mem::take(out);
+    macro_rules! reuse {
+        ($($field:ident),*) => {$(
+            previous.$field.clear();
+            out.$field = previous.$field;
+        )*};
+    }
+    reuse!(
+        sprites,
+        trail_meshes,
+        spark_clouds,
+        clouds,
+        fountains,
+        omni_lights,
+        spot_lights,
+        models
+    );
     let start = host.first_active_effect as u32;
     let end = host.first_new_effect as u32;
     let mut cursor = start;
@@ -292,12 +319,11 @@ pub fn generate_verts_with_trails(
                 .effect_at(slot)
                 .is_some_and(|effect| effect.products != crate::FxSpawnProducts::Marks)
         {
-            draw_effect_sprites(host, slot, resolver, camera, &mut out);
-            draw_effect_trails(host, slot, resolver, &mut out);
+            draw_effect_sprites(host, slot, resolver, camera, out);
+            draw_effect_trails(host, slot, resolver, out);
         }
         cursor = cursor.wrapping_add(1);
     }
-    out
 }
 
 fn draw_effect_sprites(

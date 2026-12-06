@@ -201,14 +201,14 @@ impl<const SHIFT: u32> ZonePointer<SHIFT> {
                 let e = v - 1;
                 Self::Offset(Ptr {
                     block: (e >> SHIFT) as u8,
-                    offset: e & (u32::MAX >> SHIFT),
+                    offset: e & ((1u32 << SHIFT) - 1),
                 })
             }
         }
     }
 
     pub fn encode_offset(p: Ptr) -> u32 {
-        (((p.block as u32) << SHIFT) | (p.offset & (u32::MAX >> SHIFT))).wrapping_add(1)
+        (((p.block as u32) << SHIFT) | (p.offset & ((1u32 << SHIFT) - 1))).wrapping_add(1)
     }
 
     pub fn is_following(self) -> bool {

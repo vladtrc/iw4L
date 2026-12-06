@@ -159,7 +159,7 @@ pub async fn load_prepared_match_with_atlas(
         return MatchLoadOutcome::Canceled;
     }
 
-    common.start_donor_images();
+    let donor_images = common.start_donor_images(&progress);
 
     let cloning = std::time::Instant::now();
     let CommonProducts {
@@ -212,13 +212,11 @@ pub async fn load_prepared_match_with_atlas(
         .sum();
     common_report.append(&mut donor_report);
     common_report.push(format!(
-        "common set: {reach} for {} (prepared in {:.0}ms, {:.1}s ago); match copy {clone_ms:.0}ms; {} donor image batches and {} kept payloads ({:.1}MiB) shared, not decoded again",
+        "common set: {reach} for {} (prepared in {:.0}ms, {:.1}s ago); match copy {clone_ms:.0}ms; {} donor image plans replayed for this match",
         common.key,
         common.prepared_ms,
         common.ready_at.elapsed().as_secs_f32(),
-        common.donor_batches(),
-        common.retained_payloads(),
-        common.retained_bytes() as f64 / (1024.0 * 1024.0),
+        donor_images.len(),
     ));
     let common_images = hold_image_plan(
         "common_mp FPV",
@@ -665,42 +663,21 @@ pub async fn load_prepared_match_with_atlas(
     // The donors first, and only then the plan that claims the same names
     // they do. Its claims are resolved against the catalog they leave behind
     // rather than against the one it was built from, which is why it waited.
-    let donor_images = match common.donor_images().await {
-        Ok(images) => images,
-        Err(error) => return MatchLoadOutcome::Refused(error.to_owned()),
-    };
-    for kept in donor_images {
-        let job = load_jobs::open(JobKind::ImageDecode)
-            .namespace(kept.namespace)
-            .canonical(kept.label)
-            .depends_on(kept.job)
-            .plan_ready()
-            .enqueued()
-            .started()
-            .finished()
-            .joined();
-        merge_image_batch(&mut global, kept.label, kept.share(), job, &mut report);
-    }
-    if let Some(held) = &common_images {
-        common
-            .retained
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .apply_uploaded(&held.plan, &mut global);
+    for pending in donor_images {
+        let job = pending.job;
+        let (label, batch) = pending.join().await;
+        merge_image_batch(&mut global, label, batch, job, &mut report);
     }
     if let Some(held) = common_images
         && let Some(pending) = held.prune_then_enqueue(&mut global, &progress, &mut report)
     {
         let job = pending.job;
         let (label, batch) = pending.join().await;
-        let kept = common.retain(&batch);
-        report.push(format!(
-            "{label} payloads kept for the next map: +{:.1}MiB (common set holds {} payloads, {:.1}MiB)",
-            kept as f64 / (1024.0 * 1024.0),
-            common.retained_payloads(),
-            common.retained_bytes() as f64 / (1024.0 * 1024.0),
-        ));
         merge_image_batch(&mut global, label, batch, job, &mut report);
+    }
+    // Only image payloads and world/model links remain mutable from here.
+    if world.draw.is_some() {
+        world.early_programs = crate::prepared_world::start_early_programs(&global, &progress);
     }
     if zone_ff.is_ok() {
         let stage = progress.begin_scoped(StageId::Images, "merged", None);

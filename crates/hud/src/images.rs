@@ -171,7 +171,7 @@ impl<'w> HudGpuAccess<'w> {
             sampling.texture_format(),
             false,
         );
-        Some(NativeTexture::upload(
+        Some(NativeTexture::upload_shared(
             device.wgpu_device(),
             queue,
             TextureUpload {
@@ -472,8 +472,7 @@ impl HudImages {
         } else {
             self.decode_iwd_rgba(ns, name)
         };
-        let uploaded =
-            decoded.and_then(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
+        let uploaded = decoded.and_then(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
         self.native_images.insert(key, uploaded.clone());
         uploaded
     }

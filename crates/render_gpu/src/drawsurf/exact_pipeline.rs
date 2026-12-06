@@ -215,10 +215,9 @@ impl ExactPipelineRegistry {
         for (module, (source, plans)) in self.queued.drain() {
             let cache = self.pipeline_cache.clone();
             let device = device.wgpu_device().clone();
-            self.jobs
-                .push(frame::workers::spawn_load(async move {
-                    build_port(&device, module, source, plans, cache.as_ref())
-                }));
+            self.jobs.push(frame::workers::spawn_load(async move {
+                build_port(&device, module, source, plans, cache.as_ref())
+            }));
         }
     }
 
@@ -240,6 +239,12 @@ impl ExactPipelineRegistry {
     }
 
     pub fn persist_pipeline_cache(&mut self) {
+        // Warmup has consumed the transient module-source and task queues.
+        // Keep only the live pipeline registry and cache, not warmup capacity.
+        if self.queued.is_empty() && self.jobs.is_empty() {
+            self.queued = HashMap::new();
+            self.jobs = Vec::new();
+        }
         if self.pipeline_cache_saved_once || !self.pipeline_cache_dirty {
             return;
         }

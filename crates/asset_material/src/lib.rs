@@ -39,7 +39,7 @@ pub mod progress {
 pub use material_compile::compile_material_state;
 
 mod texture_data;
-pub use texture_data::{TextureData, linear_sampler};
+pub use texture_data::{SharedTexels, TextureData, linear_sampler};
 
 mod native_capture;
 pub use native_capture::*;

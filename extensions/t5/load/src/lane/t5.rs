@@ -515,6 +515,7 @@ impl ZoneLane for T5Lane {
                     sound: map_sound,
                     materials: map_materials,
                     world: PreparedWorld {
+                        early_programs: None,
                         source_namespace: Some(crate::ID),
                         draw: Some(draw),
                         dynamic_light: None,

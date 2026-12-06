@@ -551,7 +551,8 @@ pub(crate) fn generate_fx_transaction(
     let frustum_plane_count = scene_view.frustum_planes.len();
     let mut frustum_planes = [[0.0; 4]; 6];
     frustum_planes[..frustum_plane_count].copy_from_slice(&scene_view.frustum_planes);
-    let (out, verts_gaps) = build_fx_verts(
+    let mut out = std::mem::take(&mut fx.verts_scratch);
+    let verts_gaps = build_fx_verts(
         &mut fx.host_fx_system.0,
         &catalog.0,
         FxDrawCull {
@@ -559,6 +560,8 @@ pub(crate) fn generate_fx_transaction(
             planes: &frustum_planes[..frustum_plane_count],
         },
         cam_tf.translation.to_array(),
+        &mut out,
+        &mut fx.visibility_blocker_scratch,
     );
     for def_index in &verts_gaps.lighting_frac_def_indices {
         diag::warn_once!(
@@ -669,6 +672,7 @@ fn commit_fx_transaction(
     } = generated;
     let Some(catalog) = catalog else {
         *tracer_world = tracers;
+        fx.verts_scratch = out;
         fill_mark_mesh_plan(&mut host.0, None, mark_plan, runtime);
         publish_empty_fx_owned_plans(plan, spark_plan);
         return;
@@ -751,9 +755,10 @@ fn commit_fx_transaction(
         }
     }
 
-    let mut batches: HashMap<(usize, bool), Vec<&FxSpriteInstance>> = HashMap::new();
+    let batches = &mut fx.sprite_batches;
+    let spares = &mut fx.sprite_batch_spares;
     let sprites_total = out.sprites.len();
-    for sprite in &out.sprites {
+    for (sprite_index, sprite) in out.sprites.iter().enumerate() {
         let Some(asset_id) = sprite.material_index else {
             cursor.draw_miss_material = cursor.draw_miss_material.saturating_add(1);
             plan.miss_material = plan.miss_material.saturating_add(1);
@@ -761,8 +766,8 @@ fn commit_fx_transaction(
         };
         batches
             .entry((asset_id, sprite.viewmodel))
-            .or_default()
-            .push(sprite);
+            .or_insert_with(|| spares.pop().unwrap_or_default())
+            .push(sprite_index);
     }
 
     let mut drawn = 0usize;
@@ -775,7 +780,8 @@ fn commit_fx_transaction(
     let mut in_front = 0u32;
     let mut behind = 0u32;
     let cam_fwd = cam_tf.forward();
-    for ((asset_id, viewmodel), sprites) in &batches {
+    let collect_sprite_stats = dump_req.pending || !cursor.draw_logged;
+    for ((asset_id, viewmodel), sprites) in batches.iter() {
         match code_mesh_bind_asset(*asset_id, &color_images, &runtime) {
             FxCodeMeshBind::Skip(cause) => count_fx_present_skip(cursor, cause),
             FxCodeMeshBind::Ready {
@@ -794,7 +800,8 @@ fn commit_fx_transaction(
                         .is_some_and(|material| {
                             material.camera_region == asset_iw4::CAMERA_REGION_DEPTH_HACK
                         });
-                for sprite in sprites {
+                for &sprite_index in sprites {
+                    let sprite = &out.sprites[sprite_index];
                     if !plan.push_quad(
                         sprite_transform(sprite, &cam_tf),
                         sprite.color_rgba,
@@ -803,19 +810,21 @@ fn commit_fx_transaction(
                         continue;
                     }
                     drawn = drawn.saturating_add(1);
-                    let alpha = sprite.color_rgba[3];
-                    alpha_min = alpha_min.min(alpha);
-                    alpha_max = alpha_max.max(alpha);
-                    size_min = size_min.min(sprite.size0);
-                    size_max = size_max.max(sprite.size0);
-                    let delta = Vec3::from_array(sprite.origin) - cam_tf.translation;
-                    let dist = delta.length();
-                    dist_min = dist_min.min(dist);
-                    dist_max = dist_max.max(dist);
-                    if delta.dot(cam_fwd) > 0.0 {
-                        in_front = in_front.saturating_add(1);
-                    } else {
-                        behind = behind.saturating_add(1);
+                    if collect_sprite_stats {
+                        let alpha = sprite.color_rgba[3];
+                        alpha_min = alpha_min.min(alpha);
+                        alpha_max = alpha_max.max(alpha);
+                        size_min = size_min.min(sprite.size0);
+                        size_max = size_max.max(sprite.size0);
+                        let delta = Vec3::from_array(sprite.origin) - cam_tf.translation;
+                        let dist = delta.length();
+                        dist_min = dist_min.min(dist);
+                        dist_max = dist_max.max(dist);
+                        if delta.dot(cam_fwd) > 0.0 {
+                            in_front = in_front.saturating_add(1);
+                        } else {
+                            behind = behind.saturating_add(1);
+                        }
                     }
                 }
                 plan.end_material_draw(slot);
@@ -1117,7 +1126,7 @@ fn commit_fx_transaction(
         );
         log_fx_draw_summary(
             &out,
-            &batches,
+            batches,
             cam_origin,
             cam_fwd,
             dump_req.radius,
@@ -1136,6 +1145,11 @@ fn commit_fx_transaction(
         cursor.draw_logged = true;
         dump_req.pending = false;
     }
+    for (_, mut indices) in batches.drain() {
+        indices.clear();
+        spares.push(indices);
+    }
+    fx.verts_scratch = out;
 }
 
 impl FxPresentEnv<'_> {
@@ -1270,7 +1284,7 @@ impl FxPresentEnv<'_> {
 
 fn log_fx_draw_summary(
     out: &fx::FxGenerateVertsOut,
-    batches: &HashMap<(usize, bool), Vec<&FxSpriteInstance>>,
+    batches: &HashMap<(usize, bool), Vec<usize>>,
     cam: [f32; 3],
     cam_fwd: Vec3,
     radius: f32,
@@ -1290,15 +1304,19 @@ fn log_fx_draw_summary(
         .map(|((mat, viewmodel), list)| {
             let nearest = list
                 .iter()
-                .map(|s| sprite_dist(s.origin, cam))
+                .map(|&i| sprite_dist(out.sprites[i].origin, cam))
                 .fold(f32::MAX, f32::min);
-            let amax = list.iter().map(|s| s.color_rgba[3]).max().unwrap_or(0);
+            let amax = list
+                .iter()
+                .map(|&i| out.sprites[i].color_rgba[3])
+                .max()
+                .unwrap_or(0);
             (
                 nearest,
                 format!(
                     "#{mat} `{}` viewmodel={viewmodel} n={} near={nearest:.0} amax={amax}",
                     list.first()
-                        .map(|s| s.material_name.as_ref())
+                        .map(|&i| out.sprites[i].material_name.as_ref())
                         .unwrap_or("?"),
                     list.len()
                 ),

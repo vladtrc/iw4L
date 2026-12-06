@@ -14,8 +14,8 @@ use render_material::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
 use render_scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
 use crate::anim::fpv_rig::{
-    FpvMandatoryRefusal, FpvMaterialAdmission, FpvSurfaceVerdict, PreparedFpvComposition,
-    PreparedFpvModel, PreparedFpvRig, compose_clip_tracks,
+    FpvMandatoryRefusal, FpvMaterialAdmission, FpvPlanKey, FpvSurfaceVerdict,
+    PreparedFpvComposition, PreparedFpvModel, PreparedFpvPlan, PreparedFpvRig, compose_clip_tracks,
 };
 
 type FpvLayoutCache = HashMap<(usize, Option<[u32; 6]>), Result<Arc<PreparedFpvModel>, String>>;
@@ -44,6 +44,10 @@ struct BuildCache<K, V>(RwLock<HashMap<K, Arc<OnceLock<V>>>>);
 impl<K: Eq + std::hash::Hash, V: Clone> BuildCache<K, V> {
     fn new() -> Self {
         Self(RwLock::new(HashMap::new()))
+    }
+
+    fn len(&self) -> usize {
+        self.0.read().unwrap().len()
     }
 
     fn get_or_build(&self, key: K, build: impl FnOnce() -> V) -> V {
@@ -83,6 +87,7 @@ struct FpvPreparationJob {
     compositions: BuildCache<usize, Result<Arc<PreparedFpvComposition>, String>>,
     tracks: BuildCache<(usize, usize), Option<Arc<[u16]>>>,
     rigs: BuildCache<RigKey, Arc<PreparedFpvRig>>,
+    plans: BuildCache<FpvPlanKey, Arc<PreparedFpvPlan>>,
     camouflages: BuildCache<u32, CamoMaterialSwaps>,
     facts: Vec<Option<WeaponFpvFacts>>,
     model_swaps: HashMap<u32, u32>,
@@ -272,6 +277,7 @@ impl FpvPreparationJob {
             compositions: BuildCache::new(),
             tracks: BuildCache::new(),
             rigs: BuildCache::new(),
+            plans: BuildCache::new(),
             camouflages: BuildCache::new(),
             facts: Vec::with_capacity(weapon_n as usize + 1),
             hud_iris: Vec::with_capacity(weapon_n as usize + 1),
@@ -395,6 +401,9 @@ impl FpvPreparationJob {
     fn lay_out_all_parallel(&mut self, fpv: &FpvMeshCatalog, cancel: &AtomicBool) {
         use rayon::prelude::*;
         let admission = &self.admission;
+        // Hide masks only affect visibility, never the index or vertex ranges.
+        // Build those arrays once per model and share them across all variants.
+        let base_layouts = BuildCache::new();
         let built: Vec<_> = self
             .layouts_queue
             .par_iter()
@@ -403,9 +412,22 @@ impl FpvPreparationJob {
                     return None;
                 }
                 let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
-                let prepared = PreparedFpvModel::build(fpv, order, hide.as_ref(), admission)
-                    .map(Arc::new)
-                    .map_err(|error| error.to_string());
+                let prepared = base_layouts
+                    .get_or_build(order, || {
+                        fpv.get_at(order)
+                            .and_then(|entry| {
+                                crate::anim::xmodel_pose::build_skin_layout(&entry.skel, 0, |_| {
+                                    true
+                                })
+                            })
+                            .map(Arc::new)
+                            .ok_or_else(|| "skin layout refused the model".to_owned())
+                    })
+                    .and_then(|layout| {
+                        PreparedFpvModel::build(fpv, order, hide.as_ref(), admission, &layout)
+                            .map(Arc::new)
+                            .map_err(|error| error.to_string())
+                    });
                 Some(((order, hide), prepared))
             })
             .collect();
@@ -417,6 +439,12 @@ impl FpvPreparationJob {
         for (key, value) in built.into_iter().flatten() {
             self.layouts.insert(key, value);
         }
+        diag::info!(
+            Fpv,
+            "fpv layouts: {} hide variants share {} base layouts",
+            self.layouts.len(),
+            base_layouts.len()
+        );
         self.work_done += count;
         if let Some(progress) = &self.progress {
             progress.set_completed(self.work_done.min(self.work_total));
@@ -496,10 +524,18 @@ impl FpvPreparationJob {
                 self.clip_tracks(composition, right, viewmodel),
                 self.clip_tracks(composition, left, viewmodel),
             ];
+            let plan = self
+                .plans
+                .get_or_build(PreparedFpvRig::plan_key(composition, dual), || {
+                    Arc::new(PreparedFpvRig::build_plan(
+                        composition,
+                        dual,
+                        &self.admission,
+                    ))
+                });
             Arc::new(PreparedFpvRig::build(
                 Arc::clone(composition),
-                dual,
-                &self.admission,
+                plan,
                 tracks,
                 Arc::clone(&self.owner.meshes),
                 [right, left].map(|orders| {
@@ -1026,9 +1062,13 @@ impl FpvPreparationJob {
         for line in &self.refused {
             diag::info!(Fpv, "fpv refused before use: {line}");
         }
-        if let Some(stage) = self.progress {
-            stage.done();
-        }
+        diag::info!(
+            Fpv,
+            "fpv rigs: {} animation rigs share {} geometry plans",
+            self.rigs.len(),
+            self.plans.len()
+        );
+        let stage = self.progress;
         let table = FpvWeaponTable {
             owner: self.owner.clone(),
             facts: self.facts,
@@ -1039,6 +1079,27 @@ impl FpvPreparationJob {
             alternate_slots: self.alternate_slots,
             script_slots: self.script_slots,
         };
+        // The caches only coordinate construction; all live products are
+        // owned by the table now. Release scratch before sampling stage RSS.
+        drop((
+            self.models,
+            self.camouflage_materials,
+            self.admission,
+            self.image_cache,
+            self.layouts_queue,
+            self.layouts,
+            self.alternate_queue,
+            self.compositions,
+            self.tracks,
+            self.rigs,
+            self.plans,
+            self.camouflages,
+            self.model_swaps,
+            self.refused,
+        ));
+        if let Some(stage) = stage {
+            stage.done();
+        }
         (self.owner, table)
     }
 }

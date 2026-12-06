@@ -11,12 +11,12 @@ use std::sync::Arc;
 
 use super::command_context::LightAttenuationBind;
 
+use super::TechType;
 use super::material_runtime::{
     MaterialGenerationId, PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog,
     RuntimeProgramPort, RuntimeProgramRegistry, SurfaceSamplerInputs,
 };
 use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
-use super::TechType;
 use render_frame::PackedFrontendLists;
 pub use render_frame::{
     FrameProduct, FrameProductKind, FrameProductStatus, FrameProductsSnapshot, MissingProductCause,
@@ -1320,65 +1320,72 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
 
         // Each partition owns its visibility -> LOD -> bake chain. Only the
         // final merge needs both results; intermediate joins serialize the chains.
-        let [(near, draw0), (far, draw1)] = frame::workers::compute_map(
-            vec![
-                (
+        let bake_partition = |planes: &[[f32; 4]],
+                              surface_vis: &mut Vec<u8>,
+                              smodel_vis: &mut Vec<u8>,
+                              frustum_msb: &mut Vec<u32>,
+                              bsp_ids: &mut Vec<u16>,
+                              smodel_ids: &mut Vec<u16>| {
+            let ramp = ramp.clone();
+            let (_, draw_cells) = crate::prepare::scene::cull::add_world_surfaces_frustum_only(
+                dpvs,
+                planes,
+                cell_vis,
+                cell_vis_all,
+                &mut surface_vis[surface_base..surface_base + surface_count],
+                &mut smodel_vis[smodel_base..],
+                frustum_msb,
+            );
+            if let Some(eye) = lod_origin_eye {
+                dpvs_iw4::cull_smodel_sun_shadow_vis(
+                    smodel_vis,
+                    &smodel_plan.shadow_draw_insts,
+                    eye.to_array(),
+                    ramp.scale_last,
+                );
+            }
+            let plan = super::retained_list::SunShadowBake::new(
+                cull,
+                &smodel_plan.shadow_draw_insts,
+                world_plan,
+                smodel_plan,
+                catalog,
+                buckets,
+            )
+            .bake(
+                Some(surface_vis),
+                Some(smodel_vis),
+                lod_origin_eye,
+                ramp,
+                bsp_ids,
+                smodel_ids,
+            );
+            (plan, draw_cells)
+        };
+        // Already executing on the frame compute pool; join the two fixed
+        // partitions directly instead of allocating job and result vectors.
+        let ((near, draw0), (far, draw1)) = rayon::join(
+            || {
+                bake_partition(
                     planes0.as_slice(),
                     &mut surf_near[0],
                     &mut smodel_near[0],
                     &mut msb_near[0],
                     &mut bsp_ids,
                     &mut smodel_ids,
-                ),
-                (
+                )
+            },
+            || {
+                bake_partition(
                     planes1.as_slice(),
                     &mut surf_far[0],
                     &mut smodel_far[0],
                     &mut msb_far[0],
                     &mut bsp_ids_far,
                     &mut smodel_ids_far,
-                ),
-            ],
-            |(planes, surface_vis, smodel_vis, frustum_msb, bsp_ids, smodel_ids)| {
-                let ramp = ramp.clone();
-                let (_, draw_cells) = crate::prepare::scene::cull::add_world_surfaces_frustum_only(
-                    dpvs,
-                    planes,
-                    cell_vis,
-                    cell_vis_all,
-                    &mut surface_vis[surface_base..surface_base + surface_count],
-                    &mut smodel_vis[smodel_base..],
-                    frustum_msb,
-                );
-                if let Some(eye) = lod_origin_eye {
-                    dpvs_iw4::cull_smodel_sun_shadow_vis(
-                        smodel_vis,
-                        &smodel_plan.shadow_draw_insts,
-                        eye.to_array(),
-                        ramp.scale_last,
-                    );
-                }
-                let plan = super::retained_list::SunShadowBake::new(
-                    cull,
-                    &smodel_plan.shadow_draw_insts,
-                    world_plan,
-                    smodel_plan,
-                    catalog,
-                    buckets,
                 )
-                .bake(
-                    Some(surface_vis),
-                    Some(smodel_vis),
-                    lod_origin_eye,
-                    ramp,
-                    bsp_ids,
-                    smodel_ids,
-                );
-                (plan, draw_cells)
             },
-        )
-        .try_into()
-        .expect("two sun partitions");
+        );
         *sun_draw_cell_n = draw0.max(draw1);
         casters.bsp_ids = bsp_ids;
         casters.smodel_ids = smodel_ids;

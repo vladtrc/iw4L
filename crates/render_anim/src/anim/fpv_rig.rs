@@ -10,7 +10,7 @@ use render_scene::SmodelPassMaterial;
 use crate::anim::fpv_pose::{
     FpvBoltFrame, FpvBoltTags, PosedClip, tag_camera_lens_local, tag_view_to_bevy_camera,
 };
-use crate::anim::xmodel_pose::{FpvSurfOwner, SkinLayout, build_skin_layout};
+use crate::anim::xmodel_pose::{FpvSurfOwner, SkinLayout};
 use crate::draw::FpvSurfaceDraw;
 use anim_iw4::surface_hidden;
 use anim_iw4::{Local, PartBits};
@@ -86,6 +86,7 @@ pub struct PreparedFpvModel {
     posed_surface_n: usize,
     packed_ok: bool,
     layout: SkinLayout,
+    skin_shape: std::sync::OnceLock<Arc<render_frame::skinning::PackedSkinShape>>,
     surfaces: Vec<PreparedFpvSurface>,
     refusal: Option<FpvMandatoryRefusal>,
 }
@@ -133,6 +134,7 @@ impl PreparedFpvModel {
         catalog_entry: usize,
         hide: Option<&[u32; 6]>,
         admission: &FpvMaterialAdmission,
+        base_layout: &SkinLayout,
     ) -> Result<Self, FpvRigError> {
         if catalog.identity() != admission.meshes.identity() {
             return Err(FpvRigError::Layout(
@@ -147,7 +149,6 @@ impl PreparedFpvModel {
             .ok_or(FpvRigError::Catalog("model"))?;
         let skel = &entry.skel;
         let lod_range = skel.surfaces_for_lod(0);
-        let first_surface = lod_range.start;
         let hidden = |surface: usize| {
             hide.is_some_and(|words| {
                 skel.surface_part_bits
@@ -159,11 +160,11 @@ impl PreparedFpvModel {
             Some(FpvSurfaceVerdict::Admitted(row)) => Some(*row),
             _ => None,
         };
-        let layout = build_skin_layout(skel, 0, |lod_local| {
-            let surface = first_surface + lod_local;
-            !hidden(surface) && admitted(surface).is_some()
-        })
-        .ok_or(FpvRigError::Layout("skin layout refused the model"))?;
+        let mut layout = base_layout.clone();
+        for surface in &mut layout.surfaces {
+            surface.visible &=
+                !hidden(surface.surface_index) && admitted(surface.surface_index).is_some();
+        }
 
         let mut refusal = None;
         for surface in lod_range.clone() {
@@ -217,6 +218,7 @@ impl PreparedFpvModel {
             posed_surface_n: lod_range.len(),
             packed_ok: skel.packed_vertices.len() == skel.positions.len(),
             layout,
+            skin_shape: Default::default(),
             surfaces,
             refusal,
         })
@@ -405,6 +407,13 @@ struct PlanSlot {
     dest_base: usize,
 }
 
+pub(super) type FpvPlanKey = (bool, Vec<(usize, FpvSurfOwner)>);
+
+pub(super) struct PreparedFpvPlan {
+    slots: Vec<PlanSlot>,
+    geometry: Arc<PreparedFpvGeometry>,
+}
+
 pub struct PreparedFpvGeometry {
     segments: Vec<(Arc<PreparedFpvModel>, u32)>,
     pub index_n: usize,
@@ -451,11 +460,10 @@ pub struct PreparedFpvRig {
     parts: PartBits,
     tags: FpvBoltTags,
     secondary_tags: Option<FpvBoltTags>,
-    slots: Vec<PlanSlot>,
-    skin_shapes: Vec<std::sync::OnceLock<Arc<render_frame::skinning::PackedSkinShape>>>,
+    plan: Arc<PreparedFpvPlan>,
     tracks: [Vec<Option<Arc<[u16]>>>; 2],
     hand_parts: Option<[PartBits; 2]>,
-    pub geometry: PreparedFpvGeometry,
+    pub geometry: Arc<PreparedFpvGeometry>,
 }
 
 const PLAYBACK_HALF_LIFE_SECS: f32 = 0.04;
@@ -677,16 +685,28 @@ impl PreparedFpvRig {
         self.generation
     }
 
-    pub(super) fn build(
-        composition: Arc<PreparedFpvComposition>,
+    /// Geometry does not depend on the clip set, bone mapping or attachment
+    /// transforms, only on the ordered models, surface roles and hand count.
+    pub(super) fn plan_key(composition: &PreparedFpvComposition, dual: bool) -> FpvPlanKey {
+        (
+            dual && !composition.assembly.combined_hands(),
+            composition
+                .parts
+                .iter()
+                .map(|part| (Arc::as_ptr(&part.model) as usize, part.owner))
+                .collect(),
+        )
+    }
+
+    pub(super) fn build_plan(
+        composition: &PreparedFpvComposition,
         dual: bool,
         admission: &FpvMaterialAdmission,
-        tracks: [Vec<Option<Arc<[u16]>>>; 2],
-        meshes: Arc<FpvMeshCatalog>,
-        clips: [Vec<Option<Arc<asset_anim::AnimClip>>>; 2],
-    ) -> Self {
-        assert_eq!(composition.assembly.mesh_identity(), meshes.identity());
-        assert_eq!(admission.meshes.identity(), meshes.identity());
+    ) -> PreparedFpvPlan {
+        assert_eq!(
+            composition.assembly.mesh_identity(),
+            admission.meshes.identity()
+        );
         let parts_n = composition.parts.len();
 
         // Every hand's view hands first, then every hand's gun and whatever
@@ -788,6 +808,24 @@ impl PreparedFpvRig {
         geometry.plan_draw_n = geometry.draws.len() as u32;
         geometry.plan_skip_n = posed_surface_n.saturating_sub(geometry.draws.len()) as u32;
 
+        geometry.surface_ranges.shrink_to_fit();
+        geometry.materials.shrink_to_fit();
+        geometry.material_authored.shrink_to_fit();
+        geometry.draws.shrink_to_fit();
+        PreparedFpvPlan {
+            slots,
+            geometry: Arc::new(geometry),
+        }
+    }
+
+    pub(super) fn build(
+        composition: Arc<PreparedFpvComposition>,
+        plan: Arc<PreparedFpvPlan>,
+        tracks: [Vec<Option<Arc<[u16]>>>; 2],
+        meshes: Arc<FpvMeshCatalog>,
+        clips: [Vec<Option<Arc<asset_anim::AnimClip>>>; 2],
+    ) -> Self {
+        assert_eq!(composition.assembly.mesh_identity(), meshes.identity());
         let assembly = &composition.assembly;
         let tags = FpvBoltTags {
             flash: assembly.tags().flash,
@@ -842,12 +880,9 @@ impl PreparedFpvRig {
             parts,
             tags,
             secondary_tags,
-            skin_shapes: (0..slots.len())
-                .map(|_| std::sync::OnceLock::new())
-                .collect(),
-            slots,
+            geometry: Arc::clone(&plan.geometry),
+            plan,
             tracks,
-            geometry,
         }
     }
 
@@ -1029,8 +1064,8 @@ impl PreparedFpvRig {
         poses: &[Option<FpvHandPose>; 2],
     ) -> Option<Vec<render_frame::skinning::PackedSkinJob>> {
         use render_frame::skinning::PackedSkinJob;
-        let mut jobs = Vec::with_capacity(self.slots.len());
-        for (index, slot) in self.slots.iter().enumerate() {
+        let mut jobs = Vec::with_capacity(self.plan.slots.len());
+        for slot in &self.plan.slots {
             let pose = poses[slot.hand].as_ref()?;
             if pose.generation != self.generation {
                 return None;
@@ -1063,7 +1098,7 @@ impl PreparedFpvRig {
                     .map(|matrix| (pose.eye_from_world * *matrix).to_cols_array_2d())
                     .collect()
             };
-            let shape = self.skin_shapes[index].get_or_init(|| {
+            let shape = model.skin_shape.get_or_init(|| {
                 crate::anim::xmodel_pose::packed_skin_shape(skel, 0, &model.layout, |_| false)
             });
             if shape.required_bones() > bone_count {

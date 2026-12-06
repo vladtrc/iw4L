@@ -6,7 +6,7 @@ use anim_iw4::{set_hide_part_bit, surface_hidden};
 
 use crate::anim::FpvSkel;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FpvSurfOwner {
     Hands,
     #[default]
@@ -344,7 +344,7 @@ pub(crate) fn meshes_from_blended(
 pub struct SkinLayout {
     pub surfaces: Vec<SkinSurfaceLayout>,
     pub dest_vertex_n: usize,
-    pub indices: Vec<u32>,
+    pub indices: std::sync::Arc<[u32]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -368,7 +368,7 @@ pub fn build_skin_layout(
         return Some(SkinLayout {
             surfaces: Vec::new(),
             dest_vertex_n: skel.packed_vertices.len(),
-            indices: skel.indices.to_vec(),
+            indices: std::sync::Arc::clone(&skel.indices),
         });
     }
     if skel.surface_index_ranges.len() != surface_count {
@@ -422,7 +422,7 @@ pub fn build_skin_layout(
     Some(SkinLayout {
         surfaces,
         dest_vertex_n,
-        indices,
+        indices: indices.into(),
     })
 }
 

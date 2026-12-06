@@ -28,7 +28,7 @@ pub use frame_products::*;
 pub use list::*;
 pub use lit_draw_method::*;
 pub use material_admit::MaterialProgramAdmit;
-pub use material_compile::MaterialProgramCompile;
+pub use material_compile::{MaterialProgramCompile, register_early_program_compiler};
 pub use material_exec::*;
 pub use material_runtime::*;
 pub use postfx_plan::*;

@@ -165,6 +165,7 @@ impl Iw4Lane {
         let mut materials = std::mem::take(&mut sink.materials);
 
         let absorbed = materials.absorb_technique_set_tables(&seeded_techsets);
+        drop(seeded_techsets);
         let stub_routed = materials.reroute_stub_materials();
         report.push(format!(
             "material route (pre-decode): absorbed_techsets={absorbed} stub_routed={stub_routed} \
@@ -475,6 +476,8 @@ impl Iw4Lane {
             dyn_ents.models.retain(|row| region.contains(row.origin));
             dyn_ents.brushes.retain(|row| region.contains(row.origin));
         }
+        // Capture-only pointer maps and deferred walk records are no longer needed.
+        drop(sink);
         report.extend(image_report);
         report.extend(clip_report);
         let map_content = std::sync::Arc::new(asset_world::build_map_content(
@@ -803,6 +806,7 @@ impl Iw4Lane {
                     sound: map_sound,
                     materials: map_materials,
                     world: PreparedWorld {
+                        early_programs: None,
                         source_namespace: Some(asset_core::FamilyId::IW4),
                         draw: Some(draw),
                         dynamic_light: None,

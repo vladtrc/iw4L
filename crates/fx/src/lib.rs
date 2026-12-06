@@ -20,6 +20,7 @@ pub use draw::{
     FxDrawTrailSampleContext, FxElemLightInstance, FxFountainInstance, FxGenerateVertsOut,
     FxModelInstance, FxSparkDrawQuery, FxSpriteInstance, FxTrailDrawDef, FxTrailMeshInstance,
     FxTrailSampleVisual, generate_verts, generate_verts_with_trails,
+    generate_verts_with_trails_into,
 };
 pub use elem::FxElemSlot;
 pub use glass::{

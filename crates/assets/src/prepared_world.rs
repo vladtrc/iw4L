@@ -1,7 +1,43 @@
 use asset_world::{IntermissionView, WorldDraw, WorldDrawPolicy};
-use std::sync::Arc;
+use std::any::Any;
+use std::sync::{Arc, Mutex, OnceLock};
+
+/// Renderer-owned CPU work, transferred once even if the prepared world is cloned.
+#[derive(Clone)]
+pub struct EarlyPrograms(Arc<Mutex<Option<Box<dyn Any + Send>>>>);
+
+impl EarlyPrograms {
+    pub fn new<T: Any + Send>(work: T) -> Self {
+        Self(Arc::new(Mutex::new(Some(Box::new(work)))))
+    }
+
+    pub fn take<T: Any + Send>(self) -> Option<T> {
+        let work = self.0.lock().unwrap_or_else(|p| p.into_inner()).take()?;
+        work.downcast::<T>().ok().map(|work| *work)
+    }
+}
+
+pub type EarlyProgramCompiler = fn(
+    &asset_material::MaterialDefinitions,
+    &asset_transport::LoadProgress,
+) -> Option<EarlyPrograms>;
+
+static EARLY_PROGRAM_COMPILER: OnceLock<EarlyProgramCompiler> = OnceLock::new();
+
+pub fn register_early_program_compiler(compiler: EarlyProgramCompiler) {
+    let _ = EARLY_PROGRAM_COMPILER.set(compiler);
+}
+
+pub(crate) fn start_early_programs(
+    materials: &asset_material::MaterialDefinitions,
+    progress: &asset_transport::LoadProgress,
+) -> Option<EarlyPrograms> {
+    EARLY_PROGRAM_COMPILER.get()?(materials, progress)
+}
+
 #[derive(Clone)]
 pub struct PreparedWorld {
+    pub early_programs: Option<EarlyPrograms>,
     pub source_namespace: Option<asset_core::FamilyId>,
     pub draw: Option<WorldDraw>,
     pub dynamic_light: Option<asset_world::ResolvedLightDef>,
@@ -58,6 +94,7 @@ pub struct PreparedWorld {
 impl PreparedWorld {
     pub fn empty(policy: WorldDrawPolicy) -> Self {
         Self {
+            early_programs: None,
             source_namespace: Some(policy.family),
             draw: Default::default(),
             dynamic_light: Default::default(),

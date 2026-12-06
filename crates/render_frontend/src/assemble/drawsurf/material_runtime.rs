@@ -67,7 +67,7 @@ impl RuntimeProgramPort {
         let (vertex_name, pixel_name) = prepared.names();
         let (abi, programs) = prepared.into_programs();
         let cache_key = programs.cache_key(&abi);
-        let module = if let Some(cached) = cache_key.as_deref().and_then(|key| {
+        let mut module = if let Some(cached) = cache_key.as_deref().and_then(|key| {
             super::wgsl_disk_cache::load(pair, abi.vertex_layout.owner.as_str(), key)
         }) {
             cached
@@ -83,8 +83,9 @@ impl RuntimeProgramPort {
             module
         };
         diag::wgsl_dump::dump_pass_wgsl(vertex_name, pixel_name, &module.source);
-        let wgpu_layout = super::derive_wgpu_pass_layout(&abi)
-            .map_err(ProgramRegistryError::WgpuLayout)?;
+        module.source.shrink_to_fit();
+        let wgpu_layout =
+            super::derive_wgpu_pass_layout(&abi).map_err(ProgramRegistryError::WgpuLayout)?;
         Ok(Self {
             id,
             pair,
@@ -230,8 +231,9 @@ impl RuntimeProgramRegistry {
             .get(pass_i)
     }
 
-    pub fn from_ports(admitted: Vec<RuntimeProgramPort>) -> Result<Self, ProgramRegistryError> {
-        let mut by_id: HashMap<PortId, usize> = HashMap::with_capacity_and_hasher(admitted.len(), frame::collections::StableHasher);
+    pub fn from_ports(mut admitted: Vec<RuntimeProgramPort>) -> Result<Self, ProgramRegistryError> {
+        let mut by_id: HashMap<PortId, usize> =
+            HashMap::with_capacity_and_hasher(admitted.len(), frame::collections::StableHasher);
         for (index, port) in admitted.iter().enumerate() {
             if let Some(&existing) = by_id.get(&port.id) {
                 let other = &admitted[existing];
@@ -245,6 +247,32 @@ impl RuntimeProgramRegistry {
             }
             by_id.insert(port.id, index);
         }
+        // Different material ABIs can emit exactly the same module. Keep
+        // one copy for future pipeline variants, comparing full content
+        // (not just the hash) before sharing.
+        let mut modules = std::collections::HashMap::<u64, Vec<_>>::new();
+        let mut shared_bytes = 0usize;
+        let mut shared_ports = 0usize;
+        for port in &mut admitted {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            port.module.source.hash(&mut hash);
+            let candidates = modules.entry(hash.finish()).or_default();
+            if let Some(shared) = candidates
+                .iter()
+                .find(|shared| std::sync::Arc::as_ref(shared) == port.module.as_ref())
+            {
+                shared_bytes += port.module.source.capacity();
+                shared_ports += 1;
+                port.module = std::sync::Arc::clone(shared);
+            } else {
+                candidates.push(std::sync::Arc::clone(&port.module));
+            }
+        }
+        diag::info!(
+            World,
+            "material admission: shared {shared_ports} duplicate WGSL modules ({shared_bytes} bytes)"
+        );
         Ok(Self {
             ports: admitted,
             by_id,

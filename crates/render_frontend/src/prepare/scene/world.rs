@@ -220,6 +220,9 @@ pub struct WorldScene {
     pub sky_worlds: Vec<usize>,
     pub batches: Vec<WorldBatchGeometry>,
 
+    pub(crate) early_programs:
+        Option<async_task::Task<crate::assemble::drawsurf::MaterialProgramCompile>>,
+
     pub runtime_material_catalog: std::sync::Arc<crate::assemble::drawsurf::RuntimeMaterialCatalog>,
 
     pub exact_material_images: Vec<Option<std::sync::Arc<asset_material::TextureData>>>,
@@ -1176,7 +1179,15 @@ pub fn world_scene_from_draw(
         .iter()
         .map(|probe| probe.origin)
         .collect();
-    let runtime_material_catalog = asset_material::compile_material_catalog(&global_materials)?;
+    let (runtime_material_catalog, early_programs) = match world.early_programs.and_then(|work| {
+        work.take::<crate::assemble::drawsurf::material_compile::EarlyProgramWork>()
+    }) {
+        Some(work) => (work.catalog, Some(work.task)),
+        None => (
+            std::sync::Arc::new(asset_material::compile_material_catalog(&global_materials)?),
+            None,
+        ),
+    };
     let asset_ref = asset_material::AssetRefDumpCensus::from_catalog(&global_materials);
 
     let image_count = global_materials.images.len();
@@ -1557,7 +1568,8 @@ pub fn world_scene_from_draw(
     scene.world_bounds = world_bounds;
     scene.sun_sample_size_near = policy.sun_sample_size_near;
     scene.reflection_probe_origins = reflection_probe_origins;
-    scene.runtime_material_catalog = std::sync::Arc::new(runtime_material_catalog);
+    scene.runtime_material_catalog = runtime_material_catalog;
+    scene.early_programs = early_programs;
     if let Some(cull) = scene.cull.as_mut() {
         WorldScene::stamp_surface_materials(cull, &scene.runtime_material_catalog)?;
     }

@@ -16,7 +16,6 @@ use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use crate::prepare::scene::world::WorldScene;
 use glam::prelude::*;
-use rayon::prelude::*;
 use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 use std::sync::Arc;
 use std::time::Instant;
@@ -338,11 +337,6 @@ fn emit_world_static_lane(
             .and_then(|plan| plan.surface_sampler_inputs.get(usize::from(item.surf)))
             .copied()
             .unwrap_or_else(render_frame::SurfaceSamplerInputs::default);
-        let brush_owner = scene
-            .and_then(|scene| scene.cull.as_ref())
-            .and_then(|cull| {
-                bmodel_owner_for_surf(item.surf, &cull.brush_models, &cull.bmodel_world_from_local)
-            });
         let kind = match item.kind {
             crate::prepare::scene::world::WorldDrawItemKind::Bsp(kind) => {
                 RetainedDrawKind::bsp_world(
@@ -354,7 +348,17 @@ fn emit_world_static_lane(
                 )
             }
             crate::prepare::scene::world::WorldDrawItemKind::BModel => {
-                let Some((model, pose)) = brush_owner else {
+                let Some((model, pose)) =
+                    scene
+                        .and_then(|scene| scene.cull.as_ref())
+                        .and_then(|cull| {
+                            bmodel_owner_for_surf(
+                                item.surf,
+                                &cull.brush_models,
+                                &cull.bmodel_world_from_local,
+                            )
+                        })
+                else {
                     continue;
                 };
                 RetainedDrawKind::brush_world(item.surf, model, pose)
@@ -544,23 +548,9 @@ fn compose_static_lanes(list: &mut StaticDrawLane) {
     list.static_items.extend_from_slice(&list.smodel_items);
     let sort_started = Instant::now();
     let sort_key = |i: &RetainedDrawItem| (i.host_sort_key(), retained_draw_order_tie(&i.kind));
-    if list.static_items.len() >= 1024 {
-        frame::workers::compute_pool()
-            .install(|| list.static_items.par_sort_unstable_by_key(sort_key));
-        // Equal keys need the original serial sort's ordering.
-        if list
-            .static_items
-            .windows(2)
-            .any(|pair| sort_key(&pair[0]) == sort_key(&pair[1]))
-        {
-            list.static_items.clear();
-            list.static_items.extend_from_slice(&list.world_items);
-            list.static_items.extend_from_slice(&list.smodel_items);
-            list.static_items.sort_unstable_by_key(sort_key);
-        }
-    } else {
-        list.static_items.sort_unstable_by_key(sort_key);
-    }
+    // The serial unstable sort is authoritative for equal keys. Sorting in
+    // parallel first and retrying on ties repeats the entire rebuild.
+    list.static_items.sort_unstable_by_key(sort_key);
     list.census.world_run_n =
         materialize_world_runs(&mut list.static_items, &mut list.world_run_surfs);
     let mut colour = std::mem::take(&mut list.colour);

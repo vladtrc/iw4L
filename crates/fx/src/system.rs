@@ -630,6 +630,12 @@ impl FxSystemHost {
             .filter(|e| e.ring_resident && e.has_refs())
     }
 
+    pub fn live_effects_mut(&mut self) -> impl Iterator<Item = &mut FxEffectSlot> {
+        self.effects
+            .iter_mut()
+            .filter(|e| e.ring_resident && e.has_refs())
+    }
+
     pub fn stop_bolted(&mut self, def_name: &str, dobj: u32, bone: u16) {
         let slots: Vec<_> = self
             .effects

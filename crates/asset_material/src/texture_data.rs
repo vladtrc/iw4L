@@ -1,12 +1,57 @@
+use std::sync::Arc;
+
 use wgpu_types::{
     Extent3d, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureDataOrder, TextureDescriptor,
     TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
 };
 
+/// Shared contiguous texels. Keep the original Vec allocation on disk-cache hits;
+/// converting a Vec into Arc<[u8]> would copy its contents.
+#[derive(Clone, Debug, Default)]
+pub struct SharedTexels {
+    buf: Arc<Vec<u8>>,
+    offset: usize,
+}
+
+impl SharedTexels {
+    pub(crate) fn with_offset(buf: Vec<u8>, offset: usize) -> Self {
+        assert!(offset <= buf.len());
+        Self {
+            buf: Arc::new(buf),
+            offset,
+        }
+    }
+}
+
+impl From<Vec<u8>> for SharedTexels {
+    fn from(buf: Vec<u8>) -> Self {
+        Self::with_offset(buf, 0)
+    }
+}
+
+impl AsRef<[u8]> for SharedTexels {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
+}
+
+impl std::ops::Deref for SharedTexels {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        &self.buf[self.offset..]
+    }
+}
+
+impl std::ops::DerefMut for SharedTexels {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        &mut Arc::make_mut(&mut self.buf)[self.offset..]
+    }
+}
+
 /// Decoded CPU texels and their WebGPU layout. No asset server or ECS ownership.
 #[derive(Clone, Debug)]
 pub struct TextureData {
-    pub data: Option<Vec<u8>>,
+    pub data: Option<SharedTexels>,
     pub data_order: TextureDataOrder,
     pub texture_descriptor: TextureDescriptor<Option<&'static str>, &'static [TextureFormat]>,
     pub sampler: Option<SamplerDescriptor<Option<&'static str>>>,
@@ -36,7 +81,7 @@ impl TextureData {
             );
         }
         let mut texture = Self::new_uninit(size, dimension, format, retain_cpu);
-        texture.data = Some(data);
+        texture.data = Some(data.into());
         texture
     }
 

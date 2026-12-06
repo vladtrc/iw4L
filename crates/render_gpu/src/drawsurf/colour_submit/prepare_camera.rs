@@ -12,22 +12,21 @@ use super::{
     ExactColourPipeline, ExactColourSubmitCensus, ExactConstantArena, ExactFloatZResolve,
     ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
     ExactTessBind, ExtractedColourRefs, ExtractedRenderFrameProducts, FrameProduct,
-    FrameProductKind, FrameProductStatus, GpuConstantArena, GpuSubmitRefusal, Mat4,
-    MaterialExecView, MaterialRefusal, MaterialRunExecutor, NativeDevice, NativeMsaa, NativeQueue,
-    NativeView, PipelineWaitCensus, PrepareCost, PrepareTextureTables, PreparedColourRow,
-    PublishedRenderFrame, RetainedDrawKind, RuntimeShaderStage, RuntimeUploadedImageRegistry,
-    SCENE_DEPTH_FORMAT, SamplerTable, SceneDepthTexture, SceneTextureState, SceneTextureTables,
-    ShadowSubmitScratch, ShadowTextureTable, ShadowmapSpotArena, ShadowmapSpotGpu,
-    ShadowmapSunArena, ShadowmapSunGpu, SmodelCacheGpu, UnsupportedStateCensus, Vec3, Vec4,
-    ViewTarget, WorldPretessLayout, as_u32, bind_world_packed_rows, bsp_draw_source,
-    bsp_kind_index, build_colour_row_plan, colour_census_clock, colour_census_ms, colour_draw_at,
-    colour_pack_key, colour_tech_at, draw_surf_list_work_colour, exec_tables, floatz,
-    gather_world_run_indices, is_viewmodel_colour_draw, material_refusal_class,
-    pack_sun_shadow_frontend, prepare_constant_bases, publish_this_frame_spot_shadow_views,
-    publish_this_frame_sun_shadow_view, smodel_skinned, spot_rt_for_light,
-    spot_shadow_view_missing, submit_refusal_class, submit_refusal_family, sun_shadow_view_missing,
-    viewmodel_colour_submits_when_pipelines_ready, world_packed_row_meta, world_pretess_dest_ib,
-    world_pretess_key,
+    FrameProductKind, FrameProductStatus, GpuSubmitRefusal, Mat4, MaterialExecView,
+    MaterialRefusal, MaterialRunExecutor, NativeDevice, NativeMsaa, NativeQueue, NativeView,
+    PipelineWaitCensus, PrepareCost, PrepareTextureTables, PreparedColourRow, PublishedRenderFrame,
+    RetainedDrawKind, RuntimeShaderStage, RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT,
+    SamplerTable, SceneDepthTexture, SceneTextureState, SceneTextureTables, ShadowSubmitScratch,
+    ShadowTextureTable, ShadowmapSpotArena, ShadowmapSpotGpu, ShadowmapSunArena, ShadowmapSunGpu,
+    SmodelCacheGpu, UnsupportedStateCensus, Vec3, Vec4, ViewTarget, WorldPretessLayout, as_u32,
+    bind_world_packed_rows, bsp_draw_source, bsp_kind_index, build_colour_row_plan,
+    colour_census_clock, colour_census_ms, colour_draw_at, colour_pack_key, colour_tech_at,
+    draw_surf_list_work_colour, exec_tables, floatz, gather_world_run_indices,
+    is_viewmodel_colour_draw, material_refusal_class, pack_sun_shadow_frontend,
+    publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view, resolve_arena_base,
+    smodel_skinned, spot_rt_for_light, spot_shadow_view_missing, submit_refusal_class,
+    submit_refusal_family, sun_shadow_view_missing, viewmodel_colour_submits_when_pipelines_ready,
+    world_packed_row_meta, world_pretess_dest_ib, world_pretess_key,
 };
 
 fn run_colour_lanes(camera: CameraLane<'_>, shadow: ShadowLane<'_>) {
@@ -228,13 +227,18 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             );
         }
         let world_rows = world_packed_row_meta(colour, light, emissive, &packed, world_run_surfs);
+        let row_plan = scratch
+            .pack_plan
+            .take()
+            .map(|plan| plan.row_plan)
+            .unwrap_or_default();
         scratch.pack_plan = Some(ColourPackPlan {
             key: pack_key,
             packed,
             work,
             world_rows,
 
-            row_plan: Vec::new(),
+            row_plan,
         });
     }
     let mut pack_plan = scratch
@@ -286,7 +290,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     };
 
     if pack_plan_rebuilt || !world_ib_skip {
-        pack_plan.row_plan = build_colour_row_plan(
+        build_colour_row_plan(
             colour,
             light,
             emissive,
@@ -294,6 +298,8 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             &pack_plan.work,
             world_run_surfs,
             pretess,
+            &mut pack_plan.row_plan,
+            &mut scratch.row_emitted,
         );
     }
     if census_on {
@@ -346,7 +352,6 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         pipeline,
         registry,
         device,
-        queue,
         uploaded,
         sampler_table,
         textures: &textures,
@@ -362,25 +367,51 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let share = rows.len().div_ceil(COLOUR_PREPARE_LANES).max(1);
     let mut tallies: [Option<CameraRowTally>; COLOUR_PREPARE_LANES] = Default::default();
     frame::workers::compute_pool().in_place_scope(|scope| {
-        let mut work = scratch
-            .lanes
-            .iter_mut()
-            .zip(constant_arena.gpu.iter_mut())
-            .zip(tallies.iter_mut())
-            .enumerate();
+        let mut work = scratch.lanes.iter_mut().zip(tallies.iter_mut()).enumerate();
         let first = work.next();
-        for (index, ((lane, gpu), tally)) in work {
+        for (index, (lane, tally)) in work {
             let input = &input;
             let rows = lane_rows(rows, share, index);
             scope.spawn(move |_| {
-                *tally = Some(prepare_camera_rows(input, rows, lane, gpu, index as u8));
+                *tally = Some(prepare_camera_rows(input, rows, lane, index as u8));
             });
         }
-        if let Some((index, ((lane, gpu), tally))) = first {
+        if let Some((index, (lane, tally))) = first {
             let rows = lane_rows(rows, share, index);
-            *tally = Some(prepare_camera_rows(&input, rows, lane, gpu, index as u8));
+            *tally = Some(prepare_camera_rows(&input, rows, lane, index as u8));
         }
     });
+    // Queue staging and buffer creation share backend locks. Publish only
+    // after the parallel CPU preparation has joined, in lane order.
+    for ((lane, gpu), tally) in scratch
+        .lanes
+        .iter_mut()
+        .zip(&mut constant_arena.gpu)
+        .zip(&mut tallies)
+    {
+        if lane.prepared.is_empty() && lane.pending_viewmodel_prepared.is_empty() {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        let layout = lane
+            .prepared
+            .iter()
+            .chain(&lane.pending_viewmodel_prepared)
+            .find_map(|draw| pipeline.get(draw.port).map(|port| &port.constants_layout));
+        let (share, vertex, pixel) = lane.arena_pack.upload(
+            gpu,
+            layout,
+            registry,
+            device,
+            queue,
+            "iw4_exact_vs_constant_arena",
+        );
+        let tally = tally.as_mut().expect("all preparation lanes joined");
+        tally.arena_ms += started.elapsed().as_secs_f32() * 1000.0;
+        tally.arena_share = share;
+        tally.arena_vertex_n = vertex;
+        tally.arena_pixel_n = pixel;
+    }
     let textures = textures
         .into_inner()
         .expect("scene texture tables are never poisoned");
@@ -875,7 +906,6 @@ struct CameraRowsInput<'a> {
     pipeline: &'a ExactColourPipeline,
     registry: &'a ExactPipelineRegistry,
     device: &'a NativeDevice,
-    queue: &'a NativeQueue,
     uploaded: &'a RuntimeUploadedImageRegistry,
     sampler_table: &'a SamplerTable,
     textures: &'a std::sync::RwLock<SceneTextureState>,
@@ -1052,7 +1082,6 @@ fn prepare_camera_rows(
     input: &CameraRowsInput<'_>,
     rows: &[ColourRowPlan],
     lane: &mut ColourPrepareLane,
-    gpu_arena: &mut GpuConstantArena,
     lane_index: u8,
 ) -> CameraRowTally {
     let CameraRowsInput {
@@ -1066,7 +1095,6 @@ fn prepare_camera_rows(
         pipeline,
         registry,
         device,
-        queue,
         uploaded,
         sampler_table,
         textures,
@@ -1518,29 +1546,21 @@ fn prepare_camera_rows(
     let run_census = executor.census();
     lane.executor = executor;
 
-    let mut arena_ms = 0.0f32;
-    let (mut arena_share, mut arena_vertex_n, mut arena_pixel_n) = (0u32, 0usize, 0usize);
+    let mut arena_ms = 0.0;
     if !prepared.is_empty() || !pending_viewmodel_prepared.is_empty() {
-        let arena_started = std::time::Instant::now();
-        let split = prepared.len();
-        prepared.append(&mut pending_viewmodel_prepared);
-        let layout = prepare_constant_bases(&mut prepared, &mut lane.arena_pack, pipeline);
-        (arena_share, arena_vertex_n, arena_pixel_n) = lane.arena_pack.upload(
-            gpu_arena,
-            layout,
-            registry,
-            device,
-            queue,
-            "iw4_exact_vs_constant_arena",
-        );
-        pending_viewmodel_prepared.extend(prepared.drain(split..));
-        arena_ms = arena_started.elapsed().as_secs_f32() * 1000.0;
-    }
-    for draw in prepared
-        .iter_mut()
-        .chain(pending_viewmodel_prepared.iter_mut())
-    {
-        draw.arena_lane = lane_index;
+        let started = std::time::Instant::now();
+        let reserved = lane.arena_pack.reserve_identity();
+        for draw in prepared.iter_mut().chain(&mut pending_viewmodel_prepared) {
+            // Camera preparation interns both constant paths immediately;
+            // only the final identity reservation is unknown until the list ends.
+            let base = draw
+                .constant_base
+                .as_mut()
+                .expect("camera draw has arena constants");
+            *base = resolve_arena_base(*base, reserved);
+            draw.arena_lane = lane_index;
+        }
+        arena_ms = started.elapsed().as_secs_f32() * 1000.0;
     }
     lane.prepared = prepared;
     lane.submitted_keys = submitted_keys;
@@ -1575,9 +1595,9 @@ fn prepare_camera_rows(
         cost,
         run_census,
         arena_ms,
-        arena_share,
-        arena_vertex_n,
-        arena_pixel_n,
+        arena_share: 0,
+        arena_vertex_n: 0,
+        arena_pixel_n: 0,
     }
 }
 
@@ -1622,6 +1642,7 @@ pub(crate) struct ColourSubmitScratch {
     pending_viewmodel_prepared: Vec<PreparedExactDraw>,
     pending_viewmodel_keys: Vec<u64>,
     pack_draws: Vec<PackDraw>,
+    row_emitted: Vec<bool>,
 
     pack_plan: Option<ColourPackPlan>,
 

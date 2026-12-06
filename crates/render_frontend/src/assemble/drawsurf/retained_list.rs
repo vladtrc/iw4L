@@ -21,9 +21,9 @@ use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, SmodelPlacement, smodel_ca
 use super::tess::xmodel::{XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan};
 use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
-use glam::prelude::*;
 use common::world_surface_rank;
 use dpvs_iw4::{GfxDrawSurf, pack_xmodel_rigid_skinned_draw_surf};
+use glam::prelude::*;
 use std::collections::HashSet;
 
 pub use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind, SmodelPretessRange};
@@ -120,27 +120,28 @@ pub(crate) fn bmodel_owner_for_surf(
     None
 }
 
-pub(crate) fn extra_bmodel_surfs_with_pose(
-    models: &[asset_world::GfxBrushModelSurfs],
-    already_bit0: &asset_world::SurfaceCastsSunShadow,
-    world_from_local: &[Mat4],
-) -> Vec<(usize, Mat4)> {
-    let mut extra = Vec::new();
-    for (index, model) in models.iter().enumerate().skip(1) {
-        let pose = world_from_local
-            .get(index)
-            .copied()
-            .unwrap_or(Mat4::IDENTITY);
-        let start = usize::from(model.start_surf);
-        let end = start.saturating_add(usize::from(model.surface_count));
-        let last = end.min(already_bit0.len());
-        for surf in start..last {
-            if !already_bit0.get(surf) {
-                extra.push((surf, pose));
-            }
-        }
-    }
-    extra
+pub(crate) fn extra_bmodel_surfs_with_pose<'a>(
+    models: &'a [asset_world::GfxBrushModelSurfs],
+    already_bit0: &'a asset_world::SurfaceCastsSunShadow,
+    world_from_local: &'a [Mat4],
+) -> impl Iterator<Item = (usize, Mat4)> + 'a {
+    models
+        .iter()
+        .enumerate()
+        .skip(1)
+        .flat_map(move |(index, model)| {
+            let pose = world_from_local
+                .get(index)
+                .copied()
+                .unwrap_or(Mat4::IDENTITY);
+            let start = usize::from(model.start_surf);
+            let last = start
+                .saturating_add(usize::from(model.surface_count))
+                .min(already_bit0.len());
+            (start..last)
+                .filter(move |&surf| !already_bit0.get(surf))
+                .map(move |surf| (surf, pose))
+        })
 }
 
 fn emit_world_sun_shadow_surf(
