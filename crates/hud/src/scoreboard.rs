@@ -1,18 +1,16 @@
-use std::collections::HashMap;
 
 use asset_game::{FontDef, MapTeamSettings};
 use assets::PreparedLocalizedStrings;
 use entity_iw4::client_state_name;
-use frame::LaunchIdentity;
 use gamemode_iw4::{ParsedScores, Score};
 use hud_iw4::{ALIGN_CENTER, normalized_text_scale};
-use net::{ClientActionInput, MasterBridge, MasterBridgeState, Scoreboard};
+use net::MasterBridgeState;
 use sim::{ClientLifecycle, MatchPhase, Snapshot};
 
 use crate::chrome::ui_text_width;
-use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
+use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_single_font};
 use crate::font_overlay::HUD_SMALL_FONT;
-use crate::gpu_list::{HudTessPass, TessJob};
+use crate::gpu_list::TessJob;
 use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess, HudImageLoader};
 use crate::overhead_names::rank_presentation;
 use crate::surface::Hud2dSurface;
@@ -306,197 +304,6 @@ pub(crate) fn recorded_hold(snap: &Snapshot, local: sim::ClientId) -> bool {
         != 0
 }
 
-pub(crate) struct ScoreboardRenderer<'w> {
-    catalog: Option<&'w assets::FrontendContent>,
-    session: Option<&'w assets::SessionPresentation>,
-    hud_images: HudImageLoader<'w>,
-    pass: &'w mut HudTessPass,
-}
-
-impl ScoreboardRenderer<'_> {
-    fn update(
-        &mut self,
-        surface: &Hud2dSurface,
-        presentation: net::LocalPresentation<'_>,
-        actions: Option<&ClientActionInput>,
-        scores: Option<&Scoreboard>,
-        identity: Option<&LaunchIdentity>,
-        bridge: Option<&MasterBridge>,
-    ) {
-        self.pass.scoreboard = TessJob::Hide;
-        let Some(snap) = presentation.snapshot() else {
-            return;
-        };
-        let down = actions.is_some_and(|a| a.client.kb.scores.active);
-        if !displayed(down, snap, presentation.client_id()) || !surface.is_ready() {
-            return;
-        }
-        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
-            return;
-        };
-        let Some(font) = catalog.font(HUD_SMALL_FONT) else {
-            return;
-        };
-        let fallback = net::parse_scoreboard_cmd(&net::format_scoreboard_from_snapshot(snap));
-        let parsed = scores
-            .filter(|s| s.cmd.is_some())
-            .map_or(&fallback, |s| &s.parsed);
-        let rows = rows_from_parsed(snap, parsed);
-        if rows.is_empty() {
-            return;
-        }
-        let loc = self.session.map(|state| &state.strings);
-        let Some(teams) = self.session.map(|state| &state.teams) else {
-            return;
-        };
-        let icons = &teams.0;
-        let local_team = snap
-            .meta
-            .for_client(presentation.client_id())
-            .map_or(0, |m| m.client_state_team);
-        let order = if local_team == 2 {
-            [2, 1, 0, 3]
-        } else {
-            [1, 2, 0, 3]
-        };
-        let teams: Vec<_> = order
-            .into_iter()
-            .filter(|team| rows.iter().any(|r| r.score.team == *team))
-            .collect();
-        // Fit the entire roster, including team banners, above the server footer.
-        let available = 350.0 - teams.len() as f32 * 34.0;
-        let row_step = (available / rows.len() as f32).min(20.0);
-        let row_h = row_step - 2.0;
-        let scale = 0.35 * (row_h / 18.0).min(1.0);
-        let mut draw = BoardDraw {
-            surface,
-            font,
-            cmds: Vec::new(),
-        };
-
-        let headings = COLUMNS.map(|(column, key)| (column, localized(loc, key)));
-        let header_scale = headings.iter().fold(0.35_f32, |shared, (column, label)| {
-            let width = ui_text_width(font, label, 0.35).max(1.0);
-            shared.min(0.35 * (column.width - 6.0) / width)
-        });
-        for (column, label) in headings {
-            column.draw(&mut draw, 77.0, header_scale, &label, WHITE);
-        }
-        let mut y = 82.0;
-        for team in teams {
-            let (name, icon, back) = team_presentation(icons, team, loc);
-            let count = rows.iter().filter(|r| r.score.team == team).count();
-            if let Some(icon) = icon {
-                draw.picture(LIST_X, y, 28.0, 28.0, &icon.name, WHITE);
-                draw.cmds.last_mut().unwrap().material_namespace = icon.namespace;
-            }
-            BoardTextColumn {
-                x: LIST_X + 34.0,
-                width: 260.0,
-                centered: false,
-            }
-            .draw(
-                &mut draw,
-                y + 24.0,
-                0.35,
-                &if name.is_empty() {
-                    format!("( {count} )")
-                } else {
-                    format!("{name}  ( {count} )")
-                },
-                WHITE,
-            );
-            y += 30.0;
-            for row in rows.iter().filter(|r| r.score.team == team) {
-                let color = if row.score.client == presentation.client_id().0 as i32 {
-                    MINE
-                } else {
-                    WHITE
-                };
-                draw.picture(LIST_X, y, LIST_WIDTH - 24.0, row_h, "white", back);
-                if let Some((icon, level)) =
-                    rank_presentation(catalog, row.score.rank, row.prestige)
-                {
-                    draw.picture(LIST_X, y, row_h, row_h, icon, WHITE);
-                    BoardTextColumn {
-                        x: LIST_X + row_h + 1.0,
-                        width: 22.0,
-                        centered: false,
-                    }
-                    .draw(
-                        &mut draw,
-                        y + row_h * 0.8,
-                        scale * 0.25 / 0.35,
-                        level,
-                        WHITE,
-                    );
-                }
-                BoardTextColumn {
-                    x: LIST_X + 44.0,
-                    width: 182.0,
-                    centered: false,
-                }
-                .draw(&mut draw, y + row_h * 0.8, scale, &row.name, color);
-                if row.dead {
-                    draw.picture(LIST_X + 228.0, y, row_h, row_h, "hud_status_dead", WHITE);
-                }
-                let values = [
-                    row.score.score,
-                    row.score.kills,
-                    row.score.assists,
-                    row.score.deaths,
-                    row.score.ping,
-                ];
-                for ((column, _), value) in COLUMNS.into_iter().zip(values) {
-                    if team == 3 && column.x < LIST_X + 436.0 {
-                        continue;
-                    }
-                    let value = if column.x == LIST_X + 436.0 && value < 0 {
-                        String::new()
-                    } else {
-                        value.to_string()
-                    };
-                    column.draw(&mut draw, y + row_h * 0.8, scale, &value, color);
-                }
-                draw.ping(LIST_X + 480.0, y, row_h, row.score.ping);
-                y += row_step;
-            }
-            y += 4.0;
-        }
-        let server = bridge
-            .as_ref()
-            .and_then(|b| match b.state() {
-                MasterBridgeState::Hosting { name, .. }
-                | MasterBridgeState::Joined { name, .. } => Some(name),
-                _ => None,
-            })
-            .unwrap_or_else(|| "IW4L".to_owned());
-        BoardTextColumn {
-            x: LIST_X,
-            width: 365.0,
-            centered: false,
-        }
-        .draw(&mut draw, 455.0, 0.3, &server, WHITE);
-        if let Some(identity) = identity.as_ref() {
-            BoardTextColumn {
-                x: LIST_X + 370.0,
-                width: 130.0,
-                centered: false,
-            }
-            .draw(&mut draw, 455.0, 0.3, &identity.zone, WHITE);
-        }
-        for cmd in &draw.cmds {
-            let _ = self.hud_images.load(cmd.material_namespace, &cmd.material);
-        }
-        let list = Draw2dList { cmds: draw.cmds };
-        let fonts = HashMap::from([(HUD_SMALL_FONT.to_owned(), font)]);
-        let (quads, _) = tessellate_fonts(&list, &fonts);
-        if !quads.is_empty() {
-            self.pass.scoreboard = TessJob::Quads(quads);
-        }
-    }
-}
-
 pub(crate) fn update_scoreboard(
     frame: &frame::FrameState,
     scene: &render_frontend::scene::RenderSceneState,
@@ -504,21 +311,158 @@ pub(crate) fn update_scoreboard(
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
 ) {
-    let mut renderer = ScoreboardRenderer {
-        catalog: assets.frontend,
-        session: assets.session,
-        hud_images: HudImageLoader {
-            cache: &mut hud.images,
-            gpu: HudGpuAccess::from_scene(scene),
-        },
-        pass: &mut hud.pass,
+    hud.pass.scoreboard = TessJob::Hide;
+    let presentation = net.local_presentation();
+    let Some(snap) = presentation.snapshot() else {
+        return;
     };
-    renderer.update(
-        &hud.surface,
-        net.local_presentation(),
-        Some(&net.action_input),
-        Some(&net.scoreboard),
-        frame.launch_identity.as_deref(),
-        net.master_bridge.as_ref(),
-    );
+    let down = net.action_input.client.kb.scores.active;
+    if !displayed(down, snap, presentation.client_id()) || !hud.surface.is_ready() {
+        return;
+    }
+    let Some(catalog) = assets.frontend.map(|content| &content.menus) else {
+        return;
+    };
+    let Some(font) = catalog.font(HUD_SMALL_FONT) else {
+        return;
+    };
+    let fallback = net::parse_scoreboard_cmd(&net::format_scoreboard_from_snapshot(snap));
+    let parsed = Some(&net.scoreboard)
+        .filter(|s| s.cmd.is_some())
+        .map_or(&fallback, |s| &s.parsed);
+    let rows = rows_from_parsed(snap, parsed);
+    if rows.is_empty() {
+        return;
+    }
+    let loc = assets.session.map(|state| &state.strings);
+    let Some(teams) = assets.session.map(|state| &state.teams) else {
+        return;
+    };
+    let icons = &teams.0;
+    let local_team = snap
+        .meta
+        .for_client(presentation.client_id())
+        .map_or(0, |m| m.client_state_team);
+    let order = if local_team == 2 {
+        [2, 1, 0, 3]
+    } else {
+        [1, 2, 0, 3]
+    };
+    let teams: Vec<_> = order
+        .into_iter()
+        .filter(|team| rows.iter().any(|r| r.score.team == *team))
+        .collect();
+    // Fit the entire roster, including team banners, above the server footer.
+    let available = 350.0 - teams.len() as f32 * 34.0;
+    let row_step = (available / rows.len() as f32).min(20.0);
+    let row_h = row_step - 2.0;
+    let scale = 0.35 * (row_h / 18.0).min(1.0);
+    let mut draw = BoardDraw {
+        surface: &hud.surface,
+        font,
+        cmds: Vec::new(),
+    };
+    let draw_left = |draw: &mut BoardDraw<'_>, x, width, y, scale, text: &str, color| {
+        BoardTextColumn {
+            x,
+            width,
+            centered: false,
+        }
+        .draw(draw, y, scale, text, color);
+    };
+
+    let headings = COLUMNS.map(|(column, key)| (column, localized(loc, key)));
+    let header_scale = headings.iter().fold(0.35_f32, |shared, (column, label)| {
+        let width = ui_text_width(font, label, 0.35).max(1.0);
+        shared.min(0.35 * (column.width - 6.0) / width)
+    });
+    for (column, label) in headings {
+        column.draw(&mut draw, 77.0, header_scale, &label, WHITE);
+    }
+    let mut y = 82.0;
+    for team in teams {
+        let (name, icon, back) = team_presentation(icons, team, loc);
+        let count = rows.iter().filter(|r| r.score.team == team).count();
+        if let Some(icon) = icon {
+            draw.picture(LIST_X, y, 28.0, 28.0, &icon.name, WHITE);
+            draw.cmds.last_mut().unwrap().material_namespace = icon.namespace;
+        }
+        let banner = if name.is_empty() {
+            format!("( {count} )")
+        } else {
+            format!("{name}  ( {count} )")
+        };
+        draw_left(&mut draw, LIST_X + 34.0, 260.0, y + 24.0, 0.35, &banner, WHITE);
+        y += 30.0;
+        for row in rows.iter().filter(|r| r.score.team == team) {
+            let color = if row.score.client == presentation.client_id().0 as i32 {
+                MINE
+            } else {
+                WHITE
+            };
+            draw.picture(LIST_X, y, LIST_WIDTH - 24.0, row_h, "white", back);
+            if let Some((icon, level)) = rank_presentation(catalog, row.score.rank, row.prestige) {
+                draw.picture(LIST_X, y, row_h, row_h, icon, WHITE);
+                draw_left(
+                    &mut draw,
+                    LIST_X + row_h + 1.0,
+                    22.0,
+                    y + row_h * 0.8,
+                    scale * 0.25 / 0.35,
+                    level,
+                    WHITE,
+                );
+            }
+            draw_left(&mut draw, LIST_X + 44.0, 182.0, y + row_h * 0.8, scale, &row.name, color);
+            if row.dead {
+                draw.picture(LIST_X + 228.0, y, row_h, row_h, "hud_status_dead", WHITE);
+            }
+            let values = [
+                row.score.score,
+                row.score.kills,
+                row.score.assists,
+                row.score.deaths,
+                row.score.ping,
+            ];
+            for ((column, _), value) in COLUMNS.into_iter().zip(values) {
+                if team == 3 && column.x < LIST_X + 436.0 {
+                    continue;
+                }
+                let value = if column.x == LIST_X + 436.0 && value < 0 {
+                    String::new()
+                } else {
+                    value.to_string()
+                };
+                column.draw(&mut draw, y + row_h * 0.8, scale, &value, color);
+            }
+            draw.ping(LIST_X + 480.0, y, row_h, row.score.ping);
+            y += row_step;
+        }
+        y += 4.0;
+    }
+    let server = net
+        .master_bridge
+        .as_ref()
+        .and_then(|b| match b.state() {
+            MasterBridgeState::Hosting { name, .. } | MasterBridgeState::Joined { name, .. } => {
+                Some(name)
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| "IW4L".to_owned());
+    draw_left(&mut draw, LIST_X, 365.0, 455.0, 0.3, &server, WHITE);
+    if let Some(identity) = frame.launch_identity.as_deref() {
+        draw_left(&mut draw, LIST_X + 370.0, 130.0, 455.0, 0.3, &identity.zone, WHITE);
+    }
+    let mut hud_images = HudImageLoader {
+        cache: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+    };
+    for cmd in &draw.cmds {
+        let _ = hud_images.load(cmd.material_namespace, &cmd.material);
+    }
+    let quads = tessellate_single_font(&Draw2dList { cmds: draw.cmds }, HUD_SMALL_FONT, font);
+    if !quads.is_empty() {
+        hud.pass.scoreboard = TessJob::Quads(quads);
+    }
 }

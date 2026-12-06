@@ -1,9 +1,8 @@
 use hud_iw4::{WeaponAdsOverlayFacts, draw_ads_overlay_layout, draw_weap_reticle};
-use net::ViewweaponAim;
 use weapon_iw4::get_viewmodel_weapon_index;
 
 use crate::gpu_list::{PackedList, sprite_uv};
-use crate::images::{HudGpuAccess, HudImages, HudSampling};
+use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess, HudSampling};
 use crate::presentation_scale::{PresentationScale, ScaleClass};
 use gpu_core::texture::TextureHandle;
 
@@ -41,150 +40,20 @@ pub(crate) fn overlay_frame_texel(width: u32, height: u32, rgba: &[u8]) -> Optio
     opaque
 }
 
-pub(crate) struct IrisOverlay<'w> {
-    hud_images: &'w mut HudImages,
-    gpu: HudGpuAccess<'w>,
-    fill: &'w mut IrisLetterboxFill,
-    sprites: &'w mut IrisSprites,
-}
-
-impl IrisOverlay<'_> {
-    fn hide(&mut self) {
-        self.sprites.0 = PackedList::default();
-    }
-
-    fn render(
-        &mut self,
-        surface: &crate::surface::Hud2dSurface,
-        aim: &ViewweaponAim,
-        facts: &asset_game::WeaponHudFacts,
-        alpha: Option<f32>,
-        namespace: asset_core::FamilyId,
-        image_name: &str,
-    ) {
-        let Some(handle) = self.hud_images.get_sampled_native(
-            namespace,
-            image_name,
-            HudSampling::Data,
-            None,
-            &self.gpu,
-        ) else {
-            diag::warn_once!(
-                Ui,
-                "iris image `{name}` is {miss}",
-                name = image_name.to_owned(),
-                miss = self.hud_images.miss_reason()
-            );
-            self.hide();
-            return;
-        };
-
-        let scale = PresentationScale::from_window(surface.width(), surface.height());
-        let factor = scale.factor(ScaleClass::ProjectionBound);
-        let cx = scale.width() * 0.5;
-        let cy = scale.height() * 0.5;
-        let xhair = if aim.live {
-            (aim.xhair_x * factor, aim.xhair_y * factor)
-        } else {
-            (0.0, 0.0)
-        };
-        let Some(alpha) = alpha else {
-            self.hide();
-            return;
-        };
-        let layout = draw_ads_overlay_layout(facts.ads_overlay_width, facts.ads_overlay_height);
-
-        let inner_left = (cx + xhair.0 + layout.inner_x * factor).round();
-        let inner_top = (cy + xhair.1 + layout.inner_y * factor).round();
-        let inner_right = (cx + xhair.0 + (layout.inner_x + layout.inner_w) * factor).round();
-        let inner_bottom = (cy + xhair.1 + (layout.inner_y + layout.inner_h) * factor).round();
-        self.sprites.0 = PackedList::default();
-        self.hud_images.ensure_rgba(namespace, image_name);
-        let fill = fill_for_overlay(
-            &mut self.fill,
-            &handle,
-            self.hud_images.rgba(namespace, image_name),
-            &self.gpu,
-        );
-        let quad = layout.quads[0];
-        if let Some(fill) = fill {
-            let frame_x = (quad.w * factor * 1.5 / handle.texture.width() as f32).ceil();
-            let frame_y = (quad.h * factor * 1.5 / handle.texture.height() as f32).ceil();
-            let fill_left = (inner_left + frame_x).clamp(0.0, scale.width());
-            let fill_right = (inner_right - frame_x).clamp(fill_left, scale.width());
-            let fill_top = (inner_top + frame_y).clamp(0.0, scale.height());
-            let fill_bottom = (inner_bottom - frame_y).clamp(fill_top, scale.height());
-            let fill_width = fill_right - fill_left;
-            let screen_w = scale.width().round();
-            let screen_h = scale.height().round();
-            for strip in 0..4 {
-                let placed = match strip {
-                    0 if fill_left > 0.0 => Some((0.0, 0.0, fill_left, screen_h)),
-                    1 if screen_w > fill_right => {
-                        Some((fill_right, 0.0, screen_w - fill_right, screen_h))
-                    }
-                    2 if fill_top > 0.0 => Some((fill_left, 0.0, fill_width, fill_top)),
-                    3 if screen_h > fill_bottom => {
-                        Some((fill_left, fill_bottom, fill_width, screen_h - fill_bottom))
-                    }
-                    _ => None,
-                };
-                let Some((left, top, width, height)) = placed else {
-                    continue;
-                };
-                // The previous node had a background and a textured foreground.
-                self.sprites.0.push_sprite(
-                    fill.handle.clone(),
-                    [left, top, width, height],
-                    sprite_uv(0, false, false),
-                    [1.0, 1.0, 1.0, alpha],
-                );
-                self.sprites.0.push_sprite(
-                    fill.handle.clone(),
-                    [left, top, width, height],
-                    sprite_uv(0, false, false),
-                    [1.0, 1.0, 1.0, alpha],
-                );
-            }
-        }
-        for quad in layout.live_quads() {
-            let left = (cx + xhair.0 + quad.x * factor).round();
-            let top = (cy + xhair.1 + quad.y * factor).round();
-            let right = (cx + xhair.0 + (quad.x + quad.w) * factor).round();
-            let bottom = (cy + xhair.1 + (quad.y + quad.h) * factor).round();
-            self.sprites.0.push_sprite(
-                handle.clone(),
-                [left, top, right - left, bottom - top],
-                sprite_uv(0, quad.flip_s, quad.flip_t),
-                [1.0, 1.0, 1.0, alpha],
-            );
-        }
-    }
-}
-
 pub(crate) fn update_iris(
     scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
 ) {
+    hud.iris_sprites.0 = PackedList::default();
     let presentation = net.local_presentation();
-    let ads_position_to_ads = hud.reticle_ads_latch.position_to_ads;
-    let mut iris = IrisOverlay {
-        hud_images: &mut hud.images,
-        gpu: HudGpuAccess::from_scene(scene),
-        fill: &mut hud.iris_letterbox_fill,
-        sprites: &mut hud.iris_sprites,
-    };
-    if !crate::gameplay_hud_visible(&presentation) {
-        iris.hide();
+    if !crate::gameplay_hud_visible(&presentation) || !hud.surface.is_ready() {
         return;
     }
     let Some(ps) = presentation.player() else {
-        iris.hide();
         return;
     };
-
     let held = presentation
         .snapshot()
         .and_then(|s| s.turret_weapon(ps.viewlocked_ent_num))
@@ -197,7 +66,6 @@ pub(crate) fn update_iris(
         })
         .map_or_else(|| assets::viewmodel_scope_donor(held), |(_, donor)| donor);
     let Some(weapons) = assets.weapons else {
-        iris.hide();
         return;
     };
     let Some(facts) = weapons
@@ -205,7 +73,6 @@ pub(crate) fn update_iris(
         .ok()
         .and_then(|weapon| weapon.hud_facts())
     else {
-        iris.hide();
         return;
     };
 
@@ -227,63 +94,113 @@ pub(crate) fn update_iris(
         ads_overlay_height: facts.ads_overlay_height,
         ..WeaponAdsOverlayFacts::default()
     };
-    if !hud.surface.is_ready() {
-        iris.hide();
-        return;
-    }
-    let frame = draw_weap_reticle(
+    let Some(alpha) = draw_weap_reticle(
         ps.f_weapon_pos_frac,
-        ads_position_to_ads,
+        hud.reticle_ads_latch.position_to_ads,
         hud.surface.height(),
         ps.other_flags,
         &weap,
-    );
-    let gate = frame.overlay_alpha.is_some();
-
-    if !gate {
-        iris.hide();
+    )
+    .overlay_alpha
+    .filter(|_| weap.overlay_material != 0) else {
         return;
-    }
-    if weap.overlay_material == 0 {
-        iris.hide();
-        return;
-    }
+    };
     if facts.ads_overlay_width <= 0.0 || facts.ads_overlay_height <= 0.0 {
         diag::warn_once!(Ui, "adsOverlayWidth×Height is not a drawable rect");
-        iris.hide();
         return;
     }
     let Some(image_name) = weapons.registry().overlay_image_of(viewmodel_index) else {
         diag::warn_once!(Ui, "{}", {
-            let material: Option<String> = weapons
-                .registry()
-                .overlay_material_of(viewmodel_index)
-                .map(str::to_owned);
-            match material {
+            match weapons.registry().overlay_material_of(viewmodel_index) {
                 Some(name) => format!("overlay material `{name}` names no image"),
                 None => "overlayMaterial is authored and names no material".to_owned(),
             }
         });
-        iris.hide();
         return;
     };
 
-    let weapon_ns = weapons
+    let namespace = weapons
         .registry()
         .component_namespace_of(viewmodel_index, asset_game::WeaponComponent::OverlayImage)
-        .unwrap_or(crate::images::HUD_CHROME_NAMESPACE);
-    iris.render(
-        &hud.surface,
-        &net.viewweapon_aim,
-        &facts,
-        frame.overlay_alpha,
-        weapon_ns,
-        image_name,
-    );
-}
+        .unwrap_or(HUD_CHROME_NAMESPACE);
+    let gpu = HudGpuAccess::from_scene(scene);
+    let Some(handle) =
+        hud.images
+            .get_sampled_native(namespace, image_name, HudSampling::Data, None, &gpu)
+    else {
+        diag::warn_once!(
+            Ui,
+            "iris image `{name}` is {miss}",
+            name = image_name.to_owned(),
+            miss = hud.images.miss_reason()
+        );
+        return;
+    };
 
-struct SampledFill {
-    handle: TextureHandle,
+    let scale = PresentationScale::from_window(hud.surface.width(), hud.surface.height());
+    let factor = scale.factor(ScaleClass::ProjectionBound);
+    let (cx, cy) = (scale.width() * 0.5, scale.height() * 0.5);
+    let xhair = if net.viewweapon_aim.live {
+        (
+            net.viewweapon_aim.xhair_x * factor,
+            net.viewweapon_aim.xhair_y * factor,
+        )
+    } else {
+        (0.0, 0.0)
+    };
+    let layout = draw_ads_overlay_layout(facts.ads_overlay_width, facts.ads_overlay_height);
+    let inner_left = (cx + xhair.0 + layout.inner_x * factor).round();
+    let inner_top = (cy + xhair.1 + layout.inner_y * factor).round();
+    let inner_right = (cx + xhair.0 + (layout.inner_x + layout.inner_w) * factor).round();
+    let inner_bottom = (cy + xhair.1 + (layout.inner_y + layout.inner_h) * factor).round();
+
+    hud.images.ensure_rgba(namespace, image_name);
+    if let Some(fill) = fill_for_overlay(
+        &mut hud.iris_letterbox_fill,
+        &handle,
+        hud.images.rgba(namespace, image_name),
+        &gpu,
+    ) {
+        let quad = layout.quads[0];
+        let frame_x = (quad.w * factor * 1.5 / handle.texture.width() as f32).ceil();
+        let frame_y = (quad.h * factor * 1.5 / handle.texture.height() as f32).ceil();
+        let fill_left = (inner_left + frame_x).clamp(0.0, scale.width());
+        let fill_right = (inner_right - frame_x).clamp(fill_left, scale.width());
+        let fill_top = (inner_top + frame_y).clamp(0.0, scale.height());
+        let fill_bottom = (inner_bottom - frame_y).clamp(fill_top, scale.height());
+        let fill_width = fill_right - fill_left;
+        let (screen_w, screen_h) = (scale.width().round(), scale.height().round());
+        let strips = [
+            (fill_left > 0.0).then_some([0.0, 0.0, fill_left, screen_h]),
+            (screen_w > fill_right).then_some([fill_right, 0.0, screen_w - fill_right, screen_h]),
+            (fill_top > 0.0).then_some([fill_left, 0.0, fill_width, fill_top]),
+            (screen_h > fill_bottom)
+                .then_some([fill_left, fill_bottom, fill_width, screen_h - fill_bottom]),
+        ];
+        for rect in strips.into_iter().flatten() {
+            // The previous node had a background and a textured foreground.
+            for _ in 0..2 {
+                hud.iris_sprites.0.push_sprite(
+                    fill.clone(),
+                    rect,
+                    sprite_uv(0, false, false),
+                    [1.0, 1.0, 1.0, alpha],
+                );
+            }
+        }
+    }
+    for quad in layout.live_quads() {
+        let left = (cx + xhair.0 + quad.x * factor).round();
+        let top = (cy + xhair.1 + quad.y * factor).round();
+        let right = (cx + xhair.0 + (quad.x + quad.w) * factor).round();
+        let bottom = (cy + xhair.1 + (quad.y + quad.h) * factor).round();
+        hud.iris_sprites.0.push_sprite(
+            handle.clone(),
+            [left, top, right - left, bottom - top],
+            sprite_uv(0, quad.flip_s, quad.flip_t),
+            [1.0, 1.0, 1.0, alpha],
+        );
+    }
 }
 
 fn fill_for_overlay(
@@ -291,9 +208,9 @@ fn fill_for_overlay(
     overlay: &TextureHandle,
     data: Option<&(u32, u32, Vec<u8>)>,
     gpu: &HudGpuAccess,
-) -> Option<SampledFill> {
+) -> Option<TextureHandle> {
     if fill.source.as_ref() == Some(overlay) {
-        return fill.handle.clone().map(|handle| SampledFill { handle });
+        return fill.handle.clone();
     }
     fill.source = Some(overlay.clone());
     fill.handle = None;
@@ -301,5 +218,5 @@ fn fill_for_overlay(
     let rgba = overlay_frame_texel(*width, *height, data)?;
     let handle = gpu.upload(1, 1, rgba.to_vec(), HudSampling::Data, None)?;
     fill.handle = Some(handle.clone());
-    Some(SampledFill { handle })
+    Some(handle)
 }

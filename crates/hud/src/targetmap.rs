@@ -1,16 +1,14 @@
-use std::collections::HashMap;
-
-use frame::ViewSubject;
-use hud_iw4::{ExprError, ExprHost, Operand};
 use net::LocationCursor;
 
 use crate::chrome::{
-    ChromeAssets, ChromeFrame, ChromeMenuAnim, MenuVisOnError, OwnerDrawArgs, OwnerDrawPaint,
+    ChromeAssets, ChromeFrame, ChromeMenuAnim, ChromeMenuOverrides, ChromeMenuPainter,
+    MenuVisOnError, OwnerDrawArgs, OwnerDrawPaint, tessellate_with_catalog,
 };
 use crate::compass::DrawableCompass;
-use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
-use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess, HudImages};
+use crate::draw2d::{Draw2dCmd, Draw2dOp, Draw2dProvenance, Draw2dQuad};
+use crate::expr_host::{HudExprContext, RankScores};
+use crate::gpu_list::TessJob;
+use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess};
 use crate::scorebar::milliseconds;
 
 const MENU: &str = "targetmap_fullscreen";
@@ -23,64 +21,6 @@ const PLAYER_SIZE: f32 = 20.0;
 const DEFAULT_RADIUS_FRACTION: f32 = 0.15;
 const ARROW_MATERIAL: &str = "map_location_selector_arrow";
 const ARROW_SIZE: f32 = 24.0;
-
-struct TargetmapExprHost<'a> {
-    menu: &'a asset_game::MenuDef,
-    ms: i32,
-    directing: i32,
-    dvars: sim::ScriptDvars<'a>,
-    kind: gamemode_iw4::GameModeKind,
-    localize: Option<&'a asset_game::LocalizeCatalog>,
-}
-
-impl ExprHost for TargetmapExprHost<'_> {
-    fn milliseconds(&self) -> i32 {
-        self.ms
-    }
-    fn static_dvar_int(&self, index: i32) -> Result<i32, ExprError> {
-        let name = self
-            .menu
-            .static_dvar_name(index)
-            .ok_or(ExprError::Host("static dvar name"))?;
-        self.dvar_int(name)
-    }
-    fn team_field(&self, _field: &str) -> Result<Operand, ExprError> {
-        Err(ExprError::Host("team field"))
-    }
-    fn player_field(&self, _field: &str) -> Result<Operand, ExprError> {
-        Err(ExprError::Host("player field"))
-    }
-    fn other_team_field(&self, _field: &str) -> Result<Operand, ExprError> {
-        Err(ExprError::Host("other team field"))
-    }
-    fn local_var_string(&self, _name: &str) -> Result<Operand, ExprError> {
-        Ok(Operand::Str(String::new()))
-    }
-    fn time_left(&self) -> Result<i32, ExprError> {
-        Ok(0)
-    }
-    fn score_at_rank(&self, _rank: i32) -> Result<i32, ExprError> {
-        Ok(0)
-    }
-    fn gametype_name(&self) -> Result<Operand, ExprError> {
-        crate::scorebar::gametype_display_name(self.kind, self.localize)
-    }
-    fn weapon_lock(&self) -> Result<hud_iw4::WeaponLockView, ExprError> {
-        Err(ExprError::Host("weapon lock"))
-    }
-    fn dvar_int(&self, name: &str) -> Result<i32, ExprError> {
-        self.dvars.int(name).ok_or(ExprError::Host("dvarint"))
-    }
-    fn selecting_location(&self) -> Result<i32, ExprError> {
-        Ok(1)
-    }
-    fn selecting_direction(&self) -> Result<i32, ExprError> {
-        Ok(self.directing)
-    }
-    fn radar_jam_intensity(&self) -> Result<f32, ExprError> {
-        Ok(0.0)
-    }
-}
 
 fn full_map_rect(rect: &asset_game::MenuRect, world_size: [f32; 2]) -> [f32; 4] {
     let rect_aspect = rect.w / rect.h;
@@ -153,7 +93,7 @@ fn rotated_pic(
     deg: f32,
     material: &str,
     color: [f32; 4],
-) -> crate::draw2d::Draw2dQuad {
+) -> Draw2dQuad {
     let (sin, cos) = deg.to_radians().sin_cos();
     let xy = [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]].map(|p: [f32; 2]| {
         let x = p[0] * size;
@@ -168,7 +108,7 @@ fn rotated_pic(
         );
         [r.x, r.y]
     });
-    crate::draw2d::Draw2dQuad {
+    Draw2dQuad {
         xy,
         st: [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]],
         color,
@@ -217,37 +157,31 @@ struct Scene<'a> {
 
 fn owner_draw(
     scene: &Scene<'_>,
-    rotated: &mut Vec<crate::draw2d::Draw2dQuad>,
+    rotated: &mut Vec<Draw2dQuad>,
     args: OwnerDrawArgs<'_>,
     frame: &mut ChromeFrame,
 ) -> OwnerDrawPaint {
     let owner = args.item.owner_draw;
-    if OWNER_DRAW_UNITS.contains(&owner) {
-        return OwnerDrawPaint::Painted;
-    }
-    if args.rect.w <= 0.0 || args.rect.h <= 0.0 {
+    if OWNER_DRAW_UNITS.contains(&owner) || args.rect.w <= 0.0 || args.rect.h <= 0.0 {
         return OwnerDrawPaint::Painted;
     }
     let map = full_map_rect(&args.rect, scene.compass.bounds.world_size);
     match owner {
-        OWNER_DRAW_MAP => {
-            frame.list.cmds.push(pic(
-                &args,
-                map,
-                [0.0, 0.0, 1.0, 1.0],
-                &scene.compass.image_name,
-                scene.map_namespace,
-                args.color,
-            ));
-        }
+        OWNER_DRAW_MAP => frame.list.cmds.push(pic(
+            &args,
+            map,
+            [0.0, 0.0, 1.0, 1.0],
+            &scene.compass.image_name,
+            scene.map_namespace,
+            args.color,
+        )),
         OWNER_DRAW_PLAYER => {
             let at = world_to_map(scene.compass, map, scene.origin);
-            let deg = scene.compass.north_yaw - scene.view_yaw;
             rotated.push(rotated_pic(
                 &args,
                 at,
                 PLAYER_SIZE,
-                deg,
+                scene.compass.north_yaw - scene.view_yaw,
                 &args.item.background,
                 args.color,
             ));
@@ -286,138 +220,9 @@ fn owner_draw(
                 }
             }
         }
-        _ => return OwnerDrawPaint::Painted,
+        _ => {}
     }
     OwnerDrawPaint::Painted
-}
-
-pub(crate) struct TargetmapRenderer<'w> {
-    catalog: Option<&'w assets::FrontendContent>,
-    strings: Option<&'w assets::SessionPresentation>,
-    hud_images: &'w mut HudImages,
-    gpu: HudGpuAccess<'w>,
-    exprs: &'w mut crate::expr_cache::MenuExprCache,
-    pass: &'w mut HudTessPass,
-}
-
-impl TargetmapRenderer<'_> {
-    fn hide(&mut self) {
-        self.pass.targetmap = TessJob::Hide;
-    }
-
-    fn update(
-        &mut self,
-        surface: &crate::surface::Hud2dSurface,
-        view: Option<&ViewSubject>,
-        presentation: net::LocalPresentation<'_>,
-        cursor: &LocationCursor,
-        compass: Option<&assets::SessionCompass>,
-    ) {
-        if !surface.is_ready() || view.is_some_and(|v| v.in_killcam()) {
-            self.hide();
-            return;
-        }
-        let Some(snapshot) = presentation.snapshot() else {
-            self.hide();
-            return;
-        };
-        let Some(selection) = snapshot
-            .meta
-            .for_client(presentation.client_id())
-            .and_then(|meta| meta.location_selection.as_ref())
-        else {
-            self.hide();
-            return;
-        };
-        let Some(ps) = presentation.player() else {
-            self.hide();
-            return;
-        };
-        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
-            diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
-            self.hide();
-            return;
-        };
-        let Some(menu) = catalog.get(MENU) else {
-            self.hide();
-            return;
-        };
-        let Some(drawable) =
-            crate::compass::resolve(compass.and_then(|c| c.at(ps.origin)), self.hud_images)
-        else {
-            self.hide();
-            return;
-        };
-        let host = TargetmapExprHost {
-            menu,
-            ms: milliseconds() as i32,
-            directing: i32::from(cursor.directing),
-            dvars: snapshot.meta.script_dvars(presentation.client_id()),
-            kind: snapshot.meta.kind,
-            localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
-        };
-        let map_namespace = drawable.namespace;
-        let scene = Scene {
-            compass: &drawable,
-            map_namespace,
-            selection,
-            cursor: *cursor,
-            origin: [ps.origin[0], ps.origin[1]],
-            view_yaw: ps.viewangles[1],
-        };
-        let mut rotated = Vec::new();
-        let frame = {
-            let mut hook = |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| {
-                owner_draw(&scene, &mut rotated, args, frame)
-            };
-            crate::chrome::ChromeMenuPainter::new(
-                menu,
-                &host,
-                surface,
-                ChromeAssets {
-                    catalog: Some(catalog),
-                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
-                },
-                ChromeMenuAnim::IDENTITY,
-                self.exprs,
-            )
-            .paint(
-                MenuVisOnError::HideAll,
-                Some(&mut hook),
-                crate::chrome::ChromeMenuOverrides {
-                    skip: Some(&|item| item.background.to_ascii_lowercase().contains("stencil")),
-                    ..Default::default()
-                },
-            )
-        };
-        let mut fonts: HashMap<String, &asset_game::FontDef> = HashMap::new();
-        for cmd in &frame.list.cmds {
-            let _ = self
-                .hud_images
-                .get_native(cmd.material_namespace, &cmd.material, &self.gpu);
-            if let Draw2dOp::TextRun { font, .. } = &cmd.op
-                && !fonts.contains_key(font)
-                && let Some(def) = catalog.font(font)
-            {
-                fonts.insert(font.clone(), def);
-            }
-        }
-        for quad in &rotated {
-            let _ = self
-                .hud_images
-                .get_native(quad.material_namespace, &quad.material, &self.gpu);
-        }
-        let list = Draw2dList {
-            cmds: frame.list.cmds,
-        };
-        let (mut quads, _) = tessellate_fonts(&list, &fonts);
-        quads.extend(rotated);
-        if quads.is_empty() {
-            self.hide();
-            return;
-        }
-        self.pass.targetmap = TessJob::Quads(quads);
-    }
 }
 
 pub(crate) fn update_targetmap(
@@ -427,19 +232,99 @@ pub(crate) fn update_targetmap(
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
 ) {
-    let mut renderer = TargetmapRenderer {
-        catalog: assets.frontend,
-        strings: assets.session,
-        hud_images: &mut hud.images,
-        gpu: HudGpuAccess::from_scene(scene),
-        exprs: &mut hud.expr_cache,
-        pass: &mut hud.pass,
+    hud.pass.targetmap = TessJob::Hide;
+    let presentation = net.local_presentation();
+    if !hud.surface.is_ready() || frame.view_subject.in_killcam() {
+        return;
+    }
+    let Some(snapshot) = presentation.snapshot() else {
+        return;
     };
-    renderer.update(
-        &hud.surface,
-        Some(&frame.view_subject),
-        net.local_presentation(),
-        &net.location_cursor,
-        assets.compass,
-    );
+    let client = presentation.client_id();
+    let Some(selection) = snapshot
+        .meta
+        .for_client(client)
+        .and_then(|meta| meta.location_selection.as_ref())
+    else {
+        return;
+    };
+    let Some(ps) = presentation.player() else {
+        return;
+    };
+    let Some(catalog) = assets.frontend.map(|content| &content.menus) else {
+        diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
+        return;
+    };
+    let Some(menu) = catalog.get(MENU) else {
+        return;
+    };
+    let Some(drawable) = crate::compass::resolve(
+        assets.compass.and_then(|c| c.at(ps.origin)),
+        &mut hud.images,
+    ) else {
+        return;
+    };
+    let localize = assets.session.map(|state| &state.strings.0);
+    let host = HudExprContext {
+        menu: Some(menu),
+        ms: milliseconds() as i32,
+        selecting_location: true,
+        selecting_direction: net.location_cursor.directing,
+        radar_jam_intensity: Some(0.0),
+        dvars: snapshot.meta.script_dvars(client),
+        kind: Some(snapshot.meta.kind),
+        localize,
+        time_left: Some(0),
+        rank_scores: RankScores::Zero,
+        ..Default::default()
+    };
+    let draw_scene = Scene {
+        compass: &drawable,
+        map_namespace: drawable.namespace,
+        selection,
+        cursor: net.location_cursor,
+        origin: [ps.origin[0], ps.origin[1]],
+        view_yaw: ps.viewangles[1],
+    };
+    let mut rotated = Vec::new();
+    let chrome = {
+        let mut hook = |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| {
+            owner_draw(&draw_scene, &mut rotated, args, frame)
+        };
+        ChromeMenuPainter::new(
+            menu,
+            &host,
+            &hud.surface,
+            ChromeAssets {
+                catalog: Some(catalog),
+                localize,
+            },
+            ChromeMenuAnim::IDENTITY,
+            &mut hud.expr_cache,
+        )
+        .paint(
+            MenuVisOnError::HideAll,
+            Some(&mut hook),
+            ChromeMenuOverrides {
+                skip: Some(&|item| item.background.to_ascii_lowercase().contains("stencil")),
+                ..Default::default()
+            },
+        )
+    };
+    let gpu = HudGpuAccess::from_scene(scene);
+    for cmd in &chrome.list.cmds {
+        let _ = hud
+            .images
+            .get_native(cmd.material_namespace, &cmd.material, &gpu);
+    }
+    for quad in &rotated {
+        let _ = hud
+            .images
+            .get_native(quad.material_namespace, &quad.material, &gpu);
+    }
+    let mut quads = tessellate_with_catalog(&chrome.list, Some(catalog));
+    quads.extend(rotated);
+    if !quads.is_empty() {
+        hud.pass.targetmap = TessJob::Quads(quads);
+    }
 }

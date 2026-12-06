@@ -12,6 +12,7 @@ mod damage_direction;
 mod draw2d;
 mod emp_static;
 mod expr_cache;
+mod expr_host;
 mod flash;
 mod font_overlay {
     pub(crate) const HUD_SMALL_FONT: &str = "fonts/hudsmallfont";

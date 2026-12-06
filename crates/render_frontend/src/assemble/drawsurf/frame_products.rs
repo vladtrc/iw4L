@@ -257,17 +257,38 @@ impl ProductBindPersist {
         self.compacted = true;
     }
 
-    fn restore_compacted(&self, product: &mut FrameProduct, previous: &FrameProduct) -> bool {
-        if !self.compacted || previous.ordered_draws.len() != self.compact_tech.len() {
-            return false;
-        }
-        product.ordered_draws.clone_from(&previous.ordered_draws);
+    fn restore_metadata(&self, product: &mut FrameProduct) {
         product.draw_tech.clone_from(&self.compact_tech);
         product.code_sampler_mask = self.last_mask;
         product.material_refusals.clone_from(&self.last_refusals);
         product.has_codemesh = self.last_has_codemesh;
         product.world_geometry_id = self.last_world_geometry_id;
         product.sun_near_n = self.last_sun_near_n;
+    }
+
+    fn restore_compacted(&self, product: &mut FrameProduct, previous: &FrameProduct) -> bool {
+        if !self.compacted || previous.ordered_draws.len() != self.compact_tech.len() {
+            return false;
+        }
+        product.ordered_draws.clone_from(&previous.ordered_draws);
+        self.restore_metadata(product);
+        true
+    }
+
+    fn reuse_payload(
+        &self,
+        product: &mut FrameProduct,
+        generation_id: MaterialGenerationId,
+        list_digest: u64,
+        tech_type: TechType,
+        target: ProductTarget,
+    ) -> bool {
+        if !apply_payload_update(product, self) {
+            return false;
+        }
+        product.generation_id = generation_id;
+        product.list_digest = list_digest;
+        product.status = FrameProductStatus::Ready { tech_type, target };
         true
     }
 }
@@ -426,7 +447,7 @@ fn fill_vis_in_place(buf: &mut Vec<u8>, n: usize) {
     }
 }
 
-fn apply_payload_update(product: &mut FrameProduct, persist: &mut ProductBindPersist) -> bool {
+fn apply_payload_update(product: &mut FrameProduct, persist: &ProductBindPersist) -> bool {
     let merged_len = product.ordered_draws.len();
     if persist.compacted && persist.compact_remap.len() == merged_len {
         let expect = persist.compact_tech.len();
@@ -447,12 +468,7 @@ fn apply_payload_update(product: &mut FrameProduct, persist: &mut ProductBindPer
         }
         if filled == expect {
             product.ordered_draws.truncate(persist.compact_tech.len());
-            product.draw_tech.clone_from(&persist.compact_tech);
-            product.code_sampler_mask = persist.last_mask;
-            product.material_refusals.clone_from(&persist.last_refusals);
-            product.has_codemesh = persist.last_has_codemesh;
-            product.world_geometry_id = persist.last_world_geometry_id;
-            product.sun_near_n = persist.last_sun_near_n;
+            persist.restore_metadata(product);
             return true;
         }
     }
@@ -520,10 +536,15 @@ impl ProductListWriter<'_> {
         let tech_type = policy.base;
         let product = &mut *self.product;
         let persist = &mut *self.persist;
-        if reuse_compact && apply_payload_update(product, persist) {
-            product.generation_id = generation_id;
-            product.list_digest = composition_digest;
-            product.status = FrameProductStatus::Ready { tech_type, target };
+        if reuse_compact
+            && persist.reuse_payload(
+                product,
+                generation_id,
+                composition_digest,
+                tech_type,
+                target,
+            )
+        {
             return;
         }
         self.fill(generation_id, policy, target, composition_digest);
@@ -735,85 +756,9 @@ fn next_merge_lane(lanes: [&[RetainedDrawItem]; 3], cursors: &[usize; 3]) -> Opt
     next.map(|(lane_index, _)| lane_index)
 }
 
-fn overlay_compact_from_lanes(
-    dest: &mut [RetainedDrawItem],
-    compact_remap: &[u32],
-    lanes: [&[RetainedDrawItem]; 3],
-    keep: impl Fn(&RetainedDrawItem) -> bool,
-) -> bool {
-    let expect = dest.len();
-    let mut cursors = [0usize; 3];
-    let mut filled = 0usize;
-    let mut remap = compact_remap.iter();
-    while let Some(lane_index) = next_merge_lane(lanes, &cursors) {
-        let item = lanes[lane_index][cursors[lane_index]];
-        cursors[lane_index] += 1;
-        if !keep(&item) {
-            continue;
-        }
-        let Some(&compact) = remap.next() else {
-            return false;
-        };
-        let Ok(slot) = usize::try_from(compact) else {
-            return false;
-        };
-        if slot != filled {
-            continue;
-        }
-        let Some(dst) = dest.get_mut(filled) else {
-            return false;
-        };
-        *dst = item;
-        filled += 1;
-    }
-    remap.next().is_none() && filled == expect
-}
-
-fn overlay_filter_from_lanes(
-    dest: &mut [RetainedDrawItem],
-    lanes: [&[RetainedDrawItem]; 3],
-    keep: impl Fn(&RetainedDrawItem) -> bool,
-) -> bool {
-    let expect = dest.len();
-    let mut filled = 0usize;
-    let mut cursors = [0usize; 3];
-    while let Some(lane_index) = next_merge_lane(lanes, &cursors) {
-        let item = lanes[lane_index][cursors[lane_index]];
-        cursors[lane_index] += 1;
-        if keep(&item) {
-            let Some(dst) = dest.get_mut(filled) else {
-                return false;
-            };
-            *dst = item;
-            filled += 1;
-        }
-    }
-    filled == expect
-}
-
 fn distortion_sort_keep(draw: &RetainedDrawItem, sort_key: u32) -> bool {
     u32::from(dpvs_iw4::unpack(dpvs_iw4::GfxDrawSurf { packed: draw.key }).primary_sort_key)
         == sort_key
-}
-
-fn commit_compacted_payload(
-    product: &mut FrameProduct,
-    persist: &mut ProductBindPersist,
-    generation_id: MaterialGenerationId,
-    composition_digest: u64,
-    tech_type: TechType,
-    target: ProductTarget,
-) {
-    product.ordered_draws.truncate(persist.compact_tech.len());
-    product.draw_tech.clone_from(&persist.compact_tech);
-    product.code_sampler_mask = persist.last_mask;
-    product.material_refusals.clone_from(&persist.last_refusals);
-    product.has_codemesh = persist.last_has_codemesh;
-    product.world_geometry_id = persist.last_world_geometry_id;
-    product.sun_near_n = persist.last_sun_near_n;
-    product.generation_id = generation_id;
-    product.list_digest = composition_digest;
-    product.status = FrameProductStatus::Ready { tech_type, target };
 }
 
 #[derive(Debug, Default)]
@@ -1039,7 +984,7 @@ fn caster_membership(draws: &[RetainedDrawItem], sun_near_n: usize) -> u64 {
 
 fn try_reuse_sun_pack(
     product: &mut FrameProduct,
-    persist: &mut ProductBindPersist,
+    persist: &ProductBindPersist,
     last_stamp: Option<SunPackStamp>,
     stamp: SunPackStamp,
     last_packed: &Option<Arc<[ShadowGeometryStreams; 2]>>,
@@ -1051,16 +996,16 @@ fn try_reuse_sun_pack(
     let Some(packed) = last_packed.clone() else {
         return false;
     };
-    if !apply_payload_update(product, persist) {
+    if !persist.reuse_payload(
+        product,
+        generation_id,
+        stamp.digest(),
+        TechType(super::SUN_SHADOW_CASTER_TECH),
+        ProductTarget::SunShadowFallbackAtlas,
+    ) {
         return false;
     }
-    product.generation_id = generation_id;
-    product.list_digest = stamp.digest();
     product.sun_packed = Some(packed);
-    product.status = FrameProductStatus::Ready {
-        tech_type: TechType(super::SUN_SHADOW_CASTER_TECH),
-        target: ProductTarget::SunShadowFallbackAtlas,
-    };
     true
 }
 
@@ -1102,42 +1047,10 @@ impl SpotFillStamp {
     }
 }
 
-fn try_reuse_spot_compact(
-    product: &mut FrameProduct,
-    persist: &mut ProductBindPersist,
-    last_stamp: Option<SpotFillStamp>,
-    stamp: SpotFillStamp,
-    generation_id: MaterialGenerationId,
-) -> bool {
-    if last_stamp != Some(stamp) {
-        return false;
-    }
-    if !apply_payload_update(product, persist) {
-        return false;
-    }
-    product.generation_id = generation_id;
-    product.list_digest = stamp.digest();
-    product.status = FrameProductStatus::Ready {
-        tech_type: TechType(super::SUN_SHADOW_CASTER_TECH),
-        target: ProductTarget::SpotShadowMaps,
-    };
-    true
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct SunStaticCacheKey {
-    generation_id: MaterialGenerationId,
-    cell_vis_world: usize,
-    planes_hash: u64,
-    eye: [u32; 3],
-}
-
 #[derive(Default)]
 pub(crate) struct StaticSunCasters {
     partitions: Option<[super::SunShadowCasterPlan; 2]>,
     visibility_counts: [usize; 4],
-    cache_key: Option<SunStaticCacheKey>,
-    cached_partitions: Option<[super::SunShadowCasterPlan; 2]>,
 }
 
 pub(crate) fn bake_static_sun_shadow_casters_into(
@@ -1178,28 +1091,6 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
         let planes0 = sun_frame.partitions[0].clip_planes;
         let planes1 = sun_frame.partitions[1].clip_planes;
         let lod_origin_eye = camera_view.map(|view| view.inverse().transform_point3(Vec3::ZERO));
-        let eye_bits = lod_origin_eye.map_or([0u32; 3], |e| {
-            [e.x.to_bits(), e.y.to_bits(), e.z.to_bits()]
-        });
-        let mut planes_hash: u64 = 0xcbf29ce484222325;
-        for plane in planes0.as_slice().iter().chain(planes1.as_slice().iter()) {
-            for &v in plane {
-                planes_hash ^= u64::from(v.to_bits());
-                planes_hash = planes_hash.wrapping_mul(0x100000001b3);
-            }
-        }
-        let cache_key = SunStaticCacheKey {
-            generation_id: generation.catalog.generation_id(),
-            cell_vis_world: cull.cell_vis_world,
-            planes_hash,
-            eye: eye_bits,
-        };
-        if staged.cache_key == Some(cache_key)
-            && let Some(cached) = staged.cached_partitions.as_ref()
-        {
-            staged.partitions = Some(cached.clone());
-            return;
-        }
         let (dpvs, surface_base, surface_count, smodel_base) = if cull.cell_vis_world == 0 {
             (&cull.dpvs, 0, surf_n, 0)
         } else {
@@ -1314,8 +1205,6 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
                 sun_smodel_vis[1].iter().filter(|&&b| b != 0).count(),
             ];
         }
-        staged.cache_key = Some(cache_key);
-        staged.cached_partitions = Some([near.clone(), far.clone()]);
         staged.partitions = Some([near, far]);
     }
 }
@@ -1621,7 +1510,15 @@ fn execute_spot_product(
         catalog: inputs.catalog_generation.get(),
         slot_n: spot_casters.packed.len(),
     };
-    if try_reuse_spot_compact(product, persist, *last_stamp, stamp, retained.generation_id) {
+    if *last_stamp == Some(stamp)
+        && persist.reuse_payload(
+            product,
+            retained.generation_id,
+            stamp.digest(),
+            TechType(super::SUN_SHADOW_CASTER_TECH),
+            ProductTarget::SpotShadowMaps,
+        )
+    {
         product.spot_slots =
             spot_casters.adopt_frame_slots(&persist.compact_remap, last_pack_id, last_packed);
         return;
@@ -1721,6 +1618,22 @@ fn execute_camera_products(
     } = camera_products;
     let payload_hold =
         last_fill.is_some_and(|prev| prev.composition_eq(stamp) && prev.payload_eq(stamp));
+    let colour_policy = ProductTechniquePolicy {
+        base: draw_method.tech_type(),
+        light_types,
+        dfog: inputs.dfog,
+        remap_lit: true,
+        sun_shadow_map: sun_receivers,
+        spot_shadowed: &spot_lights.0,
+    };
+    let emissive_policy = ProductTechniquePolicy {
+        base: draw_method.emissive_tech_type(),
+        light_types,
+        dfog: inputs.dfog,
+        remap_lit: false,
+        sun_shadow_map: super::SunShadowReceivers::NONE,
+        spot_shadowed: &[],
+    };
     if payload_hold
         && colour_persist.restore_compacted(colour, published.product(FrameProductKind::Colour))
         && emissive_persist
@@ -1729,13 +1642,13 @@ fn execute_camera_products(
         colour.generation_id = retained.generation_id;
         colour.list_digest = composition_digest;
         colour.status = FrameProductStatus::Ready {
-            tech_type: draw_method.tech_type(),
+            tech_type: colour_policy.base,
             target: ProductTarget::Core3dViewColour,
         };
         emissive.generation_id = retained.generation_id;
         emissive.list_digest = composition_digest;
         emissive.status = FrameProductStatus::Ready {
-            tech_type: draw_method.emissive_tech_type(),
+            tech_type: emissive_policy.base,
             target: ProductTarget::Core3dViewColour,
         };
         distortion.generation_id = inputs.catalog_generation;
@@ -1745,103 +1658,14 @@ fn execute_camera_products(
                 .ordered_draws,
         );
         distortion.status = published.product(FrameProductKind::Distortion).status;
-        ProductListWriter {
-            product: light,
-            persist: light_persist,
-            catalog: &generation.catalog,
-            prepared: &generation.prepared,
-        }
-        .fill_dlight(
-            colour,
-            inputs,
-            scene,
-            gfx.map(|g| &g.scene),
-            world_run_surfs,
-            ProductTechniquePolicy {
-                base: draw_method.tech_type(),
-                light_types: light_types_owned.as_slice(),
-                dfog: inputs.dfog,
-                remap_lit: true,
-                sun_shadow_map: super::SunShadowReceivers::NONE,
-                spot_shadowed: &spot_lights.0,
-            },
-        );
-        *last_fill = Some(stamp);
-        return;
-    }
-
-    colour.begin_fill(COLOUR_MISSING);
-    emissive.begin_fill(COLOUR_MISSING);
-    distortion.begin_fill(COLOUR_MISSING);
-    colour_persist.prepare(inputs.catalog_generation);
-    emissive_persist.prepare(inputs.catalog_generation);
-
-    let reuse_compact = last_fill.is_some_and(|prev| prev.composition_eq(stamp));
-    let overlay_pair = {
-        let colour_keep = |draw: &RetainedDrawItem| {
-            distortion_settings.enabled
-                || ProductTechniquePolicy {
-                    base: draw_method.tech_type(),
-                    remap_lit: true,
-                    light_types,
-                    dfog: inputs.dfog,
-                    sun_shadow_map: sun_receivers,
-                    spot_shadowed: &spot_lights.0,
-                }
-                .keep_colour(draw, &generation.catalog)
-        };
-        let emissive_keep = |draw: &RetainedDrawItem| {
-            distortion_settings.enabled
-                || ProductTechniquePolicy {
-                    base: draw_method.emissive_tech_type(),
-                    remap_lit: false,
-                    light_types,
-                    dfog: inputs.dfog,
-                    sun_shadow_map: super::SunShadowReceivers::NONE,
-                    spot_shadowed: &[],
-                }
-                .keep_colour(draw, &generation.catalog)
-        };
-        let overlay_colour = reuse_compact
-            && colour_persist.compacted
-            && colour_persist
-                .restore_compacted(colour, published.product(FrameProductKind::Colour))
-            && overlay_compact_from_lanes(
-                &mut colour.ordered_draws,
-                &colour_persist.compact_remap,
-                [static_colour, &xmodel_lane.colour, &fx_lane.colour],
-                colour_keep,
-            );
-        let overlay_emissive = reuse_compact
-            && emissive_persist.compacted
-            && emissive_persist
-                .restore_compacted(emissive, published.product(FrameProductKind::Emissive))
-            && overlay_compact_from_lanes(
-                &mut emissive.ordered_draws,
-                &emissive_persist.compact_remap,
-                [static_emissive, &xmodel_lane.emissive, &fx_lane.emissive],
-                emissive_keep,
-            );
-        overlay_colour && overlay_emissive
-    };
-    if overlay_pair {
-        commit_compacted_payload(
-            colour,
-            colour_persist,
-            retained.generation_id,
-            composition_digest,
-            draw_method.tech_type(),
-            ProductTarget::Core3dViewColour,
-        );
-        commit_compacted_payload(
-            emissive,
-            emissive_persist,
-            retained.generation_id,
-            composition_digest,
-            draw_method.emissive_tech_type(),
-            ProductTarget::Core3dViewColour,
-        );
     } else {
+        colour.begin_fill(COLOUR_MISSING);
+        emissive.begin_fill(COLOUR_MISSING);
+        distortion.begin_fill(COLOUR_MISSING);
+        colour_persist.prepare(inputs.catalog_generation);
+        emissive_persist.prepare(inputs.catalog_generation);
+
+        let reuse_compact = last_fill.is_some_and(|prev| prev.composition_eq(stamp));
         merge_draw_lanes(
             &mut colour.ordered_draws,
             [static_colour, &xmodel_lane.colour, &fx_lane.colour],
@@ -1850,106 +1674,60 @@ fn execute_camera_products(
             &mut emissive.ordered_draws,
             [static_emissive, &xmodel_lane.emissive, &fx_lane.emissive],
         );
-
         if !distortion_settings.enabled {
-            for (product, base, remap) in [
-                (&mut *colour, draw_method.tech_type(), true),
-                (&mut *emissive, draw_method.emissive_tech_type(), false),
-            ] {
-                product.ordered_draws.retain(|draw| {
-                    ProductTechniquePolicy {
-                        base,
-                        remap_lit: remap,
-                        light_types,
-                        dfog: inputs.dfog,
-                        sun_shadow_map: if remap {
-                            sun_receivers
-                        } else {
-                            super::SunShadowReceivers::NONE
-                        },
-                        spot_shadowed: if remap { spot_lights.0.as_slice() } else { &[] },
-                    }
-                    .keep_colour(draw, &generation.catalog)
-                });
+            colour
+                .ordered_draws
+                .retain(|draw| colour_policy.keep_colour(draw, &generation.catalog));
+            emissive
+                .ordered_draws
+                .retain(|draw| emissive_policy.keep_colour(draw, &generation.catalog));
+        }
+        for (product, persist, policy) in [
+            (&mut *colour, colour_persist, colour_policy),
+            (&mut *emissive, emissive_persist, emissive_policy),
+        ] {
+            ProductListWriter {
+                product,
+                persist,
+                catalog: &generation.catalog,
+                prepared: &generation.prepared,
             }
-        }
-        ProductListWriter {
-            product: colour,
-            persist: colour_persist,
-            catalog: &generation.catalog,
-            prepared: &generation.prepared,
-        }
-        .apply_camera(
-            retained.generation_id,
-            ProductTechniquePolicy {
-                base: draw_method.tech_type(),
-                light_types,
-                dfog: inputs.dfog,
-                remap_lit: true,
-                sun_shadow_map: sun_receivers,
-                spot_shadowed: &spot_lights.0,
-            },
-            ProductTarget::Core3dViewColour,
-            composition_digest,
-            reuse_compact,
-        );
-        ProductListWriter {
-            product: emissive,
-            persist: emissive_persist,
-            catalog: &generation.catalog,
-            prepared: &generation.prepared,
-        }
-        .apply_camera(
-            retained.generation_id,
-            ProductTechniquePolicy {
-                base: draw_method.emissive_tech_type(),
-                light_types,
-                dfog: inputs.dfog,
-                remap_lit: false,
-                sun_shadow_map: super::SunShadowReceivers::NONE,
-                spot_shadowed: &[],
-            },
-            ProductTarget::Core3dViewColour,
-            composition_digest,
-            reuse_compact,
-        );
-    }
-
-    distortion.generation_id = inputs.catalog_generation;
-    match sort_key_distortion {
-        Some(sort_key) if distortion_settings.enabled => {
-            let lanes = [
-                static_distortion,
-                &xmodel_lane.distortion,
-                &fx_lane.distortion,
-            ];
-            distortion.ordered_draws.clone_from(
-                &published
-                    .product(FrameProductKind::Distortion)
-                    .ordered_draws,
+            .apply_camera(
+                retained.generation_id,
+                policy,
+                ProductTarget::Core3dViewColour,
+                composition_digest,
+                reuse_compact,
             );
-            if !reuse_compact
-                || !overlay_filter_from_lanes(&mut distortion.ordered_draws, lanes, |draw| {
-                    distortion_sort_keep(draw, sort_key)
-                })
-            {
-                merge_draw_lanes(&mut distortion.ordered_draws, lanes);
+        }
+
+        distortion.generation_id = inputs.catalog_generation;
+        match sort_key_distortion {
+            Some(sort_key) if distortion_settings.enabled => {
+                merge_draw_lanes(
+                    &mut distortion.ordered_draws,
+                    [
+                        static_distortion,
+                        &xmodel_lane.distortion,
+                        &fx_lane.distortion,
+                    ],
+                );
                 distortion
                     .ordered_draws
                     .retain(|draw| distortion_sort_keep(draw, sort_key));
+                distortion.status = FrameProductStatus::ResolveReady {
+                    target: ProductTarget::ResolvedPostSun,
+                };
             }
-            distortion.status = FrameProductStatus::ResolveReady {
-                target: ProductTarget::ResolvedPostSun,
-            };
-        }
-        Some(_) => {
-            distortion.status = FrameProductStatus::ResolveReady {
-                target: ProductTarget::ResolvedPostSun,
-            };
-        }
-        None => {
-            distortion.status =
-                FrameProductStatus::Missing(MissingProductCause::MissingDistortionSortKey);
+            Some(_) => {
+                distortion.status = FrameProductStatus::ResolveReady {
+                    target: ProductTarget::ResolvedPostSun,
+                };
+            }
+            None => {
+                distortion.status =
+                    FrameProductStatus::Missing(MissingProductCause::MissingDistortionSortKey);
+            }
         }
     }
     ProductListWriter {

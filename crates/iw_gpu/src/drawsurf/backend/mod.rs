@@ -1,4 +1,3 @@
-pub use render_frame::shadow_geometry::build_shadow_geometry;
 pub mod dip;
 pub mod material_exec;
 pub mod overlay;

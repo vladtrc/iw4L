@@ -181,10 +181,7 @@ impl GpuIndirectCompactor {
         queue: &NativeQueue,
         encoder: &mut CommandEncoder,
     ) -> bool {
-        if !device.features().contains(Features::MULTI_DRAW_INDIRECT_COUNT)
-            || !std::env::var_os("IW4L_GPU_COMPACT").is_some_and(|value| value == "1")
-            || draws.is_empty()
-        {
+        if !device.features().contains(Features::MULTI_DRAW_INDIRECT_COUNT) || draws.is_empty() {
             return false;
         }
         self.ensure(device);

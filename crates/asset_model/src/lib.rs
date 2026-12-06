@@ -10,6 +10,7 @@ mod model_skel;
 mod packed_vertex;
 mod physics;
 mod projectile_mesh_catalog;
+mod skel_catalog;
 mod soldiers;
 mod world_weapon_catalog;
 
@@ -22,6 +23,7 @@ pub use model_lod::*;
 pub use model_skel::*;
 pub use packed_vertex::*;
 pub use projectile_mesh_catalog::*;
+pub use skel_catalog::*;
 pub use soldiers::*;
 pub use world_weapon_catalog::*;
 

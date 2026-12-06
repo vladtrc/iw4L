@@ -246,7 +246,7 @@ impl Iw4Lane {
             });
 
             clip = match stream.clip_map() {
-                Some(geometry) => match asset_world::build_clip_collision_cached(&stream, geometry, path) {
+                Some(geometry) => match asset_world::build_clip_collision(&stream, geometry) {
                     Ok(mut clip) => {
                         asset_world::attach_static_models(
                             &stream,

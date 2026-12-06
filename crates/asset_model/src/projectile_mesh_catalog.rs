@@ -1,90 +1,24 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
+use std::ops::Deref;
+use std::sync::Arc;
 
+use asset_core::{FamilyId, ZoneOwner};
+use asset_material::{MaterialCatalog, MaterialDefinitions};
 use fastfile_iw4::{ScriptStrings, ZoneStream};
 
-use crate::{
-    asset_graph::{
-        AssetEdge, capture_xmodel_material_slots, stamp_xmodel_material_edges,
-    },
-    model_kind,
-    model_skel::{ModelSkel, capture_untyped_skel},
-};
-use asset_core::FamilyId;
-use asset_material::{MaterialCatalog, MaterialDefinitions};
+use crate::model_kind;
+use crate::model_skel::{ModelSkel, capture_untyped_skel};
+use crate::skel_catalog::{SkelCatalog, SkelEntry, SkelKey, require_ns};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
-pub struct ProjectileMeshKey {
-    pub namespace: FamilyId,
-    pub name: String,
-}
-
-impl ProjectileMeshKey {
-    pub fn new(namespace: FamilyId, name: &str) -> Self {
-        Self {
-            namespace,
-            name: name.to_ascii_lowercase(),
-        }
-    }
-
-    pub fn display(&self) -> String {
-        format!("{}:xmodel/{}", self.namespace.as_str(), self.name)
-    }
-}
-
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct ProjectileMeshEntry {
-    pub namespace: FamilyId,
-    pub skel: std::sync::Arc<ModelSkel>,
-    pub material_keys: Vec<Option<asset_core::MaterialKey>>,
-    pub material_edges: Vec<AssetEdge<crate::MaterialSpace>>,
-}
-
-impl ProjectileMeshEntry {
-    fn from_skel(
-        namespace: FamilyId,
-        skel: std::sync::Arc<ModelSkel>,
-        materials: Option<&MaterialCatalog>,
-    ) -> Self {
-        let (material_keys, material_edges) =
-            capture_xmodel_material_slots(&skel.surface_materials, materials.map(|c| &**c));
-        Self {
-            namespace,
-            skel,
-            material_keys,
-            material_edges,
-        }
-    }
-
-    pub fn key(&self) -> ProjectileMeshKey {
-        ProjectileMeshKey::new(self.namespace, &self.skel.name)
-    }
-
-    pub(crate) fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
-        stamp_xmodel_material_edges(
-            &mut self.material_keys,
-            &mut self.material_edges,
-            &self.skel.surface_materials,
-            materials,
-        );
-    }
-
-    pub fn material_present_name(&self, surface: usize) -> Option<&str> {
-        self.material_edges
-            .get(surface)?
-            .is_bound()
-            .then(|| Some(self.material_keys.get(surface)?.as_ref()?.name.as_str()))
-            .flatten()
-    }
-
-    pub fn material_index(&self, surface: usize) -> Option<crate::MaterialIndex> {
-        self.material_edges.get(surface)?.bound()
-    }
-}
+pub type ProjectileMeshKey = SkelKey;
+pub type ProjectileMeshEntry = SkelEntry<Arc<ModelSkel>>;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
-pub struct ProjectileMeshCatalog {
-    entries: HashMap<ProjectileMeshKey, ProjectileMeshEntry>,
-    order: Vec<ProjectileMeshKey>,
+pub struct ProjectileMeshCatalog(pub(crate) SkelCatalog<SkelKey>);
+
+impl Deref for ProjectileMeshCatalog {
+    type Target = SkelCatalog<SkelKey>;
+    fn deref(&self) -> &Self::Target { &self.0 }
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -95,205 +29,75 @@ pub struct ProjectileMeshBuild {
     strings: ScriptStrings,
 }
 
-impl std::ops::Deref for ProjectileMeshBuild {
+impl Deref for ProjectileMeshBuild {
     type Target = ProjectileMeshCatalog;
-
-    fn deref(&self) -> &Self::Target {
-        &self.catalog
-    }
+    fn deref(&self) -> &Self::Target { &self.catalog }
 }
 
 impl ProjectileMeshBuild {
-    pub fn publish(self) -> ProjectileMeshCatalog {
-        self.catalog
-    }
-
-    pub fn set_strings(&mut self, strings: ScriptStrings) {
-        self.strings = strings;
-    }
-
-    pub fn set_capture_ns(&mut self, ns: FamilyId) {
-        self.capture_ns = Some(ns);
+    pub fn publish(self) -> ProjectileMeshCatalog { self.catalog }
+    pub fn set_strings(&mut self, strings: ScriptStrings) { self.strings = strings; }
+    pub fn set_capture_ns(&mut self, ns: FamilyId) { self.capture_ns = Some(ns); }
+    pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
+        self.catalog.0.resolve_materials(materials);
     }
 
     pub fn capture_unclassified(&mut self, stream: &ZoneStream<'_>, materials: &MaterialCatalog) {
-        let Some(geometry) = stream.xmodel() else {
-            return;
-        };
-        let Some(name_ptr) = geometry.name else {
-            return;
-        };
-        let Ok(name) = stream.cstr(name_ptr) else {
-            return;
-        };
-        if model_kind(name).is_some() {
-            return;
+        let Some(geometry) = stream.xmodel() else { return };
+        let Some(name_ptr) = geometry.name else { return };
+        let Ok(name) = stream.cstr(name_ptr) else { return };
+        if model_kind(name).is_some() { return; }
+        if let Some(skel) = capture_untyped_skel(stream, &self.strings, geometry, Some(materials)) {
+            self.insert_in(require_ns(self.capture_ns), skel, Some(materials));
         }
-        let Some(skel) = capture_untyped_skel(stream, &self.strings, geometry, Some(materials))
-        else {
-            return;
-        };
-        self.insert_in(
-            self.capture_ns
-                .expect("asset capture requires an explicit family"),
-            skel,
-            Some(materials),
-        );
     }
 
     pub fn absorb(&mut self, mut other: Self) {
-        for key in std::mem::take(&mut other.catalog.order) {
-            if !self.catalog.entries.contains_key(&key)
-                && let Some(entry) = other.catalog.entries.remove(&key)
-            {
-                self.catalog.order.push(key.clone());
-                self.catalog.entries.insert(key, entry);
-            }
-        }
+        self.catalog.0.merge_from(&mut other.catalog.0, ZoneOwner::UNKNOWN, false);
     }
 
     pub fn insert_captured(&mut self, skel: ModelSkel, materials: Option<&MaterialCatalog>) {
-        self.insert_in(
-            self.capture_ns
-                .expect("asset capture requires an explicit family"),
-            skel,
-            materials,
-        );
+        self.insert_in(require_ns(self.capture_ns), skel, materials);
     }
 
-    pub fn capture_shared_unclassified(
-        &mut self,
-        skel: &std::sync::Arc<ModelSkel>,
-        materials: &MaterialCatalog,
-    ) {
-        if crate::classify_model(
-            self.capture_ns
-                .expect("asset capture requires an explicit family"),
-            &skel.name,
-        )
-        .is_none()
-        {
-            self.insert_in(
-                self.capture_ns
-                    .expect("asset capture requires an explicit family"),
-                skel.clone(),
-                Some(materials),
-            );
+    pub fn capture_shared_unclassified(&mut self, skel: &Arc<ModelSkel>, materials: &MaterialCatalog) {
+        let ns = require_ns(self.capture_ns);
+        if crate::classify_model(ns, &skel.name).is_none() {
+            self.insert_in(ns, skel.clone(), Some(materials));
         }
     }
 
-    pub fn capture_shared(
-        &mut self,
-        ns: FamilyId,
-        skel: &std::sync::Arc<ModelSkel>,
-        materials: &MaterialCatalog,
-    ) {
+    pub fn capture_shared(&mut self, ns: FamilyId, skel: &Arc<ModelSkel>, materials: &MaterialCatalog) {
         self.insert_in(ns, skel.clone(), Some(materials));
     }
 
     pub fn insert_in(
         &mut self,
         ns: FamilyId,
-        skel: impl Into<std::sync::Arc<ModelSkel>>,
+        skel: impl Into<Arc<ModelSkel>>,
         materials: Option<&MaterialCatalog>,
     ) {
         let entry = ProjectileMeshEntry::from_skel(ns, skel.into(), materials);
-        let key = entry.key();
-        if self.catalog.entries.contains_key(&key) {
-            return;
-        }
-        self.catalog.order.push(key.clone());
-        self.catalog.entries.insert(key, entry);
+        self.catalog.0.insert_entry(entry.key(), entry, ZoneOwner::UNKNOWN, false);
     }
 
     pub fn keep_referenced(&mut self, hints: &HashSet<ProjectileMeshKey>) {
-        self.catalog.order.retain(|key| hints.contains(key));
-        self.catalog.entries.retain(|key, _| hints.contains(key));
+        self.catalog.0.retain_keys(|key| hints.contains(key));
     }
 
     pub fn absorb_world_weapon(&mut self, entry: &crate::WorldWeaponEntry) {
-        let projectile = ProjectileMeshEntry {
-            namespace: entry.namespace,
-            skel: entry.skel.clone(),
-            material_keys: entry.material_keys.clone(),
-            material_edges: entry.material_edges.clone(),
-        };
-        let key = projectile.key();
-        if self.catalog.entries.contains_key(&key) {
-            return;
-        }
-        self.catalog.order.push(key.clone());
-        self.catalog.entries.insert(key, projectile);
-    }
-
-    pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
-        for entry in self.catalog.entries.values_mut() {
-            entry.resolve_materials(materials);
-        }
+        self.catalog.0.insert_entry(entry.key(), entry.clone(), ZoneOwner::UNKNOWN, false);
     }
 }
 
 impl ProjectileMeshCatalog {
-    pub fn len(&self) -> usize {
-        self.order.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.order.is_empty()
-    }
-
-    pub fn get(&self, ns: FamilyId, name: &str) -> Option<&ProjectileMeshEntry> {
-        self.entries.get(&ProjectileMeshKey::new(ns, name))
-    }
-
-    pub fn index_by_name(&self, ns: FamilyId, name: &str) -> Option<usize> {
-        self.order
-            .iter()
-            .position(|k| *k == ProjectileMeshKey::new(ns, name))
-    }
-
-    pub fn get_at(&self, index: usize) -> Option<&ProjectileMeshEntry> {
-        self.order.get(index).and_then(|key| self.entries.get(key))
-    }
-
-    pub fn name_at(&self, index: usize) -> Option<&str> {
-        self.order.get(index).map(|k| k.name.as_str())
-    }
-
-    pub fn key_at(&self, index: usize) -> Option<&ProjectileMeshKey> {
-        self.order.get(index)
-    }
-
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.order.iter().map(|k| k.name.as_str())
-    }
-
-    pub fn names_in(&self, ns: FamilyId) -> impl Iterator<Item = &str> {
-        self.order
-            .iter()
-            .filter(move |k| k.namespace == ns)
-            .map(|k| k.name.as_str())
-    }
-
-    pub fn contains(&self, ns: FamilyId, name: &str) -> bool {
-        self.entries.contains_key(&ProjectileMeshKey::new(ns, name))
-    }
-
-    pub fn namespace_count(&self, ns: FamilyId) -> usize {
-        self.order.iter().filter(|k| k.namespace == ns).count()
-    }
-
     pub fn report_line(&self) -> String {
-        let mut names: Vec<String> = self.order.iter().map(|k| k.display()).collect();
+        let mut names: Vec<String> = self.0.iter().map(|(k, _)| k.display()).collect();
         names.sort_unstable();
         format!(
             "common_mp projectile meshes: {} retained ({})",
-            self.order.len(),
-            if names.is_empty() {
-                "none".to_owned()
-            } else {
-                names.join(",")
-            }
+            self.0.len(),
+            if names.is_empty() { "none".to_owned() } else { names.join(",") }
         )
     }
 }

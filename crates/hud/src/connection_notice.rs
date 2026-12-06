@@ -1,7 +1,6 @@
-use std::collections::HashMap;
 use std::time::Duration;
 
-use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
+use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_single_font};
 use crate::gpu_list::TessJob;
 use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess};
 
@@ -86,9 +85,7 @@ pub(crate) fn update(
             layer: 1,
         }],
     };
-    let mut fonts = HashMap::new();
-    fonts.insert(font_name.to_owned(), font);
-    let (quads, _) = tessellate_fonts(&list, &fonts);
+    let quads = tessellate_single_font(&list, font_name, font);
     let gpu = HudGpuAccess::from_scene(scene);
     if !quads.is_empty()
         && hud

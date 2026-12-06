@@ -1,72 +1,27 @@
-use std::collections::HashMap;
+use std::ops::Deref;
+use std::sync::{Arc, OnceLock};
+use std::sync::atomic::AtomicU64;
 
+use asset_core::{FamilyId, ZoneOwner};
+use asset_material::{MaterialCatalog, MaterialDefinitions};
 use fastfile_iw4::{ScriptStrings, ZoneStream};
 
-use crate::asset_graph::{
-    AssetEdge, capture_xmodel_material_slots, stamp_xmodel_material_edges,
-};
 use crate::model_skel::{ModelSkel, capture_body_skel};
+use crate::skel_catalog::{SkelCatalog, SkelEntry};
 use crate::soldiers::{SoldierKits, body_has_tp_attach_bones, is_body_model, soldier_kits};
-use asset_material::{MaterialCatalog, MaterialDefinitions};
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
-pub struct BodyMeshEntry {
-    pub skel: ModelSkel,
-    pub namespace: asset_core::FamilyId,
-
-    pub material_keys: Vec<Option<asset_core::MaterialKey>>,
-
-    pub material_edges: Vec<AssetEdge<crate::MaterialSpace>>,
-}
-
-impl BodyMeshEntry {
-    fn from_skel(
-        skel: ModelSkel,
-        materials: Option<&MaterialCatalog>,
-        namespace: asset_core::FamilyId,
-    ) -> Self {
-        let (material_keys, material_edges) =
-            capture_xmodel_material_slots(&skel.surface_materials, materials.map(|c| &**c));
-        Self {
-            skel,
-            namespace,
-            material_keys,
-            material_edges,
-        }
-    }
-
-    pub(crate) fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
-        stamp_xmodel_material_edges(
-            &mut self.material_keys,
-            &mut self.material_edges,
-            &self.skel.surface_materials,
-            materials,
-        );
-    }
-
-    pub fn material_present_name(&self, surface: usize) -> Option<&str> {
-        self.material_edges
-            .get(surface)?
-            .is_bound()
-            .then(|| Some(self.material_keys.get(surface)?.as_ref()?.name.as_str()))
-            .flatten()
-    }
-
-    pub fn bone_count(&self) -> usize {
-        self.skel.bones.len()
-    }
-
-    pub fn bone_names(&self) -> &[String] {
-        &self.skel.bone_names
-    }
-}
+pub type BodyMeshEntry = SkelEntry<ModelSkel>;
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct BodyMeshCatalog {
-    identity: u64,
-    entries: HashMap<String, BodyMeshEntry>,
+    inner: SkelCatalog<String, ModelSkel>,
     #[serde(skip)]
-    kits_cache: std::sync::OnceLock<SoldierKits>,
+    kits_cache: OnceLock<SoldierKits>,
+}
+
+impl Deref for BodyMeshCatalog {
+    type Target = SkelCatalog<String, ModelSkel>;
+    fn deref(&self) -> &Self::Target { &self.inner }
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
@@ -76,122 +31,69 @@ pub struct BodyMeshBuild {
     strings: ScriptStrings,
 }
 
-impl std::ops::Deref for BodyMeshBuild {
+impl Deref for BodyMeshBuild {
     type Target = BodyMeshCatalog;
-
-    fn deref(&self) -> &Self::Target {
-        &self.catalog
-    }
+    fn deref(&self) -> &Self::Target { &self.catalog }
 }
 
 impl BodyMeshBuild {
     pub fn publish(mut self) -> BodyMeshCatalog {
-        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-        self.catalog.identity = NEXT
-            .try_update(
-                std::sync::atomic::Ordering::Relaxed,
-                std::sync::atomic::Ordering::Relaxed,
-                |next| next.checked_add(1),
-            )
-            .expect("body product revision exhausted");
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        self.catalog.inner.bump_identity(&NEXT, "body product revision exhausted");
         self.catalog
     }
-
-    pub fn set_strings(&mut self, strings: ScriptStrings) {
-        self.strings = strings;
+    pub fn set_strings(&mut self, strings: ScriptStrings) { self.strings = strings; }
+    pub fn set_kits(&mut self, kits: SoldierKits) { self.catalog.kits_cache = OnceLock::from(kits); }
+    pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
+        self.catalog.inner.resolve_materials(materials);
     }
 
     pub fn capture(&mut self, stream: &ZoneStream<'_>, materials: &MaterialCatalog) {
-        let Some(geometry) = stream.xmodel() else {
-            return;
-        };
-        let Some(skel) = capture_body_skel(stream, &self.strings, geometry, Some(materials)) else {
-            return;
-        };
-        self.insert_entry(
-            skel.name.clone(),
-            BodyMeshEntry::from_skel(skel, Some(materials), asset_core::FamilyId::IW4),
-        );
+        let Some(geometry) = stream.xmodel() else { return };
+        if let Some(skel) = capture_body_skel(stream, &self.strings, geometry, Some(materials)) {
+            self.insert_in(FamilyId::IW4, skel, Some(materials));
+        }
     }
 
-    fn insert_entry(&mut self, name: String, entry: BodyMeshEntry) {
-        self.catalog.kits_cache = std::sync::OnceLock::new();
-        self.catalog.entries.entry(name).or_insert(entry);
-    }
-
-    pub fn insert(&mut self, skel: crate::ModelSkel) {
-        self.insert_captured(skel, None);
-    }
-
-    pub fn insert_captured(&mut self, skel: crate::ModelSkel, materials: Option<&MaterialCatalog>) {
-        self.insert_in(asset_core::FamilyId::IW4, skel, materials);
+    pub fn insert(&mut self, skel: ModelSkel) { self.insert_captured(skel, None); }
+    pub fn insert_captured(&mut self, skel: ModelSkel, materials: Option<&MaterialCatalog>) {
+        self.insert_in(FamilyId::IW4, skel, materials);
     }
 
     pub fn insert_in(
         &mut self,
-        namespace: asset_core::FamilyId,
+        namespace: FamilyId,
         skel: ModelSkel,
         materials: Option<&MaterialCatalog>,
     ) {
-        self.insert_entry(
-            skel.name.clone(),
-            BodyMeshEntry::from_skel(skel, materials, namespace),
+        self.catalog.kits_cache = OnceLock::new();
+        let name = skel.name.clone();
+        self.catalog.inner.insert_entry(
+            name,
+            BodyMeshEntry::from_skel(namespace, skel, materials),
+            ZoneOwner::UNKNOWN,
+            false,
         );
     }
 
     pub fn set_animation_reference(
         &mut self,
         name: &str,
-        reference: std::sync::Arc<xmodel_runtime::ModelPoseSrc>,
+        reference: Arc<xmodel_runtime::ModelPoseSrc>,
     ) -> bool {
-        let Some(pose) = self
-            .catalog
-            .entries
-            .get_mut(name)
-            .and_then(|entry| entry.skel.pose.as_mut())
-        else {
+        let Some(pose) = self.catalog.inner.get_by_mut(name).and_then(|e| e.skel.pose.as_mut()) else {
             return false;
         };
         pose.animation_reference = Some(reference);
         true
     }
-
-    pub fn set_kits(&mut self, kits: SoldierKits) {
-        self.catalog.kits_cache = std::sync::OnceLock::from(kits);
-    }
-
-    pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
-        for entry in self.catalog.entries.values_mut() {
-            entry.resolve_materials(materials);
-        }
-    }
 }
 
 impl BodyMeshCatalog {
-    pub fn identity(&self) -> u64 {
-        self.identity
-    }
-
-    pub fn len(&self) -> usize {
-        self.entries.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
-    }
-
-    pub fn get(&self, name: &str) -> Option<&BodyMeshEntry> {
-        self.entries.get(name)
-    }
-
-    pub fn names(&self) -> impl Iterator<Item = &str> {
-        self.entries.keys().map(String::as_str)
-    }
-
     pub fn kits(&self) -> &SoldierKits {
         self.kits_cache.get_or_init(|| {
             let names: Vec<String> = self
-                .entries
+                .inner
                 .iter()
                 .filter(|(name, entry)| {
                     !(is_body_model(name) || name.starts_with("body_"))
@@ -201,30 +103,5 @@ impl BodyMeshCatalog {
                 .collect();
             soldier_kits(&names)
         })
-    }
-
-    pub fn material_unresolved_hints(&self) -> Vec<&str> {
-        let mut names = Vec::new();
-        for entry in self.entries.values() {
-            for (edge, key) in entry.material_edges.iter().zip(entry.material_keys.iter()) {
-                if edge.is_unresolved()
-                    && let Some(name) = key.as_ref().map(|key| key.name.as_str())
-                    && !name.is_empty()
-                    && !names.contains(&name)
-                {
-                    names.push(name);
-                }
-            }
-        }
-        names.sort_unstable();
-        names
-    }
-
-    pub fn material_bound_zones(&self) -> String {
-        crate::bound_zone_names(
-            self.entries
-                .values()
-                .flat_map(|entry| entry.material_edges.iter()),
-        )
     }
 }

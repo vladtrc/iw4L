@@ -6,7 +6,6 @@ use std::{
 
 use asset_iw4::size as sz;
 use fastfile_iw4::{Ptr, ScriptStrings, XModelGeometry, ZonePtr, ZoneStream};
-use glam::{Quat, Vec3};
 
 use crate::{
     ModelKind, dobj::ModelPoseSrc, fpv_catalog::TagViewBind, model_kind, normalize_or_up,
@@ -15,8 +14,6 @@ use crate::{
 use asset_material::MaterialCatalog;
 use asset_transport::cooked_bundle::CookedRows;
 pub use xmodel_runtime::BoneCollision;
-
-const BONE_STRIDE: u16 = 64;
 
 pub fn lod_surface_range(span: [(u16, u16); 4], total: usize, lod: u8) -> core::ops::Range<usize> {
     let i = usize::from(lod).min(3);
@@ -409,38 +406,34 @@ fn capture_model_skel_iw4(
     let bone_names = geometry.bone_names?;
     let base_mat = geometry.base_mat?;
 
-    let mut bones = Vec::with_capacity(geometry.num_bones);
-    let mut bone_name_strs = Vec::with_capacity(geometry.num_bones);
-    let mut tag_view = None;
-    let mut tag_weapon = None;
-    for i in 0..geometry.num_bones {
-        let id = stream.u16_at(bone_names, i * 2).ok()?;
-        let bone_name = strings.get(stream, id).unwrap_or("").to_owned();
-        if bone_name == "tag_view" && tag_view.is_none() {
-            tag_view = Some(i);
-        }
-        if bone_name == "tag_weapon" && tag_weapon.is_none() {
-            tag_weapon = Some(i);
-        }
-        bone_name_strs.push(bone_name);
-        let m = base_mat.at(i * sz::DOBJ_ANIM_MAT);
-        bones.push(BoneBind {
-            quat: [
-                stream.f32_at(m, 0).ok()?,
-                stream.f32_at(m, 4).ok()?,
-                stream.f32_at(m, 8).ok()?,
-                stream.f32_at(m, 12).ok()?,
-            ],
-            trans: [
-                stream.f32_at(m, 16).ok()?,
-                stream.f32_at(m, 20).ok()?,
-                stream.f32_at(m, 24).ok()?,
-            ],
-        });
-    }
+    let crate::CapturedBones { bones, bone_name_strs, tag_view, tag_weapon } =
+        crate::capture_bones(
+            geometry.num_bones,
+            sz::DOBJ_ANIM_MAT,
+            |off| stream.u16_at(bone_names, off).ok(),
+            |id| strings.get(stream, id).unwrap_or("").to_owned(),
+            |off| stream.f32_at(base_mat, off).ok(),
+        )?;
 
-    let num_child = geometry.num_bones.saturating_sub(geometry.num_root_bones);
-    let pose = capture_pose_src(stream, &geometry, &bone_name_strs, &bones, num_child);
+    let pose = crate::capture_model_pose(
+        crate::PoseCaptureGeometry {
+            name: geometry.name.and_then(|p| stream.cstr(p).ok()).unwrap_or("").to_owned(),
+            num_bones: geometry.num_bones,
+            num_root_bones: geometry.num_root_bones,
+            scale: geometry.scale,
+            no_scale_part_bits: geometry.no_scale_part_bits,
+            parent_list: geometry.parent_list,
+            quats: geometry.quats,
+            trans: geometry.trans,
+        },
+        &bone_name_strs,
+        &bones,
+        sz::XMODEL_QUAT,
+        12,
+        |arr, i| stream.u8_at(arr, i).ok(),
+        |arr, o| stream.i16_at(arr, o).ok(),
+        |arr, o| stream.f32_at(arr, o).ok(),
+    );
     let bone_collision = capture_bone_collision(stream, geometry, geometry.num_bones);
     let bone_part_classification = match geometry.part_classification {
         Some(classes) => (0..geometry.num_bones)
@@ -770,81 +763,6 @@ fn copy_packed_vertex_iw4(
     Some(packed)
 }
 
-fn capture_pose_src(
-    stream: &ZoneStream<'_>,
-    geometry: &XModelGeometry,
-    bone_names: &[String],
-    bones: &[BoneBind],
-    num_child: usize,
-) -> Option<ModelPoseSrc> {
-    let parent_list = if num_child == 0 {
-        Vec::new()
-    } else {
-        let arr = geometry.parent_list?;
-        (0..num_child)
-            .map(|i| stream.u8_at(arr, i).ok())
-            .collect::<Option<Vec<_>>>()?
-    };
-    let quats = if num_child == 0 {
-        Vec::new()
-    } else {
-        let arr = geometry.quats?;
-        (0..num_child)
-            .map(|i| {
-                let o = i * sz::XMODEL_QUAT;
-                Some([
-                    stream.i16_at(arr, o).ok()?,
-                    stream.i16_at(arr, o + 2).ok()?,
-                    stream.i16_at(arr, o + 4).ok()?,
-                    stream.i16_at(arr, o + 6).ok()?,
-                ])
-            })
-            .collect::<Option<Vec<_>>>()?
-    };
-    let trans = if num_child == 0 {
-        Vec::new()
-    } else {
-        let arr = geometry.trans?;
-        (0..num_child)
-            .map(|i| {
-                let o = i * 12;
-                Some([
-                    stream.f32_at(arr, o).ok()?,
-                    stream.f32_at(arr, o + 4).ok()?,
-                    stream.f32_at(arr, o + 8).ok()?,
-                ])
-            })
-            .collect::<Option<Vec<_>>>()?
-    };
-    let base_mat = bones
-        .iter()
-        .map(|b| {
-            (
-                Quat::from_xyzw(b.quat[0], b.quat[1], b.quat[2], b.quat[3]),
-                Vec3::from_array(b.trans),
-            )
-        })
-        .collect();
-    Some(ModelPoseSrc {
-        name: geometry
-            .name
-            .and_then(|p| stream.cstr(p).ok())
-            .unwrap_or("")
-            .to_owned(),
-        num_bones: geometry.num_bones,
-        num_root_bones: geometry.num_root_bones,
-        scale: geometry.scale,
-        no_scale_part_bits: geometry.no_scale_part_bits,
-        bone_names: bone_names.to_vec(),
-        parent_list,
-        quats,
-        trans,
-        base_mat,
-        root_rest: None,
-        animation_reference: None,
-    })
-}
-
 fn decode_surface_skin(
     stream: &ZoneStream<'_>,
     surface: fastfile_iw4::Ptr,
@@ -852,50 +770,20 @@ fn decode_surface_skin(
     vert_list_count: usize,
     num_bones: usize,
 ) -> Option<Vec<VertSkin>> {
-    let mut skins = vec![VertSkin::default(); vertex_count];
-    let bone_at = |raw: u16| -> Option<u8> {
-        if !raw.is_multiple_of(BONE_STRIDE) {
-            return None;
-        }
-        let bone = raw / BONE_STRIDE;
-        ((bone as usize) < num_bones)
-            .then(|| u8::try_from(bone).ok())
-            .flatten()
-    };
-
-    if vert_list_count > 0
-        && let Ok(ZonePtr::Offset(list_ptr)) = stream.ptr_at(surface, stream.layout(36, 56))
-    {
-        let list = stream.resolve_alias(list_ptr);
-        let mut vertex = 0usize;
-        for i in 0..vert_list_count {
-            let entry = list.at(i * stream.layout(sz::XRIGID_VERT_LIST, 16));
-            let bone_offset = stream.u16_at(entry, 0).ok()?;
-            let run = stream.u16_at(entry, 2).ok()? as usize;
-            let bone = bone_at(bone_offset)?;
-            for _ in 0..run {
-                if vertex >= vertex_count {
-                    break;
-                }
-                skins[vertex] = VertSkin::rigid(bone);
-                vertex += 1;
-            }
-        }
-        if vertex == vertex_count {
-            return Some(skins);
-        }
-    }
-
-    let vi = surface.at(stream.layout(16, 24));
-    let counts = [
-        stream.i16_at(vi, 0).ok()?.max(0) as usize,
-        stream.i16_at(vi, 2).ok()?.max(0) as usize,
-        stream.i16_at(vi, 4).ok()?.max(0) as usize,
-        stream.i16_at(vi, 6).ok()?.max(0) as usize,
-    ];
-    let blend_ptr = match stream.ptr_at(vi, 8).ok()? {
-        ZonePtr::Offset(p) => stream.resolve_alias(p),
-        ZonePtr::Null if counts.iter().all(|&c| c == 0) => {
+    crate::capture_surface_skin(
+        vertex_count,
+        vert_list_count,
+        num_bones,
+        [stream.layout(36, 56), stream.layout(16, 24), stream.layout(sz::XRIGID_VERT_LIST, 16)],
+        false,
+        |off| match stream.ptr_at(surface, off).ok()? {
+            ZonePtr::Offset(p) => Some(Some(stream.resolve_alias(p))),
+            ZonePtr::Null => Some(None),
+            _ => None,
+        },
+        |off| stream.i16_at(surface, off).ok(),
+        |ptr, off| stream.u16_at(ptr, off).ok(),
+        || {
             if num_bones > 1 {
                 diag::warn!(
                     Zone,
@@ -903,50 +791,6 @@ fn decode_surface_skin(
                      no blend buckets, {num_bones} bones — cannot resolve ownership (typed gap)"
                 );
             }
-            for skin in &mut skins {
-                *skin = VertSkin::rigid(0);
-            }
-            return Some(skins);
-        }
-        _ => return None,
-    };
-
-    let mut cursor = 0usize;
-    let mut vertex = 0usize;
-    let take = |cursor: &mut usize, n: usize| -> Option<()> {
-        *cursor = cursor.checked_add(n)?;
-        Some(())
-    };
-    for (bucket, count) in counts.iter().enumerate() {
-        let influences = bucket + 1;
-        for _ in 0..*count {
-            let words = 1 + (influences - 1) * 2;
-            let start = cursor;
-            take(&mut cursor, words)?;
-            let mut skin = VertSkin::default();
-            let b0 = stream.u16_at(blend_ptr, start * 2).ok()?;
-            skin.bones[0] = bone_at(b0)?;
-            let mut remaining = dpvs_iw4::SKIN_BLEND_WEIGHT_ONE as f32;
-            for extra in 1..influences {
-                let off = start + 1 + (extra - 1) * 2;
-                let b = stream.u16_at(blend_ptr, off * 2).ok()?;
-                let raw = stream.u16_at(blend_ptr, off * 2 + 2).ok()?;
-                let w = dpvs_iw4::skin_blend_weight(raw);
-                skin.bones[extra] = bone_at(b)?;
-                skin.set_weight(extra, w);
-                skin.set_extra_weight(extra, raw);
-                remaining -= w;
-            }
-            skin.set_weight(0, remaining);
-            if vertex >= vertex_count {
-                return None;
-            }
-            skins[vertex] = skin;
-            vertex += 1;
-        }
-    }
-    if vertex != vertex_count {
-        return None;
-    }
-    Some(skins)
+        },
+    )
 }

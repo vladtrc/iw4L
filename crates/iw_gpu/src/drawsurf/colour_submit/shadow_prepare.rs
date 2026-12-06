@@ -1,24 +1,24 @@
 use super::shadow_encode::{
-    ShadowPassInputs, clear_empty_shadowmap_sun_partition_zero, record_shadowmap_draws,
+    ShadowPassInputs, StaticIndirect, clear_empty_shadowmap_sun_partition_zero,
+    record_shadowmap_draws,
 };
 use super::{
-    Arc, ArenaDirty, ArenaPack, BTreeMap, BspCameraLane, Buffer, ExactColourGeometry,
-    ExactColourPipeline, ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget,
-    ExactShadowBindingCache, ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct,
-    FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, MaterialExecView,
-    MaterialGenerationId, MaterialRunExecutor, MaterialSlotRows, ModelIndexRingCopyRefuse,
-    ModelIndexStream, NativeDevice, NativeQueue, PackedArenaUpdate, PackedCodeConstantLane,
-    PackedCodeConstants, PassConstantBuffers, PrepareTextureTables, PreparedExactDraw,
-    PublishedRenderFrame, RenderContext, RetainedDrawItem, RetainedDrawKind, RunPackCache,
-    RuntimeCodeSources, RuntimeShaderStage, RuntimeUploadedImageRegistry,
-    SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT, SHADOWMAP_SUN_COLOR_FORMAT,
-    SHADOWMAP_SUN_DEPTH_FORMAT, SamplerTable, ShadowTextureTable, ShadowmapSpotGpu,
-    ShadowmapSunGpu, SmodelRigidFlush, SunShadowPartition, TableEpoch, TechType,
-    append_constant_span, as_u32, coalesce_indexed_runs, draw_spot_shadow_map,
-    draw_sun_shadow_map_forced, encode, ensure_shadowmap_spot_targets, ensure_shadowmap_sun_target,
-    exec_tables, geometry, overlay_packed_code_on_banks, prepare_constant_bases,
-    prim_args_from_world_flush, prim_args_u32_index_span, same_texture_slots,
-    texture_table_layout,
+    Arc, ArenaDirty, ArenaPack, BTreeMap, Buffer, ExactColourGeometry, ExactColourPipeline,
+    ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
+    ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct, FrameProductKind,
+    GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, MaterialExecView, MaterialGenerationId,
+    MaterialRunExecutor, MaterialSlotRows, ModelIndexRingCopyRefuse, ModelIndexStream,
+    NativeDevice, NativeQueue, PackedArenaUpdate, PackedCodeConstantLane, PackedCodeConstants,
+    PassConstantBuffers, PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame,
+    RenderContext, RetainedDrawItem, RetainedDrawKind, RunPackCache, RuntimeCodeSources,
+    RuntimeShaderStage, RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT,
+    SHADOWMAP_SPOT_DEPTH_FORMAT, SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT,
+    SamplerTable, ShadowTextureTable, ShadowmapSpotGpu, ShadowmapSunGpu, SmodelRigidFlush,
+    SunShadowPartition, TableEpoch, TechType, append_constant_span, coalesce_indexed_runs,
+    draw_spot_shadow_map, draw_sun_shadow_map_forced, encode, ensure_shadowmap_spot_targets,
+    ensure_shadowmap_sun_target, exec_tables, geometry, overlay_packed_code_on_banks,
+    prepare_constant_bases, prim_args_from_world_flush, prim_args_u32_index_span,
+    same_texture_slots, texture_table_layout,
 };
 use crate::drawsurf::ExtractedRenderFrameProducts;
 use glam::prelude::{Mat4, Vec3};
@@ -41,18 +41,44 @@ pub(super) fn open_shadow_table_epoch(
     binding_cache.open_epoch(generation, uploaded.views_revision());
 }
 
-#[derive(Default)]
-pub(super) struct ShadowmapSunArena {
+pub(super) struct ShadowArena<const N: usize> {
     generation: MaterialGenerationId,
-    gpu: [GpuConstantArena; crate::drawsurf::SUN_SHADOW_PARTITION_COUNT as usize],
+    gpu: [GpuConstantArena; N],
 }
+
+impl<const N: usize> Default for ShadowArena<N> {
+    fn default() -> Self {
+        Self {
+            generation: MaterialGenerationId::default(),
+            gpu: std::array::from_fn(|_| GpuConstantArena::default()),
+        }
+    }
+}
+
+impl<const N: usize> ShadowArena<N> {
+    pub(super) fn open_generation(&mut self, generation: MaterialGenerationId) {
+        if self.generation != generation {
+            self.generation = generation;
+            for gpu in &mut self.gpu {
+                gpu.bind_group = None;
+            }
+        }
+    }
+}
+
+pub(super) type ShadowmapSunArena =
+    ShadowArena<{ crate::drawsurf::SUN_SHADOW_PARTITION_COUNT as usize }>;
 
 #[derive(Default)]
 pub(super) struct ShadowmapSpotArena {
-    generation: MaterialGenerationId,
-    gpu: GpuConstantArena,
-
+    arena: ShadowArena<1>,
     pack: ArenaPack,
+}
+
+impl ShadowmapSpotArena {
+    pub(super) fn open_generation(&mut self, generation: MaterialGenerationId) {
+        self.arena.open_generation(generation);
+    }
 }
 
 #[derive(Default)]
@@ -62,27 +88,41 @@ struct ShadowExecScratch {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-struct SunShadowCacheKey {
+struct ShadowCacheKey {
     generation: MaterialGenerationId,
     views_revision: u64,
     replaced_revision: u64,
-    sun_list_digest: u64,
-    sun_draw_count: usize,
+    list_digest: u64,
+    draw_count: usize,
     xmodel_topology: u64,
     xmodel_index_len: usize,
-    sun_frame_hash: u64,
+    extra: u64,
 }
 
-fn sun_shadow_cache_key(
+fn shadow_cache_key(
+    kind: FrameProductKind,
     geometry: &ExactColourGeometry,
     uploaded: &RuntimeUploadedImageRegistry,
     products: &ExtractedRenderFrameProducts,
-    extracted: ExtractedColourRefs<'_>,
-) -> Option<SunShadowCacheKey> {
-    let sun = products.0.product(FrameProductKind::SunShadow);
-    if sun.ordered_draws.is_empty() {
+    extra: u64,
+) -> Option<ShadowCacheKey> {
+    let product = products.0.product(kind);
+    if product.ordered_draws.is_empty() {
         return None;
     }
+    Some(ShadowCacheKey {
+        generation: geometry.generation,
+        views_revision: uploaded.views_revision(),
+        replaced_revision: uploaded.replaced_revision(),
+        list_digest: product.list_digest,
+        draw_count: product.ordered_draws.len(),
+        xmodel_topology: geometry.xmodel.uploaded_topology,
+        xmodel_index_len: geometry.xmodel.index.len(),
+        extra,
+    })
+}
+
+fn sun_frame_hash(extracted: ExtractedColourRefs<'_>) -> Option<u64> {
     let sun_frame = extracted.frame.sun_shadow.as_ref()?;
     let mut h: u64 = 0xcbf29ce484222325;
     for part in &sun_frame.partitions {
@@ -91,72 +131,27 @@ fn sun_shadow_cache_key(
             h = h.wrapping_mul(0x100000001b3);
         }
     }
-    Some(SunShadowCacheKey {
-        generation: geometry.generation,
-        views_revision: uploaded.views_revision(),
-        replaced_revision: uploaded.replaced_revision(),
-        sun_list_digest: sun.list_digest,
-        sun_draw_count: sun.ordered_draws.len(),
-        xmodel_topology: geometry.xmodel.uploaded_topology,
-        xmodel_index_len: geometry.xmodel.index.len(),
-        sun_frame_hash: h,
-    })
-}
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct SpotShadowCacheKey {
-    generation: MaterialGenerationId,
-    views_revision: u64,
-    replaced_revision: u64,
-    spot_list_digest: u64,
-    spot_draw_count: usize,
-    xmodel_topology: u64,
-    xmodel_index_len: usize,
-    spot_lights_len: usize,
-}
-
-fn spot_shadow_cache_key(
-    geometry: &ExactColourGeometry,
-    uploaded: &RuntimeUploadedImageRegistry,
-    products: &ExtractedRenderFrameProducts,
-    extracted: ExtractedColourRefs<'_>,
-) -> Option<SpotShadowCacheKey> {
-    let spot = products.0.product(FrameProductKind::SpotShadow);
-    if spot.ordered_draws.is_empty() {
-        return None;
-    }
-    Some(SpotShadowCacheKey {
-        generation: geometry.generation,
-        views_revision: uploaded.views_revision(),
-        replaced_revision: uploaded.replaced_revision(),
-        spot_list_digest: spot.list_digest,
-        spot_draw_count: spot.ordered_draws.len(),
-        xmodel_topology: geometry.xmodel.uploaded_topology,
-        xmodel_index_len: geometry.xmodel.index.len(),
-        spot_lights_len: extracted.frame.exec_frame.spot_receivers.len(),
-    })
+    Some(h)
 }
 
 #[derive(Default)]
 pub(crate) struct ShadowSubmitScratch {
     sun_exec: ShadowExecScratch,
     spot_exec: ShadowExecScratch,
-
     sun_prepared: PreparedSunWork,
     sun_indirect: super::sun_indirect::SunIndirect,
     spot_prepared: PreparedSpotWork,
     spot_cache: Vec<SpotShadowContent>,
-    cached_sun: Option<(SunShadowCacheKey, SunShadowSubmit)>,
-    pending_sun_key: Option<SunShadowCacheKey>,
-    cached_spot: Option<(SpotShadowCacheKey, SpotShadowSubmit)>,
-    pending_spot_key: Option<SpotShadowCacheKey>,
-
+    cached_sun: Option<(ShadowCacheKey, SunShadowSubmit)>,
+    pending_sun_key: Option<ShadowCacheKey>,
+    cached_spot: Option<(ShadowCacheKey, SpotShadowSubmit)>,
+    pending_spot_key: Option<ShadowCacheKey>,
     pub(super) prepared_shadow_epoch: TableEpoch,
 }
 
 #[derive(Clone, Copy)]
-struct SunFlush<'a> {
-    kind: SunFlushKind,
+struct ShadowFlush<'a> {
+    kind: ShadowFlushKind,
     draw_start: u32,
     draw_count: u32,
     ring_epoch: u32,
@@ -164,21 +159,35 @@ struct SunFlush<'a> {
     draw_offset: usize,
 }
 
-fn shadow_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
-    prev.slice_world == next.slice_world && prev.aperture_world == next.aperture_world && {
-        let same_pipeline = prev.pipeline == next.pipeline && prev.port == next.port;
-        let same_tess = prev.tess == next.tess;
-        let same_epoch = prev.ring_epoch == next.ring_epoch;
-        let same_texture = same_texture_slots(prev, next);
-        same_pipeline
-            && same_tess
-            && same_epoch
-            && same_texture
-            && prev.constant_base.is_some()
-            && prev.constant_base == next.constant_base
-            && (prev.depth_min, prev.depth_max) == (next.depth_min, next.depth_max)
-            && prev.start.saturating_add(prev.count) == next.start
+#[derive(Clone, Copy)]
+enum ShadowFlushKind {
+    World,
+    Smodel,
+    XModel,
+}
+
+impl ShadowFlushKind {
+    fn family(self) -> &'static str {
+        match self {
+            Self::World => "World",
+            Self::Smodel => "Smodel",
+            Self::XModel => "XModel",
+        }
     }
+}
+
+fn shadow_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
+    prev.slice_world == next.slice_world
+        && prev.aperture_world == next.aperture_world
+        && prev.pipeline == next.pipeline
+        && prev.port == next.port
+        && prev.tess == next.tess
+        && prev.ring_epoch == next.ring_epoch
+        && same_texture_slots(prev, next)
+        && prev.constant_base.is_some()
+        && prev.constant_base == next.constant_base
+        && (prev.depth_min, prev.depth_max) == (next.depth_min, next.depth_max)
+        && prev.start.saturating_add(prev.count) == next.start
 }
 
 fn coalesce_shadow_draws(draws: &mut Vec<PreparedExactDraw>) {
@@ -200,17 +209,17 @@ fn coalesce_shadow_draws_prefix(draws: &mut [PreparedExactDraw]) -> usize {
     })
 }
 
-fn sun_flush_owner<'a>(
+fn shadow_flush_owner<'a>(
     draws: &'a [RetainedDrawItem],
     techs: &[TechType],
     draw_indices: &[u32],
     draw_offset: usize,
-    kind: SunFlushKind,
+    kind: ShadowFlushKind,
 ) -> Result<(&'a RetainedDrawItem, TechType), String> {
     let missing = match kind {
-        SunFlushKind::Smodel => "SmodelProvenanceMissing",
-        SunFlushKind::XModel => "XModelDynamicProvenanceMissing",
-        SunFlushKind::World => "WorldProvenanceMissing",
+        ShadowFlushKind::Smodel => "SmodelProvenanceMissing",
+        ShadowFlushKind::XModel => "XModelDynamicProvenanceMissing",
+        ShadowFlushKind::World => "WorldProvenanceMissing",
     };
     let Some(&draw_index) = draw_indices.first() else {
         return Err(format!("{missing}:EmptyOwners"));
@@ -233,9 +242,9 @@ fn sun_flush_owner<'a>(
     };
     let matches_kind = matches!(
         (kind, &item.kind),
-        (SunFlushKind::Smodel, RetainedDrawKind::Smodel { .. })
-            | (SunFlushKind::XModel, RetainedDrawKind::XModel { .. })
-            | (SunFlushKind::World, RetainedDrawKind::World { .. })
+        (ShadowFlushKind::Smodel, RetainedDrawKind::Smodel { .. })
+            | (ShadowFlushKind::XModel, RetainedDrawKind::XModel { .. })
+            | (ShadowFlushKind::World, RetainedDrawKind::World { .. })
     );
     if !matches_kind {
         return Err(format!("{missing}:WrongKind"));
@@ -246,7 +255,7 @@ fn sun_flush_owner<'a>(
     Ok((item, tech))
 }
 
-fn sun_flush_world_from_local(kind: &RetainedDrawKind) -> Mat4 {
+fn shadow_flush_world_from_local(kind: &RetainedDrawKind) -> Mat4 {
     match *kind {
         RetainedDrawKind::Smodel {
             stream: Some(lighting_iw4::SmodelSurfPath::Skinned),
@@ -292,153 +301,142 @@ fn emit_local_rigid_shadow_flush(
     Ok((epoch, append.base_index, hit_count))
 }
 
-fn emit_local_xmodel_shadow_flush(
-    source_indices: &[u32],
-    hit_start: u32,
-    hit_count: u32,
-    stream: &mut ModelIndexStream,
-) -> Result<(u32, u32, u32), String> {
-    emit_local_rigid_shadow_flush(source_indices, hit_start, hit_count, stream, "XModel")
-}
-
-fn emit_local_smodel_shadow_flush(
-    source_indices: &[u32],
-    hit_start: u32,
-    hit_count: u32,
-    stream: &mut ModelIndexStream,
-) -> Result<(u32, u32, u32), String> {
-    emit_local_rigid_shadow_flush(source_indices, hit_start, hit_count, stream, "Smodel")
-}
-
 #[derive(Clone)]
-struct ShadowmapSunFlushGpu {
+struct ShadowFlushGpu {
     draws: Vec<PreparedExactDraw>,
     world_from_local: Mat4,
     pass_code: Vec<PackedCodeConstants>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum ShadowStaticOwner {
-    World {
-        key: u64,
-        surf: u16,
-        run: u16,
-        run_off: u32,
-        bsp_kind: Option<BspCameraLane>,
-        bsp_run_first: Option<u16>,
-        setup_key_changed: bool,
-        world_from_local: [u32; 16],
-        brush_model: Option<u16>,
-        samplers: crate::drawsurf::SurfaceSamplerInputs,
-    },
-    Smodel {
-        key: u64,
-        surface: u32,
-        material: u32,
-        world_from_local: [u32; 16],
-        lighting_handle: u32,
-        packed_lighting: Option<[u8; 4]>,
-        placement: u32,
-        visibility_slot: u32,
-        owner_world_from_local: [u32; 16],
-        stream: Option<lighting_iw4::SmodelSurfPath>,
-        samplers: crate::drawsurf::SurfaceSamplerInputs,
-    },
+fn same_static_shadow_owner(
+    a: Option<&RetainedDrawItem>,
+    b: Option<&RetainedDrawItem>,
+    world: bool,
+) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return a.is_none() && b.is_none();
+    };
+    if a.key != b.key || a.surface_samplers != b.surface_samplers {
+        return false;
+    }
+    match (&a.kind, &b.kind, world) {
+        (
+            RetainedDrawKind::World {
+                surf: s0,
+                run: r0,
+                run_off: ro0,
+                bsp_kind: bk0,
+                bsp_run_first: bf0,
+                setup_key_changed: sk0,
+                world_from_local: w0,
+                brush_model: bm0,
+            },
+            RetainedDrawKind::World {
+                surf: s1,
+                run: r1,
+                run_off: ro1,
+                bsp_kind: bk1,
+                bsp_run_first: bf1,
+                setup_key_changed: sk1,
+                world_from_local: w1,
+                brush_model: bm1,
+            },
+            true,
+        ) => {
+            s0 == s1
+                && r0 == r1
+                && ro0 == ro1
+                && bk0 == bk1
+                && bf0 == bf1
+                && sk0 == sk1
+                && overlay_world_key(*w0) == overlay_world_key(*w1)
+                && bm0 == bm1
+        }
+        (
+            RetainedDrawKind::Smodel {
+                surface: s0,
+                material: m0,
+                world_from_local: w0,
+                lighting_handle: l0,
+                packed_lighting: p0,
+                placement: pl0,
+                visibility_slot: v0,
+                owner_world_from_local: ow0,
+                stream: st0,
+            },
+            RetainedDrawKind::Smodel {
+                surface: s1,
+                material: m1,
+                world_from_local: w1,
+                lighting_handle: l1,
+                packed_lighting: p1,
+                placement: pl1,
+                visibility_slot: v1,
+                owner_world_from_local: ow1,
+                stream: st1,
+            },
+            false,
+        ) => {
+            s0 == s1
+                && m0 == m1
+                && overlay_world_key(*w0) == overlay_world_key(*w1)
+                && l0 == l1
+                && p0 == p1
+                && pl0 == pl1
+                && v0 == v1
+                && overlay_world_key(*ow0) == overlay_world_key(*ow1)
+                && st0 == st1
+        }
+        _ => false,
+    }
 }
 
-fn world_shadow_static_owner(item: &RetainedDrawItem) -> Option<ShadowStaticOwner> {
-    let RetainedDrawKind::World {
-        surf,
-        run,
-        run_off,
-        bsp_kind,
-        bsp_run_first,
-        setup_key_changed,
-        world_from_local,
-        brush_model,
-    } = item.kind
-    else {
-        return None;
+fn filter_static_owner(item: &RetainedDrawItem, world: bool) -> Option<RetainedDrawItem> {
+    let matches = if world {
+        matches!(item.kind, RetainedDrawKind::World { .. })
+    } else {
+        matches!(item.kind, RetainedDrawKind::Smodel { .. })
     };
-    Some(ShadowStaticOwner::World {
-        key: item.key,
-        surf,
-        run,
-        run_off,
-        bsp_kind,
-        bsp_run_first,
-        setup_key_changed,
-        world_from_local: overlay_world_key(world_from_local),
-        brush_model,
-        samplers: item.surface_samplers,
-    })
-}
-
-fn smodel_shadow_static_owner(item: &RetainedDrawItem) -> Option<ShadowStaticOwner> {
-    let RetainedDrawKind::Smodel {
-        surface,
-        material,
-        world_from_local,
-        lighting_handle,
-        packed_lighting,
-        placement,
-        visibility_slot,
-        owner_world_from_local,
-        stream,
-    } = item.kind
-    else {
-        return None;
-    };
-    Some(ShadowStaticOwner::Smodel {
-        key: item.key,
-        surface,
-        material,
-        world_from_local: overlay_world_key(world_from_local),
-        lighting_handle,
-        packed_lighting,
-        placement,
-        visibility_slot,
-        owner_world_from_local: overlay_world_key(owner_world_from_local),
-        stream,
-        samplers: item.surface_samplers,
-    })
+    matches.then_some(*item)
 }
 
 fn static_shadow_owners_answer(
-    retained: &[Option<ShadowStaticOwner>],
+    retained: &[Option<RetainedDrawItem>],
     draws: &[RetainedDrawItem],
     draw_indices: &[u32],
-    owner: fn(&RetainedDrawItem) -> Option<ShadowStaticOwner>,
+    world: bool,
 ) -> bool {
     retained.len() == draw_indices.len()
         && retained.iter().zip(draw_indices).all(|(expected, &index)| {
-            draws.get(index as usize).and_then(owner).as_ref() == expected.as_ref()
+            let current = draws
+                .get(index as usize)
+                .and_then(|item| filter_static_owner(item, world));
+            same_static_shadow_owner(current.as_ref(), expected.as_ref(), world)
         })
 }
 
 fn replace_static_shadow_owners(
-    retained: &mut Vec<Option<ShadowStaticOwner>>,
+    retained: &mut Vec<Option<RetainedDrawItem>>,
     draws: &[RetainedDrawItem],
     draw_indices: &[u32],
-    owner: fn(&RetainedDrawItem) -> Option<ShadowStaticOwner>,
+    world: bool,
 ) {
     retained.clear();
-    retained.extend(
-        draw_indices
-            .iter()
-            .map(|&index| draws.get(index as usize).and_then(owner)),
-    );
+    retained.extend(draw_indices.iter().map(|&index| {
+        draws
+            .get(index as usize)
+            .and_then(|item| filter_static_owner(item, world))
+    }));
 }
 
 #[derive(Default)]
 pub(super) struct ResidentShadowStaticDraws {
     generation: Option<u64>,
-    world: [Vec<Option<ShadowmapSunFlushGpu>>; 2],
-    smodel: [Vec<Option<ShadowmapSunFlushGpu>>; 2],
-    world_owners: [Vec<Option<ShadowStaticOwner>>; 2],
-    smodel_owners: [Vec<Option<ShadowStaticOwner>>; 2],
+    world: [Vec<Option<ShadowFlushGpu>>; 2],
+    smodel: [Vec<Option<ShadowFlushGpu>>; 2],
+    world_owners: [Vec<Option<RetainedDrawItem>>; 2],
+    smodel_owners: [Vec<Option<RetainedDrawItem>>; 2],
     smodel_entries: [Vec<render_frame::ShadowModelSpan>; 2],
-
     commands: [ResidentSunCommands; 2],
 }
 
@@ -467,7 +465,7 @@ impl ResidentShadowStaticDraws {
                 &self.world_owners[i],
                 draws,
                 &packed.world_draw_indices,
-                world_shadow_static_owner,
+                true,
             );
         let smodel_changed = generation_changed
             || self.smodel_entries[i] != packed.smodel
@@ -475,7 +473,7 @@ impl ResidentShadowStaticDraws {
                 &self.smodel_owners[i],
                 draws,
                 &packed.smodel_draw_indices,
-                smodel_shadow_static_owner,
+                false,
             );
         if world_changed || self.world[i].len() != world_n {
             self.world[i].clear();
@@ -490,7 +488,7 @@ impl ResidentShadowStaticDraws {
                 &mut self.world_owners[i],
                 draws,
                 &packed.world_draw_indices,
-                world_shadow_static_owner,
+                true,
             );
         }
         if smodel_changed {
@@ -499,7 +497,7 @@ impl ResidentShadowStaticDraws {
                 &mut self.smodel_owners[i],
                 draws,
                 &packed.smodel_draw_indices,
-                smodel_shadow_static_owner,
+                false,
             );
         }
         smodel_changed
@@ -533,12 +531,10 @@ struct ResidentSunCommands {
     placement_index: HashMap<[u32; 16], u32>,
     placement_wvp: Vec<[[u32; 4]; 4]>,
     bytes: Vec<u8>,
-
     dirty: Vec<ArenaDirty>,
     resident_slots: usize,
     resident_placements: usize,
     resident_bytes: usize,
-
     refused: u32,
 }
 
@@ -546,8 +542,8 @@ impl ResidentSunCommands {
     fn rebuild(
         &mut self,
         generation: u64,
-        world: &[Option<ShadowmapSunFlushGpu>],
-        smodel: &[Option<ShadowmapSunFlushGpu>],
+        world: &[Option<ShadowFlushGpu>],
+        smodel: &[Option<ShadowFlushGpu>],
     ) {
         self.generation = Some(generation);
         self.revision = self.revision.wrapping_add(1);
@@ -597,7 +593,7 @@ impl ResidentSunCommands {
 
     fn push_flush(
         &mut self,
-        flush: &ShadowmapSunFlushGpu,
+        flush: &ShadowFlushGpu,
         seen: &mut HashMap<(usize, usize, [u32; 16]), u32>,
         out: &mut Vec<PreparedExactDraw>,
     ) {
@@ -636,11 +632,20 @@ impl ResidentSunCommands {
                 }
             };
             let mut packed = draw.clone();
-
             packed.constants = None;
             packed.constant_base = Some(base);
             out.push(packed);
         }
+    }
+
+    fn push_dynamic_flushes(&mut self, flushes: &[ShadowFlushGpu]) -> Vec<PreparedExactDraw> {
+        let mut draws = Vec::with_capacity(flushes.len());
+        let mut seen = HashMap::default();
+        for flush in flushes {
+            self.push_flush(flush, &mut seen, &mut draws);
+        }
+        coalesce_shadow_draws(&mut draws);
+        draws
     }
 
     fn patch_sun_registers(&mut self, partition: &SunShadowPartition, view_origin: Vec3) {
@@ -742,30 +747,7 @@ fn overlay_world_key(world_from_local: Mat4) -> [u32; 16] {
 
 type ShadowOverlayIntern = HashMap<(usize, u8, [u32; 16]), Arc<PassConstantBuffers>>;
 
-fn intern_overlaid_shadow_banks(
-    interned: &Arc<PassConstantBuffers>,
-    overlay: &PackedCodeConstants,
-    intern: &mut ShadowOverlayIntern,
-    partition_i: u8,
-    world_from_local: Mat4,
-) -> Result<Arc<PassConstantBuffers>, ()> {
-    let key = (
-        Arc::as_ptr(interned) as usize,
-        partition_i,
-        overlay_world_key(world_from_local),
-    );
-    if let Some(hit) = intern.get(&key) {
-        return Ok(Arc::clone(hit));
-    }
-    let mut banks = (**interned).clone();
-    overlay_packed_code_on_banks(&mut banks.vertex, &mut banks.pixel, &overlay.lanes)
-        .map_err(|_| ())?;
-    let out = Arc::new(banks);
-    intern.insert(key, Arc::clone(&out));
-    Ok(out)
-}
-
-fn overlay_shadow_draw_constants_with(
+fn overlay_shadow_draw_constants(
     draw: &PreparedExactDraw,
     overlay: &PackedCodeConstants,
     world_from_local: Mat4,
@@ -784,7 +766,12 @@ fn overlay_shadow_draw_constants_with(
     let overlaid = if let Some(hit) = intern.get(&key) {
         Arc::clone(hit)
     } else {
-        intern_overlaid_shadow_banks(constants, overlay, intern, overlay_i, world_from_local)?
+        let mut banks = (**constants).clone();
+        overlay_packed_code_on_banks(&mut banks.vertex, &mut banks.pixel, &overlay.lanes)
+            .map_err(|_| ())?;
+        let built = Arc::new(banks);
+        intern.insert(key, Arc::clone(&built));
+        built
     };
     out.constants = Some(overlaid);
     out.constant_base = None;
@@ -831,43 +818,24 @@ fn shadowmap_spot_overlay(
     PackedCodeConstants::from_lanes(lanes)
 }
 
-#[derive(Clone, Copy)]
-enum SunFlushKind {
-    World,
-    Smodel,
-    XModel,
-}
-
-impl SunFlushKind {
-    fn family(self) -> &'static str {
-        match self {
-            SunFlushKind::World => "World",
-            SunFlushKind::Smodel => "Smodel",
-            SunFlushKind::XModel => "XModel",
-        }
-    }
-}
-
 impl ExactPrepare<'_> {
     fn prepare_shadow_flush_draws(
         &mut self,
         executor: &mut MaterialRunExecutor,
         view: Option<MaterialExecView<'_>>,
-        flush: SunFlush<'_>,
+        flush: ShadowFlush<'_>,
         product: &FrameProduct,
         target: ExactPrepareTarget,
-    ) -> Result<ShadowmapSunFlushGpu, String> {
-        let owner_draws = flush.owner_draws;
-        let draw_offset = flush.draw_offset;
-        let result: Result<ShadowmapSunFlushGpu, String> = (|| {
+    ) -> Result<ShadowFlushGpu, String> {
+        let result: Result<ShadowFlushGpu, String> = (|| {
             if flush.draw_count == 0 {
                 return Err("EmptyFlush".into());
             }
-            let (item, tech) = sun_flush_owner(
+            let (item, tech) = shadow_flush_owner(
                 &product.ordered_draws,
                 &product.draw_tech,
-                owner_draws,
-                draw_offset,
+                flush.owner_draws,
+                flush.draw_offset,
                 flush.kind,
             )?;
             let view = view.ok_or_else(|| "MaterialTablesMissing".to_string())?;
@@ -900,9 +868,9 @@ impl ExactPrepare<'_> {
                     }
                 }
             }
-            Ok(ShadowmapSunFlushGpu {
+            Ok(ShadowFlushGpu {
                 draws: prepared,
-                world_from_local: sun_flush_world_from_local(&item.kind),
+                world_from_local: shadow_flush_world_from_local(&item.kind),
                 pass_code: execution.code_constants().to_vec(),
             })
         })();
@@ -910,29 +878,166 @@ impl ExactPrepare<'_> {
     }
 }
 
-struct SkinnedShadowFlushes<'a> {
-    owner_indices: &'a [u32],
-    flushes: &'a [SmodelRigidFlush],
+struct ShadowPassContext<'a, 'b> {
+    prepare: ExactPrepare<'a>,
+    executor: &'b mut MaterialRunExecutor,
+    view: Option<MaterialExecView<'b>>,
+    product: &'a FrameProduct,
+    target: ExactPrepareTarget,
+    miss: u32,
+    miss_rows: Option<BTreeMap<String, u32>>,
 }
 
-impl<'a> SkinnedShadowFlushes<'a> {
-    fn draws(self, draw_offset: usize) -> impl Iterator<Item = SunFlush<'a>> {
-        self.flushes.iter().map(move |flush| {
+enum ShadowFlushSink<'a> {
+    Append(&'a mut Vec<ShadowFlushGpu>),
+    Cache(&'a mut [Option<ShadowFlushGpu>], &'a mut u32),
+}
+
+impl ShadowFlushSink<'_> {
+    fn is_cached(&self, slot: usize) -> bool {
+        matches!(self, Self::Cache(slots, _) if slots[slot].is_some())
+    }
+
+    fn store(&mut self, slot: usize, gpu: ShadowFlushGpu) {
+        match self {
+            Self::Append(out) => out.push(gpu),
+            Self::Cache(slots, retries) => {
+                **retries = retries.saturating_add(1);
+                slots[slot] = Some(gpu);
+            }
+        }
+    }
+}
+
+impl ShadowPassContext<'_, '_> {
+    fn record_miss(&mut self, cause: impl Into<String>) {
+        self.miss = self.miss.saturating_add(1);
+        if let Some(rows) = self.miss_rows.as_mut() {
+            *rows.entry(cause.into()).or_default() += 1;
+        }
+    }
+
+    fn prepare_flush(&mut self, flush: ShadowFlush<'_>) -> Option<ShadowFlushGpu> {
+        match self.prepare.prepare_shadow_flush_draws(
+            self.executor,
+            self.view,
+            flush,
+            self.product,
+            self.target,
+        ) {
+            Ok(gpu) => Some(gpu),
+            Err(cause) => {
+                self.record_miss(cause);
+                None
+            }
+        }
+    }
+
+    fn prepare_world_flushes(
+        &mut self,
+        world_flushes: &[crate::drawsurf::backend::TrianglesListFlush],
+        world_draw_indices: &[u32],
+        world_index_count: usize,
+        draw_offset: usize,
+        mut sink: ShadowFlushSink<'_>,
+    ) {
+        for (slot_i, flush) in world_flushes.iter().enumerate() {
+            let (start, count) = prim_args_u32_index_span(prim_args_from_world_flush(*flush));
+            let end = (start as usize).saturating_add(count as usize);
+            if end > world_index_count {
+                self.record_miss("WorldShadowSpanOutsideZoneIb");
+                continue;
+            }
+            if sink.is_cached(slot_i) {
+                continue;
+            }
             let owner_start = flush.entry_start as usize;
             let owner_end = owner_start.saturating_add(flush.entry_count as usize);
-            let owners = self
-                .owner_indices
-                .get(owner_start..owner_end)
-                .unwrap_or(&[]);
-            SunFlush {
-                kind: SunFlushKind::Smodel,
+            let owners = world_draw_indices.get(owner_start..owner_end).unwrap_or(&[]);
+            if let Some(gpu) = self.prepare_flush(ShadowFlush {
+                kind: ShadowFlushKind::World,
+                draw_start: start,
+                draw_count: count,
+                ring_epoch: 0,
+                owner_draws: owners,
+                draw_offset,
+            }) {
+                sink.store(slot_i, gpu);
+            }
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn prepare_model_flushes(
+        &mut self,
+        kind: ShadowFlushKind,
+        entries: &[render_frame::ShadowModelSpan],
+        draw_indices: &[u32],
+        source_indices: &[u32],
+        draw_offset: usize,
+        mut stream: Option<&mut ModelIndexStream>,
+        mut sink: ShadowFlushSink<'_>,
+    ) {
+        for (owner, entry) in entries.iter().enumerate() {
+            let span = if let Some(stream) = stream.as_deref_mut() {
+                emit_local_rigid_shadow_flush(
+                    source_indices,
+                    entry.index_start,
+                    entry.index_count,
+                    stream,
+                    kind.family(),
+                )
+            } else if draw_indices.get(owner).is_none() {
+                Err("SunModelOwnerMissing".into())
+            } else {
+                sun_model_index_span(source_indices.len(), entry.index_start, entry.index_count)
+            };
+            let (ring_epoch, draw_start, draw_count) = match span {
+                Ok(span) => span,
+                Err(cause) => {
+                    self.record_miss(cause);
+                    continue;
+                }
+            };
+            if sink.is_cached(owner) {
+                continue;
+            }
+            let owners = draw_indices.get(owner..owner + 1).unwrap_or(&[]);
+            if let Some(gpu) = self.prepare_flush(ShadowFlush {
+                kind,
+                draw_start,
+                draw_count,
+                ring_epoch,
+                owner_draws: owners,
+                draw_offset,
+            }) {
+                sink.store(owner, gpu);
+            }
+        }
+    }
+
+    fn prepare_skinned_flushes(
+        &mut self,
+        flushes: &[SmodelRigidFlush],
+        owner_indices: &[u32],
+        draw_offset: usize,
+        out: &mut Vec<ShadowFlushGpu>,
+    ) {
+        for flush in flushes {
+            let owner_start = flush.entry_start as usize;
+            let owner_end = owner_start.saturating_add(flush.entry_count as usize);
+            let owners = owner_indices.get(owner_start..owner_end).unwrap_or(&[]);
+            if let Some(gpu) = self.prepare_flush(ShadowFlush {
+                kind: ShadowFlushKind::Smodel,
                 draw_start: 0,
                 draw_count: 1,
                 ring_epoch: 0,
                 owner_draws: owners,
                 draw_offset,
+            }) {
+                out.push(gpu);
             }
-        })
+        }
     }
 }
 
@@ -991,6 +1096,13 @@ struct SpotShadowContent {
     draws: Vec<PreparedExactDraw>,
 }
 
+fn viewports_overlap(
+    a: render_frame::SunShadowViewport,
+    b: render_frame::SunShadowViewport,
+) -> bool {
+    a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height
+}
+
 fn same_spot_draw(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
     a.pipeline == b.pipeline
         && a.port == b.port
@@ -1008,15 +1120,6 @@ fn same_spot_draw(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
 }
 
 impl SpotShadowContent {
-    fn overlaps(&self, other: &Self) -> bool {
-        let a = self.viewport;
-        let b = other.viewport;
-        self.target == other.target
-            && a.x < b.x + b.width
-            && b.x < a.x + a.width
-            && a.y < b.y + b.height
-            && b.y < a.y + a.height
-    }
     fn same(&self, other: &Self) -> bool {
         let a = self.viewport;
         let b = other.viewport;
@@ -1077,17 +1180,9 @@ impl PreparedSunWork {
 }
 
 impl SunShadowSubmit {
-    fn refused(_cause: &str) -> Self {
-        Self {
-            miss: 1,
-            ..Self::default()
-        }
+    fn refused() -> Self {
+        Self { gpu: 0, miss: 1 }
     }
-}
-
-fn world_shadow_zone_span(start: u32, count: u32, src_index_n: usize) -> Option<(u32, u32)> {
-    let end = (start as usize).saturating_add(count as usize);
-    (end <= src_index_n).then_some((start, count))
 }
 
 fn sun_model_index_span(
@@ -1104,22 +1199,6 @@ fn sun_model_index_span(
         return Err("SunModelIndexSourceMissing".into());
     }
     Ok((0, start, count))
-}
-
-#[derive(Clone, Copy)]
-struct SmodelShadowSpan {
-    draw_start: u32,
-    draw_count: u32,
-    ring_epoch: u32,
-    entry_start: u32,
-    entry_count: u32,
-}
-
-fn finish_sun_submit(work: &PreparedSunWork, gpu: u32) -> SunShadowSubmit {
-    SunShadowSubmit {
-        gpu,
-        miss: work.miss,
-    }
 }
 
 pub(super) struct ShadowLane<'a> {
@@ -1153,37 +1232,48 @@ struct ShadowPrepareInput<'a> {
     textures: &'a SharedShadowTextures,
 }
 
-impl ShadowPrepareInput<'_> {
+impl<'a> ShadowPrepareInput<'a> {
+    fn exact_prepare(
+        &self,
+        extracted: ExtractedColourRefs<'a>,
+        sampler_table: &'a SamplerTable,
+    ) -> ExactPrepare<'a> {
+        ExactPrepare {
+            portal_view: None,
+            slice_plane: None,
+            instance: 0,
+            slice_groups: Default::default(),
+            extracted,
+            geometry: self.geometry,
+            pipeline_res: self.pipeline,
+            registry: self.registry,
+            device: self.device,
+            uploaded: self.uploaded,
+            spot_shadow_select: None,
+            sampler_table,
+            textures: PrepareTextureTables::Shadow {
+                shared: self.textures,
+            },
+            arena: None,
+            run_pack: RunPackCache::default(),
+        }
+    }
+
     fn prepare_shadowmap_spot(
         &self,
-        products: &ExtractedRenderFrameProducts,
-        extracted: ExtractedColourRefs<'_>,
-        sampler_table: &SamplerTable,
+        products: &'a ExtractedRenderFrameProducts,
+        extracted: ExtractedColourRefs<'a>,
+        sampler_table: &'a SamplerTable,
         shadow_exec: &mut ShadowExecScratch,
         shadow_arena: &mut ShadowmapSpotArena,
         shadowmap: &mut ShadowmapSpotGpu,
         spot_cache: &[SpotShadowContent],
     ) -> PreparedSpotWork {
-        let geometry = self.geometry;
-        let pipeline_res = self.pipeline;
-        let registry = self.registry;
-        let device = self.device;
-        let queue = self.queue;
-        let uploaded = self.uploaded;
-
-        let ShadowExecScratch {
-            executor: shadow_exec_executor,
-            ..
-        } = shadow_exec;
-        shadow_exec_executor.begin_list();
-        let shadow_exec_view = exec_tables(extracted).map(|(catalog, prepared_table)| {
-            MaterialExecView::camera(catalog, prepared_table, &extracted.frame.exec_frame)
-        });
         let spot = products.0.product(FrameProductKind::SpotShadow);
         if spot.spot_slots.is_empty() {
             return PreparedSpotWork::default();
         }
-        ensure_shadowmap_spot_targets(shadowmap, device);
+        ensure_shadowmap_spot_targets(shadowmap, self.device);
         let mut slots: Vec<_> = spot.spot_slots.iter().collect();
         slots.sort_by_key(|slot| {
             (
@@ -1196,117 +1286,69 @@ impl ShadowPrepareInput<'_> {
             )
         });
 
-        let mut prepare = ExactPrepare {
-            portal_view: None,
-            slice_plane: None,
-            instance: 0,
-            slice_groups: Default::default(),
-            extracted,
-            geometry,
-            pipeline_res,
-            registry,
-            device,
-            uploaded,
-            spot_shadow_select: None,
-            sampler_table,
-            textures: PrepareTextureTables::Shadow {
-                shared: self.textures,
+        shadow_exec.executor.begin_list();
+        let view = exec_tables(extracted).map(|(catalog, prepared_table)| {
+            MaterialExecView::camera(catalog, prepared_table, &extracted.frame.exec_frame)
+        });
+        let mut ctx = ShadowPassContext {
+            prepare: self.exact_prepare(extracted, sampler_table),
+            executor: &mut shadow_exec.executor,
+            view,
+            product: spot,
+            target: ExactPrepareTarget {
+                color: SHADOWMAP_SPOT_COLOR_FORMAT,
+                samples: 1,
+                depth: SHADOWMAP_SPOT_DEPTH_FORMAT,
+                forward_z: true,
             },
-            arena: None,
-            run_pack: RunPackCache::default(),
+            miss: 0,
+            miss_rows: Some(BTreeMap::new()),
         };
-        let target = ExactPrepareTarget {
-            color: SHADOWMAP_SPOT_COLOR_FORMAT,
-            samples: 1,
-            depth: SHADOWMAP_SPOT_DEPTH_FORMAT,
-            forward_z: true,
-        };
-        let mut miss = 0u32;
-        let mut miss_rows = BTreeMap::<String, u32>::new();
         let mut overlay_intern = ShadowOverlayIntern::default();
         let mut all_prepared = Vec::new();
         let mut prepared_slots = Vec::new();
+        let world_index_count = self.geometry.static_identity.world_index_count;
 
         for slot in slots {
-            let miss_before = miss;
+            let miss_before = ctx.miss;
             let emitted = slot.emitted;
             let Some(view_parms) = emitted.view_parms.as_ref() else {
-                miss = miss.saturating_add(1);
-                *miss_rows
-                    .entry("MissingSpotShadowViewParms".into())
-                    .or_default() += 1;
+                ctx.record_miss("MissingSpotShadowViewParms");
                 continue;
             };
             let envelope =
                 draw_spot_shadow_map(emitted.slot_index, emitted.plan, Some(&slot.packed));
             let Some(work) = envelope.work.as_ref() else {
-                miss = miss.saturating_add(1);
-                *miss_rows.entry("MissingSpotShadowWork".into()).or_default() += 1;
+                ctx.record_miss("MissingSpotShadowWork");
                 continue;
             };
             let Some(color_view) = shadowmap.color_view(envelope.render_target_id).cloned() else {
-                miss = miss.saturating_add(1);
-                *miss_rows
-                    .entry("MissingSpotShadowColorTarget".into())
-                    .or_default() += 1;
+                ctx.record_miss("MissingSpotShadowColorTarget");
                 continue;
             };
             let Some(depth_view) = shadowmap.depth_view(envelope.render_target_id).cloned() else {
-                miss = miss.saturating_add(1);
-                *miss_rows
-                    .entry("MissingSpotShadowDepthTarget".into())
-                    .or_default() += 1;
+                ctx.record_miss("MissingSpotShadowDepthTarget");
                 continue;
             };
-
-            let mut flushes = Vec::<ShadowmapSunFlushGpu>::new();
             // Receivers sample every emitted slot, so a slot whose casters all
             // compacted away still clears its tile to fully lit.
+            let empty_work;
             let work = if spot.ordered_draws.is_empty() {
-                &Default::default()
+                empty_work = Default::default();
+                &empty_work
             } else {
                 work
             };
-            let input_hash = {
-                use std::hash::{Hash, Hasher};
-                let mut h = std::collections::hash_map::DefaultHasher::new();
-                emitted.light_index.hash(&mut h);
-                emitted.slot_index.hash(&mut h);
-                [
-                    envelope.viewport.x,
-                    envelope.viewport.y,
-                    envelope.viewport.width,
-                    envelope.viewport.height,
-                ]
-                .hash(&mut h);
-                for f in view_parms.origin {
-                    f.to_bits().hash(&mut h);
-                }
-                for f in view_parms.view_projection {
-                    f.to_bits().hash(&mut h);
-                }
-                extracted.frame.generation.get().hash(&mut h);
-                Arc::as_ptr(&extracted.world.static_geometry).hash(&mut h);
-                uploaded.views_revision().hash(&mut h);
-                uploaded.replaced_revision().hash(&mut h);
-                spot.code_sampler_mask.hash(&mut h);
-                spot.ordered_draws.len().hash(&mut h);
-                work.world_flushes.len().hash(&mut h);
-                slot.packed.xmodel.len().hash(&mut h);
-                slot.packed.smodel.len().hash(&mut h);
-                work.smodel_skinned_flushes.len().hash(&mut h);
-                slot.packed.world_draw_indices.hash(&mut h);
-                slot.packed.smodel_draw_indices.hash(&mut h);
-                slot.packed.smodel_skinned_draw_indices.hash(&mut h);
-                slot.packed.xmodel_draw_indices.hash(&mut h);
-                if !slot.packed.xmodel.is_empty() {
-                    extracted.frame.xmodel_revision.hash(&mut h);
-                    extracted.frame.xmodel_topology_revision.hash(&mut h);
-                    extracted.frame.skin_refused.hash(&mut h);
-                    extracted.frame.skin_jobs.len().hash(&mut h);
-                }
-                h.finish()
-            };
+            let input_hash = spot_slot_input_hash(
+                emitted,
+                envelope.viewport,
+                view_parms,
+                extracted,
+                self.uploaded,
+                spot,
+                work,
+                &slot.packed,
+            );
             let fast_cached = spot.code_sampler_mask == 0
                 && slot.packed.xmodel.is_empty()
                 && spot_cache.iter().any(|entry| {
@@ -1339,214 +1381,87 @@ impl ShadowPrepareInput<'_> {
                 });
                 continue;
             }
-            for flush in &work.world_flushes {
-                let (start, count) = prim_args_u32_index_span(prim_args_from_world_flush(*flush));
-                let Some((start, count)) = world_shadow_zone_span(
-                    start,
-                    count,
-                    geometry.static_identity.world_index_count,
-                ) else {
-                    miss = miss.saturating_add(1);
-                    *miss_rows
-                        .entry("WorldShadowSpanOutsideZoneIb".into())
-                        .or_default() += 1;
-                    continue;
-                };
-                let owner_start = flush.entry_start as usize;
-                let owner_end = owner_start.saturating_add(flush.entry_count as usize);
-                let owners = slot
-                    .packed
-                    .world_draw_indices
-                    .get(owner_start..owner_end)
-                    .unwrap_or(&[]);
-                match prepare.prepare_shadow_flush_draws(
-                    shadow_exec_executor,
-                    shadow_exec_view,
-                    SunFlush {
-                        kind: SunFlushKind::World,
-                        draw_start: start,
-                        draw_count: count,
-                        ring_epoch: 0,
-                        owner_draws: owners,
-                        draw_offset: 0,
-                    },
-                    spot,
-                    target,
-                ) {
-                    Ok(gpu) => flushes.push(gpu),
-                    Err(cause) => {
-                        miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
-                    }
-                }
-            }
 
+            let mut flushes = Vec::<ShadowFlushGpu>::new();
+            ctx.prepare_world_flushes(
+                &work.world_flushes,
+                &slot.packed.world_draw_indices,
+                world_index_count,
+                0,
+                ShadowFlushSink::Append(&mut flushes),
+            );
             let mut xmodel_stream = ModelIndexStream::new();
-            let mut xmodel_spans = Vec::new();
-            for (owner, entry) in slot.packed.xmodel.iter().enumerate() {
-                let hit_start = entry.index_start;
-                let hit_count = entry.index_count;
-                match emit_local_xmodel_shadow_flush(
-                    &extracted.frame.xmodel_indices,
-                    hit_start,
-                    hit_count,
-                    &mut xmodel_stream,
-                ) {
-                    Ok((ring_epoch, draw_start, draw_count)) => {
-                        xmodel_spans.push((ring_epoch, draw_start, draw_count, owner))
-                    }
-                    Err(cause) => {
-                        miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
-                    }
-                }
-            }
+            ctx.prepare_model_flushes(
+                ShadowFlushKind::XModel,
+                &slot.packed.xmodel,
+                &slot.packed.xmodel_draw_indices,
+                &extracted.frame.xmodel_indices,
+                0,
+                Some(&mut xmodel_stream),
+                ShadowFlushSink::Append(&mut flushes),
+            );
             let xmodel_epochs = xmodel_stream.finish();
-            for (ring_epoch, draw_start, draw_count, owner) in xmodel_spans {
-                let owners = slot
-                    .packed
-                    .xmodel_draw_indices
-                    .get(owner..owner + 1)
-                    .unwrap_or(&[]);
-                match prepare.prepare_shadow_flush_draws(
-                    shadow_exec_executor,
-                    shadow_exec_view,
-                    SunFlush {
-                        kind: SunFlushKind::XModel,
-                        draw_start,
-                        draw_count,
-                        ring_epoch,
-                        owner_draws: owners,
-                        draw_offset: 0,
-                    },
-                    spot,
-                    target,
-                ) {
-                    Ok(gpu) => flushes.push(gpu),
-                    Err(cause) => {
-                        miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
-                    }
-                }
-            }
-
             let mut smodel_stream = ModelIndexStream::new();
-            let mut smodel_spans = Vec::new();
-            for (owner, entry) in slot.packed.smodel.iter().enumerate() {
-                let hit_start = entry.index_start;
-                let hit_count = entry.index_count;
-                match emit_local_smodel_shadow_flush(
-                    extracted.world.static_geometry.smodel_indices.as_slice(),
-                    hit_start,
-                    hit_count,
-                    &mut smodel_stream,
-                ) {
-                    Ok((ring_epoch, draw_start, draw_count)) => {
-                        smodel_spans.push((ring_epoch, draw_start, draw_count, owner))
-                    }
-                    Err(cause) => {
-                        miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
-                    }
-                }
-            }
+            ctx.prepare_model_flushes(
+                ShadowFlushKind::Smodel,
+                &slot.packed.smodel,
+                &slot.packed.smodel_draw_indices,
+                extracted.world.static_geometry.smodel_indices.as_slice(),
+                0,
+                Some(&mut smodel_stream),
+                ShadowFlushSink::Append(&mut flushes),
+            );
             let smodel_epochs = smodel_stream.finish();
-            for (ring_epoch, draw_start, draw_count, owner) in smodel_spans {
-                let owners = slot
-                    .packed
-                    .smodel_draw_indices
-                    .get(owner..owner + 1)
-                    .unwrap_or(&[]);
-                match prepare.prepare_shadow_flush_draws(
-                    shadow_exec_executor,
-                    shadow_exec_view,
-                    SunFlush {
-                        kind: SunFlushKind::Smodel,
-                        draw_start,
-                        draw_count,
-                        ring_epoch,
-                        owner_draws: owners,
-                        draw_offset: 0,
-                    },
-                    spot,
-                    target,
-                ) {
-                    Ok(gpu) => flushes.push(gpu),
-                    Err(cause) => {
-                        miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
-                    }
-                }
-            }
-
-            let mut skinned_gpu = Vec::new();
-            for flush in (SkinnedShadowFlushes {
-                owner_indices: &slot.packed.smodel_skinned_draw_indices,
-                flushes: &work.smodel_skinned_flushes,
-            })
-            .draws(0)
-            {
-                match prepare.prepare_shadow_flush_draws(
-                    shadow_exec_executor,
-                    shadow_exec_view,
-                    flush,
-                    spot,
-                    target,
-                ) {
-                    Ok(gpu) => skinned_gpu.push(gpu),
-                    Err(cause) => {
-                        miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
-                    }
-                }
-            }
-            flushes.extend(skinned_gpu);
+            ctx.prepare_skinned_flushes(
+                &work.smodel_skinned_flushes,
+                &slot.packed.smodel_skinned_draw_indices,
+                0,
+                &mut flushes,
+            );
 
             let start = all_prepared.len();
+            let clip = Mat4::from_cols_array(&view_parms.view_projection)
+                * Mat4::from_translation(-Vec3::from_array(view_parms.origin));
+            let slot_byte = u8::try_from(emitted.slot_index).unwrap_or(u8::MAX);
             for flush in &flushes {
                 for (draw, code) in flush.draws.iter().zip(&flush.pass_code) {
                     let overlay = shadowmap_spot_overlay(code, view_parms, flush.world_from_local);
-                    match overlay_shadow_draw_constants_with(
+                    match overlay_shadow_draw_constants(
                         draw,
                         &overlay,
                         flush.world_from_local,
-                        u8::try_from(emitted.slot_index).unwrap_or(u8::MAX),
+                        slot_byte,
                         &mut overlay_intern,
                     ) {
                         Ok(mut draw) => {
-                            let clip = Mat4::from_cols_array(&view_parms.view_projection)
-                                * Mat4::from_translation(-Vec3::from_array(view_parms.origin));
                             prepare_shadow_slice(
                                 &mut draw,
                                 clip,
-                                device,
-                                &mut prepare.slice_groups,
+                                self.device,
+                                &mut ctx.prepare.slice_groups,
                             );
                             all_prepared.push(draw);
                         }
-                        Err(()) => {
-                            miss = miss.saturating_add(1);
-                            *miss_rows.entry("SpotOverlayRefused".into()).or_default() += 1;
-                        }
+                        Err(()) => ctx.record_miss("SpotOverlayRefused"),
                     }
                 }
             }
             let end = all_prepared.len();
             let smodel_index_epochs = shadowmap.upload_smodel_index_epochs(
                 emitted.slot_index,
-                device,
-                queue,
+                self.device,
+                self.queue,
                 &smodel_epochs,
             );
             let xmodel_index_epochs = shadowmap.upload_xmodel_index_epochs(
                 emitted.slot_index,
-                device,
-                queue,
+                self.device,
+                self.queue,
                 &xmodel_epochs,
             );
             let draws = &all_prepared[start..end];
             let has_xmodel = draws.iter().any(|draw| draw.tess == ExactTessBind::XModel);
-            let content = (miss == miss_before
+            let content = (ctx.miss == miss_before
                 && spot.code_sampler_mask == 0
                 && !(has_xmodel && extracted.frame.skin_refused)
                 && draws.iter().all(|draw| {
@@ -1570,7 +1485,10 @@ impl ShadowPrepareInput<'_> {
                 } else {
                     Vec::new()
                 },
-                image_revision: (uploaded.views_revision(), uploaded.replaced_revision()),
+                image_revision: (
+                    self.uploaded.views_revision(),
+                    self.uploaded.replaced_revision(),
+                ),
                 smodel_indices: smodel_epochs,
                 xmodel_indices: xmodel_epochs,
                 draws: draws.to_vec(),
@@ -1586,18 +1504,20 @@ impl ShadowPrepareInput<'_> {
                 draw_range: start..end,
             });
         }
-        drop(prepare);
+        let miss = ctx.miss;
+        let miss_rows = ctx.miss_rows.take().unwrap_or_default();
+        drop(ctx);
 
         if !all_prepared.is_empty() {
-            let ShadowmapSpotArena { gpu, pack, .. } = shadow_arena;
+            let ShadowmapSpotArena { arena, pack } = shadow_arena;
             pack.begin_list();
-            let layout = prepare_constant_bases(&mut all_prepared, pack, pipeline_res);
+            let layout = prepare_constant_bases(&mut all_prepared, pack, self.pipeline);
             pack.upload(
-                gpu,
+                &mut arena.gpu[0],
                 layout,
-                registry,
-                device,
-                queue,
+                self.registry,
+                self.device,
+                self.queue,
                 "iw4_shadowmap_spot_vs_arena",
             );
         }
@@ -1614,52 +1534,48 @@ impl ShadowPrepareInput<'_> {
 
     fn prepare_shadowmap_sun(
         &self,
-        products: &ExtractedRenderFrameProducts,
-        extracted: ExtractedColourRefs<'_>,
-        sampler_table: &SamplerTable,
+        products: &'a ExtractedRenderFrameProducts,
+        extracted: ExtractedColourRefs<'a>,
+        sampler_table: &'a SamplerTable,
         shadow_exec: &mut ShadowExecScratch,
         shadow_arena: &mut ShadowmapSunArena,
         shadowmap: &mut ShadowmapSunGpu,
         static_draws: &mut ResidentShadowStaticDraws,
     ) -> PreparedSunWork {
-        let geometry = self.geometry;
-        let pipeline_res = self.pipeline;
-        let registry = self.registry;
-        let device = self.device;
-        let queue = self.queue;
-        let uploaded = self.uploaded;
-
         let sun = products.0.product(FrameProductKind::SunShadow);
         if sun.ordered_draws.is_empty() {
             return PreparedSunWork::done(SunShadowSubmit::default());
         }
-        let (color_view, _) = ensure_shadowmap_sun_target(shadowmap, device);
+        let Some(sun_packed) = sun.sun_packed.as_ref() else {
+            return PreparedSunWork::done(SunShadowSubmit::default());
+        };
+        let (color_view, _) = ensure_shadowmap_sun_target(shadowmap, self.device);
         let Some(color_view) = color_view else {
-            return PreparedSunWork::done(SunShadowSubmit::refused("ShadowmapSunTargetMissing"));
+            return PreparedSunWork::done(SunShadowSubmit::refused());
         };
         let Some(depth_view) = shadowmap.depth_view().cloned() else {
-            return PreparedSunWork::done(SunShadowSubmit::refused("ShadowmapSunDepthMissing"));
+            return PreparedSunWork::done(SunShadowSubmit::refused());
         };
-        if draw_sun_shadow_map_forced(0, None).is_none() {
-            return PreparedSunWork::done(SunShadowSubmit::refused("ShadowmapSunPartitionMissing"));
+        if draw_sun_shadow_map_forced(0, None).is_none()
+            || texture_table_layout(self.pipeline).is_none()
+        {
+            return PreparedSunWork::done(SunShadowSubmit::refused());
         }
         let generation = extracted.world.generation.get();
 
-        let ShadowExecScratch {
-            executor: shadow_exec_executor,
-            code_sources: shadow_code_sources,
-        } = shadow_exec;
-        shadow_exec_executor.begin_list();
-        shadow_code_sources.clone_from(&extracted.frame.exec_frame.code_sources);
+        shadow_exec.executor.begin_list();
+        shadow_exec
+            .code_sources
+            .clone_from(&extracted.frame.exec_frame.code_sources);
         if let Some(sun_frame) = extracted.frame.sun_shadow.as_ref() {
-            shadow_code_sources.set_constant(
+            shadow_exec.code_sources.set_constant(
                 crate::drawsurf::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0,
                 crate::drawsurf::code_transpose_matrix_rows(
                     sun_frame.partitions[0].clip_from_world,
                 ),
             );
         }
-        let shadow_exec_view = extracted.frame.sun_shadow.as_ref().and_then(|sun_frame| {
+        let view = extracted.frame.sun_shadow.as_ref().and_then(|sun_frame| {
             let (catalog, prepared_table) = exec_tables(extracted)?;
             Some(MaterialExecView::shadow_partition(
                 catalog,
@@ -1667,36 +1583,29 @@ impl ShadowPrepareInput<'_> {
                 &extracted.frame.exec_frame,
                 sun_frame.partitions[0].clip_from_world,
                 sun_frame.partitions[0].view,
-                shadow_code_sources,
+                &shadow_exec.code_sources,
             ))
         });
-        let mut prepare = ExactPrepare {
-            portal_view: None,
-            slice_plane: None,
-            instance: 0,
-            slice_groups: Default::default(),
-            extracted,
-            geometry,
-            pipeline_res,
-            registry,
-            device,
-            uploaded,
-            spot_shadow_select: None,
-            sampler_table,
-            textures: PrepareTextureTables::Shadow {
-                shared: self.textures,
+        let mut ctx = ShadowPassContext {
+            prepare: self.exact_prepare(extracted, sampler_table),
+            executor: &mut shadow_exec.executor,
+            view,
+            product: sun,
+            target: ExactPrepareTarget {
+                color: SHADOWMAP_SUN_COLOR_FORMAT,
+                samples: 1,
+                depth: SHADOWMAP_SUN_DEPTH_FORMAT,
+                forward_z: true,
             },
-            arena: None,
-            run_pack: RunPackCache::default(),
+            miss: 0,
+            miss_rows: None,
         };
-        let mut miss = 0u32;
         let mut retry_n = 0u32;
-        if texture_table_layout(pipeline_res).is_none() {
-            return PreparedSunWork::done(SunShadowSubmit::refused("TextureTableLayoutMissing"));
-        }
         let mut clear_partition_zero = false;
         let mut partitions = Vec::new();
         let near_n = sun.sun_near_n.min(sun.ordered_draws.len());
+        let world_index_count = self.geometry.static_identity.world_index_count;
+
         for partition in 0..crate::drawsurf::SUN_SHADOW_PARTITION_COUNT {
             let pi = partition as usize;
             let draws = if pi == 0 {
@@ -1710,29 +1619,13 @@ impl ShadowPrepareInput<'_> {
                 }
                 continue;
             }
-            let packed_fallback;
-            let packed = match &sun.sun_packed {
-                Some(lists) => &lists[pi],
-                None => {
-                    packed_fallback = crate::drawsurf::backend::build_shadow_geometry(
-                        draws,
-                        &products.0.world_run_surfs,
-                        &geometry.world_surface_ranges,
-                        u32::try_from(geometry.static_identity.world_vertex_count)
-                            .unwrap_or(u32::MAX),
-                        &geometry.smodel_surface_ranges,
-                        &geometry.xmodel_surface_ranges,
-                    );
-                    &packed_fallback
-                }
-            };
+            let packed = &sun_packed[pi];
             let Some(envelope) = draw_sun_shadow_map_forced(partition, Some(packed)) else {
                 continue;
             };
             let Some(work) = envelope.work.as_ref() else {
                 continue;
             };
-
             let smodel_identity_changed = static_draws.reset_unless_answering(
                 generation,
                 pi,
@@ -1741,220 +1634,42 @@ impl ShadowPrepareInput<'_> {
                 draws,
                 packed,
             );
-            let mut xmodel_spans = Vec::with_capacity(packed.xmodel.len());
-            for (owner, entry) in packed.xmodel.iter().enumerate() {
-                if packed.xmodel_draw_indices.get(owner).is_none() {
-                    miss = miss.saturating_add(1);
-                    continue;
-                }
-                let hit_start = entry.index_start;
-                let hit_count = entry.index_count;
-                match sun_model_index_span(
-                    extracted.frame.xmodel_indices.len(),
-                    hit_start,
-                    hit_count,
-                ) {
-                    Ok((ring_epoch, draw_start, draw_count)) => {
-                        xmodel_spans.push((
-                            draw_start,
-                            draw_count,
-                            ring_epoch,
-                            u32::try_from(owner).unwrap_or(u32::MAX),
-                            1,
-                        ));
-                    }
-                    Err(_) => {
-                        miss = miss.saturating_add(1);
-                    }
-                }
-            }
-            let mut smodel_spans = Vec::with_capacity(packed.smodel.len());
-            for (owner, entry) in packed.smodel.iter().enumerate() {
-                if packed.smodel_draw_indices.get(owner).is_none() {
-                    smodel_spans.push(None);
-                    continue;
-                }
-                let hit_start = entry.index_start;
-                let hit_count = entry.index_count;
-                match sun_model_index_span(
-                    extracted.world.static_geometry.smodel_indices.len(),
-                    hit_start,
-                    hit_count,
-                ) {
-                    Ok((ring_epoch, draw_start, draw_count)) => {
-                        smodel_spans.push(Some(SmodelShadowSpan {
-                            draw_start,
-                            draw_count,
-                            ring_epoch,
-                            entry_start: u32::try_from(owner).unwrap_or(u32::MAX),
-                            entry_count: 1,
-                        }));
-                    }
-                    Err(_) => {
-                        smodel_spans.push(None);
-                    }
-                }
-            }
-            let src_index_n = geometry.static_identity.world_index_count;
-            let world_spans: Vec<Option<(u32, u32)>> = work
-                .world_flushes
-                .iter()
-                .map(|flush| {
-                    let (start, count) =
-                        prim_args_u32_index_span(prim_args_from_world_flush(*flush));
-                    world_shadow_zone_span(start, count, src_index_n)
-                })
-                .collect();
-            let world_span_holes = as_u32(world_spans.iter().filter(|span| span.is_none()).count());
-            let smodel_span_holes =
-                as_u32(smodel_spans.iter().filter(|span| span.is_none()).count());
-            if world_span_holes > 0 {
-                miss = miss.saturating_add(world_span_holes);
-            }
-            if smodel_span_holes > 0 {
-                miss = miss.saturating_add(smodel_span_holes);
-            }
+            let draw_offset = if pi == 0 { 0 } else { near_n };
             let retry_before = retry_n;
-            for (slot_i, world_spans_entry) in world_spans[..static_draws.world[pi].len()]
-                .iter()
-                .enumerate()
-            {
-                if static_draws.world[pi][slot_i].is_some() {
-                    continue;
-                }
-                let Some((src_start, count)) = *world_spans_entry else {
-                    continue;
-                };
-                let flush = work.world_flushes[slot_i];
-                let owner_start = flush.entry_start as usize;
-                let owner_end = owner_start.saturating_add(flush.entry_count as usize);
-                let owners = packed
-                    .world_draw_indices
-                    .get(owner_start..owner_end)
-                    .unwrap_or(&[]);
-                retry_n = retry_n.saturating_add(1);
-                match prepare.prepare_shadow_flush_draws(
-                    shadow_exec_executor,
-                    shadow_exec_view,
-                    SunFlush {
-                        kind: SunFlushKind::World,
-                        draw_start: src_start,
-                        draw_count: count,
-                        ring_epoch: 0,
-                        owner_draws: owners,
-                        draw_offset: if pi == 0 { 0 } else { near_n },
-                    },
-                    sun,
-                    ExactPrepareTarget {
-                        color: SHADOWMAP_SUN_COLOR_FORMAT,
-                        samples: 1,
-                        depth: SHADOWMAP_SUN_DEPTH_FORMAT,
-                        forward_z: true,
-                    },
-                ) {
-                    Ok(gpu) => static_draws.world[pi][slot_i] = Some(gpu),
-                    Err(_) => {
-                        miss = miss.saturating_add(1);
-                    }
-                }
-            }
-            for (slot_i, smodel_spans_entry) in smodel_spans[..static_draws.smodel[pi].len()]
-                .iter()
-                .enumerate()
-            {
-                if static_draws.smodel[pi][slot_i].is_some() {
-                    continue;
-                }
-                let Some(span) = *smodel_spans_entry else {
-                    continue;
-                };
-                let owner_start = span.entry_start as usize;
-                let owner_end = owner_start.saturating_add(span.entry_count as usize);
-                let owners = packed
-                    .smodel_draw_indices
-                    .get(owner_start..owner_end)
-                    .unwrap_or(&[]);
-                retry_n = retry_n.saturating_add(1);
-                match prepare.prepare_shadow_flush_draws(
-                    shadow_exec_executor,
-                    shadow_exec_view,
-                    SunFlush {
-                        kind: SunFlushKind::Smodel,
-                        draw_start: span.draw_start,
-                        draw_count: span.draw_count,
-                        ring_epoch: span.ring_epoch,
-                        owner_draws: owners,
-                        draw_offset: if pi == 0 { 0 } else { near_n },
-                    },
-                    sun,
-                    ExactPrepareTarget {
-                        color: SHADOWMAP_SUN_COLOR_FORMAT,
-                        samples: 1,
-                        depth: SHADOWMAP_SUN_DEPTH_FORMAT,
-                        forward_z: true,
-                    },
-                ) {
-                    Ok(gpu) => static_draws.smodel[pi][slot_i] = Some(gpu),
-                    Err(_) => {
-                        miss = miss.saturating_add(1);
-                    }
-                }
-            }
-            let mut xmodel_gpu = Vec::with_capacity(xmodel_spans.len());
-            for (draw_start, draw_count, ring_epoch, entry_start, entry_count) in xmodel_spans {
-                let start = entry_start as usize;
-                let end = start.saturating_add(entry_count as usize);
-                let owners = packed.xmodel_draw_indices.get(start..end).unwrap_or(&[]);
-                match prepare.prepare_shadow_flush_draws(
-                    shadow_exec_executor,
-                    shadow_exec_view,
-                    SunFlush {
-                        kind: SunFlushKind::XModel,
-                        draw_start,
-                        draw_count,
-                        ring_epoch,
-                        owner_draws: owners,
-                        draw_offset: if pi == 0 { 0 } else { near_n },
-                    },
-                    sun,
-                    ExactPrepareTarget {
-                        color: SHADOWMAP_SUN_COLOR_FORMAT,
-                        samples: 1,
-                        depth: SHADOWMAP_SUN_DEPTH_FORMAT,
-                        forward_z: true,
-                    },
-                ) {
-                    Ok(gpu) => xmodel_gpu.push(gpu),
-                    Err(_) => {
-                        miss = miss.saturating_add(1);
-                    }
-                }
-            }
+            ctx.prepare_world_flushes(
+                &work.world_flushes,
+                &packed.world_draw_indices,
+                world_index_count,
+                draw_offset,
+                ShadowFlushSink::Cache(&mut static_draws.world[pi], &mut retry_n),
+            );
+            ctx.prepare_model_flushes(
+                ShadowFlushKind::Smodel,
+                &packed.smodel,
+                &packed.smodel_draw_indices,
+                extracted.world.static_geometry.smodel_indices.as_slice(),
+                draw_offset,
+                None,
+                ShadowFlushSink::Cache(&mut static_draws.smodel[pi], &mut retry_n),
+            );
+            let mut xmodel_gpu = Vec::with_capacity(packed.xmodel.len());
+            ctx.prepare_model_flushes(
+                ShadowFlushKind::XModel,
+                &packed.xmodel,
+                &packed.xmodel_draw_indices,
+                &extracted.frame.xmodel_indices,
+                draw_offset,
+                None,
+                ShadowFlushSink::Append(&mut xmodel_gpu),
+            );
             let mut skinned_gpu = Vec::new();
-            for flush in (SkinnedShadowFlushes {
-                owner_indices: &packed.smodel_skinned_draw_indices,
-                flushes: &work.smodel_skinned_flushes,
-            })
-            .draws(if pi == 0 { 0 } else { near_n })
-            {
-                match prepare.prepare_shadow_flush_draws(
-                    shadow_exec_executor,
-                    shadow_exec_view,
-                    flush,
-                    sun,
-                    ExactPrepareTarget {
-                        color: SHADOWMAP_SUN_COLOR_FORMAT,
-                        samples: 1,
-                        depth: SHADOWMAP_SUN_DEPTH_FORMAT,
-                        forward_z: true,
-                    },
-                ) {
-                    Ok(gpu) => skinned_gpu.push(gpu),
-                    Err(_) => {
-                        miss = miss.saturating_add(1);
-                    }
-                }
-            }
+            ctx.prepare_skinned_flushes(
+                &work.smodel_skinned_flushes,
+                &packed.smodel_skinned_draw_indices,
+                draw_offset,
+                &mut skinned_gpu,
+            );
+
             let ResidentShadowStaticDraws {
                 world: resident_world,
                 smodel: resident_smodel,
@@ -1963,7 +1678,6 @@ impl ShadowPrepareInput<'_> {
             } = &mut *static_draws;
             let plan = &mut commands[pi];
             plan.open_frame();
-
             if plan.generation != Some(generation)
                 || plan.world_n != resident_world[pi].len()
                 || plan.smodel_n != resident_smodel[pi].len()
@@ -1972,27 +1686,13 @@ impl ShadowPrepareInput<'_> {
             {
                 plan.rebuild(generation, &resident_world[pi], &resident_smodel[pi]);
             }
-            if plan.refused > 0 {
-                miss = miss.saturating_add(plan.refused);
-            }
+            ctx.miss = ctx.miss.saturating_add(plan.refused);
             let refused_before = plan.refused;
-            let mut xmodel_draws = Vec::with_capacity(xmodel_gpu.len());
-            let mut xmodel_seen = HashMap::default();
-            for flush in &xmodel_gpu {
-                plan.push_flush(flush, &mut xmodel_seen, &mut xmodel_draws);
-            }
+            let mut xmodel_draws = plan.push_dynamic_flushes(&xmodel_gpu);
             let dynamic_refused = plan.refused.saturating_sub(refused_before);
             plan.refused = refused_before;
-            if dynamic_refused > 0 {
-                miss = miss.saturating_add(dynamic_refused);
-            }
-            coalesce_shadow_draws(&mut xmodel_draws);
-            let mut skinned_draws = Vec::with_capacity(skinned_gpu.len());
-            let mut skinned_seen = HashMap::default();
-            for flush in &skinned_gpu {
-                plan.push_flush(flush, &mut skinned_seen, &mut skinned_draws);
-            }
-            coalesce_shadow_draws(&mut skinned_draws);
+            ctx.miss = ctx.miss.saturating_add(dynamic_refused);
+            let mut skinned_draws = plan.push_dynamic_flushes(&skinned_gpu);
             if plan.world_draws.is_empty()
                 && plan.smodel_draws.is_empty()
                 && xmodel_draws.is_empty()
@@ -2000,9 +1700,8 @@ impl ShadowPrepareInput<'_> {
             {
                 continue;
             }
-
             let Some(frame) = extracted.frame.sun_shadow else {
-                miss = miss.saturating_add(1);
+                ctx.miss = ctx.miss.saturating_add(1);
                 continue;
             };
             plan.patch_sun_registers(
@@ -2015,11 +1714,10 @@ impl ShadowPrepareInput<'_> {
                 prepare_shadow_slice(
                     draw,
                     frame.partitions[pi].clip_from_world,
-                    device,
-                    &mut prepare.slice_groups,
+                    self.device,
+                    &mut ctx.prepare.slice_groups,
                 );
             }
-            // A growing arena invalidates its old bind group during upload.
             let layout = plan
                 .world_draws
                 .iter()
@@ -2027,7 +1725,7 @@ impl ShadowPrepareInput<'_> {
                 .chain(skinned_draws.iter())
                 .chain(plan.smodel_draws.iter())
                 .find_map(|draw| {
-                    pipeline_res
+                    self.pipeline
                         .get(draw.port)
                         .map(|port| &port.constants_layout)
                 });
@@ -2041,9 +1739,9 @@ impl ShadowPrepareInput<'_> {
                     full_upload: false,
                 },
                 layout,
-                registry,
-                device,
-                queue,
+                self.registry,
+                self.device,
+                self.queue,
                 "iw4_shadowmap_sun_vs_arena",
             );
             partitions.push(PreparedSunPartition {
@@ -2054,7 +1752,8 @@ impl ShadowPrepareInput<'_> {
                 skinned_draws,
             });
         }
-        drop(prepare);
+        let miss = ctx.miss;
+        drop(ctx);
         PreparedSunWork {
             early: None,
             color_view: Some(color_view),
@@ -2064,6 +1763,51 @@ impl ShadowPrepareInput<'_> {
             miss,
         }
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spot_slot_input_hash(
+    emitted: lighting_iw4::SpotShadowEmittedSlot,
+    viewport: render_frame::SunShadowViewport,
+    view_parms: &lighting_iw4::SpotShadowViewParms,
+    extracted: ExtractedColourRefs<'_>,
+    uploaded: &RuntimeUploadedImageRegistry,
+    spot: &FrameProduct,
+    work: &crate::drawsurf::backend::ShadowDrawListWork,
+    packed: &render_frame::ShadowGeometryStreams,
+) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    emitted.light_index.hash(&mut h);
+    emitted.slot_index.hash(&mut h);
+    [viewport.x, viewport.y, viewport.width, viewport.height].hash(&mut h);
+    for f in view_parms.origin {
+        f.to_bits().hash(&mut h);
+    }
+    for f in view_parms.view_projection {
+        f.to_bits().hash(&mut h);
+    }
+    extracted.frame.generation.get().hash(&mut h);
+    Arc::as_ptr(&extracted.world.static_geometry).hash(&mut h);
+    uploaded.views_revision().hash(&mut h);
+    uploaded.replaced_revision().hash(&mut h);
+    spot.code_sampler_mask.hash(&mut h);
+    spot.ordered_draws.len().hash(&mut h);
+    work.world_flushes.len().hash(&mut h);
+    packed.xmodel.len().hash(&mut h);
+    packed.smodel.len().hash(&mut h);
+    work.smodel_skinned_flushes.len().hash(&mut h);
+    packed.world_draw_indices.hash(&mut h);
+    packed.smodel_draw_indices.hash(&mut h);
+    packed.smodel_skinned_draw_indices.hash(&mut h);
+    packed.xmodel_draw_indices.hash(&mut h);
+    if !packed.xmodel.is_empty() {
+        extracted.frame.xmodel_revision.hash(&mut h);
+        extracted.frame.xmodel_topology_revision.hash(&mut h);
+        extracted.frame.skin_refused.hash(&mut h);
+        extracted.frame.skin_jobs.len().hash(&mut h);
+    }
+    h.finish()
 }
 
 pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
@@ -2095,7 +1839,15 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     let sun_key = if sun_resized {
         None
     } else {
-        sun_shadow_cache_key(lane.geometry, lane.uploaded, products, extracted)
+        sun_frame_hash(extracted).and_then(|hash| {
+            shadow_cache_key(
+                FrameProductKind::SunShadow,
+                lane.geometry,
+                lane.uploaded,
+                products,
+                hash,
+            )
+        })
     };
     let sun_cache_hit = sun_key.and_then(|key| {
         lane.scratch
@@ -2109,11 +1861,17 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
         .product(FrameProductKind::SpotShadow)
         .ordered_draws
         .is_empty();
-    let spot_key = if spot_empty {
-        None
-    } else {
-        spot_shadow_cache_key(lane.geometry, lane.uploaded, products, extracted)
-    };
+    let spot_key = (!spot_empty)
+        .then(|| {
+            shadow_cache_key(
+                FrameProductKind::SpotShadow,
+                lane.geometry,
+                lane.uploaded,
+                products,
+                extracted.frame.exec_frame.spot_receivers.len() as u64,
+            )
+        })
+        .flatten();
     let spot_cache_hit = spot_key.and_then(|key| {
         lane.scratch
             .cached_spot
@@ -2122,10 +1880,7 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
             .map(|(_, submit)| submit.clone())
     });
     if let Some(cached_submit) = sun_cache_hit {
-        lane.scratch.sun_prepared = PreparedSunWork {
-            early: Some(cached_submit),
-            ..Default::default()
-        };
+        lane.scratch.sun_prepared = PreparedSunWork::done(cached_submit);
         lane.scratch.pending_sun_key = None;
     } else {
         lane.scratch.pending_sun_key = sun_key;
@@ -2195,26 +1950,6 @@ pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     lane.shadow_table.0 = textures.table;
 }
 
-impl ShadowmapSunArena {
-    pub(super) fn open_generation(&mut self, generation: MaterialGenerationId) {
-        if self.generation != generation {
-            self.generation = generation;
-            for gpu in &mut self.gpu {
-                gpu.bind_group = None;
-            }
-        }
-    }
-}
-
-impl ShadowmapSpotArena {
-    pub(super) fn open_generation(&mut self, generation: MaterialGenerationId) {
-        if self.generation != generation {
-            self.generation = generation;
-            self.gpu.bind_group = None;
-        }
-    }
-}
-
 pub(super) struct ShadowRecorder<'a> {
     pub(super) pipeline: &'a ExactColourPipeline,
     pub(super) registry: &'a ExactPipelineRegistry,
@@ -2224,7 +1959,57 @@ pub(super) struct ShadowRecorder<'a> {
     pub(super) context: &'a mut RenderContext,
 }
 
+struct ShadowPassTarget<'a> {
+    smodel_indices: &'a [Buffer],
+    xmodel_indices: &'a [Buffer],
+    constants_bind: Option<&'a wgpu::BindGroup>,
+    textures_bind: &'a wgpu::BindGroup,
+    color_view: &'a TextureView,
+    depth_view: &'a TextureView,
+    scissor: crate::drawsurf::backend::D3dScissorRect,
+    viewport: render_frame::SunShadowViewport,
+    cleared: bool,
+    tile_clear: Option<&'a wgpu::RenderPipeline>,
+    static_indirect: Option<StaticIndirect<'a>>,
+    label: &'static str,
+}
+
 impl ShadowRecorder<'_> {
+    fn record_pass<'a>(
+        registry: &ExactPipelineRegistry,
+        geom: &ExactColourGeometry,
+        skinned: encode::RecordMesh<'_>,
+        encoder: &mut wgpu::CommandEncoder,
+        target: ShadowPassTarget<'_>,
+        draws: impl IntoIterator<Item = &'a PreparedExactDraw>,
+    ) -> u32 {
+        record_shadowmap_draws(
+            encoder,
+            ShadowPassInputs {
+                registry,
+                geometry: geometry::shadow_record_geometry(
+                    geom,
+                    geom.world_index.as_ref(),
+                    target.smodel_indices,
+                    target.xmodel_indices,
+                    skinned,
+                ),
+                constants_bind: target.constants_bind,
+                textures_bind: target.textures_bind,
+                color_view: target.color_view,
+                depth_view: target.depth_view,
+                scissor: target.scissor,
+                viewport: target.viewport,
+                cleared: target.cleared,
+                tile_clear: target.tile_clear,
+                static_indirect: target.static_indirect,
+            },
+            draws,
+            target.label,
+        )
+        .indexed
+    }
+
     fn record_shadowmap_spot(
         &mut self,
         mut work: PreparedSpotWork,
@@ -2232,13 +2017,6 @@ impl ShadowRecorder<'_> {
         shadow_arena: &ShadowmapSpotArena,
         skinned: encode::RecordMesh<'_>,
     ) -> SpotShadowSubmit {
-        let pipeline_res = self.pipeline;
-        let registry = self.registry;
-        let geometry = self.geometry;
-        let device = self.device;
-        let texture_table = &mut *self.table;
-        let context = &mut *self.context;
-
         if let Some(submit) = work.early.take() {
             return submit;
         }
@@ -2250,17 +2028,17 @@ impl ShadowRecorder<'_> {
                 ..SpotShadowSubmit::default()
             };
         }
-        let Some(table_layout) = texture_table_layout(pipeline_res) else {
+        let Some(table_layout) = texture_table_layout(self.pipeline) else {
             return SpotShadowSubmit {
                 miss: 1,
                 cause: Some("TextureTableLayoutMissing:1".into()),
                 ..SpotShadowSubmit::default()
             };
         };
-        let table_binds = texture_table.binds(device, registry, table_layout);
-        let diagnostics = context.diagnostic_recorder();
+        let table_binds = self.table.binds(self.device, self.registry, table_layout);
+        let diagnostics = self.context.diagnostic_recorder();
         let diagnostics = diagnostics.as_deref();
-        let encoder = context.command_encoder();
+        let encoder = self.context.command_encoder();
         let gpu_span = diagnostics.time_span(encoder, GPU_SPAN_SPOT);
         perf::counter!(
             "spot_shadow_cache_eligible",
@@ -2273,7 +2051,6 @@ impl ShadowRecorder<'_> {
         let mut indexed = 0u32;
         let mut cache_hits = 0;
         let mut updates = 0;
-        let world_index = geometry.world_index.as_ref();
         cache.retain(|entry| {
             entry.generation == work.generation
                 && work
@@ -2293,55 +2070,43 @@ impl ShadowRecorder<'_> {
             }
             // This tile is about to change even when some caster recording fails.
             cache.retain(|entry| {
-                if let Some(content) = &slot.content {
-                    !entry.overlaps(content)
-                } else {
-                    let a = entry.viewport;
-                    let b = slot.envelope.viewport;
-                    entry.target != slot.color_view
-                        || a.x >= b.x + b.width
-                        || b.x >= a.x + a.width
-                        || a.y >= b.y + b.height
-                        || b.y >= a.y + a.height
-                }
+                entry.target != slot.color_view
+                    || !viewports_overlap(entry.viewport, slot.envelope.viewport)
             });
             updates += 1;
             let draws = &mut work.all_prepared[slot.draw_range.clone()];
             let live = coalesce_shadow_draws_prefix(draws);
-            let result = record_shadowmap_draws(
+            let slot_indexed = Self::record_pass(
+                self.registry,
+                self.geometry,
+                skinned,
                 encoder,
-                ShadowPassInputs {
-                    registry,
-                    geometry: geometry::shadow_record_geometry(
-                        geometry,
-                        world_index,
-                        &slot.smodel_index_epochs,
-                        &slot.xmodel_index_epochs,
-                        skinned,
-                    ),
-                    constants_bind: shadow_arena.gpu.bind_group.as_ref(),
+                ShadowPassTarget {
+                    smodel_indices: &slot.smodel_index_epochs,
+                    xmodel_indices: &slot.xmodel_index_epochs,
+                    constants_bind: shadow_arena.arena.gpu[0].bind_group.as_ref(),
                     textures_bind: &table_binds.scene,
                     color_view: &slot.color_view,
                     depth_view: &slot.depth_view,
                     scissor: slot.envelope.scissor,
                     viewport: slot.envelope.viewport,
                     cleared: false,
-                    static_indirect: None,
                     tile_clear: Some(
                         work.clear_pipeline
                             .as_ref()
                             .expect("prepared spot slots have a clear pipeline"),
                     ),
+                    static_indirect: None,
+                    label: "iw4_shadowmap_spot_slot",
                 },
                 &draws[..live],
-                "iw4_shadowmap_spot_slot",
             );
-            if result.indexed as usize == live
+            if slot_indexed as usize == live
                 && let Some(content) = slot.content.take()
             {
                 cache.push(content);
             }
-            indexed = indexed.saturating_add(result.indexed);
+            indexed = indexed.saturating_add(slot_indexed);
         }
         gpu_span.end(encoder);
         SpotShadowSubmit {
@@ -2362,53 +2127,43 @@ impl ShadowRecorder<'_> {
         indirect: Option<super::sun_indirect::SunIndirectViews<'_>>,
         skinned: encode::RecordMesh<'_>,
     ) -> SunShadowSubmit {
-        let pipeline_res = self.pipeline;
-        let registry = self.registry;
-        let geometry = self.geometry;
-        let device = self.device;
-        let texture_table = &mut *self.table;
-        let context = &mut *self.context;
-
         if let Some(submit) = work.early.take() {
             return submit;
         }
-        let Some(color_view) = work.color_view.take() else {
-            return SunShadowSubmit::refused("ShadowmapSunTargetMissing");
-        };
-        let Some(depth_view) = work.depth_view.take() else {
-            return SunShadowSubmit::refused("ShadowmapSunDepthMissing");
+        let (Some(color_view), Some(depth_view)) = (work.color_view.take(), work.depth_view.take())
+        else {
+            return SunShadowSubmit::refused();
         };
         if !work.clear_partition_zero && work.partitions.is_empty() {
-            return finish_sun_submit(&work, 0);
+            return SunShadowSubmit {
+                gpu: 0,
+                miss: work.miss,
+            };
         }
-        let diagnostics = context.diagnostic_recorder();
+        let diagnostics = self.context.diagnostic_recorder();
         let diagnostics = diagnostics.as_deref();
-        let encoder = context.command_encoder();
+        let encoder = self.context.command_encoder();
         let gpu_span = diagnostics.time_span(encoder, GPU_SPAN_SUN);
         if work.clear_partition_zero {
             clear_empty_shadowmap_sun_partition_zero(encoder, &color_view, &depth_view);
         }
         let mut indexed = 0u32;
         if !work.partitions.is_empty() {
-            let Some(table_layout) = texture_table_layout(pipeline_res) else {
+            let Some(table_layout) = texture_table_layout(self.pipeline) else {
                 gpu_span.end(encoder);
-                return SunShadowSubmit::refused("TextureTableLayoutMissing");
+                return SunShadowSubmit::refused();
             };
-            let table_binds = texture_table.binds(device, registry, table_layout);
-            let world_index = geometry.world_index.as_ref();
+            let table_binds = self.table.binds(self.device, self.registry, table_layout);
             for part in &work.partitions {
                 let plan = &static_draws.commands[part.pi];
-                let result = record_shadowmap_draws(
+                let part_indexed = Self::record_pass(
+                    self.registry,
+                    self.geometry,
+                    skinned,
                     encoder,
-                    ShadowPassInputs {
-                        registry,
-                        geometry: geometry::shadow_record_geometry(
-                            geometry,
-                            world_index,
-                            geometry.smodel_index.as_slice(),
-                            geometry.xmodel_index_epochs(),
-                            skinned,
-                        ),
+                    ShadowPassTarget {
+                        smodel_indices: self.geometry.smodel_index.as_slice(),
+                        xmodel_indices: self.geometry.xmodel_index_epochs(),
                         constants_bind: shadow_arena.gpu[part.pi].bind_group.as_ref(),
                         textures_bind: &table_binds.sun_caster,
                         color_view: &color_view,
@@ -2417,31 +2172,28 @@ impl ShadowRecorder<'_> {
                         viewport: part.envelope.viewport,
                         cleared: part.envelope.cleared,
                         tile_clear: None,
-                        static_indirect: indirect.as_ref().map(|indirect| {
-                            super::shadow_encode::StaticIndirect {
-                                buffer: indirect.buffer,
-                                base: indirect.offsets[part.pi],
-                                world_count: plan.world_draws.len(),
-                                dynamic_count: part.xmodel_draws.len() + part.skinned_draws.len(),
-                            }
+                        static_indirect: indirect.as_ref().map(|indirect| StaticIndirect {
+                            buffer: indirect.buffer,
+                            base: indirect.offsets[part.pi],
+                            world_count: plan.world_draws.len(),
+                            dynamic_count: part.xmodel_draws.len() + part.skinned_draws.len(),
                         }),
+                        label: "iw4_shadowmap_sun_partition",
                     },
                     plan.world_draws
                         .iter()
                         .chain(part.xmodel_draws.iter())
                         .chain(part.skinned_draws.iter())
                         .chain(plan.smodel_draws.iter()),
-                    "iw4_shadowmap_sun_partition",
                 );
-                indexed = indexed.saturating_add(result.indexed);
+                indexed = indexed.saturating_add(part_indexed);
             }
         }
         gpu_span.end(encoder);
-        if indexed == 0 {
-            return finish_sun_submit(&work, 0);
+        SunShadowSubmit {
+            gpu: indexed,
+            miss: work.miss,
         }
-
-        finish_sun_submit(&work, indexed)
     }
 }
 
@@ -2475,14 +2227,7 @@ impl ShadowSubmitScratch {
         let sun =
             recorder.record_shadowmap_sun(sun_prepared, sun_arena, static_draws, indirect, skinned);
         if let Some(key) = self.pending_sun_key.take() {
-            if sun.miss == 0 && sun.gpu > 0 {
-                let cached = sun.clone();
-                // Keep `cached.gpu` non-zero so `record.rs` knows the GPU sun
-                // shadowmap texture is valid (`sun_shadow_produced = sun_submit.gpu != 0`).
-                self.cached_sun = Some((key, cached));
-            } else {
-                self.cached_sun = None;
-            }
+            self.cached_sun = (sun.miss == 0 && sun.gpu > 0).then(|| (key, sun.clone()));
         }
         let spot = recorder.record_shadowmap_spot(
             spot_prepared,
@@ -2491,15 +2236,13 @@ impl ShadowSubmitScratch {
             skinned,
         );
         if let Some(key) = self.pending_spot_key.take() {
-            if spot.miss == 0 {
+            self.cached_spot = (spot.miss == 0).then(|| {
                 let mut cached = spot.clone();
                 cached.gpu = 0;
                 cached.updates = 0;
                 cached.cache_hits = cached.slots;
-                self.cached_spot = Some((key, cached));
-            } else {
-                self.cached_spot = None;
-            }
+                (key, cached)
+            });
         }
         ShadowSubmitResult { sun, spot }
     }

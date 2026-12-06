@@ -1086,3 +1086,50 @@ pub(crate) fn atlas_frame_st(
         (row + 1) as f32 / rows as f32,
     ]
 }
+
+pub(crate) fn tessellate_with_catalog(
+    list: &Draw2dList,
+    catalog: Option<&MenuCatalog>,
+) -> Vec<crate::draw2d::Draw2dQuad> {
+    let mut fonts: std::collections::HashMap<String, &FontDef> = std::collections::HashMap::new();
+    if let Some(cat) = catalog {
+        for cmd in &list.cmds {
+            if let Draw2dOp::TextRun { font, .. } = &cmd.op
+                && !fonts.contains_key(font)
+                && let Some(def) = cat.font(font)
+            {
+                fonts.insert(font.clone(), def);
+            }
+        }
+    }
+    crate::draw2d::tessellate_fonts(list, &fonts).0
+}
+
+pub(crate) fn missing_image_reason(hud_images: &crate::images::HudImages) -> &'static str {
+    if hud_images.has_games_root() {
+        "not a zone atlas and not in the IWD"
+    } else {
+        "no games root is set"
+    }
+}
+
+pub(crate) fn warn_vis_errors(menu_name: &str, vis_errors: Vec<(usize, String)>) {
+    for (item, err) in vis_errors {
+        diag::warn_once!(
+            Ui,
+            "{menu}[{item}] expression: {err}",
+            menu = menu_name.to_owned()
+        );
+    }
+}
+
+pub(crate) fn warn_script_leftover(menu_name: &str, leftover: &[String]) {
+    for command in leftover {
+        diag::warn_once!(
+            Ui,
+            "{menu}: menu script `{command}` is not executed",
+            menu = menu_name.to_owned(),
+            command = command.clone()
+        );
+    }
+}

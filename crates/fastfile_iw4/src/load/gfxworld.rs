@@ -7,296 +7,6 @@ use crate::zone::{
     MAX_LIGHTMAP_PAGES, Ptr, Result, XFILE_BLOCK_RUNTIME, XFILE_BLOCK_VIRTUAL, ZonePtr, ZoneStream,
 };
 
-pub(super) fn load_gfxworld(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    s.tag_alloc(0xffff, 4, s.layout(sz::GFX_WORLD, 944));
-    let p = s.alloc_load(4, s.layout(sz::GFX_WORLD, 944))?;
-
-    let plane_count = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
-    let node_count = s.i32_at(p, s.layout(12, 20))?.max(0) as usize;
-    let surface_count = s.u32_at(p, s.layout(16, 24))? as usize;
-    let sky_count = s.i32_at(p, s.layout(20, 28))?.max(0) as usize;
-    let sun_primary_light_count = s.u32_at(p, s.layout(28, 40))? as usize;
-    let primary_light_count = s.u32_at(p, s.layout(32, 44))? as usize;
-    let sort_key_distortion = s.u32_at(p, s.layout(48, 60))?;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-
-    s.follow_string(p, s.layout(4, 8))?;
-
-    let mut first_sky_image = None;
-    let skies = s.plain_array(p, s.layout(24, 32), 4, s.layout(sz::GFX_SKY, 32), sky_count)?;
-    if let Some(skies_ptr) = skies {
-        for i in 0..sky_count {
-            let sky = skies_ptr.at(i * s.layout(sz::GFX_SKY, 32));
-            let start_surfs = s.i32_at(sky, 0)?.max(0) as usize;
-            s.plain_array(sky, s.layout(4, 8), 4, 4, start_surfs)?;
-            asset_ptr_at(s, links, AssetType::Image, sky.at(s.layout(8, 16)))?;
-            if first_sky_image.is_none() {
-                first_sky_image = Some(sky.at(s.layout(8, 16)));
-            }
-        }
-    }
-
-    let dp = p.at(s.layout(52, 64));
-    let cell_count = s.i32_at(dp, 0)?.max(0) as usize;
-    let planes = s.plain_array(dp, s.layout(4, 8), 4, sz::CPLANE, plane_count)?;
-
-    let nodes = s.plain_array(dp, s.layout(8, 16), 2, 2, node_count)?;
-
-    runtime_array(s, dp, s.layout(12, 24), 4, 4, cell_count * 512)?;
-
-    let aabb_counts = s.plain_array(p, s.layout(68, 96), 4, 4, cell_count)?;
-    let mut aabb_node_count = 0usize;
-    let aabb_trees = s.plain_array(p, s.layout(72, 104), 128, s.pointer_bytes(), cell_count)?;
-    if let Some(trees) = aabb_trees {
-        for i in 0..cell_count {
-            if s.begin_body(trees.at(i * s.pointer_bytes()))? {
-                let count = match aabb_counts {
-                    Some(counts) => s.i32_at(counts, i * 4)?.max(0) as usize,
-                    None => 0,
-                };
-                aabb_node_count += count;
-                let aabbs = s.alloc_load(4, s.layout(sz::GFX_AABB_TREE, 56) * count)?;
-
-                s.fixup_slot(trees.at(i * s.pointer_bytes()), aabbs)?;
-                for j in 0..count {
-                    let aabb = aabbs.at(j * s.layout(sz::GFX_AABB_TREE, 56));
-                    let smodel_index_count = s.u16_at(aabb, 34)? as usize;
-                    s.plain_array(aabb, s.layout(36, 40), 2, 2, smodel_index_count)?;
-                }
-            }
-        }
-    }
-
-    let mut portal_count = 0usize;
-    let cells = s.plain_array(
-        p,
-        s.layout(76, 112),
-        4,
-        s.layout(sz::GFX_CELL, 56),
-        cell_count,
-    )?;
-    if let Some(cells_ptr) = cells {
-        for i in 0..cell_count {
-            let cell = cells_ptr.at(i * s.layout(sz::GFX_CELL, 56));
-            let cell_portals = s.i32_at(cell, 24)?.max(0) as usize;
-            portal_count += cell_portals;
-            if let Some(portals) = s.plain_array(
-                cell,
-                s.layout(28, 32),
-                4,
-                s.layout(sz::GFX_PORTAL, 80),
-                cell_portals,
-            )? {
-                for j in 0..cell_portals {
-                    let portal = portals.at(j * s.layout(sz::GFX_PORTAL, 80));
-                    let vertex_count = s.u8_at(portal, s.layout(34, 50))? as usize;
-                    s.plain_array(portal, s.layout(28, 40), 4, 12, vertex_count)?;
-                }
-            }
-            let reflection_probe_count = s.u8_at(cell, s.layout(32, 40))? as usize;
-            s.plain_array(cell, s.layout(36, 48), 1, 1, reflection_probe_count)?;
-        }
-    }
-
-    let geometry = load_gfxworld_draw(s, links, p.at(s.layout(80, 120)))?;
-    let mut light_grid = load_gfx_light_grid(s, p.at(s.layout(152, 264)))?;
-
-    let brush_model_count = s.i32_at(p, s.layout(208, 352))?.max(0) as usize;
-    let brush_models = s.plain_array(
-        p,
-        s.layout(212, 360),
-        4,
-        sz::GFX_BRUSH_MODEL,
-        brush_model_count,
-    )?;
-
-    let mut bounds = [0u32; 6];
-    for (i, word) in bounds.iter_mut().enumerate() {
-        *word = s.f32_at(p, s.layout(216, 368) + i * 4)?.to_bits();
-    }
-
-    let material_memory_count = s.i32_at(p, s.layout(244, 396))?.max(0) as usize;
-    if let Some(memories) = s.plain_array(
-        p,
-        s.layout(248, 400),
-        4,
-        s.layout(sz::MATERIAL_MEMORY, 16),
-        material_memory_count,
-    )? {
-        for i in 0..material_memory_count {
-            asset_ptr_at(
-                s,
-                links,
-                AssetType::Material,
-                memories.at(i * s.layout(sz::MATERIAL_MEMORY, 16)),
-            )?;
-        }
-    }
-
-    let sun = p.at(s.layout(252, 408));
-    let sprite = sun.at(s.layout(4, 8));
-    let flare = sun.at(s.layout(8, 16));
-    asset_ptr_at(s, links, AssetType::Material, sprite)?;
-    let (sprite_header, sprite_name, sprite_name_len) = sun_material_ref(s);
-    asset_ptr_at(s, links, AssetType::Material, flare)?;
-    let (flare_header, flare_name, flare_name_len) = sun_material_ref(s);
-    let mut raw = [0u8; 112];
-    if let Ok(bytes) = s.slice_at(sun, 0, 112) {
-        raw[..bytes.len()].copy_from_slice(bytes);
-    }
-    let sun_effects = Some(GfxSunEffectsGeometry {
-        sprite,
-        flare,
-        sprite_header,
-        flare_header,
-        sprite_name,
-        sprite_name_len,
-        flare_name,
-        flare_name_len,
-        raw,
-    });
-
-    let mut outdoor_lookup = [0u32; 16];
-    for (i, word) in outdoor_lookup.iter_mut().enumerate() {
-        *word = s.f32_at(p, s.layout(348, 520) + i * 4)?.to_bits();
-    }
-
-    let outdoor_slot = p.at(s.layout(412, 584));
-    asset_ptr_at(s, links, AssetType::Image, outdoor_slot)?;
-    let outdoor_image = match s.ptr_at(outdoor_slot, 0)? {
-        ZonePtr::Null => None,
-        _ => Some(outdoor_slot),
-    };
-
-    let dyn_dpvs = p.at(s.layout(564, 840));
-    let dyn_model_count = s.u32_at(dyn_dpvs, 8)? as usize;
-    let dyn_brush_count = s.u32_at(dyn_dpvs, 12)? as usize;
-
-    runtime_array(
-        s,
-        p,
-        s.layout(416, 592),
-        4,
-        4,
-        cell_count * cell_count.div_ceil(32),
-    )?;
-    runtime_array(s, p, s.layout(420, 600), 4, 4, cell_count.div_ceil(32))?;
-    runtime_array(s, p, s.layout(424, 608), 4, 6, dyn_model_count)?;
-    runtime_array(s, p, s.layout(428, 616), 4, 4, dyn_brush_count)?;
-
-    let non_sun_lights =
-        primary_light_count.saturating_sub(sun_primary_light_count.saturating_add(1));
-    runtime_array(s, p, s.layout(432, 624), 4, 4, non_sun_lights * 8192)?;
-    runtime_array(
-        s,
-        p,
-        s.layout(436, 632),
-        4,
-        4,
-        dyn_model_count * non_sun_lights,
-    )?;
-    runtime_array(
-        s,
-        p,
-        s.layout(440, 640),
-        4,
-        4,
-        dyn_brush_count * non_sun_lights,
-    )?;
-    runtime_array(s, p, s.layout(444, 648), 1, 1, dyn_model_count)?;
-
-    let shadow_geometry = load_shadow_geometry(s, p, s.layout(448, 656), primary_light_count)?;
-
-    let light_regions = load_light_regions(s, p, s.layout(452, 664), primary_light_count)?;
-
-    let dpvs = load_gfx_dpvs_static(s, links, p.at(s.layout(456, 672)), surface_count)?;
-    load_gfx_dpvs_dynamic(s, dyn_dpvs, cell_count)?;
-
-    let hero_count = s.u32_at(p, s.layout(616, 924))? as usize;
-    light_grid.hero_light_count = hero_count;
-    light_grid.hero_lights = s.plain_array(
-        p,
-        s.layout(620, 928),
-        4,
-        sz::GFX_HERO_ONLY_LIGHT,
-        hero_count,
-    )?;
-
-    s.pop()?;
-
-    s.record_gfx_world(GfxWorldGeometry {
-        sun_effects,
-        sort_key_distortion: Some(sort_key_distortion),
-        surfaces: dpvs.surfaces,
-        surface_count,
-        cell_count,
-        plane_count,
-        node_count,
-        portal_count,
-        aabb_node_count,
-        first_sky_image,
-        skies,
-        sky_count,
-        outdoor_image,
-        outdoor_lookup,
-        light_grid,
-        sun_primary_light_count,
-        primary_light_count,
-        planes,
-        nodes,
-        cells,
-        aabb_tree_counts: aabb_counts,
-        aabb_trees,
-        dpvs_static: Some(p.at(s.layout(456, 672))),
-        smodel_count: dpvs.smodel_count,
-        static_surface_count: dpvs.static_surface_count,
-        static_surface_count_no_decal: dpvs.static_surface_count_no_decal,
-        lit_opaque_surfs_begin: dpvs.lit_opaque_surfs_begin,
-        lit_opaque_surfs_end: dpvs.lit_opaque_surfs_end,
-        lit_trans_surfs_begin: dpvs.lit_trans_surfs_begin,
-        lit_trans_surfs_end: dpvs.lit_trans_surfs_end,
-        shadow_caster_surfs_begin: dpvs.shadow_caster_surfs_begin,
-        shadow_caster_surfs_end: dpvs.shadow_caster_surfs_end,
-        emissive_surfs_begin: dpvs.emissive_surfs_begin,
-        emissive_surfs_end: dpvs.emissive_surfs_end,
-        sorted_surf_index: dpvs.sorted_surf_index,
-        smodel_insts: dpvs.smodel_insts,
-        surfaces_bounds: dpvs.surfaces_bounds,
-        smodel_draw_insts: dpvs.smodel_draw_insts,
-        dyn_model_count,
-        dyn_brush_count,
-        light_regions,
-        shadow_geometry,
-        model_count: brush_model_count,
-        models: brush_models,
-        bounds: Some(bounds),
-        ..geometry
-    });
-    Ok(())
-}
-
-#[derive(Default)]
-struct DpvsStaticLoad {
-    surfaces: Option<Ptr>,
-    smodel_count: usize,
-    static_surface_count: usize,
-    static_surface_count_no_decal: usize,
-    lit_opaque_surfs_begin: u32,
-    lit_opaque_surfs_end: u32,
-    lit_trans_surfs_begin: u32,
-    lit_trans_surfs_end: u32,
-    shadow_caster_surfs_begin: u32,
-    shadow_caster_surfs_end: u32,
-    emissive_surfs_begin: u32,
-    emissive_surfs_end: u32,
-    sorted_surf_index: Option<Ptr>,
-    smodel_insts: Option<Ptr>,
-    surfaces_bounds: Option<Ptr>,
-    smodel_draw_insts: Option<Ptr>,
-}
-
 fn sun_material_ref(s: &ZoneStream<'_>) -> (Option<Ptr>, [u8; 32], u8) {
     let Some(material) = s.latest_material() else {
         return (None, [0; 32], 0);
@@ -323,10 +33,329 @@ macro_rules! fastfile_gfx_family {
     (iw4, {$($iw4:tt)*}, {$($iw5:tt)*}) => {$($iw4)*};
     (iw5, {$($iw4:tt)*}, {$($iw5:tt)*}) => {$($iw5)*};
 }
-/// Shared world subtable traversal using each family's wire types and size table.
+/// Shared world traversal using each family's wire types and size table.
 #[macro_export]
 macro_rules! impl_fastfile_gfxworld_loaders {
     ($family:ident) => {
+        pub(super) fn load_gfxworld(
+            s: &mut ZoneStream<'_>,
+            links: &mut dyn AssetLinkSink,
+        ) -> Result<()> {
+            $crate::fastfile_walk_stage!($family, s, "gfx_world");
+            let width = s.pointer_bytes();
+            let world_size = $crate::fastfile_gfx_family!(
+                $family,
+                { s.layout(sz::GFX_WORLD, 944) },
+                { s.layout(sz::GFX_WORLD, 968) }
+            );
+            $crate::fastfile_gfx_family!($family, { s.tag_alloc(0xffff, 4, world_size); }, {});
+            let p = s.alloc_load(4, world_size)?;
+
+            let plane_count = s.i32_at(p, s.layout(8, 16))?.max(0) as usize;
+            let node_count = s.i32_at(p, s.layout(12, 20))?.max(0) as usize;
+            let surface_count = s.u32_at(p, s.layout(16, 24))? as usize;
+            let sky_count = s.i32_at(p, s.layout(20, 28))?.max(0) as usize;
+            let sun_primary_light_count = s.u32_at(p, s.layout(28, 40))? as usize;
+            let primary_light_count = s.u32_at(p, s.layout(32, 44))? as usize;
+            $crate::fastfile_gfx_family!(
+                $family,
+                { let sort_key_distortion = s.u32_at(p, s.layout(48, 60))?; },
+                {}
+            );
+
+            s.push(XFILE_BLOCK_VIRTUAL)?;
+            follow_name(s, p, 0)?;
+            s.follow_string(p, s.layout(4, 8))?;
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.skies");
+            let mut first_sky_image = None;
+            let sky = s.layout(sz::GFX_SKY, 32);
+            let skies = s.plain_array(p, s.layout(24, 32), 4, sky, sky_count)?;
+            if let Some(skies_ptr) = skies {
+                for i in 0..sky_count {
+                    let row = skies_ptr.at(i * sky);
+                    let start_surfs = s.i32_at(row, 0)?.max(0) as usize;
+                    s.plain_array(row, s.layout(4, 8), 4, 4, start_surfs)?;
+                    let image = row.at(s.layout(8, 16));
+                    asset_ptr_at(s, links, AssetType::Image, image)?;
+                    if first_sky_image.is_none() {
+                        first_sky_image = Some(image);
+                    }
+                }
+            }
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.dpvs_planes");
+            let dp = p.at(s.layout(52, 64));
+            let cell_count = s.i32_at(dp, 0)?.max(0) as usize;
+            let planes = s.plain_array(dp, s.layout(4, 8), 4, sz::CPLANE, plane_count)?;
+            let nodes = s.plain_array(dp, s.layout(8, 16), 2, 2, node_count)?;
+            runtime_array(s, dp, s.layout(12, 24), 4, 4, cell_count * 512)?;
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.aabb_trees");
+            let aabb_counts = s.plain_array(p, s.layout(68, 96), 4, 4, cell_count)?;
+            let mut aabb_node_count = 0usize;
+            let aabb_trees = s.plain_array(p, s.layout(72, 104), 128, width, cell_count)?;
+            if let Some(trees) = aabb_trees {
+                let aabb_tree = s.layout(sz::GFX_AABB_TREE, 56);
+                for i in 0..cell_count {
+                    if s.begin_body(trees.at(i * width))? {
+                        let count = match aabb_counts {
+                            Some(counts) => s.i32_at(counts, i * 4)?.max(0) as usize,
+                            None => 0,
+                        };
+                        aabb_node_count += count;
+                        let aabbs = s.alloc_load(4, aabb_tree * count)?;
+                        s.fixup_slot(trees.at(i * width), aabbs)?;
+                        for j in 0..count {
+                            let aabb = aabbs.at(j * aabb_tree);
+                            let smodel_index_count = s.u16_at(aabb, 34)? as usize;
+                            s.plain_array(aabb, s.layout(36, 40), 2, 2, smodel_index_count)?;
+                        }
+                    }
+                }
+            }
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.cells");
+            let mut portal_count = 0usize;
+            let cell = $crate::fastfile_gfx_family!(
+                $family,
+                { s.layout(sz::GFX_CELL, 56) },
+                { s.layout(sz::GFX_CELL, 72) }
+            );
+            let cells = s.plain_array(p, s.layout(76, 112), 4, cell, cell_count)?;
+            if let Some(cells_ptr) = cells {
+                let portal = s.layout(sz::GFX_PORTAL, 80);
+                for i in 0..cell_count {
+                    let row = cells_ptr.at(i * cell);
+                    let cell_portals = s.i32_at(row, 24)?.max(0) as usize;
+                    portal_count += cell_portals;
+                    if let Some(portals) = s.plain_array(row, s.layout(28, 32), 4, portal, cell_portals)? {
+                        for j in 0..cell_portals {
+                            let pr = portals.at(j * portal);
+                            let vertex_count = s.u8_at(pr, s.layout(34, 50))? as usize;
+                            s.plain_array(pr, s.layout(28, 40), 4, 12, vertex_count)?;
+                        }
+                    }
+                    let reflection_probe_count = s.u8_at(row, s.layout(32, 40))? as usize;
+                    s.plain_array(row, s.layout(36, 48), 1, 1, reflection_probe_count)?;
+                    $crate::fastfile_gfx_family!(
+                        $family,
+                        {},
+                        {
+                            let reflection_probe_ref_count = s.u8_at(row, s.layout(0x28, 56))? as usize;
+                            s.plain_array(row, s.layout(0x2c, 64), 1, 1, reflection_probe_ref_count)?;
+                        }
+                    );
+                }
+            }
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.draw");
+            let draw = load_gfxworld_draw(s, links, p.at(s.layout(80, 120)))?;
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.light_grid");
+            let mut light_grid = load_gfx_light_grid(
+                s,
+                p.at($crate::fastfile_gfx_family!(
+                    $family,
+                    { s.layout(152, 264) },
+                    { s.layout(sz::GFX_WORLD_LIGHT_GRID_OFF, 288) }
+                )),
+            )?;
+            let shift = $crate::fastfile_gfx_family!($family, { 0 }, { s.layout(12, 24) });
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.brush_models");
+            let brush_model_count = s.i32_at(p, s.layout(208, 352) + shift)?.max(0) as usize;
+            let brush_models = s.plain_array(p, s.layout(212, 360) + shift, 4, sz::GFX_BRUSH_MODEL, brush_model_count)?;
+
+            let mut bounds = [0u32; 6];
+            for (i, word) in bounds.iter_mut().enumerate() {
+                *word = s.f32_at(p, s.layout(216, 368) + shift + i * 4)?.to_bits();
+            }
+
+            let material_memory = s.layout(sz::MATERIAL_MEMORY, 16);
+            let material_memory_count = s.i32_at(p, s.layout(244, 396) + shift)?.max(0) as usize;
+            if let Some(memories) = s.plain_array(p, s.layout(248, 400) + shift, 4, material_memory, material_memory_count)? {
+                for i in 0..material_memory_count {
+                    asset_ptr_at(s, links, AssetType::Material, memories.at(i * material_memory))?;
+                }
+            }
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.sun");
+            let sun = p.at(s.layout(252, 408) + shift);
+            let sprite = sun.at(s.layout(4, 8));
+            let flare = sun.at(s.layout(8, 16));
+            asset_ptr_at(s, links, AssetType::Material, sprite)?;
+            $crate::fastfile_gfx_family!($family, { let (sprite_header, sprite_name, sprite_name_len) = sun_material_ref(s); }, {});
+            asset_ptr_at(s, links, AssetType::Material, flare)?;
+            $crate::fastfile_gfx_family!(
+                $family,
+                {
+                    let (flare_header, flare_name, flare_name_len) = sun_material_ref(s);
+                    let mut raw = [0u8; 112];
+                    if let Ok(bytes) = s.slice_at(sun, 0, 112) {
+                        raw[..bytes.len()].copy_from_slice(bytes);
+                    }
+                    let sun_effects = Some(GfxSunEffectsGeometry {
+                        sprite, flare, sprite_header, flare_header,
+                        sprite_name, sprite_name_len, flare_name, flare_name_len, raw,
+                    });
+                },
+                {}
+            );
+
+            let mut outdoor_lookup = [0u32; 16];
+            let lookup_off = s.layout(348, 520) + shift;
+            for (i, word) in outdoor_lookup.iter_mut().enumerate() {
+                *word = s.f32_at(p, lookup_off + i * 4)?.to_bits();
+            }
+            let outdoor_slot = p.at(s.layout(412, 584) + shift);
+            asset_ptr_at(s, links, AssetType::Image, outdoor_slot)?;
+            let outdoor_image = match s.ptr_at(outdoor_slot, 0)? {
+                ZonePtr::Null => None,
+                _ => Some(outdoor_slot),
+            };
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.runtime");
+            let dyn_dpvs = p.at(s.layout(564, 840) + shift);
+            let dyn_model_count = s.u32_at(dyn_dpvs, 8)? as usize;
+            let dyn_brush_count = s.u32_at(dyn_dpvs, 12)? as usize;
+            let non_sun_lights = primary_light_count.saturating_sub(sun_primary_light_count.saturating_add(1));
+            for (off, align, elem, count) in [
+                (s.layout(416, 592), 4, 4, cell_count * cell_count.div_ceil(32)),
+                (s.layout(420, 600), 4, 4, cell_count.div_ceil(32)),
+                (s.layout(424, 608), 4, 6, dyn_model_count),
+                (s.layout(428, 616), 4, 4, dyn_brush_count),
+                (s.layout(432, 624), 4, 4, non_sun_lights * 8192),
+                (s.layout(436, 632), 4, 4, dyn_model_count * non_sun_lights),
+                (s.layout(440, 640), 4, 4, dyn_brush_count * non_sun_lights),
+                (s.layout(444, 648), 1, 1, dyn_model_count),
+            ] {
+                runtime_array(s, p, off + shift, align, elem, count)?;
+            }
+
+            let shadow_geometry = load_shadow_geometry(s, p, s.layout(448, 656) + shift, primary_light_count)?;
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.light_regions");
+            let light_regions = load_light_regions(s, p, s.layout(452, 664) + shift, primary_light_count)?;
+
+            $crate::fastfile_walk_stage!($family, s, "gfx_world.dpvs_static");
+            let dpvs_static_off = s.layout(456, 672) + shift;
+            let dpvs = load_gfx_dpvs_static(s, links, p.at(dpvs_static_off), surface_count)?;
+            load_gfx_dpvs_dynamic(s, dyn_dpvs, cell_count)?;
+
+            let hero_count = s.u32_at(p, s.layout(616, 924) + shift)? as usize;
+            let hero_lights = s.plain_array(p, s.layout(620, 928) + shift, 4, sz::GFX_HERO_ONLY_LIGHT, hero_count)?;
+            s.pop()?;
+
+            $crate::fastfile_gfx_family!(
+                $family,
+                {
+                    light_grid.hero_light_count = hero_count;
+                    light_grid.hero_lights = hero_lights;
+                    s.record_gfx_world(GfxWorldGeometry {
+                        sun_effects, sort_key_distortion: Some(sort_key_distortion),
+                        surfaces: dpvs.surfaces, surface_count, cell_count, plane_count, node_count,
+                        portal_count, aabb_node_count, first_sky_image, skies, sky_count,
+                        outdoor_image, outdoor_lookup, light_grid, sun_primary_light_count,
+                        primary_light_count, planes, nodes, cells, aabb_tree_counts: aabb_counts,
+                        aabb_trees, dpvs_static: Some(p.at(dpvs_static_off)),
+                        smodel_count: dpvs.smodel_count, static_surface_count: dpvs.static_surface_count,
+                        static_surface_count_no_decal: dpvs.static_surface_count_no_decal,
+                        lit_opaque_surfs_begin: dpvs.lit_opaque_surfs_begin, lit_opaque_surfs_end: dpvs.lit_opaque_surfs_end,
+                        lit_trans_surfs_begin: dpvs.lit_trans_surfs_begin, lit_trans_surfs_end: dpvs.lit_trans_surfs_end,
+                        shadow_caster_surfs_begin: dpvs.shadow_caster_surfs_begin, shadow_caster_surfs_end: dpvs.shadow_caster_surfs_end,
+                        emissive_surfs_begin: dpvs.emissive_surfs_begin, emissive_surfs_end: dpvs.emissive_surfs_end,
+                        sorted_surf_index: dpvs.sorted_surf_index, smodel_insts: dpvs.smodel_insts,
+                        surfaces_bounds: dpvs.surfaces_bounds, smodel_draw_insts: dpvs.smodel_draw_insts,
+                        dyn_model_count, dyn_brush_count, light_regions, shadow_geometry,
+                        model_count: brush_model_count, models: brush_models, bounds: Some(bounds),
+                        ..draw
+                    });
+                },
+                {
+                    let _ = (aabb_node_count, portal_count, brush_models, shadow_geometry, hero_lights);
+                    let _ = &mut light_grid;
+                    s.record_gfx_world(GfxWorldGeometry {
+                        bounds: Some(bounds), vertices: draw.vertices, vertex_count: draw.vertex_count,
+                        vertex_layer: draw.vertex_layer, vertex_layer_size: draw.vertex_layer_size,
+                        indices: draw.indices, index_count: draw.index_count, surfaces: dpvs.surfaces,
+                        surface_count, lightmap_count: draw.lightmap_count, lightmaps: draw.lightmaps,
+                        first_lightmap_primary: draw.lightmaps[0].primary, first_lightmap_secondary: draw.lightmaps[0].secondary,
+                        first_sky_image, skies, sky_count, outdoor_image, outdoor_lookup,
+                        reflection_probes: draw.reflection_probes, reflection_probe_origins: draw.reflection_probe_origins,
+                        reflection_probe_count: draw.reflection_probe_count, light_grid,
+                        sun_primary_light_count, primary_light_count, light_regions, cell_count,
+                        plane_count, node_count, planes, nodes, cells, aabb_tree_counts: aabb_counts,
+                        aabb_trees, smodel_count: dpvs.smodel_count, static_surface_count: dpvs.static_surface_count,
+                        static_surface_count_no_decal: dpvs.static_surface_count_no_decal,
+                        lit_surfs_begin: dpvs.lit_opaque_surfs_begin, lit_surfs_end: dpvs.lit_opaque_surfs_end,
+                        lit_trans_surfs_begin: dpvs.lit_trans_surfs_begin, lit_trans_surfs_end: dpvs.lit_trans_surfs_end,
+                        emissive_surfs_begin: dpvs.emissive_surfs_begin, emissive_surfs_end: dpvs.emissive_surfs_end,
+                        sorted_surf_index: dpvs.sorted_surf_index, smodel_insts: dpvs.smodel_insts,
+                        surfaces_bounds: dpvs.surfaces_bounds, smodel_draw_insts: dpvs.smodel_draw_insts,
+                        dpvs_static: Some(p.at(dpvs_static_off)),
+                    });
+                }
+            );
+            Ok(())
+        }
+
+        $crate::fastfile_gfx_family!(
+            $family,
+            {
+                #[derive(Default)]
+                struct DpvsStaticLoad {
+                    surfaces: Option<Ptr>,
+                    smodel_count: usize,
+                    static_surface_count: usize,
+                    static_surface_count_no_decal: usize,
+                    lit_opaque_surfs_begin: u32,
+                    lit_opaque_surfs_end: u32,
+                    lit_trans_surfs_begin: u32,
+                    lit_trans_surfs_end: u32,
+                    shadow_caster_surfs_begin: u32,
+                    shadow_caster_surfs_end: u32,
+                    emissive_surfs_begin: u32,
+                    emissive_surfs_end: u32,
+                    sorted_surf_index: Option<Ptr>,
+                    smodel_insts: Option<Ptr>,
+                    surfaces_bounds: Option<Ptr>,
+                    smodel_draw_insts: Option<Ptr>,
+                }
+            },
+            {
+                struct DrawLoad {
+                    vertices: Option<Ptr>,
+                    vertex_count: usize,
+                    vertex_layer: Option<Ptr>,
+                    vertex_layer_size: usize,
+                    indices: Option<Ptr>,
+                    index_count: usize,
+                    lightmap_count: usize,
+                    lightmaps: [GfxLightmapPair; MAX_LIGHTMAP_PAGES],
+                    reflection_probes: Option<Ptr>,
+                    reflection_probe_origins: Option<Ptr>,
+                    reflection_probe_count: usize,
+                }
+
+                #[derive(Default)]
+                struct DpvsStaticLoad {
+                    surfaces: Option<Ptr>,
+                    smodel_count: usize,
+                    static_surface_count: usize,
+                    static_surface_count_no_decal: usize,
+                    lit_opaque_surfs_begin: u32,
+                    lit_opaque_surfs_end: u32,
+                    lit_trans_surfs_begin: u32,
+                    lit_trans_surfs_end: u32,
+                    emissive_surfs_begin: u32,
+                    emissive_surfs_end: u32,
+                    sorted_surf_index: Option<Ptr>,
+                    smodel_insts: Option<Ptr>,
+                    surfaces_bounds: Option<Ptr>,
+                    smodel_draw_insts: Option<Ptr>,
+                }
+            }
+        );
+
         fn load_gfxworld_draw(
             s: &mut ZoneStream<'_>,
             links: &mut dyn AssetLinkSink,

@@ -27,25 +27,9 @@ pub struct DpvsFrameVisibility {
     pub cell_clip_visits: Vec<(u32, CellClipPlanes)>,
 }
 
-/// Exact native-view reuse; portal views depend on mutable world state and
-/// deliberately take the full admission path.
-#[derive(Debug, PartialEq)]
-pub(crate) struct StaticVisibilityKey {
-    eye: Vec3,
-    forward: Vec3,
-    planes: Vec<[f32; 4]>,
-    bevels: Option<([[f32; 4]; 4], [[f32; 4]; 4])>,
-    physical_world: usize,
-    single_cell: bool,
-    gpu_static: bool,
-}
-
+/// Retained as an empty marker type for `WorldCull.static_visibility_hold`.
 #[derive(Debug)]
-pub(crate) struct StaticVisibilityHold {
-    key: StaticVisibilityKey,
-    draw_len: usize,
-    draw_id: u64,
-}
+pub(crate) struct StaticVisibilityHold;
 
 #[derive(Debug)]
 pub(crate) struct GpuCellCandidates {
@@ -54,14 +38,6 @@ pub(crate) struct GpuCellCandidates {
     draw_id: u64,
     submitted_batches: u32,
     g0_world_n: u32,
-}
-
-fn gpu_static_world_enabled() -> bool {
-    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ENABLED.get_or_init(|| {
-        std::env::var_os("IW4L_GPU_STATIC_WORLD").is_some_and(|value| value == "1")
-            && std::env::var("IW4L_GPU_CULL").map_or(true, |value| !matches!(value.as_str(), "0" | "false" | "off"))
-    })
 }
 
 const DRAW_DECALS: bool = true;
@@ -394,32 +370,6 @@ pub fn apply_dpvs_cull(
     let lock_pvs = &scene_state.r_lock_pvs;
     let _cull = perf::span!("cull", "iw4l.render");
     let single_cell = single_cell_from_env();
-    let gpu_static_requested = gpu_static_world_enabled() && !lock_pvs.enabled && scene.portal_pairs.is_empty() && !matches!(scene.space, asset_core::world_frame::SceneSpace::Shared(_));
-    let view_key = (prepared.ready && scene.portal_pairs.is_empty()).then(|| {
-        let bevels = lock_pvs.dpvs_portal_bevels(prepared);
-        StaticVisibilityKey {
-            eye: lock_pvs.dpvs_eye(prepared),
-            forward: lock_pvs.dpvs_forward(prepared),
-            planes: lock_pvs.dpvs_frustum(prepared).to_vec(),
-            bevels: bevels.map(|b| (b.view_proj, b.inv_view_proj)),
-            physical_world: prepared.physical_world,
-            single_cell,
-            gpu_static: gpu_static_requested,
-        }
-    });
-    if let Some(cull) = scene.cull.as_mut() {
-        if let Some(hold) = cull.static_visibility_hold.as_ref()
-            && view_key.as_ref() == Some(&hold.key)
-        {
-            // Dynamic brushes are appended after static admission. Discard
-            // those rows before this frame's dynamic cell commands run.
-            cull.draws.items.truncate(hold.draw_len);
-            cull.draws.content_id = hold.draw_id;
-            perf::counter!("batches", "iw4l.render", f64::from(stats.submitted_batches));
-            return;
-        }
-        cull.static_visibility_hold = None;
-    }
     // Emit zeroes too: a frame without portals must not retain the previous
     // frame's plan counts in a trace viewer.
     let mut portal_counts = [0u32; 5];
@@ -627,7 +577,7 @@ pub fn apply_dpvs_cull(
         }
     }
 
-    let gpu_static = gpu_static_requested && !portaled && !shared;
+    let gpu_static = !lock_pvs.enabled && !portaled && !shared;
     if gpu_static {
         if let Some(held) = cull.gpu_cell_candidates.as_ref()
             && held.words == vis.as_words()
@@ -670,11 +620,6 @@ pub fn apply_dpvs_cull(
                 cell_count,
                 vis_all: cull.cell_vis_all,
             };
-            cull.static_visibility_hold = view_key.map(|key| StaticVisibilityHold {
-                key,
-                draw_len: held.draw_len,
-                draw_id: held.draw_id,
-            });
             perf::counter!("batches", "iw4l.render", f64::from(held.submitted_batches));
             return;
         }
@@ -802,23 +747,7 @@ pub fn apply_dpvs_cull(
     cull.draws.static_surfaces.resize(surf_count, false);
     let mut batch_visible = vec![false; batch_count];
     for item in &cull.draws.items {
-        crate::assemble::drawsurf::list::mix_content_id(&mut draw_items_id, item.key);
-        crate::assemble::drawsurf::list::mix_content_id(&mut draw_items_id, u64::from(item.surf));
-        crate::assemble::drawsurf::list::mix_content_id(&mut draw_items_id, u64::from(item.run));
-        crate::assemble::drawsurf::list::mix_content_id(
-            &mut draw_items_id,
-            match item.kind {
-                WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::LitOpaque) => 0,
-                WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::LitTrans) => 1,
-                WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::Emissive) => 2,
-                WorldDrawItemKind::BModel => 3,
-                WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::Decal) => 4,
-            },
-        );
-        crate::assemble::drawsurf::list::mix_content_id(
-            &mut draw_items_id,
-            u64::from(item.setup_key_changed),
-        );
+        mix_draw_item(&mut draw_items_id, item);
         for offset in 0..item.run {
             let surf_usize = usize::from(item.surf.saturating_add(offset));
             if let Some(slot) = cull.draws.static_surfaces.get_mut(surf_usize) {
@@ -917,11 +846,6 @@ pub fn apply_dpvs_cull(
         });
         if first { diag::info!(World, "GPU static cell candidates: {} world runs, {} model candidates", cull.draws.items.len(), cull.smodel_vis.iter().filter(|&&value| value != 0).count()); }
     }
-    cull.static_visibility_hold = view_key.map(|key| StaticVisibilityHold {
-        key,
-        draw_len: cull.draws.items.len(),
-        draw_id: cull.draws.content_id,
-    });
     scene.portal_visibility = portal_visibility;
     scene.portal_view = portal_view;
 }
@@ -936,38 +860,9 @@ fn admit_visible_cells(
     aabb_stats: &mut AabbCullStats,
 ) {
     for cell in 0..dpvs.cell_count {
-        if !visible(cell) {
-            continue;
+        if visible(cell) {
+            add_one_cell_frustum_only(dpvs, cell, frustum, vis_data, aabb_stats);
         }
-        let Some(tree) = dpvs.aabb_trees.get(cell) else {
-            continue;
-        };
-        if tree.is_empty() {
-            if let Some(root) = dpvs.cell_roots.get(cell)
-                && root.count > 0
-            {
-                admit_cell_root_span(
-                    &dpvs.sorted_surf_index,
-                    root.start,
-                    root.count,
-                    vis_data,
-                    aabb_stats,
-                );
-            }
-            continue;
-        }
-        let cull_input = AabbTreeCull {
-            nodes: tree,
-            smodel_indexes: dpvs
-                .aabb_smodel_indices
-                .get(cell)
-                .map_or(&[][..], Vec::as_slice),
-            sorted_surf_index: &dpvs.sorted_surf_index,
-            surfaces_bounds: &dpvs.surface_bounds,
-            smodel_bounds: &dpvs.smodel_bounds,
-            draw_decals: DRAW_DECALS,
-        };
-        add_aabb_tree_surfaces_in_frustum(&cull_input, frustum, vis_data, aabb_stats);
     }
     admit_generated_surfaces(dpvs, visible, frustum, vis_data.surface_vis);
 }
@@ -1529,23 +1424,27 @@ pub(crate) fn refresh_draw_items_id(cull: &mut crate::prepare::scene::world::Wor
                 );
             }
         }
-        crate::assemble::drawsurf::list::mix_content_id(&mut draw_items_id, item.key);
-        crate::assemble::drawsurf::list::mix_content_id(&mut draw_items_id, u64::from(item.surf));
-        crate::assemble::drawsurf::list::mix_content_id(&mut draw_items_id, u64::from(item.run));
-        crate::assemble::drawsurf::list::mix_content_id(
-            &mut draw_items_id,
-            match item.kind {
-                WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::LitOpaque) => 0,
-                WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::LitTrans) => 1,
-                WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::Emissive) => 2,
-                WorldDrawItemKind::BModel => 3,
-                WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::Decal) => 4,
-            },
-        );
-        crate::assemble::drawsurf::list::mix_content_id(
-            &mut draw_items_id,
-            u64::from(item.setup_key_changed),
-        );
+        mix_draw_item(&mut draw_items_id, item);
     }
     cull.draws.content_id = draw_items_id;
+}
+
+fn mix_draw_item(draw_items_id: &mut u64, item: &WorldDrawItem) {
+    crate::assemble::drawsurf::list::mix_content_id(draw_items_id, item.key);
+    crate::assemble::drawsurf::list::mix_content_id(draw_items_id, u64::from(item.surf));
+    crate::assemble::drawsurf::list::mix_content_id(draw_items_id, u64::from(item.run));
+    crate::assemble::drawsurf::list::mix_content_id(
+        draw_items_id,
+        match item.kind {
+            WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::LitOpaque) => 0,
+            WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::LitTrans) => 1,
+            WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::Emissive) => 2,
+            WorldDrawItemKind::BModel => 3,
+            WorldDrawItemKind::Bsp(asset_world::CameraRangeKind::Decal) => 4,
+        },
+    );
+    crate::assemble::drawsurf::list::mix_content_id(
+        draw_items_id,
+        u64::from(item.setup_key_changed),
+    );
 }

@@ -49,7 +49,6 @@ impl<'w> MenuState<'w> {
     }
 }
 
-use std::collections::HashMap;
 
 use asset_game::MenuDef;
 use frame::{AppScreen, RuntimeRole, UiExecCommand, UiMenuKey, UiMenuRequest, UiPlaySound};
@@ -60,7 +59,7 @@ use crate::chrome::{
     ChromeMenuOverrides, MenuVisOnError, OwnerDrawArgs, OwnerDrawPaint, item_screen_rects,
     push_owner_pic,
 };
-use crate::draw2d::{Draw2dList, Draw2dOp, tessellate_fonts};
+use crate::draw2d::{Draw2dList, Draw2dOp};
 use crate::expr_cache::MenuExprCache;
 use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::{HudGpuAccess, HudImages};
@@ -688,14 +687,7 @@ impl ScriptMenuCanvas<'_> {
             layers.push((open.name.clone(), def, overrides, slider_parts, focus_rect));
         }
         for (name, def, overrides, extra_items, focus_rect) in &layers {
-            let host = MenuHost {
-                world,
-                dvars,
-                menu: def,
-                locals,
-                open: &menus.stack,
-                focus_rect: *focus_rect,
-            };
+            let host = MenuHost::new(world, def, dvars, locals, &menus.stack, *focus_rect);
             let mut owner_draw = |args: OwnerDrawArgs<'_>, frame: &mut ChromeFrame| {
                 if args.item.owner_draw == 181
                     && let Some(map_namespace) = self.hud_images.map_namespace()
@@ -771,19 +763,12 @@ impl ScriptMenuCanvas<'_> {
             list.cmds.extend(frame.list.cmds);
         }
         menus.reported = reported;
-        let mut fonts: HashMap<String, &asset_game::FontDef> = HashMap::new();
         for cmd in &list.cmds {
             let _ = self
                 .hud_images
                 .get_native(cmd.material_namespace, &cmd.material, &self.gpu);
-            if let Draw2dOp::TextRun { font, .. } = &cmd.op
-                && !fonts.contains_key(font)
-                && let Some(def) = catalog.font(font)
-            {
-                fonts.insert(font.clone(), def);
-            }
         }
-        let (quads, _) = tessellate_fonts(&list, &fonts);
+        let quads = crate::chrome::tessellate_with_catalog(&list, Some(catalog));
         if !quads.is_empty() {
             self.pass.script_menus = TessJob::Quads(quads);
         }
@@ -995,14 +980,14 @@ fn handle_input(
     let Some(def) = runner.catalog.get(&top) else {
         return;
     };
-    let host = MenuHost {
-        world: runner.world,
-        dvars: runner.dvars,
-        menu: def,
-        locals: runner.locals,
-        open: &runner.menus.stack,
-        focus_rect: None,
-    };
+    let host = MenuHost::new(
+        runner.world,
+        def,
+        runner.dvars,
+        runner.locals,
+        &runner.menus.stack,
+        None,
+    );
     let rects = item_screen_rects(def, &host, surface, runner.exprs);
     let visible = runner.visible_items(&top);
     if let Some((menu, index)) = runner.menus.slider_drag.clone() {

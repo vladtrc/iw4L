@@ -12,127 +12,52 @@ pub const UBER_TS_NORMAL_MAP: u8 = 5;
 pub const UBER_TS_SPECULAR_MAP: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum UberVertexKind {
-    Packed,
-    World,
-    Cached,
-}
+pub enum UberVertexKind { Packed, World, Cached }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UberClass {
-    LitWorldLightmap,
-    LitWorldLightmapNormal,
-    LitWorldLightmapNormalSpec,
-    LitWorldDecal,
-    LitPackedProbe,
-    LitPackedProbeNormal,
-    LitPackedProbeNormalSpec,
-    LitCachedProbe,
-    LitCachedProbeNormal,
-    LitCachedProbeNormalSpec,
-    UnlitWorld,
-    UnlitPacked,
-    UnlitCached,
-    EmissiveWorld,
-    EmissivePacked,
-    EmissiveCached,
+    LitWorldLightmap, LitWorldLightmapNormal, LitWorldLightmapNormalSpec, LitWorldDecal,
+    LitPackedProbe, LitPackedProbeNormal, LitPackedProbeNormalSpec,
+    LitCachedProbe, LitCachedProbeNormal, LitCachedProbeNormalSpec,
+    UnlitWorld, UnlitPacked, UnlitCached,
+    EmissiveWorld, EmissivePacked, EmissiveCached,
 }
 
 impl UberClass {
     pub const fn vertex_kind(self) -> UberVertexKind {
+        use UberClass::*;
         match self {
-            Self::LitWorldLightmap
-            | Self::LitWorldLightmapNormal
-            | Self::LitWorldLightmapNormalSpec
-            | Self::LitWorldDecal
-            | Self::UnlitWorld
-            | Self::EmissiveWorld => UberVertexKind::World,
-            Self::LitPackedProbe
-            | Self::LitPackedProbeNormal
-            | Self::LitPackedProbeNormalSpec
-            | Self::UnlitPacked
-            | Self::EmissivePacked => UberVertexKind::Packed,
-            Self::LitCachedProbe
-            | Self::LitCachedProbeNormal
-            | Self::LitCachedProbeNormalSpec
-            | Self::UnlitCached
-            | Self::EmissiveCached => UberVertexKind::Cached,
+            LitWorldLightmap | LitWorldLightmapNormal | LitWorldLightmapNormalSpec
+            | LitWorldDecal | UnlitWorld | EmissiveWorld => UberVertexKind::World,
+            LitPackedProbe | LitPackedProbeNormal | LitPackedProbeNormalSpec | UnlitPacked
+            | EmissivePacked => UberVertexKind::Packed,
+            LitCachedProbe | LitCachedProbeNormal | LitCachedProbeNormalSpec | UnlitCached
+            | EmissiveCached => UberVertexKind::Cached,
         }
     }
-
     pub const fn uses_normal_map(self) -> bool {
-        matches!(
-            self,
-            Self::LitWorldLightmapNormal
-                | Self::LitWorldLightmapNormalSpec
-                | Self::LitPackedProbeNormal
-                | Self::LitPackedProbeNormalSpec
-                | Self::LitCachedProbeNormal
-                | Self::LitCachedProbeNormalSpec
-        )
+        use UberClass::*;
+        matches!(self, LitWorldLightmapNormal | LitWorldLightmapNormalSpec | LitPackedProbeNormal | LitPackedProbeNormalSpec | LitCachedProbeNormal | LitCachedProbeNormalSpec)
     }
-
     pub const fn uses_spec_map(self) -> bool {
-        matches!(
-            self,
-            Self::LitWorldLightmapNormalSpec
-                | Self::LitPackedProbeNormalSpec
-                | Self::LitCachedProbeNormalSpec
-        )
+        use UberClass::*;
+        matches!(self, LitWorldLightmapNormalSpec | LitPackedProbeNormalSpec | LitCachedProbeNormalSpec)
     }
-
-    pub const fn is_unlit(self) -> bool {
-        matches!(
-            self,
-            Self::UnlitWorld | Self::UnlitPacked | Self::UnlitCached
-        )
-    }
-
-    pub const fn is_emissive(self) -> bool {
-        matches!(
-            self,
-            Self::EmissiveWorld | Self::EmissivePacked | Self::EmissiveCached
-        )
-    }
-
+    pub const fn is_unlit(self) -> bool { matches!(self, Self::UnlitWorld | Self::UnlitPacked | Self::UnlitCached) }
+    pub const fn is_emissive(self) -> bool { matches!(self, Self::EmissiveWorld | Self::EmissivePacked | Self::EmissiveCached) }
     pub const fn is_world_lightmap(self) -> bool {
-        matches!(
-            self,
-            Self::LitWorldLightmap
-                | Self::LitWorldLightmapNormal
-                | Self::LitWorldLightmapNormalSpec
-                | Self::LitWorldDecal
-        )
+        use UberClass::*;
+        matches!(self, LitWorldLightmap | LitWorldLightmapNormal | LitWorldLightmapNormalSpec | LitWorldDecal)
     }
-
-    pub const fn index(self) -> usize {
-        match self {
-            Self::LitWorldLightmap => 0,
-            Self::LitWorldLightmapNormal => 1,
-            Self::LitWorldLightmapNormalSpec => 2,
-            Self::LitWorldDecal => 3,
-            Self::LitPackedProbe => 4,
-            Self::LitPackedProbeNormal => 5,
-            Self::LitPackedProbeNormalSpec => 6,
-            Self::LitCachedProbe => 7,
-            Self::LitCachedProbeNormal => 8,
-            Self::LitCachedProbeNormalSpec => 9,
-            Self::UnlitWorld => 10,
-            Self::UnlitPacked => 11,
-            Self::UnlitCached => 12,
-            Self::EmissiveWorld => 13,
-            Self::EmissivePacked => 14,
-            Self::EmissiveCached => 15,
-        }
-    }
+    pub const fn index(self) -> usize { self as usize }
 }
 
 pub fn uber_shaders_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        std::env::var("IW4L_UBER_SHADERS").ok().map_or(true, |v| {
-            !matches!(v.as_str(), "0" | "false" | "FALSE" | "no" | "off")
-        })
+        std::env::var("IW4L_UBER_SHADERS")
+            .ok()
+            .map_or(true, |v| !matches!(v.as_str(), "0" | "false" | "FALSE" | "no" | "off"))
     })
 }
 
@@ -142,17 +67,10 @@ pub fn classify_uber_class(
     vertex_type: u8,
     abi: &PassProgramAbi,
 ) -> Option<UberClass> {
-    if !uber_shaders_enabled() {
-        return None;
-    }
-    if abi.depth_to_colour || abi.samplers.is_empty() {
-        return None;
-    }
-    let has_2d_sampler = abi
-        .samplers
-        .iter()
-        .any(|s| s.dimension == d3d9_sm3::SamplerTextureDimension::D2);
-    if !has_2d_sampler {
+    if !uber_shaders_enabled()
+        || abi.depth_to_colour
+        || !abi.samplers.iter().any(|s| s.dimension == d3d9_sm3::SamplerTextureDimension::D2)
+    {
         return None;
     }
     // Only admit passes whose vertex shader directly consumes a full WVP
@@ -160,58 +78,37 @@ pub fn classify_uber_class(
     // VIEW_PROJECTION (0x56) + WORLD0 (0x62) separately, split WV+P, skinning,
     // or custom billboard/sky transforms stay on exact d3d9_sm3.
     let has_wvp = abi.vertex_constants.iter().any(|c| {
-        matches!(
-            c.source,
-            crate::ConstantSource::Code { index, .. } if matches!(index, 0x6a | 0x76 | 0x82)
-        )
+        matches!(c.source, crate::ConstantSource::Code { index, .. } if matches!(index, 0x6a | 0x76 | 0x82))
     });
     if !has_wvp {
         return None;
     }
-    let p = pixel_name;
-    let v = vertex_name;
+    let (p, v) = (pixel_name, vertex_name);
 
     // Exclude exotic shaders that rely on custom UV scrolling, refraction,
     // water ripples, scope lenses, or procedural vertex deformation so they
     // stay on exact d3d9_sm3.
-    if p.contains("water")
-        || p.contains("refract")
-        || p.contains("distort")
-        || p.contains("scroll")
-        || p.contains("scope")
-        || p.contains("thermal")
-        || p.contains("nightvision")
-        || p.contains("sky")
-        || p.contains("cloud")
-        || p.contains("foliage")
-        || v.contains("foliage")
-        || v.contains("scroll")
-    {
+    const P_EXCL: &[&str] = &[
+        "water", "refract", "distort", "scroll", "scope", "thermal", "nightvision", "sky", "cloud",
+        "foliage",
+    ];
+    if P_EXCL.iter().any(|k| p.contains(k)) || v.contains("foliage") || v.contains("scroll") {
         return None;
     }
 
     let is_emissive = p.contains("emissive") || p.starts_with("glow_") || p.contains("_glow_");
-    let is_unlit = p.starts_with("unlit")
-        || p.starts_with("vertcol_")
-        || p.starts_with("effect_")
+    let is_unlit = ["unlit", "vertcol_", "effect_"].iter().any(|k| p.starts_with(k))
         || v.starts_with("unlit")
         || v.starts_with("vertcol_");
     let is_decal = p.contains("decal") || p.contains("blend");
 
-    let is_lit_probe_or_dyn = p.starts_with("lp_")
-        || p.starts_with("pimp_shader_lprobe_")
-        || p.starts_with("pimp_shader_lpoint_")
-        || p.starts_with("l_sm_")
-        || p.starts_with("l_hsm_")
-        || p.starts_with("l_spot_")
-        || p.starts_with("l_omni_")
-        || p.starts_with("l_r0")
-        || p.starts_with("l_b0")
-        || p.starts_with("l_t0")
-        || v.starts_with("lp_")
-        || v.starts_with("pimp_shader_lprobe_")
-        || v.starts_with("pimp_shader_lpoint_");
-
+    const P_LIT_PROBE: &[&str] = &[
+        "lp_", "pimp_shader_lprobe_", "pimp_shader_lpoint_", "l_sm_", "l_hsm_", "l_spot_",
+        "l_omni_", "l_r0", "l_b0", "l_t0",
+    ];
+    const V_LIT_PROBE: &[&str] = &["lp_", "pimp_shader_lprobe_", "pimp_shader_lpoint_"];
+    let is_lit_probe_or_dyn = P_LIT_PROBE.iter().any(|k| p.starts_with(k))
+        || V_LIT_PROBE.iter().any(|k| v.starts_with(k));
     let is_lit_world = p.starts_with("lm_") || v.starts_with("lm_");
 
     let mat_2d_count = abi
@@ -222,63 +119,38 @@ pub fn classify_uber_class(
                 && matches!(s.source, SamplerSource::MaterialTexture { .. })
         })
         .count();
-    let has_normal_hint =
-        p.contains("n0") || p.contains("_b0") || p.contains("bump") || mat_2d_count >= 2;
-    let has_spec_hint = p.contains("s0") || p.contains("spec") || mat_2d_count >= 3;
+    let has_normal = p.contains("n0") || p.contains("_b0") || p.contains("bump") || mat_2d_count >= 2;
+    let has_spec = p.contains("s0") || p.contains("spec") || mat_2d_count >= 3;
 
+    let pick_lit = |base, norm, spec| {
+        if has_normal && has_spec { spec } else if has_normal { norm } else { base }
+    };
+    use UberClass::*;
     match vertex_type {
         asset_iw4::vertex_decl::WORLD_VERTEX_TYPE => {
-            if is_emissive {
-                Some(UberClass::EmissiveWorld)
-            } else if is_unlit {
-                Some(UberClass::UnlitWorld)
-            } else if is_lit_world {
-                if is_decal {
-                    Some(UberClass::LitWorldDecal)
-                } else if has_normal_hint && has_spec_hint {
-                    Some(UberClass::LitWorldLightmapNormalSpec)
-                } else if has_normal_hint {
-                    Some(UberClass::LitWorldLightmapNormal)
+            if is_emissive { Some(EmissiveWorld) }
+            else if is_unlit { Some(UnlitWorld) }
+            else if is_lit_world {
+                Some(if is_decal {
+                    LitWorldDecal
                 } else {
-                    Some(UberClass::LitWorldLightmap)
-                }
-            } else {
-                None
-            }
+                    pick_lit(LitWorldLightmap, LitWorldLightmapNormal, LitWorldLightmapNormalSpec)
+                })
+            } else { None }
         }
         asset_iw4::vertex_decl::PACKED_VERTEX_TYPE => {
-            if is_emissive {
-                Some(UberClass::EmissivePacked)
-            } else if is_unlit {
-                Some(UberClass::UnlitPacked)
-            } else if is_lit_probe_or_dyn {
-                if has_normal_hint && has_spec_hint {
-                    Some(UberClass::LitPackedProbeNormalSpec)
-                } else if has_normal_hint {
-                    Some(UberClass::LitPackedProbeNormal)
-                } else {
-                    Some(UberClass::LitPackedProbe)
-                }
-            } else {
-                None
-            }
+            if is_emissive { Some(EmissivePacked) }
+            else if is_unlit { Some(UnlitPacked) }
+            else if is_lit_probe_or_dyn {
+                Some(pick_lit(LitPackedProbe, LitPackedProbeNormal, LitPackedProbeNormalSpec))
+            } else { None }
         }
         asset_iw4::vertex_decl::STATICMODELCACHE_VERTEX_TYPE => {
-            if is_emissive {
-                Some(UberClass::EmissiveCached)
-            } else if is_unlit {
-                Some(UberClass::UnlitCached)
-            } else if is_lit_probe_or_dyn {
-                if has_normal_hint && has_spec_hint {
-                    Some(UberClass::LitCachedProbeNormalSpec)
-                } else if has_normal_hint {
-                    Some(UberClass::LitCachedProbeNormal)
-                } else {
-                    Some(UberClass::LitCachedProbe)
-                }
-            } else {
-                None
-            }
+            if is_emissive { Some(EmissiveCached) }
+            else if is_unlit { Some(UnlitCached) }
+            else if is_lit_probe_or_dyn {
+                Some(pick_lit(LitCachedProbe, LitCachedProbeNormal, LitCachedProbeNormalSpec))
+            } else { None }
         }
         _ => None,
     }
@@ -360,179 +232,87 @@ fn uber_apply_fog(base: u32, world_pos: vec3<f32>, rgb: vec3<f32>) -> vec3<f32> 
 }
 "#;
 
-const UBER_ENTRYPOINTS: &str = r#"
-@fragment
-fn sm3_fragment_main(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    return uber_shade(in);
-}
-
-@fragment
-fn sm3_fragment_main_atest0(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    let c = uber_shade(in);
-    if (c.a <= 0.0) { discard; }
-    return c;
-}
-
-@fragment
-fn sm3_fragment_main_atest1(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    let c = uber_shade(in);
-    if (c.a >= (128.0 / 255.0)) { discard; }
-    return c;
-}
-
-@fragment
-fn sm3_fragment_main_atest2(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    let c = uber_shade(in);
-    if (c.a < (128.0 / 255.0)) { discard; }
-    return c;
-}
-
-@fragment
-fn sm3_fragment_main_atest3(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    let c = uber_shade(in);
-    if (c.a < 1.0) { discard; }
-    return c;
-}
-
-@fragment
-fn sm3_fragment_main_effect_depth(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    return uber_shade(in);
-}
-
-@fragment
-fn sm3_fragment_main_atest0_effect_depth(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    let c = uber_shade(in);
-    if (c.a <= 0.0) { discard; }
-    return c;
-}
-
-@fragment
-fn sm3_fragment_main_atest1_effect_depth(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    let c = uber_shade(in);
-    if (c.a >= (128.0 / 255.0)) { discard; }
-    return c;
-}
-
-@fragment
-fn sm3_fragment_main_atest2_effect_depth(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    let c = uber_shade(in);
-    if (c.a < (128.0 / 255.0)) { discard; }
-    return c;
-}
-
-@fragment
-fn sm3_fragment_main_atest3_effect_depth(in: Sm3Varyings) -> @location(0) vec4<f32> {
-    let c = uber_shade(in);
-    if (c.a < 1.0) { discard; }
-    return c;
-}
-"#;
-
-fn build_uber_wgsl(class: UberClass) -> String {
-    let vs = match class.vertex_kind() {
-        UberVertexKind::Packed => {
-            r#"
-@vertex
-fn sm3_vertex_main(
-    @location(0) pos: vec4<f32>,
-    @location(1) color: vec4<f32>,
-    @location(2) uv_packed: vec4<u32>,
-    @location(3) normal_packed: vec4<u32>,
-    @location(4) tangent_packed: vec4<u32>,
-    @builtin(instance_index) sm3_constant_base: u32,
-) -> Sm3Varyings {
-    var out: Sm3Varyings;
-    out.position = transform_clip(sm3_constant_base, pos.xyz);
-    out.uv = vec4<f32>(unpack_iw_uv(uv_packed), 0.0, 0.0);
-    out.color = color;
-    let n = unpack_iw_unit_vec(normal_packed);
-    let t = unpack_iw_unit_vec(tangent_packed);
-    out.world_normal = vec4<f32>(transform_world_dir(sm3_constant_base, n.xyz), 0.0);
-    out.world_tangent = vec4<f32>(transform_world_dir(sm3_constant_base, t.xyz), t.w);
-    out.world_pos = vec4<f32>(transform_world_pos(sm3_constant_base, pos.xyz), 1.0);
-    out.sm3_constant_base = sm3_constant_base;
-    return out;
-}
-"#
+fn uber_entrypoints() -> String {
+    const ATEST: [(&str, Option<&str>); 5] = [
+        ("", None),
+        ("_atest0", Some("c.a <= 0.0")),
+        ("_atest1", Some("c.a >= (128.0 / 255.0)")),
+        ("_atest2", Some("c.a < (128.0 / 255.0)")),
+        ("_atest3", Some("c.a < 1.0")),
+    ];
+    let mut out = String::new();
+    for suffix in ["", "_effect_depth"] {
+        for (name, cond) in ATEST {
+            out.push_str(&format!(
+                "\n@fragment\nfn sm3_fragment_main{name}{suffix}(in: Sm3Varyings) -> @location(0) vec4<f32> {{\n"
+            ));
+            match cond {
+                None => out.push_str("    return uber_shade(in);\n}\n"),
+                Some(c) => out.push_str(&format!(
+                    "    let c = uber_shade(in);\n    if ({c}) {{ discard; }}\n    return c;\n}}\n"
+                )),
+            }
         }
-        UberVertexKind::World => {
-            r#"
-@vertex
-fn sm3_vertex_main(
-    @location(0) pos: vec4<f32>,
-    @location(1) color: vec4<f32>,
-    @location(2) uv_lm: vec4<f32>,
-    @location(3) normal_packed: vec4<u32>,
-    @location(4) tangent_packed: vec4<u32>,
-    @builtin(instance_index) sm3_constant_base: u32,
-) -> Sm3Varyings {
-    var out: Sm3Varyings;
-    out.position = transform_clip(sm3_constant_base, pos.xyz);
-    out.uv = uv_lm;
-    out.color = color;
-    let n = unpack_iw_unit_vec(normal_packed);
-    let t = unpack_iw_unit_vec(tangent_packed);
-    out.world_normal = vec4<f32>(transform_world_dir(sm3_constant_base, n.xyz), 0.0);
-    out.world_tangent = vec4<f32>(transform_world_dir(sm3_constant_base, t.xyz), t.w);
-    out.world_pos = vec4<f32>(transform_world_pos(sm3_constant_base, pos.xyz), 1.0);
-    out.sm3_constant_base = sm3_constant_base;
-    return out;
+    }
+    out
 }
-"#
-        }
-        UberVertexKind::Cached => {
-            r#"
-@vertex
-fn sm3_vertex_main(
-    @location(0) pos: vec3<f32>,
-    @location(1) color: vec4<f32>,
-    @location(2) uv_packed: vec4<u32>,
-    @location(3) normal_packed: vec4<u32>,
-    @location(4) tangent_packed: vec4<u32>,
-    @builtin(instance_index) sm3_constant_base: u32,
-) -> Sm3Varyings {
-    var out: Sm3Varyings;
-    out.position = transform_clip(sm3_constant_base, pos);
-    out.uv = vec4<f32>(unpack_iw_uv(uv_packed), 0.0, 0.0);
-    out.color = color;
-    let n = unpack_iw_unit_vec(normal_packed);
-    let t = unpack_iw_unit_vec(tangent_packed);
-    out.world_normal = vec4<f32>(transform_world_dir(sm3_constant_base, n.xyz), 0.0);
-    out.world_tangent = vec4<f32>(transform_world_dir(sm3_constant_base, t.xyz), t.w);
-    out.world_pos = vec4<f32>(transform_world_pos(sm3_constant_base, pos), 1.0);
-    out.sm3_constant_base = sm3_constant_base;
-    return out;
-}
-"#
-        }
+
+fn build_uber_vertex(kind: UberVertexKind) -> String {
+    let (pos_ty, pos_xyz, uv_decl, uv_expr) = match kind {
+        UberVertexKind::Packed => ("vec4<f32>", "pos.xyz", "uv_packed: vec4<u32>", "vec4<f32>(unpack_iw_uv(uv_packed), 0.0, 0.0)"),
+        UberVertexKind::World => ("vec4<f32>", "pos.xyz", "uv_lm: vec4<f32>", "uv_lm"),
+        UberVertexKind::Cached => ("vec3<f32>", "pos", "uv_packed: vec4<u32>", "vec4<f32>(unpack_iw_uv(uv_packed), 0.0, 0.0)"),
     };
+    format!(
+        r#"
+@vertex
+fn sm3_vertex_main(
+    @location(0) pos: {pos_ty},
+    @location(1) color: vec4<f32>,
+    @location(2) {uv_decl},
+    @location(3) normal_packed: vec4<u32>,
+    @location(4) tangent_packed: vec4<u32>,
+    @builtin(instance_index) sm3_constant_base: u32,
+) -> Sm3Varyings {{
+    var out: Sm3Varyings;
+    out.position = transform_clip(sm3_constant_base, {pos_xyz});
+    out.uv = {uv_expr};
+    out.color = color;
+    let n = unpack_iw_unit_vec(normal_packed);
+    let t = unpack_iw_unit_vec(tangent_packed);
+    out.world_normal = vec4<f32>(transform_world_dir(sm3_constant_base, n.xyz), 0.0);
+    out.world_tangent = vec4<f32>(transform_world_dir(sm3_constant_base, t.xyz), t.w);
+    out.world_pos = vec4<f32>(transform_world_pos(sm3_constant_base, {pos_xyz}), 1.0);
+    out.sm3_constant_base = sm3_constant_base;
+    return out;
+}}
+"#
+    )
+}
 
-    let fs_body = if class.is_emissive() {
-        r#"
-fn uber_shade(in: Sm3Varyings) -> vec4<f32> {
-    let base = in.sm3_constant_base;
-    let map_xy = bitcast<u32>(sm3_constants.c[base + 15u].x);
-    let color_slot = map_xy & 0xFFFFu;
-    let albedo = select(vec4<f32>(1.0), uber_sample_2d(base, color_slot, in.uv.xy), color_slot != 0xFFFFu);
-    let rgb = uber_apply_fog(base, in.world_pos.xyz, albedo.rgb * in.color.rgb);
-    return vec4<f32>(rgb, albedo.a * in.color.a);
-}
-"#
-    } else if class.is_unlit() {
-        r#"
-fn uber_shade(in: Sm3Varyings) -> vec4<f32> {
-    let base = in.sm3_constant_base;
-    let map_xy = bitcast<u32>(sm3_constants.c[base + 15u].x);
-    let color_slot = map_xy & 0xFFFFu;
-    let albedo = select(vec4<f32>(1.0), uber_sample_2d(base, color_slot, in.uv.xy), color_slot != 0xFFFFu);
-    let mat_col = sm3_constants.c[base + 14u];
-    let rgb = uber_apply_fog(base, in.world_pos.xyz, albedo.rgb * in.color.rgb * mat_col.rgb);
-    return vec4<f32>(rgb, albedo.a * in.color.a * mat_col.a);
-}
-"#
-    } else if class.is_world_lightmap() {
-        let normal_code = if class.uses_normal_map() {
+fn build_uber_shade(class: UberClass) -> String {
+    if class.is_emissive() || class.is_unlit() {
+        let (mat_decl, rgb_mul, a_mul) = if class.is_unlit() {
+            ("\n    let mat_col = sm3_constants.c[base + 14u];", " * mat_col.rgb", " * mat_col.a")
+        } else {
+            ("", "", "")
+        };
+        return format!(
             r#"
+fn uber_shade(in: Sm3Varyings) -> vec4<f32> {{
+    let base = in.sm3_constant_base;
+    let map_xy = bitcast<u32>(sm3_constants.c[base + 15u].x);
+    let color_slot = map_xy & 0xFFFFu;
+    let albedo = select(vec4<f32>(1.0), uber_sample_2d(base, color_slot, in.uv.xy), color_slot != 0xFFFFu);{mat_decl}
+    let rgb = uber_apply_fog(base, in.world_pos.xyz, albedo.rgb * in.color.rgb{rgb_mul});
+    return vec4<f32>(rgb, albedo.a * in.color.a{a_mul});
+}}
+"#
+        );
+    }
+
+    let normal_code = if class.uses_normal_map() {
+        r#"
     var N = normalize(in.world_normal.xyz);
     if (normal_slot != 0xFFFFu) {
         let ns = uber_sample_2d(base, normal_slot, in.uv.xy);
@@ -544,139 +324,56 @@ fn uber_shade(in: Sm3Varyings) -> vec4<f32> {
         N = normalize(T * nx + B * ny + N * nz);
     }
 "#
-        } else {
-            r#"
-    let N = normalize(in.world_normal.xyz);
-"#
-        };
-        let spec_code = if class.uses_spec_map() {
+    } else {
+        "\n    let N = normalize(in.world_normal.xyz);\n"
+    };
+
+    let world = class.is_world_lightmap();
+    let spec_code = if class.uses_spec_map() {
+        let env_scale = if world { "0.25" } else { "0.30" };
+        format!(
             r#"
     var spec_rgb = vec3<f32>(0.0);
-    if (spec_slot != 0xFFFFu) {
+    if (spec_slot != 0xFFFFu) {{
         let sp = uber_sample_2d(base, spec_slot, in.uv.xy);
         let V = normalize(-in.world_pos.xyz + vec3<f32>(0.0, 0.0, 1e-5));
         let H = normalize(sun_dir + V);
         let gloss = mix(8.0, 64.0, sp.a);
         let spec_pow = pow(max(dot(N, H), 0.0), gloss);
         spec_rgb = sp.rgb * sun_spec * spec_pow * sun_vis;
-        if (probe_slot != 0xFFFFu) {
+        if (probe_slot != 0xFFFFu) {{
             let pw = uber_slot_word(base, probe_slot);
             let R = reflect(-V, N);
             let env = textureSample(sm3_textures_cube[pw & 0xFFFFu], sm3_samplers[pw >> 16u], R).rgb;
-            spec_rgb = spec_rgb + env * sp.rgb * 0.25;
-        }
-    }
-"#
-        } else {
-            r#"
-    let spec_rgb = vec3<f32>(0.0);
-"#
-        };
-        return format!(
-            "{UBER_HEADER}{vs}
-fn uber_shade(in: Sm3Varyings) -> vec4<f32> {{
-    let base = in.sm3_constant_base;
-    let map0 = bitcast<u32>(sm3_constants.c[base + 15u].x);
-    let map1 = bitcast<u32>(sm3_constants.c[base + 15u].y);
-    let map2 = bitcast<u32>(sm3_constants.c[base + 15u].z);
-    let map3 = bitcast<u32>(sm3_constants.c[base + 15u].w);
-    let color_slot = map0 & 0xFFFFu;
-    let normal_slot = map0 >> 16u;
-    let spec_slot = map1 & 0xFFFFu;
-    let lm_prim_slot = map1 >> 16u;
-    let lm_sec_slot = map2 & 0xFFFFu;
-    let probe_slot = map3 & 0xFFFFu;
-
-    let albedo = select(vec4<f32>(1.0), uber_sample_2d(base, color_slot, in.uv.xy), color_slot != 0xFFFFu);
-{normal_code}
-    let sun_dir = normalize(sm3_constants.c[base + 8u].xyz + vec3<f32>(0.0, 0.0, 1e-5));
-    let sun_diff = sm3_constants.c[base + 9u].rgb;
-    let sun_spec = sm3_constants.c[base + 10u].rgb;
-
-    var ambient_gi = vec3<f32>(0.35);
-    if (lm_prim_slot != 0xFFFFu) {{
-        ambient_gi = uber_sample_2d(base, lm_prim_slot, in.uv.zw).rgb;
+            spec_rgb = spec_rgb + env * sp.rgb * {env_scale};
+        }}
     }}
+"#
+        )
+    } else {
+        "\n    let spec_rgb = vec3<f32>(0.0);\n".to_owned()
+    };
+
+    let (gi_slots, gi_code) = if world {
+        (
+            "    let lm_prim_slot = map1 >> 16u;\n    let lm_sec_slot = map2 & 0xFFFFu;",
+            r#"    var ambient_gi = vec3<f32>(0.35);
+    if (lm_prim_slot != 0xFFFFu) {
+        ambient_gi = uber_sample_2d(base, lm_prim_slot, in.uv.zw).rgb;
+    }
     var sun_vis = 1.0;
-    if (lm_sec_slot != 0xFFFFu) {{
+    if (lm_sec_slot != 0xFFFFu) {
         let lm_sec = uber_sample_2d(base, lm_sec_slot, in.uv.zw);
         sun_vis = lm_sec.a;
         ambient_gi = ambient_gi + lm_sec.rgb * 0.25;
-    }}
-    let ndotl = max(dot(N, sun_dir), 0.0);
-{spec_code}
-    let lit = albedo.rgb * in.color.rgb * (ambient_gi + sun_diff * ndotl * sun_vis) + spec_rgb;
-    let final_rgb = uber_apply_fog(base, in.world_pos.xyz, lit);
-    return vec4<f32>(final_rgb, albedo.a * in.color.a);
-}}
-{UBER_ENTRYPOINTS}"
-        );
+    }"#,
+        )
     } else {
-        // Model / weapon / static-model 3D lightprobe volume shader
-        let normal_code = if class.uses_normal_map() {
-            r#"
-    var N = normalize(in.world_normal.xyz);
-    if (normal_slot != 0xFFFFu) {
-        let ns = uber_sample_2d(base, normal_slot, in.uv.xy);
-        let nx = select(ns.r, ns.a, ns.a < 0.999) * 2.0 - 1.0;
-        let ny = ns.g * 2.0 - 1.0;
-        let nz = sqrt(max(1.0 - nx * nx - ny * ny, 0.0001));
-        let T = normalize(in.world_tangent.xyz);
-        let B = cross(N, T) * in.world_tangent.w;
-        N = normalize(T * nx + B * ny + N * nz);
-    }
-"#
-        } else {
-            r#"
-    let N = normalize(in.world_normal.xyz);
-"#
-        };
-        let spec_code = if class.uses_spec_map() {
-            r#"
-    var spec_rgb = vec3<f32>(0.0);
-    if (spec_slot != 0xFFFFu) {
-        let sp = uber_sample_2d(base, spec_slot, in.uv.xy);
-        let V = normalize(-in.world_pos.xyz + vec3<f32>(0.0, 0.0, 1e-5));
-        let H = normalize(sun_dir + V);
-        let gloss = mix(8.0, 64.0, sp.a);
-        let spec_pow = pow(max(dot(N, H), 0.0), gloss);
-        spec_rgb = sp.rgb * sun_spec * spec_pow * sun_vis;
-        if (probe_slot != 0xFFFFu) {
-            let pw = uber_slot_word(base, probe_slot);
-            let R = reflect(-V, N);
-            let env = textureSample(sm3_textures_cube[pw & 0xFFFFu], sm3_samplers[pw >> 16u], R).rgb;
-            spec_rgb = spec_rgb + env * sp.rgb * 0.30;
-        }
-    }
-"#
-        } else {
-            r#"
-    let spec_rgb = vec3<f32>(0.0);
-"#
-        };
-        return format!(
-            "{UBER_HEADER}{vs}
-fn uber_shade(in: Sm3Varyings) -> vec4<f32> {{
-    let base = in.sm3_constant_base;
-    let map0 = bitcast<u32>(sm3_constants.c[base + 15u].x);
-    let map1 = bitcast<u32>(sm3_constants.c[base + 15u].y);
-    let map2 = bitcast<u32>(sm3_constants.c[base + 15u].z);
-    let map3 = bitcast<u32>(sm3_constants.c[base + 15u].w);
-    let color_slot = map0 & 0xFFFFu;
-    let normal_slot = map0 >> 16u;
-    let spec_slot = map1 & 0xFFFFu;
-    let ml3d_slot = map2 >> 16u;
-    let probe_slot = map3 & 0xFFFFu;
-
-    let albedo = select(vec4<f32>(1.0), uber_sample_2d(base, color_slot, in.uv.xy), color_slot != 0xFFFFu);
-{normal_code}
-    let sun_dir = normalize(sm3_constants.c[base + 8u].xyz + vec3<f32>(0.0, 0.0, 1e-5));
-    let sun_diff = sm3_constants.c[base + 9u].rgb;
-    let sun_spec = sm3_constants.c[base + 10u].rgb;
-
-    var ambient_gi = sm3_constants.c[base + 14u].rgb;
+        (
+            "    let ml3d_slot = map2 >> 16u;",
+            r#"    var ambient_gi = sm3_constants.c[base + 14u].rgb;
     var sun_vis = 1.0;
-    if (ml3d_slot != 0xFFFFu) {{
+    if (ml3d_slot != 0xFFFFu) {
         let mlw = uber_slot_word(base, ml3d_slot);
         let base_coords = sm3_constants.c[base + 12u].xyz;
         let lookup_scale = sm3_constants.c[base + 13u].xyz;
@@ -684,18 +381,48 @@ fn uber_shade(in: Sm3Varyings) -> vec4<f32> {{
         let sample3d = textureSample(sm3_textures_3d[mlw & 0xFFFFu], sm3_samplers[mlw >> 16u], luv);
         ambient_gi = sample3d.rgb;
         sun_vis = sample3d.a;
-    }}
+    }"#,
+        )
+    };
+
+    format!(
+        r#"
+fn uber_shade(in: Sm3Varyings) -> vec4<f32> {{
+    let base = in.sm3_constant_base;
+    let map0 = bitcast<u32>(sm3_constants.c[base + 15u].x);
+    let map1 = bitcast<u32>(sm3_constants.c[base + 15u].y);
+    let map2 = bitcast<u32>(sm3_constants.c[base + 15u].z);
+    let map3 = bitcast<u32>(sm3_constants.c[base + 15u].w);
+    let color_slot = map0 & 0xFFFFu;
+    let normal_slot = map0 >> 16u;
+    let spec_slot = map1 & 0xFFFFu;
+{gi_slots}
+    let probe_slot = map3 & 0xFFFFu;
+
+    let albedo = select(vec4<f32>(1.0), uber_sample_2d(base, color_slot, in.uv.xy), color_slot != 0xFFFFu);
+{normal_code}
+    let sun_dir = normalize(sm3_constants.c[base + 8u].xyz + vec3<f32>(0.0, 0.0, 1e-5));
+    let sun_diff = sm3_constants.c[base + 9u].rgb;
+    let sun_spec = sm3_constants.c[base + 10u].rgb;
+
+{gi_code}
     let ndotl = max(dot(N, sun_dir), 0.0);
 {spec_code}
     let lit = albedo.rgb * in.color.rgb * (ambient_gi + sun_diff * ndotl * sun_vis) + spec_rgb;
     let final_rgb = uber_apply_fog(base, in.world_pos.xyz, lit);
     return vec4<f32>(final_rgb, albedo.a * in.color.a);
 }}
-{UBER_ENTRYPOINTS}"
-        );
-    };
+"#
+    )
+}
 
-    format!("{UBER_HEADER}{vs}{fs_body}{UBER_ENTRYPOINTS}")
+fn build_uber_wgsl(class: UberClass) -> String {
+    format!(
+        "{UBER_HEADER}{}{}{}",
+        build_uber_vertex(class.vertex_kind()),
+        build_uber_shade(class),
+        uber_entrypoints()
+    )
 }
 
 pub fn uber_pass_wgsl(class: UberClass) -> Arc<PassWgsl> {

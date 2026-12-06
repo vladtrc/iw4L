@@ -74,6 +74,43 @@ pub struct Draw2dCmd {
     pub layer: u8,
 }
 
+impl Draw2dCmd {
+    pub(crate) fn stretch_pic(
+        rect: [f32; 4],
+        color: [f32; 4],
+        material: String,
+        material_namespace: asset_core::FamilyId,
+        provenance: Draw2dProvenance,
+        layer: u8,
+    ) -> Self {
+        Self {
+            x: rect[0],
+            y: rect[1],
+            w: rect[2],
+            h: rect[3],
+            s0: 0.0,
+            t0: 0.0,
+            s1: 1.0,
+            t1: 1.0,
+            color,
+            material,
+            material_namespace,
+            op: Draw2dOp::StretchPic,
+            provenance,
+            layer,
+        }
+    }
+}
+
+pub(crate) fn tessellate_single_font(
+    list: &Draw2dList,
+    font_name: &str,
+    font: &FontDef,
+) -> Vec<Draw2dQuad> {
+    let fonts = HashMap::from([(font_name.to_owned(), font)]);
+    tessellate_fonts(list, &fonts).0
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Draw2dList {
     pub cmds: Vec<Draw2dCmd>,

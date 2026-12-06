@@ -1,5 +1,3 @@
-#![allow(dead_code)]
-
 pub const RAW_FILE: usize = 16;
 
 pub const FONT: usize = 24;
@@ -105,7 +103,6 @@ pub const ATTACH_SCALES_OFF: usize = 108;
 pub const ATTACH_FLAGS_OFF: usize = 160;
 pub const ATTACH_MODEL_COUNT: usize = 16;
 pub const ATTACH_RETICLE_COUNT: usize = 8;
-
 
 pub const WEAPON_COMPLETE_HIDE_TAGS_OFF: usize = 0x0c;
 
@@ -390,11 +387,9 @@ pub const RELOAD_STATE_TIMER_ENTRY: usize = 12;
 pub const WEAPON_COMPLETE_RELOAD_OVERRIDE_COUNT_OFF: usize = 56;
 pub const WEAPON_COMPLETE_RELOAD_OVERRIDES_OFF: usize = 60;
 
-
 pub const MENU_LIST: usize = 12;
 pub const MENU_DEF: usize = 176;
 pub const MENU_DATA: usize = 212;
-pub const WINDOW_DEF: usize = 164;
 pub const ITEM_DEF: usize = 384;
 pub const EXPRESSION_SUPPORTING_DATA: usize = 24;
 pub const STATEMENT: usize = 80;
@@ -435,9 +430,6 @@ pub const SND_ALIAS_FLAGS_OFF: usize = 60;
 pub const SND_ALIAS_PROBABILITY_OFF: usize = 76;
 pub const SND_ALIAS_START_DELAY_OFF: usize = 88;
 pub const SND_ALIAS_VOLUME_FALLOFF_CURVE_OFF: usize = 92;
-pub const SND_ALIAS_ENVELOP_MIN_OFF: usize = 96;
-pub const SND_ALIAS_ENVELOP_MAX_OFF: usize = 100;
-pub const SND_ALIAS_ENVELOP_PERCENTAGE_OFF: usize = 104;
 pub const SND_ALIAS_SPEAKER_MAP_OFF: usize = 108;
 pub const SOUND_FILE: usize = 0xc;
 pub const SPEAKER_MAP: usize = 0x198;
@@ -566,7 +558,6 @@ pub const COLLISION_AABB_TREE: usize = 0x20;
 pub const CMODEL: usize = 0x48;
 pub const SMODEL_AABB_NODE: usize = 0x1c;
 pub const STAGE: usize = 0x14;
-pub const MAP_TRIGGERS: usize = 0x18;
 pub const TRIGGER_MODEL: usize = 8;
 pub const TRIGGER_HULL: usize = 0x20;
 pub const TRIGGER_SLAB: usize = 0x14;
@@ -580,11 +571,8 @@ pub const DYN_ENTITY_HINGE: usize = 0x2c;
 pub const GFX_WORLD: usize = 0x280;
 pub const GFX_SKY: usize = 0x10;
 
-pub const GFX_WORLD_DRAW: usize = 0x54;
-
 pub const GFX_WORLD_LIGHT_GRID_OFF: usize = 0xa4;
 
-pub const GFX_LIGHT_GRID: usize = 0x38;
 pub const GFX_CELL: usize = 0x30;
 pub const GFX_PORTAL: usize = 0x3c;
 pub const GFX_PORTAL_HULL_AXIS: usize = 0x24;

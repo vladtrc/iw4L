@@ -98,10 +98,9 @@ impl SunIndirect {
         device: &NativeDevice,
         encoder: &mut CommandEncoder,
     ) -> Option<SunIndirectViews<'a>> {
-        if !std::env::var("IW4L_GPU_SUN_CULL").is_ok_and(|value| value == "1")
-            || !device
-                .features()
-                .contains(Features::INDIRECT_FIRST_INSTANCE)
+        if !device
+            .features()
+            .contains(Features::INDIRECT_FIRST_INSTANCE)
         {
             return None;
         }

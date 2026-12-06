@@ -132,8 +132,8 @@ fn load_asset_body_observed(
         PixelShader | VertexShader => material::load_shader(s),
         VertexDecl => material::load_vertex_decl(s),
         PhysPreset => load_phys_preset(s),
-        PhysCollmap => material::load_phys_collmap(s, links),
-        XAnimParts => xanim::load_xanim(s, links),
+        PhysCollmap => model::load_phys_collmap(s, links),
+        XAnimParts => xanim::load_xanim_parts(s, links),
         XModel => model::load_xmodel(s, links),
         Fx => fx::load_fx(s, links),
         ComWorld => world::load_comworld(s),
@@ -474,56 +474,7 @@ pub(crate) fn asset_ptr_at_linked(
     load_asset_at_observed(s, ty, slot, links)
 }
 
-fn load_localize(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, s.layout(sz::LOCALIZE_ENTRY, 16))?;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    let value = follow_name_ptr(s, p, 0)?;
-    let name = follow_name_ptr(s, p, s.pointer_bytes())?;
-    if let (Some(name), Some(value)) = (name, value) {
-        let name = s.cstr(name)?;
-        let value = s.cstr_bytes(value)?;
-        links.capture_localize(name, value)?;
-    }
-    s.pop()
-}
-
-fn follow_name_ptr(s: &mut ZoneStream<'_>, p: Ptr, field: usize) -> Result<Option<Ptr>> {
-    s.follow_string(p, field)
-}
-
-fn load_font(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, s.layout(sz::FONT, 40))?;
-    let pixel_height = s.i32_at(p, s.layout(4, 8))?;
-    let glyph_count = s.i32_at(p, s.layout(8, 12))?.max(0) as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    let mut name_buf = [0u8; 128];
-    let name = copy_cstr_field(s, p, 0, &mut name_buf);
-
-    let fresh_mat = asset_ptr_at_linked(s, links, AssetType::Material, p.at(s.layout(12, 16)))?;
-    let mut mat_buf = [0u8; 128];
-    let material = copy_linked_material(s, links, p.at(s.layout(12, 16)), fresh_mat, &mut mat_buf);
-
-    let fresh_glow = asset_ptr_at_linked(s, links, AssetType::Material, p.at(s.layout(16, 24)))?;
-    let mut glow_buf = [0u8; 128];
-    let glow_material =
-        copy_linked_material(s, links, p.at(s.layout(16, 24)), fresh_glow, &mut glow_buf);
-
-    let glyphs_ptr = s.plain_array(p, s.layout(20, 32), 4, sz::GLYPH, glyph_count)?;
-    let glyphs = match glyphs_ptr {
-        Some(gp) if glyph_count > 0 => s.slice_at(gp, 0, glyph_count.saturating_mul(sz::GLYPH))?,
-        _ => &[],
-    };
-    links.capture_font(&FontCapture {
-        name,
-        pixel_height,
-        material,
-        glow_material,
-        glyphs,
-    })?;
-    s.pop()
-}
+crate::impl_fastfile_simple_loaders!(iw4);
 
 fn copy_cstr_field<'a>(s: &ZoneStream<'_>, p: Ptr, field: usize, buf: &'a mut [u8]) -> &'a str {
     let raw = match s.ptr_at(p, field) {
@@ -616,187 +567,238 @@ fn load_impact_fx(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Resu
     s.pop()
 }
 
-crate::raw_file_layout!(
-    ZoneStream<'_>,
-    Result,
-    Ptr,
-    sz::RAW_FILE,
-    XFILE_BLOCK_VIRTUAL
-);
-
-fn load_raw_file(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let RawFileFields {
-        parent: p,
-        compressed,
-        bytes,
-        data,
-        ..
-    } = RawFileFields::read(s)?;
-    if let Some(px) = data {
-        let raw = s.slice_at(px, 0, bytes).unwrap_or(&[]);
-        let name = match s.ptr_at(p, 0).ok() {
-            Some(ZonePtr::Offset(np)) => s.cstr(s.resolve_alias(np)).ok().unwrap_or(""),
-            _ => "",
-        };
-        if !name.is_empty() {
-            links.capture_raw_file(name, raw, compressed)?;
-        }
-    }
-    Ok(())
-}
-
-fn load_string_table(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, s.layout(sz::STRING_TABLE, 24))?;
-    let columns = s.i32_at(p, s.layout(4, 8))? as usize;
-    let rows = s.i32_at(p, s.layout(8, 12))? as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-
-    let cells = columns.saturating_mul(rows);
-
-    if let Some(arr) = s.follow_array(
-        p,
-        s.layout(12, 16),
-        4,
-        s.layout(sz::STRING_TABLE_CELL, 16),
-        cells,
-    )? {
-        for i in 0..cells {
-            s.follow_string(arr.at(i * s.layout(sz::STRING_TABLE_CELL, 16)), 0)?;
-        }
-    }
-    links.capture_string_table(s, p)?;
-    s.pop()
-}
-
-fn load_leaderboard_def(s: &mut ZoneStream<'_>) -> Result<()> {
-    let p = s.alloc_load(4, s.layout(sz::LEADERBOARD_DEF, 32))?;
-    let column_count = s.i32_at(p, s.layout(8, 12))?.max(0) as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    if s.begin_body(p.at(s.layout(20, 24)))? {
-        let columns = s.alloc_load(4, s.layout(sz::LB_COLUMN_DEF, 48) * column_count)?;
-        for index in 0..column_count {
-            let column = columns.at(index * s.layout(sz::LB_COLUMN_DEF, 48));
-            s.follow_string(column, 0)?;
-            s.follow_string(column, s.layout(16, 24))?;
-        }
-    }
-    s.pop()
-}
-
-fn load_structured_data_def_set(s: &mut ZoneStream<'_>) -> Result<()> {
-    let p = s.alloc_load(4, s.layout(sz::STRUCTURED_DATA_DEF_SET, 24))?;
-    let def_count = s.i32_at(p, s.layout(4, 8))?.max(0) as usize;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    if let Some(defs) = s.follow_array(
-        p,
-        s.layout(8, 16),
-        4,
-        s.layout(sz::STRUCTURED_DATA_DEF, 88),
-        def_count,
-    )? {
-        for index in 0..def_count {
-            load_structured_data_def(s, defs.at(index * s.layout(sz::STRUCTURED_DATA_DEF, 88)))?;
-        }
-    }
-    s.record_structured_data_def_set(p);
-    s.pop()
-}
-
-fn load_structured_data_def(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
-    let enum_count = s.i32_at(p, 8)?.max(0) as usize;
-    if let Some(enums) = s.follow_array(
-        p,
-        s.layout(12, 16),
-        4,
-        s.layout(sz::STRUCTURED_DATA_ENUM, 16),
-        enum_count,
-    )? {
-        for index in 0..enum_count {
-            let row = enums.at(index * s.layout(sz::STRUCTURED_DATA_ENUM, 16));
-            let entry_count = s.i32_at(row, 0)?.max(0) as usize;
-            if let Some(entries) = s.follow_array(
-                row,
-                8,
-                4,
-                s.layout(sz::STRUCTURED_DATA_ENUM_ENTRY, 16),
-                entry_count,
-            )? {
-                for entry_index in 0..entry_count {
-                    s.follow_string(
-                        entries.at(entry_index * s.layout(sz::STRUCTURED_DATA_ENUM_ENTRY, 16)),
-                        0,
-                    )?;
-                }
+/// Shared simple asset loaders (`RawFile`, `Localize`, `PhysPreset`, `StringTable`,
+/// `Font`, `Leaderboard`, `StructuredDataDef`) instantiated for IW4, IW5, and T5.
+#[macro_export]
+macro_rules! impl_fastfile_simple_loaders {
+    ($family:ident) => {
+        fn linked_name<'a>(s: &'a ZoneStream<'_>, p: Ptr) -> &'a str {
+            match s.ptr_at(p, 0).ok() {
+                Some(ZonePtr::Offset(np)) => s.cstr(s.resolve_alias(np)).ok().unwrap_or(""),
+                _ => "",
             }
         }
-    }
 
-    let struct_count = s.i32_at(p, s.layout(16, 24))?.max(0) as usize;
-    if let Some(structs) = s.follow_array(
-        p,
-        s.layout(20, 32),
-        4,
-        s.layout(sz::STRUCTURED_DATA_STRUCT, 24),
-        struct_count,
-    )? {
-        for index in 0..struct_count {
-            let row = structs.at(index * s.layout(sz::STRUCTURED_DATA_STRUCT, 24));
-            let property_count = s.i32_at(row, 0)?.max(0) as usize;
-            if let Some(properties) = s.follow_array(
-                row,
-                s.layout(4, 8),
-                4,
-                s.layout(sz::STRUCTURED_DATA_STRUCT_PROPERTY, 24),
-                property_count,
-            )? {
-                for property_index in 0..property_count {
-                    s.follow_string(
-                        properties
-                            .at(property_index * s.layout(sz::STRUCTURED_DATA_STRUCT_PROPERTY, 24)),
-                        0,
-                    )?;
+        $crate::fastfile_iw_t5!(
+            $family,
+            { $crate::raw_file_layout!(ZoneStream<'_>, Result, Ptr, sz::RAW_FILE, XFILE_BLOCK_VIRTUAL); },
+            {
+                $crate::zone_struct! {
+                    #[family(t5)]
+                    struct RawFileFields {
+                        stream: ZoneStream<'_>,
+                        result: Result,
+                        pointer: Ptr,
+                        header(s, p, 4, sz::RAW_FILE);
+                        bytes: usize = (s.i32_at(p, 4)?.max(0) as usize).saturating_add(1);
+                        #[block(XFILE_BLOCK_VIRTUAL)]
+                        {
+                            #[string(0)] _name: Option<Ptr>;
+                            #[custom({
+                                if s.begin_body(p.at(8))? {
+                                    let body = s.alloc_load(1, bytes)?;
+                                    s.fixup_slot(p.at(8), body)?;
+                                    Some(body)
+                                } else {
+                                    match s.ptr_at(p, 8)? { ZonePtr::Offset(q) => Some(q), _ => None }
+                                }
+                            })] data: Option<Ptr>;
+                        }
+                    }
                 }
             }
+        );
+
+        pub(super) fn load_raw_file(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
+            $crate::fastfile_walk_stage!($family, s, "raw_file");
+            let fields = RawFileFields::read(s)?;
+            if let Some(px) = fields.data {
+                let raw = s.slice_at(px, 0, fields.bytes).unwrap_or(&[]);
+                let name = linked_name(s, fields.parent);
+                if !name.is_empty() {
+                    let compressed = $crate::fastfile_iw_t5!($family, { fields.compressed }, { false });
+                    links.capture_raw_file(name, raw, compressed)?;
+                }
+            }
+            Ok(())
         }
-    }
 
-    let indexed_count = s.i32_at(p, s.layout(24, 40))?.max(0) as usize;
-    s.plain_array(
-        p,
-        s.layout(28, 48),
-        4,
-        sz::STRUCTURED_DATA_ARRAY,
-        indexed_count,
-    )?;
-    let enumed_count = s.i32_at(p, s.layout(32, 56))?.max(0) as usize;
-    s.plain_array(
-        p,
-        s.layout(36, 64),
-        4,
-        sz::STRUCTURED_DATA_ARRAY,
-        enumed_count,
-    )?;
-    Ok(())
-}
+        pub(super) fn load_localize(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
+            $crate::fastfile_walk_stage!($family, s, "localize");
+            let p = s.alloc_load(4, $crate::fastfile_layout!($family, s, sz::LOCALIZE_ENTRY, 16))?;
+            s.push(XFILE_BLOCK_VIRTUAL)?;
+            let value = s.follow_string(p, 0)?;
+            let name = s.follow_string(p, $crate::fastfile_layout!($family, s, 4, 8))?;
+            if let (Some(name), Some(value)) = (name, value) {
+                links.capture_localize(s.cstr(name)?, s.cstr_bytes(value)?)?;
+            }
+            s.pop()
+        }
 
-fn load_phys_preset(s: &mut ZoneStream<'_>) -> Result<()> {
-    let p = s.alloc_load(4, s.layout(sz::PHYS_PRESET, 56))?;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    let name = s.follow_string(p, 0)?;
+        pub(super) fn load_phys_preset(s: &mut ZoneStream<'_>) -> Result<()> {
+            $crate::fastfile_walk_stage!($family, s, "phys_preset");
+            let size = $crate::fastfile_family!($family, { s.layout(sz::PHYS_PRESET, 56) }, { s.layout(sz::PHYS_PRESET, 80) }, { sz::PHYS_PRESET });
+            let p = s.alloc_load(4, size)?;
+            s.push(XFILE_BLOCK_VIRTUAL)?;
+            let name = s.follow_string(p, 0)?;
+            let snd_alias_prefix = s.follow_string(p, $crate::fastfile_layout!($family, s, 28, 32))?;
+            $crate::fastfile_iw4_other!(
+                $family,
+                { s.record_phys_preset(PhysPresetGeometry { header: p, name, snd_alias_prefix }); },
+                { let _ = (name, snd_alias_prefix); }
+            );
+            s.pop()
+        }
 
-    let snd_alias_prefix = s.follow_string(p, s.layout(28, 32))?;
-    s.record_phys_preset(PhysPresetGeometry {
-        header: p,
-        name,
-        snd_alias_prefix,
-    });
-    s.pop()
+        pub(super) fn load_string_table(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
+            $crate::fastfile_walk_stage!($family, s, "string_table");
+            let p = s.alloc_load(4, $crate::fastfile_layout!($family, s, sz::STRING_TABLE, 24))?;
+            let columns = s.i32_at(p, $crate::fastfile_layout!($family, s, 4, 8))?.max(0) as usize;
+            let rows = s.i32_at(p, $crate::fastfile_layout!($family, s, 8, 12))?.max(0) as usize;
+            let cells = columns.saturating_mul(rows);
+            s.push(XFILE_BLOCK_VIRTUAL)?;
+            follow_name(s, p, 0)?;
+            $crate::fastfile_iw_t5!(
+                $family,
+                {
+                    let cell = s.layout(sz::STRING_TABLE_CELL, 16);
+                    if let Some(arr) = s.follow_array(p, s.layout(12, 16), 4, cell, cells)? {
+                        for i in 0..cells { s.follow_string(arr.at(i * cell), 0)?; }
+                    }
+                },
+                {
+                    if let Some(arr) = always_array(s, p.at(sz::STRING_TABLE_VALUES_OFF), 4, sz::STRING_TABLE_CELL * cells)? {
+                        for i in 0..cells { s.follow_string(arr.at(i * sz::STRING_TABLE_CELL), 0)?; }
+                    }
+                    let _ = always_array(s, p.at(sz::STRING_TABLE_CELL_INDEX_OFF), 2, 2 * cells)?;
+                }
+            );
+            links.capture_string_table(s, p)?;
+            s.pop()
+        }
+
+        pub(super) fn load_font(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
+            $crate::fastfile_walk_stage!($family, s, "font");
+            let p = s.alloc_load(4, $crate::fastfile_layout!($family, s, sz::FONT, 40))?;
+            let glyph_off = $crate::fastfile_iw_t5!($family, { s.layout(8, 12) }, { sz::FONT_GLYPH_COUNT_OFF });
+            let glyph_count = s.i32_at(p, glyph_off)?.max(0) as usize;
+            s.push(XFILE_BLOCK_VIRTUAL)?;
+            follow_name(s, p, 0)?;
+            $crate::fastfile_family!(
+                $family,
+                {
+                    let pixel_height = s.i32_at(p, s.layout(4, 8))?;
+                    let (mut name_buf, mut mat_buf, mut glow_buf) = ([0u8; 128], [0u8; 128], [0u8; 128]);
+                    let name = copy_cstr_field(s, p, 0, &mut name_buf);
+                    let fresh_mat = asset_ptr_at_linked(s, links, AssetType::Material, p.at(s.layout(12, 16)))?;
+                    let material = copy_linked_material(s, links, p.at(s.layout(12, 16)), fresh_mat, &mut mat_buf);
+                    let fresh_glow = asset_ptr_at_linked(s, links, AssetType::Material, p.at(s.layout(16, 24)))?;
+                    let glow_material = copy_linked_material(s, links, p.at(s.layout(16, 24)), fresh_glow, &mut glow_buf);
+                    let glyphs_ptr = s.plain_array(p, s.layout(20, 32), 4, sz::GLYPH, glyph_count)?;
+                    let glyphs = match glyphs_ptr {
+                        Some(gp) if glyph_count > 0 => s.slice_at(gp, 0, glyph_count.saturating_mul(sz::GLYPH))?,
+                        _ => &[],
+                    };
+                    links.capture_font(&FontCapture { name, pixel_height, material, glow_material, glyphs })?;
+                },
+                {
+                    asset_ptr_at(s, links, AssetType::Material, p.at(s.layout(12, 16)))?;
+                    asset_ptr_at(s, links, AssetType::Material, p.at(s.layout(16, 24)))?;
+                    s.plain_array(p, s.layout(20, 32), 4, sz::GLYPH, glyph_count)?;
+                },
+                {
+                    asset_ptr_at(s, links, AssetType::Material, p.at(sz::FONT_MATERIAL_OFF))?;
+                    asset_ptr_at(s, links, AssetType::Material, p.at(sz::FONT_GLOW_MATERIAL_OFF))?;
+                    if s.begin_body(p.at(sz::FONT_GLYPHS_OFF))? { s.alloc_load(4, sz::FONT_GLYPH * glyph_count)?; }
+                }
+            );
+            s.pop()
+        }
+
+        $crate::fastfile_iw_t5!(
+            $family,
+            {
+                pub(super) fn load_leaderboard_def(s: &mut ZoneStream<'_>) -> Result<()> {
+                    $crate::fastfile_walk_stage!($family, s, "leaderboard");
+                    let (lb_size, col_size) = $crate::fastfile_iw4_other!(
+                        $family,
+                        { (s.layout(sz::LEADERBOARD_DEF, 32), s.layout(sz::LB_COLUMN_DEF, 48)) },
+                        { (s.layout(sz::LEADERBOARD_DEF, 40), s.layout(sz::LB_COLUMN_DEF, 56)) }
+                    );
+                    let p = s.alloc_load(4, lb_size)?;
+                    let column_count = s.i32_at(p, s.layout(8, 12))?.max(0) as usize;
+                    s.push(XFILE_BLOCK_VIRTUAL)?;
+                    follow_name(s, p, 0)?;
+                    if s.begin_body(p.at(s.layout(20, 24)))? {
+                        let stat_name = s.layout(16, 24);
+                        $crate::fastfile_walk_stage!($family, s, "leaderboard.columns");
+                        let columns = s.alloc_load(4, col_size * column_count)?;
+                        for index in 0..column_count {
+                            let column = columns.at(index * col_size);
+                            s.follow_string(column, 0)?;
+                            s.follow_string(column, stat_name)?;
+                        }
+                    }
+                    s.pop()
+                }
+
+                pub(super) fn load_structured_data_def_set(s: &mut ZoneStream<'_>) -> Result<()> {
+                    $crate::fastfile_walk_stage!($family, s, "structured_data");
+                    let p = s.alloc_load(4, s.layout(sz::STRUCTURED_DATA_DEF_SET, 24))?;
+                    let def_count = s.i32_at(p, s.layout(4, 8))?.max(0) as usize;
+                    s.push(XFILE_BLOCK_VIRTUAL)?;
+                    follow_name(s, p, 0)?;
+                    let def = s.layout(sz::STRUCTURED_DATA_DEF, 88);
+                    let defs = $crate::fastfile_iw4_other!(
+                        $family,
+                        { s.follow_array(p, s.layout(8, 16), 4, def, def_count)? },
+                        { if s.begin_body(p.at(s.layout(8, 16)))? { Some(s.alloc_load(4, def * def_count)?) } else { None } }
+                    );
+                    if let Some(defs) = defs {
+                        for index in 0..def_count { load_structured_data_def(s, defs.at(index * def))?; }
+                    }
+                    $crate::fastfile_iw4_other!($family, { s.record_structured_data_def_set(p); }, {});
+                    s.pop()
+                }
+
+                fn load_structured_data_def(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
+                    let load_arr = |s: &mut ZoneStream<'_>, parent: Ptr, off: usize, stride: usize, count: usize| -> Result<Option<Ptr>> {
+                        $crate::fastfile_iw4_other!(
+                            $family,
+                            { s.follow_array(parent, off, 4, stride, count) },
+                            { if s.begin_body(parent.at(off))? { Ok(Some(s.alloc_load(4, stride * count)?)) } else { Ok(None) } }
+                        )
+                    };
+                    let (enum_count, enum_row, entry) = (s.i32_at(p, 8)?.max(0) as usize, s.layout(sz::STRUCTURED_DATA_ENUM, 16), s.layout(sz::STRUCTURED_DATA_ENUM_ENTRY, 16));
+                    if let Some(enums) = load_arr(s, p, s.layout(12, 16), enum_row, enum_count)? {
+                        for i in 0..enum_count {
+                            let row = enums.at(i * enum_row);
+                            let n = s.i32_at(row, 0)?.max(0) as usize;
+                            if let Some(entries) = load_arr(s, row, 8, entry, n)? {
+                                for j in 0..n { s.follow_string(entries.at(j * entry), 0)?; }
+                            }
+                        }
+                    }
+                    let (struct_count, struct_row, prop) = (s.i32_at(p, s.layout(16, 24))?.max(0) as usize, s.layout(sz::STRUCTURED_DATA_STRUCT, 24), s.layout(sz::STRUCTURED_DATA_STRUCT_PROPERTY, 24));
+                    if let Some(structs) = load_arr(s, p, s.layout(20, 32), struct_row, struct_count)? {
+                        for i in 0..struct_count {
+                            let row = structs.at(i * struct_row);
+                            let n = s.i32_at(row, 0)?.max(0) as usize;
+                            if let Some(props) = load_arr(s, row, s.layout(4, 8), prop, n)? {
+                                for j in 0..n { s.follow_string(props.at(j * prop), 0)?; }
+                            }
+                        }
+                    }
+                    let indexed_count = s.i32_at(p, s.layout(24, 40))?.max(0) as usize;
+                    s.plain_array(p, s.layout(28, 48), 4, sz::STRUCTURED_DATA_ARRAY, indexed_count)?;
+                    let enumed_count = s.i32_at(p, s.layout(32, 56))?.max(0) as usize;
+                    s.plain_array(p, s.layout(36, 64), 4, sz::STRUCTURED_DATA_ARRAY, enumed_count)?;
+                    Ok(())
+                }
+            },
+            {}
+        );
+    };
 }
 
 /// Shared default capture hooks, using the consuming family’s wire types.

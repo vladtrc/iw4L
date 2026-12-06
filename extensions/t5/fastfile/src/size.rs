@@ -34,7 +34,6 @@ pub const VERTEX_SHADER: usize = 16;
 
 pub const MATERIAL: usize = 192;
 
-
 pub const MATERIAL_INFO_GAME_FLAGS_OFF: usize = 4;
 
 pub const MATERIAL_STATE_BITS_ENTRY_OFF: usize = 0x28;
@@ -172,7 +171,6 @@ pub const FX_EFFECT_DEF_ELEMS_OFF: usize = 28;
 pub const FX_ELEM_DEF: usize = 292;
 
 pub const FX_ELEM_ATLAS_OFF: usize = 0xac;
-pub const FX_ELEM_ATLAS_SIZE: usize = 8;
 pub const FX_ELEM_TYPE_OFF: usize = 184;
 pub const FX_ELEM_VEL_SAMPLES_OFF: usize = 188;
 pub const FX_ELEM_VIS_SAMPLES_OFF: usize = 192;
@@ -298,7 +296,6 @@ pub const GFX_PORTAL: usize = 68;
 pub const GFX_PORTAL_CELL_OFF: usize = 0x20;
 pub const GFX_PORTAL_VERTICES_OFF: usize = 0x24;
 pub const GFX_PORTAL_VERTEX_COUNT_OFF: usize = 0x28;
-pub const GFX_WORLD_DRAW: usize = 192;
 pub const GFX_REFLECTION_PROBE: usize = 24;
 pub const GFX_REFLECTION_PROBE_IMAGE_OFF: usize = 12;
 pub const GFX_REFLECTION_PROBE_VOLUMES_OFF: usize = 16;
@@ -306,7 +303,6 @@ pub const GFX_REFLECTION_PROBE_VOLUME_COUNT_OFF: usize = 20;
 pub const GFX_REFLECTION_PROBE_VOLUME_DATA: usize = 96;
 pub const GFX_LIGHTMAP_ARRAY: usize = 12;
 pub const GFX_WORLD_VERTEX: usize = 44;
-pub const GFX_LIGHT_GRID: usize = 56;
 pub const GFX_LIGHT_GRID_COLORS: usize = 168;
 pub const GFX_BRUSH_MODEL: usize = 60;
 pub const MATERIAL_MEMORY: usize = 8;
@@ -320,7 +316,6 @@ pub const GFX_LIGHT_REGION_HULL: usize = 80;
 pub const GFX_LIGHT_REGION_AXIS: usize = 20;
 
 pub const GFX_STATIC_MODEL_INST: usize = 40;
-pub const GFX_STATIC_MODEL_INST_LIGHTING_ORIGIN: usize = 0x18;
 pub const GFX_SURFACE: usize = 80;
 pub const GFX_SURFACE_MATERIAL_OFF: usize = 0x30;
 
@@ -347,7 +342,6 @@ pub const EMBLEM_LAYER: usize = 12;
 pub const EMBLEM_CATEGORY: usize = 8;
 pub const EMBLEM_ICON: usize = 40;
 pub const EMBLEM_BACKGROUND: usize = 24;
-pub const PATH_DATA: usize = 40;
 pub const PATH_DATA_OFF: usize = 4;
 pub const PATH_NODE: usize = 128;
 pub const PATH_NODE_TOTAL_LINK_COUNT_OFF: usize = 0x3e;
@@ -438,9 +432,6 @@ pub const SND_ALIAS_PITCH_MAX_OFF: usize = 52;
 pub const SND_ALIAS_DIST_MIN_OFF: usize = 56;
 pub const SND_ALIAS_DIST_MAX_OFF: usize = 58;
 pub const SND_ALIAS_PRIORITY_DISTANCE_OFF: usize = 60;
-pub const SND_ALIAS_ENVELOP_MIN_OFF: usize = 62;
-pub const SND_ALIAS_ENVELOP_MAX_OFF: usize = 64;
-pub const SND_ALIAS_ENVELOP_PERCENTAGE_OFF: usize = 66;
 pub const SND_ALIAS_PRIORITY_MIN_THRESHOLD_OFF: usize = 68;
 pub const SND_ALIAS_PRIORITY_MAX_THRESHOLD_OFF: usize = 69;
 pub const SND_ALIAS_PROBABILITY_OFF: usize = 70;
@@ -754,7 +745,6 @@ pub const FLAME_TABLE: usize = 476;
 pub const WEAPON_XANIM_COUNT: usize = 66;
 
 pub mod weap_anim {
-    pub const ROOT: usize = 0x0;
     pub const IDLE: usize = 0x1;
     pub const EMPTY_IDLE: usize = 0x2;
     pub const FIRE: usize = 0x3;
@@ -764,7 +754,6 @@ pub mod weap_anim {
     pub const MELEE: usize = 0x7;
     pub const MELEE_CHARGE: usize = 0x8;
     pub const RELOAD: usize = 0x9;
-    pub const RELOAD_RIGHT: usize = 0xA;
     pub const RELOAD_EMPTY: usize = 0xB;
     pub const RELOAD_START: usize = 0xC;
     pub const RELOAD_END: usize = 0xD;
@@ -810,7 +799,6 @@ pub const WEAPON_NOTETRACK_COUNT: usize = 20;
 
 pub const MENU_LIST: usize = 12;
 pub const MENU_DEF: usize = 400;
-pub const WINDOW_DEF: usize = 164;
 pub const ITEM_DEF: usize = 272;
 pub const EXPRESSION_RPN: usize = 12;
 pub const GENERIC_EVENT_HANDLER: usize = 12;

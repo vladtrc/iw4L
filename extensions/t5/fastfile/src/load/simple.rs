@@ -1,14 +1,9 @@
 use super::{AssetLinkSink, always_array, asset_ptr_at, follow_name};
 use crate::asset_type::AssetType;
 use crate::size as sz;
-use crate::zone::{MapEntsGeometry, Result, XFILE_BLOCK_VIRTUAL, ZonePtr, ZoneStream};
+use crate::zone::{MapEntsGeometry, Ptr, Result, XFILE_BLOCK_VIRTUAL, ZonePtr, ZoneStream};
 
-fn linked_name<'a>(s: &'a ZoneStream<'_>, p: crate::zone::Ptr) -> &'a str {
-    match s.ptr_at(p, 0).ok() {
-        Some(ZonePtr::Offset(np)) => s.cstr(s.resolve_alias(np)).ok().unwrap_or(""),
-        _ => "",
-    }
-}
+fastfile_iw4::impl_fastfile_simple_loaders!(t5);
 
 pub(super) fn load_ddl(s: &mut ZoneStream<'_>) -> Result<()> {
     let root = s.alloc_load(4, 8)?;
@@ -43,114 +38,6 @@ pub(super) fn load_ddl(s: &mut ZoneStream<'_>) -> Result<()> {
             }
         }
         slot = def.at(24);
-    }
-    s.pop()
-}
-
-pub(super) fn load_localize(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, sz::LOCALIZE_ENTRY)?;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    let value = s.follow_string(p, 0)?;
-    let name = s.follow_string(p, 4)?;
-    if let (Some(name), Some(value)) = (name, value) {
-        let name = s.cstr(name)?;
-        let value = s.cstr_bytes(value)?;
-        links.capture_localize(name, value)?;
-    }
-    s.pop()
-}
-
-fastfile_iw4::zone_struct! {
-    #[family(t5)]
-    struct RawFileFields {
-        stream: ZoneStream<'_>,
-        result: Result,
-        pointer: crate::zone::Ptr,
-        header(s, p, 4, sz::RAW_FILE);
-        bytes: usize = (s.i32_at(p, 4)?.max(0) as usize).saturating_add(1);
-        #[block(XFILE_BLOCK_VIRTUAL)]
-        {
-            #[string(0)] _name: Option<crate::zone::Ptr>;
-            #[custom({
-                if s.begin_body(p.at(8))? {
-                    let body = s.alloc_load(1, bytes)?;
-                    s.fixup_slot(p.at(8), body)?;
-                    Some(body)
-                } else {
-                    match s.ptr_at(p, 8)? {
-                        ZonePtr::Offset(q) => Some(q),
-                        _ => None,
-                    }
-                }
-            })] data: Option<crate::zone::Ptr>;
-        }
-    }
-}
-
-pub(super) fn load_raw_file(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let RawFileFields {
-        parent: p,
-        bytes,
-        data,
-        ..
-    } = RawFileFields::read(s)?;
-    if let Some(px) = data {
-        let raw = s.slice_at(px, 0, bytes).unwrap_or(&[]);
-        let name = linked_name(s, p);
-        if !name.is_empty() {
-            links.capture_raw_file(name, raw, false)?;
-        }
-    }
-    Ok(())
-}
-
-pub(super) fn load_phys_preset(s: &mut ZoneStream<'_>) -> Result<()> {
-    let p = s.alloc_load(4, sz::PHYS_PRESET)?;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    follow_name(s, p, 28)?;
-    s.pop()
-}
-
-pub(super) fn load_string_table(
-    s: &mut ZoneStream<'_>,
-    links: &mut dyn AssetLinkSink,
-) -> Result<()> {
-    let p = s.alloc_load(4, sz::STRING_TABLE)?;
-    let columns = s.i32_at(p, 4)?.max(0) as usize;
-    let rows = s.i32_at(p, 8)?.max(0) as usize;
-    let cells = columns.saturating_mul(rows);
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    if let Some(arr) = always_array(
-        s,
-        p.at(sz::STRING_TABLE_VALUES_OFF),
-        4,
-        sz::STRING_TABLE_CELL * cells,
-    )? {
-        for i in 0..cells {
-            s.follow_string(arr.at(i * sz::STRING_TABLE_CELL), 0)?;
-        }
-    }
-    let _ = always_array(s, p.at(sz::STRING_TABLE_CELL_INDEX_OFF), 2, 2 * cells)?;
-    links.capture_string_table(s, p)?;
-    s.pop()
-}
-
-pub(super) fn load_font(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, sz::FONT)?;
-    let glyph_count = s.i32_at(p, sz::FONT_GLYPH_COUNT_OFF)?.max(0) as usize;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    asset_ptr_at(s, links, AssetType::Material, p.at(sz::FONT_MATERIAL_OFF))?;
-    asset_ptr_at(
-        s,
-        links,
-        AssetType::Material,
-        p.at(sz::FONT_GLOW_MATERIAL_OFF),
-    )?;
-    if s.begin_body(p.at(sz::FONT_GLYPHS_OFF))? {
-        s.alloc_load(4, sz::FONT_GLYPH * glyph_count)?;
     }
     s.pop()
 }
