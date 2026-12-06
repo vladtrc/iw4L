@@ -1,428 +1,215 @@
+use crate::material::{t5_code_remap as code_remap, t5_tech_map as tech_map};
 use asset_material::material_catalog::{
     LinkKind, decode_reference_shader_argument as owned_shader_argument,
     read_material_state_bits as read_state_bits,
 };
 use asset_material::*;
+use ext_t5_fastfile::{AssetType as T5, NestedShaderKind, Ptr, ZoneStream};
 use fastfile_iw4::AssetType;
 
 pub trait NativeMaterialCatalog {
-    fn t5_loaded(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        ty: ext_t5_fastfile::AssetType,
-        slot: ext_t5_fastfile::Ptr,
-        insert_slot: Option<ext_t5_fastfile::Ptr>,
-    );
-    fn t5_alias(
-        &mut self,
-        ty: ext_t5_fastfile::AssetType,
-        slot: ext_t5_fastfile::Ptr,
-        target: ext_t5_fastfile::Ptr,
-    );
-    fn t5_nested_shader(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        kind: ext_t5_fastfile::NestedShaderKind,
-        slot: ext_t5_fastfile::Ptr,
-    );
-    fn t5_nested_shader_alias(
-        &mut self,
-        kind: ext_t5_fastfile::NestedShaderKind,
-        slot: ext_t5_fastfile::Ptr,
-        target: ext_t5_fastfile::Ptr,
-    );
-    fn t5_nested_vertex_decl(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        slot: ext_t5_fastfile::Ptr,
-    );
-    fn t5_nested_vertex_decl_alias(
-        &mut self,
-        slot: ext_t5_fastfile::Ptr,
-        target: ext_t5_fastfile::Ptr,
-    );
-    fn capture_image_t5(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        geometry: ext_t5_fastfile::GfxImageGeometry,
-    ) -> Option<usize>;
-    fn capture_material_t5(&mut self, s: &ext_t5_fastfile::ZoneStream<'_>) -> Option<usize>;
-    fn capture_technique_set_t5(&mut self, s: &ext_t5_fastfile::ZoneStream<'_>) -> Option<usize>;
-    fn capture_owned_technique_graph_t5(
-        &mut self,
-        geometry: ext_t5_fastfile::TechniqueSetGeometry,
-        graph: &ext_t5_fastfile::TechniqueGraphGeometry,
-    ) -> TechniqueTable;
-    fn capture_shader_t5(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        kind: AssetType,
-    ) -> Option<usize>;
-    fn capture_vertex_decl_t5(&mut self, s: &ext_t5_fastfile::ZoneStream<'_>) -> Option<usize>;
-    fn note_leftover_t5_arg(&mut self, raw: [u8; 8]);
+    fn t5_loaded(&mut self, s: &ZoneStream<'_>, ty: T5, slot: Ptr, insert_slot: Option<Ptr>);
+    fn t5_alias(&mut self, ty: T5, slot: Ptr, target: Ptr);
+    fn t5_nested_shader(&mut self, s: &ZoneStream<'_>, kind: NestedShaderKind, slot: Ptr);
+    fn t5_nested_shader_alias(&mut self, kind: NestedShaderKind, slot: Ptr, target: Ptr);
+    fn t5_nested_vertex_decl(&mut self, s: &ZoneStream<'_>, slot: Ptr);
+    fn t5_nested_vertex_decl_alias(&mut self, slot: Ptr, target: Ptr);
 }
 
 impl NativeMaterialCatalog for MaterialCatalog {
-    fn t5_loaded(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        ty: ext_t5_fastfile::AssetType,
-        slot: ext_t5_fastfile::Ptr,
-        insert_slot: Option<ext_t5_fastfile::Ptr>,
-    ) {
-        use ext_t5_fastfile::AssetType as T5;
-        let slot = link_address(slot);
-        let insert_slot = insert_slot.map(link_address);
+    fn t5_loaded(&mut self, s: &ZoneStream<'_>, ty: T5, slot: Ptr, insert_slot: Option<Ptr>) {
         let (map, index) = match ty {
             T5::Image => (
                 LinkKind::Image,
-                s.latest_image()
-                    .and_then(|geometry| self.capture_image_t5(s, geometry)),
+                s.latest_image().and_then(|g| {
+                    self.capture_native_image(g, |p| s.cstr(p).ok(), |o, l| s.source_slice(o, l).ok())
+                }),
             ),
-            T5::Material => (LinkKind::Material, self.capture_material_t5(s)),
-            T5::TechniqueSet => (LinkKind::Techset, self.capture_technique_set_t5(s)),
+            T5::Material => (LinkKind::Material, capture_material(self, s)),
+            T5::TechniqueSet => (LinkKind::Techset, capture_technique_set(self, s)),
             _ => return,
         };
-        bind_captured_material(self, map, slot, insert_slot, index);
+        bind_captured_material(self, map, link_address(slot), insert_slot.map(link_address), index);
     }
 
-    fn t5_alias(
-        &mut self,
-        ty: ext_t5_fastfile::AssetType,
-        slot: ext_t5_fastfile::Ptr,
-        target: ext_t5_fastfile::Ptr,
-    ) {
-        use ext_t5_fastfile::AssetType as T5;
-        let slot = link_address(slot);
-        let target = link_address(target);
+    fn t5_alias(&mut self, ty: T5, slot: Ptr, target: Ptr) {
         let map = match ty {
             T5::Image => LinkKind::Image,
             T5::Material => LinkKind::Material,
             T5::TechniqueSet => LinkKind::Techset,
             _ => return,
         };
-        bind_captured_material_alias(self, map, slot, target);
+        bind_captured_material_alias(self, map, link_address(slot), link_address(target));
     }
 
-    fn t5_nested_shader(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        kind: ext_t5_fastfile::NestedShaderKind,
-        slot: ext_t5_fastfile::Ptr,
-    ) {
-        let kind = match kind {
-            ext_t5_fastfile::NestedShaderKind::Vertex => AssetType::VertexShader,
-            ext_t5_fastfile::NestedShaderKind::Pixel => AssetType::PixelShader,
+    fn t5_nested_shader(&mut self, s: &ZoneStream<'_>, kind: NestedShaderKind, slot: Ptr) {
+        let (asset_kind, link_kind) = match kind {
+            NestedShaderKind::Vertex => (AssetType::VertexShader, LinkKind::VertexShader),
+            NestedShaderKind::Pixel => (AssetType::PixelShader, LinkKind::PixelShader),
         };
-        let Some(index) = self.capture_shader_t5(s, kind) else {
-            self.note_capture_gap();
-            return;
-        };
-        let links = match kind {
-            AssetType::VertexShader => LinkKind::VertexShader,
-            AssetType::PixelShader => LinkKind::PixelShader,
-            _ => return,
-        };
-        let slot = link_address(slot);
-        self.links_mut().bind_direct(links, slot, index);
-        if let Some(header) = s.latest_shader().and_then(|g| g.header) {
-            self.links_mut()
-                .bind_direct(links, link_address(header), index);
-        }
+        let index = capture_shader(self, s, asset_kind);
+        let header = s.latest_shader().and_then(|g| g.header).map(link_address);
+        bind_captured_material(self, link_kind, link_address(slot), header, index);
     }
 
-    fn t5_nested_shader_alias(
-        &mut self,
-        kind: ext_t5_fastfile::NestedShaderKind,
-        slot: ext_t5_fastfile::Ptr,
-        target: ext_t5_fastfile::Ptr,
-    ) {
+    fn t5_nested_shader_alias(&mut self, kind: NestedShaderKind, slot: Ptr, target: Ptr) {
         let links = match kind {
-            ext_t5_fastfile::NestedShaderKind::Vertex => LinkKind::VertexShader,
-            ext_t5_fastfile::NestedShaderKind::Pixel => LinkKind::PixelShader,
+            NestedShaderKind::Vertex => LinkKind::VertexShader,
+            NestedShaderKind::Pixel => LinkKind::PixelShader,
         };
         self.links_mut()
             .bind_alias(links, link_address(slot), link_address(target));
     }
 
-    fn t5_nested_vertex_decl(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        slot: ext_t5_fastfile::Ptr,
-    ) {
-        let Some(index) = self.capture_vertex_decl_t5(s) else {
-            self.note_capture_gap();
-            return;
-        };
-        let slot = link_address(slot);
+    fn t5_nested_vertex_decl(&mut self, s: &ZoneStream<'_>, slot: Ptr) {
+        let index = capture_vertex_decl(self, s);
+        let header = s.latest_vertex_decl().and_then(|g| g.header).map(link_address);
+        bind_captured_material(self, LinkKind::VertexDecl, link_address(slot), header, index);
+    }
+
+    fn t5_nested_vertex_decl_alias(&mut self, slot: Ptr, target: Ptr) {
         self.links_mut()
-            .bind_direct(LinkKind::VertexDecl, slot, index);
-        if let Some(header) = s.latest_vertex_decl().and_then(|g| g.header) {
-            self.links_mut()
-                .bind_direct(LinkKind::VertexDecl, link_address(header), index);
-        }
+            .bind_alias(LinkKind::VertexDecl, link_address(slot), link_address(target));
     }
+}
 
-    fn t5_nested_vertex_decl_alias(
-        &mut self,
-        slot: ext_t5_fastfile::Ptr,
-        target: ext_t5_fastfile::Ptr,
-    ) {
-        self.links_mut().bind_alias(
-            LinkKind::VertexDecl,
-            link_address(slot),
-            link_address(target),
-        );
-    }
-
-    fn capture_image_t5(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        geometry: ext_t5_fastfile::GfxImageGeometry,
-    ) -> Option<usize> {
-        self.capture_native_image(geometry, |p| s.cstr(p).ok(), |offset, len| {
-            s.source_slice(offset, len).ok()
-        })
-    }
-
-    fn capture_material_t5(&mut self, s: &ext_t5_fastfile::ZoneStream<'_>) -> Option<usize> {
-        let geometry = s.latest_material()?;
-        let name = geometry
-            .name
-            .and_then(|name| s.cstr(name).ok())
-            .map(AssetRef::decode)?;
-        if name.is_reference() {
-            let namespace = self.capture_ns();
-            return self.materials.iter().position(|material| {
-                material.namespace == namespace
-                    && material.name.is_real()
-                    && material.name.same_name(&name)
-            });
-        }
-        let technique_set = self.links_mut().take_techset()?;
-        let textures = capture_material_textures(
-            geometry.textures,
-            geometry.texture_count,
-            16,
-            |p, o| p.at(o),
-            |p, o| s.u8_at(p, o).ok(),
-            |p, o| s.u32_at(p, o).ok(),
-            |p| {
-                self.links()
-                    .resolve(LinkKind::Image, link_address(p.at(12)))
-            },
-        )?;
-        let constants = capture_material_constants(
-            geometry.constants,
-            geometry.constant_count,
-            |p, o| p.at(o),
-            |p, o| s.u8_at(p, o).ok(),
-            |p, o| s.u32_at(p, o).ok(),
-            |p, o| s.f32_at(p, o).ok(),
-        )?;
-        Some(
-            self.take_material_slot(AuthoredMaterial {
-                name,
-                namespace: self.capture_ns(),
-                technique_set_edge: if technique_set.name.is_empty() {
-                    asset_material::AssetEdge::Absent
-                } else {
-                    asset_material::AssetEdge::Unresolved(
-                        asset_material::AssetEdgeReason::CatalogMiss,
-                    )
-                },
-                technique_set: technique_set.name,
-                draw_surf: geometry.draw_surf,
-                sort_key: geometry.sort_key,
-
-                info_game_flags: geometry.info_game_flags,
-                texture_atlas: Some(geometry.texture_atlas),
-                surface_type_bits: Some(geometry.surface_type_bits),
-                layered_surface_types: Some(geometry.layered_surface_types),
-                state_flags: geometry.state_flags,
-                camera_region: geometry.camera_region,
-                state_bits: t5_colour_keeps_prepass_depth(
-                    geometry.state_bits_entry.as_ref(),
-                    read_state_bits(
-                        |offset| s.u32_at(geometry.state_bits?, offset).ok(),
-                        geometry.state_bits_count,
-                    ),
-                ),
-
-                state_bits_entry: geometry
-                    .state_bits_entry
-                    .as_ref()
-                    .map(crate::material::t5_tech_map::remap_native_state_bits_entry),
-                native_state_bits_entry: geometry.state_bits_entry.map(|entry| entry.to_vec()),
-
-                technique_table: None,
-                route: None,
-                textures,
-                constants,
-                zone: self.capture_zone(),
-            }),
-        )
-    }
-
-    fn capture_technique_set_t5(&mut self, s: &ext_t5_fastfile::ZoneStream<'_>) -> Option<usize> {
-        let geometry = s.latest_technique_set()?;
-        let name = geometry
-            .name
-            .and_then(|name| s.cstr(name).ok())
-            .map(AssetRef::decode)
-            .unwrap_or_else(|| AssetRef::Real(String::new()));
-        let has_source_techniques = ext_t5_fastfile::occupancy_any(&geometry.technique_slots);
-
-        let fallback = s.latest_technique_graph().and_then(|graph| {
-            has_source_techniques.then(|| self.capture_owned_technique_graph_t5(geometry, graph))
+fn capture_material(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {
+    let geometry = s.latest_material()?;
+    let name = geometry.name.and_then(|p| s.cstr(p).ok()).map(AssetRef::decode)?;
+    if name.is_reference() {
+        let namespace = catalog.capture_ns();
+        return catalog.materials.iter().position(|material| {
+            material.namespace == namespace && material.name.is_real() && material.name.same_name(&name)
         });
-        if let Some(graph) = s.latest_technique_graph()
-            && (graph.rows_truncated != 0 || graph.arguments_truncated != 0)
-        {
-            diag::warn!(
-                Zone,
-                "T5 technique graph truncated for {name}: rows_truncated={} arguments_truncated={}",
-                graph.rows_truncated,
-                graph.arguments_truncated
-            );
-        }
-        Some(self.take_techset_slot(TechniqueSetFacts {
-            namespace: self.capture_ns(),
-            name,
-            zone: self.capture_zone(),
-            table: None,
-            has_source_techniques,
-            fallback_table: fallback,
-            world_vert_format: geometry.world_vert_format,
-        }))
     }
+    let technique_set = catalog.links_mut().take_techset()?;
+    let textures = capture_material_textures(
+        geometry.textures,
+        geometry.texture_count,
+        16,
+        |p, o| p.at(o),
+        |p, o| s.u8_at(p, o).ok(),
+        |p, o| s.u32_at(p, o).ok(),
+        |p| catalog.links().resolve(LinkKind::Image, link_address(p.at(12))),
+    )?;
+    let constants = capture_material_constants(
+        geometry.constants,
+        geometry.constant_count,
+        |p, o| p.at(o),
+        |p, o| s.u8_at(p, o).ok(),
+        |p, o| s.u32_at(p, o).ok(),
+        |p, o| s.f32_at(p, o).ok(),
+    )?;
+    Some(catalog.take_material_slot(AuthoredMaterial {
+        name,
+        namespace: catalog.capture_ns(),
+        technique_set_edge: technique_set_edge(&technique_set.name),
+        technique_set: technique_set.name,
+        draw_surf: geometry.draw_surf,
+        sort_key: geometry.sort_key,
+        info_game_flags: geometry.info_game_flags,
+        texture_atlas: Some(geometry.texture_atlas),
+        surface_type_bits: Some(geometry.surface_type_bits),
+        layered_surface_types: Some(geometry.layered_surface_types),
+        state_flags: geometry.state_flags,
+        camera_region: geometry.camera_region,
+        state_bits: t5_colour_keeps_prepass_depth(
+            geometry.state_bits_entry.as_ref(),
+            read_state_bits(
+                |offset| s.u32_at(geometry.state_bits?, offset).ok(),
+                geometry.state_bits_count,
+            ),
+        ),
+        state_bits_entry: geometry
+            .state_bits_entry
+            .as_ref()
+            .map(tech_map::remap_native_state_bits_entry),
+        native_state_bits_entry: geometry.state_bits_entry.map(|e| e.to_vec()),
+        technique_table: None,
+        route: None,
+        textures,
+        constants,
+        zone: catalog.capture_zone(),
+    }))
+}
 
-    fn capture_owned_technique_graph_t5(
-        &mut self,
-        geometry: ext_t5_fastfile::TechniqueSetGeometry,
-        graph: &ext_t5_fastfile::TechniqueGraphGeometry,
-    ) -> TechniqueTable {
-        let slots_bits =
-            crate::material::t5_tech_map::remap_occupancy_bits(&geometry.technique_slots);
-        let scanned_bits =
-            crate::material::t5_tech_map::remap_occupancy_bits(&geometry.technique_slots_scanned);
-        let pass_count_by_slot =
-            crate::material::t5_tech_map::remap_pass_count_by_slot(&geometry.pass_count_by_slot);
-        let flags_by_slot = crate::material::t5_tech_map::remap_technique_flags_by_slot(
-            &geometry.technique_flags_by_slot,
-        );
-        let slots = capture_technique_slots(
-            self,
-            slots_bits,
-            scanned_bits,
-            &flags_by_slot,
-            |slot| {
-                crate::material::t5_tech_map::iw4_slot_to_t5(slot)
-                    .and_then(|slot| geometry.technique_body_by_slot.get(slot).copied().flatten())
-                    .map(link_address)
-            },
-            |catalog, slot| {
-                graph
-                    .iter_rows()
-                    .filter(|row| {
-                        crate::material::t5_tech_map::iw4_slot_to_t5(slot)
-                            == Some(usize::from(row.tech_slot))
-                    })
-                    .map(|row| {
-                        capture_material_pass(
-                            catalog,
-                            CapturedPassHeader {
-                                pass_index: row.pass_index,
-                                links: [
-                                    link_address(row.vertex_decl_slot),
-                                    link_address(row.vertex_shader_slot),
-                                    link_address(row.pixel_shader_slot),
-                                ],
-                                argument_counts: [row.per_prim_arg_count, row.per_obj_arg_count],
-                                sampler_flags: [
-                                    crate::material::t5_code_remap::remap_t5_custom_sampler_flags(
-                                        row.custom_sampler_flags,
-                                    ),
-                                    row.custom_sampler_flags,
-                                ],
-                                arguments_truncated: row.arguments_truncated,
-                            },
-                            graph
-                                .arguments_for(row)
-                                .iter()
-                                .map(|arg| (arg.raw, arg.literal_words, arg.literal_present)),
-                            take_t5_pass_argument,
-                            |catalog, raw| catalog.note_leftover_t5_arg(raw),
-                        )
-                    })
-                    .collect()
-            },
-        );
-        captured_technique_table(
-            slots_bits,
-            scanned_bits,
-            geometry.technique0_flags,
-            geometry.max_pass_count,
-            pass_count_by_slot,
-            slots,
-            graph.rows_truncated,
-            graph.arguments_truncated,
-        )
-    }
+fn capture_technique_set(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {
+    let geometry = s.latest_technique_set()?;
+    let name = geometry
+        .name
+        .and_then(|p| s.cstr(p).ok())
+        .map(AssetRef::decode)
+        .unwrap_or_else(|| AssetRef::Real(String::new()));
+    let has_source_techniques = ext_t5_fastfile::occupancy_any(&geometry.technique_slots);
+    let graph = s.latest_technique_graph();
+    let fallback = graph.and_then(|graph| {
+        has_source_techniques.then(|| {
+            asset_material::capture_native_technique_graph! {
+                catalog: catalog,
+                geometry: geometry,
+                graph: graph,
+                link_address: link_address,
+                slots_bits: tech_map::remap_occupancy_bits(&geometry.technique_slots),
+                scanned_bits: tech_map::remap_occupancy_bits(&geometry.technique_slots_scanned),
+                pass_count_by_slot: tech_map::remap_pass_count_by_slot(&geometry.pass_count_by_slot),
+                flags_by_slot: tech_map::remap_technique_flags_by_slot(&geometry.technique_flags_by_slot),
+                body_slot: |slot| tech_map::iw4_slot_to_t5(slot),
+                row_matches: |row, slot| tech_map::iw4_slot_to_t5(slot) == Some(usize::from(row.tech_slot)),
+                sampler_flags: |row| [
+                    code_remap::remap_t5_custom_sampler_flags(row.custom_sampler_flags),
+                    row.custom_sampler_flags,
+                ],
+                decode_arg: take_t5_pass_argument,
+                leftover_arg: |catalog, raw| {
+                    let dest = u16::from_le_bytes([raw[2], raw[3]]);
+                    let index = u16::from_le_bytes([raw[4], raw[5]]);
+                    let name = code_remap::t5_code_const_name(index).unwrap_or("?");
+                    catalog.note_argument_gap(asset_core::FamilyId::new("t5"), format!("d{dest}i{index}:{name}"));
+                }
+            }
+        })
+    });
+    Some(capture_native_technique_set(
+        catalog,
+        "T5",
+        name,
+        has_source_techniques,
+        geometry.world_vert_format,
+        graph.map(|g| (g.rows_truncated, g.arguments_truncated)),
+        fallback,
+    ))
+}
 
-    fn capture_shader_t5(
-        &mut self,
-        s: &ext_t5_fastfile::ZoneStream<'_>,
-        kind: AssetType,
-    ) -> Option<usize> {
-        let geometry = s.latest_shader()?;
-        let name = geometry
-            .name
-            .and_then(|name| s.cstr(name).ok())
-            .map(AssetRef::decode)
-            .unwrap_or_else(|| AssetRef::Real(String::new()));
-        let bytes = capture_shader_program(
-            self.shell_metadata(),
-            geometry.program,
-            geometry.program_words,
-            |p, o| s.u32_at(p, o).ok(),
-        )?;
-        Some(self.take_shader_slot(AuthoredShader {
-            namespace: self.capture_ns(),
-            name,
-            kind,
-            program: std::sync::Arc::new(bytes),
-        }))
-    }
+fn capture_shader(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>, kind: AssetType) -> Option<usize> {
+    let geometry = s.latest_shader()?;
+    let name = geometry
+        .name
+        .and_then(|p| s.cstr(p).ok())
+        .map(AssetRef::decode)
+        .unwrap_or_else(|| AssetRef::Real(String::new()));
+    capture_native_shader(catalog, name, kind, geometry.program, geometry.program_words, |p, o| {
+        s.u32_at(p, o).ok()
+    })
+}
 
-    fn capture_vertex_decl_t5(&mut self, s: &ext_t5_fastfile::ZoneStream<'_>) -> Option<usize> {
-        let geometry = s.latest_vertex_decl()?;
-        let routing = capture_vertex_routing(&geometry.routing);
-        Some(self.take_vertex_decl_slot(AuthoredVertexDecl {
-            layout: crate::material::vertex_layout::LAYOUT,
-            name: AssetRef::default(),
-            stream_count: geometry.stream_count,
-            has_optional_source: geometry.has_optional_source,
-            routing,
-        }))
-    }
-
-    fn note_leftover_t5_arg(&mut self, raw: [u8; 8]) {
-        let dest = u16::from_le_bytes([raw[2], raw[3]]);
-        let index = u16::from_le_bytes([raw[4], raw[5]]);
-        let name = crate::material::t5_code_remap::t5_code_const_name(index).unwrap_or("?");
-        let key = format!("d{dest}i{index}:{name}");
-        self.note_argument_gap(asset_core::FamilyId::new("t5"), key);
-    }
+fn capture_vertex_decl(catalog: &mut MaterialCatalog, s: &ZoneStream<'_>) -> Option<usize> {
+    let geometry = s.latest_vertex_decl()?;
+    Some(capture_native_vertex_decl(
+        catalog,
+        crate::material::vertex_layout::LAYOUT,
+        AssetRef::default(),
+        geometry.stream_count,
+        geometry.has_optional_source,
+        &geometry.routing,
+    ))
 }
 
 fn t5_colour_keeps_prepass_depth(
     entry: Option<&[u8; ext_t5_fastfile::TECHNIQUE_SLOT_COUNT]>,
     mut table: Vec<[u32; 2]>,
 ) -> Vec<[u32; 2]> {
-    const DEPTH_PREPASS: usize = 0;
     let prepass_writes_depth = entry
-        .map(|entry| usize::from(entry[DEPTH_PREPASS]))
+        .map(|entry| usize::from(entry[0]))
         .and_then(|row| table.get(row))
         .is_some_and(|bits| bits[1] & asset_iw4::GFXS1_DEPTHWRITE != 0);
     if !prepass_writes_depth {
@@ -441,58 +228,12 @@ fn t5_colour_keeps_prepass_depth(
     table
 }
 
-fn link_address(pointer: ext_t5_fastfile::Ptr) -> MaterialLinkAddress {
+fn link_address(pointer: Ptr) -> MaterialLinkAddress {
     MaterialLinkAddress::new(
         pointer.block,
         pointer.offset,
         ext_t5_fastfile::block_is_aliasable(pointer.block),
     )
-}
-
-fn remap_t5_owned_shader_argument(argument: OwnedShaderArgument) -> Option<OwnedShaderArgument> {
-    match argument {
-        OwnedShaderArgument::CodeVertexConstant {
-            destination,
-            index,
-            first_row,
-            row_count,
-        } => crate::material::t5_code_remap::remap_t5_code_const_source(index).map(|index| {
-            OwnedShaderArgument::CodeVertexConstant {
-                destination,
-                index,
-                first_row,
-                row_count,
-            }
-        }),
-        OwnedShaderArgument::CodePixelConstant {
-            destination,
-            index,
-            first_row,
-            row_count,
-        } => crate::material::t5_code_remap::remap_t5_code_const_source(index).map(|index| {
-            OwnedShaderArgument::CodePixelConstant {
-                destination,
-                index,
-                first_row,
-                row_count,
-            }
-        }),
-        OwnedShaderArgument::CodePixelSampler { destination, index }
-            if (0x1d..=0x20).contains(&index) =>
-        {
-            Some(OwnedShaderArgument::MaterialPixelSampler {
-                destination,
-                name_hash: crate::material::t5_code_remap::terrain_scorch_binding_hash(
-                    (index - 0x1d) as usize,
-                ),
-            })
-        }
-        OwnedShaderArgument::CodePixelSampler { destination, index } => {
-            crate::material::t5_code_remap::remap_code_texture_index(index)
-                .map(|index| OwnedShaderArgument::CodePixelSampler { destination, index })
-        }
-        other => Some(other),
-    }
 }
 
 fn take_t5_pass_argument(
@@ -501,10 +242,19 @@ fn take_t5_pass_argument(
     literal_present: bool,
 ) -> Option<OwnedShaderArgument> {
     let argument_type = u16::from_le_bytes([raw[0], raw[1]]);
-    remap_t5_owned_shader_argument(owned_shader_argument(
-        argument_type,
-        raw,
-        literal_words,
-        literal_present,
-    ))
+    remap_owned_shader_argument(
+        owned_shader_argument(argument_type, raw, literal_words, literal_present),
+        code_remap::remap_t5_code_const_source,
+        |destination, index| {
+            if (0x1d..=0x20).contains(&index) {
+                Some(OwnedShaderArgument::MaterialPixelSampler {
+                    destination,
+                    name_hash: code_remap::terrain_scorch_binding_hash((index - 0x1d) as usize),
+                })
+            } else {
+                code_remap::remap_code_texture_index(index)
+                    .map(|index| OwnedShaderArgument::CodePixelSampler { destination, index })
+            }
+        },
+    )
 }

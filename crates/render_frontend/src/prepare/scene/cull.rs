@@ -2,10 +2,10 @@ use frame::collections::HashSet;
 
 use glam::prelude::*;
 use dpvs_iw4::{
-    AabbCullStats, AabbTreeCull, BspDrawSurfCensus, BspDrawSurfRun, CellClipPlanes, DpvsPlanes,
-    DpvsVisData, GfxDrawSurf, VisBits, WalkScratch, add_aabb_tree_surfaces_in_frustum,
-    add_bsp_draw_surfs_camera, add_sky_surfaces_dpvs, admit_cell_root_span, cell_caster_row_words,
-    msb_get, or_caster_rows_for_visible, smodel_cull_dist_hides, words_for_bits,
+    AabbTreeCull, BspDrawSurfRun, CellClipPlanes, DpvsPlanes, DpvsVisData, GfxDrawSurf, VisBits,
+    WalkScratch, add_aabb_tree_surfaces_in_frustum, add_bsp_draw_surfs_camera,
+    add_sky_surfaces_dpvs, admit_cell_root_span, cell_caster_row_words, msb_get,
+    or_caster_rows_for_visible, smodel_cull_dist_hides, words_for_bits,
 };
 
 use crate::prepare::scene::view_parms::PreparedSceneView;
@@ -295,13 +295,10 @@ impl PortalCullFrame<'_> {
         let aperture = view.openings[opening];
         let parent = aperture.worlds[0];
         let world = view.worlds[parent];
-        let dpvs = if world == 0 {
-            host
-        } else if let Some(layer) = layers.iter().find(|layer| layer.world == world) {
-            &layer.dpvs
-        } else {
+        let dpvs = dpvs_for_world(host, layers, world);
+        if world != 0 && std::ptr::eq(dpvs, host) {
             return true;
-        };
+        }
         if cache.len() < view.worlds.len() {
             cache.resize_with(view.worlds.len(), || None);
         }
@@ -510,14 +507,7 @@ pub fn apply_dpvs_cull(
         .map_or(if shared { prepared.physical_world } else { 0 }, |view| {
             view.camera_world
         });
-    let camera_dpvs = if camera_world == 0 {
-        dpvs
-    } else {
-        cull.atlas_layers
-            .iter()
-            .find(|layer| layer.world == camera_world)
-            .map_or(dpvs, |layer| &layer.dpvs)
-    };
+    let camera_dpvs = dpvs_for_world(dpvs, &cull.atlas_layers, camera_world);
     let cell_count = camera_dpvs.cell_count;
     let eye_cell = DpvsPlanes {
         planes: &camera_dpvs.planes,
@@ -586,41 +576,39 @@ pub fn apply_dpvs_cull(
             cull.draws.content_id = held.draw_id;
             cull.draws.static_id = held.draw_id;
             cull.draws.static_len = held.draw_len;
+            let submitted_batches = held.submitted_batches;
             stats.g0_world_n = held.g0_world_n;
-            stats.submitted_batches = held.submitted_batches;
+            stats.submitted_batches = submitted_batches;
             cull.smodel_vis.fill(0);
             admit_visible_cells(
-                dpvs, |cell| vis.get(cell), &pvs.frustum_planes,
+                dpvs,
+                |cell| vis.get(cell),
+                &pvs.frustum_planes,
                 &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis },
-                &mut AabbCullStats::default(),
             );
-            stats.smodel_vis.clone_from(&cull.smodel_vis);
-            let mut smodel_vis_id = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
-            crate::assemble::drawsurf::list::mix_content_bytes(&mut smodel_vis_id, &cull.smodel_vis);
-            stats.smodel_vis_id = smodel_vis_id;
-            stats.cell_vis.clone_from(&words);
-            stats.cell_vis_count = cell_count;
-            cull.cell_vis_world = camera_world;
-            cull.cell_vis.clone_from(&words);
-            cull.cell_vis_all = eye_cell.is_none();
-            *published_vis = crate::scene::PublishedCellVis {
-                revision: visibility_revision,
-                world: camera_world,
-                views: vec![crate::scene::PublishedCellView {
+            publish_smodel_vis(stats, &cull.smodel_vis);
+            let vis_all = eye_cell.is_none();
+            publish_cell_vis(
+                stats,
+                cull,
+                published_vis,
+                visibility_revision,
+                camera_world,
+                cell_count,
+                vis_all,
+                words.clone(),
+                vec![crate::scene::PublishedCellView {
                     view: 0,
                     world: camera_world,
                     shared,
                     eye,
-                    words: words.clone(),
+                    words,
                     cell_count,
                     planes: pvs.frustum_planes.clone(),
-                    vis_all: cull.cell_vis_all,
+                    vis_all,
                 }],
-                words,
-                cell_count,
-                vis_all: cull.cell_vis_all,
-            };
-            perf::counter!("batches", "iw4l.render", f64::from(held.submitted_batches));
+            );
+            perf::counter!("batches", "iw4l.render", f64::from(submitted_batches));
             return;
         }
     } else {
@@ -636,7 +624,6 @@ pub fn apply_dpvs_cull(
     cull.draws.g0_surfs.clear();
     stats.g0_world_n = 0;
 
-    let mut aabb_stats = AabbCullStats::default();
     if !portaled {
         admit_visible_cells(
             dpvs,
@@ -646,13 +633,13 @@ pub fn apply_dpvs_cull(
                 surface_vis: &mut cull.surface_vis,
                 smodel_vis: if gpu_static { &mut [] } else { &mut cull.smodel_vis },
             },
-            &mut aabb_stats,
         );
         if gpu_static {
             admit_visible_cells(
-                dpvs, |cell| vis.get(cell), &pvs.frustum_planes,
+                dpvs,
+                |cell| vis.get(cell),
+                &pvs.frustum_planes,
                 &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis },
-                &mut aabb_stats,
             );
         }
     }
@@ -675,23 +662,17 @@ pub fn apply_dpvs_cull(
                         surface_vis: surfaces,
                         smodel_vis: smodels,
                     },
-                    &mut aabb_stats,
                 );
             }
         }
     }
 
-    let mut planes_without_far = pvs.frustum_planes.clone();
-    if planes_without_far.len() >= 2 {
-        planes_without_far.remove(1);
-    }
     if !portaled {
-        add_sky_surfaces_dpvs(
-            &dpvs.sky_start_surfs,
-            &dpvs.surface_bounds,
-            if gpu_static { &[] } else { &planes_without_far },
-            &mut cull.surface_vis,
-        );
+        if gpu_static {
+            add_sky_surfaces_dpvs(&dpvs.sky_start_surfs, &dpvs.surface_bounds, &[], &mut cull.surface_vis);
+        } else {
+            admit_sky_without_far(dpvs, &pvs.frustum_planes, &mut cull.surface_vis);
+        }
     }
     if let Some(view) = portal_view.as_mut() {
         let (reports, root_cells) = portal_cull.admit_views(
@@ -703,7 +684,6 @@ pub fn apply_dpvs_cull(
                 surface_vis: &mut cull.surface_vis,
                 smodel_vis: &mut cull.smodel_vis,
             },
-            &mut aabb_stats,
         );
         portal_visibility = reports;
         vis.clear();
@@ -767,22 +747,10 @@ pub fn apply_dpvs_cull(
     }
     // Root-sized bitsets cannot index the cells of another world.
     let vis_all = !portaled && (shared || eye_cell.is_none());
-    stats.cell_vis.clone_from(&words);
-    stats.cell_vis_count = cell_count;
-    cull.cell_vis_world = camera_world;
-    cull.cell_vis.clone_from(&words);
-    cull.cell_vis_all = vis_all;
     let mut views: Vec<_> = portal_visibility
         .iter()
         .map(|report| {
-            let dpvs = if report.world == 0 {
-                dpvs
-            } else {
-                cull.atlas_layers
-                    .iter()
-                    .find(|layer| layer.world == report.world)
-                    .map_or(dpvs, |layer| &layer.dpvs)
-            };
+            let dpvs = dpvs_for_world(dpvs, &cull.atlas_layers, report.world);
             let mut words = vec![0u32; words_for_bits(dpvs.cell_count.max(1))];
             for &cell in &report.visible_cells {
                 if let Some(word) = words.get_mut(cell / 32) {
@@ -813,14 +781,17 @@ pub fn apply_dpvs_cull(
             vis_all,
         });
     }
-    *published_vis = crate::scene::PublishedCellVis {
-        revision: visibility_revision,
-        world: camera_world,
-        views,
-        words: words.clone(),
+    publish_cell_vis(
+        stats,
+        cull,
+        published_vis,
+        visibility_revision,
+        camera_world,
         cell_count,
         vis_all,
-    };
+        words.clone(),
+        views,
+    );
     cull.draws.content_id = draw_items_id;
     cull.draws.static_id = draw_items_id;
     cull.draws.static_len = cull.draws.items.len();
@@ -830,11 +801,7 @@ pub fn apply_dpvs_cull(
     perf::counter!("batches", "iw4l.render", f64::from(submitted_batches));
 
     stats.submitted_batches = submitted_batches;
-    stats.smodel_vis.clear();
-    stats.smodel_vis.extend_from_slice(&cull.smodel_vis);
-    let mut smodel_vis_id = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
-    crate::assemble::drawsurf::list::mix_content_bytes(&mut smodel_vis_id, &cull.smodel_vis);
-    stats.smodel_vis_id = smodel_vis_id;
+    publish_smodel_vis(stats, &cull.smodel_vis);
     if gpu_static {
         let first = cull.gpu_cell_candidates.is_none();
         cull.gpu_cell_candidates = Some(GpuCellCandidates {
@@ -852,16 +819,73 @@ pub fn apply_dpvs_cull(
 
 /// Admits the surfaces and static models of `dpvs`'s visible cells that the
 /// frustum keeps, through each cell's AABB tree.
+fn dpvs_for_world<'a>(
+    host: &'a WorldDpvs,
+    layers: &'a [WorldAtlasLayer],
+    world: usize,
+) -> &'a WorldDpvs {
+    if world == 0 {
+        host
+    } else {
+        layers
+            .iter()
+            .find(|layer| layer.world == world)
+            .map_or(host, |layer| &layer.dpvs)
+    }
+}
+
+fn admit_sky_without_far(dpvs: &WorldDpvs, frustum: &[[f32; 4]], surface_vis: &mut [u8]) {
+    let mut sky_planes = frustum.to_vec();
+    if sky_planes.len() >= 2 {
+        sky_planes.remove(1);
+    }
+    add_sky_surfaces_dpvs(&dpvs.sky_start_surfs, &dpvs.surface_bounds, &sky_planes, surface_vis);
+}
+
+fn publish_smodel_vis(stats: &mut DpvsFrameVisibility, smodel_vis: &[u8]) {
+    stats.smodel_vis.clear();
+    stats.smodel_vis.extend_from_slice(smodel_vis);
+    let mut id = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
+    crate::assemble::drawsurf::list::mix_content_bytes(&mut id, smodel_vis);
+    stats.smodel_vis_id = id;
+}
+
+#[allow(clippy::too_many_arguments)]
+fn publish_cell_vis(
+    stats: &mut DpvsFrameVisibility,
+    cull: &mut crate::prepare::scene::world::WorldCull,
+    published_vis: &mut crate::scene::PublishedCellVis,
+    revision: u64,
+    world: usize,
+    cell_count: usize,
+    vis_all: bool,
+    words: Vec<u32>,
+    views: Vec<crate::scene::PublishedCellView>,
+) {
+    stats.cell_vis.clone_from(&words);
+    stats.cell_vis_count = cell_count;
+    cull.cell_vis_world = world;
+    cull.cell_vis.clone_from(&words);
+    cull.cell_vis_all = vis_all;
+    *published_vis = crate::scene::PublishedCellVis {
+        revision,
+        world,
+        views,
+        words,
+        cell_count,
+        vis_all,
+    };
+}
+
 fn admit_visible_cells(
     dpvs: &WorldDpvs,
     visible: impl Fn(usize) -> bool,
     frustum: &[[f32; 4]],
     vis_data: &mut DpvsVisData<'_>,
-    aabb_stats: &mut AabbCullStats,
 ) {
     for cell in 0..dpvs.cell_count {
         if visible(cell) {
-            add_one_cell_frustum_only(dpvs, cell, frustum, vis_data, aabb_stats);
+            add_one_cell_frustum_only(dpvs, cell, frustum, vis_data);
         }
     }
     admit_generated_surfaces(dpvs, visible, frustum, vis_data.surface_vis);
@@ -897,7 +921,6 @@ impl PortalCullFrame<'_> {
         view: &mut render_frame::PortalView,
         pvs: &crate::scene::LockPvsView,
         vis_data: &mut DpvsVisData<'_>,
-        aabb_stats: &mut AabbCullStats,
     ) -> (Vec<PortalVisibility>, Vec<usize>) {
         if view.shared {
             // Native room walks cannot establish visibility between overlapping maps.
@@ -921,17 +944,8 @@ impl PortalCullFrame<'_> {
                         surface_vis: &mut surfaces[surface_base..surface_end],
                         smodel_vis: &mut smodels[smodel_base..],
                     };
-                    admit_visible_cells(dpvs, |_| true, &planes, &mut local, aabb_stats);
-                    let mut sky_planes = planes.clone();
-                    if sky_planes.len() > 1 {
-                        sky_planes.remove(1);
-                    }
-                    add_sky_surfaces_dpvs(
-                        &dpvs.sky_start_surfs,
-                        &dpvs.surface_bounds,
-                        &sky_planes,
-                        local.surface_vis,
-                    );
+                    admit_visible_cells(dpvs, |_| true, &planes, &mut local);
+                    admit_sky_without_far(dpvs, &planes, local.surface_vis);
                 };
                 admit(host, 0, vis_data.surface_vis.len(), 0);
                 for layer in layers {
@@ -1034,18 +1048,8 @@ impl PortalCullFrame<'_> {
                     surface_vis: &mut local_surface,
                     smodel_vis: &mut local_smodel,
                 },
-                aabb_stats,
             );
-            let mut sky_planes = planes.clone();
-            if sky_planes.len() > 1 {
-                sky_planes.remove(1);
-            }
-            add_sky_surfaces_dpvs(
-                &dpvs.sky_start_surfs,
-                &dpvs.surface_bounds,
-                &sky_planes,
-                &mut local_surface,
-            );
+            admit_sky_without_far(dpvs, &planes, &mut local_surface);
             let visible_surfaces = local_surface.iter().filter(|&&v| v != 0).count();
             let visible_smodels = local_smodel.iter().filter(|&&v| v != 0).count();
             for (out, &visible) in surfaces.iter_mut().zip(&local_surface) {
@@ -1119,8 +1123,7 @@ pub(crate) fn add_world_surfaces_frustum_only(
     surface_vis: &mut [u8],
     smodel_vis: &mut [u8],
     draw_msb: &mut Vec<u32>,
-) -> (AabbCullStats, u32) {
-    let mut stats = AabbCullStats::default();
+) -> ((), u32) {
     let mut vis_data = DpvsVisData {
         surface_vis,
         smodel_vis,
@@ -1134,7 +1137,7 @@ pub(crate) fn add_world_surfaces_frustum_only(
     }
     let draw_n = if dpvs.cell_caster_bits.is_empty() {
         for cell in 0..dpvs.cell_count {
-            add_one_cell_frustum_only(dpvs, cell, frustum, &mut vis_data, &mut stats);
+            add_one_cell_frustum_only(dpvs, cell, frustum, &mut vis_data);
         }
         dpvs.cell_count as u32
     } else {
@@ -1149,7 +1152,7 @@ pub(crate) fn add_world_surfaces_frustum_only(
             if !msb_get(draw_msb, cell) {
                 continue;
             }
-            add_one_cell_frustum_only(dpvs, cell, frustum, &mut vis_data, &mut stats);
+            add_one_cell_frustum_only(dpvs, cell, frustum, &mut vis_data);
         }
         n
     };
@@ -1159,7 +1162,7 @@ pub(crate) fn add_world_surfaces_frustum_only(
         frustum,
         vis_data.surface_vis,
     );
-    (stats, draw_n)
+    ((), draw_n)
 }
 
 impl WorldDrawItems {
@@ -1170,46 +1173,26 @@ impl WorldDrawItems {
         surfaces: &[asset_world::SurfaceDrawFields],
         draw_surfs: &[GfxDrawSurf],
         surface_materials: &[Option<assets::MaterialIndex>],
-    ) -> BspDrawSurfCensus {
+    ) {
         let asset_world::CameraSurfRange { kind, begin, end } = range;
+        if end < begin {
+            return;
+        }
+        let (Ok(begin_i), Ok(end_i)) = (usize::try_from(begin), usize::try_from(end)) else {
+            return;
+        };
+        if end_i > surface_vis.len() || end_i > surfaces.len() || end_i > draw_surfs.len() {
+            return;
+        }
+
         let scratch = &mut self.bsp_run_scratch;
         let draw_items = &mut self.items;
         let g0_surfs = &mut self.g0_surfs;
-        let range_n = end.saturating_sub(begin);
-        if end < begin {
-            return BspDrawSurfCensus {
-                input_gap_n: 1,
-                ..BspDrawSurfCensus::default()
-            };
-        }
-        let (Ok(begin_i), Ok(end_i)) = (usize::try_from(begin), usize::try_from(end)) else {
-            return BspDrawSurfCensus {
-                range_n,
-                input_gap_n: range_n.max(1),
-                ..BspDrawSurfCensus::default()
-            };
-        };
-        if end_i > surface_vis.len() || end_i > surfaces.len() || end_i > draw_surfs.len() {
-            let visible_n = surface_vis
-                .get(begin_i..surface_vis.len().min(end_i))
-                .map_or(0, |bytes| {
-                    bytes.iter().filter(|byte| **byte != 0).count() as u32
-                });
-            return BspDrawSurfCensus {
-                range_n,
-                visible_n,
-                input_gap_n: range_n.max(1),
-                ..BspDrawSurfCensus::default()
-            };
-        }
-
-        let mut host_input_gap_n = 0u32;
         for surf in begin_i..end_i {
             if surface_vis[surf] == 0 || draw_surfs[surf].packed != 0 {
                 continue;
             }
             surface_vis[surf] = 0;
-            host_input_gap_n = host_input_gap_n.saturating_add(1);
             if let Ok(surf) = u16::try_from(surf) {
                 g0_surfs.push(surf);
             }
@@ -1225,11 +1208,8 @@ impl WorldDrawItems {
         scratch.clear();
         scratch.resize(end_i - begin_i, placeholder);
 
-        let mut census = BspDrawSurfCensus {
-            range_n,
-            ..BspDrawSurfCensus::default()
-        };
         let material = |surf: usize| surface_materials.get(surf).copied().flatten();
+        let mut emitted_n = 0usize;
         let mut span_begin = begin;
         let mut previous_key = None;
         while (span_begin as usize) < end_i {
@@ -1244,8 +1224,8 @@ impl WorldDrawItems {
                 .unwrap_or(end_i - head);
             let span_end = span_begin + span_len as u32;
             if visible {
-                let output = &mut scratch[census.run_n as usize..];
-                let part = add_bsp_draw_surfs_camera(
+                let output = &mut scratch[emitted_n..];
+                let emitted = add_bsp_draw_surfs_camera(
                     kind,
                     span_begin,
                     span_end,
@@ -1254,7 +1234,6 @@ impl WorldDrawItems {
                     draw_surfs,
                     output,
                 );
-                let emitted = part.run_n.saturating_sub(part.output_overflow_n) as usize;
                 if let Some(first) = output.get_mut(..emitted).and_then(|runs| runs.first_mut()) {
                     let key = dpvs_iw4::bsp_draw_surf_setup_key(first.draw_surf);
                     first.setup_key_changed = previous_key.is_some_and(|previous| previous != key);
@@ -1262,17 +1241,10 @@ impl WorldDrawItems {
                         output[emitted - 1].draw_surf,
                     ));
                 }
-                census.visible_n += part.visible_n;
-                census.admitted_n += part.admitted_n;
-                census.run_n += part.run_n;
-                census.input_gap_n += part.input_gap_n;
-                census.output_overflow_n += part.output_overflow_n;
+                emitted_n += emitted;
             }
             span_begin = span_end;
         }
-        census.visible_n = census.visible_n.saturating_add(host_input_gap_n);
-        census.input_gap_n = census.input_gap_n.saturating_add(host_input_gap_n);
-        let emitted_n = census.run_n.saturating_sub(census.output_overflow_n) as usize;
         for run in scratch.iter().take(emitted_n) {
             draw_items.push(WorldDrawItem {
                 key: run.draw_surf.packed,
@@ -1282,7 +1254,6 @@ impl WorldDrawItems {
                 setup_key_changed: run.setup_key_changed,
             });
         }
-        census
     }
 }
 
@@ -1291,7 +1262,6 @@ fn add_one_cell_frustum_only(
     cell: usize,
     frustum: &[[f32; 4]],
     vis_data: &mut DpvsVisData<'_>,
-    stats: &mut AabbCullStats,
 ) {
     let Some(tree) = dpvs.aabb_trees.get(cell) else {
         return;
@@ -1305,7 +1275,6 @@ fn add_one_cell_frustum_only(
                 root.start,
                 root.count,
                 vis_data,
-                stats,
             );
         }
         return;
@@ -1321,7 +1290,7 @@ fn add_one_cell_frustum_only(
         smodel_bounds: &dpvs.smodel_bounds,
         draw_decals: DRAW_DECALS,
     };
-    add_aabb_tree_surfaces_in_frustum(&cull_input, frustum, vis_data, stats);
+    add_aabb_tree_surfaces_in_frustum(&cull_input, frustum, vis_data);
 }
 
 pub(crate) fn packed_world_colour_key(

@@ -316,3 +316,220 @@ pub fn capture_surface_skin<P: Copy>(
         read_word(blend_ptr, off)
     })
 }
+
+#[allow(clippy::too_many_arguments)]
+pub fn build_captured_model_skel(
+    name: String,
+    captured_bones: CapturedBones,
+    pose: Option<xmodel_runtime::ModelPoseSrc>,
+    bone_collision: Vec<Option<crate::BoneCollision>>,
+    bone_part_classification: Vec<u8>,
+    mesh: CapturedMesh,
+    surface_materials: Vec<Option<asset_core::WalkLocalMaterialIndex>>,
+    surface_part_bits: Vec<[u32; 6]>,
+    surface_deformed: Vec<Option<bool>>,
+    surface_vert_list_count: Vec<Option<u32>>,
+    radius: Option<f32>,
+) -> crate::ModelSkel {
+    crate::ModelSkel {
+        name,
+        bones: captured_bones.bones,
+        bone_collision,
+        bone_part_classification,
+        bone_names: captured_bones.bone_name_strs,
+        tag_view: captured_bones.tag_view,
+        tag_weapon: captured_bones.tag_weapon,
+        pose,
+        positions: mesh.positions.into(),
+        indices: mesh.indices.into(),
+        surface_materials,
+        surface_vertex_ranges: mesh.surface_vertex_ranges,
+        surface_index_ranges: mesh.surface_index_ranges,
+        surface_part_bits,
+        surface_deformed,
+        surface_vert_list_count,
+        vert_skin: mesh.vert_skin.into(),
+        rigid_verts: mesh.rigid_verts,
+        blend_verts: mesh.blend_verts,
+        packed_vertices: mesh.packed_vertices.into(),
+        radius,
+        bounds: None,
+        contents: None,
+        coll_lod: 0,
+        coll_surfs: Vec::new(),
+        movement_brushes: Vec::new(),
+        physics_bounds: None,
+        mount_tag: None,
+        lod: None,
+        lod_smc: None,
+        lod_part_bits: None,
+        lod_surf_span: [(0, 0); 4],
+    }
+}
+
+#[macro_export]
+macro_rules! define_native_model_capture_helpers {
+    (
+        ff: $ff:ident,
+        fpv: $fpv:ident,
+        body: $body:ident,
+        world_weapon: $world_weapon:ident,
+        xmodel: $xmodel:ident,
+        capture_impl: $capture_impl:ident,
+        call_impl: |$s:ident, $st:ident, $g:ident, $n:ident, $m:ident| $call_impl:expr
+    ) => {
+        $crate::define_native_model_capture_helpers!(
+            @classified $ff, ($fpv, Fpv), ($body, Soldier), ($world_weapon, WorldWeapon);
+            |$s, $st, $g, $n, $m| $call_impl
+        );
+
+        pub fn $xmodel(
+            $s: &$ff::ZoneStream<'_>,
+            $st: &$ff::ScriptStrings,
+            $g: $ff::XModelGeometry,
+            materials: &asset_material::MaterialCatalog,
+        ) -> Option<$crate::ModelSkel> {
+            let $n = $g.name.and_then(|p| $s.cstr(p).ok())?.to_owned();
+            let $m = Some(materials);
+            $call_impl
+        }
+
+        fn capture_bones_from_stream(
+            stream: &$ff::ZoneStream<'_>,
+            strings: &$ff::ScriptStrings,
+            geometry: &$ff::XModelGeometry,
+            matrix_stride: usize,
+        ) -> Option<$crate::CapturedBones> {
+            let (bone_names, base_mat) = (geometry.bone_names?, geometry.base_mat?);
+            $crate::capture_bones(
+                geometry.num_bones,
+                matrix_stride,
+                |off| stream.u16_at(bone_names, off).ok(),
+                |id| strings.get(stream, id).unwrap_or("").to_owned(),
+                |off| stream.f32_at(base_mat, off).ok(),
+            )
+        }
+
+        fn read_part_classification(
+            stream: &$ff::ZoneStream<'_>,
+            geometry: &$ff::XModelGeometry,
+        ) -> Option<Vec<u8>> {
+            match geometry.part_classification {
+                Some(classes) => (0..geometry.num_bones)
+                    .map(|b| stream.u8_at(classes, b))
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok(),
+                None => Some(Vec::new()),
+            }
+        }
+
+        fn resolve_offset_ptr(stream: &$ff::ZoneStream<'_>, parent: $ff::Ptr, off: usize) -> Option<$ff::Ptr> {
+            match stream.ptr_at(parent, off).ok()? {
+                $ff::ZonePtr::Offset(p) => Some(stream.resolve_alias(p)),
+                _ => None,
+            }
+        }
+
+        fn append_packed_surface(
+            mesh: &mut $crate::CapturedMesh,
+            stream: &$ff::ZoneStream<'_>,
+            vertices: $ff::Ptr,
+            triangles: $ff::Ptr,
+            skins: &[$crate::VertSkin],
+            tri_count: usize,
+            vertex_stride: usize,
+        ) -> Option<()> {
+            mesh.append_surface(
+                skins,
+                tri_count,
+                |i| {
+                    let v = vertices.at(i * vertex_stride);
+                    let packed: [u8; asset_iw4::size::GFX_PACKED_VERTEX] = stream
+                        .slice_at(v, 0, asset_iw4::size::GFX_PACKED_VERTEX)
+                        .ok()?
+                        .try_into()
+                        .ok()?;
+                    let pos = [stream.f32_at(v, 0).ok()?, stream.f32_at(v, 4).ok()?, stream.f32_at(v, 8).ok()?];
+                    Some((pos, packed))
+                },
+                |off| stream.u16_at(triangles, off).ok(),
+            )
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn decode_surface_skin_stream(
+            stream: &$ff::ZoneStream<'_>,
+            surface: $ff::Ptr,
+            vertex_count: usize,
+            vert_list_count: usize,
+            num_bones: usize,
+            layout: [usize; 3],
+            preserve_rigid_prefix: bool,
+            missing_blend: impl FnOnce(),
+        ) -> Option<Vec<$crate::VertSkin>> {
+            $crate::capture_surface_skin(
+                vertex_count,
+                vert_list_count,
+                num_bones,
+                layout,
+                preserve_rigid_prefix,
+                |off| match stream.ptr_at(surface, off).ok()? {
+                    $ff::ZonePtr::Offset(p) => Some(Some(stream.resolve_alias(p))),
+                    $ff::ZonePtr::Null => Some(None),
+                    _ => None,
+                },
+                |off| stream.i16_at(surface, off).ok(),
+                |p, off| stream.u16_at(p, off).ok(),
+                missing_blend,
+            )
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn capture_pose_from_stream(
+            stream: &$ff::ZoneStream<'_>,
+            geometry: &$ff::XModelGeometry,
+            scale: f32,
+            no_scale_part_bits: [u32; 6],
+            bone_names: &[String],
+            bones: &[$crate::BoneBind],
+            quat_stride: usize,
+            trans_stride: usize,
+        ) -> Option<xmodel_runtime::ModelPoseSrc> {
+            $crate::capture_model_pose(
+                $crate::PoseCaptureGeometry {
+                    name: geometry.name.and_then(|p| stream.cstr(p).ok()).unwrap_or("").to_owned(),
+                    num_bones: geometry.num_bones,
+                    num_root_bones: geometry.num_root_bones,
+                    scale,
+                    no_scale_part_bits,
+                    parent_list: geometry.parent_list,
+                    quats: geometry.quats,
+                    trans: geometry.trans,
+                },
+                bone_names,
+                bones,
+                quat_stride,
+                trans_stride,
+                |p, o| stream.u8_at(p, o).ok(),
+                |p, o| stream.i16_at(p, o).ok(),
+                |p, o| stream.f32_at(p, o).ok(),
+            )
+        }
+    };
+    (@classified $ff:ident, $(($fn_name:ident, $kind:ident)),+; |$s:ident, $st:ident, $g:ident, $n:ident, $m:ident| $call_impl:expr) => {
+        $(
+            pub fn $fn_name(
+                $s: &$ff::ZoneStream<'_>,
+                $st: &$ff::ScriptStrings,
+                $g: $ff::XModelGeometry,
+                $m: Option<&asset_material::MaterialCatalog>,
+            ) -> Option<$crate::ModelSkel> {
+                let $n = $g.name.and_then(|p| $s.cstr(p).ok())?.to_owned();
+                if super::policy::classify(&$n) != Some($crate::ModelKind::$kind) {
+                    return None;
+                }
+                $call_impl
+            }
+        )+
+    };
+}

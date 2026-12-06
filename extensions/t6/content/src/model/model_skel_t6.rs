@@ -1,11 +1,12 @@
+use asset_core::WalkLocalMaterialIndex;
+use asset_model::{
+    CapturedMesh, ModelSkel, PoseCaptureGeometry, capture_bones, capture_model_pose,
+    capture_surface_skin,
+};
 use ext_t6_fastfile::{Ptr, ZoneLoad};
-use glam::{Quat, Vec3};
+pub use xmodel_runtime::BoneCollision;
 
 use super::packed_vertex::repack_vertex_t6;
-use asset_core::WalkLocalMaterialIndex;
-use asset_model::{BoneBind, ModelSkel, VertSkin};
-pub use xmodel_runtime::BoneCollision;
-use xmodel_runtime::ModelPoseSrc;
 
 mod off {
     pub const NAME: u32 = 0;
@@ -34,23 +35,20 @@ mod off {
 
 const XSURFACE: u32 = 80;
 const XSURFACE_PART_BITS: u32 = 48;
-const XSURFACE_PART_BITS_WORDS: u32 = 5;
-const DOBJ_ANIM_MAT: u32 = 32;
+const XSURFACE_PART_BITS_WORDS: usize = 5;
+const DOBJ_ANIM_MAT: usize = 32;
 const GFX_PACKED_VERTEX: u32 = 32;
-const XRIGID_VERT_LIST: u32 = 12;
-const XMODEL_QUAT: u32 = 8;
+const XRIGID_VERT_LIST: usize = 12;
+const XMODEL_QUAT: usize = 8;
 const XBONE_INFO: u32 = 44;
 const XMODEL_COLL_SURF: u32 = 44;
 const XMODEL_COLL_TRI: u32 = 48;
-const BONE_STRIDE: u16 = 64;
 
-struct Reader<'z> {
-    load: &'z ZoneLoad,
-}
+struct Reader<'z>(&'z ZoneLoad);
 
 impl<'z> Reader<'z> {
     fn bytes(&self, p: Ptr, len: usize) -> Option<&'z [u8]> {
-        self.load.blocks.bytes(p, len).ok()
+        self.0.blocks.bytes(p, len).ok()
     }
     fn u8(&self, p: Ptr) -> Option<u8> {
         Some(self.bytes(p, 1)?[0])
@@ -71,7 +69,7 @@ impl<'z> Reader<'z> {
         Some(f32::from_bits(self.u32(p)?))
     }
     fn ptr(&self, p: Ptr) -> Option<Option<Ptr>> {
-        self.load.blocks.ptr_at(p).ok()
+        self.0.blocks.ptr_at(p).ok()
     }
 }
 
@@ -104,24 +102,19 @@ impl<'z> T6Model<'z> {
     }
     fn h_ptr(&self, o: u32) -> Option<Ptr> {
         let raw = self.h_u32(o);
-        if raw == 0 || raw >= 0xFFFF_FFFE {
-            return None;
-        }
-        let e = raw - 1;
-        Some(Ptr {
-            block: (e >> 29) as u8,
-            offset: e & 0x1FFF_FFFF,
+        (raw != 0 && raw < 0xFFFF_FFFE).then(|| Ptr {
+            block: ((raw - 1) >> 29) as u8,
+            offset: (raw - 1) & 0x1FFF_FFFF,
         })
     }
 
     pub fn name(&self) -> Option<&'z str> {
-        let p = self.h_ptr(off::NAME)?;
-        core::str::from_utf8(self.load.blocks.cstr(p).ok()?).ok()
+        core::str::from_utf8(self.load.blocks.cstr(self.h_ptr(off::NAME)?).ok()?).ok()
     }
 
     pub fn collision(&self) -> Option<(i16, u32, Vec<xmodel_runtime::CollSurfCollision>)> {
         let (_, surfaces) = capture_collision(
-            &Reader { load: self.load },
+            &Reader(self.load),
             self,
             usize::from(self.h_u8(off::NUM_BONES)),
         )?;
@@ -137,11 +130,9 @@ impl<'z> T6Model<'z> {
     }
 
     pub fn surface_ptr(&self, index: usize) -> Option<Ptr> {
-        if index >= self.surface_count() {
-            return None;
-        }
-        self.h_ptr(off::SURFS)
-            .map(|p| p.at(index as u32 * XSURFACE))
+        (index < self.surface_count())
+            .then(|| self.h_ptr(off::SURFS).map(|p| p.at(index as u32 * XSURFACE)))
+            .flatten()
     }
 
     pub fn material_slot(&self, index: usize) -> Option<Ptr> {
@@ -153,7 +144,7 @@ pub fn capture_model_skel_t6(
     model: T6Model<'_>,
     mut material_of: impl FnMut(usize) -> Option<WalkLocalMaterialIndex>,
 ) -> Option<ModelSkel> {
-    let r = Reader { load: model.load };
+    let r = Reader(model.load);
     let name = model.name()?.to_owned();
     let num_bones = usize::from(model.h_u8(off::NUM_BONES));
     let num_root_bones = usize::from(model.h_u8(off::NUM_ROOT_BONES));
@@ -162,44 +153,36 @@ pub fn capture_model_skel_t6(
     let bone_names = model.h_ptr(off::BONE_NAMES)?;
     let base_mat = model.h_ptr(off::BASE_MAT)?;
 
-    let mut bones = Vec::with_capacity(num_bones);
-    let mut bone_name_strs = Vec::with_capacity(num_bones);
-    let mut tag_view = None;
-    let mut tag_weapon = None;
-    for i in 0..num_bones {
-        let id = r.u16(bone_names.at(2 * i as u32))?;
-        let bone_name = model.load.script_string(id).unwrap_or("").to_owned();
-        if bone_name == "tag_view" && tag_view.is_none() {
-            tag_view = Some(i);
-        }
-        if bone_name == "tag_weapon" && tag_weapon.is_none() {
-            tag_weapon = Some(i);
-        }
-        bone_name_strs.push(bone_name);
-        let m = base_mat.at(i as u32 * DOBJ_ANIM_MAT);
-        bones.push(BoneBind {
-            quat: [
-                r.f32(m)?,
-                r.f32(m.at(4))?,
-                r.f32(m.at(8))?,
-                r.f32(m.at(12))?,
-            ],
-            trans: [r.f32(m.at(16))?, r.f32(m.at(20))?, r.f32(m.at(24))?],
-        });
-    }
+    let captured_bones = capture_bones(
+        num_bones,
+        DOBJ_ANIM_MAT,
+        |off| r.u16(bone_names.at(off as u32)),
+        |id| model.load.script_string(id).unwrap_or("").to_owned(),
+        |off| r.f32(base_mat.at(off as u32)),
+    )?;
 
-    let num_child = num_bones.saturating_sub(num_root_bones);
-    let pose = capture_pose_src(&r, &model, &name, &bone_name_strs, &bones, num_child);
+    let pose = capture_model_pose(
+        PoseCaptureGeometry {
+            name: name.clone(),
+            num_bones,
+            num_root_bones,
+            scale: 1.0,
+            no_scale_part_bits: [0; 6],
+            parent_list: model.h_ptr(off::PARENT_LIST),
+            quats: model.h_ptr(off::QUATS),
+            trans: model.h_ptr(off::TRANS),
+        },
+        &captured_bones.bone_name_strs,
+        &captured_bones.bones,
+        XMODEL_QUAT,
+        12,
+        |p, o| r.u8(p.at(o as u32)),
+        |p, o| r.i16(p.at(o as u32)),
+        |p, o| r.f32(p.at(o as u32)),
+    );
 
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
+    let mut mesh = CapturedMesh::default();
     let mut surface_materials = Vec::with_capacity(surface_count);
-    let mut surface_vertex_ranges = Vec::with_capacity(surface_count);
-    let mut surface_index_ranges = Vec::with_capacity(surface_count);
-    let mut vert_skin = Vec::new();
-    let mut rigid_verts = 0usize;
-    let mut blend_verts = 0usize;
-    let mut packed_vertices = Vec::new();
     let mut surface_part_bits = Vec::with_capacity(surface_count);
     let mut surface_deformed = Vec::with_capacity(surface_count);
     let mut surface_vert_list_count = Vec::with_capacity(surface_count);
@@ -214,54 +197,42 @@ pub fn capture_model_skel_t6(
         let vertices = r.ptr(surface.at(32))??;
         let triangles = r.ptr(surface.at(12))??;
         let mut part_bits = [0u32; 6];
-        for (i, bits) in part_bits
-            .iter_mut()
-            .enumerate()
-            .take(XSURFACE_PART_BITS_WORDS as usize)
-        {
+        for (i, bits) in part_bits.iter_mut().enumerate().take(XSURFACE_PART_BITS_WORDS) {
             *bits = r.u32(surface.at(XSURFACE_PART_BITS + 4 * i as u32))?;
         }
-
-        let base = positions.len();
-        let index_start = indices.len();
-        let skins = decode_surface_skin(&r, surface, vertex_count, vert_list_count, num_bones)?;
-        for (vertex_index, skin) in skins.into_iter().enumerate() {
-            let vertex = vertices.at(vertex_index as u32 * GFX_PACKED_VERTEX);
-            let packed = repack_vertex_t6(
-                r.bytes(vertex, GFX_PACKED_VERTEX as usize)?
-                    .try_into()
-                    .ok()?,
-            );
-            packed_vertices.push(packed);
-            positions.push([r.f32(vertex)?, r.f32(vertex.at(4))?, r.f32(vertex.at(8))?]);
-
-            if skin.is_rigid() {
-                rigid_verts += 1;
-            } else {
-                blend_verts += 1;
-            }
-            vert_skin.push(skin);
-        }
-        for index_offset in 0..tri_count * 3 {
-            let index = r.u16(triangles.at(2 * index_offset as u32))?;
-            if usize::from(index) >= vertex_count {
-                return None;
-            }
-            indices.push(base as u32 + u32::from(index));
-        }
-        surface_vertex_ranges.push((base, vertex_count));
-        surface_index_ranges.push((index_start, indices.len() - index_start));
+        let skins = capture_surface_skin(
+            vertex_count,
+            vert_list_count,
+            num_bones,
+            [40, 16, XRIGID_VERT_LIST],
+            false,
+            |off| r.ptr(surface.at(off as u32)),
+            |off| r.i16(surface.at(off as u32)),
+            |p, off| r.u16(p.at(off as u32)),
+            || {},
+        )?;
+        mesh.append_surface(
+            &skins,
+            tri_count,
+            |vertex_index| {
+                let vertex = vertices.at(vertex_index as u32 * GFX_PACKED_VERTEX);
+                let packed = repack_vertex_t6(
+                    r.bytes(vertex, GFX_PACKED_VERTEX as usize)?.try_into().ok()?,
+                );
+                let pos = [r.f32(vertex)?, r.f32(vertex.at(4))?, r.f32(vertex.at(8))?];
+                Some((pos, packed))
+            },
+            |off| r.u16(triangles.at(off as u32)),
+        )?;
         surface_part_bits.push(part_bits);
         surface_materials.push(material_of(surface_index));
     }
 
-    let mut lod_surf_span = [(0u16, 0u16); 4];
-    let mut lod_dist = [0.0f32; 4];
-    for lod in 0..4u32 {
-        let record = off::LOD_INFO + lod * off::LOD_INFO_STRIDE;
-        lod_surf_span[lod as usize] = (model.h_u16(record + 6), model.h_u16(record + 4));
-        lod_dist[lod as usize] = model.h_f32(record);
-    }
+    let lod_surf_span = core::array::from_fn(|lod| {
+        let record = off::LOD_INFO + lod as u32 * off::LOD_INFO_STRIDE;
+        (model.h_u16(record + 6), model.h_u16(record + 4))
+    });
+    let lod_dist = core::array::from_fn(|lod| model.h_f32(off::LOD_INFO + lod as u32 * off::LOD_INFO_STRIDE));
 
     let bone_part_classification = match model.h_ptr(off::PART_CLASSIFICATION) {
         Some(classes) => (0..num_bones as u32)
@@ -272,25 +243,25 @@ pub fn capture_model_skel_t6(
     let (bone_collision, coll_surfs) = capture_collision(&r, &model, num_bones)?;
     Some(ModelSkel {
         name,
-        bones,
+        bones: captured_bones.bones,
         bone_collision,
         bone_part_classification,
-        bone_names: bone_name_strs,
-        tag_view,
-        tag_weapon,
+        bone_names: captured_bones.bone_name_strs,
+        tag_view: captured_bones.tag_view,
+        tag_weapon: captured_bones.tag_weapon,
         pose,
-        positions: positions.into(),
-        indices: indices.into(),
+        positions: mesh.positions.into(),
+        indices: mesh.indices.into(),
         surface_materials,
-        surface_vertex_ranges,
-        surface_index_ranges,
+        surface_vertex_ranges: mesh.surface_vertex_ranges,
+        surface_index_ranges: mesh.surface_index_ranges,
         surface_part_bits,
         surface_deformed,
         surface_vert_list_count,
-        vert_skin: vert_skin.into(),
-        rigid_verts,
-        blend_verts,
-        packed_vertices: packed_vertices.into(),
+        vert_skin: mesh.vert_skin.into(),
+        rigid_verts: mesh.rigid_verts,
+        blend_verts: mesh.blend_verts,
+        packed_vertices: mesh.packed_vertices.into(),
         radius: Some(model.h_f32(off::RADIUS)),
         bounds: None,
         contents: Some(model.h_u32(off::CONTENTS)),
@@ -309,147 +280,6 @@ pub fn capture_model_skel_t6(
         lod_part_bits: None,
         lod_surf_span,
     })
-}
-
-fn capture_pose_src(
-    r: &Reader<'_>,
-    model: &T6Model<'_>,
-    name: &str,
-    bone_names: &[String],
-    bones: &[BoneBind],
-    num_child: usize,
-) -> Option<ModelPoseSrc> {
-    let (parent_list, quats, trans) = if num_child == 0 {
-        (Vec::new(), Vec::new(), Vec::new())
-    } else {
-        let parents = model.h_ptr(off::PARENT_LIST)?;
-        let quats = model.h_ptr(off::QUATS)?;
-        let trans = model.h_ptr(off::TRANS)?;
-        (
-            (0..num_child as u32)
-                .map(|i| r.u8(parents.at(i)))
-                .collect::<Option<Vec<_>>>()?,
-            (0..num_child as u32)
-                .map(|i| {
-                    let q = quats.at(i * XMODEL_QUAT);
-                    Some([r.i16(q)?, r.i16(q.at(2))?, r.i16(q.at(4))?, r.i16(q.at(6))?])
-                })
-                .collect::<Option<Vec<_>>>()?,
-            (0..num_child as u32)
-                .map(|i| {
-                    let t = trans.at(i * 12);
-                    Some([r.f32(t)?, r.f32(t.at(4))?, r.f32(t.at(8))?])
-                })
-                .collect::<Option<Vec<_>>>()?,
-        )
-    };
-    Some(ModelPoseSrc {
-        name: name.to_owned(),
-        num_bones: bones.len(),
-        num_root_bones: bones.len() - num_child,
-        scale: 1.0,
-        no_scale_part_bits: [0; 6],
-        bone_names: bone_names.to_vec(),
-        parent_list,
-        quats,
-        trans,
-        base_mat: bones
-            .iter()
-            .map(|b| {
-                (
-                    Quat::from_xyzw(b.quat[0], b.quat[1], b.quat[2], b.quat[3]),
-                    Vec3::from_array(b.trans),
-                )
-            })
-            .collect(),
-        root_rest: None,
-        animation_reference: None,
-    })
-}
-
-fn decode_surface_skin(
-    r: &Reader<'_>,
-    surface: Ptr,
-    vertex_count: usize,
-    vert_list_count: usize,
-    num_bones: usize,
-) -> Option<Vec<VertSkin>> {
-    let mut skins = vec![VertSkin::default(); vertex_count];
-    let bone_at = |raw: u16| -> Option<u8> {
-        if !raw.is_multiple_of(BONE_STRIDE) {
-            return None;
-        }
-        let bone = raw / BONE_STRIDE;
-        (usize::from(bone) < num_bones)
-            .then(|| u8::try_from(bone).ok())
-            .flatten()
-    };
-    let rigid = |bone| VertSkin::rigid(bone);
-
-    if vert_list_count > 0
-        && let Some(Some(list)) = r.ptr(surface.at(40))
-    {
-        let mut vertex = 0usize;
-        for i in 0..vert_list_count as u32 {
-            let entry = list.at(i * XRIGID_VERT_LIST);
-            let bone = bone_at(r.u16(entry)?)?;
-            let run = usize::from(r.u16(entry.at(2))?);
-            for _ in 0..run {
-                if vertex >= vertex_count {
-                    break;
-                }
-                skins[vertex] = rigid(bone);
-                vertex += 1;
-            }
-        }
-        if vertex == vertex_count {
-            return Some(skins);
-        }
-    }
-
-    let vi = surface.at(16);
-    let counts = [
-        r.i16(vi)?.max(0) as usize,
-        r.i16(vi.at(2))?.max(0) as usize,
-        r.i16(vi.at(4))?.max(0) as usize,
-        r.i16(vi.at(6))?.max(0) as usize,
-    ];
-    let Some(blend) = r.ptr(vi.at(8))? else {
-        if counts.iter().all(|&c| c == 0) {
-            skins.fill(rigid(0));
-            return Some(skins);
-        }
-        return None;
-    };
-
-    const WEIGHT_SCALE: f32 = 1.0 / 65535.0;
-    let mut cursor = 0u32;
-    let mut vertex = 0usize;
-    for (bucket, &count) in counts.iter().enumerate() {
-        let influences = bucket + 1;
-        for _ in 0..count {
-            let words = 1 + (influences as u32 - 1) * 2;
-            let start = cursor;
-            cursor += words;
-            let mut skin = VertSkin::default();
-            skin.bones[0] = bone_at(r.u16(blend.at(start * 2))?)?;
-            let mut remaining = 1.0f32;
-            for extra in 1..influences {
-                let o = start + 1 + (extra as u32 - 1) * 2;
-                skin.bones[extra] = bone_at(r.u16(blend.at(o * 2))?)?;
-                let w = f32::from(r.u16(blend.at(o * 2 + 2))?) * WEIGHT_SCALE;
-                skin.set_weight(extra, w);
-                remaining -= w;
-            }
-            skin.set_weight(0, remaining);
-            if vertex >= vertex_count {
-                return None;
-            }
-            skins[vertex] = skin;
-            vertex += 1;
-        }
-    }
-    (vertex == vertex_count).then_some(skins)
 }
 
 #[allow(clippy::type_complexity)]
@@ -515,14 +345,13 @@ fn capture_collision(
                 for t in 0..num as u32 {
                     let tri = tri_arr.at(t * XMODEL_COLL_TRI);
                     let vec4 = |o: u32| {
-                        let mut v = [0.0; 4];
-                        for (j, value) in v.iter_mut().enumerate() {
-                            *value = r.f32(tri.at(o + 4 * j as u32))?;
-                            if !value.is_finite() {
-                                return None;
-                            }
-                        }
-                        Some(v)
+                        let v = [
+                            r.f32(tri.at(o))?,
+                            r.f32(tri.at(o + 4))?,
+                            r.f32(tri.at(o + 8))?,
+                            r.f32(tri.at(o + 12))?,
+                        ];
+                        v.iter().all(|x| x.is_finite()).then_some(v)
                     };
                     tris.push(xmodel_runtime::CollTri {
                         plane: vec4(0)?,

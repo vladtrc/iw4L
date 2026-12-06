@@ -1,18 +1,19 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use asset_audio::CreateFxOneshot;
-use asset_game::{FxDefinitions, FxName, OwnedFxEffectDef};
+use asset_game::{FxDefinitions, FxName, OwnedFxEffectDef, OwnedFxElemDef};
 use fx::{
     FX_CATALOG_INDEX_NONE, FxBoltTarget, FxChildKind, FxCloudInstance, FxDrawElemContext,
     FxDrawTrailContext, FxDrawTrailSampleContext, FxEffectDefInfo, FxElemCollision, FxElemDefInfo,
-    FxElemLightInstance, FxElemMotion, FxElemMotionResult, FxElemTraceHit, FxGenerateVertsOut,
-    FxModelInstance, FxPackedLightingSrc, FxPlayPose, FxPlayRequest, FxSparkDrawQuery,
-    FxSparkFillQuery, FxSparkFillVisual, FxSpriteInstance, FxSystemHost, FxTrailCollideHit,
-    FxTrailDrawDef, FxTrailSampleVisual, PendingCollide, PlayResult, axis_from_hit_normal,
-    evaluate_elem_physics_motion, generate_verts_with_trails_into, play_bolted, play_oriented,
-    spawn_impact_or_death_effect, spawn_looping_partial, spawn_oriented, update as fx_update,
+    FxElemLightInstance, FxElemMotion, FxElemMotionQuery, FxElemMotionResult, FxElemTraceHit,
+    FxGenerateVertsOut, FxModelInstance, FxPackedLightingSrc, FxPlayPose, FxPlayRequest,
+    FxSparkDrawQuery, FxSparkFillQuery, FxSparkFillVisual, FxSpriteInstance, FxSystemHost,
+    FxTrailCollideHit, FxTrailDrawDef, FxTrailSampleVisual, PendingCollide, PlayResult,
+    axis_from_hit_normal, evaluate_elem_physics_motion, generate_verts_with_trails_into,
+    play_bolted, play_oriented, spawn_impact_or_death_effect, spawn_looping_partial,
+    spawn_oriented, update as fx_update,
 };
 use fx_iw4::{
     FX_ELEM_AT_REST_NONE, FX_ELEM_ATLAS_OFF, FX_ELEM_ATLAS_SIZE, FxElemType, FxRandomChannel,
@@ -49,37 +50,19 @@ pub struct FxCreateFxBoot {
     pub named: u32,
     pub held: u32,
     pub miss_def: u32,
-
     pub failed: Vec<String>,
 }
 
 #[derive(Debug, Default, Clone)]
 pub struct FxVertsGaps {
-    pub lighting_frac: u32,
-
     pub lighting_frac_def_indices: Vec<u8>,
-
-    pub lighting_applied: u32,
-
-    pub lighting_white: u32,
-
-    pub lighting_atpoint: u32,
-
-    pub lighting_miss: u32,
     pub no_def: u32,
     pub no_elem: u32,
-
     pub no_material_visual: u32,
     pub no_size0_sample: u32,
     pub size0_not_positive: u32,
     pub no_size1_sample: u32,
     pub size1_not_positive: u32,
-
-    pub color_fallback: u32,
-
-    pub catalog_index_n: u32,
-
-    pub catalog_name_n: u32,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -129,6 +112,21 @@ fn def_info<'a>(effect: &OwnedFxEffectDef, elems: &'a [FxElemDefInfo]) -> FxEffe
     }
 }
 
+fn make_play_request<'a>(
+    catalog: &FxDefinitions,
+    effect: &'a OwnedFxEffectDef,
+    elems: &'a [FxElemDefInfo],
+    pose: FxPlayPose,
+) -> FxPlayRequest<'a> {
+    FxPlayRequest {
+        def_name: effect.name.as_str(),
+        pose,
+        wants_spotlight: false,
+        catalog_index: catalog_index_of(catalog, effect),
+        def: Some(def_info(effect, elems)),
+    }
+}
+
 fn stamp_packed_lighting(
     host: &mut FxSystemHost,
     handle: u16,
@@ -138,11 +136,10 @@ fn stamp_packed_lighting(
     let Some(effect) = host.slot_for_handle(handle) else {
         return;
     };
-    let index = effect.catalog_index;
-    let origin = effect.origin;
-    let needs = catalog_lookup(catalog, index)
-        .is_some_and(|d| effect_def_needs_lighting_sample(d.view.flags));
-    if !needs {
+    let (index, origin) = (effect.catalog_index, effect.origin);
+    if !catalog_lookup(catalog, index)
+        .is_some_and(|d| effect_def_needs_lighting_sample(d.view.flags))
+    {
         return;
     }
     let rgb = world.and_then(|world| world.sample_atpoint_rgb(origin));
@@ -154,9 +151,7 @@ fn stamp_packed_lighting(
             slot.packed_lighting = rgb;
             slot.packed_lighting_src = FxPackedLightingSrc::AtPointRgb;
         }
-        None => {
-            slot.packed_lighting_src = FxPackedLightingSrc::Missing;
-        }
+        None => slot.packed_lighting_src = FxPackedLightingSrc::Missing,
     }
 }
 
@@ -190,6 +185,84 @@ fn evaluate_color_rgba(samples: &[u8], intervals: u8, time: f32, random: f32) ->
     fx_iw4::evaluate_color_bgra(samples, intervals, time, random).map(|[b, g, r, a]| [r, g, b, a])
 }
 
+fn elem_size0(elem: &OwnedFxElemDef, time: f32, seed: u64) -> Option<f32> {
+    evaluate_size0(
+        elem.vis_samples.as_slice(),
+        elem.view.vis_state_interval_count,
+        time,
+        sample_f32(seed, FxRandomChannel::Size),
+    )
+}
+
+fn elem_size1(elem: &OwnedFxElemDef, time: f32, seed: u64) -> Option<f32> {
+    evaluate_size1(
+        elem.vis_samples.as_slice(),
+        elem.view.vis_state_interval_count,
+        time,
+        sample_f32(seed, FxRandomChannel::Size),
+    )
+}
+
+fn elem_scale(elem: &OwnedFxElemDef, time: f32, seed: u64) -> Option<f32> {
+    evaluate_scale(
+        elem.vis_samples.as_slice(),
+        elem.view.vis_state_interval_count,
+        time,
+        sample_f32(seed, FxRandomChannel::Scale),
+    )
+}
+
+fn elem_color(elem: &OwnedFxElemDef, time: f32, seed: u64) -> Option<[u8; 4]> {
+    evaluate_color_rgba(
+        elem.vis_samples.as_slice(),
+        elem.view.vis_state_interval_count,
+        time,
+        sample_f32(seed, FxRandomChannel::Color),
+    )
+}
+
+fn elem_rotation(elem: &OwnedFxElemDef, time: f32, seed: u64, life_msec: f32) -> f32 {
+    evaluate_rotation_total(
+        elem.vis_samples.as_slice(),
+        elem.view.vis_state_interval_count,
+        time,
+        seed,
+        elem.view.initial_rotation,
+        life_msec,
+    )
+    .unwrap_or(0.0)
+}
+
+fn elem_velocity_at(elem: &OwnedFxElemDef, ctx: &FxDrawElemContext<'_>) -> [f32; 3] {
+    fx_iw4::FxVelocityField {
+        flags: ctx.flags,
+        local_samples: elem.vel_graph_local.as_slice(),
+        world_samples: elem.vel_graph_world.as_slice(),
+    }
+    .at_time(
+        ctx.base_vel,
+        ctx.age_msec as f32,
+        ctx.life_msec.max(1) as f32,
+        ctx.axis,
+        ctx.elem_random_seed,
+    )
+}
+
+fn elem_clamped_axis(elem: &OwnedFxElemDef, ctx: &FxDrawElemContext<'_>) -> [[f32; 3]; 3] {
+    let rot_t = clamp_elem_rotation_time(
+        ctx.age_msec as f32,
+        ctx.life_msec as f32,
+        ctx.at_rest_fraction,
+    );
+    get_elem_angles_axis(
+        elem.view.spawn_angles,
+        elem.view.angular_velocity,
+        ctx.elem_random_seed,
+        rot_t,
+        ctx.axis,
+    )
+}
+
 fn apply_elem_lighting(
     color: [u8; 4],
     lighting_frac: u8,
@@ -201,25 +274,30 @@ fn apply_elem_lighting(
     if !elem_uses_lighting_frac(lighting_frac) {
         return color;
     }
-    gaps.lighting_frac = gaps.lighting_frac.saturating_add(1);
     if src == FxPackedLightingSrc::Missing {
-        gaps.lighting_miss = gaps.lighting_miss.saturating_add(1);
         gaps.lighting_frac_def_indices.push(def_index);
         return color;
-    }
-    gaps.lighting_applied = gaps.lighting_applied.saturating_add(1);
-    match src {
-        FxPackedLightingSrc::White => {
-            gaps.lighting_white = gaps.lighting_white.saturating_add(1);
-        }
-        FxPackedLightingSrc::AtPointRgb => {
-            gaps.lighting_atpoint = gaps.lighting_atpoint.saturating_add(1);
-        }
-        FxPackedLightingSrc::Missing => {}
     }
     let [r, g, b, a] = color;
     let [b, g, r, a] = apply_lighting_frac_bgra([b, g, r, a], packed, lighting_frac);
     [r, g, b, a]
+}
+
+fn dispatch_named_play(
+    host: &mut FxSystemHost,
+    catalog: &FxDefinitions,
+    cache: &FxElemInfoCache,
+    name: FxName<'_>,
+    pose: FxPlayPose,
+    world: Option<&dyn FxScene>,
+    run: impl FnOnce(&mut FxSystemHost, FxPlayRequest<'_>) -> PlayResult,
+) -> Option<PlayResult> {
+    let effect = name.resolve(catalog)?;
+    let elem_infos = cache.arc_for(catalog, effect);
+    let result = run(host, make_play_request(catalog, effect, &elem_infos, pose));
+    let result = stamp_play_lighting(host, catalog, world, result);
+    drain_spawn_side_effects(host, catalog, cache, world);
+    Some(result)
 }
 
 pub fn boot_createfx_effects(
@@ -239,35 +317,21 @@ pub fn boot_createfx_effects(
         };
         census.named = census.named.saturating_add(1);
         let elem_infos = cache.arc_for(catalog, effect);
-        let result = spawn_oriented(
-            host,
-            FxPlayRequest {
-                def_name: effect.name.as_str(),
-                pose: FxPlayPose {
-                    origin: shot.origin_inches,
-                    axis: axis_from_angles_deg(shot.angles_deg),
-
-                    msec: createfx_spawn_msec(msec_now, shot.delay),
-                },
-                wants_spotlight: false,
-                catalog_index: catalog_index_of(catalog, effect),
-                def: Some(def_info(effect, &elem_infos)),
-            },
-        );
-        let result = stamp_play_lighting(host, catalog, world, result);
-        if matches!(result, PlayResult::Held { .. }) {
-            census.held = census.held.saturating_add(1);
-        } else if let PlayResult::Failed(e) = result {
-            census.failed.push(format!("{}: {e:?}", effect.name));
+        let pose = FxPlayPose {
+            origin: shot.origin_inches,
+            axis: axis_from_angles_deg(shot.angles_deg),
+            msec: msec_now.wrapping_add((shot.delay * 1000.0) as i32),
+        };
+        let result = spawn_oriented(host, make_play_request(catalog, effect, &elem_infos, pose));
+        match stamp_play_lighting(host, catalog, world, result) {
+            PlayResult::Held { .. } => census.held = census.held.saturating_add(1),
+            PlayResult::Failed(e) => census.failed.push(format!("{}: {e:?}", effect.name)),
+            PlayResult::PlayedReleased { .. } => {}
         }
     }
     drain_spawn_side_effects(host, catalog, cache, world);
     restamp_missing_packed_lighting(host, world);
     census
-}
-
-fn createfx_spawn_msec(msec_now: i32, delay_seconds: f32) -> i32 {
-    msec_now.wrapping_add((delay_seconds * 1000.0) as i32)
 }
 
 pub fn play_named_oriented_in_world(
@@ -279,17 +343,12 @@ pub fn play_named_oriented_in_world(
     axis: [[f32; 3]; 3],
     world: Option<&dyn FxScene>,
 ) -> Option<PlayResult> {
-    let msec = host.msec_now;
-    let result = play_named_at(
-        host,
-        catalog,
-        cache,
-        name,
-        FxPlayPose { origin, axis, msec },
-        world,
-    )?;
-    drain_spawn_side_effects(host, catalog, cache, world);
-    Some(result)
+    let pose = FxPlayPose {
+        origin,
+        axis,
+        msec: host.msec_now,
+    };
+    dispatch_named_play(host, catalog, cache, name, pose, world, play_oriented)
 }
 
 pub fn spawn_named_oriented_in_world(
@@ -300,21 +359,7 @@ pub fn spawn_named_oriented_in_world(
     pose: FxPlayPose,
     world: Option<&dyn FxScene>,
 ) -> Option<PlayResult> {
-    let effect = name.resolve(catalog)?;
-    let elem_infos = cache.arc_for(catalog, effect);
-    let result = spawn_oriented(
-        host,
-        FxPlayRequest {
-            def_name: effect.name.as_str(),
-            pose,
-            wants_spotlight: false,
-            catalog_index: catalog_index_of(catalog, effect),
-            def: Some(def_info(effect, &elem_infos)),
-        },
-    );
-    let result = stamp_play_lighting(host, catalog, world, result);
-    drain_spawn_side_effects(host, catalog, cache, world);
-    Some(result)
+    dispatch_named_play(host, catalog, cache, name, pose, world, spawn_oriented)
 }
 
 pub fn play_named_oriented_at_msec(
@@ -325,9 +370,7 @@ pub fn play_named_oriented_at_msec(
     pose: FxPlayPose,
     world: Option<&dyn FxScene>,
 ) -> Option<PlayResult> {
-    let result = play_named_at(host, catalog, cache, name, pose, world)?;
-    drain_spawn_side_effects(host, catalog, cache, world);
-    Some(result)
+    dispatch_named_play(host, catalog, cache, name, pose, world, play_oriented)
 }
 
 pub fn play_named_bolted_in_world(
@@ -338,50 +381,14 @@ pub fn play_named_bolted_in_world(
     target: FxBoltTarget,
     world: Option<&dyn FxScene>,
 ) -> Option<PlayResult> {
-    let effect = name.resolve(catalog)?;
-    let elem_infos = cache.arc_for(catalog, effect);
-    let result = play_bolted(
-        host,
-        FxPlayRequest {
-            def_name: effect.name.as_str(),
-            pose: FxPlayPose {
-                origin: target.orientation.origin,
-                axis: target.orientation.axis,
-                msec: host.msec_now,
-            },
-            wants_spotlight: false,
-            catalog_index: catalog_index_of(catalog, effect),
-            def: Some(def_info(effect, &elem_infos)),
-        },
-        target,
-    );
-    let result = stamp_play_lighting(host, catalog, world, result);
-    drain_spawn_side_effects(host, catalog, cache, world);
-    Some(result)
-}
-
-fn play_named_at(
-    host: &mut FxSystemHost,
-    catalog: &FxDefinitions,
-    cache: &FxElemInfoCache,
-    name: FxName<'_>,
-    pose: FxPlayPose,
-    world: Option<&dyn FxScene>,
-) -> Option<PlayResult> {
-    let effect = name.resolve(catalog)?;
-
-    let elem_infos = cache.arc_for(catalog, effect);
-    let result = play_oriented(
-        host,
-        FxPlayRequest {
-            def_name: effect.name.as_str(),
-            pose,
-            wants_spotlight: false,
-            catalog_index: catalog_index_of(catalog, effect),
-            def: Some(def_info(effect, &elem_infos)),
-        },
-    );
-    Some(stamp_play_lighting(host, catalog, world, result))
+    let pose = FxPlayPose {
+        origin: target.orientation.origin,
+        axis: target.orientation.axis,
+        msec: host.msec_now,
+    };
+    dispatch_named_play(host, catalog, cache, name, pose, world, |host, req| {
+        play_bolted(host, req, target)
+    })
 }
 
 pub fn drain_spawn_runners(
@@ -394,8 +401,7 @@ pub fn drain_spawn_runners(
     let mut steps = 0;
     while !host.pending_runners.is_empty() && steps < MAX_DRAIN {
         steps += 1;
-        let batch = std::mem::take(&mut host.pending_runners);
-        for req in batch {
+        for req in std::mem::take(&mut host.pending_runners) {
             let Some(edge) = catalog_lookup(catalog, req.catalog_index)
                 .and_then(|parent| parent.elems.get(req.def_index as usize))
                 .and_then(|elem| elem.runner_child_edge(req.random_seed))
@@ -403,73 +409,35 @@ pub fn drain_spawn_runners(
                 skip_runner(host, &req);
                 continue;
             };
-
             if edge.is_absent() {
                 continue;
             }
-
-            let Some(index) = edge.bound_index() else {
-                skip_runner(host, &req);
-                continue;
-            };
-            let Some(child) = catalog.def_at(index).filter(|d| !d.elems.is_empty()) else {
+            let Some(child) = edge
+                .bound_index()
+                .and_then(|index| catalog.def_at(index))
+                .filter(|d| !d.elems.is_empty())
+            else {
                 skip_runner(host, &req);
                 continue;
             };
             let child_name = child.name.clone();
-            let previous_mark_entity = host.spawn_mark_entity;
-            let previous_products = host.spawn_products;
-            host.spawn_products = req.products;
+            let elem_infos = cache.arc_for(catalog, child);
+            let prev = (host.spawn_mark_entity, host.spawn_products);
             host.spawn_mark_entity = req.mark_entity;
-            let played = play_def_at(
-                host,
-                catalog,
-                cache,
-                child,
-                FxPlayPose {
-                    origin: req.origin,
-                    axis: req.axis,
-                    msec: req.msec_begin,
-                },
-                world,
-            )
-            .is_some();
-            host.spawn_mark_entity = previous_mark_entity;
-            host.spawn_products = previous_products;
-            if !played {
-                skip_runner(host, &req);
-                continue;
-            }
+            host.spawn_products = req.products;
+            let pose = FxPlayPose {
+                origin: req.origin,
+                axis: req.axis,
+                msec: req.msec_begin,
+            };
+            let result = play_oriented(host, make_play_request(catalog, child, &elem_infos, pose));
+            let _ = stamp_play_lighting(host, catalog, world, result);
+            (host.spawn_mark_entity, host.spawn_products) = prev;
             host.last_runner_child = Some(child_name);
             host.last_runner_msec = Some(req.msec_begin);
             host.last_runner_rot_deg = req.rot_deg;
         }
     }
-}
-
-fn play_def_at(
-    host: &mut FxSystemHost,
-    catalog: &FxDefinitions,
-    cache: &FxElemInfoCache,
-    effect: &OwnedFxEffectDef,
-    pose: FxPlayPose,
-    world: Option<&dyn FxScene>,
-) -> Option<PlayResult> {
-    if effect.elems.is_empty() {
-        return None;
-    }
-    let elem_infos = cache.arc_for(catalog, effect);
-    let result = play_oriented(
-        host,
-        FxPlayRequest {
-            def_name: effect.name.as_str(),
-            pose,
-            wants_spotlight: false,
-            catalog_index: catalog_index_of(catalog, effect),
-            def: Some(def_info(effect, &elem_infos)),
-        },
-    );
-    Some(stamp_play_lighting(host, catalog, world, result))
 }
 
 fn skip_runner(host: &mut FxSystemHost, req: &fx::PendingRunnerSpawn) {
@@ -501,8 +469,7 @@ pub fn drain_spawn_decals(
     let mut steps = 0;
     while !host.pending_decals.is_empty() && steps < MAX_DRAIN {
         steps += 1;
-        let batch = std::mem::take(&mut host.pending_decals);
-        for req in batch {
+        for req in std::mem::take(&mut host.pending_decals) {
             record_spawn_decal(host, catalog, &req, world);
         }
     }
@@ -536,13 +503,7 @@ fn record_spawn_decal(
     {
         host.last_decal_vis =
             Some(fx_iw4::elem_visual_index(elem.view.visual_count, req.random_seed) as u8);
-        let rand_size = sample_f32(req.random_seed, FxRandomChannel::Size);
-        host.last_decal_size0 = evaluate_size0(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            0.0,
-            rand_size,
-        );
+        host.last_decal_size0 = elem_size0(elem, 0.0, req.random_seed);
         host.last_decal_rotation = evaluate_rotation_total(
             elem.vis_samples.as_slice(),
             elem.view.vis_state_interval_count,
@@ -551,14 +512,8 @@ fn record_spawn_decal(
             elem.view.initial_rotation,
             1.0,
         );
-        let rand_color = sample_f32(req.random_seed, FxRandomChannel::Color);
-        host.last_decal_color = evaluate_color_rgba(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            0.0,
-            rand_color,
-        )
-        .map(|[r, g, b, a]| u32::from_le_bytes([b, g, r, a]));
+        host.last_decal_color = elem_color(elem, 0.0, req.random_seed)
+            .map(|[r, g, b, a]| u32::from_le_bytes([b, g, r, a]));
         if let Some(visual) = elem.decal_mark_pair(req.random_seed) {
             host.last_decal_mat0_edge = visual.mark_edge_kind(0).map(str::to_owned);
             host.last_decal_mat1_edge = visual.mark_edge_kind(1).map(str::to_owned);
@@ -608,21 +563,6 @@ pub fn catalog_lookup(catalog: &FxDefinitions, index: u16) -> Option<&OwnedFxEff
         .flatten()
 }
 
-fn catalog_lookup_draw<'a>(
-    catalog: &'a FxDefinitions,
-    index: u16,
-    index_n: &Cell<u32>,
-    name_n: &Cell<u32>,
-) -> Option<&'a OwnedFxEffectDef> {
-    if index != FX_CATALOG_INDEX_NONE {
-        index_n.set(index_n.get().saturating_add(1));
-        catalog.def_at(index as usize)
-    } else {
-        name_n.set(name_n.get().saturating_add(1));
-        None
-    }
-}
-
 fn catalog_index_of(catalog: &FxDefinitions, effect: &OwnedFxEffectDef) -> u16 {
     catalog
         .index_of(effect)
@@ -630,13 +570,7 @@ fn catalog_index_of(catalog: &FxDefinitions, effect: &OwnedFxEffectDef) -> u16 {
         .unwrap_or(FX_CATALOG_INDEX_NONE)
 }
 
-struct CollideJobOut {
-    handle: u16,
-    result: Option<FxElemMotionResult>,
-    gap: Option<u8>,
-}
-
-fn elem_motion(elem: &asset_game::OwnedFxElemDef) -> FxElemMotion<'_> {
+fn elem_motion(elem: &OwnedFxElemDef) -> FxElemMotion<'_> {
     FxElemMotion {
         velocity: fx_iw4::FxVelocityField {
             flags: elem.view.flags,
@@ -645,6 +579,24 @@ fn elem_motion(elem: &asset_game::OwnedFxElemDef) -> FxElemMotion<'_> {
         },
         gravity_base: elem.view.gravity_base,
         gravity_amp: elem.view.gravity_amplitude,
+    }
+}
+
+fn trace_world_hit(
+    world: &CollisionScene,
+    start: [f32; 3],
+    end: [f32; 3],
+    mins: [f32; 3],
+    maxs: [f32; 3],
+    mask: u32,
+) -> FxElemTraceHit {
+    let t = world.trace_world(start, end, mins, maxs, mask);
+    FxElemTraceHit {
+        complete: world.collision_complete(),
+        fraction: t.fraction,
+        normal: t.normal,
+        startsolid: t.startsolid != 0,
+        allsolid: t.allsolid != 0,
     }
 }
 
@@ -681,54 +633,41 @@ impl<'a> FxWorldTrace<'a> {
         {
             return result;
         }
-        let t = self.world.trace_world(start, end, mins, maxs, mask);
-        let result = FxElemTraceHit {
-            complete: self.world.collision_complete(),
-            fraction: t.fraction,
-            normal: t.normal,
-            startsolid: t.startsolid != 0,
-            allsolid: t.allsolid != 0,
-        };
+        let result = trace_world_hit(self.world, start, end, mins, maxs, mask);
         self.last = Some((query, result));
         result
     }
 }
 
-fn eval_pending_collide(
+fn evaluate_elem_motion_with_trace(
     catalog: &FxDefinitions,
-    trace: Option<&mut FxWorldTrace<'_>>,
-    job: &PendingCollide,
-) -> CollideJobOut {
-    let q = job.query();
-    let mut out = CollideJobOut {
-        handle: job.handle,
-        result: None,
-        gap: None,
-    };
-    let Some(effect) = catalog_lookup(catalog, q.catalog_index) else {
-        return out;
-    };
-    let Some(elem) = effect.elems.get(q.def_index as usize) else {
-        return out;
+    q: FxElemMotionQuery<'_>,
+    trace: Option<&mut dyn FnMut([f32; 3], [f32; 3], [f32; 3], [f32; 3], u32) -> FxElemTraceHit>,
+) -> (Option<FxElemMotionResult>, Option<u8>) {
+    let Some(elem) = catalog_lookup(catalog, q.catalog_index)
+        .and_then(|effect| effect.elems.get(q.def_index as usize))
+    else {
+        return (None, None);
     };
     if fx_iw4::elem_skips_position_update(elem.view.elem_type, elem.view.flags) {
         let Some(trace) = trace else {
-            out.gap = Some(q.def_index);
-            return out;
+            return (None, Some(q.def_index));
         };
-        out.result = Some(evaluate_physics_piece_traced(
-            elem,
+        let res = evaluate_elem_physics_motion(
+            elem.view.flags,
+            elem.view.use_item_clip != 0,
+            elem.vel_graph_local.as_slice(),
+            elem.vel_graph_world.as_slice(),
             q,
-            |start, end, mins, maxs, mask| trace.trace(start, end, mins, maxs, mask),
-        ));
-        return out;
+            trace,
+        );
+        return (Some(res), None);
     }
     if fx_iw4::elem_uses_collision(elem.view.flags) {
         let Some(trace) = trace else {
-            out.gap = Some(q.def_index);
-            return out;
+            return (None, Some(q.def_index));
         };
-        out.result = elem_motion(elem).collide(
+        let res = elem_motion(elem).collide(
             &FxElemCollision {
                 reflection_base: elem.view.reflection_factor[0],
                 reflection_amp: elem.view.reflection_factor[1],
@@ -739,44 +678,36 @@ fn eval_pending_collide(
                 leaves_start_solid: elem.view.elem_type == FxElemType::Model as u8,
             },
             q,
-            |start, end, mins, maxs, mask| trace.trace(start, end, mins, maxs, mask),
+            trace,
         );
-        return out;
+        return (res, None);
     }
-    out.result = elem_motion(elem).evaluate(q);
-    out
+    (elem_motion(elem).evaluate(q), None)
 }
 
-fn evaluate_physics_piece_traced(
-    elem: &asset_game::OwnedFxElemDef,
-    q: fx::FxElemMotionQuery<'_>,
-    trace: impl FnMut([f32; 3], [f32; 3], [f32; 3], [f32; 3], u32) -> FxElemTraceHit,
-) -> FxElemMotionResult {
-    evaluate_elem_physics_motion(
-        elem.view.flags,
-        elem.view.use_item_clip != 0,
-        elem.vel_graph_local.as_slice(),
-        elem.vel_graph_world.as_slice(),
-        q,
-        trace,
-    )
+struct CollideJobOut {
+    handle: u16,
+    result: Option<FxElemMotionResult>,
+    gap: Option<u8>,
 }
 
-fn evaluate_physics_piece(
-    elem: &asset_game::OwnedFxElemDef,
-    world: &CollisionScene,
-    q: fx::FxElemMotionQuery<'_>,
-) -> FxElemMotionResult {
-    evaluate_physics_piece_traced(elem, q, |start, end, mins, maxs, mask| {
-        let t = world.trace_world(start, end, mins, maxs, mask);
-        FxElemTraceHit {
-            complete: world.collision_complete(),
-            fraction: t.fraction,
-            normal: t.normal,
-            startsolid: t.startsolid != 0,
-            allsolid: t.allsolid != 0,
+fn eval_pending_collide(
+    catalog: &FxDefinitions,
+    trace: Option<&mut FxWorldTrace<'_>>,
+    job: &PendingCollide,
+) -> CollideJobOut {
+    let (result, gap) = match trace {
+        Some(trace) => {
+            let mut f = |s, e, mins, maxs, mask| trace.trace(s, e, mins, maxs, mask);
+            evaluate_elem_motion_with_trace(catalog, job.query(), Some(&mut f))
         }
-    })
+        None => evaluate_elem_motion_with_trace(catalog, job.query(), None),
+    };
+    CollideJobOut {
+        handle: job.handle,
+        result,
+        gap,
+    }
 }
 
 const COLLIDE_JOBS_PER_WORKER: usize = 16;
@@ -797,24 +728,21 @@ fn run_collide_jobs(
     jobs: &[PendingCollide],
 ) -> (HashMap<u16, Option<FxElemMotionResult>>, Vec<u8>) {
     let workers = collide_worker_count(jobs.len());
-    let outs = if workers <= 1 || jobs.len() == 1 {
+    let eval_slice = |slice: &[PendingCollide]| {
         let mut trace = clip_world.map(FxWorldTrace::new);
-        jobs.iter()
+        slice
+            .iter()
             .map(|job| eval_pending_collide(catalog, trace.as_mut(), job))
             .collect::<Vec<_>>()
+    };
+    let outs = if workers <= 1 || jobs.len() == 1 {
+        eval_slice(jobs)
     } else {
         let chunk_len = jobs.len().div_ceil(workers);
-
-        frame::workers::compute_map(jobs.chunks(chunk_len).collect(), |chunk| {
-            let mut trace = clip_world.map(FxWorldTrace::new);
-            chunk
-                .iter()
-                .map(|job| eval_pending_collide(catalog, trace.as_mut(), job))
-                .collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect()
+        frame::workers::compute_map(jobs.chunks(chunk_len).collect(), eval_slice)
+            .into_iter()
+            .flatten()
+            .collect()
     };
     let mut map = HashMap::with_capacity(outs.len());
     let mut gaps = Vec::new();
@@ -851,15 +779,7 @@ pub fn tick_fx_remaining(
     world: Option<&dyn FxScene>,
 ) {
     host.set_msec_now(msec);
-    tick_fx_pass(
-        host,
-        catalog,
-        cache,
-        camera_origin,
-        clip_world,
-        world,
-        false,
-    )
+    tick_fx_pass(host, catalog, cache, camera_origin, clip_world, world, false)
 }
 
 struct CatalogUpdateHooks<'a> {
@@ -879,70 +799,33 @@ impl fx::FxUpdateHooks for CatalogUpdateHooks<'_> {
         now: i32,
         _def_name: &str,
     ) -> Option<i32> {
-        let catalog = self.catalog;
-        let cache = self.cache;
-
         let index = sys
             .effect_at(slot)
-            .map(|e| e.catalog_index)
-            .unwrap_or(FX_CATALOG_INDEX_NONE);
-        let effect = catalog_lookup(catalog, index)?;
-        let elems = cache.arc_for(catalog, effect);
+            .map_or(FX_CATALOG_INDEX_NONE, |e| e.catalog_index);
+        let effect = catalog_lookup(self.catalog, index)?;
+        let elems = self.cache.arc_for(self.catalog, effect);
         spawn_looping_partial(sys, slot, def_info(effect, &elems), prev, now);
         Some(effect.view.msec_looping_life)
     }
-    fn motion(&mut self, q: fx::FxElemMotionQuery<'_>) -> Option<FxElemMotionResult> {
-        let catalog = self.catalog;
-        let clip_world = self.clip_world;
-        let collide_gap_indices = self.collide_gap_indices;
 
-        (|| {
-            let effect = catalog_lookup(catalog, q.catalog_index)?;
-            let elem = effect.elems.get(q.def_index as usize)?;
-            if fx_iw4::elem_skips_position_update(elem.view.elem_type, elem.view.flags) {
-                let Some(world) = clip_world else {
-                    collide_gap_indices.borrow_mut().push(q.def_index);
-                    return None;
-                };
-                return Some(evaluate_physics_piece(elem, world, q));
+    fn motion(&mut self, q: FxElemMotionQuery<'_>) -> Option<FxElemMotionResult> {
+        let (result, gap) = match self.clip_world {
+            Some(world) => {
+                let mut f = |s, e, mins, maxs, mask| trace_world_hit(world, s, e, mins, maxs, mask);
+                evaluate_elem_motion_with_trace(self.catalog, q, Some(&mut f))
             }
-            if fx_iw4::elem_uses_collision(elem.view.flags) {
-                let Some(world) = clip_world else {
-                    collide_gap_indices.borrow_mut().push(q.def_index);
-                    return None;
-                };
-                return elem_motion(elem).collide(
-                    &FxElemCollision {
-                        reflection_base: elem.view.reflection_factor[0],
-                        reflection_amp: elem.view.reflection_factor[1],
-                        mins: elem.view.coll_mins,
-                        maxs: elem.view.coll_maxs,
-                        use_item_clip: elem.view.use_item_clip != 0,
-                        has_effect_on_impact: !elem.effect_on_impact.is_absent(),
-                        leaves_start_solid: elem.view.elem_type == FxElemType::Model as u8,
-                    },
-                    q,
-                    |start, end, mins, maxs, mask| {
-                        let t = world.trace_world(start, end, mins, maxs, mask);
-                        FxElemTraceHit {
-                            complete: world.collision_complete(),
-                            fraction: t.fraction,
-                            normal: t.normal,
-                            startsolid: t.startsolid != 0,
-                            allsolid: t.allsolid != 0,
-                        }
-                    },
-                );
-            }
-            elem_motion(elem).evaluate(q)
-        })()
+            None => evaluate_elem_motion_with_trace(self.catalog, q, None),
+        };
+        if let Some(def_index) = gap {
+            self.collide_gap_indices.borrow_mut().push(def_index);
+        }
+        result
     }
-    fn emit(&mut self, q: fx::FxEmitQuery<'_>) -> Option<fx_iw4::FxEmitSchedule> {
-        let catalog = self.catalog;
-        let emit_rand_gap_indices = &mut *self.emit_rand_gap_indices;
 
-        let effect = catalog_lookup(catalog, q.catalog_index)?;
-        let elem = effect.elems.get(q.def_index as usize)?;
+    fn emit(&mut self, q: fx::FxEmitQuery<'_>) -> Option<fx_iw4::FxEmitSchedule> {
+        let elem = catalog_lookup(self.catalog, q.catalog_index)?
+            .elems
+            .get(q.def_index as usize)?;
         if elem.effect_emitted.is_absent() {
             return None;
         }
@@ -953,9 +836,8 @@ impl fx::FxUpdateHooks for CatalogUpdateHooks<'_> {
             elem.view.emit_dist_variance[1],
             q.elem_random_seed,
         );
-
         if elem.view.emit_dist_variance[1] != 0.0 {
-            emit_rand_gap_indices.push(q.def_index);
+            self.emit_rand_gap_indices.push(q.def_index);
         }
         Some(
             fx_iw4::FxEmitSegment {
@@ -967,14 +849,11 @@ impl fx::FxUpdateHooks for CatalogUpdateHooks<'_> {
             .schedule(q.emit_residual, base, max, || 0.0),
         )
     }
-    fn child(&mut self, sys: &mut FxSystemHost, req: fx::FxChildSpawnRequest<'_>) -> bool {
-        let catalog = self.catalog;
-        let cache = self.cache;
 
-        let Some(parent) = catalog_lookup(catalog, req.catalog_index) else {
-            return false;
-        };
-        let Some(elem) = parent.elems.get(req.def_index as usize) else {
+    fn child(&mut self, sys: &mut FxSystemHost, req: fx::FxChildSpawnRequest<'_>) -> bool {
+        let Some(elem) = catalog_lookup(self.catalog, req.catalog_index)
+            .and_then(|parent| parent.elems.get(req.def_index as usize))
+        else {
             return false;
         };
         let child_edge = match req.kind {
@@ -982,84 +861,53 @@ impl fx::FxUpdateHooks for CatalogUpdateHooks<'_> {
             FxChildKind::Death => elem.effect_on_death,
             FxChildKind::Emitted => elem.effect_emitted,
         };
-
         if child_edge.is_absent() {
             return true;
         }
-
-        let Some(index) = child_edge.bound_index() else {
+        let Some(child) = child_edge
+            .bound_index()
+            .and_then(|index| self.catalog.def_at(index))
+            .filter(|d| !d.elems.is_empty())
+        else {
             return false;
         };
-        let Some(child) = catalog.def_at(index).filter(|d| !d.elems.is_empty()) else {
-            return false;
-        };
-        let child_name = child.name.as_str();
-        let elems = cache.arc_for(catalog, child);
-        let previous_products = sys.spawn_products;
-        let previous_mark_entity = sys.spawn_mark_entity;
+        let elems = self.cache.arc_for(self.catalog, child);
+        let prev = (sys.spawn_products, sys.spawn_mark_entity);
         sys.spawn_products = req.products;
         sys.spawn_mark_entity = req.mark_entity;
-        let played = match spawn_impact_or_death_effect(
-            sys,
-            FxPlayRequest {
-                def_name: child_name,
-                pose: FxPlayPose {
-                    origin: req.origin,
-                    axis: req.axis,
-                    msec: req.msec,
-                },
-                wants_spotlight: false,
-                catalog_index: catalog_index_of(catalog, child),
-                def: Some(def_info(child, &elems)),
-            },
-        ) {
-            PlayResult::PlayedReleased { .. } | PlayResult::Held { .. } => true,
-            PlayResult::Failed(_) => false,
+        let pose = FxPlayPose {
+            origin: req.origin,
+            axis: req.axis,
+            msec: req.msec,
         };
-        sys.spawn_products = previous_products;
-        sys.spawn_mark_entity = previous_mark_entity;
+        let played = !matches!(
+            spawn_impact_or_death_effect(
+                sys,
+                make_play_request(self.catalog, child, &elems, pose),
+            ),
+            PlayResult::Failed(_)
+        );
+        (sys.spawn_products, sys.spawn_mark_entity) = prev;
         played
     }
-    fn spark_fill(&mut self, q: FxSparkFillQuery<'_>) -> Option<FxSparkFillVisual> {
-        let catalog = self.catalog;
 
-        let effect = catalog_lookup(catalog, q.catalog_index)?;
-        let elem = effect.elems.get(q.def_index as usize)?;
-        let rand_size = sample_f32(q.elem_random_seed, FxRandomChannel::Size);
-        let rand_scale = sample_f32(q.elem_random_seed, FxRandomChannel::Scale);
-        let rand_color = sample_f32(q.elem_random_seed, FxRandomChannel::Color);
-        let size0 = evaluate_size0(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            q.norm_time,
-            rand_size,
-        )?;
-        let scale = evaluate_scale(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            q.norm_time,
-            rand_scale,
-        )
-        .unwrap_or(0.0);
-        let color = evaluate_color_rgba(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            q.norm_time,
-            rand_color,
-        )
-        .unwrap_or([255, 255, 255, 255]);
+    fn spark_fill(&mut self, q: FxSparkFillQuery<'_>) -> Option<FxSparkFillVisual> {
+        let elem = catalog_lookup(self.catalog, q.catalog_index)?
+            .elems
+            .get(q.def_index as usize)?;
+        let size0 = elem_size0(elem, q.norm_time, q.elem_random_seed)?;
         Some(FxSparkFillVisual {
             size0,
-            scale,
-            color_rgba: color,
+            scale: elem_scale(elem, q.norm_time, q.elem_random_seed).unwrap_or(0.0),
+            color_rgba: elem_color(elem, q.norm_time, q.elem_random_seed)
+                .unwrap_or([255, 255, 255, 255]),
             spawn_angles: elem.view.spawn_angles,
             angular_velocity: elem.view.angular_velocity,
         })
     }
-    fn fountain_trace(&mut self, start: [f32; 3], end: [f32; 3]) -> (f32, [f32; 3]) {
-        let clip_world = self.clip_world;
 
-        let Some(world) = clip_world else {
+    fn fountain_trace(&mut self, start: [f32; 3], end: [f32; 3]) -> (f32, [f32; 3]) {
+        let Some(world) = self.clip_world else {
             return (1.0, [0.0, 0.0, 1.0]);
         };
         let t = world.trace_world(
@@ -1075,15 +923,13 @@ impl fx::FxUpdateHooks for CatalogUpdateHooks<'_> {
 
 impl fx::FxTrailUpdateHooks for CatalogUpdateHooks<'_> {
     fn trail_def(&mut self, index: u16, def_index: u8) -> Option<FxElemDefInfo> {
-        let catalog = self.catalog;
-        let cache = self.cache;
-
-        let effect = catalog_lookup(catalog, index)?;
-        cache
-            .arc_for(catalog, effect)
+        let effect = catalog_lookup(self.catalog, index)?;
+        self.cache
+            .arc_for(self.catalog, effect)
             .get(def_index as usize)
             .copied()
     }
+
     fn trail_trace(
         &mut self,
         start: [f32; 3],
@@ -1092,11 +938,7 @@ impl fx::FxTrailUpdateHooks for CatalogUpdateHooks<'_> {
         maxs: [f32; 3],
         mask: u32,
     ) -> Option<FxTrailCollideHit> {
-        let clip_world = self.clip_world;
-
-        let world = clip_world?;
-
-        let t = world.trace_world(start, end, mins, maxs, mask);
+        let t = self.clip_world?.trace_world(start, end, mins, maxs, mask);
         Some(FxTrailCollideHit {
             fraction: t.fraction,
             normal: t.normal,
@@ -1104,17 +946,16 @@ impl fx::FxTrailUpdateHooks for CatalogUpdateHooks<'_> {
             allsolid: t.allsolid != 0,
         })
     }
+
     fn trail_vel_graphs(
         &mut self,
         index: u16,
         def_index: u8,
     ) -> (Vec<fx_iw4::FxElemVec3Range>, Vec<fx_iw4::FxElemVec3Range>) {
-        let catalog = self.catalog;
-
-        catalog_lookup(catalog, index)
+        catalog_lookup(self.catalog, index)
             .and_then(|effect| effect.elems.get(def_index as usize))
             .map(|elem| (elem.vel_graph_local.clone(), elem.vel_graph_world.clone()))
-            .unwrap_or_else(|| (Vec::new(), Vec::new()))
+            .unwrap_or_default()
     }
 }
 
@@ -1146,8 +987,7 @@ fn tick_fx_pass(
             map
         });
     }
-    let collide_gap_indices = collide_gap_indices.into_inner();
-    for def_index in collide_gap_indices {
+    for def_index in collide_gap_indices.into_inner() {
         diag::warn_once!(
             World,
             "elem {def_index} collides and no world clip was given"
@@ -1166,92 +1006,86 @@ struct CatalogDrawResolver<'a> {
     catalog: &'a FxDefinitions,
     cull: FxDrawCull<'a>,
     gaps: FxVertsGaps,
-    catalog_index_n: Cell<u32>,
-    catalog_name_n: Cell<u32>,
     vis_blocker_adds: RefCell<VisibilityBlockerAdds>,
     sprite_names: Option<(Arc<str>, Arc<str>)>,
 }
 
+impl<'a> CatalogDrawResolver<'a> {
+    fn elem(&self, catalog_index: u16, def_index: u8) -> Option<&'a OwnedFxElemDef> {
+        catalog_lookup(self.catalog, catalog_index)?.elems.get(def_index as usize)
+    }
+
+    fn culled(&self, flags: i32, origin: [f32; 3], radius: f32) -> bool {
+        cull_elem_sphere(
+            self.cull.elem_draw,
+            self.cull.planes,
+            self.cull.planes.len() as u32,
+            flags,
+            origin,
+            radius,
+        )
+    }
+
+    fn push_vis_blocker(&self, elem: &OwnedFxElemDef, origin: [f32; 3], size0: f32, alpha: u8) {
+        self.vis_blocker_adds.borrow_mut().push((
+            elem.view.flags,
+            origin,
+            size0,
+            alpha,
+            fx_iw4::FxDistanceFade {
+                fade_in: elem.view.fade_in_range,
+                fade_out: elem.view.fade_out_range,
+            },
+        ));
+    }
+}
+
 impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
     fn sprite(&mut self, ctx: FxDrawElemContext<'_>) -> Option<FxSpriteInstance> {
-        let catalog = self.catalog;
-        let gaps = &mut self.gaps;
-        let catalog_index_n = &self.catalog_index_n;
-        let catalog_name_n = &self.catalog_name_n;
-        let vis_blocker_adds = &self.vis_blocker_adds;
-        let sprite_names = &mut self.sprite_names;
-
-        let Some(effect) =
-            catalog_lookup_draw(catalog, ctx.catalog_index, catalog_index_n, catalog_name_n)
-        else {
-            gaps.no_def = gaps.no_def.saturating_add(1);
+        let Some(effect) = catalog_lookup(self.catalog, ctx.catalog_index) else {
+            self.gaps.no_def = self.gaps.no_def.saturating_add(1);
             return None;
         };
         let Some(elem) = effect.elems.get(ctx.def_index as usize) else {
-            gaps.no_elem = gaps.no_elem.saturating_add(1);
+            self.gaps.no_elem = self.gaps.no_elem.saturating_add(1);
             return None;
         };
         let Some((material_index, material_name)) = elem.primary_material() else {
-            gaps.no_material_visual = gaps.no_material_visual.saturating_add(1);
+            self.gaps.no_material_visual = self.gaps.no_material_visual.saturating_add(1);
             return None;
         };
-        let rand_size = sample_f32(ctx.elem_random_seed, FxRandomChannel::Size);
-        let rand_color = sample_f32(ctx.elem_random_seed, FxRandomChannel::Color);
-        let Some(size0) = evaluate_size0(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_size,
-        ) else {
-            gaps.no_size0_sample = gaps.no_size0_sample.saturating_add(1);
+        let Some(size0) = elem_size0(elem, ctx.norm_time, ctx.elem_random_seed) else {
+            self.gaps.no_size0_sample = self.gaps.no_size0_sample.saturating_add(1);
             return None;
         };
         if size0 <= 0.0 {
-            gaps.size0_not_positive = gaps.size0_not_positive.saturating_add(1);
+            self.gaps.size0_not_positive = self.gaps.size0_not_positive.saturating_add(1);
             return None;
         }
-
         let size1 = if ctx.elem_type == 2 {
-            let Some(s1) = evaluate_size1(
-                elem.vis_samples.as_slice(),
-                elem.view.vis_state_interval_count,
-                ctx.norm_time,
-                rand_size,
-            ) else {
-                gaps.no_size1_sample = gaps.no_size1_sample.saturating_add(1);
+            let Some(s1) = elem_size1(elem, ctx.norm_time, ctx.elem_random_seed) else {
+                self.gaps.no_size1_sample = self.gaps.no_size1_sample.saturating_add(1);
                 return None;
             };
             if s1 <= 0.0 {
-                gaps.size1_not_positive = gaps.size1_not_positive.saturating_add(1);
+                self.gaps.size1_not_positive = self.gaps.size1_not_positive.saturating_add(1);
                 return None;
             }
             s1
         } else {
             0.0
         };
-        let (mut color, color_missing) = match evaluate_color_rgba(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_color,
-        ) {
-            Some(c) => (c, false),
-            None => ([255, 255, 255, 255], true),
-        };
-        if color_missing {
-            gaps.color_fallback = gaps.color_fallback.saturating_add(1);
-        }
+        let color = elem_color(elem, ctx.norm_time, ctx.elem_random_seed)
+            .unwrap_or([255, 255, 255, 255]);
         let vis_alpha = color[3];
-
-        color = apply_elem_lighting(
+        let color = apply_elem_lighting(
             color,
             elem.view.lighting_frac,
             ctx.packed_lighting,
             ctx.packed_lighting_src,
             ctx.def_index,
-            gaps,
+            &mut self.gaps,
         );
-
         let axis = if ctx.elem_type == 1 {
             get_elem_angles_axis(
                 elem.view.spawn_angles,
@@ -1263,33 +1097,13 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
         } else {
             ctx.axis
         };
-
         let vel_dir = if ctx.elem_type == 2 {
-            let vel = fx_iw4::FxVelocityField {
-                flags: ctx.flags,
-                local_samples: elem.vel_graph_local.as_slice(),
-                world_samples: elem.vel_graph_world.as_slice(),
-            }
-            .at_time(
-                ctx.base_vel,
-                ctx.age_msec as f32,
-                ctx.life_msec.max(1) as f32,
-                ctx.axis,
-                ctx.elem_random_seed,
-            );
-            vec3_normalize(vel)
+            vec3_normalize(elem_velocity_at(elem, &ctx))
         } else {
             [0.0; 3]
         };
-        let rotation_rad = evaluate_rotation_total(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            ctx.elem_random_seed,
-            elem.view.initial_rotation,
-            ctx.life_msec as f32,
-        )
-        .unwrap_or(0.0);
+        let rotation_rad =
+            elem_rotation(elem, ctx.norm_time, ctx.elem_random_seed, ctx.life_msec as f32);
         let atlas = if elem.raw.len() >= FX_ELEM_ATLAS_OFF + FX_ELEM_ATLAS_SIZE {
             sprite_atlas_uv(
                 &elem.raw[FX_ELEM_ATLAS_OFF..FX_ELEM_ATLAS_OFF + FX_ELEM_ATLAS_SIZE],
@@ -1301,23 +1115,13 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
         } else {
             fx_iw4::FxSpriteAtlasUv::FULL
         };
-
-        vis_blocker_adds.borrow_mut().push((
-            elem.view.flags,
-            ctx.origin,
-            size0,
-            vis_alpha,
-            fx_iw4::FxDistanceFade {
-                fade_in: elem.view.fade_in_range,
-                fade_out: elem.view.fade_out_range,
-            },
-        ));
-        if !sprite_names.as_ref().is_some_and(|(def, material)| {
+        self.push_vis_blocker(elem, ctx.origin, size0, vis_alpha);
+        if !self.sprite_names.as_ref().is_some_and(|(def, material)| {
             def.as_ref() == ctx.def_name && material.as_ref() == material_name
         }) {
-            *sprite_names = Some((Arc::from(ctx.def_name), Arc::from(material_name)));
+            self.sprite_names = Some((Arc::from(ctx.def_name), Arc::from(material_name)));
         }
-        let (def_name, material_name) = sprite_names.as_ref().unwrap();
+        let (def_name, material_name) = self.sprite_names.as_ref().unwrap();
         Some(FxSpriteInstance {
             viewmodel: false,
             origin: ctx.origin,
@@ -1340,14 +1144,9 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
             packed_lighting_src: ctx.packed_lighting_src,
         })
     }
-    fn trail_def(&mut self, ctx: FxDrawTrailContext<'_>, def_index: u8) -> Option<FxTrailDrawDef> {
-        let catalog = self.catalog;
-        let catalog_index_n = &self.catalog_index_n;
-        let catalog_name_n = &self.catalog_name_n;
 
-        let effect =
-            catalog_lookup_draw(catalog, ctx.catalog_index, catalog_index_n, catalog_name_n)?;
-        let elem = effect.elems.get(def_index as usize)?;
+    fn trail_def(&mut self, ctx: FxDrawTrailContext<'_>, def_index: u8) -> Option<FxTrailDrawDef> {
+        let elem = self.elem(ctx.catalog_index, def_index)?;
         let trail = elem.trail_def.as_ref()?;
         if trail.verts.is_empty() || trail.inds.len() < 2 || trail.repeat_dist == 0 {
             return None;
@@ -1366,232 +1165,73 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
             material_index: Some(material_index),
         })
     }
-    fn trail_sample(&mut self, ctx: FxDrawTrailSampleContext<'_>) -> Option<FxTrailSampleVisual> {
-        let catalog = self.catalog;
-        let catalog_index_n = &self.catalog_index_n;
-        let catalog_name_n = &self.catalog_name_n;
-        let vis_blocker_adds = &self.vis_blocker_adds;
 
-        let effect =
-            catalog_lookup_draw(catalog, ctx.catalog_index, catalog_index_n, catalog_name_n)?;
-        let elem = effect.elems.get(ctx.def_index as usize)?;
-        let rand_size = sample_f32(ctx.elem_random_seed, FxRandomChannel::Size);
-        let rand_color = sample_f32(ctx.elem_random_seed, FxRandomChannel::Color);
-        let size0 = evaluate_size0(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_size,
-        )?;
+    fn trail_sample(&mut self, ctx: FxDrawTrailSampleContext<'_>) -> Option<FxTrailSampleVisual> {
+        let elem = self.elem(ctx.catalog_index, ctx.def_index)?;
+        let size0 = elem_size0(elem, ctx.norm_time, ctx.elem_random_seed)?;
         if size0 <= 0.0 {
             return None;
         }
-        let size1 = evaluate_size1(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_size,
-        )
-        .unwrap_or(size0);
-        let color = evaluate_color_rgba(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_color,
-        )
-        .unwrap_or([255, 255, 255, 255]);
-        let rotation = evaluate_rotation_total(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            ctx.elem_random_seed,
-            elem.view.initial_rotation,
-            ctx.life_msec as f32,
-        )
-        .unwrap_or(0.0);
-
-        vis_blocker_adds.borrow_mut().push((
-            elem.view.flags,
-            ctx.sample_origin,
-            size0,
-            color[3],
-            fx_iw4::FxDistanceFade {
-                fade_in: elem.view.fade_in_range,
-                fade_out: elem.view.fade_out_range,
-            },
-        ));
+        let size1 = elem_size1(elem, ctx.norm_time, ctx.elem_random_seed).unwrap_or(size0);
+        let color = elem_color(elem, ctx.norm_time, ctx.elem_random_seed)
+            .unwrap_or([255, 255, 255, 255]);
+        let rotation =
+            elem_rotation(elem, ctx.norm_time, ctx.elem_random_seed, ctx.life_msec as f32);
+        self.push_vis_blocker(elem, ctx.sample_origin, size0, color[3]);
         Some(FxTrailSampleVisual {
             size: [size0, size1],
             color_rgba: color,
             rotation,
         })
     }
+
     fn spark_size1(&mut self, ctx: FxSparkDrawQuery<'_>) -> Option<f32> {
-        let catalog = self.catalog;
-        let catalog_index_n = &self.catalog_index_n;
-        let catalog_name_n = &self.catalog_name_n;
-
-        let effect =
-            catalog_lookup_draw(catalog, ctx.catalog_index, catalog_index_n, catalog_name_n)?;
-        let elem = effect.elems.get(ctx.def_index as usize)?;
-        let rand_size = sample_f32(ctx.elem_random_seed, FxRandomChannel::Size);
-        let size1 = evaluate_size1(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_size,
-        )?;
-        (size1 >= 0.0).then_some(size1)
+        let elem = self.elem(ctx.catalog_index, ctx.def_index)?;
+        elem_size1(elem, ctx.norm_time, ctx.elem_random_seed).filter(|&s| s >= 0.0)
     }
-    fn cloud(&mut self, ctx: FxDrawElemContext<'_>) -> Option<FxCloudInstance> {
-        let catalog = self.catalog;
-        let cull = self.cull;
-        let catalog_index_n = &self.catalog_index_n;
-        let catalog_name_n = &self.catalog_name_n;
 
-        let effect =
-            catalog_lookup_draw(catalog, ctx.catalog_index, catalog_index_n, catalog_name_n)?;
-        let elem = effect.elems.get(ctx.def_index as usize)?;
-        let rand_size = sample_f32(ctx.elem_random_seed, FxRandomChannel::Size);
-        let rand_scale = sample_f32(ctx.elem_random_seed, FxRandomChannel::Scale);
-        let rand_color = sample_f32(ctx.elem_random_seed, FxRandomChannel::Color);
-        let size0 = evaluate_size0(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_size,
-        )?;
-        let size1 = evaluate_size1(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_size,
-        )
-        .unwrap_or(size0);
-        let scale = evaluate_scale(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_scale,
-        )?;
+    fn cloud(&mut self, ctx: FxDrawElemContext<'_>) -> Option<FxCloudInstance> {
+        let elem = self.elem(ctx.catalog_index, ctx.def_index)?;
+        let size0 = elem_size0(elem, ctx.norm_time, ctx.elem_random_seed)?;
+        let size1 = elem_size1(elem, ctx.norm_time, ctx.elem_random_seed).unwrap_or(size0);
+        let placement_scale = elem_scale(elem, ctx.norm_time, ctx.elem_random_seed)?;
         let shape = fx_iw4::FxCloudShape {
             size0,
             size1,
-            placement_scale: scale,
+            placement_scale,
         };
-        if cull_elem_sphere(
-            cull.elem_draw,
-            cull.planes,
-            cull.planes.len() as u32,
-            ctx.flags,
-            ctx.origin,
-            shape.cull_radius(ctx.cull_reach),
-        ) {
+        if self.culled(ctx.flags, ctx.origin, shape.cull_radius(ctx.cull_reach)) {
             return None;
         }
-        let (color, _) = match evaluate_color_rgba(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_color,
-        ) {
-            Some(c) => (c, false),
-            None => ([255, 255, 255, 255], true),
-        };
-        let rot_t = clamp_elem_rotation_time(
-            ctx.age_msec as f32,
-            ctx.life_msec as f32,
-            ctx.at_rest_fraction,
-        );
-        let axis = get_elem_angles_axis(
-            elem.view.spawn_angles,
-            elem.view.angular_velocity,
-            ctx.elem_random_seed,
-            rot_t,
-            ctx.axis,
-        );
-        let vel = fx_iw4::FxVelocityField {
-            flags: ctx.flags,
-            local_samples: elem.vel_graph_local.as_slice(),
-            world_samples: elem.vel_graph_world.as_slice(),
-        }
-        .at_time(
-            ctx.base_vel,
-            ctx.age_msec as f32,
-            ctx.life_msec.max(1) as f32,
-            ctx.axis,
-            ctx.elem_random_seed,
-        );
+        let color = elem_color(elem, ctx.norm_time, ctx.elem_random_seed)
+            .unwrap_or([255, 255, 255, 255]);
         Some(FxCloudInstance {
             def_name: ctx.def_name.to_owned(),
             catalog_index: ctx.catalog_index,
             def_index: ctx.def_index,
             cloud: build_cloud(
                 ctx.origin,
-                axis,
+                elem_clamped_axis(elem, &ctx),
                 shape,
                 color,
                 ctx.flags,
-                vel,
+                elem_velocity_at(elem, &ctx),
                 ctx.age_msec as f32,
             ),
         })
     }
-    fn light(&mut self, ctx: FxDrawElemContext<'_>) -> Option<FxElemLightInstance> {
-        let catalog = self.catalog;
-        let cull = self.cull;
-        let catalog_index_n = &self.catalog_index_n;
-        let catalog_name_n = &self.catalog_name_n;
 
-        let effect =
-            catalog_lookup_draw(catalog, ctx.catalog_index, catalog_index_n, catalog_name_n)?;
-        let elem = effect.elems.get(ctx.def_index as usize)?;
-        let rand_size = sample_f32(ctx.elem_random_seed, FxRandomChannel::Size);
-        let rand_scale = sample_f32(ctx.elem_random_seed, FxRandomChannel::Scale);
-        let rand_color = sample_f32(ctx.elem_random_seed, FxRandomChannel::Color);
-        let size0 = evaluate_size0(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_size,
-        )?;
+    fn light(&mut self, ctx: FxDrawElemContext<'_>) -> Option<FxElemLightInstance> {
+        let elem = self.elem(ctx.catalog_index, ctx.def_index)?;
+        let size0 = elem_size0(elem, ctx.norm_time, ctx.elem_random_seed)?;
         if size0 <= 0.0 {
             return None;
         }
-        let scale = evaluate_scale(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_scale,
-        )?;
-        if cull_elem_sphere(
-            cull.elem_draw,
-            cull.planes,
-            cull.planes.len() as u32,
-            ctx.flags,
-            ctx.origin,
-            size0,
-        ) {
+        let scale = elem_scale(elem, ctx.norm_time, ctx.elem_random_seed)?;
+        if self.culled(ctx.flags, ctx.origin, size0) {
             return None;
         }
-        let color = evaluate_color_rgba(
-            elem.vis_samples.as_slice(),
-            elem.view.vis_state_interval_count,
-            ctx.norm_time,
-            rand_color,
-        )?;
-        let rot_t = clamp_elem_rotation_time(
-            ctx.age_msec as f32,
-            ctx.life_msec as f32,
-            ctx.at_rest_fraction,
-        );
-        let axis = get_elem_angles_axis(
-            elem.view.spawn_angles,
-            elem.view.angular_velocity,
-            ctx.elem_random_seed,
-            rot_t,
-            ctx.axis,
-        );
+        let color = elem_color(elem, ctx.norm_time, ctx.elem_random_seed)?;
         Some(FxElemLightInstance {
             def_name: ctx.def_name.to_owned(),
             def_index: ctx.def_index,
@@ -1599,15 +1239,52 @@ impl fx::FxDrawResolver for CatalogDrawResolver<'_> {
             origin: ctx.origin,
             radius: size0,
             color_rgb: elem_light_color_rgb(color, scale),
-            axis,
+            axis: elem_clamped_axis(elem, &ctx),
         })
     }
-    fn model(&mut self, ctx: FxDrawElemContext<'_>) -> Option<FxModelInstance> {
-        let catalog = self.catalog;
-        let catalog_index_n = &self.catalog_index_n;
-        let catalog_name_n = &self.catalog_name_n;
 
-        evaluate_fx_model_instance(catalog, ctx, catalog_index_n, catalog_name_n)
+    fn model(&mut self, ctx: FxDrawElemContext<'_>) -> Option<FxModelInstance> {
+        let elem = self.elem(ctx.catalog_index, ctx.def_index)?;
+        let model_index = elem.model_edge(ctx.elem_random_seed)?.bound_index()?;
+        let scale = elem_scale(elem, ctx.norm_time, ctx.elem_random_seed)?;
+        if scale == 0.0 {
+            return None;
+        }
+        let landed_piece = ctx.at_rest_fraction != FX_ELEM_AT_REST_NONE
+            && fx_iw4::elem_skips_position_update(elem.view.elem_type, elem.view.flags);
+        let rot_t = if landed_piece {
+            msec_for_sampling_axis(ctx.at_rest_fraction, ctx.life_msec as f32)
+                .min(ctx.age_msec as f32)
+        } else {
+            clamp_elem_rotation_time(
+                ctx.age_msec as f32,
+                ctx.life_msec as f32,
+                ctx.at_rest_fraction,
+            )
+        };
+        let mut axis = get_elem_angles_axis(
+            elem.view.spawn_angles,
+            elem.view.angular_velocity,
+            ctx.elem_random_seed,
+            rot_t,
+            ctx.axis,
+        );
+        let mut origin = ctx.origin;
+        if landed_piece && let Some(piece) = elem.phys_piece(ctx.elem_random_seed) {
+            let (flat, lift) = piece.rest_pose(axis, scale);
+            axis = flat;
+            origin[2] += lift;
+        }
+        Some(FxModelInstance {
+            def_name: ctx.def_name.to_owned(),
+            def_index: ctx.def_index,
+            model_index,
+            elem_handle: ctx.elem_handle,
+            origin,
+            axis,
+            scale,
+            flags: ctx.flags,
+        })
     }
 }
 
@@ -1623,8 +1300,6 @@ pub fn build_fx_verts(
         catalog,
         cull,
         gaps: FxVertsGaps::default(),
-        catalog_index_n: Cell::new(0u32),
-        catalog_name_n: Cell::new(0u32),
         vis_blocker_adds: RefCell::new(std::mem::take(visibility_blockers)),
         sprite_names: None,
     };
@@ -1634,127 +1309,62 @@ pub fn build_fx_verts(
             .add_prepared(flags, origin, size0, alpha, fade, camera);
     }
     *visibility_blockers = resolver.vis_blocker_adds.into_inner();
-    resolver.gaps.catalog_index_n = resolver.catalog_index_n.get();
-    resolver.gaps.catalog_name_n = resolver.catalog_name_n.get();
     resolver.gaps
-}
-
-fn evaluate_fx_model_instance(
-    catalog: &FxDefinitions,
-    ctx: FxDrawElemContext<'_>,
-    catalog_index_n: &Cell<u32>,
-    catalog_name_n: &Cell<u32>,
-) -> Option<FxModelInstance> {
-    let effect = catalog_lookup_draw(catalog, ctx.catalog_index, catalog_index_n, catalog_name_n)?;
-    let elem = effect.elems.get(ctx.def_index as usize)?;
-    let model_index = elem.model_edge(ctx.elem_random_seed)?.bound_index()?;
-    let rand_scale = sample_f32(ctx.elem_random_seed, FxRandomChannel::Scale);
-    let scale = evaluate_scale(
-        elem.vis_samples.as_slice(),
-        elem.view.vis_state_interval_count,
-        ctx.norm_time,
-        rand_scale,
-    )?;
-    if scale == 0.0 {
-        return None;
-    }
-    let landed_piece = ctx.at_rest_fraction != FX_ELEM_AT_REST_NONE
-        && fx_iw4::elem_skips_position_update(elem.view.elem_type, elem.view.flags);
-    let rot_t = if landed_piece {
-        msec_for_sampling_axis(ctx.at_rest_fraction, ctx.life_msec as f32).min(ctx.age_msec as f32)
-    } else {
-        clamp_elem_rotation_time(
-            ctx.age_msec as f32,
-            ctx.life_msec as f32,
-            ctx.at_rest_fraction,
-        )
-    };
-    let mut axis = get_elem_angles_axis(
-        elem.view.spawn_angles,
-        elem.view.angular_velocity,
-        ctx.elem_random_seed,
-        rot_t,
-        ctx.axis,
-    );
-    let mut origin = ctx.origin;
-    if landed_piece && let Some(piece) = elem.phys_piece(ctx.elem_random_seed) {
-        let (flat, lift) = piece.rest_pose(axis, scale);
-        axis = flat;
-        origin[2] += lift;
-    }
-    Some(FxModelInstance {
-        def_name: ctx.def_name.to_owned(),
-        def_index: ctx.def_index,
-        model_index,
-        elem_handle: ctx.elem_handle,
-        origin,
-        axis,
-        scale,
-        flags: ctx.flags,
-    })
 }
 
 pub(crate) fn owned_elem_infos(effect: &OwnedFxEffectDef) -> Vec<FxElemDefInfo> {
     effect
         .elems
         .iter()
-        .map(|e| FxElemDefInfo {
-            elem_type: e.view.elem_type,
-            spawn_a: e.view.spawn_a,
-            spawn_b: e.view.spawn_b,
-            delay_base: e.view.spawn_delay_msec_base,
-            delay_amp: e.view.spawn_delay_msec_amplitude,
-            life_base: e.view.life_span_msec_base,
-            life_amp: e.view.life_span_msec_amplitude,
-            flags: e.view.flags,
-            visual_count: e.view.visual_count,
-            vis_state_interval_count: e.view.vis_state_interval_count,
-            spawn_range_base: e.view.spawn_range_base,
-            spawn_range_amp: e.view.spawn_range_amplitude,
-            spawn_origin: e.view.spawn_origin,
-            spawn_offset_radius_base: e.view.spawn_offset_radius_base,
-            spawn_offset_radius_amp: e.view.spawn_offset_radius_amplitude,
-            spawn_offset_height_base: e.view.spawn_offset_height_base,
-            spawn_offset_height_amp: e.view.spawn_offset_height_amplitude,
-            has_effect_on_impact: !e.effect_on_impact.is_absent(),
-            has_effect_on_death: !e.effect_on_death.is_absent(),
-            has_effect_emitted: !e.effect_emitted.is_absent(),
-            sort_order: e.view.sort_order,
-            spark_count: e.spark_fountain_def.map(|d| d.spark_count).unwrap_or(0),
-            spark_vel_min: e.spark_fountain_def.map(|d| d.vel_min).unwrap_or(0.0),
-            spark_vel_max: e.spark_fountain_def.map(|d| d.vel_max).unwrap_or(0.0),
-            spark_vel_cone_frac: e.spark_fountain_def.map(|d| d.vel_cone_frac).unwrap_or(0.0),
-            spark_gravity: e.spark_fountain_def.map(|d| d.gravity).unwrap_or(0.0),
-            spark_length: e.spark_fountain_def.map(|d| d.spark_length).unwrap_or(0.0),
-            spark_loop_time: e.spark_fountain_def.map(|d| d.loop_time).unwrap_or(0.0),
-            spark_boost_time: e.spark_fountain_def.map(|d| d.boost_time).unwrap_or(0.0),
-            spark_boost_factor: e.spark_fountain_def.map(|d| d.boost_factor).unwrap_or(0.0),
-            spark_bounce_frac: e.spark_fountain_def.map(|d| d.bounce_frac).unwrap_or(0.0),
-            spark_bounce_rand: e.spark_fountain_def.map(|d| d.bounce_rand).unwrap_or(0.0),
-            inv_split_dist: e
-                .trail_def
-                .as_ref()
-                .map(|d| d.inv_split_dist)
-                .unwrap_or(0.0),
-            inv_split_arc_dist: e
-                .trail_def
-                .as_ref()
-                .map(|d| d.inv_split_arc_dist)
-                .unwrap_or(0.0),
-            inv_split_time: e
-                .trail_def
-                .as_ref()
-                .map(|d| d.inv_split_time)
-                .unwrap_or(0.0),
-            gravity_base: e.view.gravity_base,
-            gravity_amp: e.view.gravity_amplitude,
-            reflection_base: e.view.reflection_factor[0],
-            reflection_amp: e.view.reflection_factor[1],
-            coll_mins: e.view.coll_mins,
-            coll_maxs: e.view.coll_maxs,
-            use_item_clip: e.view.use_item_clip,
-            spawn_angles: e.view.spawn_angles,
-            angular_velocity: e.view.angular_velocity,
+        .map(|e| {
+            let spark = e.spark_fountain_def;
+            let trail = e.trail_def.as_ref();
+            FxElemDefInfo {
+                elem_type: e.view.elem_type,
+                spawn_a: e.view.spawn_a,
+                spawn_b: e.view.spawn_b,
+                delay_base: e.view.spawn_delay_msec_base,
+                delay_amp: e.view.spawn_delay_msec_amplitude,
+                life_base: e.view.life_span_msec_base,
+                life_amp: e.view.life_span_msec_amplitude,
+                flags: e.view.flags,
+                visual_count: e.view.visual_count,
+                vis_state_interval_count: e.view.vis_state_interval_count,
+                spawn_range_base: e.view.spawn_range_base,
+                spawn_range_amp: e.view.spawn_range_amplitude,
+                spawn_origin: e.view.spawn_origin,
+                spawn_offset_radius_base: e.view.spawn_offset_radius_base,
+                spawn_offset_radius_amp: e.view.spawn_offset_radius_amplitude,
+                spawn_offset_height_base: e.view.spawn_offset_height_base,
+                spawn_offset_height_amp: e.view.spawn_offset_height_amplitude,
+                has_effect_on_impact: !e.effect_on_impact.is_absent(),
+                has_effect_on_death: !e.effect_on_death.is_absent(),
+                has_effect_emitted: !e.effect_emitted.is_absent(),
+                sort_order: e.view.sort_order,
+                spark_count: spark.map_or(0, |d| d.spark_count),
+                spark_vel_min: spark.map_or(0.0, |d| d.vel_min),
+                spark_vel_max: spark.map_or(0.0, |d| d.vel_max),
+                spark_vel_cone_frac: spark.map_or(0.0, |d| d.vel_cone_frac),
+                spark_gravity: spark.map_or(0.0, |d| d.gravity),
+                spark_length: spark.map_or(0.0, |d| d.spark_length),
+                spark_loop_time: spark.map_or(0.0, |d| d.loop_time),
+                spark_boost_time: spark.map_or(0.0, |d| d.boost_time),
+                spark_boost_factor: spark.map_or(0.0, |d| d.boost_factor),
+                spark_bounce_frac: spark.map_or(0.0, |d| d.bounce_frac),
+                spark_bounce_rand: spark.map_or(0.0, |d| d.bounce_rand),
+                inv_split_dist: trail.map_or(0.0, |d| d.inv_split_dist),
+                inv_split_arc_dist: trail.map_or(0.0, |d| d.inv_split_arc_dist),
+                inv_split_time: trail.map_or(0.0, |d| d.inv_split_time),
+                gravity_base: e.view.gravity_base,
+                gravity_amp: e.view.gravity_amplitude,
+                reflection_base: e.view.reflection_factor[0],
+                reflection_amp: e.view.reflection_factor[1],
+                coll_mins: e.view.coll_mins,
+                coll_maxs: e.view.coll_maxs,
+                use_item_clip: e.view.use_item_clip,
+                spawn_angles: e.view.spawn_angles,
+                angular_velocity: e.view.angular_velocity,
+            }
         })
         .collect()
 }

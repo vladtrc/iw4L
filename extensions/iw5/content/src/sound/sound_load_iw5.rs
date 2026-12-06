@@ -1,18 +1,9 @@
-use crate::zone::decoder::Iw5ZoneImageExt;
-use std::collections::HashMap;
-use std::path::Path;
-
-use crate::zone::decoder::Iw5ZoneMemory;
-use asset_audio::{
-    CapturedAlias, CapturedSndCurve, InspectedSoundFile, LoadedSoundPcm, MSS_PCM, SoundCatalog,
-};
+use crate::zone::decoder::{Iw5ZoneImageExt, Iw5ZoneMemory};
+use asset_audio::{CapturedAlias, CapturedSndCurve, InspectedSoundFile, MSS_PCM};
 use asset_core::FamilyId;
 use asset_iw4::snd_alias::{SND_CURVE_KNOT_COUNT, SND_CURVE_KNOT_STRIDE, SND_CURVE_KNOTS};
-use ext_iw5_fastfile::size as sz;
-use ext_iw5_fastfile::{
-    AssetLinkSink, AssetSink, AssetType, Ptr, ScriptStrings, ZonePtr, ZoneStream,
-    load_asset_at_observed, load_zone,
-};
+use ext_iw5_fastfile::{AssetLinkSink, AssetType, Ptr, ZonePtr, ZoneStream, size as sz};
+use std::collections::HashMap;
 
 #[derive(Default)]
 pub struct Iw5SoundCapture {
@@ -22,39 +13,17 @@ pub struct Iw5SoundCapture {
     curve_by_ptr: HashMap<(u8, u32), String>,
 }
 
-impl Iw5SoundCapture {
-    pub fn for_zone(path: &Path) -> Self {
-        Self {
-            common: asset_audio::NativeSoundCaptureState::for_zone(path, FamilyId::new("iw5")),
-            ..Self::default()
-        }
-    }
-
-    pub fn finish(self) -> SoundCatalog {
-        self.common.finish(true)
-    }
-}
-
-struct Iw5SoundSink {
+asset_audio::define_native_sound_capture_glue! {
     capture: Iw5SoundCapture,
-    walk: asset_audio::SoundCaptureWalk,
-}
-
-impl AssetSink for Iw5SoundSink {
-    fn set_script_strings(&mut self, _strings: ScriptStrings) {}
-
-    fn load_asset(
-        &mut self,
-        s: &mut ZoneStream<'_>,
-        index: usize,
-        ty: AssetType,
-        slot: Ptr,
-    ) -> ext_iw5_fastfile::Result<()> {
-        self.walk.begin(index, ty.name());
-        load_asset_at_observed(s, ty, slot, &mut self.capture)?;
-        self.walk.end();
-        Ok(())
-    }
+    sink: Iw5SoundSink,
+    loader: load_sound_catalog_iw5,
+    ff: ext_iw5_fastfile,
+    game: "iw5",
+    display: "IW5",
+    resolve_iw5: true,
+    header_fn: iw5_header,
+    memory: Iw5ZoneMemory,
+    resolve_deref: false
 }
 
 impl AssetLinkSink for Iw5SoundCapture {
@@ -65,35 +34,30 @@ impl AssetLinkSink for Iw5SoundCapture {
         slot: Ptr,
         insert_slot: Option<Ptr>,
     ) -> ext_iw5_fastfile::Result<()> {
-        if ty == AssetType::LoadedSound
-            && let Some(name) = self.common.last_loaded_name.clone()
-        {
-            self.loaded_by_ptr.insert(file_key(slot), name.clone());
-            if let Some(ins) = insert_slot {
-                self.loaded_by_ptr.insert(file_key(ins), name);
+        let record = |map: &mut HashMap<(u8, u32), String>, name: Option<String>| {
+            if let Some(name) = name {
+                map.insert(file_key(slot), name.clone());
+                if let Some(ins) = insert_slot {
+                    map.insert(file_key(ins), name);
+                }
             }
-        }
-        if ty == AssetType::SoundCurve
-            && let Some(name) = self.last_curve_name.clone()
-        {
-            self.curve_by_ptr.insert(file_key(slot), name.clone());
-            if let Some(ins) = insert_slot {
-                self.curve_by_ptr.insert(file_key(ins), name);
-            }
+        };
+        if ty == AssetType::LoadedSound {
+            record(&mut self.loaded_by_ptr, self.common.last_loaded_name.clone());
+        } else if ty == AssetType::SoundCurve {
+            record(&mut self.curve_by_ptr, self.last_curve_name.clone());
         }
         Ok(())
     }
 
     fn alias(&mut self, ty: AssetType, slot: Ptr, target: Ptr) -> ext_iw5_fastfile::Result<()> {
-        if ty == AssetType::LoadedSound
-            && let Some(name) = self.loaded_by_ptr.get(&file_key(target)).cloned()
-        {
-            self.loaded_by_ptr.insert(file_key(slot), name);
-        }
-        if ty == AssetType::SoundCurve
-            && let Some(name) = self.curve_by_ptr.get(&file_key(target)).cloned()
-        {
-            self.curve_by_ptr.insert(file_key(slot), name);
+        let map = match ty {
+            AssetType::LoadedSound => &mut self.loaded_by_ptr,
+            AssetType::SoundCurve => &mut self.curve_by_ptr,
+            _ => return Ok(()),
+        };
+        if let Some(name) = map.get(&file_key(target)).cloned() {
+            map.insert(file_key(slot), name);
         }
         Ok(())
     }
@@ -117,8 +81,7 @@ impl AssetLinkSink for Iw5SoundCapture {
         pcm: Ptr,
         data_len: usize,
     ) -> ext_iw5_fastfile::Result<()> {
-        let name = name_at(s, header, 0).unwrap_or(String::new());
-
+        let name = name_at(s, header, 0).unwrap_or_default();
         let (format, rate, bits, channels, samples, block_size) =
             if s.wire_format() == ext_iw5_fastfile::Iw5WireFormat::X64 {
                 let format = i32::from(s.u16_at(header, 8).unwrap_or(0));
@@ -135,39 +98,27 @@ impl AssetLinkSink for Iw5SoundCapture {
             } else {
                 (
                     s.i32_at(header, 4).unwrap_or(0),
-                    s.u32_at(header, 4 + 12).unwrap_or(0),
-                    s.i32_at(header, 4 + 16).unwrap_or(0),
-                    s.i32_at(header, 4 + 20).unwrap_or(0),
-                    s.u32_at(header, 4 + 24).unwrap_or(0),
-                    s.u32_at(header, 4 + 28).unwrap_or(0),
+                    s.u32_at(header, 16).unwrap_or(0),
+                    s.i32_at(header, 20).unwrap_or(0),
+                    s.i32_at(header, 24).unwrap_or(0),
+                    s.u32_at(header, 28).unwrap_or(0),
+                    s.u32_at(header, 32).unwrap_or(0),
                 )
             };
         let pcm_bytes =
             asset_audio::capture_pcm_bytes(data_len, || s.slice_at(pcm, 0, data_len).ok());
-        if !asset_audio::remember_loaded_name(
-            &mut self.common.catalog,
-            &mut self.common.last_loaded_name,
-            &name,
-        ) {
-            return Ok(());
-        }
-        if pcm_bytes.is_empty() {
-            return Ok(());
-        }
-        self.common.catalog.ingest_loaded(LoadedSoundPcm {
+        self.common.ingest_loaded_pcm(
+            FamilyId::new("iw5"),
             name,
-            game: FamilyId::new("iw5"),
             format,
             rate,
             bits,
             channels,
             samples,
             block_size,
-            pcm: pcm_bytes.into(),
-            zone: self.common.catalog.capture_zone_for_ingest(),
-            seek_table: Vec::new(),
-            external_media: None,
-        });
+            pcm_bytes,
+            Vec::new(),
+        );
         Ok(())
     }
 
@@ -191,11 +142,11 @@ impl AssetLinkSink for Iw5SoundCapture {
         s: &ZoneStream<'_>,
         header: Ptr,
     ) -> ext_iw5_fastfile::Result<()> {
-        let name = name_at(s, header, 0).unwrap_or(String::new());
-        let count = s
+        let name = name_at(s, header, 0).unwrap_or_default();
+        let n = (s
             .u16_at(header, s.layout(SND_CURVE_KNOT_COUNT, 8))
-            .unwrap_or(0) as usize;
-        let n = count.min(16);
+            .unwrap_or(0) as usize)
+            .min(16);
         let knots_off = s.layout(SND_CURVE_KNOTS, 12);
         let knots = asset_audio::capture_curve_knots(n, knots_off, SND_CURVE_KNOT_STRIDE, |off| {
             Ok::<_, std::convert::Infallible>(s.f32_at(header, off).unwrap_or(0.0))
@@ -218,104 +169,43 @@ impl AssetLinkSink for Iw5SoundCapture {
         count: usize,
         head: Option<Ptr>,
     ) -> ext_iw5_fastfile::Result<()> {
-        let name = name_at(s, list, 0).unwrap_or(String::new());
-        let Some(arr) = head else {
-            if count > 0 {
-                self.common.catalog.capture_gaps += 1;
-            }
-            return Ok(());
-        };
-        let mut aliases = Vec::with_capacity(count);
-        for i in 0..count {
-            let row = arr.at(i * s.layout(sz::SND_ALIAS, 152));
-            aliases.push(self.capture_alias_row(s, row));
-        }
-        asset_audio::ingest_captured_aliases(
-            &mut self.common.catalog,
-            name,
-            aliases,
-            FamilyId::new("iw5"),
-        );
-        Ok(())
+        let stride = s.layout(sz::SND_ALIAS, 152);
+        self.capture_sound_list(s, list, count, head, 0, stride)
     }
 }
 
 impl Iw5SoundCapture {
     fn capture_alias_row(&self, s: &ZoneStream<'_>, row: Ptr) -> CapturedAlias {
-        let (loaded_name, streamed, file_type, file_exists, file_name, file_u, file_u_deref) =
-            match s
-                .ptr_at(row, s.layout(sz::SND_ALIAS_SOUND_FILE_OFF, 40))
-                .ok()
-            {
-                Some(ZonePtr::Offset(p)) => {
-                    let file = s.resolve_alias(p);
-                    let key = file_key(file);
-                    let loaded = self.common.file_to_loaded.get(&key).cloned();
-                    let streamed = self.common.file_to_streamed.get(&key).cloned();
-                    let inspected = inspect_sound_file(s, file);
-                    let u = s.ptr_at(file, s.layout(4, 8)).ok();
-                    let loaded = loaded.or_else(|| match u {
-                        Some(ZonePtr::Offset(q)) => {
-                            self.loaded_by_ptr.get(&file_key(q)).cloned().or_else(|| {
-                                self.loaded_by_ptr
-                                    .get(&file_key(s.resolve_alias(q)))
-                                    .cloned()
-                            })
-                        }
-                        _ => None,
-                    });
-                    let file_u_deref = match u {
-                        Some(ZonePtr::Offset(q)) => offset_deref_kind(s, q),
-                        _ => None,
-                    };
-                    asset_audio::merge_sound_file_binding(
-                        loaded,
-                        streamed,
-                        inspected,
-                        zone_ptr_kind(u),
-                        file_u_deref,
-                    )
-                }
-                Some(ZonePtr::Null) => (None, None, None, None, None, Some("null"), None),
-                other => (None, None, Some(0), None, None, zone_ptr_kind(other), None),
+        let ((loaded_name, streamed, file_type, file_exists, file_name, _, _), loaded) =
+            self.resolve_sound_file_binding(
+                s,
+                row,
+                s.layout(sz::SND_ALIAS_SOUND_FILE_OFF, 40),
+                s.layout(4, 8),
+                |q| {
+                    self.loaded_by_ptr
+                        .get(&file_key(q))
+                        .or_else(|| self.loaded_by_ptr.get(&file_key(s.resolve_alias(q))))
+                        .cloned()
+                },
+                inspect_sound_file,
+            );
+        let curve_off = s.layout(sz::SND_ALIAS_VOLUME_FALLOFF_CURVE_OFF, 120);
+        let lookup_curve = |ptr: Ptr| {
+            self.curve_by_ptr
+                .get(&file_key(ptr))
+                .and_then(|name| self.common.catalog.curve_in(FamilyId::new("iw5"), name))
+                .cloned()
+        };
+        let volume_falloff = lookup_curve(row.at(curve_off)).or_else(|| {
+            let ZonePtr::Offset(p) = s.ptr_at(row, curve_off).ok()? else {
+                return None;
             };
-        let sound_file = s
-            .ptr_at(row, s.layout(sz::SND_ALIAS_SOUND_FILE_OFF, 40))
-            .ok();
-        let loaded = asset_audio::capture_loaded_edge(
-            zone_ptr_kind(sound_file),
-            file_type,
-            file_u,
-            file_u_deref,
-            loaded_name.as_deref(),
-        );
-        let curve_field = row.at(s.layout(sz::SND_ALIAS_VOLUME_FALLOFF_CURVE_OFF, 120));
-        let volume_falloff = self
-            .curve_by_ptr
-            .get(&file_key(curve_field))
-            .and_then(|name| self.common.catalog.curve_in(FamilyId::new("iw5"), name))
-            .cloned()
-            .or_else(|| {
-                match s
-                    .ptr_at(row, s.layout(sz::SND_ALIAS_VOLUME_FALLOFF_CURVE_OFF, 120))
-                    .ok()
-                {
-                    Some(ZonePtr::Offset(p)) => {
-                        let target = s.resolve_alias(p);
-                        self.curve_by_ptr
-                            .get(&file_key(target))
-                            .or_else(|| self.curve_by_ptr.get(&file_key(p)))
-                            .cloned()
-                            .and_then(|name| {
-                                self.common
-                                    .catalog
-                                    .curve_in(FamilyId::new("iw5"), &name)
-                                    .cloned()
-                            })
-                    }
-                    _ => None,
-                }
-            });
+            lookup_curve(s.resolve_alias(p)).or_else(|| lookup_curve(p))
+        });
+        let f32_at = |x86, x64, d| s.f32_at(row, s.layout(x86, x64)).unwrap_or(d);
+        let i32_at = |x86, x64| s.i32_at(row, s.layout(x86, x64)).unwrap_or(0);
+        let flags = s.u32_at(row, s.layout(sz::SND_ALIAS_FLAGS_OFF, 84)).ok();
         CapturedAlias {
             secondary: name_at(s, row, s.layout(sz::SND_ALIAS_SECONDARY_OFF, 16)),
             chain: name_at(s, row, s.layout(sz::SND_ALIAS_CHAIN_OFF, 24)),
@@ -326,47 +216,29 @@ impl Iw5SoundCapture {
             file_type,
             file_exists,
             file_name,
-            sequence: s
-                .i32_at(row, s.layout(sz::SND_ALIAS_SEQUENCE_OFF, 48))
-                .unwrap_or(0),
-            vol_min: s
-                .f32_at(row, s.layout(sz::SND_ALIAS_VOL_MIN_OFF, 52))
-                .unwrap_or(0.0),
-            vol_max: s
-                .f32_at(row, s.layout(sz::SND_ALIAS_VOL_MAX_OFF, 56))
-                .unwrap_or(0.0),
+            sequence: i32_at(sz::SND_ALIAS_SEQUENCE_OFF, 48),
+            vol_min: f32_at(sz::SND_ALIAS_VOL_MIN_OFF, 52, 0.0),
+            vol_max: f32_at(sz::SND_ALIAS_VOL_MAX_OFF, 56, 0.0),
             vol_mod_index: s
                 .u32_at(row, s.layout(sz::SND_ALIAS_VOL_MOD_INDEX_OFF, 60))
                 .ok(),
-            pitch_min: s
-                .f32_at(row, s.layout(sz::SND_ALIAS_PITCH_MIN_OFF, 64))
-                .unwrap_or(0.0),
-            pitch_max: s
-                .f32_at(row, s.layout(sz::SND_ALIAS_PITCH_MAX_OFF, 68))
-                .unwrap_or(0.0),
-            dist_min: s
-                .f32_at(row, s.layout(sz::SND_ALIAS_DIST_MIN_OFF, 72))
-                .unwrap_or(0.0),
-            dist_max: s
-                .f32_at(row, s.layout(sz::SND_ALIAS_DIST_MAX_OFF, 76))
-                .unwrap_or(0.0),
-            flags: s.u32_at(row, s.layout(sz::SND_ALIAS_FLAGS_OFF, 84)).ok(),
-            looping: s
-                .u32_at(row, s.layout(sz::SND_ALIAS_FLAGS_OFF, 84))
-                .ok()
-                .map(|flags| flags & 1 != 0),
-            channel_id: s
-                .u32_at(row, s.layout(sz::SND_ALIAS_FLAGS_OFF, 84))
-                .ok()
-                .map(|flags| (flags >> 9) & 0x3f),
-            probability: s
-                .f32_at(row, s.layout(sz::SND_ALIAS_PROBABILITY_OFF, 100))
-                .unwrap_or(1.0),
-            start_delay: s
-                .i32_at(row, s.layout(sz::SND_ALIAS_START_DELAY_OFF, 112))
-                .unwrap_or(0),
+            pitch_min: f32_at(sz::SND_ALIAS_PITCH_MIN_OFF, 64, 0.0),
+            pitch_max: f32_at(sz::SND_ALIAS_PITCH_MAX_OFF, 68, 0.0),
+            dist_min: f32_at(sz::SND_ALIAS_DIST_MIN_OFF, 72, 0.0),
+            dist_max: f32_at(sz::SND_ALIAS_DIST_MAX_OFF, 76, 0.0),
+            flags,
+            looping: flags.map(|f| f & 1 != 0),
+            channel_id: flags.map(|f| (f >> 9) & 0x3f),
+            probability: f32_at(sz::SND_ALIAS_PROBABILITY_OFF, 100, 1.0),
+            start_delay: i32_at(sz::SND_ALIAS_START_DELAY_OFF, 112),
             volume_falloff,
-            speaker_map: speaker_map_name(s, row),
+            speaker_map: match s
+                .ptr_at(row, s.layout(sz::SND_ALIAS_SPEAKER_MAP_OFF, 144))
+                .ok()
+            {
+                Some(ZonePtr::Offset(p)) => name_at(s, s.resolve_alias(p), s.layout(4, 8)),
+                _ => None,
+            },
             stereo_speaker_gains: stereo_speaker_gains(s, row),
             entity_limit_count: None,
             ..CapturedAlias::default()
@@ -375,24 +247,13 @@ impl Iw5SoundCapture {
 }
 
 fn inspect_sound_file(s: &ZoneStream<'_>, file: Ptr) -> InspectedSoundFile {
-    let file_type = s.u8_at(file, 0).ok();
-    let file_exists = s.u8_at(file, 1).ok();
     asset_audio::inspect_native_sound_file(
-        file_type,
-        file_exists,
-        || match s.ptr_at(file, s.layout(4, 8)).ok() {
-            Some(ZonePtr::Offset(p)) => {
-                let target = s.resolve_alias(p);
-                match s.u32_at(target, 0).ok().map(ZonePtr::decode) {
-                    Some(ZonePtr::Following) | Some(ZonePtr::Insert) => None,
-                    _ => name_at(s, target, 0),
-                }
-            }
-            _ => None,
-        },
+        s.u8_at(file, 0).ok(),
+        s.u8_at(file, 1).ok(),
+        || inspect_loaded_union(s, file, s.layout(4, 8), 0),
         || {
-            let dir = name_at(s, file, s.layout(4, 8)).unwrap_or(String::new());
-            let name = name_at(s, file, s.layout(8, 16)).unwrap_or(String::new());
+            let dir = name_at(s, file, s.layout(4, 8)).unwrap_or_default();
+            let name = name_at(s, file, s.layout(8, 16)).unwrap_or_default();
             let file_name = if dir.is_empty() {
                 name.clone()
             } else {
@@ -404,27 +265,6 @@ fn inspect_sound_file(s: &ZoneStream<'_>, file: Ptr) -> InspectedSoundFile {
     )
 }
 
-fn name_at(s: &ZoneStream<'_>, parent: Ptr, field: usize) -> Option<String> {
-    match s.ptr_at(parent, field).ok()? {
-        ZonePtr::Offset(q) => s
-            .cstr(s.resolve_alias(q))
-            .ok()
-            .filter(|s| !s.is_empty())
-            .map(str::to_owned),
-        _ => None,
-    }
-}
-
-fn speaker_map_name(s: &ZoneStream<'_>, row: Ptr) -> Option<String> {
-    match s
-        .ptr_at(row, s.layout(sz::SND_ALIAS_SPEAKER_MAP_OFF, 144))
-        .ok()?
-    {
-        ZonePtr::Offset(p) => name_at(s, s.resolve_alias(p), s.layout(4, 8)),
-        _ => None,
-    }
-}
-
 fn stereo_speaker_gains(s: &ZoneStream<'_>, row: Ptr) -> Option<[[f32; 2]; 2]> {
     if s.wire_format() != ext_iw5_fastfile::Iw5WireFormat::X86 {
         return None;
@@ -434,54 +274,4 @@ fn stereo_speaker_gains(s: &ZoneStream<'_>, row: Ptr) -> Option<[[f32; 2]; 2]> {
     };
     let map = s.resolve_alias(map);
     asset_audio::capture_stereo_speaker_gains(|offset| s.u32_at(map, offset).ok())
-}
-
-fn file_key(p: Ptr) -> (u8, u32) {
-    (p.block, p.offset)
-}
-
-fn zone_ptr_kind(p: Option<ZonePtr>) -> Option<&'static str> {
-    Some(match p? {
-        ZonePtr::Null => "null",
-        ZonePtr::Offset(_) => "offset",
-        ZonePtr::Following => "following",
-        ZonePtr::Insert => "insert",
-    })
-}
-
-fn offset_deref_kind(s: &ZoneStream<'_>, p: Ptr) -> Option<&'static str> {
-    match s.u32_at(p, 0).ok().map(ZonePtr::decode) {
-        Some(ZonePtr::Following) => Some("following"),
-        Some(ZonePtr::Insert) => Some("insert"),
-        Some(ZonePtr::Null) => Some("null"),
-        Some(ZonePtr::Offset(_)) => Some("offset"),
-        None => None,
-    }
-}
-
-pub fn load_sound_catalog_iw5(path: &Path) -> Result<SoundCatalog, String> {
-    let image = asset_audio::open_sound_capture_zone(path, FamilyId::new("iw5"), "IW5")?;
-    let header = image.iw5_header().map_err(|e| e.to_string())?;
-    let mut memory = Iw5ZoneMemory::for_header(&header);
-    let mut stream = memory.stream(&image.bytes).map_err(|e| e.to_string())?;
-    let mut sink = Iw5SoundSink {
-        capture: Iw5SoundCapture::for_zone(path),
-        walk: Default::default(),
-    };
-    if let Err(e) = load_zone(&mut stream, &mut sink) {
-        sink.walk.report("iw5", e);
-    }
-    Ok(sink.capture.finish())
-}
-
-impl asset_audio::NativeSoundCapture for Iw5SoundCapture {
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-    fn catalog_mut(&mut self) -> Option<&mut SoundCatalog> {
-        Some(&mut self.common.catalog)
-    }
-    fn finish(self: Box<Self>) -> Result<SoundCatalog, String> {
-        Ok((*self).finish())
-    }
 }

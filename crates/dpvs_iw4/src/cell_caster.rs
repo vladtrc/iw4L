@@ -2,7 +2,6 @@ use crate::chop::chop_portal;
 use crate::convex_hull::PortalHullPoints;
 use crate::portal::{portal_behind_any_plane, portal_behind_plane, portal_eye_dist};
 use crate::portal_heap::heap_pop;
-use crate::stats::WalkStats;
 use crate::vis::{msb_get, msb_set, words_for_bits};
 use crate::walk::{
     CellPortalGraph, Queued, WalkScratch, add_winding_to_hull, cell_is_ancestor,
@@ -31,24 +30,19 @@ pub fn visit_portals_no_frustum(
     view_dir: [f32; 3],
     out_msb: &mut [u32],
     scratch: &mut WalkScratch,
-) -> WalkStats {
-    let mut stats = WalkStats::default();
+) {
     for w in out_msb.iter_mut() {
         *w = 0;
     }
     for p in scratch.path.iter_mut() {
         *p = false;
     }
-    if graph.portals.is_empty() || seed >= graph.portals.len() {
-        return stats;
-    }
-    if seed >= scratch.path.len() {
-        return stats;
+    if graph.portals.is_empty() || seed >= graph.portals.len() || seed >= scratch.path.len() {
+        return;
     }
 
     scratch.path[seed] = true;
     msb_set(out_msb, seed);
-    stats.cells_visited = 1;
     reset_hull_pool(scratch);
     let mut seed_q = Queued {
         cell: seed as u16,
@@ -75,7 +69,6 @@ pub fn visit_portals_no_frustum(
         };
         if recycle.is_some() {
             if item.hull_axis.is_some() && !finalize_queued_hull_no_frustum(&mut item, view_dir) {
-                stats.hull_fail += 1;
                 if let Some(slot) = recycle {
                     free_hull_slot(scratch, slot);
                 }
@@ -83,7 +76,6 @@ pub fn visit_portals_no_frustum(
             }
             if !msb_get(out_msb, usize::from(item.cell)) {
                 msb_set(out_msb, usize::from(item.cell));
-                stats.cells_visited = stats.cells_visited.saturating_add(1);
             }
         }
         let cell = usize::from(item.cell);
@@ -94,17 +86,12 @@ pub fn visit_portals_no_frustum(
             continue;
         };
         for (edge_i, edge) in edges.iter().enumerate() {
-            stats.portals_seen += 1;
             let neighbor = usize::from(edge.neighbor);
-            if neighbor >= graph.portals.len() || neighbor >= scratch.path.len() {
-                continue;
-            }
-            if cell_is_ancestor(&item, neighbor) {
-                stats.skip_ancestor += 1;
-                continue;
-            }
-            if portal_dir_faces_away(edge.plane, view_dir) {
-                stats.skip_facing += 1;
+            if neighbor >= graph.portals.len()
+                || neighbor >= scratch.path.len()
+                || cell_is_ancestor(&item, neighbor)
+                || portal_dir_faces_away(edge.plane, view_dir)
+            {
                 continue;
             }
             let parent_clip: &[[f32; 4]] = if item.clip_n > 0 {
@@ -113,28 +100,21 @@ pub fn visit_portals_no_frustum(
                 &[]
             };
             if !parent_clip.is_empty() && portal_behind_any_plane(edge.vertices, parent_clip) {
-                stats.chop_empty += 1;
                 continue;
             }
             let mut wind = [[0.0f32; 3]; crate::COM_CONVEX_HULL_MAX];
             let wn = if item.has_parent || !parent_clip.is_empty() {
                 if item.has_parent && portal_behind_plane(item.parent_plane, edge.vertices) {
-                    stats.chop_empty += 1;
                     continue;
                 }
                 let chopped = chop_portal(
                     edge.vertices,
-                    if item.has_parent {
-                        Some(item.parent_plane)
-                    } else {
-                        None
-                    },
+                    item.has_parent.then_some(item.parent_plane),
                     parent_clip,
                     &mut scratch.buf_a,
                     &mut scratch.buf_b,
                 );
                 if chopped < 3 {
-                    stats.chop_empty += 1;
                     continue;
                 }
                 let n = chopped.min(crate::COM_CONVEX_HULL_MAX);
@@ -149,10 +129,7 @@ pub fn visit_portals_no_frustum(
                 let from = cell as u16;
                 let eidx = edge_i as u16;
                 if let Some(qi) = find_queued_portal(scratch, from, eidx) {
-                    stats.hull_union += 1;
-                    if !add_winding_to_hull(&mut scratch.queue[qi], &wind[..wn]) {
-                        stats.hull_overflow += 1;
-                    }
+                    let _ = add_winding_to_hull(&mut scratch.queue[qi], &wind[..wn]);
                     continue;
                 }
                 let mut q = Queued {
@@ -169,13 +146,11 @@ pub fn visit_portals_no_frustum(
                     ancestor_bits: crate::walk::child_ancestor_bits(&item, edge.neighbor),
                 };
                 if !add_winding_to_hull(&mut q, &wind[..wn]) {
-                    stats.hull_overflow += 1;
                     continue;
                 }
-                try_enqueue(scratch, q, edge.vertices, view_plane, &mut stats);
+                try_enqueue(scratch, q, edge.vertices, view_plane);
                 continue;
             }
-            stats.child_planes_unported += 1;
             try_enqueue(
                 scratch,
                 Queued {
@@ -190,7 +165,6 @@ pub fn visit_portals_no_frustum(
                 },
                 edge.vertices,
                 view_plane,
-                &mut stats,
             );
         }
         if let Some(slot) = recycle {
@@ -200,7 +174,6 @@ pub fn visit_portals_no_frustum(
     for p in scratch.path.iter_mut() {
         *p = false;
     }
-    stats
 }
 
 pub fn generate_shadow_map_caster_cells(

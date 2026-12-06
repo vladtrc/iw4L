@@ -1,4 +1,5 @@
 use render_frame::{SmodelVertex, SourceRevisions};
+use crate::presentation_anim::draw::finalize_surface_draws_lighting;
 use crate::scene::{SmodelPassMaterial, XModelSurfaceDraw};
 use std::sync::Arc;
 
@@ -53,33 +54,13 @@ pub struct FxModelDrawPlan {
 }
 
 impl FxModelDrawPlan {
-    pub fn draws(&self) -> &[XModelSurfaceDraw] {
-        &self.draws
-    }
-
-    pub fn push_draw(&mut self, draw: XModelSurfaceDraw) {
-        self.draws.push(draw);
-    }
-
-    pub fn materials(&self) -> &[SmodelPassMaterial] {
-        self.geometry.rows.materials()
-    }
-
-    pub fn vertices(&self) -> &[SmodelVertex] {
-        self.geometry.rows.vertices()
-    }
-
-    pub fn indices(&self) -> &[u32] {
-        self.geometry.rows.indices()
-    }
-
-    pub fn surface_ranges(&self) -> &[(u32, u32)] {
-        self.geometry.rows.surface_ranges()
-    }
-
-    pub fn packed_vertices(&self) -> &asset_world::PackedVertexPayload {
-        self.geometry.rows.packed_vertices()
-    }
+    pub fn draws(&self) -> &[XModelSurfaceDraw] { &self.draws }
+    pub fn push_draw(&mut self, draw: XModelSurfaceDraw) { self.draws.push(draw); }
+    pub fn materials(&self) -> &[SmodelPassMaterial] { self.geometry.rows.materials() }
+    pub fn vertices(&self) -> &[SmodelVertex] { self.geometry.rows.vertices() }
+    pub fn indices(&self) -> &[u32] { self.geometry.rows.indices() }
+    pub fn surface_ranges(&self) -> &[(u32, u32)] { self.geometry.rows.surface_ranges() }
+    pub fn packed_vertices(&self) -> &asset_world::PackedVertexPayload { self.geometry.rows.packed_vertices() }
 
     pub fn packed_exact(&self) -> bool {
         matches!(
@@ -132,53 +113,45 @@ impl FxModelDrawPlan {
             .iter()
             .find(|asset| asset.model_index == model_index && asset.lod == lod)
     }
-}
 
-impl FxModelDrawPlan {
     pub fn finalize_lighting(&mut self, resolved: &crate::scene::ResolvedModelLightingTable) {
-        use crate::scene::ResolvedModelLighting;
-        let mut failed = Vec::new();
-        let mut changed = false;
-        for draw in self.draws.iter_mut() {
-            let Some(request) = draw.pending_lighting.take() else {
-                continue;
-            };
-            match resolved.get(request.owner) {
-                Some(ResolvedModelLighting::Seated {
-                    handle,
-                    scene_light_index,
-                    reflection_probe_index,
-                    packed_lighting,
-                }) => {
-                    changed |= (
-                        draw.lighting_handle,
-                        draw.scene_light_index,
-                        draw.reflection_probe_index,
-                        draw.packed_lighting,
-                    ) != (
-                        handle,
-                        scene_light_index,
-                        reflection_probe_index,
-                        packed_lighting,
-                    );
-                    draw.lighting_handle = handle;
-                    draw.scene_light_index = scene_light_index;
-                    draw.reflection_probe_index = reflection_probe_index;
-                    draw.packed_lighting = packed_lighting;
-                }
-                Some(ResolvedModelLighting::Failed) | None => failed.push(draw.object_id),
-            }
-        }
+        let mut failed =
+            finalize_surface_draws_lighting(resolved, &mut self.draws, &mut self.revisions);
         if !failed.is_empty() {
-            self.revisions.bump_admission();
-            changed = true;
             failed.sort_unstable();
             failed.dedup();
             self.skipped_no_lighting = self.skipped_no_lighting.saturating_add(failed.len() as u32);
-            self.draws.retain(|draw| !failed.contains(&draw.object_id));
-        }
-        if changed {
-            self.revisions.bump_draws();
         }
     }
+}
+
+pub fn fx_model_packed_mismatch(
+    surfaces: &[crate::presentation_anim::fpv_pose::PosedModelSurface],
+) -> Option<(usize, usize, usize)> {
+    surfaces.iter().find_map(|surface| {
+        let decoded = surface.mesh.positions.len();
+        let packed = surface.packed_vertices.len();
+        (packed != decoded).then_some((surface.surface_index, packed, decoded))
+    })
+}
+
+pub fn append_fx_model_asset(
+    plan: &mut FxModelDrawPlan,
+    model_index: usize,
+    lod: u8,
+    surfaces: &[crate::presentation_anim::fpv_pose::PosedModelSurface],
+    materials: &[Option<SmodelPassMaterial>],
+) -> Vec<(u32, u32)> {
+    let geometry = Arc::make_mut(&mut plan.geometry);
+    let asset_surfaces = geometry.rows.append_posed(surfaces, materials);
+    geometry.assets.push(FxModelAssetDraw {
+        model_index,
+        lod,
+        surfaces: asset_surfaces.clone(),
+    });
+    let mut rev = plan.revision;
+    plan.revisions.topology = geometry.rows.topology();
+    plan.revisions.bump_packed_write(&mut rev);
+    plan.revision = rev;
+    asset_surfaces
 }

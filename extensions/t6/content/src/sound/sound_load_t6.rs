@@ -25,23 +25,43 @@ fn le32(b: &[u8], at: usize) -> u32 {
 }
 
 fn decode_ptr(raw: u32) -> Option<Ptr> {
-    if raw == 0 || raw >= 0xFFFF_FFFE {
-        return None;
-    }
-    let e = raw - 1;
-    Some(Ptr {
-        block: (e >> 29) as u8,
-        offset: e & 0x1FFF_FFFF,
+    (raw != 0 && raw < 0xFFFF_FFFE).then(|| Ptr {
+        block: ((raw - 1) >> 29) as u8,
+        offset: (raw - 1) & 0x1FFF_FFFF,
     })
+}
+
+fn cstr<'a>(load: &'a ZoneLoad, raw: u32) -> Option<&'a str> {
+    std::str::from_utf8(load.blocks.cstr(decode_ptr(raw)?).ok()?).ok()
+}
+
+fn for_each_alias_list<'a>(
+    loads: &[&'a ZoneLoad],
+    mut f: impl FnMut(&'a ZoneLoad, &'a [u8]),
+) {
+    for &load in loads {
+        for bank in load.assets.iter().filter(|a| a.ty == AssetType::SoundBank) {
+            let (Some(count), Some(array)) = (
+                bank.header.get(SND_BANK_ALIAS_COUNT..SND_BANK_ALIAS_COUNT + 4),
+                bank.header
+                    .get(SND_BANK_ALIAS..SND_BANK_ALIAS + 4)
+                    .and_then(|b| decode_ptr(le32(b, 0))),
+            ) else {
+                continue;
+            };
+            for i in 0..le32(count, 0) {
+                if let Ok(list) = load.blocks.bytes(array.at(i * SND_ALIAS_LIST), 20) {
+                    f(load, list);
+                }
+            }
+        }
+    }
 }
 
 pub fn t6_sound_banks(zone: &Path) -> (Vec<SoundAssetBank>, Vec<String>) {
     match zone.parent().and_then(Path::parent).and_then(Path::parent) {
         Some(root) => crate::zone::sab::open_sound_asset_banks(&root.join("sound")),
-        None => (
-            Vec::new(),
-            vec![format!("{}: no install root", zone.display())],
-        ),
+        None => (Vec::new(), vec![format!("{}: no install root", zone.display())]),
     }
 }
 
@@ -58,11 +78,8 @@ fn capture_globals(loads: &[&ZoneLoad]) -> SoundGlobals {
         for asset in load
             .assets
             .iter()
-            .filter(|a| a.ty == AssetType::SndDriverGlobals)
+            .filter(|a| a.ty == AssetType::SndDriverGlobals && a.header.len() >= 28)
         {
-            if asset.header.len() < 28 {
-                continue;
-            }
             let rows = |count_at, pointer_at, size: u32| -> Vec<&[u8]> {
                 let Some(base) = decode_ptr(le32(&asset.header, pointer_at)) else {
                     return Vec::new();
@@ -90,9 +107,7 @@ fn capture_globals(loads: &[&ZoneLoad]) -> SoundGlobals {
                     .iter()
                     .map(|b| asset_audio::CapturedSndCurve {
                         name: name(b),
-                        knots: (0..8)
-                            .map(|i| (float(b, 36 + i * 8), float(b, 40 + i * 8)))
-                            .collect(),
+                        knots: (0..8).map(|i| (float(b, 36 + i * 8), float(b, 40 + i * 8))).collect(),
                     })
                     .collect();
             }
@@ -125,31 +140,13 @@ pub fn capture_t6_sounds<'n>(
     let globals = capture_globals(loads);
     let mut report = Vec::new();
     let mut lists: HashMap<u32, (&ZoneLoad, Ptr, u32)> = HashMap::new();
-    for &load in loads {
-        for bank in load.assets.iter().filter(|a| a.ty == AssetType::SoundBank) {
-            let (Some(count), Some(array)) = (
-                bank.header
-                    .get(SND_BANK_ALIAS_COUNT..SND_BANK_ALIAS_COUNT + 4),
-                bank.header
-                    .get(SND_BANK_ALIAS..SND_BANK_ALIAS + 4)
-                    .and_then(|b| decode_ptr(le32(b, 0))),
-            ) else {
-                continue;
-            };
-            for i in 0..le32(count, 0) {
-                let Ok(list) = load.blocks.bytes(array.at(i * SND_ALIAS_LIST), 20) else {
-                    continue;
-                };
-                if let Some(head) = decode_ptr(le32(list, SND_ALIAS_LIST_HEAD)) {
-                    lists.entry(le32(list, SND_ALIAS_LIST_ID)).or_insert((
-                        load,
-                        head,
-                        le32(list, SND_ALIAS_LIST_COUNT),
-                    ));
-                }
-            }
+    for_each_alias_list(loads, |load, list| {
+        if let Some(head) = decode_ptr(le32(list, SND_ALIAS_LIST_HEAD)) {
+            lists
+                .entry(le32(list, SND_ALIAS_LIST_ID))
+                .or_insert((load, head, le32(list, SND_ALIAS_LIST_COUNT)));
         }
-    }
+    });
 
     let mut catalog = SoundCatalog::default();
     catalog.set_capture_zone(ZoneOwner::from_zone_path(zone));
@@ -159,9 +156,7 @@ pub fn capture_t6_sounds<'n>(
         for asset in load.assets.iter().filter(|a| a.ty == AssetType::RawFile) {
             let rawfile = || -> Result<Option<_>, &str> {
                 let header = asset.header.get(..12).ok_or("truncated header")?;
-                let name = decode_ptr(le32(header, 0))
-                    .and_then(|p| load.blocks.cstr(p).ok())
-                    .and_then(|b| std::str::from_utf8(b).ok())
+                let name = cstr(load, le32(header, 0))
                     .ok_or("invalid name")?
                     .replace('\\', "/")
                     .to_ascii_lowercase();
@@ -186,15 +181,13 @@ pub fn capture_t6_sounds<'n>(
         }
     }
     let (rawfile_count, rawfile_bytes) = catalog
-        .rawfiles_in(FamilyId::new("t6"))
-        .fold((0usize, 0usize), |(count, bytes), (_, data)| {
-            (count + 1, bytes + data.len())
-        });
+        .rawfiles_in(game)
+        .fold((0usize, 0usize), |(c, b), (_, data)| (c + 1, b + data.len()));
     report.push(format!(
         "t6 audio rawfiles: n={rawfile_count} bytes={rawfile_bytes} ignored={ignored_rawfiles}"
     ));
     if !globals.groups.is_empty() {
-        catalog.ingest_mixer_groups(FamilyId::new("t6"), globals.groups.clone());
+        catalog.ingest_mixer_groups(game, globals.groups.clone());
     }
     let mut loaded: BTreeMap<u32, Option<String>> = BTreeMap::new();
     let mut filled = Vec::new();
@@ -209,10 +202,7 @@ pub fn capture_t6_sounds<'n>(
         };
         let mut aliases = Vec::with_capacity(count as usize);
         for k in 0..count {
-            let Ok(row) = load
-                .blocks
-                .bytes(head.at(k * SND_ALIAS), SND_ALIAS as usize)
-            else {
+            let Ok(row) = load.blocks.bytes(head.at(k * SND_ALIAS), SND_ALIAS as usize) else {
                 continue;
             };
             let asset = le32(row, 16);
@@ -220,9 +210,7 @@ pub fn capture_t6_sounds<'n>(
                 .entry(asset)
                 .or_insert_with(|| load_asset(&mut catalog, banks, asset, name, &mut report));
             let loaded_name = format!("t6/{asset:08x}");
-            let secondary = decode_ptr(le32(row, SND_ALIAS_SECONDARY))
-                .and_then(|p| load.blocks.cstr(p).ok())
-                .and_then(|b| std::str::from_utf8(b).ok())
+            let secondary = cstr(load, le32(row, SND_ALIAS_SECONDARY))
                 .filter(|s| !s.is_empty())
                 .map(str::to_owned);
             if let Some(secondary) = &secondary
@@ -230,8 +218,7 @@ pub fn capture_t6_sounds<'n>(
             {
                 queue.push(secondary.clone());
             }
-            let flags = le32(row, SND_ALIAS_FLAGS0);
-            let curves = le32(row, SND_ALIAS_FLAGS0 + 4);
+            let (flags, curves) = (le32(row, SND_ALIAS_FLAGS0), le32(row, SND_ALIAS_FLAGS0 + 4));
             let pan = globals.pans.get(usize::from(row[92]));
             aliases.push(CapturedAlias {
                 slave_percentage: None,
@@ -250,13 +237,8 @@ pub fn capture_t6_sounds<'n>(
                 flags: Some(flags),
                 looping: Some(flags & 1 != 0),
                 volume_falloff: globals.curves.get(((curves >> 2) & 0x3f) as usize).cloned(),
-                near_falloff: globals
-                    .curves
-                    .get(((curves >> 14) & 0x3f) as usize)
-                    .cloned(),
-                speaker_map: Some(
-                    pan.map_or_else(|| format!("t6/pan/{}", row[92]), |(name, _)| name.clone()),
-                ),
+                near_falloff: globals.curves.get(((curves >> 14) & 0x3f) as usize).cloned(),
+                speaker_map: Some(pan.map_or_else(|| format!("t6/pan/{}", row[92]), |(n, _)| n.clone())),
                 surround_pan: pan.map(|(_, gains)| *gains),
                 limit_count: Some(row[93]),
                 entity_limit_count: Some(row[94]),
@@ -269,16 +251,15 @@ pub fn capture_t6_sounds<'n>(
                 ..Default::default()
             });
         }
-        if aliases.is_empty() {
-            continue;
+        if !aliases.is_empty() {
+            catalog.ingest_sound(CapturedSound {
+                name: name.to_owned(),
+                aliases,
+                game,
+                zone: catalog.capture_zone_for_ingest(),
+            });
+            filled.push(name.to_owned());
         }
-        catalog.ingest_sound(CapturedSound {
-            name: name.to_owned(),
-            aliases,
-            game: FamilyId::new("t6"),
-            zone: catalog.capture_zone_for_ingest(),
-        });
-        filled.push(name.to_owned());
     }
     catalog.resolve_loaded_edges();
     catalog.publish();
@@ -292,10 +273,7 @@ fn load_asset(
     alias: &str,
     report: &mut Vec<String>,
 ) -> Option<String> {
-    let Some((bank, entry)) = banks
-        .iter()
-        .find_map(|bank| bank.entry(id).map(|entry| (bank, entry)))
-    else {
+    let Some((bank, entry)) = banks.iter().find_map(|b| b.entry(id).map(|e| (b, e))) else {
         report.push(format!("t6 sound {alias}: asset {id:08x} in no bank"));
         return None;
     };
@@ -336,29 +314,12 @@ fn load_asset(
 
 pub fn t6_sound_names(loads: &[&ZoneLoad]) -> Vec<String> {
     let mut names = std::collections::BTreeSet::new();
-    for load in loads {
-        for bank in load.assets.iter().filter(|a| a.ty == AssetType::SoundBank) {
-            let Some(count) = bank.header.get(4..8).map(|b| le32(b, 0)) else {
-                continue;
-            };
-            let Some(array) = bank.header.get(8..12).and_then(|b| decode_ptr(le32(b, 0))) else {
-                continue;
-            };
-            for i in 0..count {
-                let Ok(list) = load.blocks.bytes(array.at(i * SND_ALIAS_LIST), 20) else {
-                    continue;
-                };
-                let Some(name) = decode_ptr(le32(list, 0))
-                    .and_then(|p| load.blocks.cstr(p).ok())
-                    .and_then(|b| std::str::from_utf8(b).ok())
-                else {
-                    continue;
-                };
-                if snd_hash_name(name) == le32(list, 4) {
-                    names.insert(name.to_owned());
-                }
-            }
+    for_each_alias_list(loads, |load, list| {
+        if let Some(name) = cstr(load, le32(list, 0))
+            && snd_hash_name(name) == le32(list, 4)
+        {
+            names.insert(name.to_owned());
         }
-    }
+    });
     names.into_iter().collect()
 }

@@ -16,45 +16,26 @@ impl T6MaterialBindings<'_> {
         draw: T6Draw,
         report: &mut Vec<String>,
     ) -> Result<usize, &'static str> {
-        let Self {
-            textures,
-            constants,
-            state,
-        } = self;
-
-        let seed = catalog
-            .materials
-            .get(source)
-            .ok_or("T6 source material missing")?;
-        if seed.namespace != asset_core::FamilyId::new("t6") {
+        let Self { textures, mut constants, state } = self;
+        let namespace = asset_core::FamilyId::new("t6");
+        let seed = catalog.materials.get(source).ok_or("T6 source material missing")?;
+        if seed.namespace != namespace {
             return Err("T6 source material has wrong family");
         }
         let mut material = seed.clone();
         let technique_set = draw.technique_set_name(&set.name);
-        let technique_set = technique_set.as_str();
         let graph = catalog
             .technique_set_facts()
             .iter()
-            .find(|facts| {
-                facts.namespace == asset_core::FamilyId::new("t6")
-                    && facts.name.as_str() == technique_set
-            })
-            .ok_or("T6 technique graph missing")?
-            .table
-            .as_ref()
-            .ok_or("T6 technique graph missing")?
-            .graph
-            .as_ref()
+            .find(|f| f.namespace == namespace && f.name.as_str() == technique_set)
+            .and_then(|f| f.table.as_ref()?.graph.as_ref())
             .ok_or("T6 technique graph missing")?;
         let bindings = state.bind_techniques(graph);
         let selected_sources: BTreeSet<_> = graph
             .slots
             .iter()
             .enumerate()
-            .filter_map(|(slot, technique)| {
-                (bindings.entries[slot] != u8::MAX)
-                    .then_some(technique.as_ref()?.source_selection?.slot)
-            })
+            .filter_map(|(slot, tech)| (bindings.entries[slot] != u8::MAX).then_some(tech.as_ref()?.source_selection?.slot))
             .collect();
         let selected_techniques: Vec<_> = selected_sources
             .into_iter()
@@ -65,14 +46,14 @@ impl T6MaterialBindings<'_> {
         }
         let sampled: BTreeSet<u32> = selected_techniques
             .iter()
-            .flat_map(|technique| &technique.passes)
-            .flat_map(|pass| &pass.arguments)
+            .flat_map(|t| &t.passes)
+            .flat_map(|p| &p.arguments)
             .filter(|a| a.kind == argument_type::MATERIAL_PIXEL_SAMPLER)
             .map(|a| a.def)
             .chain(
                 selected_techniques
                     .iter()
-                    .flat_map(|technique| &technique.passes)
+                    .flat_map(|t| &t.passes)
                     .any(reads_float_z)
                     .then_some(FLOAT_Z_HASH),
             )
@@ -85,18 +66,11 @@ impl T6MaterialBindings<'_> {
                     .iter()
                     .find_map(|alias| textures.iter().find(|t| t.name_hash == *alias))
                 {
-                    return T6Texture {
-                        name_hash: hash,
-                        ..texture.clone()
-                    };
+                    return T6Texture { name_hash: hash, ..texture.clone() };
                 }
                 let (image, rgba) = match hash {
-                    NORMAL_MAP_HASH | ARM_NORMAL_MAP_HASH => {
-                        ("$t6_flat_normal", [128, 128, 255, 255])
-                    }
-                    SPECULAR_MAP_HASH | ARM_SPECULAR_MAP_HASH | FLOAT_Z_HASH => {
-                        ("$t6_black", [0, 0, 0, 0])
-                    }
+                    NORMAL_MAP_HASH | ARM_NORMAL_MAP_HASH => ("$t6_flat_normal", [128, 128, 255, 255]),
+                    SPECULAR_MAP_HASH | ARM_SPECULAR_MAP_HASH | FLOAT_Z_HASH => ("$t6_black", [0, 0, 0, 0]),
                     _ => ("$t6_white", [255; 4]),
                 };
                 T6Texture {
@@ -109,13 +83,9 @@ impl T6MaterialBindings<'_> {
             })
             .collect();
         let textures: Vec<&T6Texture> = textures.iter().chain(&defaults).collect();
-        let mut constants = constants;
         for index in 0..10 {
             let name_hash = weapon_parameter_hash(index);
-            if !constants
-                .iter()
-                .any(|constant| constant.name_hash == name_hash)
-            {
+            if !constants.iter().any(|c| c.name_hash == name_hash) {
                 let literal = match index {
                     0 => [0.0, 0.0, 0.0, 1.0],
                     2 => [0.0, 0.0, 1.0, 0.0],
@@ -129,14 +99,8 @@ impl T6MaterialBindings<'_> {
                 });
             }
         }
-        for pass in selected_techniques
-            .iter()
-            .flat_map(|technique| &technique.passes)
-        {
-            for kind in [
-                argument_type::MATERIAL_VERTEX_CONST,
-                argument_type::MATERIAL_PIXEL_CONST,
-            ] {
+        for pass in selected_techniques.iter().flat_map(|t| &t.passes) {
+            for kind in [argument_type::MATERIAL_VERTEX_CONST, argument_type::MATERIAL_PIXEL_CONST] {
                 let rows: BTreeSet<(u32, u32)> = pass
                     .arguments
                     .iter()
@@ -145,20 +109,17 @@ impl T6MaterialBindings<'_> {
                     .collect();
                 for (buffer, row) in rows {
                     let in_row = material_arguments_in_row(&pass.arguments, kind, buffer, row);
-                    let Some(hash) = packed_row_hash(&in_row) else {
-                        continue;
-                    };
+                    let Some(hash) = packed_row_hash(&in_row) else { continue };
                     if constants.iter().any(|c| c.name_hash == hash) {
                         continue;
                     }
                     let mut literal = [0.0f32; 4];
                     for a in &in_row {
-                        let Some(source) = constants.iter().find(|c| c.name_hash == a.def) else {
-                            continue;
-                        };
-                        let first = (usize::from(a.offset) % 16) / 4;
-                        let count = usize::from(a.size).div_ceil(4).clamp(1, 4 - first);
-                        literal[first..first + count].copy_from_slice(&source.literal[..count]);
+                        if let Some(source) = constants.iter().find(|c| c.name_hash == a.def) {
+                            let first = (usize::from(a.offset) % 16) / 4;
+                            let count = usize::from(a.size).div_ceil(4).clamp(1, 4 - first);
+                            literal[first..first + count].copy_from_slice(&source.literal[..count]);
+                        }
                     }
                     constants.push(asset_material::MaterialConstant {
                         name_hash: hash,
@@ -169,8 +130,8 @@ impl T6MaterialBindings<'_> {
             }
         }
         material.name = AssetRef::Real(name.to_owned());
-        material.namespace = asset_core::FamilyId::new("t6");
-        material.technique_set = AssetRef::Real(technique_set.to_owned());
+        material.namespace = namespace;
+        material.technique_set = AssetRef::Real(technique_set);
         material.technique_set_edge = Default::default();
         material.technique_table = None;
         material.constants = constants;
@@ -180,7 +141,6 @@ impl T6MaterialBindings<'_> {
         material.state_bits = bindings.rows;
         material.state_bits_entry = Some(bindings.entries);
         material.native_state_bits_entry = None;
-        let namespace = material.namespace;
         let retain_texels = !catalog.shell_metadata();
         material.textures = textures
             .into_iter()

@@ -81,18 +81,6 @@ pub struct BspDrawSurfRun<K = BspDrawSurfKind> {
     pub setup_key_changed: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct BspDrawSurfCensus {
-    pub range_n: u32,
-    pub visible_n: u32,
-    pub admitted_n: u32,
-    pub run_n: u32,
-
-    pub input_gap_n: u32,
-
-    pub output_overflow_n: u32,
-}
-
 const BSP_KEY_LOW_MASK: u32 = 0xc0ff_0000;
 const BSP_KEY_HIGH_MASK: u32 = 0x001f_e3ff;
 
@@ -130,11 +118,8 @@ pub fn add_bsp_draw_surfs_camera<S: BspSurfaceDrawFields, K: Copy>(
     surfaces: &[S],
     draw_surfs: &[GfxDrawSurf],
     out: &mut [BspDrawSurfRun<K>],
-) -> BspDrawSurfCensus {
-    let mut census = BspDrawSurfCensus {
-        range_n: end.saturating_sub(begin),
-        ..BspDrawSurfCensus::default()
-    };
+) -> usize {
+    let mut emitted = 0usize;
     let mut previous: Option<(u32, S, GfxDrawSurf)> = None;
     let mut run_visible_n = 0u32;
     let mut run_key_changed = false;
@@ -144,26 +129,19 @@ pub fn add_bsp_draw_surfs_camera<S: BspSurfaceDrawFields, K: Copy>(
                      count: u32,
                      key_changed: bool,
                      draw_surf: GfxDrawSurf,
-                     census: &mut BspDrawSurfCensus| {
+                     emitted: &mut usize| {
         if count == 0 {
             return;
         }
         let first = last_surf.saturating_add(1).saturating_sub(count);
-        let Some(first_surf) = u16::try_from(first).ok() else {
-            census.input_gap_n = census.input_gap_n.saturating_add(count);
+        let (Ok(first_surf), Ok(surf_count), Ok(_)) = (
+            u16::try_from(first),
+            u16::try_from(count),
+            u16::try_from(last_surf),
+        ) else {
             return;
         };
-        let Some(surf_count) = u16::try_from(count).ok() else {
-            census.input_gap_n = census.input_gap_n.saturating_add(count);
-            return;
-        };
-        if u16::try_from(last_surf).is_err() {
-            census.input_gap_n = census.input_gap_n.saturating_add(count);
-            return;
-        }
-        let slot = census.run_n as usize;
-        census.run_n = census.run_n.saturating_add(1);
-        if let Some(dest) = out.get_mut(slot) {
+        if let Some(dest) = out.get_mut(*emitted) {
             *dest = BspDrawSurfRun {
                 kind,
                 first_surf,
@@ -171,26 +149,18 @@ pub fn add_bsp_draw_surfs_camera<S: BspSurfaceDrawFields, K: Copy>(
                 draw_surf,
                 setup_key_changed: key_changed,
             };
-        } else {
-            census.output_overflow_n = census.output_overflow_n.saturating_add(1);
+            *emitted += 1;
         }
     };
 
     for surf in begin..end {
         let i = surf as usize;
-        let Some(&vis) = surface_vis.get(i) else {
-            census.input_gap_n = census.input_gap_n.saturating_add(1);
-            continue;
-        };
-        if vis == 0 {
+        if surface_vis.get(i).copied().unwrap_or(0) == 0 {
             continue;
         }
-        census.visible_n = census.visible_n.saturating_add(1);
         let (Some(&surface), Some(&draw_surf)) = (surfaces.get(i), draw_surfs.get(i)) else {
-            census.input_gap_n = census.input_gap_n.saturating_add(1);
             continue;
         };
-        census.admitted_n = census.admitted_n.saturating_add(1);
 
         if let Some((previous_surf, previous_surface, previous_draw_surf)) = previous
             && !bsp_draw_surf_run_continues(
@@ -205,7 +175,7 @@ pub fn add_bsp_draw_surfs_camera<S: BspSurfaceDrawFields, K: Copy>(
                 run_visible_n,
                 run_key_changed,
                 run_draw_surf,
-                &mut census,
+                &mut emitted,
             );
             run_key_changed =
                 bsp_draw_surf_setup_key(previous_draw_surf) != bsp_draw_surf_setup_key(draw_surf);
@@ -224,8 +194,8 @@ pub fn add_bsp_draw_surfs_camera<S: BspSurfaceDrawFields, K: Copy>(
             run_visible_n,
             run_key_changed,
             run_draw_surf,
-            &mut census,
+            &mut emitted,
         );
     }
-    census
+    emitted
 }

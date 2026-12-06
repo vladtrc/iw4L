@@ -272,3 +272,183 @@ pub fn bind_captured_material_alias(
     }
     catalog.links_mut().bind_alias(map, slot, target);
 }
+
+pub fn technique_set_edge<S: asset_core::IndexSpace>(name: &crate::AssetRef) -> crate::AssetEdge<S> {
+    if name.is_empty() {
+        crate::AssetEdge::Absent
+    } else {
+        crate::AssetEdge::Unresolved(crate::AssetEdgeReason::CatalogMiss)
+    }
+}
+
+pub fn remap_owned_shader_argument(
+    argument: OwnedShaderArgument,
+    remap_const: impl FnOnce(u16) -> Option<u16>,
+    remap_sampler: impl FnOnce(u16, u32) -> Option<OwnedShaderArgument>,
+) -> Option<OwnedShaderArgument> {
+    match argument {
+        OwnedShaderArgument::CodeVertexConstant {
+            destination,
+            index,
+            first_row,
+            row_count,
+        } => remap_const(index).map(|index| OwnedShaderArgument::CodeVertexConstant {
+            destination,
+            index,
+            first_row,
+            row_count,
+        }),
+        OwnedShaderArgument::CodePixelConstant {
+            destination,
+            index,
+            first_row,
+            row_count,
+        } => remap_const(index).map(|index| OwnedShaderArgument::CodePixelConstant {
+            destination,
+            index,
+            first_row,
+            row_count,
+        }),
+        OwnedShaderArgument::CodePixelSampler { destination, index } => {
+            remap_sampler(destination, index)
+        }
+        other => Some(other),
+    }
+}
+
+pub fn capture_native_shader<P: Copy>(
+    catalog: &mut MaterialCatalog,
+    name: crate::AssetRef,
+    kind: fastfile_iw4::AssetType,
+    program: Option<P>,
+    program_words: usize,
+    read_u32: impl Fn(P, usize) -> Option<u32>,
+) -> Option<usize> {
+    let bytes = capture_shader_program(catalog.shell_metadata(), program, program_words, read_u32)?;
+    Some(catalog.take_shader_slot(AuthoredShader {
+        namespace: catalog.capture_ns(),
+        name,
+        kind,
+        program: std::sync::Arc::new(bytes),
+    }))
+}
+
+pub fn capture_native_vertex_decl(
+    catalog: &mut MaterialCatalog,
+    layout: render_material::VertexLayout,
+    name: crate::AssetRef,
+    stream_count: u8,
+    has_optional_source: u8,
+    routing: &[[u8; 2]],
+) -> usize {
+    catalog.take_vertex_decl_slot(AuthoredVertexDecl {
+        layout,
+        name,
+        stream_count,
+        has_optional_source,
+        routing: capture_vertex_routing(routing),
+    })
+}
+
+pub fn capture_native_technique_set(
+    catalog: &mut MaterialCatalog,
+    label: &str,
+    name: crate::AssetRef,
+    has_source_techniques: bool,
+    world_vert_format: u8,
+    truncated: Option<(u16, u16)>,
+    fallback_table: Option<TechniqueTable>,
+) -> usize {
+    if let Some((rows_truncated, arguments_truncated)) = truncated
+        && (rows_truncated != 0 || arguments_truncated != 0)
+    {
+        diag::warn!(
+            Zone,
+            "{label} technique graph truncated for {name}: rows_truncated={rows_truncated} arguments_truncated={arguments_truncated}"
+        );
+    }
+    catalog.take_techset_slot(TechniqueSetFacts {
+        namespace: catalog.capture_ns(),
+        name,
+        zone: catalog.capture_zone(),
+        table: None,
+        has_source_techniques,
+        fallback_table,
+        world_vert_format,
+    })
+}
+
+#[macro_export]
+macro_rules! capture_native_technique_graph {
+    (
+        catalog: $catalog:expr,
+        geometry: $geometry:expr,
+        graph: $graph:expr,
+        link_address: $link_address:ident,
+        slots_bits: $slots_bits:expr,
+        scanned_bits: $scanned_bits:expr,
+        pass_count_by_slot: $pass_count_by_slot:expr,
+        flags_by_slot: $flags_by_slot:expr,
+        body_slot: |$bs:ident| $body_slot:expr,
+        row_matches: |$row_m:ident, $slot_m:ident| $row_matches:expr,
+        sampler_flags: |$row_sf:ident| $sampler_flags:expr,
+        decode_arg: $decode_arg:expr,
+        leftover_arg: |$cat_l:ident, $raw_l:ident| $leftover_arg:expr
+    ) => {{
+        let slots_bits = $slots_bits;
+        let scanned_bits = $scanned_bits;
+        let flags_by_slot = $flags_by_slot;
+        let slots = $crate::capture_technique_slots(
+            $catalog,
+            slots_bits,
+            scanned_bits,
+            &flags_by_slot,
+            |$bs| {
+                ($body_slot)
+                    .and_then(|s| $geometry.technique_body_by_slot.get(s).copied().flatten())
+                    .map($link_address)
+            },
+            |catalog, $slot_m| {
+                $graph
+                    .iter_rows()
+                    .filter(|$row_m| $row_matches)
+                    .map(|$row_sf| {
+                        $crate::capture_material_pass(
+                            catalog,
+                            $crate::CapturedPassHeader {
+                                pass_index: $row_sf.pass_index,
+                                links: [
+                                    $link_address($row_sf.vertex_decl_slot),
+                                    $link_address($row_sf.vertex_shader_slot),
+                                    $link_address($row_sf.pixel_shader_slot),
+                                ],
+                                argument_counts: [
+                                    $row_sf.per_prim_arg_count,
+                                    $row_sf.per_obj_arg_count,
+                                ],
+                                sampler_flags: $sampler_flags,
+                                arguments_truncated: $row_sf.arguments_truncated,
+                            },
+                            $graph
+                                .arguments_for($row_sf)
+                                .iter()
+                                .map(|arg| (arg.raw, arg.literal_words, arg.literal_present)),
+                            $decode_arg,
+                            |$cat_l, $raw_l| $leftover_arg,
+                        )
+                    })
+                    .collect()
+            },
+        );
+        $crate::captured_technique_table(
+            slots_bits,
+            scanned_bits,
+            $geometry.technique0_flags,
+            $geometry.max_pass_count,
+            $pass_count_by_slot,
+            slots,
+            $graph.rows_truncated,
+            $graph.arguments_truncated,
+        )
+    }};
+}

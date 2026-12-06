@@ -1,12 +1,35 @@
 use crate::model::packed_vertex::repack_vertex_t6;
 use asset_core::TriangleMesh;
 use asset_material::WORLD_LAYER_HOST_STRIDE;
+use asset_world::native_world;
 use asset_world::world_draw::*;
-use asset_world::{SurfaceCastsSunShadow, WorldMeshStats, world_capture_from_casters};
+use asset_world::{
+    ClipCollisionError, NativeCollisionFamily, NativeCollisionReader, SurfaceCastsSunShadow,
+    WorldMeshError, WorldMeshStats, native_extract_bsp_tables, native_extract_cmodels,
+    native_extract_mesh_tables, world_capture_from_casters,
+};
 use ext_t6_fastfile::{LoadedAsset, Ptr, ZoneLoad};
 use std::collections::HashMap;
 
 type StaticModelVertexLightingOutput = Result<Vec<Option<[Vec<[u8; 4]>; 4]>>, String>;
+
+fn iw4_ptr(p: Ptr) -> fastfile_iw4::Ptr {
+    fastfile_iw4::Ptr {
+        block: p.block,
+        offset: p.offset,
+    }
+}
+
+fn t6_ptr(p: fastfile_iw4::Ptr) -> Ptr {
+    Ptr {
+        block: p.block,
+        offset: p.offset,
+    }
+}
+
+fn mesh_err(_: String) -> WorldMeshError {
+    WorldMeshError::NoGeometry
+}
 
 pub struct Reader<'a>(pub &'a ZoneLoad);
 impl<'a> Reader<'a> {
@@ -75,24 +98,17 @@ pub fn build_world_draw(
     let view = ext_t6_fastfile::world::WorldView::new(load, asset)
         .map_err(|e| format!("T6 world: {e:?}"))?;
     let mut physical = HashMap::new();
-    let mut packed_vertices = Vec::new();
-    let mut positions = Vec::new();
-    let mut normals = Vec::new();
-    let mut tangents = Vec::new();
-    let mut colors = Vec::new();
-    let mut texture_uvs = Vec::new();
-    let mut lightmap_uvs = Vec::new();
-    let mut vertex_layer = Vec::new();
-    let mut packed_indices = Vec::new();
-    let mut surface_index_ranges = Vec::new();
-    let mut surface_first_vertex = Vec::new();
-    let mut surface_draw_fields = Vec::new();
-    let mut surface_lightmap_indices = Vec::new();
-    let mut surface_reflection_probes = Vec::new();
-    let mut surface_primary_lights = Vec::new();
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
+    let (mut packed_vertices, mut positions, mut normals, mut tangents) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut colors, mut texture_uvs, mut lightmap_uvs, mut vertex_layer) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut packed_indices, mut surface_index_ranges, mut surface_first_vertex) =
+        (Vec::new(), Vec::new(), Vec::new());
+    let (mut surface_draw_fields, mut surface_lightmap_indices) = (Vec::new(), Vec::new());
+    let (mut surface_reflection_probes, mut surface_primary_lights) = (Vec::new(), Vec::new());
+    let (mut min, mut max) = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
     let mut caster = SurfaceCastsSunShadow::with_len(view.surfaces().len());
+
     for (ordinal, surface) in view.surfaces().enumerate() {
         let start = packed_indices.len() as u32;
         let (layer_uvs, layer_normals) =
@@ -133,7 +149,6 @@ pub fn build_world_draw(
                 ];
                 let normal = normalize_or_up(unpack_unit_vec(word(24)));
                 let tangent = normalize_or_up(unpack_unit_vec(word(28)));
-                let sign = f32::from_bits(word(12));
                 let mut host = [0u8; asset_iw4::size::GFX_WORLD_VERTEX];
                 host[..20].copy_from_slice(&model[..20]);
                 for (at, value) in [(20, uv[0]), (24, uv[1]), (28, luv[0]), (32, luv[1])] {
@@ -144,7 +159,7 @@ pub fn build_world_draw(
                 packed_vertices.push(host);
                 positions.push(pos);
                 normals.push(normal);
-                tangents.push([tangent[0], tangent[1], tangent[2], sign]);
+                tangents.push([tangent[0], tangent[1], tangent[2], f32::from_bits(word(12))]);
                 colors.push(unpack_color(word(16)));
                 texture_uvs.push(uv);
                 lightmap_uvs.push(luv);
@@ -190,6 +205,7 @@ pub fn build_world_draw(
             caster.set(surface.ordinal());
         }
     }
+
     let n = surface_index_ranges.len();
     if surface_materials.len() != n {
         return Err("T6 surface material count mismatch".into());
@@ -199,10 +215,10 @@ pub fn build_world_draw(
         .iter()
         .map(|&index| u32::from(index) < lightmap_count)
         .collect::<Vec<_>>();
-    let (batches, surface_batch_ranges) = asset_world::world_draw::make_nonempty_material_batches(
+    let (batches, surface_batch_ranges) = make_nonempty_material_batches(
         positions.len(),
         &packed_indices,
-        asset_world::world_draw::WorldSurfaceStreams {
+        WorldSurfaceStreams {
             index_ranges: &surface_index_ranges,
             materials: &surface_materials,
             lightmapped: &surface_lightmapped,
@@ -212,6 +228,7 @@ pub fn build_world_draw(
         },
     );
     let dpvs = read_dpvs(load, asset)?;
+    let sun_primary_light_count = Reader::word(&asset.header, 260)?;
     let stats = WorldMeshStats {
         vertices: positions.len(),
         triangles: packed_indices.len() / 3,
@@ -256,9 +273,9 @@ pub fn build_world_draw(
         brush_models: Vec::new(),
         brush_model_bounds: Vec::new(),
         surface_materials,
-        primary_lights: primary_lights(load, &asset.header, Reader::word(&asset.header, 260)?)?,
+        primary_lights: primary_lights(load, &asset.header, sun_primary_light_count)?,
         light_defs: Vec::new(),
-        sun_primary_light_count: Reader::word(&asset.header, 260)?,
+        sun_primary_light_count,
         sun_stages: Vec::new(),
         light_region_hulls: None,
         shadow_geometry: Vec::new(),
@@ -283,27 +300,25 @@ pub fn build_world_draw(
 }
 
 fn layer_extras(world_vert_format: u8) -> Result<(usize, usize), String> {
-    match world_vert_format {
-        0..=8 => {
-            let (uvs, normals) = [
-                (0, 0),
-                (1, 0),
-                (1, 1),
-                (2, 0),
-                (2, 1),
-                (2, 2),
-                (3, 0),
-                (3, 1),
-                (3, 2),
-            ][usize::from(world_vert_format)];
-            Ok((uvs, normals))
-        }
-        _ => Err(format!("T6 world vertex format {world_vert_format}")),
-    }
+    const TABLE: [(usize, usize); 9] = [
+        (0, 0),
+        (1, 0),
+        (1, 1),
+        (2, 0),
+        (2, 1),
+        (2, 2),
+        (3, 0),
+        (3, 1),
+        (3, 2),
+    ];
+    TABLE
+        .get(usize::from(world_vert_format))
+        .copied()
+        .ok_or_else(|| format!("T6 world vertex format {world_vert_format}"))
 }
 
 fn read_dpvs(load: &ZoneLoad, asset: &LoadedAsset) -> Result<DpvsWorldData, String> {
-    use dpvs_iw4::{AabbNodeView, Bounds, CPlane, SurfRange};
+    use dpvs_iw4::Bounds;
     let r = Reader(load);
     let h = &asset.header;
     let count = |at| Reader::word(h, at).map(|n| n as usize);
@@ -339,24 +354,28 @@ fn read_dpvs(load: &ZoneLoad, asset: &LoadedAsset) -> Result<DpvsWorldData, Stri
     out.static_surface_count = count(788)?;
     out.static_surface_count_no_decal = out.static_surface_count;
     out.cell_count = count(372)?;
-    let planes = ptr(376)?;
-    for i in 0..count(8)? {
-        let p = planes.at(i as u32 * 20);
-        out.planes.push(CPlane {
-            normal: r.xyz(p)?,
-            dist: r.f32(p.at(12))?,
-            r#type: r.bytes(p.at(16), 1)?[0],
-        });
-    }
-    let nodes = ptr(380)?;
-    for i in 0..count(12)? {
-        out.nodes.push(r.u16(nodes.at(i as u32 * 2))?);
-    }
-    if out.static_surface_count > 0 {
+    native_world::capture_bsp(
+        &mut out,
+        Some(ptr(376)?),
+        Some(ptr(380)?),
+        count(8)?,
+        count(12)?,
+        |p, row, off| r.f32(p.at((row + off) as u32)).map_err(mesh_err),
+        |p, row, off| {
+            r.bytes(p.at((row + off) as u32), 1)
+                .map(|b| b[0])
+                .map_err(mesh_err)
+        },
+        |p, off| r.u16(p.at(off as u32)).map_err(mesh_err),
+    )
+    .map_err(|e| format!("T6 BSP: {e:?}"))?;
+    let static_count = out.static_surface_count;
+    if static_count > 0 {
         let sorted = ptr(864)?;
-        for i in 0..out.static_surface_count {
-            out.sorted_surf_index.push(r.u16(sorted.at(i as u32 * 2))?);
-        }
+        native_world::capture_sorted_surfaces(&mut out, static_count, |off| {
+            r.u16(sorted.at(off as u32)).map_err(mesh_err)
+        })
+        .map_err(|e| format!("T6 sorted surfaces: {e:?}"))?;
     }
     let surfaces = ptr(872)?;
     for i in 0..count(16)? {
@@ -364,91 +383,89 @@ fn read_dpvs(load: &ZoneLoad, asset: &LoadedAsset) -> Result<DpvsWorldData, Stri
         out.surface_bounds
             .push(Bounds::from_mins_maxs(r.xyz(p)?, r.xyz(p.at(12))?));
     }
+    out.cell_roots = vec![Default::default(); out.cell_count].into();
+    out.aabb_trees.resize(out.cell_count, Vec::new());
+    out.aabb_smodel_indices.resize(out.cell_count, Vec::new());
     let cells = ptr(392)?;
     for i in 0..out.cell_count {
         let p = cells.at(i as u32 * 48);
+        let cell = r.bytes(p, 48)?;
         let nc = r.u32(p.at(24))? as usize;
-        let trees = Reader::ptr(r.bytes(p, 48)?, 28).ok();
-        let mut rows = Vec::new();
-        let mut smodel_ids = Vec::new();
-        for j in 0..nc {
-            let t = trees.ok_or("missing T6 cell trees")?.at(j as u32 * 40);
-            let b = r.bytes(t, 40)?;
-            let native_offset = Reader::word(b, 36)? as i32;
-            if native_offset > 0 && native_offset % 40 != 0 {
-                return Err("T6 visibility child offset is unaligned".into());
+        if nc > 0 {
+            let trees = Reader::ptr(cell, 28).map_err(|_| "missing T6 cell trees")?;
+            native_world::capture_aabb_tree(
+                &mut out,
+                i,
+                nc,
+                40,
+                30,
+                true,
+                |row, off| r.u16(trees.at((row + off) as u32)).map_err(mesh_err),
+                |row| Ok(Reader::ptr(r.bytes(trees.at(row as u32), 40).map_err(mesh_err)?, 32).ok()),
+                |ids, off| r.u16(ids.at(off as u32)).map_err(mesh_err),
+                |row| {
+                    let t = trees.at(row as u32);
+                    let (mins, maxs) = (
+                        r.xyz(t).map_err(mesh_err)?,
+                        r.xyz(t.at(12)).map_err(mesh_err)?,
+                    );
+                    Ok(if (0..3).all(|k| mins[k] <= maxs[k]) {
+                        Bounds::from_mins_maxs(mins, maxs)
+                    } else {
+                        Bounds::default()
+                    })
+                },
+                |row| {
+                    let native_offset = r.u32(trees.at((row + 36) as u32)).map_err(mesh_err)? as i32;
+                    if native_offset > 0 && native_offset % 40 != 0 {
+                        return Err(WorldMeshError::InvalidAabbChildrenOffset {
+                            offset: native_offset,
+                            stride: 40,
+                        });
+                    }
+                    Ok(if native_offset > 0 {
+                        native_offset / 40 * dpvs_iw4::AABB_NODE_STRIDE as i32
+                    } else {
+                        native_offset
+                    })
+                },
+            )
+            .map_err(|_| "T6 visibility tree invalid")?;
+            for node in &mut out.aabb_trees[i] {
+                node.start_surf_no_decal = node.start_surf;
+                node.surface_count_no_decal = node.surface_count;
             }
-            let child_offset = if native_offset > 0 {
-                native_offset / 40 * dpvs_iw4::AABB_NODE_STRIDE as i32
-            } else {
-                native_offset
-            };
-            let sm_count = r.u16(t.at(30))? as usize;
-            let sm_start = smodel_ids.len();
-            if sm_count > 0 {
-                let ids = Reader::ptr(b, 32)?;
-                for k in 0..sm_count {
-                    smodel_ids.push(r.u16(ids.at(k as u32 * 2))?);
-                }
-            }
-            let (mins, maxs) = (r.xyz(t)?, r.xyz(t.at(12))?);
-            let bounds = if (0..3).all(|k| mins[k] <= maxs[k]) {
-                Bounds::from_mins_maxs(mins, maxs)
-            } else {
-                Bounds::default()
-            };
-            rows.push(AabbNodeView {
-                bounds,
-                child_count: r.u16(t.at(24))?,
-                surface_count: r.u16(t.at(26))?,
-                start_surf: r.u16(t.at(28))?,
-                smodel_index_count: sm_count as u16,
-                start_surf_no_decal: r.u16(t.at(28))?,
-                surface_count_no_decal: r.u16(t.at(26))?,
-                smodel_index_start: sm_start as u32,
-                children_offset: child_offset,
-            });
         }
-        let root = rows.first().map_or(SurfRange::default(), |a| SurfRange {
-            start: a.start_surf,
-            count: a.surface_count,
-        });
-        out.cell_roots.push(root);
-        out.aabb_trees.push(rows);
-        out.aabb_smodel_indices.push(smodel_ids);
         let pc = r.u32(p.at(32))? as usize;
-        let portals = Reader::ptr(r.bytes(p, 48)?, 36).ok();
-        let mut owned = Vec::new();
+        let portals = Reader::ptr(cell, 36).ok();
+        let mut owned = Vec::with_capacity(pc);
         for j in 0..pc {
             let q = portals.ok_or("missing T6 portals")?.at(j as u32 * 92);
             let bytes = r.bytes(q, 92)?;
             let vertices = Reader::ptr(bytes, 36)?;
             let vc = usize::from(bytes[40]);
             let start = out.portal_verts.len();
-            for k in 0..vc {
-                out.portal_verts.push(r.xyz(vertices.at(k as u32 * 12))?);
-            }
-            let neighbor = r.u32(q.at(32))?;
-            let cell_start = cells.offset;
-            let neighbor = ((neighbor.wrapping_sub(1) & 0x1fff_ffff)
-                .checked_sub(cell_start)
+            native_world::append_portal_vertices(&mut out.portal_verts, vc, |row, off| {
+                r.f32(vertices.at((row + off) as u32)).map_err(mesh_err)
+            })
+            .map_err(|e| format!("T6 portal verts: {e:?}"))?;
+            let neighbor = ((r.u32(q.at(32))?.wrapping_sub(1) & 0x1fff_ffff)
+                .checked_sub(cells.offset)
                 .ok_or("T6 portal cell pointer")?)
                 / 48;
+            let hull_axis = native_world::read_hull_axis(|off| {
+                r.f32(q.at((44 + off) as u32)).map_err(mesh_err)
+            })
+            .map_err(|e| format!("T6 portal hull: {e:?}"))?;
             owned.push(OwnedPortal {
-                plane: [
-                    r.f32(q.at(12))?,
-                    r.f32(q.at(16))?,
-                    r.f32(q.at(20))?,
-                    r.f32(q.at(24))?,
-                ],
+                plane: r.xyzw(q.at(12))?,
                 neighbor: neighbor as u16,
                 vert_start: start,
                 vert_count: vc,
-                hull_axis: Some([r.xyz(q.at(44))?, r.xyz(q.at(56))?]),
+                hull_axis: Some(hull_axis),
             });
         }
         out.portals_per_cell.push(owned);
-        let cell = r.bytes(p, 48)?;
         let mut probes = Vec::new();
         if let Ok(list) = Reader::ptr(cell, 44) {
             probes.extend_from_slice(r.bytes(list, usize::from(cell[40]))?);
@@ -476,7 +493,7 @@ pub fn entity_string(load: &ZoneLoad) -> Result<&str, String> {
 }
 
 pub fn build_clip_collision(load: &ZoneLoad) -> Result<asset_world::ClipCollision, String> {
-    use asset_world::{ClipBrush, ClipBspLeaf, ClipBspNode, ClipCmodel, ClipMapMaterial};
+    use asset_world::ClipBrush;
     let asset = load
         .assets
         .iter()
@@ -492,30 +509,17 @@ pub fn build_clip_collision(load: &ZoneLoad) -> Result<asset_world::ClipCollisio
     let word = |at| Reader::word(h, at);
     let ptr = |at| Reader::ptr(h, at);
     let mut out = asset_world::ClipCollision::default();
-    let material_count = word(16)? as usize;
-    if material_count > 0 {
-        let table = ptr(20)?;
-        for i in 0..material_count {
-            let p = table.at(i as u32 * 12);
-            let b = r.bytes(p, 12)?;
-            out.materials.push(ClipMapMaterial {
-                name: r.text(Reader::ptr(b, 0)?)?.to_owned(),
-                source_surface_flags: Reader::word(b, 4)?,
-                surface_flags: treyarch_surface_flags(Reader::word(b, 4)?),
-                content_flags: Reader::word(b, 8)?,
-            });
-        }
-    }
+
     let brush_count = u16::from_le_bytes(h[64..66].try_into().unwrap()) as usize;
     if brush_count > 0 {
         let table = ptr(68)?;
+        out.brushes.reserve(brush_count);
         for i in 0..brush_count {
             let p = table.at(i as u32 * 96);
             let b = r.bytes(p, 96)?;
-            let mins = r.xyz(p)?;
-            let maxs = r.xyz(p.at(16))?;
-            let mut planes = Vec::new();
-            let mut flags = Vec::new();
+            let (mins, maxs) = (r.xyz(p)?, r.xyz(p.at(16))?);
+            let mut planes = Vec::with_capacity(6);
+            let mut flags = Vec::with_capacity(6);
             for side in 0..2 {
                 for axis in 0..3 {
                     let mut plane = [0.0; 4];
@@ -532,15 +536,8 @@ pub fn build_clip_collision(load: &ZoneLoad) -> Result<asset_world::ClipCollisio
             if count > 0 {
                 let sides = Reader::ptr(b, 32)?;
                 for j in 0..count {
-                    let q = sides.at(j as u32 * 12);
-                    let sb = r.bytes(q, 12)?;
-                    let plane = Reader::ptr(sb, 0)?;
-                    planes.push([
-                        r.f32(plane)?,
-                        r.f32(plane.at(4))?,
-                        r.f32(plane.at(8))?,
-                        r.f32(plane.at(12))?,
-                    ]);
+                    let sb = r.bytes(sides.at(j as u32 * 12), 12)?;
+                    planes.push(r.xyzw(Reader::ptr(sb, 0)?)?);
                     flags.push(treyarch_surface_flags(Reader::word(sb, 8)?));
                 }
             }
@@ -552,10 +549,12 @@ pub fn build_clip_collision(load: &ZoneLoad) -> Result<asset_world::ClipCollisio
             });
         }
     }
+
     let static_count = word(84)?;
     if static_count != 0 {
         let table = ptr(88)?;
         let mut models = HashMap::new();
+        out.static_models.reserve(static_count as usize);
         for index in 0..static_count {
             let row = table.at(index * 84);
             let Some(model_asset) = load.asset_in(asset, row.at(4)) else {
@@ -593,8 +592,7 @@ pub fn build_clip_collision(load: &ZoneLoad) -> Result<asset_world::ClipCollisio
                 e.insert((model.name().unwrap_or("").to_owned(), coll));
             }
             let (name, coll) = &models[&key];
-            let mins = r.xyz(row.at(60))?;
-            let maxs = r.xyz(row.at(72))?;
+            let (mins, maxs) = (r.xyz(row.at(60))?, r.xyz(row.at(72))?);
             out.static_models.push(asset_world::ClipPlacedStaticModel {
                 index,
                 name: name.clone(),
@@ -611,215 +609,56 @@ pub fn build_clip_collision(load: &ZoneLoad) -> Result<asset_world::ClipCollisio
             });
         }
     }
-    let leaf_nodes = ptr(36).ok();
-    let leaf_node_count = word(32)? as usize;
-    fn leaf_brushes(
-        r: &Reader<'_>,
-        nodes: Ptr,
-        node_count: usize,
-        index: usize,
-        out: &mut Vec<u16>,
-        budget: &mut usize,
-    ) -> Result<(), String> {
-        if index >= node_count || *budget == 0 {
-            return Err("invalid T6 leaf brush tree".into());
-        }
-        *budget -= 1;
-        let p = nodes.at(index as u32 * 20);
-        let b = r.bytes(p, 20)?;
-        let count = i16::from_le_bytes(b[2..4].try_into().unwrap());
-        if count > 0 {
-            let ids = Reader::ptr(b, 8)?;
-            for i in 0..count as u32 {
-                out.push(r.u16(ids.at(i * 2))?);
-            }
-        } else {
-            if count < 0 {
-                leaf_brushes(r, nodes, node_count, index + 1, out, budget)?;
-            }
-            for child in [r.u16(p.at(16))?, r.u16(p.at(18))?] {
-                if child != 0 {
-                    leaf_brushes(
-                        r,
-                        nodes,
-                        node_count,
-                        index + usize::from(child),
-                        out,
-                        budget,
-                    )?;
-                }
-            }
-        }
-        Ok(())
-    }
-    let mut read_leaf = |bytes: &[u8]| -> Result<ClipBspLeaf, String> {
-        let index = Reader::word(bytes, 36)? as usize;
-        let start = out.leafbrushes.len();
-        if index > 0 {
-            leaf_brushes(
-                &r,
-                leaf_nodes.ok_or("missing T6 leaf brush nodes")?,
-                leaf_node_count,
-                index,
-                &mut out.leafbrushes,
-                &mut (leaf_node_count + 1),
-            )?;
-        }
-        let count = out.leafbrushes.len() - start;
-        Ok(ClipBspLeaf {
-            first_brush: start as u32,
-            num_brushes: u16::try_from(count).map_err(|_| "T6 leaf has too many brushes")?,
-            first_coll_aabb_index: u16::from_le_bytes(bytes[0..2].try_into().unwrap()),
-            coll_aabb_count: u16::from_le_bytes(bytes[2..4].try_into().unwrap()),
-        })
+
+    let opt_ptr = |at| ptr(at).ok().map(iw4_ptr);
+    let geom = fastfile_iw4::ClipMapGeometry {
+        material_count: word(16)? as usize,
+        materials: opt_ptr(20),
+        leafbrush_node_count: word(32)? as usize,
+        leafbrush_nodes: opt_ptr(36),
+        node_count: word(92)? as usize,
+        nodes: opt_ptr(96),
+        leaf_count: word(100)? as usize,
+        leaves: opt_ptr(104),
+        vert_count: word(108)? as usize,
+        verts: opt_ptr(112),
+        tri_count: word(116)? as usize,
+        tri_indices: opt_ptr(120),
+        tri_edge_is_walkable: opt_ptr(124),
+        partition_count: word(128)? as usize,
+        collision_partitions: opt_ptr(132),
+        aabb_tree_count: word(136)? as usize,
+        collision_aabb_trees: opt_ptr(140),
+        cmodel_count: word(144)? as usize,
+        cmodels: opt_ptr(148),
+        ..Default::default()
     };
-    let leaf_count = word(100)? as usize;
-    if leaf_count > 0 {
-        let table = ptr(104)?;
-        for i in 0..leaf_count {
-            out.leaves
-                .push(read_leaf(r.bytes(table.at(i as u32 * 44), 44)?)?);
-        }
-    }
-    let model_count = word(144)? as usize;
-    if model_count > 0 {
-        let table = ptr(148)?;
-        for i in 0..model_count {
-            let p = table.at(i as u32 * 76);
-            let b = r.bytes(p, 76)?;
-            let leaf = read_leaf(&b[32..76])?;
-            out.cmodels.push(ClipCmodel {
-                mins: r.xyz(p)?,
-                maxs: r.xyz(p.at(12))?,
-                radius: r.f32(p.at(24))?,
-                first_brush: leaf.first_brush,
-                num_brushes: leaf.num_brushes,
-            });
-        }
-    }
-    let node_count = word(92)? as usize;
-    if node_count > 0 {
-        let table = ptr(96)?;
-        for i in 0..node_count {
-            let p = table.at(i as u32 * 8);
-            let b = r.bytes(p, 8)?;
-            let plane = Reader::ptr(b, 0)?;
-            out.nodes.push(ClipBspNode {
-                plane: [
-                    r.f32(plane)?,
-                    r.f32(plane.at(4))?,
-                    r.f32(plane.at(8))?,
-                    r.f32(plane.at(12))?,
-                ],
-                children: [
-                    i16::from_le_bytes(b[4..6].try_into().unwrap()) as i32,
-                    i16::from_le_bytes(b[6..8].try_into().unwrap()) as i32,
-                ],
-            });
-        }
-    }
-    let mut mesh = clipmap_iw4::ClipMeshTables::default();
-    let vertex_count = word(108)? as usize;
-    if vertex_count > 0 {
-        let table = ptr(112)?;
-        for i in 0..vertex_count {
-            mesh.verts.push(r.xyz(table.at(i as u32 * 12))?);
-        }
-    }
-    let tri_count = word(116)? as usize;
-    if tri_count > 0 {
-        let table = ptr(120)?;
-        for i in 0..tri_count * 3 {
-            mesh.tri_indices.push(r.u16(table.at(i as u32 * 2))?);
-        }
-        let edge = ptr(124)?;
-        let bits = r.bytes(edge, (tri_count * 3).div_ceil(32) * 4)?;
-        for i in 0..tri_count {
-            let mut value = 0;
-            for e in 0..3 {
-                let bit = i * 3 + e;
-                value |= ((bits[bit / 8] >> (bit % 8)) & 1) << e;
-            }
-            mesh.tri_edge_is_walkable.push(value);
-        }
-    }
-    let partitions = word(128)? as usize;
-    if partitions > 0 {
-        let table = ptr(132)?;
-        for i in 0..partitions {
-            let b = r.bytes(table.at(i as u32 * 16), 16)?;
-            mesh.partitions.push(clipmap_iw4::ClipPartition {
-                tri_count: b[0],
-                first_tri: Reader::word(b, 4)? as i32,
-                ..Default::default()
-            });
-        }
-    }
-    let aabb_count = word(136)? as usize;
-    if aabb_count > 0 {
-        let table = ptr(140)?;
-        for i in 0..aabb_count {
-            let p = table.at(i as u32 * 32);
-            mesh.aabb_trees.push(clipmap_iw4::ClipAabbNode {
-                origin: r.xyz(p)?,
-                half_size: r.xyz(p.at(16))?,
-                material_index: r.u16(p.at(12))?,
-                child_count: r.u16(p.at(14))?,
-                u: r.u32(p.at(28))? as i32,
-            });
-        }
-    }
-    mesh.aabb_roots = out
-        .leaves
-        .iter()
-        .flat_map(|l| {
-            l.first_coll_aabb_index..l.first_coll_aabb_index.saturating_add(l.coll_aabb_count)
-        })
-        .collect();
-    mesh.aabb_roots.sort_unstable();
-    mesh.aabb_roots.dedup();
-    mesh.tri_surface_flags.resize(tri_count, 0);
-    mesh.tri_content_flags.resize(tri_count, 0);
-    out.tri_material_index.resize(tri_count, 0);
-    for tree in &mesh.aabb_trees {
-        if tree.child_count != 0 {
-            continue;
-        }
-        let partition = mesh
-            .partitions
-            .get(tree.u as usize)
-            .ok_or("T6 collision partition index")?;
-        let material = out
-            .materials
-            .get(tree.material_index as usize)
-            .ok_or("T6 collision material index")?;
-        let first =
-            usize::try_from(partition.first_tri).map_err(|_| "negative T6 triangle index")?;
-        let end = first + usize::from(partition.tri_count);
-        if end > tri_count {
-            return Err("T6 collision triangles out of range".into());
-        }
-        for i in first..end {
-            mesh.tri_surface_flags[i] = material.surface_flags;
-            mesh.tri_content_flags[i] = material.content_flags;
-            out.tri_material_index[i] = tree.material_index;
-        }
-    }
-    out.mesh = std::sync::Arc::new(mesh);
+    let reader = NativeCollisionReader {
+        slice: &|p, off, len| load.blocks.bytes(t6_ptr(p).at(off as u32), len).ok(),
+        pointer: &|p, off| {
+            load.blocks
+                .ptr_at(t6_ptr(p).at(off as u32))
+                .map(|opt| match opt {
+                    Some(ptr) => fastfile_iw4::ZonePtr::Offset(iw4_ptr(ptr)),
+                    None => fastfile_iw4::ZonePtr::Null,
+                })
+                .map_err(|_| ClipCollisionError::Truncated)
+        },
+        alias: &|p| p,
+        string: &|p| r.text(t6_ptr(p)).ok(),
+        wide: false,
+        family: NativeCollisionFamily::T6,
+        remap_flags: treyarch_surface_flags,
+    };
+    native_extract_mesh_tables(&reader, geom, &mut out).map_err(|e| e.to_string())?;
+    native_extract_bsp_tables(&reader, geom, &mut out).map_err(|e| e.to_string())?;
+    native_extract_cmodels(&reader, geom, &mut out).map_err(|e| e.to_string())?;
     out.validate(crate::ID).map_err(|error| error.to_string())?;
     Ok(out)
 }
 
 fn sun_diffuse(world: &[u8]) -> Result<[f32; 4], String> {
-    let f = |at: usize| -> Result<f32, String> {
-        Ok(f32::from_le_bytes(
-            world
-                .get(at..at + 4)
-                .ok_or("T6 sun parse params missing")?
-                .try_into()
-                .unwrap(),
-        ))
-    };
+    let f = |at| Reader::word(world, at).map(f32::from_bits);
     let light = f(148)?;
     Ok([f(136)? * light, f(140)? * light, f(144)? * light, 0.0])
 }
@@ -846,53 +685,38 @@ fn primary_lights(
     for i in 0..count {
         let p = table.at(i * 196);
         let h = r.bytes(p, 196)?;
-        let v4 = |off| -> Result<[f32; 4], String> {
-            Ok([
-                r.f32(p.at(off))?,
-                r.f32(p.at(off + 4))?,
-                r.f32(p.at(off + 8))?,
-                r.f32(p.at(off + 12))?,
-            ])
-        };
         let is_sun = i != 0 && i <= sun_count;
-        lights.push(asset_world::WorldPrimaryLight {
+        let mut light = native_world::capture_primary_light(
             is_sun,
-            light_type: match h[0] {
-                3 | 4 => lighting_iw4::GFX_LIGHT_TYPE_SPOT,
-                5 => lighting_iw4::GFX_LIGHT_TYPE_OMNI,
-                t => t,
+            [8, 20, 32, 44, 48, 52],
+            |off| Ok(h[off]),
+            |off| r.f32(p.at(off as u32)).map_err(mesh_err),
+            || {
+                Reader::ptr(h, 192)
+                    .ok()
+                    .and_then(|p| r.text(p).ok())
+                    .map(str::to_owned)
             },
-            can_cast_shadow: h[1] != 0,
-            exponent: h[2],
-            color: r.xyz(p.at(8))?,
-            direction: r.xyz(p.at(20))?,
-            origin: r.xyz(p.at(32))?,
-            radius: r.f32(p.at(44))?,
-            cos_outer: r.f32(p.at(48))?,
-            cos_inner: r.f32(p.at(52))?,
-            cos_half_fov_expanded: r.f32(p.at(56))?,
-            def_name: Reader::ptr(h, 192)
-                .ok()
-                .and_then(|p| r.text(p).ok())
-                .map(str::to_owned),
-            falloff_image_width: None,
-            lmap_lookup_start: 0,
-            attenuation_image: None,
-            attenuation_sampler: 0,
-            t5_attenuation: None,
-            t5_falloff: Some(v4(96)?),
-            t5_angle: Some(v4(112)?),
-            t5_a_ab_b: Some(v4(128)?),
-            t5_cookie0: Some(v4(144)?),
-            t5_cookie1: Some(v4(160)?),
-            t5_cookie2: Some(v4(176)?),
-            t5_diffuse_color: Some(if is_sun {
-                sun_diffuse(world_header)?
-            } else {
-                v4(80)?
-            }),
-            t5_specular_color: None,
+        )
+        .map_err(|e| format!("T6 primary light: {e:?}"))?;
+        light.light_type = match light.light_type {
+            3 | 4 => lighting_iw4::GFX_LIGHT_TYPE_SPOT,
+            5 => lighting_iw4::GFX_LIGHT_TYPE_OMNI,
+            t => t,
+        };
+        light.cos_half_fov_expanded = r.f32(p.at(56))?;
+        light.t5_falloff = Some(r.xyzw(p.at(96))?);
+        light.t5_angle = Some(r.xyzw(p.at(112))?);
+        light.t5_a_ab_b = Some(r.xyzw(p.at(128))?);
+        light.t5_cookie0 = Some(r.xyzw(p.at(144))?);
+        light.t5_cookie1 = Some(r.xyzw(p.at(160))?);
+        light.t5_cookie2 = Some(r.xyzw(p.at(176))?);
+        light.t5_diffuse_color = Some(if is_sun {
+            sun_diffuse(world_header)?
+        } else {
+            r.xyzw(p.at(80))?
         });
+        lights.push(light);
     }
     Ok(lights)
 }
@@ -907,10 +731,8 @@ pub fn light_grid(
         .get(464..536)
         .ok_or("T6 light grid header missing")?;
     let half = |at| u16::from_le_bytes(grid[at..at + 2].try_into().unwrap());
-    let mins = [half(4), half(6), half(8)];
-    let maxs = [half(10), half(12), half(14)];
-    let row_axis = Reader::word(grid, 20)? as usize;
-    let col_axis = Reader::word(grid, 24)? as usize;
+    let (mins, maxs) = ([half(4), half(6), half(8)], [half(10), half(12), half(14)]);
+    let (row_axis, col_axis) = (Reader::word(grid, 20)? as usize, Reader::word(grid, 24)? as usize);
     if row_axis > 2 || col_axis > 2 || row_axis == col_axis {
         return Err("T6 light grid axes invalid".into());
     }
@@ -919,8 +741,6 @@ pub fn light_grid(
             .checked_sub(mins[row_axis])
             .ok_or("T6 light grid bounds inverted")?,
     ) + 1;
-    let raw_count = Reader::word(grid, 32)? as usize;
-    let entry_count = Reader::word(grid, 40)? as usize;
     let coefficient_count = Reader::word(grid, 56)?;
     let (color_count, color_ptr, color_stride, codec) = if coefficient_count != 0 {
         (
@@ -941,7 +761,7 @@ pub fn light_grid(
         return Err("T6 light grid palette empty".into());
     }
     let data = |at, len| r.bytes(Reader::ptr(grid, at)?, len).map(<[u8]>::to_vec);
-    let entries = data(44, entry_count * 4)?;
+    let entries = data(44, Reader::word(grid, 40)? as usize * 4)?;
     if entries.as_chunks::<4>().0.iter().any(|entry| {
         let index = u16::from_le_bytes([entry[0], entry[1]]);
         index != u16::MAX && u32::from(index) >= color_count
@@ -958,11 +778,16 @@ pub fn light_grid(
         has_light_regions: false,
         sun_primary_light_index: Reader::word(grid, 0)?,
         row_data_start: data(28, rows * 2)?.into(),
-        raw_row_data: data(36, raw_count)?.into(),
+        raw_row_data: data(36, Reader::word(grid, 32)? as usize)?.into(),
         entries: entries.into(),
         colors: data(color_ptr, color_count as usize * color_stride)?.into(),
         codec,
     })
+}
+
+fn smodel_table(world: &LoadedAsset, ptr_off: usize) -> Result<(u32, Option<Ptr>), String> {
+    let count = Reader::word(&world.header, 784)?;
+    Ok((count, (count > 0).then(|| Reader::ptr(&world.header, ptr_off)).transpose()?))
 }
 
 pub fn static_model_placements(
@@ -971,62 +796,53 @@ pub fn static_model_placements(
     mut mesh_of: impl FnMut(Ptr) -> Option<usize>,
 ) -> Result<Vec<Option<asset_world::StaticModelPlacement>>, String> {
     use glam::{Mat3, Quat, Vec3};
-    let r = Reader(load);
-    let count = Reader::word(&world.header, 784)?;
-    if count == 0 {
+    let (count, Some(rows)) = smodel_table(world, 876)? else {
         return Ok(Vec::new());
-    }
-    let rows = Reader::ptr(&world.header, 876)?;
-    let mut out = Vec::with_capacity(count as usize);
-    for i in 0..count {
-        let row = rows.at(i * 152);
-        let Some(mesh) = mesh_of(row.at(56)) else {
-            out.push(None);
-            continue;
-        };
-        let origin = r.xyz(row.at(4))?;
-        let axis = [r.xyz(row.at(16))?, r.xyz(row.at(28))?, r.xyz(row.at(40))?];
-        let scale = r.f32(row.at(52))?;
-        let cull_dist = r.f32(row.at(0))?;
-        let tail = r.bytes(row.at(96), 3)?;
-        let basis = Mat3::from_cols(
-            Vec3::from_array(axis[0]),
-            Vec3::from_array(axis[1]),
-            Vec3::from_array(axis[2]),
-        );
-        out.push(Some(asset_world::StaticModelPlacement {
-            mesh,
-            transform: asset_world::ModelTransform {
-                translation: Vec3::from_array(origin),
-                rotation: Quat::from_mat3(&basis),
-                scale: Vec3::splat(scale),
-            },
-            origin,
-            axis,
-            scale,
-            cull_dist: if cull_dist.is_finite() {
-                cull_dist.clamp(0.0, f32::from(u16::MAX)) as u16
-            } else {
-                0
-            },
-            reflection_probe_index: tail[2],
-            primary_light_index: tail[0],
-            flags: 0,
-        }));
-    }
-    Ok(out)
+    };
+    let r = Reader(load);
+    (0..count)
+        .map(|i| {
+            let row = rows.at(i * 152);
+            let Some(mesh) = mesh_of(row.at(56)) else {
+                return Ok(None);
+            };
+            let origin = r.xyz(row.at(4))?;
+            let axis = [r.xyz(row.at(16))?, r.xyz(row.at(28))?, r.xyz(row.at(40))?];
+            let scale = r.f32(row.at(52))?;
+            let cull_dist = r.f32(row.at(0))?;
+            let tail = r.bytes(row.at(96), 3)?;
+            let basis = Mat3::from_cols_array_2d(&axis);
+            Ok(Some(asset_world::StaticModelPlacement {
+                mesh,
+                transform: asset_world::ModelTransform {
+                    translation: Vec3::from_array(origin),
+                    rotation: Quat::from_mat3(&basis),
+                    scale: Vec3::splat(scale),
+                },
+                origin,
+                axis,
+                scale,
+                cull_dist: if cull_dist.is_finite() {
+                    cull_dist.clamp(0.0, f32::from(u16::MAX)) as u16
+                } else {
+                    0
+                },
+                reflection_probe_index: tail[2],
+                primary_light_index: tail[0],
+                flags: 0,
+            }))
+        })
+        .collect()
 }
 
 pub fn static_model_vertex_lighting(
     load: &ZoneLoad,
     world: &LoadedAsset,
 ) -> StaticModelVertexLightingOutput {
-    let r = Reader(load);
-    let count = Reader::word(&world.header, 784)?;
-    if count == 0 {
+    let (count, Some(rows)) = smodel_table(world, 876)? else {
         return Ok(Vec::new());
-    }
-    let rows = Reader::ptr(&world.header, 876)?;
+    };
+    let r = Reader(load);
     (0..count)
         .map(|i| {
             let mut lods: [Vec<[u8; 4]>; 4] = Default::default();
@@ -1034,13 +850,7 @@ pub fn static_model_vertex_lighting(
                 let info = r.bytes(rows.at(i * 152 + 104 + lod as u32 * 12), 12)?;
                 let n = usize::from(u16::from_le_bytes([info[8], info[9]]));
                 if let (Ok(p), true) = (Reader::ptr(info, 0), n > 0) {
-                    *colors = r
-                        .bytes(p, n * 4)?
-                        .as_chunks::<4>()
-                        .0
-                        .iter()
-                        .map(|c| [c[0], c[1], c[2], c[3]])
-                        .collect();
+                    *colors = r.bytes(p, n * 4)?.as_chunks::<4>().0.to_vec();
                 }
             }
             Ok(lods.iter().any(|lod| !lod.is_empty()).then_some(lods))
@@ -1052,33 +862,24 @@ pub fn static_model_lighting_palette(
     load: &ZoneLoad,
     world: &LoadedAsset,
 ) -> Result<Vec<u16>, String> {
-    let r = Reader(load);
-    let count = Reader::word(&world.header, 784)?;
-    if count == 0 {
+    let (count, Some(rows)) = smodel_table(world, 876)? else {
         return Ok(Vec::new());
-    }
-    let rows = Reader::ptr(&world.header, 876)?;
-    (0..count)
-        .map(|i| {
-            let bytes = r.bytes(rows.at(i * 152 + 70), 2)?;
-            Ok(u16::from_le_bytes(bytes.try_into().unwrap()))
-        })
-        .collect()
+    };
+    let r = Reader(load);
+    (0..count).map(|i| r.u16(rows.at(i * 152 + 70))).collect()
 }
 
 pub fn static_model_lighting_origins(
     load: &ZoneLoad,
     world: &LoadedAsset,
 ) -> Result<Vec<(usize, [f32; 3])>, String> {
-    let r = Reader(load);
-    let count = Reader::word(&world.header, 784)?;
-    if count == 0 {
-        return Ok(Vec::new());
-    }
-    let instances = Reader::ptr(&world.header, 868)?;
-    (0..count)
-        .map(|i| Ok((i as usize, r.xyz(instances.at(i * 36 + 24))?)))
-        .collect()
+    let (count, instances) = smodel_table(world, 868)?;
+    Ok(native_world::collect_smodel_lighting_origins(
+        instances.map(iw4_ptr),
+        count as usize,
+        36,
+        |p, off, len| load.blocks.bytes(t6_ptr(p).at(off as u32), len).ok(),
+    ))
 }
 
 fn surface_collision(
@@ -1094,8 +895,7 @@ fn surface_collision(
         let rows = Reader::ptr(raw, 40)?;
         for index in 0..count {
             let row = rows.at(index as u32 * 12);
-            let tri_offset = r.u16(row.at(4))?;
-            let tri_count = r.u16(row.at(6))?;
+            let (tri_offset, tri_count) = (r.u16(row.at(4))?, r.u16(row.at(6))?);
             let end = usize::from(tri_offset) + usize::from(tri_count);
             if end > tri_limit {
                 return Err("T6 rigid triangle range invalid".into());
@@ -1103,54 +903,52 @@ fn surface_collision(
             let tree = load
                 .blocks
                 .ptr_at(row.at(8))
-                .map_err(|e| format!("T6 collision tree: {e:?}"))?;
-            let tree = tree
-                .map(
-                    |tree| -> Result<asset_world::OwnedXSurfaceCollisionTree, String> {
-                        let h = r.bytes(tree, 40)?;
-                        let node_count = Reader::word(h, 24)?;
-                        let leaf_count = Reader::word(h, 32)?;
-                        let mut nodes = Vec::with_capacity(node_count as usize);
-                        let mut leafs = Vec::with_capacity(leaf_count as usize);
-                        if node_count != 0 {
-                            let rows = Reader::ptr(h, 28)?;
-                            for i in 0..node_count {
+                .map_err(|e| format!("T6 collision tree: {e:?}"))?
+                .map(|tree| -> Result<asset_world::OwnedXSurfaceCollisionTree, String> {
+                    let h = r.bytes(tree, 40)?;
+                    let (node_count, leaf_count) = (Reader::word(h, 24)?, Reader::word(h, 32)?);
+                    let nodes = if node_count != 0 {
+                        let rows = Reader::ptr(h, 28)?;
+                        (0..node_count)
+                            .map(|i| {
                                 let row = rows.at(i * 16);
-                                nodes.push(asset_iw4::XSurfaceCollisionNode {
+                                Ok(asset_iw4::XSurfaceCollisionNode {
                                     mins: [r.u16(row)?, r.u16(row.at(2))?, r.u16(row.at(4))?],
-                                    maxs: [
-                                        r.u16(row.at(6))?,
-                                        r.u16(row.at(8))?,
-                                        r.u16(row.at(10))?,
-                                    ],
+                                    maxs: [r.u16(row.at(6))?, r.u16(row.at(8))?, r.u16(row.at(10))?],
                                     child_begin_index: r.u16(row.at(12))?,
                                     child_count: r.u16(row.at(14))?,
-                                });
-                            }
-                        }
-                        if leaf_count != 0 {
-                            let rows = Reader::ptr(h, 36)?;
-                            for i in 0..leaf_count {
-                                leafs.push(asset_iw4::XSurfaceCollisionLeaf {
+                                })
+                            })
+                            .collect::<Result<Vec<_>, String>>()?
+                    } else {
+                        Vec::new()
+                    };
+                    let leafs = if leaf_count != 0 {
+                        let rows = Reader::ptr(h, 36)?;
+                        (0..leaf_count)
+                            .map(|i| {
+                                Ok(asset_iw4::XSurfaceCollisionLeaf {
                                     triangle_begin_index: r.u16(rows.at(i * 2))?,
-                                });
-                            }
-                        }
-                        asset_iw4::validate_xsurface_collision_ranges(
-                            &nodes,
-                            &leafs,
-                            usize::from(tri_offset),
-                            end,
-                        )
-                        .map_err(|e| format!("T6 collision tree ranges: {e:?}"))?;
-                        Ok(asset_world::OwnedXSurfaceCollisionTree {
-                            trans: r.xyz(tree)?,
-                            scale: r.xyz(tree.at(12))?,
-                            nodes,
-                            leafs,
-                        })
-                    },
-                )
+                                })
+                            })
+                            .collect::<Result<Vec<_>, String>>()?
+                    } else {
+                        Vec::new()
+                    };
+                    asset_iw4::validate_xsurface_collision_ranges(
+                        &nodes,
+                        &leafs,
+                        usize::from(tri_offset),
+                        end,
+                    )
+                    .map_err(|e| format!("T6 collision tree ranges: {e:?}"))?;
+                    Ok(asset_world::OwnedXSurfaceCollisionTree {
+                        trans: r.xyz(tree)?,
+                        scale: r.xyz(tree.at(12))?,
+                        nodes,
+                        leafs,
+                    })
+                })
                 .transpose()?;
             lists.push(asset_world::OwnedXRigidVertListCollision {
                 tri_offset,
@@ -1167,7 +965,7 @@ pub fn model_mesh(
     model: crate::model::model_skel_t6::T6Model<'_>,
     skel: asset_model::ModelSkel,
 ) -> Result<asset_world::ModelMesh, String> {
-    let mut surfaces = Vec::new();
+    let mut surfaces = Vec::with_capacity(skel.surface_vertex_ranges.len());
     for (surface, &(first, count)) in skel.surface_vertex_ranges.iter().enumerate() {
         let end = first
             .checked_add(count)
@@ -1176,33 +974,24 @@ pub fn model_mesh(
             .surface_index_ranges
             .get(surface)
             .ok_or("T6 model index range missing")?;
-        let mut indices = Vec::new();
-        for &index in skel
+        let indices = skel
             .indices
             .get(start..start + length)
             .ok_or("T6 model indices missing")?
-        {
-            let local = (index as usize)
-                .checked_sub(first)
-                .filter(|&index| index < count)
-                .ok_or("T6 model index outside surface")?;
-            indices.push(local as u32);
-        }
+            .iter()
+            .map(|&index| {
+                (index as usize)
+                    .checked_sub(first)
+                    .filter(|&i| i < count)
+                    .map(|i| i as u32)
+                    .ok_or_else(|| "T6 model index outside surface".to_owned())
+            })
+            .collect::<Result<Vec<_>, _>>()?;
         let mesh = TriangleMesh {
             positions: skel.positions[first..end].to_vec(),
-            normals: Some(
-                skel.normals()
-                    .skip(first)
-                    .take(end - first)
-                    .collect::<Vec<_>>(),
-            ),
-            colors: Some(
-                skel.colors()
-                    .skip(first)
-                    .take(end - first)
-                    .collect::<Vec<_>>(),
-            ),
-            uv0: Some(skel.uvs().skip(first).take(end - first).collect::<Vec<_>>()),
+            normals: Some(skel.normals().skip(first).take(count).collect()),
+            colors: Some(skel.colors().skip(first).take(count).collect()),
+            uv0: Some(skel.uvs().skip(first).take(count).collect()),
             indices,
             ..TriangleMesh::default()
         };
@@ -1226,8 +1015,7 @@ pub fn model_mesh(
     }
     let mut lod_surfaces: [Vec<asset_world::model_mesh::ModelSurfaceDraw>; 4] = Default::default();
     for (lod, &(first, count)) in skel.lod_surf_span.iter().enumerate() {
-        let first = usize::from(first);
-        let end = first + usize::from(count);
+        let (first, end) = (usize::from(first), usize::from(first) + usize::from(count));
         if end > surfaces.len() {
             return Err("T6 model LOD surface range invalid".into());
         }

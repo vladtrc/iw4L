@@ -65,21 +65,12 @@ impl WeaponCaptureData for CapturedWeapon {
             .into_any()
             .downcast::<Self>()
             .unwrap_or_else(|_| panic!("IW5 weapon capture schema mismatch"));
-        if self.reload_overrides.is_empty() {
-            self.reload_overrides = donor.reload_overrides;
+        macro_rules! fill {
+            ($($field:ident),* $(,)?) => {
+                $(if self.$field.is_empty() { self.$field = donor.$field; })*
+            };
         }
-        if self.anim_overrides.is_empty() {
-            self.anim_overrides = donor.anim_overrides;
-        }
-        if self.fx_overrides.is_empty() {
-            self.fx_overrides = donor.fx_overrides;
-        }
-        if self.notetrack_overrides.is_empty() {
-            self.notetrack_overrides = donor.notetrack_overrides;
-        }
-        if self.sound_overrides.is_empty() {
-            self.sound_overrides = donor.sound_overrides;
-        }
+        fill!(reload_overrides, anim_overrides, fx_overrides, notetrack_overrides, sound_overrides);
     }
 }
 impl CapturedWeapon {
@@ -250,34 +241,7 @@ pub(super) fn anim_slot(ty: u32) -> Option<usize> {
     }
 }
 
-fn leftover_cstr_iw5(
-    stream: &ext_iw5_fastfile::ZoneStream<'_>,
-    ptr: ext_iw5_fastfile::Ptr,
-) -> Option<String> {
-    stream
-        .cstr(ptr)
-        .ok()
-        .filter(|s| !s.is_empty())
-        .map(str::to_owned)
-}
-
-fn iw5_script_string_pairs(
-    stream: &ext_iw5_fastfile::ZoneStream<'_>,
-    strings: &ext_iw5_fastfile::ScriptStrings,
-    map: ext_iw5_fastfile::ScriptStringMap,
-    cap: usize,
-) -> Vec<(String, String)> {
-    map.pairs(stream, cap)
-        .filter_map(|(key_id, val_id)| {
-            let key = strings.get(stream, key_id).filter(|s| !s.is_empty())?;
-            let val = strings
-                .get(stream, val_id)
-                .filter(|s| !s.is_empty())
-                .unwrap_or(key);
-            Some((key.to_owned(), val.to_owned()))
-        })
-        .collect()
-}
+use super::capture_iw5::{iw5_script_string_pairs, leftover_cstr_iw5};
 pub(super) fn iw5_best_pair_override<T>(
     rows: &[T],
     selection: AttachmentSelection,

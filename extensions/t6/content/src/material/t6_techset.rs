@@ -17,11 +17,11 @@ use asset_material::material_catalog::{
 use asset_material::{
     REFERENCE_TECHNIQUE_COUNT as IW4_TECHNIQUE_TYPE_COUNT,
     REFERENCE_TECHNIQUE_NAMES as IW4_TECHNIQUE_TYPE_NAMES,
-};
-use asset_material::{
     reference_code_constant_index as iw4_code_const_index,
     reference_code_texture_index as iw4_code_texture_index,
 };
+
+use super::codes::*;
 
 pub mod argument_type {
     pub const MATERIAL_VERTEX_CONST: u16 = 0;
@@ -70,6 +70,7 @@ pub struct T6TechniqueSet {
 
 pub const T6_TECHNIQUE_LIT: usize = 4;
 pub const T6_TECHNIQUE_EMISSIVE: usize = 3;
+pub const T6_LAYER_WORLD_VERT_FORMAT: u8 = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum T6Draw {
@@ -87,67 +88,45 @@ impl T6Draw {
 }
 
 const GFXS0_COLORWRITE_RGB: u32 = 0x0800_0000;
+const FNV_OFFSET: u32 = 0x811c_9dc5;
+const FNV_PRIME: u32 = 0x0100_0193;
+const COLOR_MAP_HASHES: [u32; 3] = [0xa0ab_1041, 0xf039_ec2d, 0xb607_c0fe];
+const NORMAL_MAP_HASH: u32 = 0x59d3_0d0f;
+const ARM_NORMAL_MAP_HASH: u32 = 0x942c_bff0;
+const SPECULAR_MAP_HASH: u32 = 0x34ec_ccb3;
+const FLOAT_Z_HASH: u32 = 0x666c_745a;
+const ARM_SPECULAR_MAP_HASH: u32 = 0x8c29_7e80;
 
 pub const T6_TECHNIQUE_TYPE_NAMES: [&str; 36] = [
-    "depth prepass",
-    "build shadowmap depth",
-    "unlit",
-    "emissive",
-    "lit",
-    "lit sun",
-    "lit sun shadow",
-    "lit spot",
-    "lit spot shadow",
-    "lit spot square",
-    "lit spot square shadow",
-    "lit spot round",
-    "lit spot round shadow",
-    "lit omni",
-    "lit omni shadow",
-    "lit dlight glight",
-    "lit sun dlight glight",
-    "lit sun shadow dlight glight",
-    "lit spot dlight glight",
-    "lit spot shadow dlight glight",
-    "lit spot square dlight glight",
-    "lit spot square shadow dlight glight",
-    "lit spot round dlight glight",
-    "lit spot round shadow dlight glight",
-    "lit omni dlight glight",
-    "lit omni shadow dlight glight",
-    "light spot",
-    "light omni",
-    "fakelight normal",
-    "fakelight view",
-    "sunlight preview",
-    "case texture",
-    "solid wireframe",
-    "shaded wireframe",
-    "debug bumpmap",
-    "debug performance",
+    "depth prepass", "build shadowmap depth", "unlit", "emissive",
+    "lit", "lit sun", "lit sun shadow", "lit spot", "lit spot shadow",
+    "lit spot square", "lit spot square shadow", "lit spot round", "lit spot round shadow",
+    "lit omni", "lit omni shadow", "lit dlight glight", "lit sun dlight glight",
+    "lit sun shadow dlight glight", "lit spot dlight glight", "lit spot shadow dlight glight",
+    "lit spot square dlight glight", "lit spot square shadow dlight glight",
+    "lit spot round dlight glight", "lit spot round shadow dlight glight",
+    "lit omni dlight glight", "lit omni shadow dlight glight",
+    "light spot", "light omni", "fakelight normal", "fakelight view",
+    "sunlight preview", "case texture", "solid wireframe", "shaded wireframe",
+    "debug bumpmap", "debug performance",
 ];
 
 fn t6_techniques_for_iw4_slot(iw4: &str) -> Vec<usize> {
     let name = iw4.strip_suffix(" dfog").unwrap_or(iw4);
-    let mut names = vec![name.to_owned()];
+    let mut names = vec![name];
     if let Some(unshadowed) = name.strip_suffix(" shadow") {
-        names.push(unshadowed.to_owned());
+        names.push(unshadowed);
     }
     if name == "build shadowmap color" {
-        names.push("build shadowmap depth".to_owned());
+        names.push("build shadowmap depth");
     }
     if name.starts_with("lit") && !name.contains("instanced") {
-        names.push("lit".to_owned());
-        names.extend(
-            T6_TECHNIQUE_TYPE_NAMES
-                .iter()
-                .filter(|t6| t6.starts_with("lit"))
-                .map(|t6| (*t6).to_owned()),
-        );
+        names.push("lit");
+        names.extend(T6_TECHNIQUE_TYPE_NAMES.iter().copied().filter(|t6| t6.starts_with("lit")));
     }
     names
-        .iter()
-        .filter_map(|name| T6_TECHNIQUE_TYPE_NAMES.iter().position(|t6| t6 == name))
+        .into_iter()
+        .filter_map(|name| T6_TECHNIQUE_TYPE_NAMES.iter().position(|&t6| t6 == name))
         .collect()
 }
 
@@ -168,9 +147,7 @@ fn select_t6_technique(
         set.techniques
             .get(slot)
             .and_then(Option::as_ref)
-            .is_some_and(|technique| {
-                !technique.passes.is_empty() && technique.passes.len() <= usize::from(u8::MAX)
-            })
+            .is_some_and(|t| !t.passes.is_empty() && t.passes.len() <= usize::from(u8::MAX))
     })?;
     let source = T6_TECHNIQUE_TYPE_NAMES[slot];
     let without_fog = requested.strip_suffix(" dfog").unwrap_or(requested);
@@ -209,9 +186,7 @@ pub struct T6StateBindings {
 impl T6MaterialState {
     pub fn first_bits(&self, source_slot: usize) -> Option<[u32; 2]> {
         let &base = self.entries.get(source_slot)?;
-        (base != u8::MAX)
-            .then(|| self.rows.get(usize::from(base)).copied())
-            .flatten()
+        (base != u8::MAX).then(|| self.rows.get(usize::from(base)).copied()).flatten()
     }
 
     pub fn bind_techniques(&self, graph: &OwnedTechniqueGraph) -> T6StateBindings {
@@ -223,18 +198,12 @@ impl T6MaterialState {
             let Some(technique) = technique else { continue };
             let Some(selection) = technique
                 .source_selection
-                .filter(|selection| selection.namespace == asset_core::FamilyId::new("t6"))
+                .filter(|s| s.namespace == asset_core::FamilyId::new("t6"))
             else {
-                refusals.push(format!(
-                    "technique slot {target_slot}: source selection missing"
-                ));
+                refusals.push(format!("technique slot {target_slot}: source selection missing"));
                 continue;
             };
-            let base = self
-                .entries
-                .get(usize::from(selection.slot))
-                .copied()
-                .unwrap_or(u8::MAX);
+            let base = self.entries.get(usize::from(selection.slot)).copied().unwrap_or(u8::MAX);
             if base == u8::MAX {
                 refusals.push(format!(
                     "technique slot {target_slot}: source slot {} has no state entry",
@@ -243,28 +212,24 @@ impl T6MaterialState {
                 continue;
             }
             let passes = technique.passes.len();
-            let end = usize::from(base)
+            let Some(end) = usize::from(base)
                 .checked_add(passes)
-                .filter(|&end| passes > 0 && end <= self.rows.len());
-            let Some(end) = end else {
-                refusals.push(format!("technique slot {target_slot}: source slot {} has incomplete state rows (base={base}, passes={passes})", selection.slot));
+                .filter(|&end| passes > 0 && end <= self.rows.len())
+            else {
+                refusals.push(format!(
+                    "technique slot {target_slot}: source slot {} has incomplete state rows (base={base}, passes={passes})",
+                    selection.slot
+                ));
                 continue;
             };
             if selection.policy == TechniqueSelectionPolicy::DepthToColourCompatibility {
-                let Ok(adapted_base) = u8::try_from(rows.len()) else {
-                    refusals.push(format!(
-                        "technique slot {target_slot}: adapted state table capacity exceeded"
-                    ));
+                let adapted = u8::try_from(rows.len())
+                    .ok()
+                    .filter(|&b| b != u8::MAX && rows.len().checked_add(passes).is_some_and(|e| e <= 256));
+                let Some(adapted_base) = adapted else {
+                    refusals.push(format!("technique slot {target_slot}: adapted state table capacity exceeded"));
                     continue;
                 };
-                if adapted_base == u8::MAX
-                    || rows.len().checked_add(passes).is_none_or(|end| end > 256)
-                {
-                    refusals.push(format!(
-                        "technique slot {target_slot}: adapted state table capacity exceeded"
-                    ));
-                    continue;
-                }
                 rows.extend(
                     self.rows[usize::from(base)..end]
                         .iter()
@@ -275,31 +240,18 @@ impl T6MaterialState {
                 entries[target_slot] = base;
             }
         }
-        T6StateBindings {
-            entries,
-            rows,
-            refusals,
-        }
+        T6StateBindings { entries, rows, refusals }
     }
 }
 
-use super::codes::*;
-const T6_FOG_NAMES: [&str; 6] = [
-    "fogColor",
-    "fogConsts",
-    "fogConsts2",
-    "sunFogDir",
-    "sunFogColor",
-    "sunFog",
-];
-
 enum EngineValue {
     Code(&'static str),
+    T6Code(u16),
     Literal([f32; 4]),
 }
 
 fn engine_value(name: &str) -> EngineValue {
-    use EngineValue::{Code, Literal};
+    use EngineValue::{Code, Literal, T6Code};
     match name {
         "viewProjectionMatrix" => Code("TRANSPOSE_VIEW_PROJECTION_MATRIX"),
         "projectionMatrix" => Code("TRANSPOSE_PROJECTION_MATRIX"),
@@ -332,26 +284,28 @@ fn engine_value(name: &str) -> EngineValue {
         "colorMatrixB" => Code("COLOR_MATRIX_B"),
         "outdoorFeatherParms" => Code("OUTDOOR_FEATHER_PARMS"),
         "particleCloudColor" => Code("PARTICLE_CLOUD_COLOR"),
-        "hdrControl0" => Code("T6_HDR_CONTROL_0"),
-        "hdrControl1" => Code("T6_HDR_CONTROL_1"),
-        "skyColorMultiplier" => Code("T6_SKY_COLOR_MULTIPLIER"),
-        "fogColor" | "fogConsts" | "fogConsts2" | "sunFogDir" | "sunFogColor" | "sunFog" => {
-            Code("T6_FOG")
-        }
+        "gridLightingCoordsAndVis" => Code("BASE_LIGHTING_COORDS"),
+        "lightingLookupScale" => Code("LIGHTING_LOOKUP_SCALE"),
+        "hdrControl0" => T6Code(CODE_T6_HDR_CONTROL_0),
+        "hdrControl1" => T6Code(CODE_T6_HDR_CONTROL_1),
+        "skyColorMultiplier" => T6Code(CODE_T6_SKY_COLOR_MULTIPLIER),
+        "reflectionLightingSH0" => T6Code(CODE_T6_REFLECTION_SH[0]),
+        "reflectionLightingSH1" => T6Code(CODE_T6_REFLECTION_SH[1]),
+        "reflectionLightingSH2" => T6Code(CODE_T6_REFLECTION_SH[2]),
+        "gridLightingSH0" => T6Code(CODE_T6_GRID_SH[0]),
+        "gridLightingSH1" => T6Code(CODE_T6_GRID_SH[1]),
+        "gridLightingSH2" => T6Code(CODE_T6_GRID_SH[2]),
+        "fogColor" => T6Code(CODE_T6_FOG[0]),
+        "fogConsts" => T6Code(CODE_T6_FOG[1]),
+        "fogConsts2" => T6Code(CODE_T6_FOG[2]),
+        "sunFogDir" => T6Code(CODE_T6_FOG[3]),
+        "sunFogColor" => T6Code(CODE_T6_FOG[4]),
+        "sunFog" => T6Code(CODE_T6_FOG[5]),
         "colorTint" | "lightHeroScale" | "occlusionAmount" => Literal([1.0; 4]),
-        "heroLightingR" => Literal([1.0, 0.0, 0.0, 0.0]),
+        "heroLightingR" | "windDirection" => Literal([1.0, 0.0, 0.0, 0.0]),
         "heroLightingG" => Literal([0.0, 1.0, 0.0, 0.0]),
         "heroLightingB" => Literal([0.0, 0.0, 1.0, 0.0]),
         "weaponParam0" => Literal([0.0, 0.0, 0.0, 1.0]),
-        "windDirection" => Literal([1.0, 0.0, 0.0, 0.0]),
-        "gridLightingCoordsAndVis" => Code("BASE_LIGHTING_COORDS"),
-        "lightingLookupScale" => Code("LIGHTING_LOOKUP_SCALE"),
-        "reflectionLightingSH0" => Code("T6_REFLECTION_SH0"),
-        "reflectionLightingSH1" => Code("T6_REFLECTION_SH1"),
-        "reflectionLightingSH2" => Code("T6_REFLECTION_SH2"),
-        "gridLightingSH0" => Code("T6_GRID_SH0"),
-        "gridLightingSH1" => Code("T6_GRID_SH1"),
-        "gridLightingSH2" => Code("T6_GRID_SH2"),
         _ => Literal([0.0; 4]),
     }
 }
@@ -361,10 +315,7 @@ fn variable_at(reflection: &Reflection, row: ConstantRow) -> Option<(&str, u32)>
         .bindings
         .iter()
         .find(|b| b.kind == BindingKind::ConstantBuffer && b.bind_point == row.buffer)?;
-    let buffer = reflection
-        .constant_buffers
-        .iter()
-        .find(|buffer| buffer.name == binding.name)?;
+    let buffer = reflection.constant_buffers.iter().find(|b| b.name == binding.name)?;
     let at = row.row * 16;
     buffer
         .variables
@@ -391,17 +342,34 @@ enum Tier {
 fn code_tier(index: u16) -> Tier {
     let world = iw4_code_const_index("WORLD_MATRIX0").unwrap_or(u16::MAX);
     let last = iw4_code_const_index("INVERSE_TRANSPOSE_WORLD_VIEW_PROJECTION_MATRIX2").unwrap_or(0);
-    if (world..=last).contains(&index) {
-        Tier::Primitive
-    } else {
-        Tier::Object
-    }
+    if (world..=last).contains(&index) { Tier::Primitive } else { Tier::Object }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Stage {
     Vertex,
     Pixel,
+}
+
+impl Stage {
+    fn material_const(self, destination: u16, name_hash: u32) -> OwnedShaderArgument {
+        match self {
+            Self::Vertex => OwnedShaderArgument::MaterialVertexConstant { destination, name_hash },
+            Self::Pixel => OwnedShaderArgument::MaterialPixelConstant { destination, name_hash },
+        }
+    }
+    fn literal(self, destination: u16, words: Option<[u32; 4]>) -> OwnedShaderArgument {
+        match self {
+            Self::Vertex => OwnedShaderArgument::LiteralVertexConstant { destination, words },
+            Self::Pixel => OwnedShaderArgument::LiteralPixelConstant { destination, words },
+        }
+    }
+    fn code_const(self, destination: u16, index: u16, first_row: u8) -> OwnedShaderArgument {
+        match self {
+            Self::Vertex => OwnedShaderArgument::CodeVertexConstant { destination, index, first_row, row_count: 1 },
+            Self::Pixel => OwnedShaderArgument::CodePixelConstant { destination, index, first_row, row_count: 1 },
+        }
+    }
 }
 
 fn material_arguments_in_row(
@@ -421,31 +389,21 @@ fn material_arguments_in_row(
         .collect()
 }
 
-const FNV_OFFSET: u32 = 0x811c_9dc5;
-const FNV_PRIME: u32 = 0x0100_0193;
+fn fnv_fold(seed: u32, bytes: impl IntoIterator<Item = u8>) -> u32 {
+    bytes.into_iter().fold(seed, |h, b| (h ^ u32::from(b)).wrapping_mul(FNV_PRIME))
+}
 
 fn packed_row_hash(arguments: &[&T6Argument]) -> Option<u32> {
     let packed = arguments.len() > 1 || arguments.iter().any(|a| a.offset % 16 != 0 || a.size < 16);
     packed.then(|| {
         arguments.iter().fold(FNV_OFFSET, |hash, a| {
-            [a.def, u32::from(a.offset % 16), u32::from(a.size)]
-                .into_iter()
-                .flat_map(u32::to_le_bytes)
-                .fold(hash, |hash, byte| {
-                    (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
-                })
+            fnv_fold(hash, [a.def, u32::from(a.offset % 16), u32::from(a.size)].into_iter().flat_map(u32::to_le_bytes))
         })
     })
 }
 
 pub fn weapon_parameter_hash(index: u8) -> u32 {
-    b"$t6_weapon_param"
-        .iter()
-        .copied()
-        .chain([index])
-        .fold(FNV_OFFSET, |hash, byte| {
-            (hash ^ u32::from(byte)).wrapping_mul(FNV_PRIME)
-        })
+    fnv_fold(FNV_OFFSET, b"$t6_weapon_param".iter().copied().chain([index]))
 }
 
 fn constant_argument(
@@ -458,16 +416,8 @@ fn constant_argument(
 ) -> (Tier, OwnedShaderArgument) {
     use argument_type as t;
     let (material_kind, literal_kind, code_kind) = match stage {
-        Stage::Vertex => (
-            t::MATERIAL_VERTEX_CONST,
-            t::LITERAL_VERTEX_CONST,
-            t::CODE_VERTEX_CONST,
-        ),
-        Stage::Pixel => (
-            t::MATERIAL_PIXEL_CONST,
-            t::LITERAL_PIXEL_CONST,
-            t::CODE_PIXEL_CONST,
-        ),
+        Stage::Vertex => (t::MATERIAL_VERTEX_CONST, t::LITERAL_VERTEX_CONST, t::CODE_VERTEX_CONST),
+        Stage::Pixel => (t::MATERIAL_PIXEL_CONST, t::LITERAL_PIXEL_CONST, t::CODE_PIXEL_CONST),
     };
     let covering = arguments.iter().find(|a| {
         [material_kind, literal_kind, code_kind].contains(&a.kind)
@@ -479,110 +429,32 @@ fn constant_argument(
         Some(a) if a.kind == material_kind => {
             let in_row = material_arguments_in_row(arguments, material_kind, row.buffer, row.row);
             let name_hash = packed_row_hash(&in_row).unwrap_or(a.def);
-            let argument = match stage {
-                Stage::Vertex => OwnedShaderArgument::MaterialVertexConstant {
-                    destination,
-                    name_hash,
-                },
-                Stage::Pixel => OwnedShaderArgument::MaterialPixelConstant {
-                    destination,
-                    name_hash,
-                },
-            };
-            return (Tier::Stable, argument);
+            return (Tier::Stable, stage.material_const(destination, name_hash));
         }
-        Some(a) if a.kind == literal_kind => {
-            return (
-                Tier::Stable,
-                literal_argument(stage, destination, a.literal),
-            );
-        }
+        Some(a) if a.kind == literal_kind => return (Tier::Stable, stage.literal(destination, a.literal)),
         _ => {}
     }
     let Some((name, first)) = variable_at(reflection, row) else {
         gaps.insert(format!("cb{}[{}]", row.buffer, row.row));
-        return (
-            Tier::Stable,
-            literal_argument(stage, destination, Some([0; 4])),
-        );
+        return (Tier::Stable, stage.literal(destination, Some([0; 4])));
     };
     if let Some(index) = name
         .strip_prefix("weaponParam")
-        .and_then(|index| index.parse::<u8>().ok())
-        .filter(|index| *index < 10)
+        .and_then(|s| s.parse::<u8>().ok())
+        .filter(|&i| i < 10)
     {
-        let name_hash = weapon_parameter_hash(index);
-        return (
-            Tier::Stable,
-            match stage {
-                Stage::Vertex => OwnedShaderArgument::MaterialVertexConstant {
-                    destination,
-                    name_hash,
-                },
-                Stage::Pixel => OwnedShaderArgument::MaterialPixelConstant {
-                    destination,
-                    name_hash,
-                },
-            },
-        );
+        return (Tier::Stable, stage.material_const(destination, weapon_parameter_hash(index)));
     }
     match engine_value(name) {
-        EngineValue::Code(code) => {
-            let index = match code {
-                "T6_HDR_CONTROL_0" => Some(CODE_T6_HDR_CONTROL_0),
-                "T6_HDR_CONTROL_1" => Some(CODE_T6_HDR_CONTROL_1),
-                "T6_SKY_COLOR_MULTIPLIER" => Some(CODE_T6_SKY_COLOR_MULTIPLIER),
-                "T6_REFLECTION_SH0" => Some(CODE_T6_REFLECTION_SH[0]),
-                "T6_REFLECTION_SH1" => Some(CODE_T6_REFLECTION_SH[1]),
-                "T6_REFLECTION_SH2" => Some(CODE_T6_REFLECTION_SH[2]),
-                "T6_GRID_SH0" => Some(CODE_T6_GRID_SH[0]),
-                "T6_GRID_SH1" => Some(CODE_T6_GRID_SH[1]),
-                "T6_GRID_SH2" => Some(CODE_T6_GRID_SH[2]),
-                "T6_FOG" => T6_FOG_NAMES
-                    .iter()
-                    .position(|fog| *fog == name)
-                    .map(|i| CODE_T6_FOG[i]),
-                _ => iw4_code_const_index(code),
-            };
-            let Some(index) = index else {
+        EngineValue::T6Code(index) => (code_tier(index), stage.code_const(destination, index, (row.row - first) as u8)),
+        EngineValue::Code(code) => match iw4_code_const_index(code) {
+            Some(index) => (code_tier(index), stage.code_const(destination, index, (row.row - first) as u8)),
+            None => {
                 gaps.insert(format!("{name}: no IW4 {code}"));
-                return (
-                    Tier::Stable,
-                    literal_argument(stage, destination, Some([0; 4])),
-                );
-            };
-            let first_row = (row.row - first) as u8;
-            let argument = match stage {
-                Stage::Vertex => OwnedShaderArgument::CodeVertexConstant {
-                    destination,
-                    index,
-                    first_row,
-                    row_count: 1,
-                },
-                Stage::Pixel => OwnedShaderArgument::CodePixelConstant {
-                    destination,
-                    index,
-                    first_row,
-                    row_count: 1,
-                },
-            };
-            (code_tier(index), argument)
-        }
-        EngineValue::Literal(value) => (
-            Tier::Stable,
-            literal_argument(stage, destination, Some(value.map(f32::to_bits))),
-        ),
-    }
-}
-
-fn literal_argument(
-    stage: Stage,
-    destination: u16,
-    words: Option<[u32; 4]>,
-) -> OwnedShaderArgument {
-    match stage {
-        Stage::Vertex => OwnedShaderArgument::LiteralVertexConstant { destination, words },
-        Stage::Pixel => OwnedShaderArgument::LiteralPixelConstant { destination, words },
+                (Tier::Stable, stage.literal(destination, Some([0; 4])))
+            }
+        },
+        EngineValue::Literal(value) => (Tier::Stable, stage.literal(destination, Some(value.map(f32::to_bits)))),
     }
 }
 
@@ -601,10 +473,7 @@ fn sampler_argument(
     if let Some(a) = bound.filter(|a| a.kind == t::MATERIAL_PIXEL_SAMPLER) {
         return Some((
             Tier::Stable,
-            OwnedShaderArgument::MaterialPixelSampler {
-                destination,
-                name_hash: a.def,
-            },
+            OwnedShaderArgument::MaterialPixelSampler { destination, name_hash: a.def },
         ));
     }
     let name = texture_name(reflection, slot.texture).unwrap_or("");
@@ -624,45 +493,27 @@ fn sampler_argument(
     } else if lower.contains("floatz") {
         return Some((
             Tier::Stable,
-            OwnedShaderArgument::MaterialPixelSampler {
-                destination,
-                name_hash: FLOAT_Z_HASH,
-            },
+            OwnedShaderArgument::MaterialPixelSampler { destination, name_hash: FLOAT_Z_HASH },
         ));
     } else {
         gaps.insert(format!("t{} {name}", slot.texture));
-        if slot.dimension == TextureDimension::D2 {
-            "WHITE"
-        } else {
-            "BLACK"
-        }
+        if slot.dimension == TextureDimension::D2 { "WHITE" } else { "BLACK" }
     };
-    let index = iw4_code_texture_index(code)?;
     Some((
         Tier::Object,
-        OwnedShaderArgument::CodePixelSampler { destination, index },
+        OwnedShaderArgument::CodePixelSampler { destination, index: iw4_code_texture_index(code)? },
     ))
 }
 
 fn reads_float_z(pass: &T6Pass) -> bool {
-    let Ok(pixel) = Shader::parse(&pass.pixel) else {
-        return false;
-    };
-    pixel.texture_slots().is_ok_and(|slots| {
-        slots.iter().any(|slot| {
-            texture_name(&pixel.reflection, slot.texture)
-                .is_some_and(|name| name.to_ascii_lowercase().contains("floatz"))
+    Shader::parse(&pass.pixel).ok().is_some_and(|pixel| {
+        pixel.texture_slots().is_ok_and(|slots| {
+            slots.iter().any(|slot| {
+                texture_name(&pixel.reflection, slot.texture)
+                    .is_some_and(|name| name.to_ascii_lowercase().contains("floatz"))
+            })
         })
     })
-}
-
-pub const T6_LAYER_WORLD_VERT_FORMAT: u8 = 8;
-
-fn iw4_layer_source(t6: u8) -> Option<u8> {
-    match t6 {
-        6..=9 => Some(t6 - 1),
-        _ => None,
-    }
 }
 
 fn t6_vertex_decl(layer_routing: &[[u8; 2]]) -> AuthoredVertexDecl {
@@ -677,7 +528,7 @@ fn t6_vertex_decl(layer_routing: &[[u8; 2]]) -> AuthoredVertexDecl {
     ];
     let layer = layer_routing
         .iter()
-        .filter_map(|&[source, dest]| Some([iw4_layer_source(source)?, dest]));
+        .filter_map(|&[source, dest]| (6..=9).contains(&source).then_some([source - 1, dest]));
     let mut stream_count = 0;
     for (slot, pair) in routing.iter_mut().zip(base.into_iter().chain(layer)) {
         *slot = pair;
@@ -722,39 +573,23 @@ impl NativeTechniqueSets for MaterialCatalog {
         gaps: &mut BTreeSet<String>,
         namespace: asset_core::FamilyId,
     ) -> Result<OwnedMaterialPass, String> {
-        let vertex =
-            Shader::parse(&pass.vertex).map_err(|e| format!("{}: {e}", pass.vertex_name))?;
+        let vertex = Shader::parse(&pass.vertex).map_err(|e| format!("{}: {e}", pass.vertex_name))?;
         let pixel = Shader::parse(&pass.pixel).map_err(|e| format!("{}: {e}", pass.pixel_name))?;
         let rows = |shader: &Shader| -> Result<Vec<ConstantRow>, String> {
-            Ok(shader
-                .constant_rows()
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .collect())
+            Ok(shader.constant_rows().map_err(|e| e.to_string())?.into_iter().collect())
         };
         let mut arguments = Vec::new();
         for (stage, shader) in [(Stage::Vertex, &vertex), (Stage::Pixel, &pixel)] {
             for (destination, row) in (0u16..).zip(rows(shader)?) {
-                arguments.push(constant_argument(
-                    stage,
-                    destination,
-                    row,
-                    &shader.reflection,
-                    &pass.arguments,
-                    gaps,
-                ));
+                arguments.push(constant_argument(stage, destination, row, &shader.reflection, &pass.arguments, gaps));
             }
         }
-        let samples_decoded_texture = pixel
-            .texture_slots()
-            .map_err(|e| e.to_string())?
-            .iter()
-            .any(|slot| {
-                texture_name(&pixel.reflection, slot.texture).is_some_and(|name| {
-                    let name = name.to_ascii_lowercase();
-                    name.contains("modellighting") || name.contains("reflectionprobe")
-                })
-            });
+        let samples_decoded_texture = pixel.texture_slots().map_err(|e| e.to_string())?.iter().any(|slot| {
+            texture_name(&pixel.reflection, slot.texture).is_some_and(|name| {
+                let n = name.to_ascii_lowercase();
+                n.contains("modellighting") || n.contains("reflectionprobe")
+            })
+        });
         if samples_decoded_texture {
             arguments.push((
                 Tier::Object,
@@ -769,64 +604,32 @@ impl NativeTechniqueSets for MaterialCatalog {
         let mut slots = vertex.texture_slots().map_err(|e| e.to_string())?;
         slots.extend(pixel.texture_slots().map_err(|e| e.to_string())?);
         for (destination, slot) in (0u16..).zip(slots) {
-            arguments.extend(sampler_argument(
-                destination,
-                slot,
-                &pixel.reflection,
-                &pass.arguments,
-                gaps,
-            ));
+            arguments.extend(sampler_argument(destination, slot, &pixel.reflection, &pass.arguments, gaps));
         }
         arguments.sort_by_key(|(tier, _)| *tier);
         let count = |tier| arguments.iter().filter(|(t, _)| *t == tier).count() as u8;
-        let (per_prim, per_obj, stable) = (
-            count(Tier::Primitive),
-            count(Tier::Object),
-            count(Tier::Stable),
-        );
-        let shader_ref =
-            |this: &mut Self, name: &str, kind, program: &[u8], tag: u32| OwnedShaderRef {
-                pointer_identity: AssetPointerIdentity {
-                    block: u8::MAX,
-                    offset: tag,
-                },
-                shader: Some(this.link_shader(AuthoredShader {
-                    namespace,
-                    name: AssetRef::Real(name.to_owned()),
-                    kind,
-                    program: std::sync::Arc::new(program.to_vec()),
-                })),
-            };
+        let (per_prim, per_obj, stable) = (count(Tier::Primitive), count(Tier::Object), count(Tier::Stable));
+        let shader_ref = |this: &mut Self, name: &str, kind, program: &[u8], offset: u32| OwnedShaderRef {
+            pointer_identity: AssetPointerIdentity { block: u8::MAX, offset },
+            shader: Some(this.link_shader(AuthoredShader {
+                namespace,
+                name: AssetRef::Real(name.to_owned()),
+                kind,
+                program: std::sync::Arc::new(program.to_vec()),
+            })),
+        };
         Ok(OwnedMaterialPass {
             pass_index,
-            vertex_decl_identity: AssetPointerIdentity {
-                block: u8::MAX,
-                offset: vertex_decl as u32,
-            },
+            vertex_decl_identity: AssetPointerIdentity { block: u8::MAX, offset: vertex_decl as u32 },
             vertex_decl: Some(vertex_decl),
-            vertex_shader: shader_ref(
-                self,
-                &pass.vertex_name,
-                AssetType::VertexShader,
-                &pass.vertex,
-                0,
-            ),
-            pixel_shader: shader_ref(
-                self,
-                &pass.pixel_name,
-                AssetType::PixelShader,
-                &pass.pixel,
-                1,
-            ),
+            vertex_shader: shader_ref(self, &pass.vertex_name, AssetType::VertexShader, &pass.vertex, 0),
+            pixel_shader: shader_ref(self, &pass.pixel_name, AssetType::PixelShader, &pass.pixel, 1),
             per_prim_arg_count: per_prim,
             per_obj_arg_count: per_obj,
             stable_arg_count: stable,
             custom_sampler_flags: 0,
             t5_custom_sampler_flags: pass.custom_sampler_flags,
-            arguments: arguments
-                .into_iter()
-                .map(|(_, argument)| argument)
-                .collect(),
+            arguments: arguments.into_iter().map(|(_, a)| a).collect(),
             arguments_truncated: false,
         })
     }
@@ -849,18 +652,12 @@ impl NativeTechniqueSets for MaterialCatalog {
             };
             let passes: &Result<Vec<OwnedMaterialPass>, String> =
                 compiled.entry(selection.slot).or_insert_with(|| {
-                    let technique = set.techniques[usize::from(selection.slot)]
-                        .as_ref()
-                        .unwrap();
+                    let technique = set.techniques[usize::from(selection.slot)].as_ref().unwrap();
                     (0u8..)
                         .zip(&technique.passes)
                         .map(|(index, pass)| {
-                            let layer_routing = if layered {
-                                &pass.layer_routing[..]
-                            } else {
-                                &[]
-                            };
-                            let vertex_decl = self.link_vertex_decl(t6_vertex_decl(layer_routing));
+                            let lr = if layered { &pass.layer_routing[..] } else { &[] };
+                            let vertex_decl = self.link_vertex_decl(t6_vertex_decl(lr));
                             self.t6_pass(pass, index, vertex_decl, &mut gaps, namespace)
                         })
                         .collect()
@@ -873,11 +670,7 @@ impl NativeTechniqueSets for MaterialCatalog {
                     table.max_pass_count = table.max_pass_count.max(passes.len() as u16);
                     slots[iw4_slot] = Some(OwnedTechnique {
                         source_selection: Some(selection),
-                        flags: if layered {
-                            asset_iw4::vertex_decl::TECHNIQUE_FLAG_VERTEX_TYPE_FROM_SURFACE
-                        } else {
-                            0
-                        },
+                        flags: if layered { asset_iw4::vertex_decl::TECHNIQUE_FLAG_VERTEX_TYPE_FROM_SURFACE } else { 0 },
                         passes: passes.clone(),
                         body_scanned: true,
                     });
@@ -897,10 +690,7 @@ impl NativeTechniqueSets for MaterialCatalog {
             table.slots.count_ones()
         ));
         if !gaps.is_empty() {
-            report.push(format!(
-                "t6 techset {}: no IW4 source for {:?}",
-                set.name, gaps
-            ));
+            report.push(format!("t6 techset {}: no IW4 source for {:?}", set.name, gaps));
         }
         table.model_lighting_const =
             Some(asset_material::material_catalog::graph_slots_bind_model_lighting_const(&slots));
@@ -913,24 +703,13 @@ impl NativeTechniqueSets for MaterialCatalog {
             namespace,
             name: AssetRef::Real(draw.technique_set_name(&set.name)),
             table: Some(table),
-            world_vert_format: if layered {
-                T6_LAYER_WORLD_VERT_FORMAT
-            } else {
-                0
-            },
+            world_vert_format: if layered { T6_LAYER_WORLD_VERT_FORMAT } else { 0 },
             zone: Default::default(),
             has_source_techniques: false,
             fallback_table: None,
         })
     }
 }
-
-const COLOR_MAP_HASHES: [u32; 3] = [0xa0ab_1041, 0xf039_ec2d, 0xb607_c0fe];
-const NORMAL_MAP_HASH: u32 = 0x59d3_0d0f;
-const ARM_NORMAL_MAP_HASH: u32 = 0x942c_bff0;
-const SPECULAR_MAP_HASH: u32 = 0x34ec_ccb3;
-const FLOAT_Z_HASH: u32 = 0x666c_745a;
-const ARM_SPECULAR_MAP_HASH: u32 = 0x8c29_7e80;
 
 fn sampler_aliases(hash: u32) -> &'static [u32] {
     const NORMAL: [u32; 2] = [NORMAL_MAP_HASH, ARM_NORMAL_MAP_HASH];

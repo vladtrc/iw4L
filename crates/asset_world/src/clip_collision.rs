@@ -845,6 +845,15 @@ impl NativeCollisionReader<'_> {
     fn t5(&self) -> bool {
         self.family == NativeCollisionFamily::T5
     }
+    fn t6(&self) -> bool {
+        self.family == NativeCollisionFamily::T6
+    }
+    fn treyarch(&self) -> bool {
+        matches!(
+            self.family,
+            NativeCollisionFamily::T5 | NativeCollisionFamily::T6
+        )
+    }
     fn iw5(&self) -> bool {
         self.family == NativeCollisionFamily::Iw5
     }
@@ -890,6 +899,7 @@ pub enum NativeCollisionFamily {
     Iw4,
     Iw5,
     T5,
+    T6,
 }
 
 pub fn native_extract_mesh_tables(
@@ -923,10 +933,23 @@ pub fn native_extract_mesh_tables(
     }
     if let Some(walk_ptr) = g.tri_edge_is_walkable {
         let n = g.tri_count.saturating_mul(3).div_ceil(32) * 4;
-        mesh.tri_edge_is_walkable.reserve(n);
-        for i in 0..n {
-            let b = s.u8_at(walk_ptr, i)?;
-            mesh.tri_edge_is_walkable.push(b);
+        if s.t6() {
+            let bits = (s.slice)(walk_ptr, 0, n).ok_or(ClipCollisionError::Truncated)?;
+            mesh.tri_edge_is_walkable.reserve(g.tri_count);
+            for i in 0..g.tri_count {
+                let mut value = 0;
+                for e in 0..3 {
+                    let bit = i * 3 + e;
+                    value |= ((bits[bit / 8] >> (bit % 8)) & 1) << e;
+                }
+                mesh.tri_edge_is_walkable.push(value);
+            }
+        } else {
+            mesh.tri_edge_is_walkable.reserve(n);
+            for i in 0..n {
+                let b = s.u8_at(walk_ptr, i)?;
+                mesh.tri_edge_is_walkable.push(b);
+            }
         }
     }
     out.materials = native_extract_clip_materials(s, g)?;
@@ -946,13 +969,15 @@ fn native_extract_aabb_forest(
         for i in 0..g.partition_count {
             let p = parts.at(i * if s.t5() {
                 20
+            } else if s.t6() {
+                16
             } else {
                 s.layout(sz::COLLISION_PARTITION, 16)
             });
             let tri_n = s.u8_at(p, 0)?;
-            let seg = if s.t5() { 0 } else { s.u8_at(p, 2)? };
+            let seg = if s.treyarch() { 0 } else { s.u8_at(p, 2)? };
             let first = s.i32_at(p, 4)?;
-            let border_n = if s.t5() { 0 } else { s.u8_at(p, 1)? };
+            let border_n = if s.treyarch() { 0 } else { s.u8_at(p, 1)? };
             let first_border = mesh.borders.len() as u32;
             if border_n != 0
                 && let ZonePtr::Offset(b) = s.ptr_at(p, 8)?
@@ -1001,7 +1026,7 @@ fn native_extract_aabb_forest(
             });
         }
     }
-    if !s.t5() {
+    if !s.treyarch() {
         mesh.aabb_roots = clipmap_iw4::aabb_forest_roots(&mesh.aabb_trees).into();
     }
     Ok(())
@@ -1012,7 +1037,7 @@ fn native_assign_mesh_materials(
     g: ClipMapGeometry,
     out: &mut ClipCollision,
 ) {
-    if g.tri_count == 0 && !s.t5() {
+    if g.tri_count == 0 && !s.treyarch() {
         return;
     }
     let mesh = Arc::make_mut(&mut out.mesh);
@@ -1028,7 +1053,7 @@ fn native_assign_mesh_materials(
         .map(|p| (p.tri_count, p.first_tri))
         .collect();
     // IW4/IW5 historically retain empty slots for missing partition tables.
-    if !s.t5() {
+    if !s.treyarch() {
         partitions.resize(g.partition_count, (0, 0));
     }
     let material_sflags: Vec<_> = out.materials.iter().map(|m| m.surface_flags).collect();
@@ -1076,7 +1101,7 @@ fn native_extract_clip_materials(
         out.push(ClipMapMaterial {
             name,
             source_surface_flags: surface_flags,
-            surface_flags,
+            surface_flags: (s.remap_flags)(surface_flags),
             content_flags,
         });
     }
@@ -1096,6 +1121,8 @@ pub fn native_extract_cmodels(
     for i in 0..g.cmodel_count {
         let cm = cmodels_ptr.at(i * if s.iw5() {
             s.layout(72, 80)
+        } else if s.t6() {
+            76
         } else if s.t5() {
             72
         } else {
@@ -1105,7 +1132,7 @@ pub fn native_extract_cmodels(
         let half_size = [s.f32_at(cm, 12)?, s.f32_at(cm, 16)?, s.f32_at(cm, 20)?];
         let radius = s.f32_at(cm, 24)?;
 
-        if !s.t5()
+        if !s.treyarch()
             && !s.iw5()
             && half_size
                 .iter()
@@ -1115,7 +1142,7 @@ pub fn native_extract_cmodels(
                 "collision model half-size",
             ));
         }
-        let (mins, maxs) = if s.t5() {
+        let (mins, maxs) = if s.treyarch() {
             (midpoint, half_size)
         } else {
             (
@@ -1124,9 +1151,18 @@ pub fn native_extract_cmodels(
             )
         };
 
-        let lb_index = s.i32_at(cm, if s.iw5() { s.layout(68, 76) } else { 64 })?;
+        let lb_index = s.i32_at(
+            cm,
+            if s.iw5() {
+                s.layout(68, 76)
+            } else if s.t6() {
+                68
+            } else {
+                64
+            },
+        )?;
         let first_len = out.leafbrushes.len();
-        if lb_index >= if s.t5() { 1 } else { 0 }
+        if lb_index >= if s.treyarch() { 1 } else { 0 }
             && let Some(lb_base) = lb_nodes
         {
             let result =
@@ -1301,14 +1337,14 @@ pub fn native_extract_bsp_tables(
     out: &mut ClipCollision,
 ) -> Result<(), ClipCollisionError> {
     let Some(nodes_ptr) = g.nodes else {
-        return if s.t5() {
+        return if s.t5() || (s.t6() && g.node_count > 0) {
             Err(ClipCollisionError::MissingTables)
         } else {
             Ok(())
         };
     };
     let Some(leaves_ptr) = g.leaves else {
-        return if s.t5() {
+        return if s.t5() || (s.t6() && g.leaf_count > 0) {
             Err(ClipCollisionError::MissingTables)
         } else {
             Ok(())
@@ -1317,7 +1353,7 @@ pub fn native_extract_bsp_tables(
     if s.t5() && g.leafbrush_nodes.is_none() {
         return Err(ClipCollisionError::MissingTables);
     }
-    if !s.t5() && g.leafbrushes.is_none() {
+    if !s.treyarch() && g.leafbrushes.is_none() {
         return Ok(());
     }
 
@@ -1331,7 +1367,7 @@ pub fn native_extract_bsp_tables(
                 s.f32_at(p, 8)?,
                 s.f32_at(p, 12)?,
             ],
-            _ if s.t5() => return Err(ClipCollisionError::MissingTables),
+            _ if s.treyarch() => return Err(ClipCollisionError::MissingTables),
             _ => [0.0, 0.0, 1.0, 0.0],
         };
         let c0 = s.i16_at(node, s.layout(4, 8))? as i32;
@@ -1345,13 +1381,15 @@ pub fn native_extract_bsp_tables(
     let lb_nodes = g.leafbrush_nodes;
     out.leaves.reserve(g.leaf_count);
     for i in 0..g.leaf_count {
-        let leaf = leaves_ptr.at(i * if s.t5() { 44 } else { sz::C_LEAF });
+        let leaf = leaves_ptr.at(i * if s.treyarch() { 44 } else { sz::C_LEAF });
         let lb_index = s.i32_at(leaf, 36)?;
         let first_len = out.leafbrushes.len();
-        if lb_index >= if s.t5() { 1 } else { 0 }
-            && let Some(lb_base) = lb_nodes
-        {
-            native_append_leafbrush_node(s, lb_base, lb_index as usize, &mut out.leafbrushes)?;
+        if lb_index >= if s.treyarch() { 1 } else { 0 } {
+            if let Some(lb_base) = lb_nodes {
+                native_append_leafbrush_node(s, lb_base, lb_index as usize, &mut out.leafbrushes)?;
+            } else if s.treyarch() {
+                return Err(ClipCollisionError::MissingTables);
+            }
         }
         let (first, num) = leafbrush_range(first_len, out.leafbrushes.len())?;
         let first_coll_aabb_index = s.u16_at(leaf, 0)?;
@@ -1364,7 +1402,7 @@ pub fn native_extract_bsp_tables(
         });
     }
 
-    if s.t5() {
+    if s.treyarch() {
         let mut roots = std::collections::BTreeSet::new();
         for leaf in &out.leaves {
             for id in u32::from(leaf.first_coll_aabb_index)
@@ -1404,7 +1442,7 @@ fn native_append_leafbrush_node_at(
     out: &mut Vec<u16>,
 ) -> Result<(), ClipCollisionError> {
     if depth > LEAFBRUSH_NODE_MAX_DEPTH {
-        return if s.t5() {
+        return if s.treyarch() {
             Err(ClipCollisionError::Truncated)
         } else {
             Ok(())
@@ -1417,7 +1455,7 @@ fn native_append_leafbrush_node_at(
             for j in 0..count as usize {
                 out.push(s.u16_at(brushes, j * 2)?);
             }
-        } else if s.t5() {
+        } else if s.treyarch() {
             return Err(ClipCollisionError::MissingTables);
         }
         return Ok(());

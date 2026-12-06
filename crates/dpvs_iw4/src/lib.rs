@@ -22,7 +22,6 @@ mod scene_ent_skin;
 mod sort_key_uses {
     pub const MATERIAL_SORT_KEY_ROW_MASK: u8 = 0x3f;
 }
-mod stats;
 mod sun_shadow_bsp;
 mod sun_shadow_smodel;
 mod vis;
@@ -30,8 +29,8 @@ mod walk;
 mod xmodel_lod;
 
 pub use aabb::{
-    AABB_NODE_STRIDE, AabbCullStats, AabbNodeView, AabbSphereBits, AabbTreeCull, Bounds,
-    DpvsVisData, MAX_CLIP_PLANES, SkyCullStats, aabb_tree_set_sorted_span_bits,
+    AABB_NODE_STRIDE, AabbNodeView, AabbSphereBits, AabbTreeCull, Bounds,
+    DpvsVisData, MAX_CLIP_PLANES, aabb_tree_set_sorted_span_bits,
     add_aabb_tree_surfaces_in_frustum, add_sky_surfaces_dpvs, admit_cell_root_span, bounds_culled,
     bounds_from_origin_axis,
 };
@@ -39,7 +38,7 @@ pub use admit::{
     portal_admits_eye, projected_winding_contains_coplanar_point, vec3_projection_coords,
 };
 pub use bsp_drawsurf::{
-    BspDrawSurfCensus, BspDrawSurfKind, BspDrawSurfRanges, BspDrawSurfRun, BspSurfaceDrawFields,
+    BspDrawSurfKind, BspDrawSurfRanges, BspDrawSurfRun, BspSurfaceDrawFields,
     GfxSurfaceDrawFields, add_bsp_draw_surfs_camera, bsp_draw_surf_run_continues,
     bsp_draw_surf_setup_key,
 };
@@ -108,13 +107,12 @@ pub use scene_ent_skin::{
     SKIN_UNIT_VEC_DECODE, SKIN_UNIT_VEC_W_BIAS, SKIN_VERT_INFO_BLEND_STRIDE,
     SKIN_WEIGHTED_BUCKET_EXTRAS, SceneEntSkinEntry,
     pre_skin_scene_ent, scene_dobj_gate_skin_begin,
-    scene_dobj_gate_skinned, scene_dobj_surface_count, scene_ent_skin_cmd_bytes,
+    scene_dobj_gate_skinned, scene_dobj_surface_count,
     scene_ent_surface_hidden, skin_blend_weight,
     skin_packed_mad_extras, skin_packed_transform_point,
     skin_packed_weighted_point, skin_unpack_unit_vec,
     };
 pub use sort_key_uses::MATERIAL_SORT_KEY_ROW_MASK;
-pub use stats::WalkStats;
 pub use sun_shadow_bsp::{add_bsp_draw_surfs_range_sun_shadow_fast};
 pub use sun_shadow_smodel::{
     GfxStaticModelDrawInstShadow, STATIC_MODEL_FLAG_NO_CAST_SHADOW, add_smodel_range_sun_shadow,

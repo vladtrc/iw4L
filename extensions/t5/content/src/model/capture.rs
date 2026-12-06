@@ -1,94 +1,38 @@
-use asset_iw4::size as sz;
 use asset_material::MaterialCatalog;
 use asset_model::*;
-use xmodel_runtime::ModelPoseSrc;
-fn copy_packed_vertex_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    vertex: ext_t5_fastfile::Ptr,
-) -> Option<[u8; sz::GFX_PACKED_VERTEX]> {
-    let bytes = stream.slice_at(vertex, 0, sz::GFX_PACKED_VERTEX).ok()?;
-    bytes.try_into().ok()
-}
+use ext_t5_fastfile::{Ptr, ScriptStrings, XModelGeometry, ZonePtr, ZoneStream, size as t5sz};
 
-pub fn capture_fpv_skel_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    strings: &ext_t5_fastfile::ScriptStrings,
-    geometry: ext_t5_fastfile::XModelGeometry,
-    materials: Option<&MaterialCatalog>,
-) -> Option<ModelSkel> {
-    let name = geometry.name.and_then(|p| stream.cstr(p).ok())?.to_owned();
-    if super::policy::classify(&name) != Some(ModelKind::Fpv) {
-        return None;
+asset_model::define_native_model_capture_helpers! {
+    ff: ext_t5_fastfile,
+    fpv: capture_fpv_skel_t5,
+    body: capture_body_skel_t5,
+    world_weapon: capture_world_weapon_skel_t5,
+    xmodel: capture_xmodel_skel_t5,
+    capture_impl: capture_model_skel_t5,
+    call_impl: |stream, strings, geometry, name, materials| {
+        capture_model_skel_t5(stream, strings, geometry, name, materials)
     }
-    capture_model_skel_t5(stream, strings, geometry, name, materials)
-}
-
-pub fn capture_body_skel_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    strings: &ext_t5_fastfile::ScriptStrings,
-    geometry: ext_t5_fastfile::XModelGeometry,
-    materials: Option<&MaterialCatalog>,
-) -> Option<ModelSkel> {
-    let name = geometry.name.and_then(|p| stream.cstr(p).ok())?.to_owned();
-    if super::policy::classify(&name) != Some(ModelKind::Soldier) {
-        return None;
-    }
-    capture_model_skel_t5(stream, strings, geometry, name, materials)
-}
-
-pub fn capture_world_weapon_skel_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    strings: &ext_t5_fastfile::ScriptStrings,
-    geometry: ext_t5_fastfile::XModelGeometry,
-    materials: Option<&MaterialCatalog>,
-) -> Option<ModelSkel> {
-    let name = geometry.name.and_then(|p| stream.cstr(p).ok())?.to_owned();
-    if super::policy::classify(&name) != Some(ModelKind::WorldWeapon) {
-        return None;
-    }
-    capture_model_skel_t5(stream, strings, geometry, name, materials)
-}
-
-pub fn capture_xmodel_skel_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    strings: &ext_t5_fastfile::ScriptStrings,
-    geometry: ext_t5_fastfile::XModelGeometry,
-    materials: &MaterialCatalog,
-) -> Option<ModelSkel> {
-    let name = geometry.name.and_then(|p| stream.cstr(p).ok())?.to_owned();
-    capture_model_skel_t5(stream, strings, geometry, name, Some(materials))
 }
 
 fn capture_model_skel_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    strings: &ext_t5_fastfile::ScriptStrings,
-    geometry: ext_t5_fastfile::XModelGeometry,
+    stream: &ZoneStream<'_>,
+    strings: &ScriptStrings,
+    geometry: XModelGeometry,
     name: String,
     materials: Option<&MaterialCatalog>,
 ) -> Option<ModelSkel> {
-    const XSURFACE: usize = 68;
-    const DOBJ_ANIM_MAT: usize = 32;
-    const GFX_PACKED_VERTEX: usize = 32;
-    const XRIGID_VERT_LIST: usize = 12;
-
     let surfaces = geometry.surfaces?;
-    let bone_names = geometry.bone_names?;
-    let base_mat = geometry.base_mat?;
-
-    let CapturedBones {
-        bones,
-        bone_name_strs,
-        tag_view,
-        tag_weapon,
-    } = capture_bones(
-        geometry.num_bones,
-        DOBJ_ANIM_MAT,
-        |offset| stream.u16_at(bone_names, offset).ok(),
-        |id| strings.get(stream, id).unwrap_or("").to_owned(),
-        |offset| stream.f32_at(base_mat, offset).ok(),
-    )?;
-
-    let pose = capture_pose_src_t5(stream, &geometry, &bone_name_strs, &bones);
+    let captured_bones = capture_bones_from_stream(stream, strings, &geometry, 32)?;
+    let pose = capture_pose_from_stream(
+        stream,
+        &geometry,
+        1.0,
+        [0; 6],
+        &captured_bones.bone_name_strs,
+        &captured_bones.bones,
+        t5sz::XMODEL_QUAT,
+        t5sz::XMODEL_TRANS_STRIDE,
+    );
 
     let mut mesh = CapturedMesh::default();
     let mut surface_materials = Vec::with_capacity(geometry.surface_count);
@@ -97,58 +41,36 @@ fn capture_model_skel_t5(
     let mut surface_vert_list_count = Vec::with_capacity(geometry.surface_count);
 
     for surface_index in 0..geometry.surface_count {
-        let surface = surfaces.at(surface_index * XSURFACE);
+        let surface = surfaces.at(surface_index * 68);
         let vert_list_count = stream.u8_at(surface, 1).ok()? as usize;
-
         surface_deformed.push(Some(stream.u16_at(surface, 2).ok()? & 0x80 != 0));
         surface_vert_list_count.push(Some(vert_list_count as u32));
         let vertex_count = stream.u16_at(surface, 4).ok()? as usize;
         let tri_count = stream.u16_at(surface, 6).ok()? as usize;
-        let vertices = match stream.ptr_at(surface, 32).ok()? {
-            ext_t5_fastfile::ZonePtr::Offset(p) => stream.resolve_alias(p),
-            _ => return None,
-        };
-        let triangles = match stream.ptr_at(surface, 12).ok()? {
-            ext_t5_fastfile::ZonePtr::Offset(p) => stream.resolve_alias(p),
-            _ => return None,
-        };
+        let vertices = resolve_offset_ptr(stream, surface, 32)?;
+        let triangles = resolve_offset_ptr(stream, surface, 12)?;
         let mut part_bits = [0u32; 6];
-        for (i, part_bits_entry) in part_bits[..ext_t5_fastfile::size::XSURFACE_PART_BITS_WORDS]
-            .iter_mut()
-            .enumerate()
-        {
-            (*part_bits_entry) = stream
-                .u32_at(
-                    surface,
-                    ext_t5_fastfile::size::XSURFACE_PART_BITS_OFF + i * 4,
-                )
-                .ok()?;
+        for (i, entry) in part_bits[..t5sz::XSURFACE_PART_BITS_WORDS].iter_mut().enumerate() {
+            *entry = stream.u32_at(surface, t5sz::XSURFACE_PART_BITS_OFF + i * 4).ok()?;
         }
-
-        let surface_skins = decode_surface_skin_t5(
+        let surface_skins = decode_surface_skin_stream(
             stream,
             surface,
             vertex_count,
             vert_list_count,
             geometry.num_bones,
-            XRIGID_VERT_LIST,
+            [40, 16, 12],
+            false,
+            || {},
         )?;
-
-        mesh.append_surface(
+        append_packed_surface(
+            &mut mesh,
+            stream,
+            vertices,
+            triangles,
             &surface_skins[..vertex_count],
             tri_count,
-            |i| {
-                let vertex = vertices.at(i * GFX_PACKED_VERTEX);
-                let packed = copy_packed_vertex_t5(stream, vertex)?;
-                let position = [
-                    stream.f32_at(vertex, 0).ok()?,
-                    stream.f32_at(vertex, 4).ok()?,
-                    stream.f32_at(vertex, 8).ok()?,
-                ];
-
-                Some((position, packed))
-            },
-            |off| stream.u16_at(triangles, off).ok(),
+            32,
         )?;
         surface_part_bits.push(part_bits);
         surface_materials.push(geometry.material_handles.and_then(|handles| {
@@ -159,68 +81,42 @@ fn capture_model_skel_t5(
         }));
     }
 
-    let bone_part_classification = match geometry.part_classification {
-        Some(classes) => (0..geometry.num_bones)
-            .map(|bone| stream.u8_at(classes, bone))
-            .collect::<Result<Vec<_>, _>>()
-            .ok()?,
-        None => Vec::new(),
-    };
+    let bone_part_classification = read_part_classification(stream, &geometry)?;
     let (bone_collision, coll_surfs) = capture_collision_t5(stream, geometry).or_else(|| {
         diag::warn!(Zone, "T5 XModel {name}: malformed collision payload");
         None
     })?;
-    Some(ModelSkel {
+    let mut skel = build_captured_model_skel(
         name,
-        bones,
+        captured_bones,
+        pose,
         bone_collision,
         bone_part_classification,
-        bone_names: bone_name_strs,
-        tag_view,
-        tag_weapon,
-        pose,
-        positions: mesh.positions.into(),
-        indices: mesh.indices.into(),
+        mesh,
         surface_materials,
-        surface_vertex_ranges: mesh.surface_vertex_ranges,
-        surface_index_ranges: mesh.surface_index_ranges,
         surface_part_bits,
         surface_deformed,
         surface_vert_list_count,
-        vert_skin: mesh.vert_skin.into(),
-        rigid_verts: mesh.rigid_verts,
-        blend_verts: mesh.blend_verts,
-        packed_vertices: mesh.packed_vertices.into(),
-        radius: geometry.radius,
-        bounds: None,
-        contents: Some(geometry.contents),
-        coll_lod: geometry.coll_lod,
-        coll_surfs,
-        movement_brushes: capture_movement_brushes_t5(stream, geometry)?,
-        physics_bounds: None,
-
-        mount_tag: None,
-        lod: Some(asset_model::ModelLodSelector {
-            family: asset_core::FamilyId::new("t5"),
-            lod_start: 0,
-            num_lods: geometry.num_lods,
-            lod_dist: geometry.lod_dist,
-        }),
-        lod_smc: None,
-        lod_part_bits: None,
-        lod_surf_span: geometry.lod_surf_span,
-    })
+        geometry.radius,
+    );
+    skel.contents = Some(geometry.contents);
+    skel.coll_lod = geometry.coll_lod;
+    skel.coll_surfs = coll_surfs;
+    skel.movement_brushes = capture_movement_brushes_t5(stream, geometry)?;
+    skel.lod = Some(asset_model::ModelLodSelector {
+        family: asset_core::FamilyId::new("t5"),
+        lod_start: 0,
+        num_lods: geometry.num_lods,
+        lod_dist: geometry.lod_dist,
+    });
+    skel.lod_surf_span = geometry.lod_surf_span;
+    Some(skel)
 }
 
 fn capture_movement_brushes_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    geometry: ext_t5_fastfile::XModelGeometry,
+    stream: &ZoneStream<'_>,
+    geometry: XModelGeometry,
 ) -> Option<Vec<xmodel_runtime::ModelMovementBrush>> {
-    use ext_t5_fastfile::{Ptr, ZonePtr, size};
-    let pointer = |p: Ptr, offset| match stream.ptr_at(p, offset).ok()? {
-        ZonePtr::Offset(p) => Some(stream.resolve_alias(p)),
-        _ => None,
-    };
     if geometry.collision_map_count == 0 {
         return Some(Vec::new());
     }
@@ -228,19 +124,19 @@ fn capture_movement_brushes_t5(
     if stream.ptr_at(maps, 0).ok()? == ZonePtr::Null {
         return Some(Vec::new());
     }
-    let list = pointer(maps, 0)?;
+    let list = resolve_offset_ptr(stream, maps, 0)?;
     let count = stream.u32_at(list, 0).ok()? as usize;
     if count == 0 {
         return Some(Vec::new());
     }
-    let geoms = pointer(list, 4)?;
+    let geoms = resolve_offset_ptr(stream, list, 4)?;
     let mut brushes = Vec::new();
     for i in 0..count {
-        let geom = geoms.at(i * size::PHYS_GEOM_INFO);
+        let geom = geoms.at(i * t5sz::PHYS_GEOM_INFO);
         if stream.ptr_at(geom, 0).ok()? == ZonePtr::Null {
             continue;
         }
-        let brush = pointer(geom, 0)?;
+        let brush = resolve_offset_ptr(stream, geom, 0)?;
         let mut planes = Vec::new();
         let mut plane_surface_flags = Vec::new();
         for side in 0..2 {
@@ -252,14 +148,12 @@ fn capture_movement_brushes_t5(
                 plane_surface_flags.push(stream.u32_at(brush, 60 + (side * 3 + axis) * 4).ok()?);
             }
         }
-        let side_count = stream
-            .u32_at(brush, size::BRUSH_WRAPPER_NUMSIDES_OFF)
-            .ok()? as usize;
+        let side_count = stream.u32_at(brush, t5sz::BRUSH_WRAPPER_NUMSIDES_OFF).ok()? as usize;
         if side_count != 0 {
-            let sides = pointer(brush, size::BRUSH_WRAPPER_SIDES_OFF)?;
+            let sides = resolve_offset_ptr(stream, brush, t5sz::BRUSH_WRAPPER_SIDES_OFF)?;
             for j in 0..side_count {
-                let side = sides.at(j * size::CBRUSH_SIDE);
-                let plane = pointer(side, 0)?;
+                let side = sides.at(j * t5sz::CBRUSH_SIDE);
+                let plane = resolve_offset_ptr(stream, side, 0)?;
                 planes.push([
                     stream.f32_at(plane, 0).ok()?,
                     stream.f32_at(plane, 4).ok()?,
@@ -279,13 +173,9 @@ fn capture_movement_brushes_t5(
 }
 
 fn capture_collision_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    geometry: ext_t5_fastfile::XModelGeometry,
-) -> Option<(
-    Vec<Option<BoneCollision>>,
-    Vec<xmodel_runtime::CollSurfCollision>,
-)> {
-    use ext_t5_fastfile::{Ptr, ZonePtr, size as t5sz};
+    stream: &ZoneStream<'_>,
+    geometry: XModelGeometry,
+) -> Option<(Vec<Option<BoneCollision>>, Vec<xmodel_runtime::CollSurfCollision>)> {
     let bounds = |row: Ptr, off| {
         let mut midpoint = [0.0; 3];
         let mut half_size = [0.0; 3];
@@ -305,7 +195,6 @@ fn capture_collision_t5(
         let classes = geometry.part_classification?;
         for bone in 0..geometry.num_bones {
             let row = info.at(bone * t5sz::XBONE_INFO);
-
             let radius_sq = stream.f32_at(row, 36).ok()?;
             if radius_sq == 0.0 {
                 bones.push(None);
@@ -336,10 +225,7 @@ fn capture_collision_t5(
             let num = usize::try_from(stream.i32_at(row, 4).ok()?).ok()?;
             let mut tris = Vec::with_capacity(num);
             if num != 0 {
-                let ZonePtr::Offset(arr) = stream.ptr_at(row, 0).ok()? else {
-                    return None;
-                };
-                let arr = stream.resolve_alias(arr);
+                let arr = resolve_offset_ptr(stream, row, 0)?;
                 for i in 0..num {
                     let tri = arr.at(i * t5sz::XMODEL_COLL_TRI);
                     let vec4 = |off| {
@@ -370,62 +256,4 @@ fn capture_collision_t5(
         }
     }
     Some((bones, surfs))
-}
-
-fn capture_pose_src_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    geometry: &ext_t5_fastfile::XModelGeometry,
-    bone_names: &[String],
-    bones: &[BoneBind],
-) -> Option<ModelPoseSrc> {
-    use ext_t5_fastfile::size as t5sz;
-
-    capture_model_pose(
-        PoseCaptureGeometry {
-            name: geometry
-                .name
-                .and_then(|p| stream.cstr(p).ok())
-                .unwrap_or("")
-                .to_owned(),
-            num_bones: geometry.num_bones,
-            num_root_bones: geometry.num_root_bones,
-            scale: 1.0,
-            no_scale_part_bits: [0; 6],
-            parent_list: geometry.parent_list,
-            quats: geometry.quats,
-            trans: geometry.trans,
-        },
-        bone_names,
-        bones,
-        t5sz::XMODEL_QUAT,
-        t5sz::XMODEL_TRANS_STRIDE,
-        |p, o| stream.u8_at(p, o).ok(),
-        |p, o| stream.i16_at(p, o).ok(),
-        |p, o| stream.f32_at(p, o).ok(),
-    )
-}
-
-fn decode_surface_skin_t5(
-    stream: &ext_t5_fastfile::ZoneStream<'_>,
-    surface: ext_t5_fastfile::Ptr,
-    vertex_count: usize,
-    vert_list_count: usize,
-    num_bones: usize,
-    rigid_stride: usize,
-) -> Option<Vec<VertSkin>> {
-    capture_surface_skin(
-        vertex_count,
-        vert_list_count,
-        num_bones,
-        [40, 16, rigid_stride],
-        false,
-        |off| match stream.ptr_at(surface, off).ok()? {
-            ext_t5_fastfile::ZonePtr::Offset(p) => Some(Some(stream.resolve_alias(p))),
-            ext_t5_fastfile::ZonePtr::Null => Some(None),
-            _ => None,
-        },
-        |off| stream.i16_at(surface, off).ok(),
-        |p, off| stream.u16_at(p, off).ok(),
-        || {},
-    )
 }

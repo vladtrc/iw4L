@@ -3,11 +3,6 @@ use crate::scene_ent_bounds::{SCENE_DOBJ_GATE_BOUNDED, SCENE_DOBJ_GATE_SKINNING}
 pub const SCENE_ENT_SKIN_ENTRY_BYTES: u32 = 0x1c;
 
 pub const SCENE_ENT_SKIN_PLACEMENT_BYTES: u32 = 0x20;
-
-
-
-
-
 pub const SCENE_ENT_SKIN_HIDDEN_BYTES: u32 = 4;
 
 pub const SCENE_ENT_SKIN_HIDDEN_TAG: i32 = -3;
@@ -78,39 +73,9 @@ impl SceneEntSkinEntry {
             None
         }
     }
-
-    #[must_use]
-    pub fn cmd_bytes(self) -> u32 {
-        scene_ent_skin_cmd_bytes(self.tag)
-    }
 }
-
-#[must_use]
-pub fn scene_ent_skin_cmd_bytes(tag: i32) -> u32 {
-    if tag == SCENE_ENT_SKIN_HIDDEN_TAG {
-        SCENE_ENT_SKIN_HIDDEN_BYTES
-    } else if tag < SCENE_ENT_SKIN_HIDDEN_TAG {
-        let lists = u32::try_from(SCENE_ENT_SKIN_HIDDEN_TAG.saturating_sub(tag)).unwrap_or(0);
-        SCENE_ENT_SKIN_ENTRY_BYTES
-            .saturating_add(lists.saturating_mul(SCENE_ENT_SKIN_PLACEMENT_BYTES))
-    } else {
-        SCENE_ENT_SKIN_ENTRY_BYTES
-    }
-}
-
 
 pub const SKIN_VERT_INFO_BLEND_STRIDE: [u32; 4] = [2, 6, 10, 14];
-
-
-
-
-
-
-
-
-
-
-
 pub const SKIN_PACKED_UNIT_VEC_W: u8 = 0x3f;
 
 pub const SKIN_PACKED_UNIT_VEC_SCALE: f32 = 127.0;

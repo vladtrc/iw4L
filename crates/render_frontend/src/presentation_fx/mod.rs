@@ -3,7 +3,6 @@ pub mod drawsurf;
 pub mod entity_marks;
 mod fire_occurrence;
 pub mod host;
-pub mod model_append;
 pub mod model_draw;
 pub mod present;
 pub mod product;
@@ -20,10 +19,9 @@ pub use host::{
     PreparedFxElemInfos, PreparedFxModels, PreparedImpactFx, PresentedVehicleFx,
     PresentedVehicleFxRow,
 };
-pub use model_append::{append_fx_model_asset, fx_model_packed_mismatch};
 pub use model_draw::{
     FxModelAssetDraw, FxModelDrawPlan, FxModelStaging, PreparedFxModelGeometry,
-    XMODEL_OBJECT_ID_FX_BASE,
+    XMODEL_OBJECT_ID_FX_BASE, append_fx_model_asset, fx_model_packed_mismatch,
 };
 pub use product::{
     FxFrameOutcome, FxGeneratedFrame, FxUnavailableCause, clear_fx_owned_plans,
