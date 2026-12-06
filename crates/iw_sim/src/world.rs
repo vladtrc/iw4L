@@ -193,7 +193,9 @@ impl FlatSimRows {
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, bincode::Error> {
         let rows: Self = crate::flat_codec::decode(b"IWSIMR02", bytes)?;
-        rows.entity_kernel.validate_checkpoint_storage().map_err(|error| Box::new(bincode::ErrorKind::Custom(error.to_string())))?;
+        rows.entity_kernel
+            .validate_checkpoint_storage()
+            .map_err(|error| Box::new(bincode::ErrorKind::Custom(error.to_string())))?;
         Ok(rows)
     }
 }
@@ -246,15 +248,19 @@ impl SimState {
 
     pub(crate) fn checkpoint_rows(&self) -> Result<SimCheckpoint, String> {
         Ok(SimCheckpoint {
-            flat: self.rows.encode().map_err(|error| error.to_string())?.into(),
+            flat: self
+                .rows
+                .encode()
+                .map_err(|error| error.to_string())?
+                .into(),
             entity_collision_capabilities: self.entity_collision_capabilities.clone(),
             collision_runtime: self.collision_runtime.clone(),
         })
     }
 
     pub(crate) fn restore_rows(&mut self, checkpoint: &SimCheckpoint) {
-        self.rows = FlatSimRows::decode(&checkpoint.flat)
-            .expect("validated checkpoint simulation rows");
+        self.rows =
+            FlatSimRows::decode(&checkpoint.flat).expect("validated checkpoint simulation rows");
         self.entity_collision_capabilities = checkpoint.entity_collision_capabilities.clone();
         self.collision_runtime = checkpoint.collision_runtime.clone();
         // The old asynchronous worker captures a live collision scene and
