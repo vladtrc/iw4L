@@ -1,8 +1,6 @@
-use bevy::prelude::*;
-
 use crate::ConsoleCommand;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ConsoleCommandQueue(pub std::collections::VecDeque<ConsoleCommand>);
 
 impl ConsoleCommandQueue {
@@ -11,7 +9,7 @@ impl ConsoleCommandQueue {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ConsoleDispatch {
     pub hold: Option<Hold>,
     pub quit_jumps: u64,

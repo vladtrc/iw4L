@@ -1,3 +1,4 @@
+use render_contracts::{NativeDevice, NativeQueue};
 type ConstantPackCache = HashMap<(usize, usize), (u32, Arc<PassConstantBuffers>, Arc<[u32]>, u32)>;
 
 const PLACED_ARENA_MARK: u32 = 1 << 31;
@@ -6,17 +7,16 @@ use super::as_u32;
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
 use crate::drawsurf::gpu_resources::padded_upload_len;
-use bevy::platform::collections::HashMap;
-use bevy::render::render_resource::{
-    BindGroup, BindGroupEntry, BindGroupLayoutDescriptor, BindingResource, Buffer, BufferBinding,
-    BufferDescriptor, BufferUsages,
-};
-use bevy::render::renderer::{RenderDevice, RenderQueue};
+use runtime_contracts::collections::HashMap;
 use render_material::{
     ExecutablePassView, PackedCodeConstantLane, PackedCodeConstants, PortId, RuntimeShaderStage,
 };
 use std::num::NonZeroU64;
 use std::sync::Arc;
+use wgpu::BindGroup;
+use wgpu::{
+    BindGroupEntry, BindingResource, Buffer, BufferBinding, BufferDescriptor, BufferUsages,
+};
 
 #[derive(Default)]
 pub(super) struct GpuConstantArena {
@@ -40,7 +40,7 @@ pub(super) fn resolve_arena_base(base: u32, identity_rows: u32) -> u32 {
 }
 
 fn write_arena_span(
-    queue: &RenderQueue,
+    queue: &NativeQueue,
     buffer: &Buffer,
     identity: &[u8],
     placed: &[u8],
@@ -438,10 +438,10 @@ impl ArenaPack {
     pub(super) fn upload(
         &mut self,
         arena: &mut GpuConstantArena,
-        layout: Option<&BindGroupLayoutDescriptor>,
+        layout: Option<&gpu_core::pipeline::BindingLayout>,
         registry: &ExactPipelineRegistry,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         label: &'static str,
     ) -> (u32, usize, usize) {
         let full_upload = self.full_upload;
@@ -646,10 +646,10 @@ impl GpuConstantArena {
     pub(super) fn upload(
         &mut self,
         update: PackedArenaUpdate<'_>,
-        layout: Option<&BindGroupLayoutDescriptor>,
+        layout: Option<&gpu_core::pipeline::BindingLayout>,
         registry: &ExactPipelineRegistry,
-        device: &RenderDevice,
-        queue: &RenderQueue,
+        device: &NativeDevice,
+        queue: &NativeQueue,
         label: &'static str,
     ) -> usize {
         let PackedArenaUpdate {
@@ -762,18 +762,20 @@ impl GpuConstantArena {
             && let Some(layout_source) = layout
         {
             let bgl = registry.bind_group_layout(device, layout_source);
-            let bind_group = device.create_bind_group(
-                "iw4_exact_constant_arena",
-                &bgl,
-                &[BindGroupEntry {
-                    binding: 0,
-                    resource: BindingResource::Buffer(BufferBinding {
-                        buffer: arena.buffer.as_ref().expect("constant arena exists"),
-                        offset: 0,
-                        size: None,
-                    }),
-                }],
-            );
+            let bind_group = device
+                .wgpu_device()
+                .create_bind_group(&wgpu::BindGroupDescriptor {
+                    label: Some("iw4_exact_constant_arena"),
+                    layout: &bgl,
+                    entries: &[BindGroupEntry {
+                        binding: 0,
+                        resource: BindingResource::Buffer(BufferBinding {
+                            buffer: arena.buffer.as_ref().expect("constant arena exists"),
+                            offset: 0,
+                            size: None,
+                        }),
+                    }],
+                });
             arena.bind_group = Some(bind_group);
         }
         total_len

@@ -1,10 +1,8 @@
-use frame::ScopeApp;
+use frame::pose::LocalPose;
 use std::collections::HashMap;
 
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
-use net::FrameClock;
-use render_anim::{FpvBoltTargets, PreparedFpv};
+use glam::prelude::*;
+use render_anim::FpvBoltTargets;
 use render_fx::{FxCodeMeshPlan, FxWorldColorImages};
 
 pub(crate) const MATERIALS: [&str; 4] = [
@@ -31,7 +29,7 @@ struct Ping {
     enemy: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct MotionTracker {
     owner: Option<(u64, sim::ClientId, sim::LifeSequence)>,
     last_time: Option<i32>,
@@ -43,19 +41,33 @@ pub(crate) struct MotionTracker {
     contacts: HashMap<sim::ClientId, [Option<Ping>; 2]>,
 }
 
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<MotionTracker>(frame::MatchScope::Live);
+pub(crate) fn run_draw_motion_tracker(
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+) {
+    draw_motion_tracker(net, audio, anim, fx, frontend);
 }
 
 pub(crate) fn draw_motion_tracker(
-    mut tracker: ResMut<MotionTracker>,
-    presentation: net::LocalPresentation,
-    clock: Res<FrameClock>,
-    mut sound: MessageWriter<audio::AliasCommand>,
-    prepared: Res<PreparedFpv>,
-    bolts: Res<FpvBoltTargets>,
-    mut mesh: MotionTrackerMesh,
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
+    let tracker = &mut frontend.motion_tracker;
+    let presentation = net.local_presentation();
+    let clock = &net.frame_clock;
+    let sound = &mut audio.alias_commands;
+    let prepared = &anim.prepared_fpv;
+    let bolts = &anim.fpv_bolt_targets;
+    let mut mesh = MotionTrackerMesh {
+        colors: &fx.world_color_images,
+        plan: &mut fx.code_mesh_plan,
+    };
     let Some(snapshot) = presentation.snapshot() else {
         *tracker = MotionTracker::default();
         return;
@@ -226,13 +238,12 @@ pub(crate) fn draw_motion_tracker(
         return;
     }
 
-    mesh.draw(&tracker, &bolts, alpha, now);
+    mesh.draw(tracker, bolts, alpha, now);
 }
 
-#[derive(SystemParam)]
 pub(crate) struct MotionTrackerMesh<'w> {
-    colors: Res<'w, FxWorldColorImages>,
-    plan: ResMut<'w, FxCodeMeshPlan>,
+    colors: &'w FxWorldColorImages,
+    plan: &'w mut FxCodeMeshPlan,
 }
 
 impl MotionTrackerMesh<'_> {
@@ -263,11 +274,11 @@ impl MotionTrackerMesh<'_> {
             );
             self.plan.draws[slot as usize].viewmodel = true;
             self.plan.push_quad(
-                Transform {
+                LocalPose(frame::pose::LocalPoseValue {
                     translation: center + right * offset.x + up * offset.y,
                     rotation,
                     scale: Vec3::new(size.x, size.y, 1.0),
-                },
+                }),
                 [255, 255, 255, (opacity.clamp(0.0, 1.0) * 255.0) as u8],
                 fx_iw4::FxSpriteAtlasUv::FULL,
             );

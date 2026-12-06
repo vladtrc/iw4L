@@ -1,10 +1,5 @@
 use std::{collections::HashMap, sync::Arc};
 
-use bevy::prelude::*;
-
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct AnimSceneSubmit;
-
 #[derive(Clone, Debug)]
 pub struct AnimDObjSceneModel {
     pub lod: i8,
@@ -12,7 +7,7 @@ pub struct AnimDObjSceneModel {
     pub skel: Arc<asset_model::ModelSkel>,
 }
 
-#[derive(Message, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct AnimDObjSceneSubmission {
     pub render_fx_flags: u32,
     pub has_tree: bool,
@@ -27,7 +22,7 @@ pub struct AnimDObjSceneSubmission {
     pub store_skin: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct AnimDObjSceneSkels {
     by_name: HashMap<String, Arc<asset_model::ModelSkel>>,
     seeded_for: Option<(usize, u64)>,

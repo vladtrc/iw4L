@@ -1,14 +1,13 @@
 use super::args::kind;
-use crate::script::{ArrayKey, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{ArrayKey, Value};
+use crate::SimWorld as World;
 
 pub fn array_values(world: &World, value: &Value) -> Result<Vec<Value>, String> {
     let Value::Array(id) = value else {
         return Err(format!("{} is not an array", kind(value)));
     };
     Ok(world
-        .resource::<RoundScript>()
-        .arrays
+        .round_script.arrays
         .get(id)
         .ok_or("invalid array reference")?
         .values()
@@ -17,7 +16,7 @@ pub fn array_values(world: &World, value: &Value) -> Result<Vec<Value>, String> 
 }
 
 pub fn new_array(world: &mut World, values: Vec<Value>) -> Result<Value, String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let id = runtime.next_object;
     runtime.next_object = id.checked_add(1).ok_or("object identifier exhausted")?;
     runtime.arrays.insert(
@@ -39,7 +38,7 @@ pub(crate) fn iteration_key(
     let Value::Array(id) = value else {
         return Err(format!("{} is not an array", kind(value)));
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let array = runtime.arrays.get(id).ok_or("invalid array reference")?;
     let entry = if let Some(previous) = previous {
         let key = match previous {

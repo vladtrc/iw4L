@@ -1,15 +1,4 @@
-use bevy::prelude::*;
-
-use crate::ClientSet;
-use crate::FrameClock;
-use crate::authority::inbox::ClientCommandInbox;
-use crate::authority::runtime::{AuthorityWorld, ListenFanoutCensus};
-use crate::client::presentation::centity_runtime::CEntityRuntime;
-use crate::client::presentation::entities::CEntity;
-use crate::client::presentation::presented::{
-    LocalPresentClient, LocalPresentation, PresentLocalCensus, PresentedSnapshot,
-};
-use crate::client::runtime::{ClientClock, ClientPredictionState, LastAdoptedSnapshot};
+use crate::NetState;
 use sim::ClientLifecycle;
 
 type FeelFields<'a> = (
@@ -26,85 +15,31 @@ type FeelFields<'a> = (
     Option<i32>,
 );
 
-#[derive(Resource, Default)]
-struct IngressQueueCensus(Option<i64>);
-
-pub(crate) fn register(app: &mut App) {
-    app.init_resource::<IngressQueueCensus>().add_systems(
-        Update,
-        (
-            latch_ingress_queue
-                .after(ClientSet::Receive)
-                .before(ClientSet::Input),
-            (emit_feel, emit_remote).in_set(ClientSet::Diag),
-        ),
-    );
+pub(crate) fn latch_ingress_queue(net: &mut NetState) {
+    net.ingress_queue_census = Some(net.cmd_inbox.unique_queue_depth(net.local_present_client.0) as i64);
 }
 
-fn latch_ingress_queue(
-    inbox: Option<Res<ClientCommandInbox>>,
-    local: Res<LocalPresentClient>,
-    mut census: ResMut<IngressQueueCensus>,
-) {
-    census.0 = inbox.map(|i| i.unique_queue_depth(local.0) as i64);
-}
-
-#[derive(bevy::ecs::system::SystemParam)]
-struct LocalPlayerStages<'w> {
-    presentation: LocalPresentation<'w>,
-    last_adopted: Option<Res<'w, LastAdoptedSnapshot>>,
-    prediction: Option<Res<'w, ClientPredictionState>>,
-    authority_world: Option<Res<'w, AuthorityWorld>>,
-}
-
-impl LocalPlayerStages<'_> {
-    fn authority_player(&self) -> Option<&playerstate_iw4::PlayerState> {
-        self.authority_world
-            .as_ref()
-            .and_then(|w| w.0.player(self.presentation.client_id()))
-    }
-
-    fn adopted_player(&self) -> Option<&playerstate_iw4::PlayerState> {
-        self.last_adopted.as_ref().and_then(|a| {
-            a.next().and_then(|snap| {
-                snap.players
-                    .iter()
-                    .find(|(id, _)| *id == self.presentation.client_id())
-                    .map(|(_, ps)| ps)
-            })
-        })
-    }
-
-    fn predicted_player(&self) -> Option<&playerstate_iw4::PlayerState> {
-        self.prediction.as_ref().and_then(|p| p.0.predicted_local())
-    }
-
-    fn lifecycle(&self) -> Option<&'static str> {
-        self.presentation
-            .snapshot()
-            .and_then(|s| s.meta.for_client(self.presentation.client_id()))
-            .map(|m| lifecycle_label(m.lifecycle))
-    }
-}
-
-fn emit_feel(
-    clock: Option<Res<FrameClock>>,
-    stages: LocalPlayerStages,
-    client_clock: Option<Res<ClientClock>>,
-    queue: Res<IngressQueueCensus>,
-    fanout: Option<Res<ListenFanoutCensus>>,
-    present_census: Option<Res<PresentLocalCensus>>,
-) {
-    if !perf::enabled() {
+pub(crate) fn emit_feel(net: &NetState, runs_client: bool) {
+    if !perf::enabled() || !runs_client {
         return;
     }
-    let Some(clock) = clock else {
-        return;
-    };
-    let auth_ps = stages.authority_player();
-    let adopted_ps = stages.adopted_player();
-    let pred_ps = stages.predicted_player();
-    let lifecycle = stages.lifecycle();
+    let local_id = net.local_present_client.0;
+    let auth_ps = net
+        .authority_world
+        .as_ref()
+        .and_then(|w| w.0.player(local_id));
+    let adopted_ps = net.last_adopted.next().and_then(|snap| {
+        snap.players
+            .iter()
+            .find(|(id, _)| *id == local_id)
+            .map(|(_, ps)| ps)
+    });
+    let pred_ps = net.client_prediction.0.predicted_local();
+    let lifecycle = net
+        .presented
+        .snapshot()
+        .and_then(|s| s.meta.for_client(local_id))
+        .map(|m| lifecycle_label(m.lifecycle));
     perf::instant!("feel", "iw4l.sim", |ctx| {
         let (
             time_ms,
@@ -119,15 +54,15 @@ fn emit_feel(
             authority_command_time,
             predicted_command_time,
         ): FeelFields<'_> = (
-            clock.time(),
-            fanout.as_ref().and_then(|f| f.seat_applied),
-            fanout.as_ref().and_then(|f| f.seat_lookup_tick),
-            present_census.as_ref().and_then(|c| c.choice),
-            present_census.as_ref().and_then(|c| c.snapshot_delta_time),
+            net.frame_clock.time(),
+            net.listen_fanout_census.seat_applied,
+            net.listen_fanout_census.seat_lookup_tick,
+            net.present_local_census.choice,
+            net.present_local_census.snapshot_delta_time,
             auth_ps.map(|p| p.origin),
             adopted_ps.map(|p| p.origin),
-            client_clock.as_ref().map(|c| c.debt_ms()),
-            queue.0,
+            Some(net.client_clock.debt_ms()),
+            net.ingress_queue_census,
             auth_ps.map(|p| p.command_time),
             pred_ps.map(|p| p.command_time),
         );
@@ -163,33 +98,28 @@ fn emit_feel(
     });
 }
 
-fn emit_remote(
-    clock: Option<Res<FrameClock>>,
-    presented: Res<PresentedSnapshot>,
-    local: Res<LocalPresentClient>,
-    last_adopted: Option<Res<LastAdoptedSnapshot>>,
-    identities: Query<(&CEntity, &CEntityRuntime)>,
-) {
-    if !perf::enabled() {
+pub(crate) fn emit_remote(net: &NetState, runs_client: bool) {
+    if !perf::enabled() || !runs_client {
         return;
     }
-    let Some(clock) = clock else {
-        return;
-    };
-    for (identity, runtime) in &identities {
+    let local_id = net.local_present_client.0;
+    for entry in net.centity_slots.iter_entries() {
+        let identity = &entry.identity;
+        let runtime = &entry.runtime;
         let Some(client) = identity.client() else {
             continue;
         };
-        if client == local.0 {
+        if client == local_id {
             continue;
         }
-        let outcome = presented
+        let outcome = net
+            .presented
             .remote_sample_provenance(client)
             .map(|p| p.outcome.dump_kind());
-        let snap_origin = last_adopted
-            .as_ref()
-            .and_then(|a| a.next())
-            .or_else(|| presented.snapshot())
+        let snap_origin = net
+            .last_adopted
+            .next()
+            .or_else(|| net.presented.snapshot())
             .and_then(|snap| {
                 snap.players
                     .iter()
@@ -205,7 +135,7 @@ fn emit_remote(
                 Option<&str>,
             ) = (
                 client.0,
-                clock.time(),
+                net.frame_clock.time(),
                 i32::from(runtime.pose_e_type),
                 runtime.origin,
                 outcome,

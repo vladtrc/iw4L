@@ -117,8 +117,7 @@ pub(crate) fn clear(actor: &mut Actor, completed: bool) -> bool {
 fn cancel(world: &mut World, id: u64, completed: bool) {
     if clear(
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap(),
         completed,
@@ -127,7 +126,7 @@ fn cancel(world: &mut World, id: u64, completed: bool) {
     }
 }
 fn eligible(world: &World, id: u64) -> bool {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let actor = &runtime.actors[&id];
     actor.alive
         && !actor.delayed_death
@@ -155,13 +154,11 @@ fn contact(world: &mut World, id: u64) -> Result<Option<Contact>, String> {
         return Ok(None);
     };
     if world
-        .resource::<RoundScript>()
-        .sentients
+        .round_script.sentients
         .contains_key(&target)
     {
         if world
-            .resource::<RoundScript>()
-            .actors
+            .round_script.actors
             .get(&target)
             .is_some_and(|actor| !actor.alive || actor.delayed_death)
         {
@@ -169,7 +166,7 @@ fn contact(world: &mut World, id: u64) -> Result<Option<Contact>, String> {
         }
         let visible = perception::can_see(world, id, target, 0)?;
         let now = super::super::players::now_ms(world) as i32;
-        let info = world.resource::<RoundScript>().actors[&id]
+        let info = world.round_script.actors[&id]
             .sentient_info
             .get(&target)
             .cloned();
@@ -201,8 +198,7 @@ fn contact(world: &mut World, id: u64) -> Result<Option<Contact>, String> {
 }
 fn origin(world: &mut World, id: u64) -> Result<[f32; 3], String> {
     match world
-        .resource_mut::<RoundScript>()
-        .object_field(id, "origin")
+        .round_script.object_field(id, "origin")
     {
         Value::Vector(position) if position.into_iter().all(f32::is_finite) => Ok(position),
         _ => Err("reacquire actor has invalid origin".into()),
@@ -218,7 +214,7 @@ fn grounded(world: &mut World, id: u64, target: u64, position: [f32; 3]) -> Opti
             end: [position[0], position[1], position[2] - height],
             mins,
             maxs,
-            tracemask: world.resource::<RoundScript>().actors[&id]
+            tracemask: world.round_script.actors[&id]
                 .motion
                 .trace_mask,
         },
@@ -297,7 +293,7 @@ fn make_plan(
     kind: Kind,
     ignore_suppression: bool,
 ) -> Plan {
-    let actor = &world.resource::<RoundScript>().actors[&id];
+    let actor = &world.round_script.actors[&id];
     Plan {
         target: contact.target,
         observed: contact.root,
@@ -374,7 +370,7 @@ fn approach(
     Ok(Some((at, goal)))
 }
 fn plan_matches(world: &World, id: u64, plan: &Plan) -> bool {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let actor = &runtime.actors[&id];
     runtime.sentients[&id].target == Some(plan.target)
         && runtime.can_receive_call(&plan.target)
@@ -398,8 +394,7 @@ fn prepare(
     if !eligible(world, id) {
         cancel(world, id, false);
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .navigation = Default::default();
@@ -414,7 +409,7 @@ fn prepare(
     };
     if let (Some(contact), Some(plan)) = (
         observed,
-        world.resource::<RoundScript>().actors[&id]
+        world.round_script.actors[&id]
             .reacquire
             .plan
             .clone(),
@@ -431,8 +426,7 @@ fn prepare(
     }
     cancel(world, id, false);
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .navigation = Default::default();
@@ -440,7 +434,7 @@ fn prepare(
         return Ok(());
     };
     let from = origin(world, id)?;
-    let region = world.resource::<RoundScript>().actors[&id]
+    let region = world.round_script.actors[&id]
         .goals
         .code
         .clone();
@@ -450,8 +444,7 @@ fn prepare(
     {
         let plan = make_plan(world, id, contact, goal, route, kind, ignore_suppression);
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .reacquire
@@ -464,7 +457,7 @@ fn prepare(
     let Some(search) = navigation::RouteSearch::build(world, id, from, ignore_suppression) else {
         return Ok(());
     };
-    let nodes = world.resource::<RoundScript>().path_nodes.nodes().to_vec();
+    let nodes = world.round_script.path_nodes.nodes().to_vec();
     let mut candidates: Vec<_> = nodes
         .iter()
         .enumerate()
@@ -495,8 +488,7 @@ fn prepare(
         }
         let plan = make_plan(world, id, contact, goal, route, kind, ignore_suppression);
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .reacquire
@@ -509,12 +501,12 @@ fn start(world: &mut World, id: u64) -> Result<bool, String> {
     if !eligible(world, id) {
         return Ok(false);
     }
-    let plan = world.resource::<RoundScript>().actors[&id]
+    let plan = world.round_script.actors[&id]
         .reacquire
         .plan
         .clone();
     let Some(mut plan) = plan else {
-        if world.resource::<RoundScript>().actors[&id]
+        if world.round_script.actors[&id]
             .navigation
             .point()
             .is_some()
@@ -539,7 +531,7 @@ fn start(world: &mut World, id: u64) -> Result<bool, String> {
     let route = plan.route.take().ok_or("reacquire route is missing")?;
     plan.active = true;
     let changed = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let actor = runtime.actors.get_mut(&id).unwrap();
         arrival::clear(actor);
         cover::clear(actor);
@@ -588,7 +580,7 @@ fn step(world: &mut World, id: u64, distance: f32) -> Result<bool, String> {
     let side = Vec2::new(-toward.y, toward.x) * distance;
     let now = super::super::players::now_ms(world) as i32;
     goals::update_one(world, id, now)?;
-    let region = world.resource::<RoundScript>().actors[&id]
+    let region = world.round_script.actors[&id]
         .goals
         .code
         .clone();
@@ -614,8 +606,7 @@ fn step(world: &mut World, id: u64, distance: f32) -> Result<bool, String> {
         cancel(world, id, false);
         let plan = make_plan(world, id, contact, goal, route, Kind::Step, false);
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .reacquire
@@ -627,14 +618,13 @@ fn step(world: &mut World, id: u64, distance: f32) -> Result<bool, String> {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_reacquire", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, actor)| actor.reacquire.plan.is_some().then_some(id))
         .collect();
     for id in ids {
         goals::update_one(world, id, now)?;
-        let plan = world.resource::<RoundScript>().actors[&id]
+        let plan = world.round_script.actors[&id]
             .reacquire
             .plan
             .clone()
@@ -652,7 +642,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             continue;
         }
         let path = if plan.active {
-            world.resource::<RoundScript>().actors[&id]
+            world.round_script.actors[&id]
                 .navigation
                 .clone()
         } else {
@@ -700,8 +690,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 pub(super) fn likely_angles(world: &mut World, id: u64) -> Result<Option<[f32; 3]>, String> {
     let Some(target) = targeting::enemy(world, id) else {
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .reacquire
@@ -710,7 +699,7 @@ pub(super) fn likely_angles(world: &mut World, id: u64) -> Result<Option<[f32; 3
     };
     let now = super::super::players::now_ms(world) as i32;
     let cache = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let actor = runtime.actors.get_mut(&id).unwrap();
         let moving = actor.navigation.point().is_some();
         actor.reacquire.likely.prepare(target, moving, now);
@@ -724,18 +713,16 @@ pub(super) fn likely_angles(world: &mut World, id: u64) -> Result<Option<[f32; 3
         && let Some(node) = cache.node
         && let Some(observer) = super::super::sentients::nearest::query(world, id)?
         && world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .visible(observer, node)
     {
         let point = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .at(node)
             .ok_or("likely path node is missing")?
             .origin;
         let angles = likely_point_angles(world, id, from, point)?;
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let cache = &mut runtime.actors.get_mut(&id).unwrap().reacquire.likely;
         cache.angles = Some(angles);
         cache.refresh_at = now.saturating_add(LikelyPath::intervals(cache.moving).0);
@@ -745,8 +732,7 @@ pub(super) fn likely_angles(world: &mut World, id: u64) -> Result<Option<[f32; 3
     let angles = node
         .map(|node| {
             let point = world
-                .resource::<RoundScript>()
-                .path_nodes
+                .round_script.path_nodes
                 .at(node)
                 .ok_or("likely path node is missing")?
                 .origin;
@@ -754,8 +740,7 @@ pub(super) fn likely_angles(world: &mut World, id: u64) -> Result<Option<[f32; 3
         })
         .transpose()?;
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .reacquire
@@ -778,8 +763,7 @@ fn likely_point_angles(
         Ok(math_iw4::vect_to_angles(delta.to_array()))
     } else {
         match world
-            .resource_mut::<RoundScript>()
-            .object_field(id, "angles")
+            .round_script.object_field(id, "angles")
         {
             Value::Vector(angles) => Ok(angles),
             _ => Err("actor angles are not a vector".into()),
@@ -789,7 +773,7 @@ fn likely_point_angles(
 
 fn find_likely_node(world: &mut World, id: u64, target: u64) -> Result<Option<u16>, String> {
     let (position, team) = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let Some(sentient) = runtime.sentients.get(&target) else {
             return Ok(None);
         };
@@ -808,7 +792,7 @@ fn find_likely_node(world: &mut World, id: u64, target: u64) -> Result<Option<u1
     let Some(start) = super::super::sentients::nearest::query_position(world, position) else {
         return Ok(None);
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     Ok(runtime
         .path_nodes
         .facing_node(start, observer, team, |from, to| {

@@ -1,26 +1,27 @@
 pub use render_scene::{
-    GfxSceneAdd, GfxSceneClear, HostGfxScene, SceneEntSkinInput, SceneEntSkinInputs,
-    SceneEntSkinModel, SceneEntSkinPending, SceneEntSkinPendingModel, SceneEntSurfaceCache,
-    ScriptMoverBmodelClaim, SpotShadowEntityOriginTrack, SpotShadowSceneOccupancy,
-    expand_scene_ent_pending, gfx_scene_spot_shadow_dobj_slots, gfx_scene_spot_shadow_model_slots,
+    HostGfxScene, SceneEntSkinInput, SceneEntSkinInputs, SceneEntSkinModel, SceneEntSkinPending,
+    SceneEntSkinPendingModel, SceneEntSurfaceCache, ScriptMoverBmodelClaim,
+    SpotShadowEntityOriginTrack, SpotShadowSceneOccupancy, expand_scene_ent_pending,
+    gfx_scene_spot_shadow_dobj_slots, gfx_scene_spot_shadow_model_slots,
     hide_part_bits_from_tags, occupy_add_bmodel, occupy_add_dobj, occupy_add_dobj_fx,
     occupy_script_brushes, scene_quat_from_angles, scene_quat_from_viewmodel_axes,
     store_scene_ent_pending,
 };
-pub(crate) use render_scene::{clear_host_gfx_scene, snapshot_spot_shadow_occupancy};
 
-use bevy::prelude::*;
 use render_scene::AddDObjPose;
 
-pub(crate) fn apply_anim_dobj_scene_submissions(
-    mut submissions: MessageReader<
-        crate::adapters::anim::scene_submission::AnimDObjSceneSubmission,
-    >,
-    mut scene: ResMut<HostGfxScene>,
-    mut skin_inputs: ResMut<SceneEntSkinInputs>,
+pub fn apply_anim_dobj_scene_submissions(
+    anim: &render_anim::RenderAnimState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    for submission in submissions.read() {
-        apply_anim_dobj_scene_submission(submission, &mut scene, &mut skin_inputs);
+    let scene = &mut scene_state.host_gfx_scene;
+    let skin_inputs = &mut scene_state.scene_ent_skin_inputs;
+    for submission in anim
+        .scene_submissions
+        .read(&mut frontend.anim_dobj_scene_submissions_cursor)
+    {
+        apply_anim_dobj_scene_submission(submission, scene, skin_inputs);
     }
 }
 
@@ -61,27 +62,30 @@ fn apply_anim_dobj_scene_submission(
     }
 }
 
-pub(crate) fn occupy_script_brush_scene(
-    world: Option<Res<crate::prepare::scene::world::WorldScene>>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    runtimes: Query<(&net::CEntity, &net::CEntityRuntime)>,
-    mut gfx_scene: ResMut<HostGfxScene>,
+pub fn occupy_script_brush_scene(
+    frontend: &crate::RenderFrontendState,
+    net: &net::NetState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    let Some(world) = world else {
+    let Some(world) = frontend.world_scene.as_ref() else {
         return;
     };
+    let presented = &net.presented;
+    let slots = &net.centity_slots;
+    let gfx_scene = &mut scene_state.host_gfx_scene;
     let models = world
         .cull
         .as_ref()
         .map(|cull| cull.brush_models.as_slice())
         .unwrap_or(&[]);
     let at_time = presented
-        .as_ref()
-        .and_then(|value| value.snapshot())
+        .snapshot()
         .map(|snapshot| net::ServerTime::from_tick(snapshot.tick).ms())
         .unwrap_or(0);
     let mut live = Vec::new();
-    for (cent, runtime) in &runtimes {
+    for entry in slots.iter_entries() {
+        let cent = &entry.identity;
+        let runtime = &entry.runtime;
         let entnum = u32::from(cent.number());
         let dobj_present = gfx_scene.scene.scene_ent_live(entnum);
         let hidden = !dobj_present

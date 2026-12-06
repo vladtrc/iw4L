@@ -6,7 +6,13 @@ license.workspace = true
 description = "Local film editing, timeline navigation and camera tracks."
 
 [dependencies]
-bevy.workspace = true
+glam.workspace = true
+tracing.workspace = true
+gpu_core.workspace = true
+async-task.workspace = true
+image = { version = "0.25.10", default-features = false, features = ["png"] }
+futures-lite.workspace = true
+assets.workspace = true
 frame.workspace = true
 net.workspace = true
 sim.workspace = true

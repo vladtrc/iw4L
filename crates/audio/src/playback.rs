@@ -1,56 +1,44 @@
-use frame::ScopeApp;
 use std::sync::Arc;
 
-use crate::runtime::AudioRuntime;
 use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
-use bevy::prelude::*;
-use frame::{ClientSet, FxSoundPublished};
-use net::{LastAdoptedSnapshot, SvcLocalSound};
+use frame::FrameState;
+use glam::prelude::*;
+use net::NetState;
 
+use crate::AudioState;
 use crate::clip_store::CueFeedback;
 use crate::cue::CueHandle;
 use crate::cue_execution::CueTrigger;
-use crate::messages::{
-    AliasCommand, BoundWeaponSound, Footstep, LandSound, PlayAlias, SND_ENT_LOCAL, SurfaceSound,
-    ViewmodelNotetracks, WeaponSound,
-};
+use crate::messages::{AliasCommand, PlayAlias, SND_ENT_LOCAL, SurfaceSound};
+use crate::runtime::AudioRuntime;
 use crate::start::{SoundClass, StartDecision, StartDecisions, StartFailure, StartOutcome};
 
-#[derive(Component, Default)]
-pub struct AmbientListener;
-
-#[derive(Resource, Clone)]
+#[derive(Clone)]
 pub struct SoundBank(pub Arc<SoundCatalog>);
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct TrackedCuePlayback<'w> {
-    runtime: Res<'w, AudioRuntime>,
-    feedback: ResMut<'w, CueFeedback>,
+pub(crate) fn trigger_tracked_cue(
+    runtime: &AudioRuntime,
+    feedback: &mut CueFeedback,
+    request: CueTrigger,
+) -> CueHandle {
+    let handle = runtime.trigger_cue(request);
+    feedback.push(CueHandle(handle.0.clone()));
+    handle
 }
 
-impl TrackedCuePlayback<'_> {
-    pub(crate) fn audio_frame(&self) -> u64 {
-        self.runtime.audio_frame()
-    }
-
-    pub(crate) fn trigger(&mut self, request: CueTrigger) -> CueHandle {
-        let handle = self.runtime.trigger_cue(request);
-        self.track(handle)
-    }
-
-    pub(crate) fn trigger_faded(&mut self, request: CueTrigger, frames: u64) -> CueHandle {
-        let handle = self.runtime.trigger_faded_cue(request, frames);
-        self.track(handle)
-    }
-
-    fn track(&mut self, handle: CueHandle) -> CueHandle {
-        self.feedback.push(CueHandle(handle.0.clone()));
-        handle
-    }
+pub(crate) fn trigger_tracked_faded_cue(
+    runtime: &AudioRuntime,
+    feedback: &mut CueFeedback,
+    request: CueTrigger,
+    frames: u64,
+) -> CueHandle {
+    let handle = runtime.trigger_faded_cue(request, frames);
+    feedback.push(CueHandle(handle.0.clone()));
+    handle
 }
 
-#[derive(Resource, Default, Debug)]
+#[derive(Default, Debug)]
 pub struct MissingAliasGaps {
     pub aliases: Vec<String>,
 }
@@ -72,107 +60,44 @@ impl MissingAliasGaps {
     }
 }
 
-pub(crate) struct PlayerSoundPlugin;
-
-impl Plugin for PlayerSoundPlugin {
-    fn build(&self, app: &mut App) {
-        app.add_observer(crate::projectile_loops::stop)
-            .add_observer(crate::flame_loops::stop);
-        app.scoped::<crate::LoadingAudio>(frame::MatchScope::Loading)
-            .init_resource::<crate::clip_store::ResidentClipCache>()
-            .init_resource::<MissingAliasGaps>()
-            .init_resource::<StartDecisions>()
-            .scoped::<CueFeedback>(frame::Timeline::Live)
-            .scoped::<crate::ambient::MapAmbientBooted>(frame::Timeline::Live)
-            .scoped::<crate::ambient::MapSources>(frame::Timeline::Live)
-            .scoped::<crate::script_ambient::ScriptAmbientPlayback>(frame::Timeline::Live)
-            .scoped::<crate::destructible_loops::DestructibleSources>(frame::Timeline::Live)
-            .scoped_message::<crate::FlameFire>(frame::Timeline::Live)
-            .scoped::<crate::ambient::ResidentSoundBank>(frame::MatchScope::Loading)
-            .scoped::<crate::shellshock::ShellshockSources>(frame::Timeline::Live)
-            .scoped::<crate::breath::BreathSources>(frame::Timeline::Live)
-            .scoped::<crate::breath::BreathAudio>(frame::Timeline::Live)
-            .scoped_message::<AliasCommand>(frame::Timeline::Live)
-            .scoped_message::<Footstep>(frame::Timeline::Live)
-            .scoped_message::<WeaponSound>(frame::Timeline::Live)
-            .scoped_message::<BoundWeaponSound>(frame::Timeline::Live)
-            .scoped_message::<ViewmodelNotetracks>(frame::Timeline::Live)
-            .scoped::<crate::entity_events::NotetrackSoundTable>(frame::MatchScope::Live)
-            .scoped_message::<LandSound>(frame::Timeline::Live)
-            .add_systems(
-                Update,
-                play_weapon_sound_messages
-                    .in_set(frame::InMatch)
-                    .in_set(ClientSet::Predict)
-                    .after(frame::OwnerEventsPublished)
-                    .after(crate::backend::publish_audio_context),
-            )
-            .add_systems(
-                Update,
-                (
-                    crate::ambient::boot_map_ambient_once.in_set(frame::InMatch),
-                    crate::script_ambient::update_script_ambient
-                        .in_set(frame::InMatch)
-                        .after(crate::ambient::boot_map_ambient_once),
-                    collect_cue_decisions
-                        .in_set(frame::InMatch)
-                        .after(play_alias_messages)
-                        .before(play_footstep_messages)
-                        .before(play_land_sound_messages),
-                    apply_svc_local_sound
-                        .in_set(frame::InMatch)
-                        .before(play_alias_messages)
-                        .run_if(resource_exists::<LastAdoptedSnapshot>),
-                    crate::shellshock::update_shellshock_tinnitus
-                        .in_set(frame::InMatch)
-                        .before(play_alias_messages),
-                    crate::breath::update
-                        .in_set(frame::InMatch)
-                        .before(play_alias_messages),
-                    play_alias_messages
-                        .in_set(frame::InMatch)
-                        .after(FxSoundPublished),
-                    play_footstep_messages.in_set(frame::InMatch),
-                    crate::entity_events::play_viewmodel_notetrack_messages
-                        .in_set(frame::InMatch)
-                        .before(play_bound_weapon_sounds),
-                    play_bound_weapon_sounds
-                        .in_set(frame::InMatch)
-                        .after(collect_cue_decisions),
-                    play_land_sound_messages.in_set(frame::InMatch),
-                    crate::destructible_loops::update.in_set(frame::InMatch),
-                    crate::projectile_loops::update.in_set(frame::InMatch),
-                    crate::flame_loops::update.in_set(frame::InMatch),
-                )
-                    .in_set(ClientSet::Effects),
-            )
-            .add_systems(
-                PreUpdate,
-                (
-                    crate::ambient::start_sound_bank_compose
-                        .run_if(in_state(frame::MatchScope::Loading)),
-                    crate::ambient::install_sound_bank
-                        .run_if(in_state(frame::MatchScope::Loading))
-                        .after(crate::ambient::start_sound_bank_compose),
-                    crate::entity_events::bind_notetrack_sounds
-                        .in_set(frame::InMatch)
-                        .after(crate::ambient::install_sound_bank),
-                )
-                    .in_set(ClientSet::Load),
-            );
+pub(crate) fn run_playback_effects(
+    frame: &mut FrameState,
+    net: &NetState,
+    audio: &mut AudioState,
+    weapons: Option<&assets::PreparedWeapons>,
+    loading: Option<&assets::LoadingScreen>,
+) {
+    crate::ambient::boot_map_ambient_once(frame, net, audio, loading);
+    if frame.role.runs_client() {
+        apply_svc_local_sound(net, audio);
     }
+    crate::shellshock::update_shellshock_tinnitus(frame, net, audio);
+    crate::breath::update(frame, net, audio, weapons);
+    play_alias_messages(net, audio);
+    collect_cue_decisions(audio);
+    play_footstep_messages(audio);
+    crate::entity_events::play_viewmodel_notetrack_messages(net, audio, weapons);
+    play_bound_weapon_sounds(net, audio);
+    crate::rumble::update(frame, net, audio);
+    crate::destructible_loops::update(net, audio);
+    crate::projectile_loops::update(net, audio, weapons);
+    crate::flame_loops::update(frame, net, audio, weapons);
+    play_land_sound_messages(audio);
+    crate::script_music::update_script_music(net, audio, loading);
+    crate::script_ambient::update_script_ambient(net, audio, loading);
 }
 
-fn apply_svc_local_sound(
-    mut cmds: MessageReader<SvcLocalSound>,
-    adopted: Res<LastAdoptedSnapshot>,
-    announcer: Res<crate::match_voices::AnnouncerRoutes>,
-    mut play: MessageWriter<crate::AliasCommand>,
-) {
-    for cmd in cmds.read() {
-        let Some((namespace, alias, music)) = adopted
+fn apply_svc_local_sound(net: &NetState, audio: &mut AudioState) {
+    for cmd in net.svc_local_sounds.read(&mut audio.svc_local_sound_cursor) {
+        let Some((namespace, alias, music)) = net
+            .last_adopted
             .sound_alias_name(cmd.index)
-            .map(|alias| (announcer.route(alias), announcer.is_music(alias)))
+            .map(|alias| {
+                (
+                    audio.announcer_routes.route(alias),
+                    audio.announcer_routes.is_music(alias),
+                )
+            })
             .map(|((namespace, alias), music)| (namespace, alias.to_owned(), music))
         else {
             diag::warn!(
@@ -187,11 +112,11 @@ fn apply_svc_local_sound(
                 "audio diag: authority_local_sound alias={alias} stop={} index={} server_tick={:?}",
                 cmd.stop,
                 cmd.index,
-                adopted.next().map(|snapshot| snapshot.tick.0)
+                net.last_adopted.next().map(|snapshot| snapshot.tick.0)
             ));
         }
         if cmd.stop {
-            play.write(AliasCommand::Stop {
+            audio.alias_commands.write(AliasCommand::Stop {
                 namespace,
                 alias,
                 snd_ent: Some(SND_ENT_LOCAL),
@@ -205,7 +130,7 @@ fn apply_svc_local_sound(
                 origin_inches: None,
                 snd_ent: Some(SND_ENT_LOCAL),
             };
-            play.write(if music {
+            audio.alias_commands.write(if music {
                 AliasCommand::PlayMusic(sound)
             } else {
                 AliasCommand::Play(sound)
@@ -224,15 +149,12 @@ fn sound_entity(number: Option<u32>, local: sim::ClientId) -> Option<u32> {
     })
 }
 
-fn play_alias_messages(
-    mut events: MessageReader<AliasCommand>,
-    runtime: Res<AudioRuntime>,
-    mut pending: ResMut<CueFeedback>,
-    mut decisions: ResMut<StartDecisions>,
-    bank: Option<Res<SoundBank>>,
-    local: Res<net::LocalPresentClient>,
-) {
-    for command in events.read() {
+fn play_alias_messages(net: &NetState, audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    let local = net.local_present_client.0;
+    for command in audio.alias_commands.read(&mut audio.alias_cursor) {
         let (event, pitch_scale, class) = match command {
             AliasCommand::StopEntityChannel { snd_ent, channel } => {
                 runtime.stop_emitter_channel(*snd_ent, *channel);
@@ -252,22 +174,22 @@ fn play_alias_messages(
                 alias,
                 snd_ent,
             } => {
-                let snd_ent = sound_entity(*snd_ent, local.0);
+                let snd_ent = sound_entity(*snd_ent, local);
                 runtime.stop_cue(*namespace, alias, snd_ent);
                 continue;
             }
         };
-        let Some(bank) = bank.as_ref() else {
+        let Some(bank) = audio.sound_bank.as_ref() else {
             drop_without_bank(
                 std::iter::once((event.alias.as_str(), event.event)),
-                &mut decisions,
+                &mut audio.start_decisions,
             );
             continue;
         };
         play_oneshot_recorded(
-            &runtime,
-            &mut pending,
-            &mut decisions,
+            runtime,
+            &mut audio.cue_feedback,
+            &mut audio.start_decisions,
             crate::cue_execution::CueTrigger {
                 force_master: matches!(command, AliasCommand::PlayAsMaster(_)),
                 event: event.event,
@@ -276,7 +198,7 @@ fn play_alias_messages(
                 alias: event.alias.clone(),
                 bound: None,
                 origin_inches: event.origin_inches,
-                emitter: sound_entity(event.snd_ent, local.0),
+                emitter: sound_entity(event.snd_ent, local),
                 class,
                 pitch_scale,
                 volume_scale: 1.0,
@@ -286,52 +208,55 @@ fn play_alias_messages(
     }
 }
 
-fn play_footstep_messages(
-    mut events: MessageReader<Footstep>,
-    runtime: Res<AudioRuntime>,
-    mut gaps: ResMut<MissingAliasGaps>,
-    mut pending: ResMut<CueFeedback>,
-    mut decisions: ResMut<StartDecisions>,
-    bank: Option<Res<SoundBank>>,
-) {
-    let Some(bank) = bank else {
+fn play_footstep_messages(audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    let Some(bank) = audio.sound_bank.as_ref() else {
         drop_without_bank(
-            events.read().map(|e| (e.sound.alias, e.sound.event)),
-            &mut decisions,
+            audio
+                .footsteps
+                .read(&mut audio.footstep_cursor)
+                .map(|e| (e.sound.alias, e.sound.event)),
+            &mut audio.start_decisions,
         );
         return;
     };
-    for message in events.read() {
+    for message in audio.footsteps.read(&mut audio.footstep_cursor) {
         let event = &message.sound;
-        let outcome =
-            play_surface_alias_chain(&bank.0, event, &runtime, &mut pending, &mut decisions);
+        let outcome = play_surface_alias_chain(
+            &bank.0,
+            event,
+            runtime,
+            &mut audio.cue_feedback,
+            &mut audio.start_decisions,
+        );
         if outcome.allows_binding_fallback() {
-            gaps.record(event.alias);
-            gaps.record(event.fallback);
+            audio.missing_alias_gaps.record(event.alias);
+            audio.missing_alias_gaps.record(event.fallback);
         }
     }
 }
 
-fn play_weapon_sound_messages(
-    mut events: MessageReader<WeaponSound>,
-    runtime: Res<AudioRuntime>,
-    mut gaps: ResMut<MissingAliasGaps>,
-    mut pending: ResMut<CueFeedback>,
-    mut decisions: ResMut<StartDecisions>,
-    bank: Option<Res<SoundBank>>,
-) {
-    let Some(bank) = bank else {
+pub(crate) fn play_weapon_sound_messages(audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    let Some(bank) = audio.sound_bank.as_ref() else {
         drop_without_bank(
-            events.read().map(|e| (e.alias.as_str(), e.event)),
-            &mut decisions,
+            audio
+                .weapon_sounds
+                .read(&mut audio.weapon_sound_cursor)
+                .map(|e| (e.alias.as_str(), e.event)),
+            &mut audio.start_decisions,
         );
         return;
     };
-    for event in events.read() {
+    for event in audio.weapon_sounds.read(&mut audio.weapon_sound_cursor) {
         let outcome = play_oneshot_recorded(
-            &runtime,
-            &mut pending,
-            &mut decisions,
+            runtime,
+            &mut audio.cue_feedback,
+            &mut audio.start_decisions,
             crate::cue_execution::CueTrigger {
                 force_master: false,
                 event: event.event,
@@ -348,25 +273,27 @@ fn play_weapon_sound_messages(
             },
         );
         if outcome.allows_binding_fallback() {
-            gaps.record(&event.alias);
+            audio.missing_alias_gaps.record(&event.alias);
         }
     }
 }
 
-fn play_bound_weapon_sounds(
-    mut events: MessageReader<BoundWeaponSound>,
-    runtime: Res<AudioRuntime>,
-    mut gaps: ResMut<MissingAliasGaps>,
-    mut pending: ResMut<CueFeedback>,
-    mut decisions: ResMut<StartDecisions>,
-    bank: Option<Res<SoundBank>>,
-    local: Res<net::LocalPresentClient>,
-) {
-    let Some(bank) = bank else {
-        for _ in events.read() {}
+fn play_bound_weapon_sounds(net: &NetState, audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
         return;
     };
-    for event in events.read() {
+    let Some(bank) = audio.sound_bank.as_ref() else {
+        for _ in audio
+            .bound_weapon_sounds
+            .read(&mut audio.bound_weapon_sound_cursor)
+        {}
+        return;
+    };
+    let local = net.local_present_client.0;
+    for event in audio
+        .bound_weapon_sounds
+        .read(&mut audio.bound_weapon_sound_cursor)
+    {
         if event.bank_revision != bank.0.revision() {
             continue;
         }
@@ -377,9 +304,9 @@ fn play_bound_weapon_sounds(
             continue;
         };
         let outcome = play_oneshot_recorded(
-            &runtime,
-            &mut pending,
-            &mut decisions,
+            runtime,
+            &mut audio.cue_feedback,
+            &mut audio.start_decisions,
             crate::cue_execution::CueTrigger {
                 force_master: false,
                 event: event.event,
@@ -388,7 +315,7 @@ fn play_bound_weapon_sounds(
                 alias: alias.to_owned(),
                 bound: Some(event.index),
                 origin_inches: event.origin_inches,
-                emitter: sound_entity(event.snd_ent, local.0),
+                emitter: sound_entity(event.snd_ent, local),
                 class: SoundClass::Weapon,
                 pitch_scale: 1.0,
                 volume_scale: event.volume_scale,
@@ -396,33 +323,37 @@ fn play_bound_weapon_sounds(
             },
         );
         if outcome.allows_binding_fallback() {
-            gaps.record(alias);
+            audio.missing_alias_gaps.record(alias);
         }
     }
 }
 
-fn play_land_sound_messages(
-    mut events: MessageReader<LandSound>,
-    runtime: Res<AudioRuntime>,
-    mut gaps: ResMut<MissingAliasGaps>,
-    mut pending: ResMut<CueFeedback>,
-    mut decisions: ResMut<StartDecisions>,
-    bank: Option<Res<SoundBank>>,
-) {
-    let Some(bank) = bank else {
+fn play_land_sound_messages(audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    let Some(bank) = audio.sound_bank.as_ref() else {
         drop_without_bank(
-            events.read().map(|e| (e.sound.alias, e.sound.event)),
-            &mut decisions,
+            audio
+                .land_sounds
+                .read(&mut audio.land_sound_cursor)
+                .map(|e| (e.sound.alias, e.sound.event)),
+            &mut audio.start_decisions,
         );
         return;
     };
-    for message in events.read() {
+    for message in audio.land_sounds.read(&mut audio.land_sound_cursor) {
         let event = &message.sound;
-        let outcome =
-            play_surface_alias_chain(&bank.0, event, &runtime, &mut pending, &mut decisions);
+        let outcome = play_surface_alias_chain(
+            &bank.0,
+            event,
+            runtime,
+            &mut audio.cue_feedback,
+            &mut audio.start_decisions,
+        );
         if outcome.allows_binding_fallback() {
-            gaps.record(event.alias);
-            gaps.record(event.fallback);
+            audio.missing_alias_gaps.record(event.alias);
+            audio.missing_alias_gaps.record(event.fallback);
         }
     }
 }
@@ -508,12 +439,8 @@ pub fn world_oneshot_channel_gains(
     )
 }
 
-fn collect_cue_decisions(
-    mut pending: ResMut<CueFeedback>,
-    mut decisions: ResMut<StartDecisions>,
-    mut gaps: ResMut<MissingAliasGaps>,
-) {
-    pending.cues.retain(|entry| {
+fn collect_cue_decisions(audio: &mut AudioState) {
+    audio.cue_feedback.cues.retain(|entry| {
         let Some(decision) = entry.handle.completion() else {
             return true;
         };
@@ -526,9 +453,9 @@ fn collect_cue_decisions(
             decision.detail
         );
         if decision.outcome.allows_binding_fallback() {
-            gaps.record(&decision.alias);
+            audio.missing_alias_gaps.record(&decision.alias);
         }
-        decisions.record(decision);
+        audio.start_decisions.record(decision);
         false
     });
 }

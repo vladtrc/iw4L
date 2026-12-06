@@ -1,4 +1,3 @@
-use bevy::prelude::*;
 use render_fx::{FxMarkDvars, HostFxSystem};
 
 use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
@@ -26,12 +25,12 @@ pub(crate) fn register_fx_mark_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_fx_mark_commands(
-    mut events: MessageReader<ConsoleCommand>,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
-    mut dvars: ResMut<FxMarkDvars>,
-    host: Option<Res<HostFxSystem>>,
+    commands: &[ConsoleCommand],
+    console: &mut ConsoleState,
+    settings: &ConsoleSettings,
+    line: &mut ConsoleLine,
+    dvars: &mut FxMarkDvars,
+    host: &HostFxSystem,
 ) {
     let capacity = settings.log_capacity;
     let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
@@ -40,7 +39,7 @@ pub(crate) fn route_fx_mark_commands(
         console.echo(msg, capacity);
     };
 
-    for cmd in events.read() {
+    for cmd in commands {
         let slot = match cmd.name.as_str() {
             "fx_marks" => &mut dvars.fx_marks,
             "fx_marks_smodels" => &mut dvars.fx_marks_smodels,
@@ -51,35 +50,20 @@ pub(crate) fn route_fx_mark_commands(
         match cmd.args.as_slice() {
             [] => {
                 let mut msg = format_mark_value(cmd.name.as_str(), *slot);
-                if cmd.name == "fx_mark_profile"
-                    && *slot
-                    && let Some(host) = host.as_ref()
-                {
+                if cmd.name == "fx_mark_profile" && *slot {
                     msg.push(' ');
                     msg.push_str(&host.0.mark_profile_line());
                 }
-                echo(msg, &mut console, &mut line);
+                echo(msg, console, line);
             }
             [arg] => match parse_01(arg) {
                 Some(v) => {
                     *slot = v;
-                    echo(
-                        format_mark_value(cmd.name.as_str(), v),
-                        &mut console,
-                        &mut line,
-                    );
+                    echo(format_mark_value(cmd.name.as_str(), v), console, line);
                 }
-                None => echo(
-                    format!("usage: {} [0|1]", cmd.name),
-                    &mut console,
-                    &mut line,
-                ),
+                None => echo(format!("usage: {} [0|1]", cmd.name), console, line),
             },
-            _ => echo(
-                format!("usage: {} [0|1]", cmd.name),
-                &mut console,
-                &mut line,
-            ),
+            _ => echo(format!("usage: {} [0|1]", cmd.name), console, line),
         }
     }
 }

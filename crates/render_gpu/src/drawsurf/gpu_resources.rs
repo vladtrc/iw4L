@@ -1,13 +1,3 @@
-use bevy::asset::AssetId;
-use bevy::platform::collections::HashMap;
-use bevy::prelude::*;
-use bevy::render::render_asset::{ExtractedAssets, RenderAssets};
-use bevy::render::render_resource::{
-    AddressMode, Buffer, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureView,
-    TextureViewDimension, TextureViewId,
-};
-use bevy::render::renderer::{RenderDevice, RenderQueue};
-use bevy::render::texture::GpuImage;
 use d3d9_state::{
     AddressMode as D3dAddressMode, DecodedSamplerState, SamplerDecodeError, TextureFilter,
 };
@@ -16,76 +6,33 @@ use render_material::{
     ExecutablePassView, MaterialGenerationId, RuntimeImageId, SamplerSource,
     SamplerTextureDimension,
 };
+use render_contracts::NativeDevice;
+use wgpu::TextureView;
+use wgpu::{AddressMode, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureViewDimension};
 
 use super::AdmittedExactPort;
 
-pub use assets::image_handles::{
+pub use render_contracts::image_handles::{
     RuntimeImageHandles, RuntimeImageHandlesData, RuntimeLightmapHandles,
 };
 
-pub const LENS_VIEW_SIGNATURE: (bevy::render::render_resource::TextureFormat, u32) =
-    (bevy::render::render_resource::TextureFormat::Rgba8Unorm, 1);
+pub const LENS_VIEW_SIGNATURE: (wgpu::TextureFormat, u32) = (wgpu::TextureFormat::Rgba8Unorm, 1);
 
-#[derive(Resource, Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct ColourWorkingSet {
     pub hits: u32,
 
     pub pipeline_not_ready: u32,
 }
 
-#[derive(Resource, Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct WorldPipelineWarmup {
     pub initialized: bool,
     pub total: u32,
     pub ready: u32,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
-pub struct GpuSubmitReady {
-    pub warm_pipelines: bool,
-
-    pub overlay_gpu_wait: bool,
-    pub pipeline_world_materials: std::sync::Arc<std::collections::HashSet<u16>>,
-    pub pipeline_smodel_materials: std::sync::Arc<std::collections::HashSet<u16>>,
-    pub pipeline_demand_revision: u64,
-}
-
-pub const UPLOAD_GRANULE: usize = 64 * 1024;
-
-pub fn padded_upload_len(len: usize) -> usize {
-    len.next_multiple_of(UPLOAD_GRANULE)
-}
-
-pub fn write_buffer_padded(queue: &RenderQueue, buffer: &Buffer, bytes: &[u8]) {
-    let Some(size) = std::num::NonZeroU64::new(padded_upload_len(bytes.len()) as u64) else {
-        return;
-    };
-    let mut view = queue
-        .write_buffer_with(buffer, 0, size)
-        .expect("padded upload fits its buffer");
-    view.slice(..bytes.len()).copy_from_slice(bytes);
-    view.slice(bytes.len()..).fill(0);
-}
-
-pub fn write_buffer_range(queue: &RenderQueue, buffer: &Buffer, offset: u64, bytes: &[u8]) {
-    let Some(size) = std::num::NonZeroU64::new(bytes.len() as u64) else {
-        return;
-    };
-    debug_assert_eq!(
-        offset % 4,
-        0,
-        "constant arena range offset is 4-byte aligned"
-    );
-    debug_assert_eq!(
-        bytes.len() % 4,
-        0,
-        "constant arena range length is 4-byte aligned"
-    );
-    let mut view = queue
-        .write_buffer_with(buffer, offset, size)
-        .expect("range upload fits its buffer");
-    view.copy_from_slice(bytes);
-}
+pub use gpu_core::{UPLOAD_GRANULE, padded_upload_len, write_buffer_padded, write_buffer_range};
 
 pub fn require_image_generation(
     expected: MaterialGenerationId,
@@ -101,7 +48,7 @@ pub fn require_image_generation(
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ExtractedRuntimeImageHandles {
     pub handles: RuntimeImageHandles,
 }
@@ -114,26 +61,24 @@ impl std::ops::Deref for ExtractedRuntimeImageHandles {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeUploadedLightmapViews {
     pub primary: Result<TextureView, UploadedViewRefusal>,
     pub secondary: Result<TextureView, UploadedViewRefusal>,
     pub secondary_b: Result<TextureView, UploadedViewRefusal>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UploadedTextureView {
     pub view: TextureView,
     pub dimension: TextureViewDimension,
 }
 
-#[derive(Resource, Clone, Default)]
+#[derive(Clone, Default)]
 pub struct RuntimeUploadedImageRegistry {
     source_handles: Option<RuntimeImageHandles>,
-    device: Option<RenderDevice>,
+    device: Option<wgpu::Device>,
     pub device_generation: u64,
-    slot_index: UploadedSlotIndex,
-    pending: UploadedPending,
     pub generation_id: MaterialGenerationId,
 
     views_revision: u64,
@@ -165,18 +110,10 @@ pub(crate) enum ViewChange {
 }
 
 impl ViewChange {
-    fn merge(self, other: Self) -> Self {
-        match (self, other) {
-            (Self::Replaced, _) | (_, Self::Replaced) => Self::Replaced,
-            (Self::Published, _) | (_, Self::Published) => Self::Published,
-            _ => Self::None,
-        }
-    }
-
-    fn of_view(before: Option<TextureViewId>, after: Option<TextureViewId>) -> Self {
+    fn of_view(before: Option<TextureView>, after: Option<TextureView>) -> Self {
         match (before, after) {
             (a, b) if a == b => Self::None,
-            (Some(_), Some(_)) => Self::Replaced,
+            (Some(_), _) => Self::Replaced,
             _ => Self::Published,
         }
     }
@@ -212,10 +149,10 @@ impl RuntimeUploadedImageRegistry {
         let change = {
             let slot = select(self);
             let before = match slot.as_ref() {
-                Some(Ok(view)) => Some(view.id()),
+                Some(Ok(view)) => Some(view.clone()),
                 _ => None,
             };
-            let after = view.as_ref().map(TextureView::id);
+            let after = view.clone();
             *slot = view.map(Ok);
             ViewChange::of_view(before, after)
         };
@@ -237,60 +174,16 @@ pub enum UploadedViewRefusal {
     },
 }
 
-#[derive(Clone, Debug, Default)]
-struct UploadedSlotIndex {
-    material: HashMap<AssetId<Image>, Vec<u32>>,
-    probes: HashMap<AssetId<Image>, Vec<u32>>,
-    lightmaps: HashMap<AssetId<Image>, Vec<(u32, u8)>>,
-    model_lighting: Option<AssetId<Image>>,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct UploadedPending {
-    material: Vec<u32>,
-    probes: Vec<u32>,
-    lightmaps: Vec<(u32, u8)>,
-    model_lighting: bool,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum UploadedRefresh {
-    None,
-    Slots(UploadedRefreshSlots),
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct UploadedRefreshSlots {
-    material: Vec<u32>,
-    probes: Vec<u32>,
-    lightmaps: Vec<(u32, u8)>,
-    model_lighting: bool,
-}
-
 pub(crate) fn prepare_uploaded_image_registry(
-    device: Res<RenderDevice>,
-    handles: Option<Res<ExtractedRuntimeImageHandles>>,
-    gpu_images: Res<RenderAssets<GpuImage>>,
-    extracted: Option<Res<ExtractedAssets<GpuImage>>>,
-    mut registry: ResMut<RuntimeUploadedImageRegistry>,
+    device: &NativeDevice,
+    handles: Option<&ExtractedRuntimeImageHandles>,
+    registry: &mut RuntimeUploadedImageRegistry,
 ) {
-    if registry
-        .device
-        .as_ref()
-        .is_none_or(|previous| previous.wgpu_device() != device.wgpu_device())
-    {
-        let generation = registry
-            .device_generation
-            .checked_add(1)
-            .expect("image device generation exhausted");
-        let views = registry
-            .views_revision
-            .checked_add(1)
-            .expect("image view revision exhausted");
-        let replaced = registry
-            .replaced_revision
-            .checked_add(1)
-            .expect("image allocation revision exhausted");
+    let device = device.wgpu_device();
+    if registry.device.as_ref() != Some(device) {
+        let generation = registry.device_generation.wrapping_add(1);
+        let views = registry.views_revision.wrapping_add(1);
+        let replaced = registry.replaced_revision.wrapping_add(1);
         *registry = RuntimeUploadedImageRegistry::default();
         registry.device = Some(device.clone());
         registry.device_generation = generation;
@@ -298,600 +191,125 @@ pub(crate) fn prepare_uploaded_image_registry(
         registry.replaced_revision = replaced;
     }
     let Some(handles) = handles else {
-        if registry.source_handles.is_none() {
-            return;
+        if registry.source_handles.is_some() {
+            let (views, replaced, generation) = (
+                registry.views_revision,
+                registry.replaced_revision,
+                registry.device_generation,
+            );
+            *registry = RuntimeUploadedImageRegistry::default();
+            registry.device = Some(device.clone());
+            registry.device_generation = generation;
+            registry.views_revision = views.wrapping_add(1);
+            registry.replaced_revision = replaced.wrapping_add(1);
         }
-        let (views, replaced) = (registry.views_revision, registry.replaced_revision);
-        let generation = registry.device_generation;
-        *registry = RuntimeUploadedImageRegistry::default();
-        registry.device = Some(device.clone());
-        registry.device_generation = generation;
-        registry.views_revision = views.wrapping_add(1);
-        registry.replaced_revision = replaced.wrapping_add(1);
         return;
     };
-    let source_unchanged = registry
+    if registry
         .source_handles
         .as_ref()
-        .is_some_and(|retained| retained.ptr_eq(&handles.handles));
-    if !source_unchanged {
-        registry.source_handles = Some(handles.handles.clone());
-        registry.slot_index = UploadedSlotIndex::from_handles(&handles.handles);
-        registry.generation_id = handles.generation_id;
-        let change = refresh_all_uploaded_slots(&mut registry, &handles, &gpu_images);
-        registry.note(change);
-        registry.pending = uploaded_pending_from_registry(&registry);
-        return;
-    }
-
-    let plan = match extracted.as_ref() {
-        Some(extracted) => uploaded_refresh_plan(
-            extracted
-                .added
-                .iter()
-                .copied()
-                .chain(extracted.modified.iter().copied())
-                .chain(extracted.removed.iter().copied()),
-            &registry.pending,
-            &registry.slot_index,
-        ),
-        None => uploaded_refresh_plan(core::iter::empty(), &registry.pending, &registry.slot_index),
-    };
-    match plan {
-        UploadedRefresh::None => {}
-        UploadedRefresh::Slots(slots) => {
-            let change = refresh_uploaded_slots(&mut registry, &handles, &gpu_images, &slots);
-            registry.note(change);
-            retarget_uploaded_pending(&mut registry, &slots);
-        }
-    }
-}
-
-impl UploadedSlotIndex {
-    fn from_handles(handles: &RuntimeImageHandlesData) -> Self {
-        let mut index = Self::default();
-        for (slot, handle) in handles.material_images.iter().enumerate() {
-            if let Some(handle) = handle {
-                index
-                    .material
-                    .entry(handle.id())
-                    .or_default()
-                    .push(slot as u32);
-            }
-        }
-        for (slot, handle) in handles.reflection_probes.iter().enumerate() {
-            if let Some(handle) = handle {
-                index
-                    .probes
-                    .entry(handle.id())
-                    .or_default()
-                    .push(slot as u32);
-            }
-        }
-        for (slot, page) in handles.lightmaps.iter().enumerate() {
-            let Some(page) = page else {
-                continue;
-            };
-            let slot = slot as u32;
-            for (plane, handle) in [
-                (0u8, page.primary.as_ref()),
-                (1, page.secondary.as_ref()),
-                (2, page.secondary_b.as_ref()),
-            ] {
-                if let Some(handle) = handle {
-                    index
-                        .lightmaps
-                        .entry(handle.id())
-                        .or_default()
-                        .push((slot, plane));
-                }
-            }
-        }
-        index.model_lighting = handles.model_lighting.as_ref().map(Handle::id);
-        index
-    }
-}
-
-fn uploaded_refresh_plan(
-    changed: impl IntoIterator<Item = AssetId<Image>>,
-    pending: &UploadedPending,
-    index: &UploadedSlotIndex,
-) -> UploadedRefresh {
-    let mut slots = UploadedRefreshSlots {
-        material: pending.material.clone(),
-        probes: pending.probes.clone(),
-        lightmaps: pending.lightmaps.clone(),
-        model_lighting: pending.model_lighting,
-    };
-    for id in changed {
-        if let Some(owned) = index.material.get(&id) {
-            for &slot in owned {
-                push_unique_u32(&mut slots.material, slot);
-            }
-        }
-        if let Some(owned) = index.probes.get(&id) {
-            for &slot in owned {
-                push_unique_u32(&mut slots.probes, slot);
-            }
-        }
-        if let Some(owned) = index.lightmaps.get(&id) {
-            for &key in owned {
-                push_unique_lightmap(&mut slots.lightmaps, key);
-            }
-        }
-        if index.model_lighting == Some(id) {
-            slots.model_lighting = true;
-        }
-    }
-    if slots.material.is_empty()
-        && slots.probes.is_empty()
-        && slots.lightmaps.is_empty()
-        && !slots.model_lighting
+        .is_none_or(|previous| !previous.ptr_eq(&handles.handles))
     {
-        UploadedRefresh::None
-    } else {
-        UploadedRefresh::Slots(slots)
-    }
-}
-
-fn push_unique_u32(out: &mut Vec<u32>, slot: u32) {
-    if !out.contains(&slot) {
-        out.push(slot);
-    }
-}
-
-fn push_unique_lightmap(out: &mut Vec<(u32, u8)>, key: (u32, u8)) {
-    if !out.contains(&key) {
-        out.push(key);
-    }
-}
-
-fn refresh_all_uploaded_slots(
-    registry: &mut RuntimeUploadedImageRegistry,
-    handles: &RuntimeImageHandlesData,
-    gpu_images: &RenderAssets<GpuImage>,
-) -> ViewChange {
-    let mut change = if registry.material_images.len() != handles.material_images.len()
-        || registry.reflection_probes.len() != handles.reflection_probes.len()
-        || registry.lightmaps.len() != handles.lightmaps.len()
-    {
-        ViewChange::Published
-    } else {
-        ViewChange::None
-    };
-    registry
-        .material_images
-        .resize_with(handles.material_images.len(), || None);
-    for (slot, handle) in registry
-        .material_images
-        .iter_mut()
-        .zip(&handles.material_images)
-    {
-        change = change.merge(refresh_native_view(slot, handle.as_ref(), gpu_images));
-    }
-    registry
-        .reflection_probes
-        .resize_with(handles.reflection_probes.len(), || None);
-    for (index, (slot, handle)) in registry
-        .reflection_probes
-        .iter_mut()
-        .zip(&handles.reflection_probes)
-        .enumerate()
-    {
-        if let Some(handle) = handle {
-            log_uploaded_probe_once(gpu_images, handle, index);
-        }
-        change = change.merge(refresh_view(
-            slot,
-            handle.as_ref(),
-            gpu_images,
-            TextureViewDimension::Cube,
-        ));
-    }
-    registry
-        .lightmaps
-        .resize_with(handles.lightmaps.len(), || None);
-    for (slot, page) in registry.lightmaps.iter_mut().zip(&handles.lightmaps) {
-        change = change.merge(refresh_lightmap_page(slot, page.as_ref(), gpu_images));
-    }
-    change.merge(refresh_view(
-        &mut registry.model_lighting,
-        handles.model_lighting.as_ref(),
-        gpu_images,
-        TextureViewDimension::D3,
-    ))
-}
-
-fn refresh_uploaded_slots(
-    registry: &mut RuntimeUploadedImageRegistry,
-    handles: &RuntimeImageHandlesData,
-    gpu_images: &RenderAssets<GpuImage>,
-    slots: &UploadedRefreshSlots,
-) -> ViewChange {
-    let mut change = ViewChange::None;
-    for &slot in &slots.material {
-        let Some(dst) = registry.material_images.get_mut(slot as usize) else {
-            continue;
-        };
-        change = change.merge(refresh_native_view(
-            dst,
-            handles
-                .material_images
-                .get(slot as usize)
-                .and_then(Option::as_ref),
-            gpu_images,
-        ));
-    }
-    for &slot in &slots.probes {
-        let Some(dst) = registry.reflection_probes.get_mut(slot as usize) else {
-            continue;
-        };
-        let handle = handles
-            .reflection_probes
-            .get(slot as usize)
-            .and_then(Option::as_ref);
-        if let Some(handle) = handle {
-            log_uploaded_probe_once(gpu_images, handle, slot as usize);
-        }
-        change = change.merge(refresh_view(
-            dst,
-            handle,
-            gpu_images,
-            TextureViewDimension::Cube,
-        ));
-    }
-    for &(slot, plane) in &slots.lightmaps {
-        let Some(page) = handles.lightmaps.get(slot as usize) else {
-            continue;
-        };
-        let Some(page) = page else {
-            if let Some(dst) = registry.lightmaps.get_mut(slot as usize) {
-                change = change.merge(refresh_lightmap_page(dst, None, gpu_images));
-            }
-            continue;
-        };
-        if registry
-            .lightmaps
-            .get(slot as usize)
-            .is_some_and(Option::is_none)
-        {
-            change = change.merge(ViewChange::Published);
-        }
-        let Some(views) = registry.lightmaps.get_mut(slot as usize).map(|slot| {
-            slot.get_or_insert_with(|| RuntimeUploadedLightmapViews {
-                primary: Err(UploadedViewRefusal::ExactImageNotRetained),
-                secondary: Err(UploadedViewRefusal::ExactImageNotRetained),
-                secondary_b: Err(UploadedViewRefusal::ExactImageNotRetained),
+        let material_images = handles
+            .material_images
+            .iter()
+            .map(|slot| {
+                slot.as_ref().map(|image| {
+                    if !image.belongs_to(device) {
+                        Err(UploadedViewRefusal::UploadPending)
+                    } else {
+                        Ok(UploadedTextureView {
+                            view: image.view.clone(),
+                            dimension: image.dimension,
+                        })
+                    }
+                })
             })
-        }) else {
-            continue;
+            .collect::<Vec<_>>();
+        let reflection_probes = handles
+            .reflection_probes
+            .iter()
+            .map(|slot| {
+                slot.as_ref().map(|image| {
+                    checked_native_view(Some(image), device, TextureViewDimension::Cube)
+                })
+            })
+            .collect::<Vec<_>>();
+        let lightmaps = handles
+            .lightmaps
+            .iter()
+            .map(|slot| {
+                slot.as_ref().map(|page| RuntimeUploadedLightmapViews {
+                    primary: checked_native_view(
+                        page.primary.as_ref(),
+                        device,
+                        TextureViewDimension::D2,
+                    ),
+                    secondary: checked_native_view(
+                        page.secondary.as_ref(),
+                        device,
+                        TextureViewDimension::D2,
+                    ),
+                    secondary_b: checked_native_view(
+                        page.secondary_b.as_ref(),
+                        device,
+                        TextureViewDimension::D2,
+                    ),
+                })
+            })
+            .collect::<Vec<_>>();
+        let changed = registry.material_images != material_images
+            || registry.reflection_probes != reflection_probes
+            || registry.lightmaps != lightmaps;
+        if changed {
+            let change = if registry.source_handles.is_some() {
+                ViewChange::Replaced
+            } else {
+                ViewChange::Published
+            };
+            registry.material_images = material_images;
+            registry.reflection_probes = reflection_probes;
+            registry.lightmaps = lightmaps;
+            registry.note(change);
+        }
+        registry.source_handles = Some(handles.handles.clone());
+        registry.generation_id = handles.generation_id;
+    }
+
+    let atlas = handles
+        .model_lighting
+        .as_ref()
+        .map(|handle| checked_native_view(Some(handle), device, TextureViewDimension::D3));
+    if registry.model_lighting != atlas {
+        let change = if registry.model_lighting.as_ref().is_some_and(Result::is_ok) {
+            ViewChange::Replaced
+        } else {
+            ViewChange::Published
         };
-        change = change.merge(match plane {
-            0 => refresh_required_view(
-                &mut views.primary,
-                page.primary.as_ref(),
-                gpu_images,
-                TextureViewDimension::D2,
-            ),
-            1 => refresh_required_view(
-                &mut views.secondary,
-                page.secondary.as_ref(),
-                gpu_images,
-                TextureViewDimension::D2,
-            ),
-            _ => refresh_required_view(
-                &mut views.secondary_b,
-                page.secondary_b.as_ref(),
-                gpu_images,
-                TextureViewDimension::D2,
-            ),
+        registry.model_lighting = atlas;
+        registry.note(change);
+    }
+}
+
+fn checked_native_view(
+    handle: Option<&render_contracts::TextureHandle>,
+    device: &wgpu::Device,
+    expected: TextureViewDimension,
+) -> Result<TextureView, UploadedViewRefusal> {
+    let image = handle.ok_or(UploadedViewRefusal::ExactImageNotRetained)?;
+    if !image.belongs_to(device) {
+        return Err(UploadedViewRefusal::UploadPending);
+    }
+    if image.dimension != expected {
+        return Err(UploadedViewRefusal::DimensionMismatch {
+            expected,
+            actual: image.dimension,
         });
     }
-    if slots.model_lighting {
-        change = change.merge(refresh_view(
-            &mut registry.model_lighting,
-            handles.model_lighting.as_ref(),
-            gpu_images,
-            TextureViewDimension::D3,
-        ));
-    }
-    change
+    Ok(image.view.clone())
 }
 
-fn refresh_lightmap_page(
-    slot: &mut Option<RuntimeUploadedLightmapViews>,
-    page: Option<&RuntimeLightmapHandles>,
-    gpu_images: &RenderAssets<GpuImage>,
-) -> ViewChange {
-    let Some(page) = page else {
-        return match slot.take() {
-            Some(_) => ViewChange::Published,
-            None => ViewChange::None,
-        };
-    };
-    let mut change = if slot.is_none() {
-        ViewChange::Published
-    } else {
-        ViewChange::None
-    };
-    let views = slot.get_or_insert_with(|| RuntimeUploadedLightmapViews {
-        primary: Err(UploadedViewRefusal::ExactImageNotRetained),
-        secondary: Err(UploadedViewRefusal::ExactImageNotRetained),
-        secondary_b: Err(UploadedViewRefusal::ExactImageNotRetained),
-    });
-    change = change.merge(refresh_required_view(
-        &mut views.primary,
-        page.primary.as_ref(),
-        gpu_images,
-        TextureViewDimension::D2,
-    ));
-    change = change.merge(refresh_required_view(
-        &mut views.secondary,
-        page.secondary.as_ref(),
-        gpu_images,
-        TextureViewDimension::D2,
-    ));
-    change.merge(refresh_required_view(
-        &mut views.secondary_b,
-        page.secondary_b.as_ref(),
-        gpu_images,
-        TextureViewDimension::D2,
-    ))
-}
-
-fn uploaded_pending_from_registry(registry: &RuntimeUploadedImageRegistry) -> UploadedPending {
-    let mut pending = UploadedPending::default();
-    for (slot, view) in registry.material_images.iter().enumerate() {
-        if material_slot_pending(view) {
-            pending.material.push(slot as u32);
-        }
-    }
-    for (slot, view) in registry.reflection_probes.iter().enumerate() {
-        if probe_slot_pending(view) {
-            pending.probes.push(slot as u32);
-        }
-    }
-    for (slot, page) in registry.lightmaps.iter().enumerate() {
-        let Some(page) = page else {
-            continue;
-        };
-        if matches!(page.primary, Err(UploadedViewRefusal::UploadPending)) {
-            pending.lightmaps.push((slot as u32, 0));
-        }
-        if matches!(page.secondary, Err(UploadedViewRefusal::UploadPending)) {
-            pending.lightmaps.push((slot as u32, 1));
-        }
-        if matches!(page.secondary_b, Err(UploadedViewRefusal::UploadPending)) {
-            pending.lightmaps.push((slot as u32, 2));
-        }
-    }
-    pending.model_lighting = matches!(
-        registry.model_lighting,
-        Some(Err(UploadedViewRefusal::UploadPending))
-    );
-    pending
-}
-
-fn retarget_uploaded_pending(
-    registry: &mut RuntimeUploadedImageRegistry,
-    slots: &UploadedRefreshSlots,
-) {
-    registry.pending.material.retain(|&slot| {
-        material_slot_pending(registry.material_images.get(slot as usize).unwrap_or(&None))
-    });
-    registry.pending.probes.retain(|&slot| {
-        probe_slot_pending(
-            registry
-                .reflection_probes
-                .get(slot as usize)
-                .unwrap_or(&None),
-        )
-    });
-    registry.pending.lightmaps.retain(|&(slot, plane)| {
-        lightmap_plane_pending(
-            registry
-                .lightmaps
-                .get(slot as usize)
-                .and_then(|page| page.as_ref()),
-            plane,
-        )
-    });
-    registry.pending.model_lighting = matches!(
-        registry.model_lighting,
-        Some(Err(UploadedViewRefusal::UploadPending))
-    );
-    for &slot in &slots.material {
-        if material_slot_pending(registry.material_images.get(slot as usize).unwrap_or(&None)) {
-            push_unique_u32(&mut registry.pending.material, slot);
-        }
-    }
-    for &slot in &slots.probes {
-        if probe_slot_pending(
-            registry
-                .reflection_probes
-                .get(slot as usize)
-                .unwrap_or(&None),
-        ) {
-            push_unique_u32(&mut registry.pending.probes, slot);
-        }
-    }
-    for &key in &slots.lightmaps {
-        if lightmap_plane_pending(
-            registry
-                .lightmaps
-                .get(key.0 as usize)
-                .and_then(|page| page.as_ref()),
-            key.1,
-        ) {
-            push_unique_lightmap(&mut registry.pending.lightmaps, key);
-        }
-    }
-    if slots.model_lighting {
-        registry.pending.model_lighting = matches!(
-            registry.model_lighting,
-            Some(Err(UploadedViewRefusal::UploadPending))
-        );
-    }
-}
-
-fn material_slot_pending(slot: &Option<Result<UploadedTextureView, UploadedViewRefusal>>) -> bool {
-    matches!(slot, Some(Err(UploadedViewRefusal::UploadPending)))
-}
-
-fn probe_slot_pending(slot: &Option<Result<TextureView, UploadedViewRefusal>>) -> bool {
-    matches!(slot, Some(Err(UploadedViewRefusal::UploadPending)))
-}
-
-fn lightmap_plane_pending(page: Option<&RuntimeUploadedLightmapViews>, plane: u8) -> bool {
-    let Some(page) = page else {
-        return false;
-    };
-    let slot = match plane {
-        0 => &page.primary,
-        1 => &page.secondary,
-        _ => &page.secondary_b,
-    };
-    matches!(slot, Err(UploadedViewRefusal::UploadPending))
-}
-
-fn refresh_native_view(
-    slot: &mut Option<Result<UploadedTextureView, UploadedViewRefusal>>,
-    handle: Option<&Handle<Image>>,
-    gpu_images: &RenderAssets<GpuImage>,
-) -> ViewChange {
-    let bound = |slot: &Option<Result<UploadedTextureView, UploadedViewRefusal>>| match slot {
-        Some(Ok(current)) => Some((current.view.id(), current.dimension)),
-        _ => None,
-    };
-    let before = bound(slot);
-    let Some(handle) = handle else {
-        *slot = None;
-        return ViewChange::of_view(before.map(|(id, _)| id), None);
-    };
-    let Some(gpu) = gpu_images.get(handle) else {
-        if before.is_none() && matches!(slot, Some(Err(UploadedViewRefusal::UploadPending))) {
-            return ViewChange::None;
-        }
-        *slot = Some(Err(UploadedViewRefusal::UploadPending));
-        return ViewChange::of_view(before.map(|(id, _)| id), None);
-    };
-    let dimension = gpu
-        .texture_view_descriptor
-        .as_ref()
-        .and_then(|descriptor| descriptor.dimension)
-        .unwrap_or(TextureViewDimension::D2);
-    if before == Some((gpu.texture_view.id(), dimension)) {
-        return ViewChange::None;
-    }
-    *slot = Some(Ok(UploadedTextureView {
-        view: gpu.texture_view.clone(),
-        dimension,
-    }));
-    ViewChange::of_view(before.map(|(id, _)| id), Some(gpu.texture_view.id()))
-}
-
-fn refresh_view(
-    slot: &mut Option<Result<TextureView, UploadedViewRefusal>>,
-    handle: Option<&Handle<Image>>,
-    gpu_images: &RenderAssets<GpuImage>,
-    expected: TextureViewDimension,
-) -> ViewChange {
-    let Some(handle) = handle else {
-        let before = match slot.as_ref() {
-            Some(Ok(view)) => Some(view.id()),
-            _ => None,
-        };
-        let existed = slot.take().is_some();
-        return match (before, existed) {
-            (Some(_), _) => ViewChange::Replaced,
-            (None, true) => ViewChange::Published,
-            (None, false) => ViewChange::None,
-        };
-    };
-    let fresh = slot.is_none();
-    let change = refresh_required_view(
-        slot.get_or_insert(Err(UploadedViewRefusal::UploadPending)),
-        Some(handle),
-        gpu_images,
-        expected,
-    );
-    if fresh {
-        change.merge(ViewChange::Published)
-    } else {
-        change
-    }
-}
-
-fn refresh_required_view(
-    slot: &mut Result<TextureView, UploadedViewRefusal>,
-    handle: Option<&Handle<Image>>,
-    gpu_images: &RenderAssets<GpuImage>,
-    expected: TextureViewDimension,
-) -> ViewChange {
-    let refuse = |slot: &mut Result<TextureView, UploadedViewRefusal>, next| match slot.as_ref() {
-        Err(current) if *current == next => ViewChange::None,
-        _ => {
-            *slot = Err(next);
-            ViewChange::Published
-        }
-    };
-    let Some(handle) = handle else {
-        return refuse(slot, UploadedViewRefusal::ExactImageNotRetained);
-    };
-    let Some(gpu) = gpu_images.get(handle) else {
-        return refuse(slot, UploadedViewRefusal::UploadPending);
-    };
-    let actual = gpu
-        .texture_view_descriptor
-        .as_ref()
-        .and_then(|descriptor| descriptor.dimension)
-        .unwrap_or(TextureViewDimension::D2);
-    if actual != expected {
-        return refuse(
-            slot,
-            UploadedViewRefusal::DimensionMismatch { expected, actual },
-        );
-    }
-    let before = slot.as_ref().ok().map(TextureView::id);
-    if before == Some(gpu.texture_view.id()) {
-        return ViewChange::None;
-    }
-    *slot = Ok(gpu.texture_view.clone());
-    ViewChange::of_view(before, Some(gpu.texture_view.id()))
-}
-
-fn log_uploaded_probe_once(
-    gpu_images: &RenderAssets<GpuImage>,
-    handle: &Handle<Image>,
-    index: usize,
-) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    static LOGGED: AtomicUsize = AtomicUsize::new(0);
-    if index >= 4 || LOGGED.fetch_max(index + 1, Ordering::Relaxed) > index {
-        return;
-    }
-    let Some(gpu) = gpu_images.get(handle) else {
-        return;
-    };
-    diag::info!(
-        World,
-        "probe cube[{index}] uploaded {}x{} layers={} mips={} format={:?} had_data={} view_dim={:?} view_mips={:?}",
-        gpu.texture_descriptor.size.width,
-        gpu.texture_descriptor.size.height,
-        gpu.texture_descriptor.size.depth_or_array_layers,
-        gpu.texture_descriptor.mip_level_count,
-        gpu.texture_descriptor.format,
-        gpu.had_data,
-        gpu.texture_view_descriptor
-            .as_ref()
-            .and_then(|descriptor| descriptor.dimension),
-        gpu.texture_view_descriptor
-            .as_ref()
-            .and_then(|descriptor| descriptor.mip_level_count),
-    );
-}
-
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SamplerRendererInputs {
     pub max_anisotropy: u32,
 
@@ -924,7 +342,7 @@ pub const RETAIL_SAMPLER_WORDS_2026_08_11: [u32; 24] = [
     0x022201, 0x023302, 0x023304, 0x021101, 0x021101, 0x021101,
 ];
 
-#[derive(Resource, Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SamplerTable {
     words: [u32; 24],
 }
@@ -1487,11 +905,12 @@ fn material_image(
     images: &RuntimeImageHandles,
     id: RuntimeImageId,
     register: u16,
-) -> Result<Handle<Image>, TextureBindRefusal> {
+) -> Result<(), TextureBindRefusal> {
     images
         .material_images
         .get(id.0 as usize)
-        .and_then(Clone::clone)
+        .and_then(Option::as_ref)
+        .map(|_| ())
         .ok_or(TextureBindRefusal::MaterialImageUnavailable { register, id })
 }
 
@@ -1500,11 +919,12 @@ fn code_image(
     index: u32,
     register: u16,
     catalog_image: Option<RuntimeImageId>,
-) -> Result<Handle<Image>, TextureBindRefusal> {
+) -> Result<(), TextureBindRefusal> {
     if index == u32::from(lighting_iw4::TEXTURE_SRC_CODE_MODEL_LIGHTING) {
         return images
             .model_lighting
-            .clone()
+            .as_ref()
+            .map(|_| ())
             .ok_or(TextureBindRefusal::ModelLightingAtlasUnavailable { register });
     }
     if index == u32::from(lighting_iw4::TEXTURE_SRC_CODE_LIGHT_ATTENUATION)

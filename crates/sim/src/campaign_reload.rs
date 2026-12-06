@@ -1,5 +1,4 @@
-use crate::script::{MatchScript, RoundScript};
-use bevy_ecs::prelude::{Resource, World};
+use crate::carrier::SimWorld;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CampaignReloadCause {
@@ -13,24 +12,21 @@ pub struct CampaignReloadRequest {
     pub delay_ms: u32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct CampaignReload {
     pub(crate) request: Option<CampaignReloadRequest>,
 }
 
-pub(crate) fn reset(world: &mut World) {
-    world.insert_resource(CampaignReload::default());
-    world
-        .resource_mut::<MatchScript>()
-        .dvars
-        .insert("g_reloading".into(), "0".into());
+pub(crate) fn reset(world: &mut SimWorld) {
+    world.campaign_reload = Some(CampaignReload::default());
+    world.match_script.dvars.insert("g_reloading".into(), "0".into());
 }
 
-pub(crate) fn request(world: &mut World, cause: CampaignReloadCause) -> Result<(), String> {
-    if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+pub(crate) fn request(world: &mut SimWorld, cause: CampaignReloadCause) -> Result<(), String> {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return Err("campaign reload requires campaign mode".into());
     }
-    let dvars = &world.resource::<MatchScript>().dvars;
+    let dvars = &world.match_script.dvars;
     let value = |name: &str| {
         dvars
             .get(name)
@@ -43,17 +39,14 @@ pub(crate) fn request(world: &mut World, cause: CampaignReloadCause) -> Result<(
         return Ok(());
     }
     let delay_ms = value("g_deathdelay").max(0) as u32;
-    let tick = world
-        .resource::<RoundScript>()
-        .last_tick
-        .unwrap_or(crate::Tick(0));
-    world.resource_mut::<CampaignReload>().request =
-        Some(CampaignReloadRequest { cause, delay_ms });
+    let tick = world.round_script.last_tick.unwrap_or(crate::Tick(0));
     world
-        .resource_mut::<MatchScript>()
-        .dvars
-        .insert("g_reloading".into(), "1".into());
-    world.resource_mut::<RoundScript>().engine.slow_motion = Some(crate::ScriptSlowMotion {
+        .campaign_reload
+        .as_mut()
+        .expect("campaign reload resource")
+        .request = Some(CampaignReloadRequest { cause, delay_ms });
+    world.match_script.dvars.insert("g_reloading".into(), "1".into());
+    world.round_script.engine.slow_motion = Some(crate::ScriptSlowMotion {
         from: 1.0,
         to: 0.1,
         start_ms: crate::level_time_ms(tick),
@@ -62,8 +55,8 @@ pub(crate) fn request(world: &mut World, cause: CampaignReloadCause) -> Result<(
     Ok(())
 }
 
-pub(crate) fn check_death(world: &mut World, tick: crate::Tick) {
-    if !world.contains_resource::<CampaignReload>() {
+pub(crate) fn check_death(world: &mut SimWorld, tick: crate::Tick) {
+    if world.campaign_reload.is_none() {
         return;
     }
     let frame = crate::frame::FrameWorld::from_world(world);

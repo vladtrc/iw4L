@@ -2,15 +2,13 @@ use super::common::{retained_draw_order_tie, with_catalog};
 use crate::assemble::drawsurf::tess::xmodel::{
     XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan, XModelProducers,
 };
-use crate::prepare::scene::view_parms::PreparedSceneView;
-use bevy::prelude::*;
 use dpvs_iw4::{
     GfxDrawSurf, SF_XMODEL_RIGID_SKINNED, pack_xmodel_rigid_skinned_draw_surf,
     with_reflection_probe_index,
 };
 use render_frame::{RetainedDrawItem, RetainedDrawKind};
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct XModelDrawLane {
     pub(crate) colour: Vec<RetainedDrawItem>,
     pub(crate) emissive: Vec<RetainedDrawItem>,
@@ -160,66 +158,50 @@ fn sort_xmodel_lane(items: &mut [RetainedDrawItem], sources: &mut [u32], order: 
 }
 
 #[expect(
-    clippy::type_complexity,
     clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
+    reason = "Explicit split borrows for parallel draw lane rebuild."
 )]
-pub(crate) fn rebuild_xmodel_draw_lane(
-    plans: (
-        Option<Res<crate::assemble::drawsurf::tess::xmodel::FpvDrawPlan>>,
-        Option<Res<crate::assemble::drawsurf::tess::xmodel::RemoteBodyDrawPlan>>,
-        Option<Res<crate::assemble::drawsurf::tess::xmodel::ScriptModelDrawPlan>>,
-        Option<Res<crate::assemble::drawsurf::tess::xmodel::MissileDrawPlan>>,
-        Option<Res<crate::assemble::drawsurf::tess::xmodel::ItemDrawPlan>>,
-        Option<Res<crate::assemble::drawsurf::tess::xmodel::FxModelDrawPlan>>,
-        Option<Res<crate::assemble::drawsurf::tess::xmodel::DynEntDrawPlan>>,
-        Option<Res<crate::prepare::scene::gfx_scene::HostGfxScene>>,
-    ),
-    mut xmodel: ResMut<XModelDrawPlan>,
-    sky: Option<Res<crate::assemble::drawsurf::tess::sky::SkyModelDrawPlan>>,
-    world: Option<Res<crate::prepare::scene::world::WorldScene>>,
-    prepared: Option<Res<PreparedSceneView>>,
-    runtime: Res<crate::assemble::drawsurf::MaterialGeneration>,
-    mut lane: ResMut<XModelDrawLane>,
-    presentation: (Res<net::PresentedSnapshot>, Res<frame::ScreenEffectsView>),
+pub(crate) fn rebuild_xmodel_draw_lane_into(
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+    xmodel: &mut crate::assemble::drawsurf::tess::xmodel::XModelDrawPlan,
+    lane: &mut XModelDrawLane,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let (fpv, bodies, scripts, missiles, items, fx_models, dynents, gfx_scene) = plans;
-    let empty_fpv = crate::assemble::drawsurf::tess::xmodel::FpvDrawPlan::default();
-    let empty_body = crate::assemble::drawsurf::tess::xmodel::RemoteBodyDrawPlan::default();
-    let empty_scripts = crate::assemble::drawsurf::tess::xmodel::ScriptModelDrawPlan::default();
-    let empty_missiles = crate::assemble::drawsurf::tess::xmodel::MissileDrawPlan::default();
-    let empty_items = crate::assemble::drawsurf::tess::xmodel::ItemDrawPlan::default();
-    let empty_fx_models = crate::assemble::drawsurf::tess::xmodel::FxModelDrawPlan::default();
-    let empty_dynents = crate::assemble::drawsurf::tess::xmodel::DynEntDrawPlan::default();
+    let sky = frontend.sky_model_draw_plan.as_ref();
+    let world = frontend.world_scene.as_ref();
+    let prepared = &scene_state.prepared_scene_view;
+    let runtime = &frontend.material_generation;
     XModelProducers {
-        fpv: fpv.as_deref().unwrap_or(&empty_fpv),
-        bodies: bodies.as_deref().unwrap_or(&empty_body),
-        scripts: scripts.as_deref().unwrap_or(&empty_scripts),
-        missiles: missiles.as_deref().unwrap_or(&empty_missiles),
-        items: items.as_deref().unwrap_or(&empty_items),
-        fx_models: fx_models.as_deref().unwrap_or(&empty_fx_models),
-        dynents: dynents.as_deref().unwrap_or(&empty_dynents),
+        fpv: &anim.fpv_draw_plan,
+        bodies: &anim.remote_body_draw_plan,
+        scripts: &anim.script_model_draw_plan,
+        missiles: &anim.missile_draw_plan,
+        items: &anim.item_draw_plan,
+        fx_models: &fx.model_draw_plan,
+        dynents: &anim.dyn_ent_draw_plan,
     }
     .merge_into(
-        &mut xmodel,
-        gfx_scene.as_ref().map(|g| &g.scene),
-        sky.as_deref()
-            .zip(prepared.as_ref().filter(|v| v.ready).map(|v| v.eye))
+        xmodel,
+        Some(&scene_state.host_gfx_scene.scene),
+        sky.zip(prepared.ready.then_some(prepared.eye))
             .map(|(sky, eye)| {
                 (
                     sky,
                     eye,
-                    world
-                        .as_deref()
-                        .and_then(|world| world.portal_view.as_ref()),
+                    world.and_then(|world| world.portal_view.as_ref()),
                 )
             }),
     );
 
-    let (presented, effects) = presentation;
+    let presented = &net.presented;
+    let effects = &frame.screen_effects_view;
     let thermal = crate::assemble::drawsurf::thermal_body::ThermalBodySelection::new(
-        &presented,
-        &effects,
+        presented,
+        effects,
         &runtime.catalog,
     );
     if let Some(name) = xmodel
@@ -236,10 +218,10 @@ pub(crate) fn rebuild_xmodel_draw_lane(
             name = name.clone()
         );
     }
-    let layout = xmodel_lane_layout_hash(&xmodel, &runtime.catalog, &thermal);
+    let layout = xmodel_lane_layout_hash(xmodel, &runtime.catalog, &thermal);
     lane.merge_packed_n = xmodel.packed_rows().map(|rows| rows.len() as u32);
     lane.fx_object_id_exhausted = xmodel.fx_object_id_exhausted;
-    if layout == lane.membership_hash && overlay_xmodel_lane_payload(&xmodel, &mut lane) {
+    if layout == lane.membership_hash && overlay_xmodel_lane_payload(xmodel, lane) {
         lane.payload_revision = xmodel.revision;
         perf::counter!("xmodel_layout_overlay", "iw4l.render", 1.0);
         return;
@@ -271,7 +253,7 @@ pub(crate) fn rebuild_xmodel_draw_lane(
             continue;
         }
         let Some((material_sorted_index, model_lighting_required)) =
-            xmodel_camera_material(&xmodel, draw, &runtime.catalog, &thermal)
+            xmodel_camera_material(xmodel, draw, &runtime.catalog, &thermal)
         else {
             lane.skipped_no_ordinal = lane.skipped_no_ordinal.saturating_add(1);
             continue;

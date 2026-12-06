@@ -3,7 +3,7 @@ name = "bootstrap"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Composition root: assembles the bevy App for menu / map / play runs."
+description = "Composition root: assembles the native EngineState runtime for menu / map / play runs."
 
 [features]
 default = ["all-games"]
@@ -11,20 +11,18 @@ all-games = ["t5", "t6", "iw5"]
 t5 = ["dep:ext_t5"]
 t6 = ["dep:ext_t6"]
 iw5 = ["dep:ext_iw5"]
-bevy-debug = ["bevy/debug", "bevy/track_location"]
-# Bevy's own `tracing` spans, written as a Chrome trace beside the binary.
-#
-# Off by default and never on in a timed run: the subscriber costs the frame
-# it measures. It exists because the spans inside bevy's render graph — the
-# `queue_submit` around `RenderQueue::submit`, the ones inside
-# `RenderContext::apply` — are the only place a submit can be timed from, and
-# this runtime's own Perfetto capture does not contain them. A diagnostic run
-# on this feature is what turns "the interval across bevy's submit set was
-# long" into a statement about where the time went.
-bevy-trace = ["bevy/trace", "bevy/trace_chrome"]
 
 [dependencies]
-bevy.workspace = true
+glam.workspace = true
+tracing.workspace = true
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+gilrs = "0.11.2"
+render_contracts.workspace = true
+render_scene.workspace = true
+async-task.workspace = true
+futures-lite.workspace = true
+gpu_core.workspace = true
+winit = { version = "0.30.13", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen"] }
 asset_audio.workspace = true
 asset_core.workspace = true
 asset_iw4.workspace = true
@@ -41,6 +39,8 @@ dpvs_iw4.workspace = true
 frame.workspace = true
 master_protocol.workspace = true
 render.workspace = true
+render_anim.workspace = true
+render_fx.workspace = true
 render_gpu.workspace = true
 render_frontend.workspace = true
 sim.workspace = true
@@ -60,8 +60,16 @@ ext_t6 = { workspace = true, optional = true }
 desktop.workspace = true
 serde_json.workspace = true
 
+[target.'cfg(any(all(unix, not(target_os = "horizon")), windows))'.dependencies]
+ctrlc = "3.5.2"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
 
 [lints]
 workspace = true
+
+[[test]]
+name = "native_window_smoke"
+path = "tests/native_window_smoke.rs"
+harness = false

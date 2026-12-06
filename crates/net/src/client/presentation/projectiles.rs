@@ -1,14 +1,14 @@
-use bevy::prelude::*;
 use entity_iw4::Trajectory;
+use frame::clock::prelude::*;
 use sim::{FireCause, ProjectileOwner, ProjectileState};
 use std::time::Duration;
 
-use crate::client::presentation::entities::CEntity;
+use crate::client::presentation::entities::CEntitySlots;
 
 const PREDICTED_PROJECTILE_GRACE: Duration = Duration::from_millis(200);
 
 /// Flight of a projectile entity: its authoritative row, or the owner's launch until one arrives.
-#[derive(Component, Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ProjectileMotion {
     pub owner: ProjectileOwner,
     pub weapon: u32,
@@ -36,41 +36,29 @@ impl ProjectileMotion {
 }
 
 /// Owner launch awaiting the authoritative projectile with the same cause.
-#[derive(Component, Debug)]
+#[derive(Clone, Debug)]
 pub struct ClientPredictedProjectile {
     pub cause: FireCause,
-    timeout: Timer,
+    pub(crate) timeout: Timer,
 }
 
 /// Keeps a projectile entity's motion equal to its authoritative row.
-pub(crate) fn install_projectile_motion(
-    commands: &mut Commands,
-    entity: Entity,
+pub(crate) fn projectile_motion_for_state(
     state: entity_iw4::EntityState,
     snapshot: Option<&sim::Snapshot>,
-) {
-    let row = (state.e_type == entity_iw4::ET_MISSILE)
-        .then(|| {
-            snapshot?
-                .projectiles
-                .iter()
-                .find(|p| p.entnum == state.number)
-        })
-        .flatten();
-    match row {
-        Some(row) => {
-            commands
-                .entity(entity)
-                .insert(ProjectileMotion::from_state(row));
-        }
-        None => {
-            commands.entity(entity).remove::<ProjectileMotion>();
-        }
+) -> Option<ProjectileMotion> {
+    if state.e_type != entity_iw4::ET_MISSILE {
+        return None;
     }
+    snapshot?
+        .projectiles
+        .iter()
+        .find(|p| p.entnum == state.number)
+        .map(ProjectileMotion::from_state)
 }
 
 pub(crate) fn spawn_predicted_projectile(
-    commands: &mut Commands,
+    slots: &mut CEntitySlots,
     cause: FireCause,
     weapon: u32,
     tick: sim::Tick,
@@ -87,7 +75,7 @@ pub(crate) fn spawn_predicted_projectile(
         ctx.arg("weapon", i64::from(weapon));
         ctx.arg("timeout_ms", timeout.as_millis() as i64);
     });
-    commands.spawn((
+    slots.push_predicted_projectile(
         ProjectileMotion {
             owner: ProjectileOwner::Player {
                 client: cause.client,
@@ -103,27 +91,11 @@ pub(crate) fn spawn_predicted_projectile(
             cause,
             timeout: Timer::new(timeout, TimerMode::Once),
         },
-        DespawnOnExit(frame::Timeline::Live),
-    ));
+    );
 }
 
 /// The authority refused or never launched this shot.
-pub(crate) fn expire_predicted_projectiles(
-    mut commands: Commands,
-    time: Res<Time>,
-    mut pending: Query<(Entity, &mut ClientPredictedProjectile), Without<CEntity>>,
-) {
-    for (entity, mut predicted) in &mut pending {
-        if predicted.timeout.tick(time.delta()).is_finished() {
-            perf::instant!("predicted_projectile_timed_out", "iw4l.sim", |ctx| {
-                let cause = predicted.cause;
-                ctx.arg("client", i64::from(cause.client.0));
-                ctx.arg("life", i64::from(cause.life.0));
-                ctx.arg("command", i64::from(cause.command.0));
-                ctx.arg("ordinal", i64::from(cause.ordinal));
-                ctx.arg("hand", i64::from(cause.hand));
-            });
-            commands.entity(entity).despawn();
-        }
-    }
+pub(crate) fn expire_predicted_projectiles(time: &Time, slots: &mut CEntitySlots) {
+    let delta = time.delta();
+    slots.expire_predicted_projectiles(delta);
 }

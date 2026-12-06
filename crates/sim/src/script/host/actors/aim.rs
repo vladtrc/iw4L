@@ -37,7 +37,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 0.0,
             ]
         } else {
-            let look = world.resource::<RoundScript>().actors[&id]
+            let look = world.round_script.actors[&id]
                 .motion
                 .look_angles;
             [look[0], look[1], 0.0]
@@ -49,15 +49,14 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "setdefaultaimlimits",
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let node = args
                 .first()
                 .map(|value| runtime.path_nodes.node(value))
                 .transpose()?;
             let limits = limits(node)?;
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .aim_limits = limits;

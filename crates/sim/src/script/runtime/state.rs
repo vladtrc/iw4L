@@ -1,11 +1,10 @@
-use bevy_ecs::prelude::Resource;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use crate::script::host;
 use crate::script::{Fault, Native, Program, StringTable, Value};
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RoundScript {
     pub(crate) anim_trees: Arc<BTreeMap<String, host::animations::ScriptAnimTree>>,
     pub(crate) animators: BTreeMap<u64, host::animations::Animator>,
@@ -157,7 +156,7 @@ impl RoundScript {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(crate) struct MatchScript {
     pub(crate) precached: BTreeMap<(&'static str, String), i32>,
     pub(crate) dvars: BTreeMap<String, String>,

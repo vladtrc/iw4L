@@ -6,8 +6,10 @@ license.workspace = true
 description = "Sound aliases and mixing."
 
 [dependencies]
+glam.workspace = true
+async-task.workspace = true
+futures-lite.workspace = true
 diag.workspace = true
-bevy.workspace = true
 asset_audio.workspace = true
 asset_core.workspace = true
 asset_game.workspace = true

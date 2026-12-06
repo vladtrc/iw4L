@@ -1,4 +1,4 @@
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -13,14 +13,14 @@ use super::{INSTRUCTION_BUDGET, execute, new_thread};
 pub const STRUCT_INIT: &str = "codescripts/struct::initstructs";
 
 pub(crate) fn reset_round(world: &mut World) {
-    world.remove_resource::<crate::campaign_checkpoint::SaveMemory>();
-    world.remove_resource::<crate::campaign_reload::CampaignReload>();
-    world.insert_resource(RoundScript::default());
-    world.insert_resource(host::mechanics::Mechanics::default());
+    world.save_memory.take();
+    world.campaign_reload.take();
+    world.round_script = RoundScript::default();
+    world.mechanics = host::mechanics::Mechanics::default();
 }
 
 pub(crate) fn reset(world: &mut World) {
-    world.insert_resource(crate::script::MatchScript::default());
+    world.match_script = crate::script::MatchScript::default();
     reset_round(world);
 }
 
@@ -64,7 +64,7 @@ pub(crate) fn install_level(
     let family = crate::script::families::script_family(program.rules())
         .map_err(|message| Fault::at(&location, message))?;
     (family.register_natives)(&mut natives);
-    if world.resource::<RoundScript>().program.is_some() {
+    if world.round_script.program.is_some() {
         return Err(Fault::at(
             &location,
             "program already installed; reset the match before replacing scripts",
@@ -74,18 +74,16 @@ pub(crate) fn install_level(
         natives.validate_program(&program)?;
     }
     world
-        .resource_mut::<crate::PersistentDataStore>()
-        .install_schemas(plan.schemas.clone())
+        .persistent_data.install_schemas(plan.schemas.clone())
         .map_err(|error| Fault::at(&location, format!("persistent data schema: {error:?}")))?;
     world
-        .resource_mut::<crate::PersistentDataStore>()
-        .install_defaults(plan.player_data_defaults.clone());
+        .persistent_data.install_defaults(plan.player_data_defaults.clone());
     let bound = program
         .natives
         .iter()
         .map(|b| natives.get(b.namespace, b.name))
         .collect();
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     (family.initialize_round)(&mut runtime.extensions);
     runtime.anim_trees = plan.anim_trees.clone();
     runtime.profile = plan.profile;
@@ -99,19 +97,19 @@ pub(crate) fn install_level(
     runtime.tables = plan.tables.clone();
     runtime.rng = u32::from_le_bytes(program.fingerprint()[..4].try_into().unwrap()) | 1;
     runtime.loading = true;
-    world.insert_resource(natives);
-    if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+    world.native_registry = natives;
+    if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
         host::natives::iw4::saved::install(world);
-        world.init_resource::<crate::campaign_checkpoint::SaveMemory>();
+        world.save_memory = Some(Default::default());
         crate::campaign_reload::reset(world);
     }
     if let Some(&function) = program.names.get(STRUCT_INIT) {
         let mut thread = new_thread(world, &program, function, Value::Object(0), Vec::new())
             .map_err(|m| Fault::at(&location, m))?;
-        world.resource_mut::<RoundScript>().budget = INSTRUCTION_BUDGET;
+        world.round_script.budget = INSTRUCTION_BUDGET;
         thread.state = ThreadState::Runnable;
         execute(world, &program, &mut thread, 0);
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         if let Some(fault) = runtime.fault.clone() {
             return Err(fault);
         }
@@ -125,21 +123,20 @@ pub(crate) fn install_level(
     let path_nodes = plan.path_nodes.clone();
     let path_visibility = plan.path_visibility.clone();
     let campaign_player = plan.campaign_player;
-    world.resource_mut::<RoundScript>().restart = Some(Arc::new(plan));
+    world.round_script.restart = Some(Arc::new(plan));
     world
-        .resource_mut::<RoundScript>()
-        .spawn_map_entities(&entities, &keys)
+        .round_script.spawn_map_entities(&entities, &keys)
         .map_err(|m| Fault::at(&location, m))?;
     host::weapons::items::initialize_map(world).map_err(|m| Fault::at(&location, m))?;
     host::turrets::initialize_map(world).map_err(|m| Fault::at(&location, m))?;
     host::path_nodes::install(
-        world.resource_mut::<RoundScript>().into_inner(),
+        &mut world.round_script,
         path_nodes,
         path_visibility,
     )
     .map_err(|message| Fault::at(&location, message))?;
     host::path_nodes::install_spawn_fields(
-        world.resource_mut::<RoundScript>().into_inner(),
+        &mut world.round_script,
         &entities,
         &keys,
     )

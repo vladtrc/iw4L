@@ -2,12 +2,7 @@ use crate::draw2d::{
     Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, TextRunFx, TextRunGlow, tessellate_fonts,
 };
 use crate::gpu_list::{HudTessPass, TessJob};
-use bevy::prelude::*;
-use frame::ScopeApp;
 use std::collections::HashMap;
-
-#[derive(Component)]
-pub(crate) struct CampaignObjectivesRaster;
 
 struct Notice {
     born: i32,
@@ -28,45 +23,52 @@ impl Notice {
     }
 }
 
-#[derive(Resource, Default)]
-struct Notices(Vec<Notice>);
+#[derive(Default)]
+pub(crate) struct Notices(Vec<Notice>);
 
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<Notices>(frame::Timeline::Live).add_systems(
-        Update,
-        (update, update_markers)
-            .chain()
-            .in_set(frame::InMatch)
-            .after(crate::surface::update_hud_surface)
-            .before(crate::plugin::flush_campaign_objectives_tess)
-            .in_set(frame::LifeFrontPublished),
-    );
+pub(crate) fn run_update(
+    frame: &mut frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
+) {
+    update(frame, net, hud, assets);
+    update_markers(scene, net, hud, assets);
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 struct ObjectiveDisplay<'w> {
-    catalog: Option<Res<'w, asset_game::CampaignHudCatalog>>,
-    strings: Option<Res<'w, assets::PreparedLocalizedStrings>>,
-    clock: Res<'w, net::FrameClock>,
-    surface: Res<'w, crate::surface::Hud2dSurface>,
-    pass: ResMut<'w, HudTessPass>,
-    notices: ResMut<'w, Notices>,
-    sound: MessageWriter<'w, frame::UiPlaySound>,
+    content: Option<&'w assets::SessionPresentation>,
+    clock: &'w net::FrameClock,
+    surface: &'w crate::surface::Hud2dSurface,
+    pass: &'w mut HudTessPass,
+    notices: &'w mut Notices,
+    sound: &'w mut frame::UiQueue<frame::UiPlaySound>,
 }
 
 fn update(
-    mut display: ObjectiveDisplay,
-    mut messages: MessageReader<net::SvcObjective>,
-    presentation: net::LocalPresentation,
+    frame: &mut frame::FrameState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
+    let presentation = net.local_presentation();
+    let display = ObjectiveDisplay {
+        content: assets.session,
+        clock: &net.frame_clock,
+        surface: &hud.surface,
+        pass: &mut hud.pass,
+        notices: &mut hud.campaign_notices,
+        sound: &mut frame.ui_play_sound,
+    };
     display.pass.campaign_objectives = TessJob::Hide;
     let now = display.clock.time();
     display.notices.0.retain(|notice| notice.alive(now));
-    for message in messages.read() {
+    for message in net.svc_objectives.read(&mut hud.objectives_cursor) {
         let Some(text) = asset_game::resolve_script_message(&message.0.text, |key| {
             display
-                .strings
-                .as_deref()
+                .content
+                .map(|state| &state.strings)
                 .and_then(|strings| strings.0.text(key))
                 .map(str::to_owned)
         }) else {
@@ -105,7 +107,11 @@ fn update(
     if !display.surface.is_ready() || dvars.int("cg_draw2d") == Some(0) {
         return;
     }
-    let Some(catalog) = display.catalog.as_ref().map(|c| c.0.as_ref()) else {
+    let Some(catalog) = display
+        .content
+        .and_then(|state| state.campaign.as_ref())
+        .map(|c| c.0.as_ref())
+    else {
         return;
     };
     let Some(item) = catalog.get("gamemessages").and_then(|menu| {
@@ -149,7 +155,7 @@ fn update(
             6000,
             &mut notice.last_sound_time,
         ) {
-            display.sound.write(frame::UiPlaySound {
+            display.sound.write(frame::UiPlaySoundValue {
                 alias: sound.alias().into(),
             });
         }
@@ -212,21 +218,19 @@ fn update(
 }
 
 fn update_markers(
-    presentation: net::LocalPresentation,
-    surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<asset_game::CampaignHudCatalog>>,
-    strings: Option<Res<assets::PreparedLocalizedStrings>>,
-    clock: Res<net::FrameClock>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    mut pass: ResMut<HudTessPass>,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
+    let presentation = net.local_presentation();
     let Some(snapshot) = presentation
         .snapshot()
         .filter(|s| s.meta.objectives.campaign_mode)
     else {
         return;
     };
-    if !surface.is_ready()
+    if !hud.surface.is_ready()
         || snapshot
             .meta
             .script_dvars(presentation.client_id())
@@ -235,18 +239,21 @@ fn update_markers(
     {
         return;
     }
-    let Some(camera) = cameras.iter().find(|(camera, _)| camera.is_active) else {
+    let Some(camera) = scene.active_camera.active_3d() else {
         return;
     };
     let mut fonts = HashMap::new();
     let list = Draw2dList {
         cmds: crate::objective_markers::marker_cmds(
             snapshot,
-            &surface,
+            &hud.surface,
             camera,
-            catalog.as_ref().map(|c| c.0.as_ref()),
-            strings.as_deref(),
-            clock.time(),
+            assets
+                .session
+                .and_then(|state| state.campaign.as_ref())
+                .map(|c| c.0.as_ref()),
+            assets.session.map(|state| &state.strings),
+            net.frame_clock.time(),
             &mut fonts,
         ),
     };
@@ -254,7 +261,7 @@ fn update_markers(
     if quads.is_empty() {
         return;
     }
-    match &mut pass.campaign_objectives {
+    match &mut hud.pass.campaign_objectives {
         TessJob::Quads(existing) => existing.extend(quads),
         slot => *slot = TessJob::Quads(quads),
     }

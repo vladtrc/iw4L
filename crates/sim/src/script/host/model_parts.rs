@@ -2,8 +2,8 @@ use super::args::string;
 use super::natives::engine::entity_id;
 use crate::bullet_collision::{AuthorityDObjState, PartSelection};
 use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 
 fn edit(
     world: &mut World,
@@ -11,7 +11,7 @@ fn edit(
     change: impl FnOnce(&mut AuthorityDObjState) -> Result<(), String>,
 ) -> Result<Value, String> {
     let object = entity_id(world, receiver)?;
-    if !world.resource::<RoundScript>().can_receive_call(&object) {
+    if !world.round_script.can_receive_call(&object) {
         return Err("entity identity is no longer live".into());
     }
     let apply = |dobj: &mut AuthorityDObjState| {
@@ -21,13 +21,12 @@ fn edit(
         change(dobj)
     };
     if world
-        .resource::<RoundScript>()
-        .player_client(object)
+        .round_script.player_client(object)
         .is_some()
     {
         super::model_state::player_appearance::edit_model(world, object, apply)?;
     } else if let super::entities::EntityKind::Item(number) =
-        world.resource::<RoundScript>().entities[&object].kind
+        world.round_script.entities[&object].kind
     {
         let mut frame = FrameWorld::from_world(world);
         let item = frame
@@ -45,7 +44,7 @@ fn edit(
             .hide_part_bits = *dobj.semantic_state.hide_part_bits.words();
     } else {
         super::presence::settle_collision(world);
-        let presence = world.resource::<RoundScript>().entities[&object]
+        let presence = world.round_script.entities[&object]
             .presence
             .ok_or("entity has no model")?;
         let mut frame = FrameWorld::from_world(world);

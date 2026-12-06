@@ -1,7 +1,6 @@
-use bevy::prelude::*;
 use dpvs_iw4::CPlane;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct WorldDpvsCells {
     pub planes: Vec<CPlane>,
     pub nodes: Vec<u16>,
@@ -24,7 +23,7 @@ impl WorldDpvsCells {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PublishedCellVis {
     /// Physical domain of the root cell IDs.
     pub world: usize,
@@ -33,10 +32,6 @@ pub struct PublishedCellVis {
     pub cell_count: usize,
     pub vis_all: bool,
 }
-
-#[derive(Component)]
-#[require(bevy::prelude::DespawnOnExit<frame::MatchScope> = bevy::prelude::DespawnOnExit(frame::MatchScope::Live))]
-pub struct DynEntModelEntity;
 
 #[derive(Clone, Debug, Default)]
 pub struct PublishedCellView {

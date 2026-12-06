@@ -1,5 +1,5 @@
-use bevy::platform::collections::{HashMap, HashSet};
-use bevy::prelude::*;
+use glam::prelude::*;
+use frame::collections::{HashMap, HashSet};
 use lighting_iw4::{
     GFX_LIGHT_TYPE_SPOT, SPOT_SHADOW_ENT_MARK_LEN, SPOT_SHADOW_SCORE_LUMA,
     SPOT_SHADOW_SM_LIGHT_CAP, SpotShadowChooseDvars, SpotShadowHistory, SpotShadowableLight,
@@ -31,7 +31,7 @@ use crate::prepare::scene::view_parms::PreparedSceneView;
 use crate::prepare::scene::world::WorldScene;
 use dpvs_iw4::smodel_cull_dist_hides;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SpotShadowCasterPlan {
     pub history: SpotShadowHistory,
     pub packed: Vec<PackedFrontendLists>,
@@ -275,9 +275,9 @@ impl<'a> RetainedIdentityIndex<'a> {
         retained: &'a [RetainedDrawItem],
         xmodel_retained: &'a [RetainedDrawItem],
     ) -> Self {
-        let mut smodel = HashMap::new();
-        let mut world = HashMap::new();
-        let mut xmodel = HashMap::new();
+        let mut smodel = HashMap::default();
+        let mut world = HashMap::default();
+        let mut xmodel = HashMap::default();
         for (i, item) in retained.iter().enumerate() {
             match item.kind {
                 RetainedDrawKind::Smodel {
@@ -597,7 +597,7 @@ pub fn fill_spot_shadow_caster_plan(
     let identity = RetainedIdentityIndex::with_xmodels(retained, &shadow_materials);
     // A scene entity can own many surfaces. Resolve them once in draw order;
     // each shadow slot then visits only that entity's retained surfaces.
-    let mut xmodel_by_entity = HashMap::<u32, Vec<RetainedDrawItem>>::new();
+    let mut xmodel_by_entity = HashMap::<u32, Vec<RetainedDrawItem>>::default();
     if !identity.xmodel.is_empty() {
         for draw in draws {
             if let Some(entnum) = draw.scene_entnum
@@ -813,7 +813,7 @@ pub fn fill_spot_shadow_caster_plan(
                 &identity,
             ));
         }
-        let mut model_surfaces = HashSet::new();
+        let mut model_surfaces = HashSet::default();
         items.retain(|item| match item.kind {
             RetainedDrawKind::XModel {
                 surface, object_id, ..

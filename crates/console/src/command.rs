@@ -1,6 +1,6 @@
-use bevy::prelude::{Message, Resource};
+use frame::journal::EventJournal;
 
-#[derive(Debug, Clone, PartialEq, Eq, Message)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConsoleCommand {
     pub name: String,
     pub args: Vec<String>,
@@ -114,7 +114,7 @@ fn command_words(line: &str) -> Vec<(String, bool)> {
     words
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ConsoleQueue {
     pending: Vec<ConsoleCommand>,
 }
@@ -128,3 +128,5 @@ impl ConsoleQueue {
         core::mem::take(&mut self.pending)
     }
 }
+
+pub type ConsoleCommandJournal = EventJournal<ConsoleCommand>;

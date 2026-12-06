@@ -1,24 +1,12 @@
 use std::collections::HashMap;
 
-use asset_game::MenuCatalog;
-use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
-use frame::ViewSubject;
 use hud_iw4::{ExprError, ExprHost, Operand};
-use net::ClientActionInput;
 
 use crate::chrome::{ChromeAssets, execute_chrome_menu};
 use crate::draw2d::{Draw2dList, Draw2dOp, tessellate_fonts};
-use crate::font_overlay;
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImageLoader;
+use crate::images::{HudGpuAccess, HudImageLoader};
 use crate::scorebar::milliseconds;
-
-#[derive(Component)]
-pub(crate) struct KillcamSkipRaster;
-pub(crate) fn spawn_killcam_skip(root: &mut ChildSpawnerCommands) {
-    font_overlay::spawn_overlay(root, KillcamSkipRaster);
-}
 
 struct KillcamExprHost<'a> {
     menu: Option<&'a asset_game::MenuDef>,
@@ -95,12 +83,11 @@ impl ExprHost for KillcamExprHost<'_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct KillcamSkipRenderer<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
+    catalog: Option<&'w assets::FrontendContent>,
     hud_images: HudImageLoader<'w>,
-    pass: ResMut<'w, HudTessPass>,
-    exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
+    pass: &'w mut HudTessPass,
+    exprs: &'w mut crate::expr_cache::MenuExprCache,
 }
 
 impl KillcamSkipRenderer<'_> {
@@ -113,11 +100,11 @@ impl KillcamSkipRenderer<'_> {
         surface: &crate::surface::Hud2dSurface,
         meta: &sim::SnapshotMeta,
         client: sim::ClientId,
-        strings: Option<Res<PreparedLocalizedStrings>>,
+        strings: Option<&assets::SessionPresentation>,
         game_ended: i32,
         scores_open: i32,
     ) {
-        let Some(catalog) = self.catalog.as_ref() else {
+        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
             self.hide();
             return;
@@ -134,7 +121,7 @@ impl KillcamSkipRenderer<'_> {
             scores_open,
             dvars: meta.script_dvars(client),
             kind: meta.kind,
-            localize: strings.as_ref().map(|s| &s.0),
+            localize: strings.map(|state| &state.strings).map(|s| &s.0),
         };
         let frame = execute_chrome_menu(
             menu,
@@ -142,9 +129,9 @@ impl KillcamSkipRenderer<'_> {
             surface,
             ChromeAssets {
                 catalog: Some(catalog),
-                localize: strings.as_ref().map(|s| &s.0),
+                localize: strings.map(|state| &state.strings).map(|s| &s.0),
             },
-            &mut self.exprs,
+            self.exprs,
         );
         let mut fonts: HashMap<String, &asset_game::FontDef> = HashMap::new();
         for cmd in &frame.list.cmds {
@@ -171,14 +158,23 @@ impl KillcamSkipRenderer<'_> {
 }
 
 pub(crate) fn update_killcam_skip(
-    surface: Res<crate::surface::Hud2dSurface>,
-    strings: Option<Res<PreparedLocalizedStrings>>,
-    view: Option<Res<ViewSubject>>,
-    presentation: net::LocalPresentation,
-    actions: Option<Res<ClientActionInput>>,
-    mut renderer: KillcamSkipRenderer,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    let seated = view.as_deref().is_some_and(|v| v.in_killcam());
+    let presentation = net.local_presentation();
+    let mut renderer = KillcamSkipRenderer {
+        catalog: assets.frontend,
+        hud_images: HudImageLoader {
+            cache: &mut hud.images,
+            gpu: HudGpuAccess::from_scene(scene),
+        },
+        pass: &mut hud.pass,
+        exprs: &mut hud.expr_cache,
+    };
+    let seated = frame.view_subject.in_killcam();
     if !seated {
         renderer.hide();
         return;
@@ -187,7 +183,7 @@ pub(crate) fn update_killcam_skip(
         renderer.hide();
         return;
     };
-    let Some(hud) = snapshot
+    let Some(hud_kc) = snapshot
         .meta
         .for_client(presentation.client_id())
         .and_then(|meta| meta.killcam_hud)
@@ -195,22 +191,22 @@ pub(crate) fn update_killcam_skip(
         renderer.hide();
         return;
     };
-    let game_ended = i32::from(hud.final_kill);
+    let game_ended = i32::from(hud_kc.final_kill);
 
     let scores_open = i32::from(
         crate::scoreboard::recorded_hold(snapshot, presentation.client_id())
-            || actions.as_ref().is_some_and(|a| a.client.kb.scores.active),
+            || net.action_input.client.kb.scores.active,
     );
 
-    if !surface.is_ready() {
+    if !hud.surface.is_ready() {
         renderer.hide();
         return;
     }
     renderer.render(
-        &surface,
+        &hud.surface,
         &snapshot.meta,
         presentation.client_id(),
-        strings,
+        assets.session,
         game_ended,
         scores_open,
     );

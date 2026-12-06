@@ -1,10 +1,11 @@
+use frame::pose::LocalPose;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 pub use xmodel_runtime::{ClientAnimSample, overlay_legs_clip};
 use xmodel_runtime::{apply_player_anim_goals, apply_player_anim_rates};
 
 use anim_iw4::{DOBJ_RADIUS_PARENT_ROOT, PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
-use bevy::prelude::*;
+use glam::prelude::*;
 
 use crate::anim::xmodel_pose::PosedSmodelSurface;
 
@@ -242,7 +243,7 @@ pub fn radii(
     )
 }
 
-#[derive(Component, Default)]
+#[derive(Default)]
 pub struct RemoteBodyState {
     pub(crate) tree: Option<PersistentRemoteTree>,
     pub(crate) skin: RemoteSkinCache,
@@ -254,7 +255,7 @@ impl RemoteBodyState {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct RemoteGeometryRevision(pub u64);
 
 #[derive(Default)]
@@ -309,7 +310,7 @@ pub struct RemoteBodySkinnedItem {
     pub radius_parents: Vec<u8>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct RemoteBodySkinnedQueue {
     items: Vec<RemoteBodySkinnedItem>,
 }
@@ -362,7 +363,7 @@ pub fn take_unique_geom(pose_hashes: &mut RemoteSkinCache) -> CpuBodyGeom {
 
 pub fn geom_layout(geom: &CpuBodyGeom) -> u64 {
     use std::hash::BuildHasher;
-    let mut hasher = bevy::platform::hash::FixedHasher.build_hasher();
+    let mut hasher = frame::collections::StableHasher.build_hasher();
     hasher.write_usize(geom.decoded_n);
     hasher.write(bytemuck::cast_slice(&geom.indices));
     for surface in &geom.surfaces {
@@ -391,7 +392,7 @@ pub fn hash_skin_matrices(skin: &[Mat4]) -> u64 {
 
 pub fn push_cached_surfaces(
     number: u32,
-    transform: &Transform,
+    transform: &LocalPose,
     pose_hashes: &mut RemoteSkinCache,
     submit: &mut RemoteBodySkinnedQueue,
 ) {
@@ -412,9 +413,9 @@ pub fn push_cached_surfaces(
 }
 
 pub(crate) struct AssembledRemoteBody {
-    pub(crate) entity: Entity,
+    pub(crate) entity: net::CEntityId,
     pub(crate) number: u32,
-    pub(crate) transform: Transform,
+    pub(crate) transform: LocalPose,
     pub(crate) geom: CpuBodyGeom,
     pub(crate) radii: Vec<f32>,
     pub(crate) radius_parents: Vec<u8>,

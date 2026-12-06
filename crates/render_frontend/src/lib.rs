@@ -3,10 +3,10 @@ extern crate self as render_frontend;
 pub mod adapters;
 pub mod assemble;
 pub mod prepare;
+pub mod schedule;
+pub mod state;
 
-pub use adapters::RenderAdaptersPlugin;
-pub use assemble::RenderAssemblePlugin;
-pub use prepare::RenderPreparePlugin;
+pub use state::{RenderFrontendAssets, RenderFrontendState};
 
 pub use assemble::drawsurf::*;
 pub use assemble::pack::{

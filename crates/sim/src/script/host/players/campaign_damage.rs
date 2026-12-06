@@ -1,5 +1,5 @@
 use super::*;
-use crate::script::{MatchScript, Namespace, NativeRegistry};
+use crate::script::{Namespace, NativeRegistry};
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlayerDamage {
@@ -48,7 +48,7 @@ const FIELDS: &[&str] = &[
 ];
 
 pub(super) fn load_field(world: &World, client: u32, name: &str) -> Option<Value> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if runtime.profile != asset_core::RuntimeProfile::Campaign {
         return None;
     }
@@ -68,14 +68,14 @@ pub(super) fn store_field(
     name: &str,
     value: &Value,
 ) -> Result<bool, String> {
-    if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign
         || !FIELDS.contains(&name)
     {
         return Ok(false);
     }
     let number = super::super::args::float(std::slice::from_ref(value), 0)?;
     let integer = super::super::args::int(std::slice::from_ref(value), 0)?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let state = &mut runtime
         .players
         .get_mut(&client)
@@ -112,8 +112,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let client = super::super::natives::player::player(world, receiver)?;
             let on = super::super::args::int(args, 0)? != 0;
             world
-                .resource_mut::<RoundScript>()
-                .players
+                .round_script.players
                 .get_mut(&client)
                 .unwrap()
                 .campaign_damage
@@ -128,8 +127,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let client = super::super::natives::player::player(world, receiver)?;
             let on = super::super::args::int(args, 0)? != 0;
             world
-                .resource_mut::<RoundScript>()
-                .players
+                .round_script.players
                 .get_mut(&client)
                 .unwrap()
                 .campaign_damage
@@ -163,8 +161,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 
 fn dvar(world: &World, name: &str, default: f32) -> f32 {
     world
-        .resource::<MatchScript>()
-        .dvars
+        .match_script.dvars
         .get(name)
         .and_then(|value| value.parse().ok())
         .unwrap_or(default)
@@ -186,7 +183,7 @@ pub(crate) fn apply(
     let Value::Object(object) = player_object(world, hit.victim.0) else {
         return false;
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if !runtime.entities[&object].accepts_damage(hit.flags)
         || hit.hitloc == crate::shield::HITLOC
         || (runtime.engine.players_ignore_radius_damage
@@ -207,7 +204,7 @@ pub(crate) fn apply(
             attacker => attacker,
         }
     });
-    let mut state = world.resource::<RoundScript>().players[&hit.victim.0]
+    let mut state = world.round_script.players[&hit.victim.0]
         .campaign_damage
         .clone();
     let mut amount = hit.amount;
@@ -222,8 +219,7 @@ pub(crate) fn apply(
     }
     if let Value::Object(attacker) = attacker
         && world
-            .resource::<RoundScript>()
-            .player_client(attacker)
+            .round_script.player_client(attacker)
             .is_some()
     {
         amount = (amount as f32 * dvar(world, "g_friendlyfiredamagescale", 1.0)) as i32;
@@ -327,8 +323,7 @@ pub(crate) fn apply(
         health = 1;
     }
     world
-        .resource_mut::<RoundScript>()
-        .players
+        .round_script.players
         .get_mut(&hit.victim.0)
         .unwrap()
         .campaign_damage = state;
@@ -399,12 +394,11 @@ pub(crate) fn apply(
 }
 
 pub(crate) fn feedback(world: &mut World) {
-    if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return;
     }
     let clients: Vec<_> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .keys()
         .copied()
         .collect();
@@ -416,7 +410,7 @@ pub(crate) fn feedback(world: &mut World) {
         if ps.pm_type >= playerstate_iw4::PM_TYPE_DEAD {
             continue;
         }
-        let state = &world.resource::<RoundScript>().players[&client].campaign_damage;
+        let state = &world.round_script.players[&client].campaign_damage;
         let count = if ps.max_health > 0 {
             (state.blood.wrapping_mul(100) / ps.max_health).min(127)
         } else {
@@ -442,7 +436,7 @@ pub(crate) fn feedback(world: &mut World) {
             }
         }
         if feedback.is_some() {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let state = &mut runtime.players.get_mut(&client).unwrap().campaign_damage;
             state.blood = 0;
             state.from_world = false;

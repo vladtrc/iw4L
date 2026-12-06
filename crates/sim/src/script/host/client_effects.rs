@@ -2,9 +2,9 @@ use super::args::{float, optional, string};
 use super::natives::player::player;
 use crate::frame::FrameWorld;
 use crate::script::Namespace::{Function, Method};
-use crate::script::{NativeRegistry, RoundScript, Value};
+use crate::script::{NativeRegistry, Value};
 use crate::world::ClientId;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "playlocalsound", |world, receiver, args| {
@@ -29,7 +29,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 for client in frame.client_ids_sorted() {
                     frame.client_meta_mut(client).view_effects.$field = None;
                 }
-                world.resource_mut::<RoundScript>().engine.$field = Some(vision);
+                world.round_script.engine.$field = Some(vision);
                 Ok(Value::Undefined)
             });
             registry.register(Method, $player, |world, receiver, args| {
@@ -54,11 +54,11 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     vision_channel!("visionsetnight", "visionsetnightforplayer", night_vision);
     vision_channel!("visionsetpain", "visionsetpainforplayer", pain_vision);
     registry.register(Function, "setblur", |world, _, args| {
-        if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+        if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
             return Err("setBlur requires the campaign native contract".into());
         }
         let (to, duration_ms) = campaign_blur(args)?;
-        let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+        let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
         let mut frame = FrameWorld::from_world(world);
         for client in frame.client_ids_sorted() {
             change_blur(
@@ -73,7 +73,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "setblurforplayer", |world, receiver, args| {
         let client = player(world, receiver)?;
         let (to, duration_ms) =
-            if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+            if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
                 campaign_blur(args)?
             } else {
                 let to = float(args, 0)?;
@@ -90,7 +90,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 }
                 (to, (seconds * 1000.0).round() as i32)
             };
-        let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+        let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
         edit_view(world, client, |view| {
             change_blur(view, now, to, duration_ms)
         });
@@ -102,7 +102,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 pub(crate) fn register_iw4(registry: &mut NativeRegistry) {
     registry.register(Method, "setwatersheeting", |world, receiver, args| {
         let client = player(world, receiver)?;
-        if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+        if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
             return Err("setWaterSheeting requires the campaign native contract".into());
         }
         let mode = super::args::int(args, 0)?;
@@ -118,7 +118,7 @@ pub(crate) fn register_iw4(registry: &mut NativeRegistry) {
         } else {
             0
         };
-        let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+        let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
         edit_view(world, client, |view| {
             view.water_sheeting =
                 (mode != 0).then(|| crate::ScriptWaterSheeting::new(now, duration_ms));
@@ -172,7 +172,7 @@ fn vision_change(world: &World, args: &[Value]) -> Result<crate::VisionChange, S
     Ok(crate::VisionChange {
         name,
         duration_ms: (seconds * 1000.0).round() as i32,
-        set_ms: crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick),
+        set_ms: crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick),
     })
 }
 

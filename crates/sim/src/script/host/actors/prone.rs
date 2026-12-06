@@ -81,12 +81,12 @@ impl Prone {
 }
 
 fn now(world: &World) -> i32 {
-    crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick)
+    crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick)
 }
 
 fn check_ground(world: &mut World, id: u64) -> Result<(), String> {
     let (origin, angles, feet_forward) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let Value::Vector(origin) = runtime.object_field(id, "origin") else {
             return Err("actor origin is not a vector".into());
         };
@@ -113,7 +113,7 @@ fn check_ground(world: &mut World, id: u64) -> Result<(), String> {
             )
         },
     );
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let prone = &mut runtime.actors.get_mut(&id).unwrap().prone;
     prone.valid = result.valid;
     prone.sampled_pose = Some((origin, angles));
@@ -124,7 +124,7 @@ fn check_ground(world: &mut World, id: u64) -> Result<(), String> {
 }
 
 fn update_weights(world: &mut World, id: u64, force: bool) -> Result<(), String> {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let actor = runtime.actors.get_mut(&id).unwrap();
     let Some(nodes) = actor.prone_nodes.clone() else {
         return Err("prone animation nodes have not been set".into());
@@ -156,8 +156,7 @@ fn is_ragdoll(world: &mut World, id: u64) -> bool {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_prone", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter(|(_, actor)| actor.prone.active)
         .map(|(&id, _)| id)
@@ -167,15 +166,14 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             continue;
         }
         let active = world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .prone
             .is_prone(now);
         let root = if active {
             let moved = {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 let origin = runtime.object_field(id, "origin");
                 let angles = runtime.object_field(id, "angles");
                 match (origin, angles) {
@@ -189,7 +187,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
                 check_ground(world, id)?;
                 update_weights(world, id, false)?;
             }
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let prone = &mut runtime.actors.get_mut(&id).unwrap().prone;
             let pitch = prone.pitch[0] * prone.fraction(now);
             Some(xmodel_runtime::RootBonePose {
@@ -199,7 +197,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         } else {
             None
         };
-        let presence = world.resource::<RoundScript>().entities[&id].presence;
+        let presence = world.round_script.entities[&id].presence;
         if let Some(presence) = presence
             && let Some(dobj) = crate::frame::FrameWorld::from_world(world)
                 .collision_owner_mut(presence)
@@ -213,7 +211,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
 
 fn clear_pitch(world: &mut World, id: u64) {
     let presence = {
-        let mut r = world.resource_mut::<RoundScript>();
+        let r = &mut world.round_script;
         let actor = r.actors.get_mut(&id).unwrap();
         actor.prone.active = false;
         if let Some(dog) = actor
@@ -255,7 +253,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         };
         let now = now(world);
         let entered = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let actor = runtime.actors.get_mut(&id).unwrap();
             let nodes = actor
                 .prone_nodes
@@ -276,8 +274,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let ms = (float(args, 0)? * 1000.) as i32;
         let now = now(world);
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .prone
@@ -288,8 +285,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let id = actor_id(world, receiver)?;
         let now = now(world);
         if !world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .prone
@@ -310,7 +306,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             );
         }
         {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let animator = runtime
                 .animators
                 .get_mut(&id)
@@ -336,7 +332,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             if up <= 0.0 {
                 return Err("prone up pitch must be positive".into());
             }
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let animator = runtime
                 .animators
                 .get(&id)

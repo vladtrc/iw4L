@@ -1,9 +1,9 @@
 use super::args::{arg, int, string, vector};
 use crate::frame::FrameWorld;
 use crate::script::runtime::type_name;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
+use crate::script::{Namespace, NativeRegistry, Value};
 use crate::{CompassObjective, ObjectiveMatch, ObjectiveState, ScriptEffect};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use gamemode_iw4::Team;
 
 const MAX_OBJECTIVES: i32 = 32;
@@ -11,9 +11,7 @@ const MAX_OBJECTIVES: i32 = 32;
 mod campaign;
 
 pub(crate) fn prepare_team_scores(world: &mut World, allies: i32, axis: i32) -> Result<(), String> {
-    let mut runtime = world
-        .get_resource_mut::<RoundScript>()
-        .ok_or("score preparation requires an active match script")?;
+    let runtime = &mut world.round_script;
     if matches!(runtime.object_field(0, "gameended"), Value::Int(value) if value != 0) {
         return Err("score preparation requires a match that has not ended".into());
     }
@@ -105,16 +103,19 @@ fn state(args: &[Value], at: usize) -> Result<ObjectiveState, String> {
     ObjectiveState::from_script(&name).ok_or_else(|| format!("Illegal objective state \"{name}\""))
 }
 
-fn objective(world: &mut World, index: u8) -> bevy_ecs::world::Mut<'_, ScriptObjective> {
+fn objective(world: &mut World, index: u8) -> &mut ScriptObjective {
     world
-        .resource_mut::<RoundScript>()
-        .map_unchanged(|runtime| runtime.engine.objectives.entry(index).or_default())
+        .round_script
+        .engine
+        .objectives
+        .entry(index)
+        .or_default()
 }
 
 fn place(world: &mut World, index: u8, target: &Value) -> Result<(), String> {
     match target {
         Value::Vector(origin) => {
-            let mut row = objective(world, index);
+            let row = objective(world, index);
             row.origin = *origin;
             row.entity = None;
         }
@@ -147,15 +148,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Function, "objective_delete", |world, _, args| {
         let index = index(args)?;
         if campaign::active(world) {
-            let mut row = objective(world, index);
+            let row = objective(world, index);
             let pointer = std::mem::take(&mut row.campaign.pointer_text);
             *row = ScriptObjective::default();
             row.campaign.pointer_text = pointer;
             return Ok(Value::Undefined);
         }
         world
-            .resource_mut::<RoundScript>()
-            .engine
+            .round_script.engine
             .objectives
             .remove(&index);
         Ok(Value::Undefined)
@@ -200,10 +200,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Function, "objective_team", |world, _, args| {
         let index = index(args)?;
         if let Some(client) = world
-            .resource::<RoundScript>()
-            .player_client_of(arg(args, 1)?)
+            .round_script.player_client_of(arg(args, 1)?)
         {
-            let mut objective = objective(world, index);
+            let objective = objective(world, index);
             objective.team = Team::Free;
             objective.viewer = Some(client);
             return Ok(Value::Undefined);
@@ -214,7 +213,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             "none" | "free" | "neutral" => Team::Free,
             other => return Err(format!("'{other}' is an illegal team string")),
         };
-        let mut objective = objective(world, index);
+        let objective = objective(world, index);
         objective.team = team;
         objective.viewer = None;
         Ok(Value::Undefined)
@@ -226,8 +225,7 @@ pub(crate) fn publish(world: &mut World) {
     let vehicles = super::vehicles::compass_rows(world);
     let vehicle_targets = super::vehicles::hud_targets(world);
     let rows: Vec<(u8, ScriptObjective)> = world
-        .resource::<RoundScript>()
-        .engine
+        .round_script.engine
         .objectives
         .iter()
         .map(|(index, row)| (*index, row.clone()))
@@ -242,15 +240,14 @@ pub(crate) fn publish(world: &mut World) {
             data.state = row.state;
             data.entity = row.entity.as_ref().and_then(|value| {
                 world
-                    .resource::<RoundScript>()
-                    .entity(value)
+                    .round_script.entity(value)
                     .and_then(|(_, entity)| u16::try_from(entity.number).ok())
             });
             campaign.push(data);
             continue;
         }
         let origin = match &row.entity {
-            Some(Value::Object(id)) if world.resource::<RoundScript>().live(id) => {
+            Some(Value::Object(id)) if world.round_script.live(id) => {
                 match super::players::entity_field(world, *id, "origin") {
                     Value::Vector(origin) => origin,
                     _ => row.origin,
@@ -267,8 +264,8 @@ pub(crate) fn publish(world: &mut World) {
             viewer: row.viewer,
         });
     }
-    let runtime = world.resource::<RoundScript>();
-    let match_script = world.resource::<crate::script::MatchScript>();
+    let runtime = &world.round_script;
+    let match_script = &world.match_script;
     let score = |team: &str| runtime.engine.team_scores.get(team).copied().unwrap_or(0);
     let scores = [0, score("axis"), score("allies")];
     let engine = ENGINE_SERVER_INFO
@@ -329,7 +326,7 @@ pub(crate) fn publish(world: &mut World) {
     let half_res_particles = runtime.engine.half_res_particles;
     let pain_vision = runtime.engine.pain_vision.clone();
     let fog = runtime.engine.fog;
-    let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+    let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
     let absent_effects = runtime
         .restart
         .as_ref()
@@ -346,7 +343,7 @@ pub(crate) fn publish(world: &mut World) {
             Some((*id, fx.clone(), viewers))
         })
         .collect();
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime
         .engine
         .effects

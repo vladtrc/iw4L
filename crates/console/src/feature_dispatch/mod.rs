@@ -1,19 +1,14 @@
-use bevy::prelude::*;
-use bots::{
-    BotAddQueue, BotFireQueue, BotHold, BotRoster, BotTpQueue, BotTpRequest, BotTpTarget,
-    BotTpWhere,
-};
-use hud::PendingSplash;
-use net::ClientActionInbox;
-use render_frontend::adapters::anim::view_kick::PendingViewHurt;
+use bots::{BotsState, BotTpRequest, BotTpTarget, BotTpWhere};
+use net::NetState;
+use render_anim::RenderAnimState;
 use sim::{ClientAction, ClientId};
 
-use crate::{ConsoleCommand, ConsoleDispatch, ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleDomain};
 
 mod capture;
 mod clip_inputs;
 mod echo;
-mod film;
+pub(crate) mod film;
 mod hitvol;
 mod input_program;
 mod process;
@@ -28,116 +23,82 @@ pub(crate) use echo::ConsoleEcho;
 pub(crate) use film::drive_film_render;
 pub(crate) use hitvol::route_hitvol_commands;
 pub(crate) use input_program::route_input_program;
-pub(crate) use process::{exit_process, request_exit};
+pub use process::{ConsoleTailRuntime, finish_exit};
 pub(crate) use replay::route_replay_commands;
 pub(crate) use session::route_session_commands;
 pub(crate) use sound::route_sound_commands;
 pub(crate) use state_dump::route_state_dump_commands;
 pub(crate) use ui::route_ui_commands;
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub(crate) fn route_debug_feature_commands(
-    mut events: MessageReader<ConsoleCommand>,
-    mut output: (
-        ResMut<ConsoleState>,
-        Res<ConsoleSettings>,
-        ResMut<ConsoleLine>,
-    ),
-    mut bot_add: ResMut<BotAddQueue>,
-    (mut bot_hold, mut bot_tp, mut bot_fire): (
-        ResMut<BotHold>,
-        ResMut<BotTpQueue>,
-        ResMut<BotFireQueue>,
-    ),
-    (weapons, mut inbox, mut roster): (
-        Option<Res<assets::PreparedWeapons>>,
-        Option<ResMut<ClientActionInbox>>,
-        Option<ResMut<BotRoster>>,
-    ),
-    (mut hurt, mut pending_splash, mut authority): (
-        ResMut<PendingViewHurt>,
-        ResMut<PendingSplash>,
-        Option<ResMut<net::AuthorityWorld>>,
-    ),
+    commands: &[ConsoleCommand],
+    net: &mut NetState,
+    bots: &mut BotsState,
+    hud: &mut hud::HudState,
+    anim: &mut RenderAnimState,
+    session: &::session::SessionState,
+    console: &mut ConsoleDomain,
 ) {
-    let (console, settings, line) = &mut output;
-    let capacity = settings.log_capacity;
-    let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
-        diag::info!(Console, "{msg}");
-        line.0 = msg.clone();
-        console.echo(msg, capacity);
-    };
+    let weapons = session.prepared_weapons.as_ref().map(|w| w.get());
 
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
             "bot" => match parse_bot_args(&cmd.args) {
-                Err(msg) => echo(msg, console, line),
+                Err(msg) => console.echo_line(msg),
                 Ok(BotVerb::Hold(_) | BotVerb::Tp(_) | BotVerb::Fire(_) | BotVerb::Give { .. })
-                    if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) =>
+                    if net
+                        .authority_world
+                        .as_ref()
+                        .is_some_and(|a| !a.0.cheats_enabled()) =>
                 {
-                    echo("bot: cheats are off".into(), console, line);
+                    console.echo_line("bot: cheats are off");
                 }
                 Ok(BotVerb::Add(n)) => {
-                    bot_add.push(n);
-                    echo(format!("bot: queued add {n}"), console, line);
+                    bots.add_queue.push(n);
+                    console.echo_line(format!("bot: queued add {n}"));
                 }
                 Ok(BotVerb::Kick(id)) => {
-                    if let (Some(roster), Some(authority)) = (roster.as_mut(), authority.as_mut())
-                        && roster.is_bot(id)
+                    if let Some(authority) = net.authority_world.as_mut()
+                        && bots.roster.is_bot(id)
                     {
-                        roster.bots.retain(|bot| bot.id != id);
+                        bots.roster.bots.retain(|bot| bot.id != id);
                         authority.0.retire_client(id);
-                        echo(format!("bot: disconnected {}", id.0), console, line);
+                        console.echo_line(format!("bot: disconnected {}", id.0));
                     } else {
-                        echo("bot kick: no such local bot".into(), console, line);
+                        console.echo_line("bot kick: no such local bot");
                     }
                 }
                 Ok(BotVerb::Dummy(n)) => {
-                    bot_add.push_dummy(n);
-                    echo(format!("bot: queued dummy {n}"), console, line);
+                    bots.add_queue.push_dummy(n);
+                    console.echo_line(format!("bot: queued dummy {n}"));
                 }
                 Ok(BotVerb::DummySide(n, side)) => {
-                    bot_add.push_dummy_side(n, side);
-                    echo(
-                        format!("bot: queued {n} dummies on {side:?} side"),
-                        console,
-                        line,
-                    );
+                    bots.add_queue.push_dummy_side(n, side);
+                    console.echo_line(format!("bot: queued {n} dummies on {side:?} side"));
                 }
                 Ok(BotVerb::Hold(on)) => {
-                    bot_hold.0 = on;
-                    echo(
-                        format!("bot: hold {}", if on { "on" } else { "off" }),
-                        console,
-                        line,
-                    );
+                    bots.hold.0 = on;
+                    console.echo_line(format!("bot: hold {}", if on { "on" } else { "off" }));
                 }
                 Ok(BotVerb::Tp(request)) => {
-                    bot_tp.push(request);
-                    echo("bot: queued tp".into(), console, line);
+                    bots.tp_queue.push(request);
+                    console.echo_line("bot: queued tp");
                 }
                 Ok(BotVerb::Fire(target)) => {
-                    bot_fire.push(target);
-                    echo("bot: queued fire".into(), console, line);
+                    bots.fire_queue.push(target);
+                    console.echo_line("bot: queued fire");
                 }
                 Ok(BotVerb::Give {
                     id,
                     weapon,
                     attachments,
                 }) => {
-                    let Some(weapons) = weapons.as_ref() else {
-                        echo("bot give: weapon catalog not loaded".into(), console, line);
+                    let Some(weapons) = weapons else {
+                        console.echo_line("bot give: weapon catalog not loaded");
                         continue;
                     };
-                    let Some(inbox) = inbox.as_mut() else {
-                        echo("bot give: no action inbox".into(), console, line);
-                        continue;
-                    };
-                    if !roster.as_ref().is_some_and(|r| r.is_bot(id)) {
-                        echo(format!("bot give: {id:?} is not a bot"), console, line);
+                    if !bots.roster.is_bot(id) {
+                        console.echo_line(format!("bot give: {id:?} is not a bot"));
                         continue;
                     }
                     let (camo, attachments) = crate::weapon_dispatch::split_camo(&attachments);
@@ -153,57 +114,42 @@ pub(crate) fn route_debug_feature_commands(
                         Ok((weapon_id, model))
                     }) {
                         Ok((weapon_id, model)) => {
-                            if let Err(error) = inbox.push(
+                            if let Err(error) = net.action_inbox.push(
                                 id,
                                 ClientAction::GiveWeapon {
                                     weapon: weapon_id,
                                     model,
                                 },
                             ) {
-                                echo(format!("bot give: {error}"), console, line);
+                                console.echo_line(format!("bot give: {error}"));
                                 continue;
                             }
-                            echo(
-                                format!(
-                                    "bot give: queued {} id={weapon_id} on {}",
-                                    weapons.registry().configuration_label(weapon_id),
-                                    id.0
-                                ),
-                                console,
-                                line,
-                            );
+                            console.echo_line(format!(
+                                "bot give: queued {} id={weapon_id} on {}",
+                                weapons.registry().configuration_label(weapon_id),
+                                id.0
+                            ));
                         }
-                        Err(msg) => echo(format!("bot give: {msg}"), console, line),
+                        Err(msg) => console.echo_line(format!("bot give: {msg}")),
                     }
                 }
             },
             "hurt" => {
-                hurt.0 = hurt.0.saturating_add(1);
-                echo(
-                    "hurt: queued undirected view punch (255/255 count=1)".into(),
-                    console,
-                    line,
-                );
+                anim.pending_view_hurt.0 = anim.pending_view_hurt.0.saturating_add(1);
+                console.echo_line("hurt: queued undirected view punch (255/255 count=1)");
             }
             "splash" => match cmd.args.as_slice() {
-                [] => echo(
-                    "usage: splash <key> [optionalNumber] — splash slot 0 (mp/splashTable.csv)"
-                        .into(),
-                    console,
-                    line,
+                [] => console.echo_line(
+                    "usage: splash <key> [optionalNumber] — splash slot 0 (mp/splashTable.csv)",
                 ),
                 [key, rest @ ..] => {
                     let optional = rest
                         .first()
                         .and_then(|s| s.parse::<i32>().ok())
                         .unwrap_or(0);
-                    pending_splash.key = Some(key.clone());
-                    pending_splash.optional_number = optional;
-                    echo(
-                        format!("splash: queued `{key}` optional={optional} (slot 0)"),
-                        console,
-                        line,
-                    );
+                    hud.pending_splash.key = Some(key.clone());
+                    hud.pending_splash.optional_number = optional;
+                    console.echo_line(format!("splash: queued `{key}` optional={optional} (slot 0)"));
                 }
             },
 
@@ -213,22 +159,21 @@ pub(crate) fn route_debug_feature_commands(
 }
 
 pub(crate) fn resume_lifecycle_commands(
-    mut dispatch: ResMut<ConsoleDispatch>,
-    mut transition: ResMut<::session::SessionSwapRequest>,
-    mut echo: ConsoleEcho,
+    session: &mut ::session::SessionState,
+    console: &mut ConsoleDomain,
 ) {
-    if let Some(completed) = transition.take_completed() {
+    if let Some(completed) = session.session_swap_request.take_completed() {
         match completed {
             ::session::SessionSwapResult::Failed { zone, error } => {
-                dispatch.release();
-                echo.write(format!("map: `{zone}` failed: {error}"));
+                console.dispatch.release();
+                console.echo_line(format!("map: `{zone}` failed: {error}"));
             }
-            _ => dispatch.session_completed(),
+            _ => console.dispatch.session_completed(),
         }
     }
 }
 
-#[derive(Resource, Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct DebugPosOverlay(pub bool);
 
 pub fn register_feature_commands(registry: &mut crate::ConsoleRegistry, maps: &[String]) {

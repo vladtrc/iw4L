@@ -2,7 +2,7 @@ use super::extensions::RoundExtensions;
 use super::{Builtin, Catalog, NativeRegistry, RoundScript};
 use crate::frame::FrameWorld;
 use asset_core::FamilyId;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -104,5 +104,5 @@ pub(crate) fn policy_for_round(round: &RoundScript) -> &'static ScriptPolicy {
     }
 }
 pub fn policy_for_world(world: &World) -> &'static ScriptPolicy {
-    policy_for_round(world.resource::<RoundScript>())
+    policy_for_round(&world.round_script)
 }

@@ -2,7 +2,6 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::io;
 use std::sync::{Arc, Mutex};
 
-use bevy::prelude::Resource;
 use master_protocol::MemberId;
 use playerstate_iw4::UserCmd;
 use sim::{ClientAction, ClientId, Snapshot, Tick};
@@ -256,7 +255,6 @@ impl FrameServiceQueues<'_> {
     }
 }
 
-#[derive(Resource)]
 pub struct UdpAuthorityHub {
     relay: RelayMailbox,
     pub hello: HandshakeHello,
@@ -1274,7 +1272,6 @@ impl UdpAuthorityHub {
     }
 }
 
-#[derive(Resource)]
 pub struct UdpClientLink {
     relay: RelayMailbox,
     pub hello: HandshakeHello,

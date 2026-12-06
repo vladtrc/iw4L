@@ -1,7 +1,5 @@
 use std::sync::Arc;
 
-use bevy::prelude::Resource;
-
 pub trait ArgCompleter: Send + Sync {
     fn complete(&self, prefix: &str) -> Vec<String>;
 
@@ -76,7 +74,7 @@ impl CommandSpec {
     }
 }
 
-#[derive(Resource, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct ConsoleRegistry {
     commands: Vec<CommandSpec>,
 }

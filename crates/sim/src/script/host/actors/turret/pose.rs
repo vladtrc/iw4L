@@ -167,13 +167,13 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "setturretanim",
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let animator = runtime
                 .animators
                 .get(&id)
                 .ok_or("turret actor has no animation tree")?;
             let grid = AimGrid::new(animator, arg(args, 0)?)?;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let actor = runtime.actors.get_mut(&id).unwrap();
             actor.turret.grid = Some(Arc::new(grid));
             actor.turret.placement = None;
@@ -185,14 +185,13 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 pub(crate) fn advance(world: &mut World) -> Result<(), String> {
     let _span = perf::span_handle!("actor_turret_pose", "iw4l.sim").enter();
     let users: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .keys()
-        .filter_map(|&id| super::active(world.resource::<RoundScript>(), id).map(|gun| (id, gun)))
+        .filter_map(|&id| super::active(&world.round_script, id).map(|gun| (id, gun)))
         .collect();
     for (id, gun) in users {
         let (grid, link, placement, column_degrees) = {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let control = &runtime.actors[&id].turret;
             (
                 control.grid.clone(),
@@ -232,7 +231,7 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
             .as_ref()
             .map_or(link.origin[2], |pose| pose.height);
         let pose = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let animator = runtime
                 .animators
                 .get_mut(&id)
@@ -276,7 +275,7 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
             base_axis,
         ));
         let number = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let actor = runtime.actors.get_mut(&id).unwrap();
             actor.turret.placement = Some(placement);
             actor.motion.set_angles(angles);
@@ -290,7 +289,7 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
             runtime.set_object_field(id, "angles", Value::Vector(angles));
             number
         };
-        if world.resource::<RoundScript>().actors[&id].physics_initialized {
+        if world.round_script.actors[&id].physics_initialized {
             let mut frame = crate::frame::FrameWorld::from_world(world);
             let mover = frame
                 .script_mover_mut_by_number(number)

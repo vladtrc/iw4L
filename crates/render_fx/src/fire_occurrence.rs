@@ -1,7 +1,5 @@
 use std::collections::HashMap;
 
-use bevy::prelude::Resource;
-
 const CAPACITY: usize = 8192;
 const RETENTION_MS: i32 = 5000;
 
@@ -63,7 +61,7 @@ struct Receipt {
     outcome: Option<FireFxOutcome>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PresentedFireFx {
     receipts: HashMap<(sim::FireCause, FireFxOccurrence), Receipt>,
 }

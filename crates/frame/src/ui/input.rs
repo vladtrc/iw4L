@@ -1,12 +1,2 @@
-use bevy::prelude::*;
-
-#[derive(Resource, Default)]
-pub struct UiBindingCapture {
-    pub command: Option<String>,
-    pub consumed_input: bool,
-}
-
-#[derive(Message, Clone, Debug)]
-pub struct UiBindRequest {
-    pub command: String,
-}
+pub use runtime_contracts::ui::{UiBindRequest, UiBindRequest as UiBindRequestValue};
+pub type UiBindingCapture = crate::FrameValue<runtime_contracts::ui::UiBindingCapture>;

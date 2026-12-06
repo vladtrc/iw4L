@@ -1,5 +1,5 @@
 use super::{BindingWriter, MaterialFrameBindingInputs, float4_bits};
-use bevy::math::Vec3;
+use glam::Vec3;
 
 #[derive(Clone, Debug)]
 pub enum FrameStep {

@@ -1,11 +1,11 @@
+use crate::AudioState;
 use crate::media::LiveGain;
 use asset_audio::ChannelKey;
 use asset_core::FamilyId;
-use bevy::prelude::*;
-use frame::ScopeApp;
+use net::NetState;
 use std::{collections::HashMap, sync::Arc};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ScriptAudioMix {
     pub(crate) gain: LiveGain,
 }
@@ -34,7 +34,6 @@ impl Default for ChannelGroup {
     }
 }
 
-#[derive(Resource)]
 pub(crate) struct ChannelAudioMix {
     groups: HashMap<(FamilyId, u8), ChannelGroup>,
     selected: HashMap<FamilyId, u8>,
@@ -133,29 +132,28 @@ impl ChannelAudioMix {
     }
 }
 
-fn update_channel_mix(
-    mut mix: ResMut<ChannelAudioMix>,
-    mut events: MessageReader<net::SvcScriptAudio>,
-    bank: Option<Res<crate::SoundBank>>,
-    namespace: Option<Res<crate::ambient::SoundBankNamespace>>,
-    local: Option<Res<net::LocalPresentClient>>,
-    runtime: Res<crate::AudioRuntime>,
-) {
+pub(crate) fn update_channel_mix(net: &NetState, audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
     let now = runtime.audio_frame();
-    for event in events.read() {
+    let mix = &mut audio.channel_audio_mix;
+    for event in net
+        .svc_script_audio
+        .read(&mut audio.svc_script_audio_mix_cursor)
+    {
         if event.0.target().is_some() {
             mix.pending.push_back(event.0.clone());
         }
     }
-    let Some(local) = local else {
-        return;
-    };
-    let Some(namespace) = namespace else {
+    let local = net.local_present_client.0;
+    let Some(namespace) = audio.sound_bank_namespace.as_ref() else {
         return;
     };
     let namespace = namespace.namespace;
+    let bank = audio.sound_bank.as_ref();
     while let Some(command) = mix.pending.front() {
-        if command.target() != Some(local.0) || !command.valid() {
+        if command.target() != Some(local) || !command.valid() {
             mix.pending.pop_front();
             continue;
         }
@@ -172,7 +170,7 @@ fn update_channel_mix(
                 fade_ms,
                 ..
             } => {
-                let Some(bank) = bank.as_ref() else {
+                let Some(bank) = bank else {
                     continue;
                 };
                 let Some(channels) = bank.0.channels_in(namespace) else {
@@ -205,15 +203,4 @@ fn update_channel_mix(
             _ => {}
         }
     }
-}
-
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<ScriptAudioMix>(frame::Timeline::Live)
-        .scoped::<ChannelAudioMix>(frame::Timeline::Live)
-        .add_systems(
-            Update,
-            update_channel_mix
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Effects),
-        );
 }

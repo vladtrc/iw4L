@@ -4,16 +4,15 @@ use super::super::players::{LinkView, PlayerLink};
 use super::super::tables::perk_slot_code;
 use crate::frame::FrameWorld;
 use crate::script::Namespace::Method;
-use crate::script::{Arc, NativeRegistry, RoundScript, Value, runtime};
+use crate::script::{Arc, NativeRegistry, Value, runtime};
 use crate::script_player;
 use crate::world::ClientId;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 pub fn player(world: &World, receiver: &Value) -> Result<u32, String> {
     match receiver {
         Value::Object(id) => world
-            .resource::<RoundScript>()
-            .player_client(*id)
+            .round_script.player_client(*id)
             .ok_or_else(|| "receiver is not a player".into()),
         _ => Err("receiver is not a player".into()),
     }
@@ -21,9 +20,7 @@ pub fn player(world: &World, receiver: &Value) -> Result<u32, String> {
 
 fn slot(world: &mut World, client: u32) -> Result<&mut super::super::players::PlayerSlot, String> {
     world
-        .resource_mut::<RoundScript>()
-        .into_inner()
-        .players
+        .round_script.players
         .get_mut(&client)
         .ok_or_else(|| "player has disconnected".into())
 }
@@ -70,7 +67,7 @@ fn publish_client_dvar(world: &mut World, client: u32, name: &str, value: String
             return;
         };
         let value = value.to_string();
-        let mut runtime = world.resource_mut::<crate::script::MatchScript>();
+        let runtime = &mut world.match_script;
         if runtime.local_presentation_client == Some(ClientId(client)) {
             runtime.pending_local_dvars.push((setting, value));
             return;
@@ -184,16 +181,14 @@ fn data_error(error: crate::PersistentDataError) -> String {
 
 pub(crate) fn check_data_write(world: &World) -> Result<(), String> {
     if world
-        .resource::<RoundScript>()
-        .program
+        .round_script.program
         .as_ref()
         .is_some_and(|program| program.has_impure_scripts())
     {
         return Err("player data cannot be changed after loading external scripts".into());
     }
     if world
-        .resource::<crate::script::MatchScript>()
-        .dvars
+        .match_script.dvars
         .get("developer_script")
         .and_then(|value| value.parse::<i32>().ok())
         .is_some_and(|value| value != 0)
@@ -226,7 +221,7 @@ pub(crate) fn write_class_data(
         .iter()
         .map(|(keys, _)| data_keys(keys))
         .collect::<Result<Vec<_>, _>>()?;
-    let store = world.resource::<crate::PersistentDataStore>();
+    let store = &world.persistent_data;
     let values = fields
         .iter()
         .zip(&keys)
@@ -245,8 +240,7 @@ pub(crate) fn write_class_data(
         .map(|(keys, value)| (keys.as_slice(), value))
         .collect::<Vec<_>>();
     world
-        .resource_mut::<crate::PersistentDataStore>()
-        .write_many(ClientId(client), &writes)
+        .persistent_data.write_many(ClientId(client), &writes)
         .map_err(data_error)?;
     Ok(())
 }
@@ -377,7 +371,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "getplayerdata", |world, receiver, args| {
         let client = player(world, receiver)?;
         let client = data_client(world, client)?;
-        let store = world.resource::<crate::PersistentDataStore>();
+        let store = &world.persistent_data;
         let converted = cast_data_keys(store, client, args)?;
         let keys = data_keys(&converted)?;
         if let Some((index, false)) = store.enum_index(client, &keys).map_err(data_error)? {
@@ -403,11 +397,10 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             .split_last()
             .ok_or("setplayerdata needs a key and a value")?;
         let converted =
-            cast_data_keys(world.resource::<crate::PersistentDataStore>(), client, keys)?;
+            cast_data_keys(&world.persistent_data, client, keys)?;
         let keys = data_keys(&converted)?;
         let ty = world
-            .resource::<crate::PersistentDataStore>()
-            .field_type(client, &keys)
+            .persistent_data.field_type(client, &keys)
             .map_err(data_error)?;
         let value = if matches!(
             ty,
@@ -419,14 +412,13 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         };
         let value = data_value(ty, &value)?;
         world
-            .resource_mut::<crate::PersistentDataStore>()
-            .write(client, &keys, value)
+            .persistent_data.write(client, &keys, value)
             .map_err(data_error)?;
         Ok(Value::Undefined)
     });
     registry.register(Method, "notifyonplayercommand", |world, receiver, args| {
         let client = player(world, receiver)?;
-        if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+        if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
             return super::super::commands::register(world, Some(client), args);
         }
         let notify: Arc<str> = super::super::args::byte_string(args, 0)?.symbol_key();
@@ -497,7 +489,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             return Err("getviewmodel expects no arguments".into());
         }
         let client = client_of(world, receiver)?;
-        if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+        if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
             return Ok(FrameWorld::from_world(world)
                 .client_meta(client)
                 .and_then(|meta| meta.viewmodel.as_deref())
@@ -511,7 +503,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             .unwrap_or(Value::Undefined))
     });
     registry.register(Method, "setviewmodel", |world, receiver, args| {
-        if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+        if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
             return present(world, receiver, "setviewmodel", args);
         }
         let client = client_of(world, receiver)?;
@@ -525,7 +517,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "isitemunlocked", |world, receiver, args| {
         let client = data_client(world, player(world, receiver)?)?;
         let name = string(args, 0)?;
-        let tables = &world.resource::<RoundScript>().tables;
+        let tables = &world.round_script.tables;
         let table = super::super::tables::table(tables, "mp/unlockTable.csv")
             .ok_or("unlock.missing_table")?;
         let Some(row) = super::super::tables::table_search(table, 0, &name) else {
@@ -552,7 +544,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "playerforcedeathanim", |world, receiver, args| {
         let id = client_of(world, receiver)?;
         let inflictor = match args.first() {
-            Some(Value::Object(obj)) if world.resource::<RoundScript>().live(obj) => {
+            Some(Value::Object(obj)) if world.round_script.live(obj) => {
                 match super::super::players::entity_field(world, *obj, "origin") {
                     Value::Vector(v) => Some(v),
                     _ => None,
@@ -615,14 +607,13 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 const PLAYER_ANIM_TREE: &str = "multiplayer";
 
 fn tick(world: &World) -> crate::Tick {
-    world.resource::<crate::step::StepRequest>().tick
+    world.step_request.as_ref().expect("step_request").tick
 }
 
 fn maybe_player(world: &World, args: &[Value], index: usize) -> Option<ClientId> {
     match args.get(index) {
         Some(Value::Object(id)) => world
-            .resource::<RoundScript>()
-            .player_client(*id)
+            .round_script.player_client(*id)
             .map(ClientId),
         _ => None,
     }
@@ -636,8 +627,7 @@ fn entity_kind(
         return None;
     };
     world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .get(id)
         .map(|e| (*id, e.kind.clone()))
 }
@@ -652,7 +642,7 @@ pub fn corpse_anim(world: &World, receiver: &Value) -> Result<Option<Arc<str>>, 
 fn item_number(world: &World, receiver: &Value) -> Result<i32, String> {
     match entity_kind(world, receiver) {
         Some((id, super::super::entities::EntityKind::Item(number)))
-            if world.resource::<RoundScript>().can_receive_call(&id) =>
+            if world.round_script.can_receive_call(&id) =>
         {
             Ok(number)
         }
@@ -667,7 +657,7 @@ pub(crate) fn animation_clip_or_branch(
 ) -> Result<Option<Arc<xmodel_runtime::AnimClip>>, String> {
     let name = match arg(args, index)? {
         Value::Animation { tree, name } => {
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             if let Some(definition) = runtime.anim_trees.get(&**tree) {
                 let node = definition
                     .names
@@ -711,7 +701,7 @@ pub(crate) fn new_item_entity(
     let origin = FrameWorld::from_world(world)
         .dropped_item_by_number(number)
         .map_or([0.0; 3], |i| i.origin);
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let id = runtime.create_entity(super::super::entities::EntityKind::Item(number), classname)?;
     runtime.entities.get_mut(&id).unwrap().number = number;
     runtime.set_object_field(id, "origin", Value::Vector(origin));
@@ -744,8 +734,7 @@ fn register_death(registry: &mut NativeRegistry) {
             _ => None,
         };
         let commit = world
-            .resource::<RoundScript>()
-            .current_hit
+            .round_script.current_hit
             .as_ref()
             .filter(|hit| hit.victim == id)
             .and_then(|hit| hit.commit);
@@ -839,7 +828,7 @@ fn register_death(registry: &mut NativeRegistry) {
             .entity_kernel()
             .reserved_generation(corpse.entnum)
             .ok_or("cloned corpse has no reserved entity identity")?;
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let body = runtime.create_entity(
             super::super::entities::EntityKind::Corpse {
                 slot,
@@ -928,7 +917,7 @@ fn register_death(registry: &mut NativeRegistry) {
     }
     registry.register(Method, "itemweaponsetammo", |world, receiver, args| {
         let number = item_number(world, receiver)?;
-        if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+        if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
             return super::super::weapons::items::set_ammo(world, number, args);
         }
         let clip = int(args, 0)?;
@@ -991,7 +980,7 @@ pub(crate) fn link_to(
     {
         return Err("cannot link a player with standing and crouching disabled".into());
     }
-    if world.resource::<RoundScript>().player_client(parent) == Some(client) {
+    if world.round_script.player_client(parent) == Some(client) {
         return Err("cannot link an entity to itself".into());
     }
     let tag = match args.get(1) {
@@ -1009,16 +998,14 @@ pub(crate) fn link_to(
         .then(|| -> Result<[f32; 4], String> { Ok([-arc(5)?, arc(6)?, -arc(3)?, arc(4)?]) })
         .transpose()?;
     let child = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .get(&client)
         .ok_or("player has disconnected")?
         .object;
     super::super::players::links::validate_parent(world, child, parent)?;
     let (base, axis) = super::super::players::link_parent_pose(world, parent, tag.as_deref())?;
     let reference = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .get(&client)
         .ok_or("player has disconnected")?
         .ground_reference
@@ -1040,7 +1027,7 @@ pub(crate) fn link_to(
                 .map(|ps| ps.viewangles)
         })
         .flatten();
-    let campaign = world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign;
+    let campaign = world.round_script.profile == asset_core::RuntimeProfile::Campaign;
     let view_fraction = optional(args, 2, float)?.unwrap_or(if campaign { 0.0 } else { 1.0 });
     if !view_fraction.is_finite() {
         return Err("player link view fraction must be finite".into());
@@ -1086,7 +1073,7 @@ fn campaign_weapon_activity(
     receiver: &Value,
     melee: bool,
 ) -> Result<Value, String> {
-    if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return Err("weapon-state query requires the campaign native contract".into());
     }
     let client = client_of(world, receiver)?;
@@ -1122,7 +1109,7 @@ fn ammo_fraction(
     args: &[Value],
     maximum: bool,
 ) -> Result<Value, String> {
-    if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return Err("ammo fraction query requires the campaign native contract".into());
     }
     let client = client_of(world, receiver)?;
@@ -1308,7 +1295,7 @@ fn register_body(registry: &mut NativeRegistry) {
         let angles = vector(args, 1)?;
         let state = slot(world, client)?.sessionstate.clone();
         slot(world, client)?.last_stand_until_ms = None;
-        let tick = world.resource::<crate::step::StepRequest>().tick;
+        let tick = world.step_request.as_ref().expect("step_request").tick;
         script_player::spawn(
             &mut FrameWorld::from_world(world),
             tick,
@@ -1593,8 +1580,7 @@ fn register_body(registry: &mut NativeRegistry) {
             return Err(format!("shellshock duration {seconds} is negative"));
         }
         let index = *world
-            .resource::<crate::script::MatchScript>()
-            .precached
+            .match_script.precached
             .get(&("shellshock", name.clone()))
             .ok_or_else(|| format!("shellshock '{name}' was not precached"))?;
         let mut frame = FrameWorld::from_world(world);
@@ -1602,7 +1588,7 @@ fn register_body(registry: &mut NativeRegistry) {
             .shock(&name)
             .cloned()
             .ok_or_else(|| format!("no shock file for shellshock '{name}'"))?;
-        let now = crate::level_time_ms(frame.ecs().resource::<crate::step::StepRequest>().tick);
+        let now = crate::level_time_ms(frame.world().step_request.as_ref().expect("step_request").tick);
         let Some(ps) = frame.player_mut(id) else {
             return Ok(Value::Undefined);
         };
@@ -2049,7 +2035,7 @@ fn register_inventory(registry: &mut NativeRegistry) {
             registry.register(Method, $name, |world, receiver, args| {
                 let id = client_of(world, receiver)?;
                 let mut class = offhand_class_of(world, &string(args, 0)?);
-                if let Some(bridge) = world.resource::<crate::script::MatchScript>().weapon_bridge.get(&id.0).cloned() {
+                if let Some(bridge) = world.match_script.weapon_bridge.get(&id.0).cloned() {
                     let frame = FrameWorld::from_world(world);
                     if let Some(native_class) = bridge.iter().find_map(|(stand_in, native)| {
                         let source = frame.equipment_facts_for(*stand_in)?;

@@ -1,4 +1,5 @@
-use bevy::prelude::*;
+use frame::pose::LocalPose;
+use glam::{Mat4, Vec3};
 
 use crate::frustum::{FrustumSpec, perspective_frustum_planes};
 
@@ -41,10 +42,10 @@ pub fn pack_live_view_parms(
 
 #[must_use]
 pub fn host_clip_from_view(fov: f32, aspect: f32, near: f32) -> Mat4 {
-    bevy::math::proj::perspective_infinite_reverse(fov, aspect, near)
+    glam::camera::rh::proj::directx::perspective_infinite_reverse(fov, aspect, near)
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct PreparedSceneView {
     pub physical_world: usize,
     pub ready: bool,
@@ -77,7 +78,7 @@ impl PreparedSceneView {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct RZnearDvar {
     pub value: f32,
 }
@@ -90,7 +91,7 @@ impl Default for RZnearDvar {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct RZnearDepthhackDvar {
     pub value: f32,
 }
@@ -103,7 +104,7 @@ impl Default for RZnearDepthhackDvar {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct RSubwindowDvar {
     pub left: f32,
     pub right: f32,
@@ -133,7 +134,7 @@ pub struct LockPvsView {
     pub aspect: f32,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct RLockPvs {
     pub enabled: bool,
 
@@ -141,12 +142,12 @@ pub struct RLockPvs {
     pub frozen: Option<LockPvsView>,
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SmEnableDvar {
     pub enabled: Option<bool>,
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SmSunEnableDvar {
     pub enabled: Option<bool>,
 }
@@ -238,7 +239,7 @@ impl Default for PreparedSceneView {
 }
 
 #[must_use]
-pub fn lens_world_from_parent_child(parent: Transform, child: Transform) -> Mat4 {
+pub fn lens_world_from_parent_child(parent: LocalPose, child: LocalPose) -> Mat4 {
     parent.to_matrix() * child.to_matrix()
 }
 

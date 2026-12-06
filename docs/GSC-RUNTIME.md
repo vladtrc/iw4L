@@ -1,4 +1,4 @@
-# GSC → IR → Bevy
+# GSC → IR → Native Runtime
 
 Rust language, IR and host integration live under `sim::script`.
 Gameplay policy belongs to loaded GSC; Rust supplies language and engine primitives.
@@ -359,7 +359,7 @@ removes the player, owned HUD, trigger claims and command state.
 weapons and player simulation follow that rate together. Scales must be finite
 and positive; zero duration applies the end scale immediately. The transition
 is linear over real time: its phase is recovered from the integrated game clock
-so snapshots and late joins share the same transition. Bevy frame quantization
+so snapshots and late joins share the same transition. Native frame quantization
 and its time clamp still apply. Raw input timing and connection clocks use real
 time. Removing the match's time policy restores normal speed.
 Killcam snapshots retain the current server time policy while replaying the

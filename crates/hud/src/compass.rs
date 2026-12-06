@@ -1,6 +1,4 @@
 use asset_game::{MenuCatalog, MenuItem};
-use bevy::prelude::*;
-use bevy::ui::{Display, FocusPolicy};
 use hud_iw4::{
     COMPASS_ENEMY_FIRING_PING_IMAGE, COMPASS_FRIENDLY_HEIGHT_DEFAULT,
     COMPASS_FRIENDLY_WIDTH_DEFAULT, COMPASS_MAX_RANGE_DEFAULT_MP, COMPASS_PLAYER_HEIGHT_DEFAULT,
@@ -17,7 +15,7 @@ use sim::ClientId;
 use std::collections::HashMap;
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance};
-use crate::gpu_list::{GpuListLatch, HudTessPass, TessJob};
+use crate::gpu_list::{HudTessPass, TessJob};
 use crate::images::HudImages;
 
 const MINIMAP_MENU: &str = "minimap_fullscreen";
@@ -28,36 +26,24 @@ const OWNER_DRAW_PLAYER: i32 = 150;
 
 const OWNER_DRAW_ENEMIES: i32 = 175;
 
-#[derive(Component)]
-pub(crate) struct CompassRaster;
-
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct CompassPingLatch {
     radar_progress: f32,
     radar_last_ms: Option<i32>,
 }
 
-#[derive(Component, Default)]
+#[derive(Default)]
 pub(crate) struct CompassPing(Option<PingActor>);
+
+#[derive(Default)]
+pub(crate) struct CompassPings {
+    pub by_entity: std::collections::HashMap<net::CEntityId, CompassPing>,
+}
 
 struct PingActor {
     begin_fade_ms: i32,
     fade_seconds: f32,
     last_pos: [f32; 2],
-}
-pub(crate) fn spawn_compass(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        CompassRaster,
-        GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
 }
 
 pub(crate) struct DrawableCompass {
@@ -91,29 +77,31 @@ fn catalog_compass(catalog: &MenuCatalog) -> Option<CatalogCompass<'_>> {
     })
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct CompassContacts<'w, 's> {
-    clock: Res<'w, FrameClock>,
-    latch: ResMut<'w, CompassPingLatch>,
-    slots: Res<'w, net::CEntitySlots>,
-    actors: Query<'w, 's, (&'static net::CEntity, &'static mut CompassPing)>,
-    ping_bus: ResMut<'w, WeaponFirePingBus>,
+pub(crate) struct CompassContacts<'w> {
+    clock: &'w FrameClock,
+    latch: &'w mut CompassPingLatch,
+    slots: &'w net::CEntitySlots,
+    actors: &'w mut CompassPings,
+    ping_bus: &'w mut WeaponFirePingBus,
 }
 
-impl CompassContacts<'_, '_> {
+impl CompassContacts<'_> {
     fn receive(&mut self, presentation: &net::LocalPresentation) -> i32 {
         let presented: &PresentedSnapshot = &presentation.presented;
         let local = presentation.client_id();
         let cg_time_ms = self.clock.time();
         let latch: &mut CompassPingLatch = &mut self.latch;
+        self.actors
+            .by_entity
+            .retain(|id, _| self.slots.contains_id(*id));
         if presented.snapshot().is_none() {
-            for (_, mut actor) in self.actors.iter_mut() {
+            for actor in self.actors.by_entity.values_mut() {
                 actor.0 = None;
             }
             latch.radar_progress = 0.0;
             latch.radar_last_ms = None;
         }
-        for (_, mut actor) in self.actors.iter_mut() {
+        for actor in self.actors.by_entity.values_mut() {
             if actor.0.as_ref().is_some_and(|actor| {
                 compass_sound_ping_fade(cg_time_ms, actor.begin_fade_ms, actor.fade_seconds)
                     .is_none()
@@ -256,11 +244,14 @@ impl CompassContacts<'_, '_> {
         local_team: i32,
     ) -> Vec<([f32; 2], f32)> {
         let mut live: Vec<([f32; 2], f32)> = Vec::new();
-        for (identity, ping) in &self.actors {
+        for (id, ping) in &self.actors.by_entity {
             let Some(actor) = &ping.0 else {
                 continue;
             };
-            let id = u32::from(identity.number());
+            let Some(entry) = self.slots.get_id(*id) else {
+                continue;
+            };
+            let id = u32::from(entry.identity.number());
             let Some(meta) = presentation
                 .snapshot()
                 .and_then(|s| s.meta.for_client(ClientId(id)))
@@ -291,13 +282,12 @@ impl CompassContacts<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct CompassRenderer<'w> {
-    compass: Option<Res<'w, assets::SessionCompass>>,
-    catalog: Option<Res<'w, MenuCatalog>>,
-    hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
-    pass: ResMut<'w, HudTessPass>,
+    compass: Option<&'w assets::SessionCompass>,
+    catalog: Option<&'w assets::FrontendContent>,
+    hud_images: &'w mut HudImages,
+    gpu: crate::images::HudGpuAccess<'w>,
+    pass: &'w mut HudTessPass,
 }
 
 impl CompassRenderer<'_> {
@@ -307,12 +297,12 @@ impl CompassRenderer<'_> {
 
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        presentation: net::LocalPresentation,
-        mut contacts: CompassContacts,
-        view: Option<Res<frame::ViewSubject>>,
-        local_vars: Res<crate::playercard::UiLocalVars>,
-        hud_input: Option<Res<frame::HudInputView>>,
+        surface: &crate::surface::Hud2dSurface,
+        presentation: net::LocalPresentation<'_>,
+        mut contacts: CompassContacts<'_>,
+        view: Option<&frame::ViewSubject>,
+        local_vars: &crate::playercard::UiLocalVars,
+        hud_input: Option<&frame::HudInputView>,
     ) {
         contacts.receive(&presentation);
         if !crate::gameplay_hud_visible(&presentation) {
@@ -357,7 +347,11 @@ impl CompassRenderer<'_> {
             self.hide();
             return;
         }
-        let Some(items) = self.catalog.as_ref().and_then(|c| catalog_compass(c)) else {
+        let Some(items) = self
+            .catalog
+            .map(|content| &content.menus)
+            .and_then(|c| catalog_compass(c))
+        else {
             if self.catalog.is_none() {
                 diag::warn_once!(
                     Ui,
@@ -373,8 +367,8 @@ impl CompassRenderer<'_> {
             return;
         };
         let Some(drawable) = resolve(
-            self.compass.as_deref().and_then(|c| c.at(ps.origin)),
-            &mut self.hud_images,
+            self.compass.and_then(|c| c.at(ps.origin)),
+            self.hud_images,
         ) else {
             self.hide();
             return;
@@ -483,7 +477,7 @@ impl CompassRenderer<'_> {
         let map_ns = drawable.namespace;
         if self
             .hud_images
-            .get(map_ns, &drawable.image_name, &mut self.images)
+            .get_native(map_ns, &drawable.image_name, &self.gpu)
             .is_none()
         {
             self.hide();
@@ -546,14 +540,14 @@ impl CompassRenderer<'_> {
             if team_mode
                 && let Some(font) = self
                     .catalog
-                    .as_ref()
+                    .map(|content| &content.menus)
                     .and_then(|c| c.font(crate::font_overlay::HUD_SMALL_FONT))
             {
                 fonts.insert(crate::font_overlay::HUD_SMALL_FONT.to_owned(), font);
             }
         }
         list.cmds.extend(enemy_ping_cmds(
-            &surface,
+            surface,
             map_item,
             items.enemies,
             [ping_w, ping_h],
@@ -585,11 +579,11 @@ impl CompassRenderer<'_> {
                 });
                 let yaw = ps.viewangles[1] - vehicle.yaw;
                 let st = crate::chrome::atlas_frame_st(
-                    self.catalog.as_deref(),
+                    self.catalog.map(|content| &content.menus),
                     icon,
                     contacts.clock.time(),
                 );
-                let xy = compass_icon_corners(&surface, map_item, offset, size, yaw);
+                let xy = compass_icon_corners(surface, map_item, offset, size, yaw);
                 quads.push(compass_icon_quad(
                     xy,
                     jam_fade,
@@ -644,15 +638,42 @@ impl CompassRenderer<'_> {
 }
 
 pub(crate) fn update_compass(
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    contacts: CompassContacts,
-    mut renderer: CompassRenderer,
-    view: Option<Res<frame::ViewSubject>>,
-    local_vars: Res<crate::playercard::UiLocalVars>,
-    hud_input: Option<Res<frame::HudInputView>>,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    renderer.update(surface, presentation, contacts, view, local_vars, hud_input);
+    let presentation = net::LocalPresentation {
+        presented: &net.presented,
+        local: &net.local_present_client,
+    };
+    let contacts = CompassContacts {
+        clock: &net.frame_clock,
+        latch: &mut hud.compass_ping_latch,
+        slots: &net.centity_slots,
+        actors: &mut hud.compass_pings,
+        ping_bus: &mut net.weapon_fire_ping_bus,
+    };
+    let local_vars = hud
+        .ui_local_vars
+        .as_ref()
+        .unwrap_or(&hud.frontend_local_vars.0);
+    let mut renderer = CompassRenderer {
+        compass: assets.compass,
+        catalog: assets.frontend,
+        hud_images: &mut hud.images,
+        gpu: crate::images::HudGpuAccess::from_scene(scene),
+        pass: &mut hud.pass,
+    };
+    renderer.update(
+        &hud.surface,
+        presentation,
+        contacts,
+        Some(&frame.view_subject),
+        local_vars,
+        Some(&frame.hud_input_view),
+    );
 }
 
 fn build_compass_map(
@@ -935,7 +956,7 @@ pub(crate) fn resolve(
 }
 
 fn set_ping(
-    actors: &mut Query<(&net::CEntity, &mut CompassPing)>,
+    actors: &mut CompassPings,
     slots: &net::CEntitySlots,
     number: u32,
     ping: PingActor,
@@ -943,8 +964,7 @@ fn set_ping(
     if let Some(entity) = u16::try_from(number)
         .ok()
         .and_then(|number| slots.entity_for_number(number))
-        && let Ok((_, mut actor)) = actors.get_mut(entity)
     {
-        actor.0 = Some(ping);
+        actors.by_entity.entry(entity).or_default().0 = Some(ping);
     }
 }

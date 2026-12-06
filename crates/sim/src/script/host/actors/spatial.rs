@@ -51,7 +51,7 @@ pub(crate) fn floor_position(
 
 pub(crate) fn initialize_physics(world: &mut World, id: u64) -> Result<(), String> {
     let (origin, angles) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let actor = runtime.actors.get(&id).ok_or("entity is not an actor")?;
         if actor.physics_initialized {
             return Err("actor physics already initialized".into());
@@ -89,7 +89,7 @@ pub(crate) fn initialize_physics(world: &mut World, id: u64) -> Result<(), Strin
         origin,
         number as u16,
     ));
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let entity = runtime.entities.get_mut(&id).unwrap();
     entity.presence = Some(presence);
     entity.number = number;
@@ -112,8 +112,7 @@ pub(crate) fn initialize_physics(world: &mut World, id: u64) -> Result<(), Strin
 
 pub(crate) fn initialize_pending(world: &mut World) -> Result<(), String> {
     let pending: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter(|(_, actor)| !actor.physics_initialized)
         .map(|(&id, _)| id)
@@ -130,7 +129,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         "getdroptofloorposition",
         |world, receiver, args| {
             let id = entity_id(world, receiver)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             if !runtime.sentients.contains_key(&id) {
                 return Err("entity is not a sentient".into());
             }
@@ -146,8 +145,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                         .origin
                 } else {
                     let Value::Vector(origin) = world
-                        .resource_mut::<RoundScript>()
-                        .object_field(id, "origin")
+                        .round_script.object_field(id, "origin")
                     else {
                         return Err("sentient origin is not a vector".into());
                     };

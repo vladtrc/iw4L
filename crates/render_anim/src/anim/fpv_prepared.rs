@@ -1,13 +1,15 @@
+use render_scene::TextureHandle;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc;
 
 use asset_anim::XAnimCatalog;
 use asset_game::{WEAPON_ANIM_SLOTS, WeaponAnimations, WeaponFpvFacts};
 use asset_material::TS_COLOR_MAP;
 use asset_model::FpvMeshCatalog;
-use assets::{AssetEdge, FpvMeshIndex, PreparedFpvMeshes, PreparedWeapons, PreparedXAnims};
-use bevy::prelude::*;
+use assets::{AssetEdge, FpvMeshIndex, PreparedWeapons};
 use render_material::{RuntimeMaterialCatalog, RuntimeSortedMaterialTable};
 use render_scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
@@ -19,8 +21,6 @@ use crate::anim::fpv_rig::{
 type FpvLayoutCache = HashMap<(usize, Option<[u32; 6]>), Result<Arc<PreparedFpvModel>, String>>;
 
 type CamoMaterialSwaps = Vec<(u8, Result<Arc<HashMap<usize, SmodelPassMaterial>>, String>)>;
-
-const PREPARE_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(6);
 
 const NO_COLOUR_MAP: &str = "technique samples no colour map";
 
@@ -52,10 +52,9 @@ struct FpvPreparationJob {
     camouflage_materials: Vec<usize>,
     next_camouflage: usize,
     admission: FpvMaterialAdmission,
-    image_cache: HashMap<u32, Handle<Image>>,
+    image_cache: HashMap<u32, TextureHandle>,
 
     layouts_queue: Vec<(usize, Option<[u32; 6]>)>,
-    next_layout: usize,
     layouts: FpvLayoutCache,
 
     next_weapon: u32,
@@ -74,9 +73,15 @@ struct FpvPreparationJob {
     refused: Vec<String>,
 }
 
-#[derive(Resource, Default)]
+struct PendingFpvTask {
+    owner: FpvPreparationOwner,
+    cancel: Arc<AtomicBool>,
+    rx: mpsc::Receiver<(FpvPreparationOwner, Arc<FpvWeaponTable>)>,
+}
+
+#[derive(Default)]
 pub struct PreparedFpv {
-    job: Option<FpvPreparationJob>,
+    pending: Option<PendingFpvTask>,
     table: Option<(FpvPreparationOwner, Arc<FpvWeaponTable>)>,
 }
 
@@ -86,19 +91,25 @@ impl PreparedFpv {
     }
 
     pub fn settled_for(&self, materials: &Arc<RuntimeMaterialCatalog>) -> bool {
-        self.job.is_none()
+        self.pending.is_none()
             && self
                 .table()
                 .is_some_and(|table| Arc::ptr_eq(table.material_catalog(), materials))
     }
 
     pub fn clear(&mut self) {
-        if let Some(job) = self.job.take()
-            && let Some(stage) = job.progress
-        {
-            stage.cancel();
+        if let Some(pending) = self.pending.take() {
+            pending.cancel.store(true, Ordering::Relaxed);
         }
         self.table = None;
+    }
+}
+
+impl Drop for PreparedFpv {
+    fn drop(&mut self) {
+        if let Some(pending) = self.pending.take() {
+            pending.cancel.store(true, Ordering::Relaxed);
+        }
     }
 }
 
@@ -221,7 +232,6 @@ impl FpvPreparationJob {
             admission,
             image_cache: HashMap::new(),
             layouts_queue,
-            next_layout: 0,
             layouts: HashMap::new(),
             next_weapon: 0,
             alternate_queue: {
@@ -259,40 +269,67 @@ impl FpvPreparationJob {
         }
     }
 
-    fn advance(
+    fn run_to_completion(
         &mut self,
-        deadline: std::time::Instant,
-        fpv: &FpvMeshCatalog,
-        xanims: &XAnimCatalog,
-        tess: &TessMaterials,
+        cancel: &AtomicBool,
         lighting: &WorldModelLightingAtlas,
-    ) {
+    ) -> bool {
+        let fpv = Arc::clone(&self.owner.meshes);
+        let xanims = Arc::clone(&self.owner.clips);
+        let materials = Arc::clone(&self.owner.materials);
+        let images = Arc::clone(&self.owner.images);
+        let mut steps: u32 = 0;
+        let mut admit_start = std::time::Instant::now();
+        let mut admit_ms = 0.0f32;
+        let mut layout_ms = 0.0f32;
+        let mut weapons_start: Option<std::time::Instant> = None;
         while self.stage != FpvPreparationStage::Done {
-            if std::time::Instant::now() >= deadline {
-                return;
+            if steps.is_multiple_of(64) && cancel.load(Ordering::Relaxed) {
+                return false;
             }
+            steps = steps.wrapping_add(1);
             match self.stage {
-                FpvPreparationStage::Admit => self.admit_next(fpv, tess, lighting),
-                FpvPreparationStage::Layout => self.lay_out_next(fpv),
-                FpvPreparationStage::Weapons => self.prepare_next_weapon(fpv, xanims),
+                FpvPreparationStage::Admit => {
+                    self.admit_next(&fpv, &materials, &images, lighting);
+                    if self.stage == FpvPreparationStage::Layout {
+                        admit_ms = admit_start.elapsed().as_secs_f32() * 1000.0;
+                        admit_start = std::time::Instant::now();
+                    }
+                }
+                FpvPreparationStage::Layout => {
+                    self.lay_out_all_parallel(&fpv, cancel);
+                    if cancel.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                    layout_ms = admit_start.elapsed().as_secs_f32() * 1000.0;
+                    weapons_start = Some(std::time::Instant::now());
+                }
+                FpvPreparationStage::Weapons => self.prepare_next_weapon(&fpv, &xanims),
                 FpvPreparationStage::Done => {}
             }
         }
+        let weapons_ms = weapons_start.map_or(0.0, |t| t.elapsed().as_secs_f32() * 1000.0);
+        diag::info!(
+            Fpv,
+            "fpv prepare breakdown: admit={admit_ms:.1}ms layout={layout_ms:.1}ms weapons={weapons_ms:.1}ms"
+        );
+        true
     }
 
     fn admit_next(
         &mut self,
         fpv: &FpvMeshCatalog,
-        tess: &TessMaterials,
+        materials: &RuntimeMaterialCatalog,
+        images: &[Option<TextureHandle>],
         lighting: &WorldModelLightingAtlas,
     ) {
         let Some(&order) = self.models.get(self.next_model) else {
             if let Some(&bound) = self.camouflage_materials.get(self.next_camouflage) {
                 self.next_camouflage += 1;
-                let name = tess.catalog().parts().materials[bound].name.as_str();
+                let name = materials.parts().materials[bound].name.as_str();
                 admit_material(
-                    tess.catalog(),
-                    &tess.material_images,
+                    materials,
+                    images,
                     bound,
                     name,
                     lighting,
@@ -312,8 +349,8 @@ impl FpvPreparationJob {
                 .surfaces_for_lod(0)
                 .map(|surface| {
                     let verdict = admit_surface(
-                        tess.catalog(),
-                        tess.material_images.as_ref(),
+                        materials,
+                        images,
                         entry,
                         surface,
                         lighting,
@@ -328,18 +365,37 @@ impl FpvPreparationJob {
         self.tick();
     }
 
-    fn lay_out_next(&mut self, fpv: &FpvMeshCatalog) {
-        let Some(&(order, hide)) = self.layouts_queue.get(self.next_layout) else {
-            self.stage = FpvPreparationStage::Weapons;
-            self.next_weapon = 0;
+    fn lay_out_all_parallel(&mut self, fpv: &FpvMeshCatalog, cancel: &AtomicBool) {
+        use rayon::prelude::*;
+        let admission = &self.admission;
+        let built: Vec<_> = self
+            .layouts_queue
+            .par_iter()
+            .map(|&(order, hide)| {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
+                let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
+                let prepared = PreparedFpvModel::build(fpv, order, hide.as_ref(), admission)
+                    .map(Arc::new)
+                    .map_err(|error| error.to_string());
+                Some(((order, hide), prepared))
+            })
+            .collect();
+        if cancel.load(Ordering::Relaxed) {
             return;
-        };
-        self.next_layout += 1;
-        let prepared = PreparedFpvModel::build(fpv, order, hide.as_ref(), &self.admission)
-            .map(Arc::new)
-            .map_err(|error| error.to_string());
-        self.layouts.insert((order, hide), prepared);
-        self.tick();
+        }
+        let count = built.len() as u64;
+        self.layouts.reserve(built.len());
+        for (key, value) in built.into_iter().flatten() {
+            self.layouts.insert(key, value);
+        }
+        self.work_done += count;
+        if let Some(progress) = &self.progress {
+            progress.set_completed(self.work_done.min(self.work_total));
+        }
+        self.stage = FpvPreparationStage::Weapons;
+        self.next_weapon = 0;
     }
 
     fn composition(
@@ -965,35 +1021,48 @@ fn refused_table(
     table
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub struct PrepareFpvInputs<'w> {
-    viewer: net::LocalPresentation<'w>,
-    weapons: Option<Res<'w, PreparedWeapons>>,
-    fpv_meshes: Option<Res<'w, PreparedFpvMeshes>>,
-    xanims: Option<Res<'w, PreparedXAnims>>,
-    tess: Res<'w, TessMaterials>,
-    lighting: Option<Res<'w, WorldModelLightingAtlas>>,
-    load: Option<Res<'w, assets::MapLoadProcess>>,
+    pub viewer: net::LocalPresentation<'w>,
+    pub weapons: Option<&'w PreparedWeapons>,
+    pub models: Option<&'w assets::PreparedModelContent>,
+    pub tess: &'w TessMaterials,
+    pub lighting: Option<&'w WorldModelLightingAtlas>,
+    pub load: Option<&'w assets::LoadRuntime>,
 }
 
-pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<PreparedFpv>) {
+pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs<'_>, prepared: &mut PreparedFpv) {
     let PrepareFpvInputs {
         viewer,
         weapons,
-        fpv_meshes,
-        xanims,
+        models,
         tess,
         lighting,
         load,
     } = inputs;
-    let (Some(weapons), Some(fpv_meshes), Some(xanims)) = (weapons, fpv_meshes, xanims) else {
-        if prepared.table.is_some() || prepared.job.is_some() {
+    let (Some(weapons), Some(fpv_meshes), Some(xanims)) = (
+        weapons,
+        models.map(|state| &state.fpv_meshes),
+        models.map(|state| &state.animations),
+    ) else {
+        if prepared.table.is_some() || prepared.pending.is_some() {
             prepared.clear();
         }
         return;
     };
     if tess.material_images.is_empty() {
         return;
+    }
+    if let Some(pending) = &prepared.pending {
+        match pending.rx.try_recv() {
+            Ok((done_owner, table)) => {
+                prepared.pending = None;
+                prepared.table = Some((done_owner, table));
+            }
+            Err(mpsc::TryRecvError::Empty) => {}
+            Err(mpsc::TryRecvError::Disconnected) => {
+                prepared.pending = None;
+            }
+        }
     }
     let sorted_ready = matches!(
         tess.catalog().parts().sorted_materials,
@@ -1010,9 +1079,9 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         weapons: Arc::clone(weapons.registry()),
         meshes: Arc::clone(&fpv_meshes.0),
         clips: Arc::clone(&xanims.0),
-        atlas: lighting.as_ref().map(|atlas| atlas.image.id()),
+        atlas: lighting.map(|atlas| atlas.image.clone()),
     };
-    if prepared.job.is_none()
+    if prepared.pending.is_none()
         && prepared
             .table
             .as_ref()
@@ -1021,12 +1090,10 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
         return;
     }
     let restart = prepared
-        .job
+        .pending
         .as_ref()
-        .is_none_or(|job| !job.owner.same(&owner));
+        .is_none_or(|pending| !pending.owner.same(&owner));
     if restart {
-        // A camera cut may select another actor’s cosmetics. Keep the current
-        // draw table usable until the replacement for the same assets is ready.
         let previous = prepared
             .table
             .take()
@@ -1055,29 +1122,33 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs, mut prepared: ResMut<P
             prepared.table = Some((owner, table));
             return;
         }
+        let Some(lighting) = lighting else {
+            return;
+        };
         let progress = load
-            .as_deref()
+            .and_then(|state| state.process.as_ref())
             .filter(|process| !process.is_complete())
             .map(|process| {
                 process
                     .progress
                     .begin(asset_transport::StageId::FirstPerson, None)
             });
-        prepared.job = Some(FpvPreparationJob::new(owner, &fpv_meshes.0, progress));
-    }
-    let Some(lighting) = lighting.as_deref() else {
-        return;
-    };
-    let deadline = std::time::Instant::now() + PREPARE_FRAME_BUDGET;
-    let done = {
-        let Some(job) = prepared.job.as_mut() else {
-            return;
-        };
-        job.advance(deadline, &fpv_meshes.0, &xanims.0, &tess, lighting);
-        job.stage == FpvPreparationStage::Done
-    };
-    if done && let Some(job) = prepared.job.take() {
-        let (owner, table) = job.finish();
-        prepared.table = Some((owner, Arc::new(table)));
+        let lighting_copy = lighting.clone();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let worker_cancel = Arc::clone(&cancel);
+        let worker_owner = owner.clone();
+        let (tx, rx) = mpsc::channel();
+        prepared.pending = Some(PendingFpvTask { owner, cancel, rx });
+        runtime_contracts::workers::compute_pool().spawn(move || {
+            let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
+            let meshes = Arc::clone(&worker_owner.meshes);
+            let mut job = FpvPreparationJob::new(worker_owner, &meshes, progress);
+            if job.run_to_completion(&worker_cancel, &lighting_copy) {
+                let (done_owner, table) = job.finish();
+                let _ = tx.send((done_owner, Arc::new(table)));
+            } else if let Some(stage) = job.progress {
+                stage.cancel();
+            }
+        });
     }
 }

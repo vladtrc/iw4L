@@ -1,16 +1,24 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
-
 use crate::{ConsoleLine, ConsoleSettings, ConsoleState};
 
-#[derive(SystemParam)]
-pub(crate) struct ConsoleEcho<'w> {
-    console: ResMut<'w, ConsoleState>,
-    settings: Res<'w, ConsoleSettings>,
-    line: ResMut<'w, ConsoleLine>,
+pub(crate) struct ConsoleEcho<'a> {
+    pub(crate) console: &'a mut ConsoleState,
+    pub(crate) settings: &'a ConsoleSettings,
+    pub(crate) line: &'a mut ConsoleLine,
 }
 
-impl ConsoleEcho<'_> {
+impl<'a> ConsoleEcho<'a> {
+    pub(crate) fn new(
+        console: &'a mut ConsoleState,
+        settings: &'a ConsoleSettings,
+        line: &'a mut ConsoleLine,
+    ) -> Self {
+        Self {
+            console,
+            settings,
+            line,
+        }
+    }
+
     pub(crate) fn write(&mut self, msg: impl Into<String>) {
         let msg = msg.into();
         diag::info!(Console, "{msg}");

@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use bevy::prelude::Resource;
 use playerstate_iw4::{PlayerState, SeatFocus, apply_killcam_seat, rebase_archived_timers};
 use sim::{ClientId, ClientLifecycle, Snapshot};
 
@@ -34,7 +33,7 @@ pub struct KillcamSession {
     pub entity_focus: Option<killcam_iw4::focus::Entity>,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct ActiveKillcams {
     sessions: HashMap<ClientId, KillcamSession>,
 }

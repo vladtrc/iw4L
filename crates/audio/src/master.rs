@@ -1,6 +1,8 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use bevy::prelude::*;
+use frame::FrameState;
+use net::NetState;
+use crate::AudioState;
 
 pub(crate) const DEFAULT_FADE_MS: u32 = 500;
 
@@ -104,23 +106,21 @@ impl SlaveMixer {
     }
 }
 
-fn update(
-    runtime: Res<crate::AudioRuntime>,
-    local: Option<Res<net::LocalPresentClient>>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    dvars: Option<Res<frame::UiMenuDvars>>,
-) {
-    let setting = local
-        .as_ref()
-        .and_then(|local| {
-            presented
-                .as_ref()?
-                .snapshot()?
+pub(crate) fn update(frame: &FrameState, net: &NetState, audio: &AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    let local = net.local_present_client.0;
+    let setting = net
+        .presented
+        .snapshot()
+        .and_then(|snapshot| {
+            snapshot
                 .meta
-                .script_dvars(local.0)
+                .script_dvars(local)
                 .string("snd_slaveFadeTime")
         })
-        .or_else(|| dvars.as_ref()?.get("snd_slaveFadeTime"));
+        .or_else(|| frame.ui_menu_dvars.get("snd_slaveFadeTime"));
     if let Some(value) = setting {
         let value = sim::script::host::natives::iw4::atoi(value);
         if (0..=5000).contains(&value) {
@@ -129,13 +129,4 @@ fn update(
     } else {
         runtime.set_slave_fade_time(DEFAULT_FADE_MS);
     }
-}
-
-pub(crate) fn register(app: &mut App) {
-    app.add_systems(
-        Update,
-        update
-            .in_set(frame::InMatch)
-            .in_set(net::ClientSet::Effects),
-    );
 }

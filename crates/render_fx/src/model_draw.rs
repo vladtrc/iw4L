@@ -1,4 +1,3 @@
-use bevy::prelude::*;
 use render_frame::{SmodelVertex, SourceRevisions};
 use render_scene::{SmodelPassMaterial, XModelSurfaceDraw};
 use std::sync::Arc;
@@ -18,10 +17,10 @@ pub(crate) struct FxModelGeometry {
     pub(crate) assets: Vec<FxModelAssetDraw>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FxModelStaging(pub FxModelDrawPlan);
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PreparedFxModelGeometry {
     geometry: Arc<FxModelGeometry>,
     generation: u64,
@@ -36,7 +35,7 @@ impl From<FxModelDrawPlan> for PreparedFxModelGeometry {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FxModelDrawPlan {
     pub(crate) geometry: Arc<FxModelGeometry>,
     pub(crate) draws: Vec<XModelSurfaceDraw>,

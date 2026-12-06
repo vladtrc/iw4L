@@ -1,4 +1,4 @@
-use bevy::math::{Mat4, Vec4};
+use glam::{Mat4, Vec4};
 fn bmodel_axis_from_angles(angles: [f32; 3]) -> [[f32; 3]; 3] {
     const DEG2RAD: f32 = 0.01745329238474369;
     let yaw = angles[1] * DEG2RAD;

@@ -64,7 +64,7 @@ fn owner(world: &World, actor: Option<u64>) -> Result<crate::ProjectileOwner, St
     let Some(actor) = actor else {
         return Ok(crate::ProjectileOwner::World);
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let entity = &runtime.entities[&actor];
     Ok(crate::ProjectileOwner::Entity {
         model: entity
@@ -76,8 +76,7 @@ fn owner(world: &World, actor: Option<u64>) -> Result<crate::ProjectileOwner, St
 
 fn weapon(world: &mut World, actor: u64) -> Result<u32, String> {
     let name = world
-        .resource_mut::<RoundScript>()
-        .object_field(actor, "grenadeweapon");
+        .round_script.object_field(actor, "grenadeweapon");
     let Value::String(name) = name else {
         return Err("actor has no grenade weapon".into());
     };
@@ -104,8 +103,7 @@ fn facts(world: &mut World, weapon: u32) -> Result<crate::EquipmentRuntimeFacts,
 
 fn ammo(world: &mut World, actor: u64) -> i32 {
     match world
-        .resource_mut::<RoundScript>()
-        .object_field(actor, "grenadeammo")
+        .round_script.object_field(actor, "grenadeammo")
     {
         Value::Int(n) => n,
         Value::Float(n) => n as i32,
@@ -138,27 +136,25 @@ fn methods(args: &[Value], first: usize) -> Result<Vec<Method>, String> {
 }
 
 fn enemy_target(world: &mut World, actor: u64) -> Result<Option<Target>, String> {
-    let target = world.resource::<RoundScript>().sentients[&actor]
+    let target = world.round_script.sentients[&actor]
         .target
         .filter(|target| {
             world
-                .resource::<RoundScript>()
-                .sentients
+                .round_script.sentients
                 .contains_key(target)
         });
     let Some(target) = target else {
         return Ok(None);
     };
     let position = position(world, target)?;
-    let client = world.resource::<RoundScript>().player_client(target);
+    let client = world.round_script.player_client(target);
     let velocity = if let Some(client) = client {
         FrameWorld::from_world(world)
             .player(crate::ClientId(client))
             .map_or([0.; 3], |ps| ps.velocity)
     } else {
         world
-            .resource::<RoundScript>()
-            .actors
+            .round_script.actors
             .get(&target)
             .map_or([0.; 3], |state| state.motion.velocity)
     };
@@ -205,7 +201,7 @@ fn launch(
 ) -> Result<Value, String> {
     facts(world, weapon)?;
     let owner = owner(world, actor)?;
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     let now = crate::level_time_ms(tick);
     let projectile = crate::equipment::spawn_script_grenade(
         &mut FrameWorld::from_world(world),
@@ -225,7 +221,7 @@ fn launch(
     };
     let name = crate::script_player::weapon_name(&FrameWorld::from_world(world), weapon);
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.set_object_field(object, "weaponname", Value::string(&name));
         runtime.set_object_field(object, "nativename", Value::string(&name));
     }
@@ -275,7 +271,7 @@ fn check(
         }
         let spread = spread.abs();
         if spread > 0.0 {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             for axis in &mut target.position[..2] {
                 *axis += crate::item::random_signed(&mut runtime.rng) * spread;
             }
@@ -309,8 +305,7 @@ fn check(
         .as_ref()
         .map_or(Value::Undefined, |plan| Value::Vector(plan.velocity));
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&actor)
         .unwrap()
         .grenade_throw = plan;
@@ -320,8 +315,7 @@ fn check(
 fn throw(world: &mut World, receiver: &Value, _: &[Value]) -> Result<Value, String> {
     let actor = actor_id(world, receiver)?;
     let health = world
-        .resource_mut::<RoundScript>()
-        .object_field(actor, "health");
+        .round_script.object_field(actor, "health");
     let health = match health {
         Value::Int(n) => n,
         Value::Float(n) => n as i32,
@@ -330,14 +324,13 @@ fn throw(world: &mut World, receiver: &Value, _: &[Value]) -> Result<Value, Stri
     if health <= 0 {
         held::release(world, actor)?;
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&actor)
             .unwrap()
             .grenade_throw = None;
         return Ok(Value::Undefined);
     }
-    let plan = world.resource::<RoundScript>().actors[&actor]
+    let plan = world.round_script.actors[&actor]
         .grenade_throw
         .clone()
         .ok_or("ThrowGrenade requires a successful grenade throw check")?;
@@ -399,7 +392,7 @@ fn throw(world: &mut World, receiver: &Value, _: &[Value]) -> Result<Value, Stri
         launch(world, Some(actor), weapon, origin, velocity, fuse)?;
     }
     let remaining = ammo(world, actor);
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.actors.get_mut(&actor).unwrap().grenade_throw = None;
     if held.is_none() && remaining > 0 {
         runtime.set_object_field(actor, "grenadeammo", Value::Int(remaining - 1));
@@ -482,10 +475,9 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 let weapon = weapon(world, actor)?;
                 f64::from(facts(world, weapon)?.explosion_radius.max(0)) + SAFETY_MARGIN_UNITS
             };
-            let team = world.resource::<RoundScript>().sentients[&actor].team;
+            let team = world.round_script.sentients[&actor].team;
             let friends: Vec<_> = world
-                .resource::<RoundScript>()
-                .sentients
+                .round_script.sentients
                 .iter()
                 .filter(|(_, state)| state.team == team)
                 .map(|(&id, _)| id)

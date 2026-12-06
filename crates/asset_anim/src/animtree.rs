@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use anim_iw4::ANIMFLAG_ADDITIVE;
-use bevy_ecs::prelude::{Component, Resource};
 
 use crate::AnimClip;
 use crate::dobj::{
@@ -13,7 +12,7 @@ pub const PLAYERANIM_SCRIPT_PATH: &str = "mp/playeranim.script";
 
 pub const PLAYERANIM_TYPES_PATH: &str = "mp/playeranimtypes.txt";
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct PlayerAnimSources {
     family: Option<asset_core::FamilyId>,
     multiplayer_atr: Option<Vec<u8>>,
@@ -406,7 +405,7 @@ impl core::fmt::Display for AnimTreeDefinitionError {
 
 impl std::error::Error for AnimTreeDefinitionError {}
 
-#[derive(Component, Debug)]
+#[derive(Debug)]
 pub struct DObjAnimTreeRuntime {
     definition: Arc<CompiledAnimTreeDefinition>,
     nodes: Vec<AnimTreeNodeRuntime>,

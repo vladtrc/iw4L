@@ -1,10 +1,7 @@
 use assets::{PreparedWeapons, PreparedXAnims};
-use bevy::prelude::*;
-use render_anim::SessionViewmodel;
 
 use super::{CompletionSlot, LiveListCompleter, resolve_give_id};
-use crate::feature_dispatch::ConsoleEcho;
-use crate::{ArgCompleter, CommandSpec, ConsoleCommand, ConsoleRegistry, StaticCompleter};
+use crate::{ArgCompleter, CommandSpec, ConsoleCommand, ConsoleDomain, ConsoleRegistry, StaticCompleter};
 
 const USAGE: &str = "anim play <weapon> <animation> — play a donor clip on the held viewmodel";
 
@@ -80,61 +77,61 @@ impl ArgCompleter for ClipCompleter {
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
-    mut output: ConsoleEcho,
-    weapons: Option<Res<PreparedWeapons>>,
-    animations: Option<Res<PreparedXAnims>>,
-    mut viewmodel: Option<ResMut<SessionViewmodel>>,
+    commands: &[ConsoleCommand],
+    session: &session::SessionState,
+    anim: &mut render_anim::RenderAnimState,
+    console: &mut ConsoleDomain,
 ) {
-    for command in commands.read().filter(|cmd| cmd.name == "anim") {
+    let weapons = session.prepared_weapons.as_ref().map(|w| w.get());
+    let animations = session.prepared_model_content.as_ref().map(|m| m.get());
+    let viewmodel = &mut anim.session_viewmodel;
+    for command in commands.iter().filter(|cmd| cmd.name == "anim") {
         let [action, donor, rest @ ..] = command.args.as_slice() else {
-            output.write(USAGE);
+            console.echo_line(USAGE);
             continue;
         };
         if action != "play" || rest.len() > 1 {
-            output.write(USAGE);
+            console.echo_line(USAGE);
             continue;
         }
-        let (Some(weapons), Some(animations)) = (weapons.as_deref(), animations.as_deref()) else {
-            output.write("anim: weapon animations are not loaded");
+        let (Some(weapons), Some(animations)) =
+            (weapons, animations.map(|state| &state.animations))
+        else {
+            console.echo_line("anim: weapon animations are not loaded");
             continue;
         };
         let clips = match donor_clips(weapons, animations, donor) {
             Ok(clips) if clips.is_empty() => {
-                output.write(format!("anim: no clips for {donor}"));
+                console.echo_line(format!("anim: no clips for {donor}"));
                 continue;
             }
             Ok(clips) => clips,
             Err(error) => {
-                output.write(format!("anim: {error}"));
+                console.echo_line(format!("anim: {error}"));
                 continue;
             }
         };
         let Some(name) = rest.first() else {
             let names: Vec<_> = clips.iter().map(|clip| clip.name).collect();
-            output.write(format!("{donor}: {}", names.join(" ")));
+            console.echo_line(format!("{donor}: {}", names.join(" ")));
             continue;
         };
         let Some(found) = clips
             .iter()
             .find(|clip| clip.name.eq_ignore_ascii_case(name))
         else {
-            output.write(format!(
+            console.echo_line(format!(
                 "anim: unknown clip '{name}' for {donor}. Use 'anim play {donor}' to list clips"
             ));
             continue;
         };
         let Some(clip) = animations.0.clip_at(found.index) else {
-            output.write(format!("anim: could not load {}", found.name));
+            console.echo_line(format!("anim: could not load {}", found.name));
             continue;
         };
-        match viewmodel
-            .as_deref_mut()
-            .ok_or("no held viewmodel")
-            .and_then(|view| view.play_animation(found.slot, clip))
-        {
-            Ok(()) => output.write(format!("anim: playing {} from {donor}", found.name)),
-            Err(error) => output.write(format!("anim: {error}")),
+        match viewmodel.play_animation(found.slot, clip) {
+            Ok(()) => console.echo_line(format!("anim: playing {} from {donor}", found.name)),
+            Err(error) => console.echo_line(format!("anim: {error}")),
         }
     }
 }

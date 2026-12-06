@@ -1,8 +1,7 @@
-use bevy::platform::collections::HashMap;
-use bevy::prelude::*;
+use frame::collections::HashMap;
 use hud_iw4::{ExprError, ExprHost, Statement};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct MenuExprCache {
     by_dump: HashMap<String, Result<Statement, ExprError>>,
     by_source: HashMap<asset_game::ExpressionId, Result<Statement, ExprError>>,

@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::path::Path;
 use std::sync::{Arc, OnceLock};
 
-use bevy::prelude::Image;
+use asset_material::TextureData;
 
 use asset_core::FamilyId;
 use asset_transport::ZoneImage;
@@ -69,7 +69,7 @@ fn t6_script_model_instance(
     scene_assets: &mut asset_world::MapXModelSceneCatalog,
     definitions: &BTreeMap<String, Arc<xmodel_runtime::T5DestructibleDef>>,
 ) -> asset_world::ScriptModelSceneInstance {
-    use bevy::math::{EulerRot, Quat, Vec3};
+    use glam::{EulerRot, Quat, Vec3};
     let current_model = asset_world::MapXModelAssetKey(placement.model.clone());
     if scene_assets.get(&current_model).is_none() {
         scene_assets.insert(
@@ -100,7 +100,7 @@ fn t6_script_model_instance(
         id: placement.id,
         dobj_state,
         current_model,
-        transform: bevy::prelude::Transform {
+        transform: asset_world::ModelTransform {
             translation: Vec3::from_array(placement.origin),
             rotation: Quat::from_euler(EulerRot::ZYX, yaw, pitch, roll),
             scale: Vec3::ONE,
@@ -533,7 +533,7 @@ fn t6_sampler_state(state: u8) -> u8 {
     (state & !0b111) | filter.min(FILTER_LINEAR)
 }
 
-type DecodedTextures = BTreeMap<String, Arc<Image>>;
+type DecodedTextures = BTreeMap<String, Arc<TextureData>>;
 
 fn decode_ptr(raw: u32) -> Option<ext_t6_fastfile::Ptr> {
     (raw != 0 && raw < 0xFFFF_FFFE).then(|| ext_t6_fastfile::Ptr {
@@ -925,10 +925,8 @@ fn decode_map_image(
     load: &ext_t6_fastfile::ZoneLoad,
     asset: &ext_t6_fastfile::LoadedAsset,
     ipaks: &[crate::zone::ipak::IPak],
-) -> Result<Image, String> {
-    use bevy::asset::RenderAssetUsages;
-    use bevy::image::ImageSampler;
-    use bevy::render::render_resource::{Extent3d, TextureDimension, TextureFormat};
+) -> Result<TextureData, String> {
+    use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
     if asset.header[IMAGE_STREAMED_PART_COUNT] != 0 {
         let (_, bytes) = read_streamed_image(load, asset, ipaks)?;
         if asset.header[4] == 5 {
@@ -987,7 +985,7 @@ fn decode_map_image(
     if data.len() != usize::from(width) * usize::from(height) * stride {
         return Err(format!("T6 image {name}: pixel count mismatch"));
     }
-    let mut image = Image::new(
+    let mut image = TextureData::new(
         Extent3d {
             width: u32::from(width),
             height: u32::from(height),
@@ -996,9 +994,9 @@ fn decode_map_image(
         TextureDimension::D2,
         data,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::RENDER_WORLD,
+        false,
     );
-    image.sampler = ImageSampler::linear();
+    image.sampler = Some(asset_material::linear_sampler());
     Ok(image)
 }
 
@@ -1218,11 +1216,11 @@ fn checked_iwi(bytes: Vec<u8>) -> Result<Arc<[u8]>, String> {
     Ok(bytes.into())
 }
 
-fn attachment_rest(offset: [f32; 3], angles: [f32; 3]) -> (bevy::math::Quat, bevy::math::Vec3) {
+fn attachment_rest(offset: [f32; 3], angles: [f32; 3]) -> (glam::Quat, glam::Vec3) {
     let [pitch, yaw, roll] = angles.map(f32::to_radians);
     (
-        bevy::math::Quat::from_euler(bevy::math::EulerRot::ZYX, yaw, pitch, roll),
-        bevy::math::Vec3::from_array(offset),
+        glam::Quat::from_euler(glam::EulerRot::ZYX, yaw, pitch, roll),
+        glam::Vec3::from_array(offset),
     )
 }
 
@@ -1339,27 +1337,27 @@ fn capture_content(
             crate::model::model_skel_t6::T6Model::new(load, asset)
         })
         .collect();
+    use rayon::prelude::*;
     let pool = assets::session_load::load_pool();
-    let chunk_size = jobs.len().div_ceil(pool.thread_num().max(1) * 16).max(1);
-    let mut captured = pool.scope(|scope| {
-        for (index, chunk) in jobs.chunks(chunk_size).enumerate() {
-            scope.spawn(async move {
-                let skels: Vec<_> = chunk
+    let chunk_size = jobs
+        .len()
+        .div_ceil(pool.current_num_threads().max(1) * 16)
+        .max(1);
+    let captured = pool.install(|| {
+        jobs.par_chunks(chunk_size)
+            .map(|chunk| {
+                chunk
                     .iter()
                     .map(|model| {
                         model.and_then(|model| {
                             crate::model::model_skel_t6::capture_model_skel_t6(model, |_| None)
                         })
                     })
-                    .collect();
-                (index, skels)
-            });
-        }
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
     });
-    // Complete pure captures in parallel, then retain the input mutation
-    // and refusal order regardless of which task finished first.
-    captured.sort_unstable_by_key(|(index, _)| *index);
-    let captured = captured.into_iter().flat_map(|(_, skels)| skels);
+    let captured = captured.into_iter().flatten();
     for ((name, (view, hands)), skel) in wanted.into_iter().zip(captured) {
         let copy = copies.get(&name);
         let source = copy.map_or(name.as_str(), |(model, _)| model.as_str());
@@ -2414,10 +2412,10 @@ impl ZoneLane for T6Lane {
                         .transpose()?;
                     let secondary_image = decode_map_image(&load, secondary, &ipaks)?;
                     let secondary_size =
-                        bevy::math::UVec2::new(secondary_image.width(), secondary_image.height());
+                        glam::UVec2::new(secondary_image.width(), secondary_image.height());
                     let primary_size = primary_image
                         .as_ref()
-                        .map(|image| bevy::math::UVec2::new(image.width(), image.height()))
+                        .map(|image| glam::UVec2::new(image.width(), image.height()))
                         .unwrap_or(secondary_size);
                     decoded_pages.push(Some(asset_world::WorldLightmap {
                         ambient_image: secondary_image.clone(),
@@ -2780,20 +2778,50 @@ impl ZoneLane for T6Lane {
         }
         let captured = catalog.len();
         let content_stage = progress.begin_scoped(StageId::CommonAssets, "t6_content", None);
-        let patch = patch_zone(path, &mut report);
-        let ipaks = open_ipaks(path, &mut report);
-        let others: Vec<_> = patch
-            .into_iter()
-            .chain(hands_zone(path, &mut report))
-            .collect();
-        let mut content = capture_content(path, &load, &others, &ipaks);
-        capture_xanims(&load, &others, &mut content);
-        let player_anim_sources =
-            capture_player_animation(&load, &others, &mut content.xanims, &mut report);
+        let ((patch, patch_report), ((ipaks, ipak_report), (hands, hands_report))) = rayon::join(
+            || {
+                let mut r = Vec::new();
+                let z = patch_zone(path, &mut r);
+                (z, r)
+            },
+            || {
+                rayon::join(
+                    || {
+                        let mut r = Vec::new();
+                        let p = open_ipaks(path, &mut r);
+                        (p, r)
+                    },
+                    || {
+                        let mut r = Vec::new();
+                        let h = hands_zone(path, &mut r);
+                        (h, r)
+                    },
+                )
+            },
+        );
+        report.extend(patch_report);
+        report.extend(ipak_report);
+        report.extend(hands_report);
+        let others: Vec<_> = patch.into_iter().chain(hands).collect();
         let icon_loads: Vec<_> = others.iter().chain(std::iter::once(&load)).collect();
-        let icons = capture_weapon_icons(path, &icon_loads, &ipaks, &mut report);
-
-        capture_sounds(path, &load, sound_claim, &mut content);
+        let ((content, player_anim_sources, anim_report), (icons, icon_report)) = rayon::join(
+            || {
+                let mut r = Vec::new();
+                let mut content = capture_content(path, &load, &others, &ipaks);
+                capture_xanims(&load, &others, &mut content);
+                let player_anim_sources =
+                    capture_player_animation(&load, &others, &mut content.xanims, &mut r);
+                capture_sounds(path, &load, sound_claim, &mut content);
+                (content, player_anim_sources, r)
+            },
+            || {
+                let mut r = Vec::new();
+                let icons = capture_weapon_icons(path, &icon_loads, &ipaks, &mut r);
+                (icons, r)
+            },
+        );
+        report.extend(anim_report);
+        report.extend(icon_report);
         content_stage.done();
         report.extend(content.report.iter().cloned());
         let weapons = catalog.into_build();

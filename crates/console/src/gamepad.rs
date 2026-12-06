@@ -1,25 +1,7 @@
-use bevy::ecs::system::SystemParam;
-use bevy::input::gamepad::{Gamepad, GamepadAxis, GamepadButton, GamepadConnection, GamepadEvent};
-use bevy::prelude::*;
-use frame::{UiMenuKey, UiMenuRequest};
+use frame::controller::{Gamepad, GamepadAxis, GamepadButton, GamepadEvent, PadId};
+use frame::{FrameState, UiMenuKey, UiMenuRequest};
+use glam::prelude::*;
 
-#[derive(SystemParam)]
-pub(crate) struct ActiveGamepad<'w, 's> {
-    gamepads: Query<'w, 's, &'static Gamepad>,
-    active: Res<'w, frame::ActivePad>,
-}
-
-impl ActiveGamepad<'_, '_> {
-    pub(crate) fn get(&self) -> Option<&Gamepad> {
-        self.active
-            .0
-            .and_then(|entity| self.gamepads.get(entity).ok())
-    }
-
-    pub(crate) fn entity(&self) -> Option<Entity> {
-        self.active.0
-    }
-}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub(crate) struct Sticks {
@@ -88,73 +70,72 @@ pub(crate) fn shaped_look(look: Vec2, settings: &frame::GameSettings) -> Vec2 {
 
 #[derive(Default)]
 pub(crate) struct PadActivity {
-    axes: std::collections::HashMap<(Entity, GamepadAxis), f32>,
-    buttons: std::collections::HashMap<(Entity, GamepadButton), f32>,
+    axes: std::collections::HashMap<(PadId, GamepadAxis), f32>,
+    buttons: std::collections::HashMap<(PadId, GamepadButton), f32>,
 }
 
-pub(crate) fn track_active_pad(
-    gamepads: Query<&Gamepad>,
-    mut events: MessageReader<GamepadEvent>,
-    mut active: ResMut<frame::ActivePad>,
-    mut devices: ResMut<frame::InputDevices>,
-    settings: Res<frame::GameSettings>,
-    windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
-    mut activity: Local<PadActivity>,
-) {
-    devices.focused = windows.single().map_or(true, |window| window.focused);
-    if active.0.is_some_and(|entity| gamepads.get(entity).is_err()) {
+pub(crate) fn track_active_pad(frame: &mut FrameState, activity: &mut PadActivity) {
+    let gamepads = &frame.gamepads;
+    let active = &mut frame.active_pad;
+    let devices = &mut frame.input_devices;
+    let settings = frame.settings.get();
+    devices.focused = frame
+        .window
+        .as_ref()
+        .is_none_or(|runtime| runtime.window.focused);
+    if active.0.is_some_and(|entity| !gamepads.contains(entity)) {
         active.0 = None;
     }
-    let PadActivity { axes, buttons } = &mut *activity;
+    let PadActivity { axes, buttons } = activity;
     axes.retain(|(entity, _), _| gamepads.contains(*entity));
     buttons.retain(|(entity, _), _| gamepads.contains(*entity));
     let mut connected = std::collections::HashSet::new();
-    for event in events.read() {
+    for &event in gamepads.events() {
         let activity = match event {
-            GamepadEvent::Connection(event) => {
-                if matches!(event.connection, GamepadConnection::Connected { .. }) {
-                    connected.insert(event.gamepad);
-                }
-                if matches!(event.connection, GamepadConnection::Disconnected) {
-                    axes.retain(|(entity, _), _| *entity != event.gamepad);
-                    buttons.retain(|(entity, _), _| *entity != event.gamepad);
-                    if active.0 == Some(event.gamepad) {
-                        active.0 = None;
-                    }
-                }
-                if matches!(event.connection, GamepadConnection::Connected { .. })
-                    && let Ok(pad) = gamepads.get(event.gamepad)
-                {
+            GamepadEvent::Connection {
+                id,
+                connected: true,
+            } => {
+                connected.insert(id);
+                if let Some(pad) = gamepads.get(id) {
                     for axis in [
                         GamepadAxis::LeftStickX,
                         GamepadAxis::LeftStickY,
                         GamepadAxis::RightStickX,
                         GamepadAxis::RightStickY,
                     ] {
-                        axes.insert((event.gamepad, axis), pad.get(axis).unwrap_or(0.0));
+                        axes.insert((id, axis), pad.get(axis).unwrap_or(0.0));
                     }
                 }
                 None
             }
-            GamepadEvent::Button(event) => {
-                let previous = buttons
-                    .insert((event.entity, event.button), event.value)
-                    .unwrap_or(0.0);
-                (event.value >= 0.55 && previous < 0.55).then_some(event.entity)
+            GamepadEvent::Connection {
+                id,
+                connected: false,
+            } => {
+                axes.retain(|(pad, _), _| *pad != id);
+                buttons.retain(|(pad, _), _| *pad != id);
+                if active.0 == Some(id) {
+                    active.0 = None;
+                }
+                None
             }
-            GamepadEvent::Axis(event) => {
-                let previous = axes.entry((event.entity, event.axis)).or_insert(0.0);
-                let deadzone = match event.axis {
+            GamepadEvent::Button { id, button, value } => {
+                let previous = buttons.insert((id, button), value).unwrap_or(0.0);
+                (value >= 0.55 && previous < 0.55).then_some(id)
+            }
+            GamepadEvent::Axis { id, axis, value } => {
+                let previous = axes.entry((id, axis)).or_insert(0.0);
+                let deadzone = match axis {
                     GamepadAxis::LeftStickX | GamepadAxis::LeftStickY => settings.pad_deadzone_left,
                     _ => settings.pad_deadzone_right,
                 }
                 .max(0.15);
-                let meaningful =
-                    event.value.abs() > deadzone + 0.08 && (event.value - *previous).abs() > 0.12;
-                if meaningful || event.value.abs() < deadzone {
-                    *previous = event.value;
+                let meaningful = value.abs() > deadzone + 0.08 && (value - *previous).abs() > 0.12;
+                if meaningful || value.abs() < deadzone {
+                    *previous = value;
                 }
-                meaningful.then_some(event.entity)
+                meaningful.then_some(id)
             }
         };
         if let Some(entity) = activity.filter(|entity| {
@@ -173,23 +154,22 @@ const REPEAT_DELAY: f32 = 0.4;
 const REPEAT_EVERY: f32 = 0.12;
 
 pub(crate) fn drive_menus_with_pad(
-    gamepad: ActiveGamepad,
-    overlay: Res<frame::UiOverlayInput>,
-    script_menus: hud::MenuState<'_>,
-    (devices, console, capture): (
-        Res<frame::InputDevices>,
-        Res<crate::ConsoleState>,
-        Res<frame::UiBindingCapture>,
-    ),
-    time: Res<Time>,
-    mut requests: MessageWriter<UiMenuRequest>,
-    mut repeat: Local<Option<(UiMenuKey, f32)>>,
+    frame: &mut FrameState,
+    hud: &hud::HudState,
+    console_open: bool,
+    repeat: &mut Option<(UiMenuKey, f32)>,
 ) {
-    if !devices.focused || console.open || overlay.0 {
+    let script_menus = hud.menu_state();
+    let requests = &mut frame.ui_menu_request;
+    if !frame.input_devices.focused || console_open || frame.ui_overlay_input.0 {
         *repeat = None;
         return;
     }
-    let pad = gamepad.get().filter(|_| capture.command.is_none());
+    let pad = frame
+        .active_pad
+        .0
+        .and_then(|id| frame.gamepads.get(id))
+        .filter(|_| frame.ui_binding_capture.command.is_none());
     let Some(pad) = pad else {
         *repeat = None;
         return;
@@ -221,7 +201,7 @@ pub(crate) fn drive_menus_with_pad(
     } else {
         None
     };
-    let now = time.elapsed_secs();
+    let now = frame.time.elapsed_secs();
     let fire = match (direction, *repeat) {
         (Some(key), Some((held, next))) if key == held => {
             if now >= next {

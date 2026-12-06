@@ -3,7 +3,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 
 use asset_core::{FamilyId, game_folder_families, game_folder_family};
-use bevy::prelude::*;
+use tracing::warn;
 
 fn settings_key(game: FamilyId) -> String {
     format!(
@@ -63,7 +63,6 @@ pub fn stored_game_folders(artifacts: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-#[derive(Resource)]
 pub(crate) struct FolderPicks {
     sender: mpsc::Sender<(FamilyId, PathBuf)>,
     receiver: Mutex<mpsc::Receiver<(FamilyId, PathBuf)>>,
@@ -138,15 +137,18 @@ fn folder_line(games_root: Option<&Path>, game: FamilyId, folder: &str) -> Strin
 }
 
 pub(crate) fn game_folder_menu(
-    mut events: MessageReader<crate::ConsoleCommand>,
-    picks: Res<FolderPicks>,
-    mut settings: ResMut<frame::GameSettings>,
-    mut dvars: ResMut<frame::UiMenuDvars>,
-    mut at_launch: Local<Option<std::collections::BTreeMap<FamilyId, String>>>,
-    mut shown: Local<Option<std::collections::BTreeMap<FamilyId, String>>>,
+    commands: &[crate::ConsoleCommand],
+    frame: &mut frame::FrameState,
+    console: &mut crate::ConsoleDomain,
 ) {
-    let launched = at_launch.get_or_insert_with(|| settings.game_folders.clone());
-    for command in events.read() {
+    let picks = &console.folder_picks;
+    let settings = frame.settings.get();
+    console
+        .game_folders_at_launch
+        .get_or_insert_with(|| settings.game_folders.clone());
+    let mut updates: Vec<(FamilyId, String)> = Vec::new();
+    let mut reset = false;
+    for command in commands {
         if !matches!(command.name.as_str(), "set" | "seta") {
             continue;
         }
@@ -165,10 +167,7 @@ pub(crate) fn game_folder_menu(
                 }
             }
             "ui_reset_game_folders" if value == "1" => {
-                for (game, _) in game_folder_families() {
-                    settings.set_game_folder(game, String::new());
-                }
-                settings.touch();
+                reset = true;
             }
             _ => {}
         }
@@ -179,11 +178,23 @@ pub(crate) fn game_folder_menu(
     };
     for (game, folder) in received {
         let root = asset_transport::game_install_root(&folder);
-        settings.set_game_folder(game, root.display().to_string());
-        settings.touch();
+        updates.push((game, root.display().to_string()));
     }
+    if reset || !updates.is_empty() {
+        let settings = frame.settings.get_mut();
+        if reset {
+            for (game, _) in game_folder_families() {
+                settings.set_game_folder(game, String::new());
+            }
+        }
+        for (game, folder) in updates {
+            settings.set_game_folder(game, folder);
+        }
+    }
+    let settings = frame.settings.get();
+    let dvars = &mut frame.ui_menu_dvars;
 
-    if shown.as_ref() == Some(&settings.game_folders) {
+    if console.game_folders_shown.as_ref() == Some(&settings.game_folders) {
         return;
     }
     let games_root = asset_transport::games_root().ok();
@@ -203,11 +214,11 @@ pub(crate) fn game_folder_menu(
             line,
         );
     }
-    let hint = if settings.game_folders == *launched {
+    let hint = if console.game_folders_at_launch.as_ref() == Some(&settings.game_folders) {
         "Folders left empty are looked for next to the MW2 folder."
     } else {
         "^3Restart the game to load content from the new folders."
     };
     dvars.set("ui_game_folders_hint", hint);
-    *shown = Some(settings.game_folders.clone());
+    console.game_folders_shown = Some(settings.game_folders.clone());
 }

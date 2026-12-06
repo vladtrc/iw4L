@@ -1,10 +1,6 @@
 use std::sync::OnceLock;
 
-use bevy::prelude::*;
-use bevy::render::renderer::{RenderAdapterInfo, RenderDevice};
-use bevy::tasks::ComputeTaskPool;
-use bevy::window::PrimaryWindow;
-
+use crate::engine_state::EngineState;
 use crate::run_manifest::manifest::{AdapterFacts, RuntimeFacts, WindowFacts};
 
 static FACTS: OnceLock<RuntimeFacts> = OnceLock::new();
@@ -17,9 +13,8 @@ pub(crate) fn workload(zone: &str, demo: Option<&str>, role: &str) {
 
 static PIPELINED: OnceLock<bool> = OnceLock::new();
 
-pub(crate) fn scheduling(app: &App) {
-    let _ = PIPELINED
-        .set(app.is_plugin_added::<bevy::render::pipelined_rendering::PipelinedRenderingPlugin>());
+pub(crate) fn scheduling(config: &crate::plugins::RuntimeConfig) {
+    let _ = PIPELINED.set(config.pipelined_rendering);
 }
 
 pub(crate) fn snapshot() -> RuntimeFacts {
@@ -32,18 +27,32 @@ pub(crate) fn snapshot() -> RuntimeFacts {
         facts.demo = demo.clone();
         facts.role = Some(role.clone());
     }
+    facts.compute_threads = frame::workers::compute_threads();
+    facts.pools = pools();
     facts
 }
 
-pub(crate) fn collect(
-    adapter: Option<Res<RenderAdapterInfo>>,
-    device: Option<Res<RenderDevice>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<&Camera>,
-) {
+fn all_cameras(state: &EngineState) -> Vec<&render_scene::camera_state::Camera> {
+    let mut out = Vec::new();
+    if let Some(cam) = state.scene.active_camera.get() {
+        out.push(&cam.camera);
+    }
+    for (_, slot) in state.scene.cameras.overlay_slots() {
+        if let Some(slot) = slot {
+            out.push(&slot.camera);
+        }
+    }
+    out
+}
+
+pub(crate) fn collect(state: &EngineState) {
     if FACTS.get().is_some() {
         return;
     }
+    let cameras = all_cameras(state);
+    let adapter = state.scene.adapter_info();
+    let device = state.scene.device();
+    let windows = state.frame.window.as_ref();
     let facts = RuntimeFacts {
         zone: None,
         demo: None,
@@ -57,14 +66,16 @@ pub(crate) fn collect(
             timestamp_queries: device.map(|device| {
                 device
                     .features()
-                    .contains(bevy::render::render_resource::WgpuFeatures::TIMESTAMP_QUERY)
+                    .contains(gpu_core::wgpu::Features::TIMESTAMP_QUERY)
             }),
         }),
-        window: windows.single().ok().map(|window| WindowFacts {
-            width: window.resolution.physical_width(),
-            height: window.resolution.physical_height(),
-            scale: f64::from(window.resolution.scale_factor()),
-        }),
+        window: windows
+            .map(|runtime| &runtime.window)
+            .map(|window| WindowFacts {
+                width: window.resolution.physical_width(),
+                height: window.resolution.physical_height(),
+                scale: f64::from(window.resolution.scale_factor()),
+            }),
         render_target: cameras
             .iter()
             .filter_map(|camera| camera.physical_target_size())
@@ -76,27 +87,23 @@ pub(crate) fn collect(
             .map(|size| (size.x, size.y))
             .max_by_key(|(width, height)| u64::from(*width) * u64::from(*height)),
         present_mode: windows
-            .single()
-            .ok()
+            .map(|runtime| &runtime.window)
             .map(|window| format!("{:?}", window.present_mode)),
         pools: pools(),
         pipelined_rendering: PIPELINED.get().copied(),
-        compute_threads: ComputeTaskPool::try_get().map(|pool| pool.thread_num()),
-        bevy_tracing: cfg!(feature = "bevy-trace"),
+        compute_threads: frame::workers::compute_threads(),
         frame_latency_requested: crate::plugins::frame_latency(),
     };
     let _ = FACTS.set(facts);
 }
 
-pub(crate) fn announce(
-    mut done: Local<bool>,
-    adapter: Option<Res<RenderAdapterInfo>>,
-    windows: Query<&Window, With<PrimaryWindow>>,
-    cameras: Query<&Camera>,
-) {
+pub(crate) fn announce(done: &mut bool, state: &EngineState) {
     if *done {
         return;
     }
+    let cameras = all_cameras(state);
+    let adapter = state.scene.adapter_info();
+    let windows = state.frame.window.as_ref();
     let Some(target) = cameras
         .iter()
         .filter_map(|camera| camera.physical_target_size())
@@ -105,7 +112,7 @@ pub(crate) fn announce(
         return;
     };
     *done = true;
-    let window = windows.single().ok();
+    let window = windows.map(|runtime| &runtime.window);
     diag::announce_stdout(&format!(
         "runtime: backend={} adapter={:?} window={} target={}x{} present={}",
         adapter
@@ -127,16 +134,12 @@ pub(crate) fn announce(
 }
 
 fn pools() -> Vec<(String, usize)> {
-    use bevy::tasks::{AsyncComputeTaskPool, IoTaskPool};
     let mut out = Vec::new();
-    if let Some(pool) = ComputeTaskPool::try_get() {
-        out.push(("compute".to_owned(), pool.thread_num()));
+    if let Some(threads) = frame::workers::compute_threads() {
+        out.push(("compute".to_owned(), threads));
     }
-    if let Some(pool) = AsyncComputeTaskPool::try_get() {
-        out.push(("async_compute".to_owned(), pool.thread_num()));
-    }
-    if let Some(pool) = IoTaskPool::try_get() {
-        out.push(("io".to_owned(), pool.thread_num()));
+    if let Some(threads) = frame::workers::io_threads() {
+        out.push(("io".to_owned(), threads));
     }
     out.push(("load".to_owned(), assets::session_load::load_workers()));
     out

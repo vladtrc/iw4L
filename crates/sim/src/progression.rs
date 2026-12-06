@@ -1,5 +1,4 @@
 use crate::{AccountSnapshot, PersistentDataError};
-use bevy_ecs::prelude::Resource;
 use gamemode_iw4::progression::{PlayerProgression, RankProgression, UnlockRequirement};
 use std::sync::Arc;
 use structured_data_iw4::{DataType, Definition, Key, Value};
@@ -41,7 +40,7 @@ pub(crate) fn read_progression(
     })
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct LocalPlayerData {
     definition: Option<Arc<Definition>>,
     ranks: RankProgression,
@@ -297,18 +296,16 @@ impl LocalPlayerData {
 }
 
 pub(crate) fn unlocked(
-    world: &bevy_ecs::prelude::World,
+    world: &crate::SimWorld,
     client: crate::ClientId,
     requirement: &UnlockRequirement,
 ) -> Result<bool, PersistentDataError> {
-    let store = world.resource::<crate::PersistentDataStore>();
+    let store = &world.persistent_data;
     let xp = match store.read(client, &[Key::Name("experience")])? {
         Value::Int(xp) => xp,
         _ => return Err(PersistentDataError::InvalidBuffer),
     };
-    let state = world
-        .get::<crate::world::SimState>(crate::frame::state_entity(world))
-        .ok_or(PersistentDataError::MissingSchema)?;
+    let state = &world.state;
     let rank = state
         .rank_for_xp(xp)
         .ok_or(PersistentDataError::InvalidSchema)?;
@@ -321,10 +318,10 @@ pub(crate) fn unlocked(
 }
 
 pub(crate) fn item_requirement(
-    world: &bevy_ecs::prelude::World,
+    world: &crate::SimWorld,
     name: &str,
 ) -> Result<UnlockRequirement, String> {
-    let tables = &world.resource::<crate::script::RoundScript>().tables;
+    let tables = &world.round_script.tables;
     let table = crate::script::host::tables::table(tables, "mp/unlockTable.csv")
         .ok_or("unlock.missing_table")?;
     let Some(row) = crate::script::host::tables::table_search(table, 0, name) else {
@@ -343,13 +340,13 @@ pub(crate) fn validate_class(
     def: &crate::ClassDef,
 ) -> Result<(), crate::ClassRejectReason> {
     let reject = crate::ClassRejectReason::LockedContent;
-    let store = world.ecs_ref().resource::<crate::PersistentDataStore>();
+    let store = &world.world_ref().persistent_data;
     let prestige = match store.read(client, &[Key::Name("prestige")]) {
         Ok(Value::Int(n)) => n,
         _ => return Err(reject),
     };
-    let feature = item_requirement(world.ecs_ref(), "cac").map_err(|_| reject)?;
-    if !unlocked(world.ecs_ref(), client, &feature).map_err(|_| reject)? {
+    let feature = item_requirement(world.world_ref(), "cac").map_err(|_| reject)?;
+    if !unlocked(world.world_ref(), client, &feature).map_err(|_| reject)? {
         return Err(reject);
     }
     let index = def.id.0 as usize;
@@ -366,7 +363,7 @@ pub(crate) fn validate_class(
             .ok_or(reject)?
             .as_ref()
             .map_err(|_| reject)?;
-        if !unlocked(world.ecs_ref(), client, requirement).map_err(|_| reject)? {
+        if !unlocked(world.world_ref(), client, requirement).map_err(|_| reject)? {
             return Err(reject);
         }
     }
@@ -379,8 +376,8 @@ pub(crate) fn validate_class(
                 .then_some(def.deathstreak.as_str()),
         )
     {
-        let requirement = item_requirement(world.ecs_ref(), name).map_err(|_| reject)?;
-        if !unlocked(world.ecs_ref(), client, &requirement).map_err(|_| reject)? {
+        let requirement = item_requirement(world.world_ref(), name).map_err(|_| reject)?;
+        if !unlocked(world.world_ref(), client, &requirement).map_err(|_| reject)? {
             return Err(reject);
         }
     }
@@ -390,8 +387,8 @@ pub(crate) fn validate_class(
             .is_some_and(|setup| setup.attachments.len() > 1)
     {
         let requirement =
-            item_requirement(world.ecs_ref(), "specialty_secondarybling").map_err(|_| reject)?;
-        if !unlocked(world.ecs_ref(), client, &requirement).map_err(|_| reject)? {
+            item_requirement(world.world_ref(), "specialty_secondarybling").map_err(|_| reject)?;
+        if !unlocked(world.world_ref(), client, &requirement).map_err(|_| reject)? {
             return Err(reject);
         }
     }

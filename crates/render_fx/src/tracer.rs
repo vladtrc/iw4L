@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use asset_game::{OwnedTracerDef, TracerDefinitions};
 use assets::{AssetEdge, TracerSpace};
-use bevy::prelude::*;
 use entity_iw4::{Trajectory, evaluate_trajectory};
 use fx::{
     FxMsec, LE_MOVING_TRACER, LE_TR_LINEAR, LocalEntityPool, LocalEntitySlot, tracer_travel_msec,
@@ -16,7 +15,7 @@ use crate::host::CombatFxDump;
 
 type TracerShotHistory = HashMap<(Option<sim::FireCause>, u32, u32, u16), (i32, u16, Option<bool>)>;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PreparedTracers(pub TracerDefinitions);
 
 #[derive(Clone, Copy, Debug)]
@@ -45,7 +44,7 @@ pub struct TracerSegment {
     pub own_shot: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct TracerDrawGate {
     counts: HashMap<u32, u8>,
 
@@ -111,7 +110,7 @@ pub struct QueuedBeam {
     pub material: Option<usize>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct TracerWorld {
     pub pool: LocalEntityPool,
     pub queued: Vec<QueuedBeam>,

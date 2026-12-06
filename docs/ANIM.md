@@ -19,7 +19,7 @@ the **runtime tree** (pose state) and **who picked which clip** (the game).
 
 No `Vec`, no `AnimationClip`, no glam matrices and no playback clock here.
 
-## `xmodel_runtime` — a runtime without Bevy and without ECS
+## `xmodel_runtime` — a pure, self-contained pose evaluator
 
 A pure evaluator, used by **both** the authority **and** the client:
 

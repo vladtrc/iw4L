@@ -1,10 +1,11 @@
+use frame::pose::LocalPose;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use std::io::Read;
 use std::path::Path;
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use glam::prelude::*;
 use replay::{Playback, Recording, SeekIndex};
 use serde::{Deserialize, Serialize};
 use sim::{ClientId, SimEvent};
@@ -115,7 +116,7 @@ impl Project {
         self.cameras.sort_by_key(|c| c.frame);
     }
 
-    pub fn camera_at(&self, frame: f64) -> Option<(Transform, f32)> {
+    pub fn camera_at(&self, frame: f64) -> Option<(LocalPose, f32)> {
         self.camera_at_mapped(frame, |key, _| Some(key))
     }
 
@@ -123,7 +124,7 @@ impl Project {
         &self,
         frame: f64,
         atlas: &sim::world_graph::Atlas,
-    ) -> Option<(Transform, f32)> {
+    ) -> Option<(LocalPose, f32)> {
         self.camera_at_mapped(frame, |mut key, target| {
             let (Some(source), Some(target)) = (key.world, target) else {
                 return Some(key);
@@ -173,7 +174,7 @@ impl Project {
         &self,
         frame: f64,
         map: impl Fn(CameraKey, Option<usize>) -> Option<CameraKey>,
-    ) -> Option<(Transform, f32)> {
+    ) -> Option<(LocalPose, f32)> {
         let first = self.cameras.first()?;
         let next = self
             .cameras
@@ -213,11 +214,11 @@ impl Project {
                 + tangent2 * (t3 - t2)
         };
         Some((
-            Transform {
+            LocalPose(frame::pose::LocalPoseValue {
                 translation: origin,
                 rotation: Quat::from_array(a.rotation).slerp(Quat::from_array(b.rotation), t),
-                ..default()
-            },
+                ..Default::default()
+            }),
             a.fov + (b.fov - a.fov) * t,
         ))
     }

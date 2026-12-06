@@ -3,7 +3,7 @@ use super::entities::EntityKind;
 use crate::script::Namespace::{Function, Method};
 use crate::script::runtime::{raise, run_now};
 use crate::script::{NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 pub(crate) const DAMAGE: &str = "maps/mp/gametypes/_callbacksetup::codecallback_vehicledamage";
 
@@ -163,15 +163,13 @@ fn heli<'a>(world: &'a mut World, receiver: &Value) -> Result<&'a mut Heli, Stri
         return Err("receiver is not a vehicle".into());
     };
     world
-        .resource_mut::<RoundScript>()
-        .into_inner()
-        .vehicles
+        .round_script.vehicles
         .get_mut(id)
         .ok_or_else(|| "receiver is not a vehicle".into())
 }
 
 pub(crate) fn is_heli(world: &World, receiver: &Value) -> bool {
-    matches!(receiver, Value::Object(id) if world.resource::<RoundScript>().vehicles.contains_key(id))
+    matches!(receiver, Value::Object(id) if world.round_script.vehicles.contains_key(id))
 }
 
 pub(crate) fn aim_turret(
@@ -189,7 +187,7 @@ fn aim_point(world: &mut World, aim: TurretAim) -> Option<[f32; 3]> {
     match aim {
         TurretAim::Point(point) => Some(point),
         TurretAim::Entity(object, offset) => {
-            if !world.resource::<RoundScript>().live(&object) {
+            if !world.round_script.live(&object) {
                 return None;
             }
             match super::players::entity_field(world, object, "origin") {
@@ -290,7 +288,7 @@ fn fire_weapon(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Va
         return Ok(Value::Undefined);
     }
     let owner = owner
-        .filter(|client| world.resource::<RoundScript>().players.contains_key(client))
+        .filter(|client| world.round_script.players.contains_key(client))
         .ok_or("vehicle owner is not connected")?;
     let end = std::array::from_fn(|i| from[i] + dir[i] * 1000.0);
     super::weapons::launch(world, crate::ClientId(owner), weapon, from, end)
@@ -327,7 +325,7 @@ fn spawn_vehicle(
         })
         .transpose()?;
     let slot = if flight.is_some() {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Some(
             (0..if runtime.profile == asset_core::RuntimeProfile::Campaign {
                 64
@@ -346,12 +344,11 @@ fn spawn_vehicle(
         None
     };
     let id = world
-        .resource_mut::<RoundScript>()
-        .create_entity(EntityKind::Vehicle, classname)?;
+        .round_script.create_entity(EntityKind::Vehicle, classname)?;
     let presence = match super::presence::spawn_presence(world, origin) {
         Ok(presence) => presence,
         Err(error) => {
-            world.resource_mut::<RoundScript>().delete_entity(id);
+            world.round_script.delete_entity(id);
             return Err(error);
         }
     };
@@ -359,7 +356,7 @@ fn spawn_vehicle(
         .gentity_number(presence)
         .ok_or("vehicle presence has no entity number")?;
     let birthtime = super::players::now_ms(world) as i32;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.set_object_field(id, "birthtime", Value::Int(birthtime));
     runtime.set_object_field(id, "origin", Value::Vector(origin));
     runtime.set_object_field(id, "angles", Value::Vector(angles));
@@ -385,14 +382,13 @@ fn spawn_campaign_vehicle(world: &mut World, parent: u64, args: &[Value]) -> Res
         .get(1)
         .map(|value| {
             world
-                .resource::<RoundScript>()
-                .player_client_of(value)
+                .round_script.player_client_of(value)
                 .ok_or("vehicle owner is not a player")
         })
         .transpose()?;
     let now = super::players::now_ms(world) as i32;
     let (classname, origin, angles, model, definition, fields, flags) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         if runtime.entities[&parent].kind != EntityKind::VehicleSpawner {
             return Err("receiver is not a vehicle spawner".into());
         }
@@ -417,8 +413,8 @@ fn spawn_campaign_vehicle(world: &mut World, parent: u64, args: &[Value]) -> Res
         runtime.engine.vehicle_spawn_times.insert(parent, now);
         (
             runtime.entities[&parent].classname.clone(),
-            vec_field(&mut runtime, parent, "origin"),
-            vec_field(&mut runtime, parent, "angles"),
+            vec_field(runtime, parent, "origin"),
+            vec_field(runtime, parent, "angles"),
             model,
             definition,
             runtime.objects[&parent].clone(),
@@ -449,7 +445,7 @@ fn spawn_campaign_vehicle(world: &mut World, parent: u64, args: &[Value]) -> Res
     let Value::Object(child) = value else {
         return Err("vehicle allocation did not return an entity".into());
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.objects.insert(child, fields_copy);
     runtime.set_object_field(
         child,
@@ -579,7 +575,7 @@ fn next_node(runtime: &mut RoundScript, object: u64) -> Result<Option<u64>, Stri
 }
 
 fn vehicle_array(world: &mut World, prefix: Option<&str>) -> Result<Value, String> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let ids = match prefix {
         None => {
             let mut vehicles: Vec<_> = runtime
@@ -626,7 +622,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "setvehicleteam", |world, receiver, args| {
         let name = string(args, 0)?.to_ascii_lowercase();
         let campaign =
-            world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign;
+            world.round_script.profile == asset_core::RuntimeProfile::Campaign;
         let team = if name == "none" && !campaign {
             0
         } else {
@@ -642,7 +638,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         vehicle_array(world, None)
     });
     registry.register(Function, "getnumvehicles", |world, _, _| {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Ok(Value::Int(
             runtime
                 .vehicles
@@ -653,7 +649,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "vehicle_getspawnerarray", |world, _, args| {
         if !args.is_empty()
-            && world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign
+            && world.round_script.profile == asset_core::RuntimeProfile::Campaign
         {
             return Err("Vehicle_GetSpawnerArray cannot take arguments".into());
         }
@@ -661,7 +657,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "getvehicleowner", |world, receiver, _| {
         let object = super::natives::engine::entity_id(world, receiver)?;
-        let owner = match world.resource::<RoundScript>().planes.get(&object) {
+        let owner = match world.round_script.planes.get(&object) {
             Some(plane) => Some(plane.owner),
             None => heli(world, receiver)?.owner,
         };
@@ -671,7 +667,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "vehicle_getvelocity", |world, receiver, _| {
         let object = super::natives::engine::entity_id(world, receiver)?;
-        let velocity = match world.resource::<RoundScript>().planes.get(&object) {
+        let velocity = match world.round_script.planes.get(&object) {
             Some(plane) => plane.velocity,
             None => heli(world, receiver)?.velocity,
         };
@@ -679,8 +675,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "vehicle_getbodyvelocity", |world, receiver, _| {
         let object = super::natives::engine::entity_id(world, receiver)?;
-        let angles = vec_field(&mut world.resource_mut::<RoundScript>(), object, "angles");
-        let velocity = if let Some(plane) = world.resource::<RoundScript>().planes.get(&object) {
+        let angles = vec_field(&mut &mut world.round_script, object, "angles");
+        let velocity = if let Some(plane) = world.round_script.planes.get(&object) {
             physics::world_to_body(plane.velocity, angles)
         } else {
             physics::local_velocity(heli(world, receiver)?, angles)
@@ -708,7 +704,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let angles = vector(args, 1)?;
         let object = super::natives::engine::entity_id(world, receiver)?;
         {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             if let Some(plane) = runtime.planes.get_mut(&object) {
                 plane.origin = origin;
                 plane.velocity = [0.0; 3];
@@ -733,9 +729,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             runtime.set_object_field(object, "angles", Value::Vector(angles));
             runtime.set_object_field(object, "veh_speed", Value::Float(0.0));
         }
-        if let Some(mut mechanics) = world.get_resource_mut::<super::mechanics::Mechanics>() {
-            mechanics.cancel(object);
-        }
+        world.mechanics.cancel(object);
         Ok(Value::Undefined)
     });
     registry.register(Method, "vehicledriveto", |world, receiver, args| {
@@ -752,7 +746,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "attachpath", |world, receiver, args| {
         heli(world, receiver)?;
         let object = super::natives::engine::entity_id(world, arg(args, 0)?)?;
-        node(&mut world.resource_mut::<RoundScript>(), object)?;
+        node(&mut &mut world.round_script, object)?;
         let vehicle = heli(world, receiver)?;
         vehicle.path_node = Some(object);
         vehicle.path_running = false;
@@ -765,11 +759,11 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             Some(value) => super::natives::engine::entity_id(world, value)?,
             None => attached.ok_or("vehicle has no attached path")?,
         };
-        let origin = node(&mut world.resource_mut::<RoundScript>(), object)?;
+        let origin = node(&mut &mut world.round_script, object)?;
         let vehicle_id = super::natives::engine::entity_id(world, receiver)?;
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         if runtime.profile == asset_core::RuntimeProfile::Campaign {
-            apply_path_speed(&mut runtime, object, vehicle_id)?;
+            apply_path_speed(runtime, object, vehicle_id)?;
         }
         let vehicle = runtime
             .vehicles
@@ -785,9 +779,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let vehicle = super::natives::engine::entity_id(world, receiver)?;
         let from = super::natives::engine::entity_id(world, arg(args, 0)?)?;
         let to = super::natives::engine::entity_id(world, arg(args, 1)?)?;
-        let mut runtime = world.resource_mut::<RoundScript>();
-        let next = next_node(&mut runtime, from)?;
-        let goal = node(&mut runtime, to)?;
+        let runtime = &mut world.round_script;
+        let next = next_node(runtime, from)?;
+        let goal = node(runtime, to)?;
         let vehicle = runtime.vehicles.get_mut(&vehicle).unwrap();
         if vehicle.path_node.is_some() && vehicle.path_node == next {
             vehicle.path_switch = None;
@@ -800,16 +794,15 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "vehicle_dospawn", |world, receiver, args| {
         let object = super::natives::engine::entity_id(world, receiver)?;
-        if world.resource::<RoundScript>().profile == asset_core::RuntimeProfile::Campaign {
+        if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
             return spawn_campaign_vehicle(world, object, args);
         }
         let definition = string(args, 0)?;
         let owner = world
-            .resource::<RoundScript>()
-            .player_client_of(arg(args, 1)?)
+            .round_script.player_client_of(arg(args, 1)?)
             .ok_or("vehicle owner is not a player")?;
         let (origin, angles, model) = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             if !runtime.entities[&object]
                 .classname
                 .starts_with("script_vehicle")
@@ -818,8 +811,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 return Err("receiver is not a vehicle spawner".into());
             }
             (
-                vec_field(&mut runtime, object, "origin"),
-                vec_field(&mut runtime, object, "angles"),
+                vec_field(runtime, object, "origin"),
+                vec_field(runtime, object, "angles"),
                 runtime.object_field(object, "model"),
             )
         };
@@ -873,7 +866,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }),
         )?;
         if let Value::Object(object) = vehicle {
-            world.resource_mut::<RoundScript>().set_object_field(
+            world.round_script.set_object_field(
                 object,
                 "targetname",
                 Value::string(&targetname),
@@ -883,8 +876,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "spawnhelicopter", |world, _, args| {
         let owner = world
-            .resource::<RoundScript>()
-            .player_client_of(arg(args, 0)?)
+            .round_script.player_client_of(arg(args, 0)?)
             .ok_or("spawnHelicopter owner is not a player")?;
         let (origin, angles) = (vector(args, 1)?, vector(args, 2)?);
         let vehicle = string(args, 3)?;
@@ -912,8 +904,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "spawnplane", |world, _, args| {
         let owner = world
-            .resource::<RoundScript>()
-            .player_client_of(arg(args, 0)?)
+            .round_script.player_client_of(arg(args, 0)?)
             .ok_or("spawnPlane owner is not a player")?;
         let classname = string(args, 1)?;
         let origin = vector(args, 2)?;
@@ -923,7 +914,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             friendly.map(|friendly| ([friendly.clone(), enemy.unwrap_or(friendly)], [32, 32]));
         let vehicle = spawn_vehicle(world, &classname, origin, [0.0; 3], "", None)?;
         if let Value::Object(object) = vehicle {
-            world.resource_mut::<RoundScript>().planes.insert(
+            world.round_script.planes.insert(
                 object,
                 Plane {
                     owner,
@@ -963,10 +954,10 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }
             let object = super::natives::engine::entity_id(world, receiver)?;
             let (origin, angles) = {
-                let mut r = world.resource_mut::<RoundScript>();
+                let r = &mut world.round_script;
                 (
-                    vec_field(&mut r, object, "origin"),
-                    vec_field(&mut r, object, "angles"),
+                    vec_field(r, object, "origin"),
+                    vec_field(r, object, "angles"),
                 )
             };
             let heli = heli(world, receiver)?;
@@ -1108,8 +1099,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "vehicleturretcontrolon", |world, receiver, args| {
         let client = world
-            .resource::<RoundScript>()
-            .player_client_of(arg(args, 0)?)
+            .round_script.player_client_of(arg(args, 0)?)
             .ok_or("parameter 1: not a player")?;
         let heli = heli(world, receiver)?;
         heli.gunner = Some(client);
@@ -1121,8 +1111,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "vehicleturretcontroloff",
         |world, receiver, args| {
             world
-                .resource::<RoundScript>()
-                .player_client_of(arg(args, 0)?)
+                .round_script.player_client_of(arg(args, 0)?)
                 .ok_or("parameter 1: not a player")?;
             let heli = heli(world, receiver)?;
             heli.gunner = None;
@@ -1177,7 +1166,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         },
     );
     registry.register(Method, "vehicle_finishdamage", |world, receiver, args| {
-        let Some((object, _)) = world.resource::<RoundScript>().entity(receiver) else {
+        let Some((object, _)) = world.round_script.entity(receiver) else {
             return Err("receiver is not a vehicle".into());
         };
         let attacker = arg(args, 1)?.clone();
@@ -1188,7 +1177,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let point = vector(args, 6)?;
         let dir = vector(args, 7)?;
         let part = optional(args, 11, string)?.unwrap_or(String::new());
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let before = match runtime.object_field(object, "health") {
             Value::Int(health) => health,
             Value::Float(health) => health as i32,
@@ -1325,13 +1314,13 @@ fn body_tilt(
 }
 
 fn kinematic_motion(world: &mut World, id: u64) -> physics::Motion {
-    let mut runtime = world.resource_mut::<RoundScript>();
-    let origin = vec_field(&mut runtime, id, "origin");
-    let angles = vec_field(&mut runtime, id, "angles");
+    let runtime = &mut world.round_script;
+    let origin = vec_field(runtime, id, "origin");
+    let angles = vec_field(runtime, id, "angles");
     let look_at = runtime.vehicles[&id]
         .look_at
         .filter(|target| runtime.entities.contains_key(target));
-    let look_at = look_at.map(|target| vec_field(&mut runtime, target, "origin"));
+    let look_at = look_at.map(|target| vec_field(runtime, target, "origin"));
     let heli = runtime.vehicles.get_mut(&id).unwrap();
     let before = heli.speed;
     let mut notes = Vec::new();
@@ -1444,51 +1433,49 @@ fn kinematic_motion(world: &mut World, id: u64) -> physics::Motion {
 pub(crate) fn advance(world: &mut World) {
     let _span = perf::span_handle!("script_vehicles_advance", "iw4l.sim").enter();
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let ids: Vec<u64> = runtime.planes.keys().copied().collect();
         for id in ids {
             if !runtime.entities.contains_key(&id) {
                 runtime.planes.remove(&id);
                 continue;
             }
-            let origin = vec_field(&mut runtime, id, "origin");
+            let origin = vec_field(runtime, id, "origin");
             let plane = runtime.planes.get_mut(&id).unwrap();
             plane.velocity = std::array::from_fn(|i| (origin[i] - plane.origin[i]) / TICK_S);
             plane.origin = origin;
         }
     }
     let ids: Vec<u64> = world
-        .resource::<RoundScript>()
-        .vehicles
+        .round_script.vehicles
         .keys()
         .copied()
         .collect();
-    let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+    let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
     for id in ids {
-        if !world.resource::<RoundScript>().entities.contains_key(&id) {
-            world.resource_mut::<RoundScript>().vehicles.remove(&id);
+        if !world.round_script.entities.contains_key(&id) {
+            world.round_script.vehicles.remove(&id);
             continue;
         }
         let (gunner, weapon) = world
-            .resource::<RoundScript>()
-            .vehicles
+            .round_script.vehicles
             .get(&id)
             .map_or((None, None), |heli| (heli.gunner, heli.weapon));
         let control = gunner
-            .filter(|client| world.resource::<RoundScript>().players.contains_key(client))
+            .filter(|client| world.round_script.players.contains_key(client))
             .and_then(|client| gunner_input(world, id, client));
         let fire_ms = weapon
             .and_then(|weapon| crate::frame::FrameWorld::from_world(world).combat_facts_for(weapon))
             .map_or(100, |facts| facts.fire_time_ms.max(1));
-        let before = world.resource::<RoundScript>().vehicles[&id].speed;
-        let motion = if world.resource::<RoundScript>().vehicles[&id]
+        let before = world.round_script.vehicles[&id].speed;
+        let motion = if world.round_script.vehicles[&id]
             .physics
             .is_some()
         {
             match physics::advance(world, id) {
                 Ok(motion) => motion,
                 Err(message) => {
-                    world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+                    world.round_script.fault = Some(crate::script::Fault::at(
                         &crate::script::Location {
                             module: "<engine>".into(),
                             function: "vehicle physics".into(),
@@ -1505,7 +1492,7 @@ pub(crate) fn advance(world: &mut World) {
         };
         let mut notes = motion.notes;
         let (next, angles, velocity) = (motion.origin, motion.angles, motion.velocity);
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let heli = runtime.vehicles.get_mut(&id).unwrap();
         let [pitch, yaw, roll] = angles;
         match control {
@@ -1541,14 +1528,14 @@ pub(crate) fn advance(world: &mut World) {
                     runtime.vehicles.get_mut(&id).unwrap().path_switch = None;
                     Ok(Some(to))
                 }
-                _ => next_node(&mut runtime, reached),
+                _ => next_node(runtime, reached),
             };
             let successor = next.and_then(|next| {
                 if runtime.profile == asset_core::RuntimeProfile::Campaign {
-                    apply_path_speed(&mut runtime, reached, id)?;
+                    apply_path_speed(runtime, reached, id)?;
                 }
                 match next {
-                    Some(next) => Ok(Some((next, node(&mut runtime, next)?))),
+                    Some(next) => Ok(Some((next, node(runtime, next)?))),
                     None => Ok(None),
                 }
             });
@@ -1589,7 +1576,7 @@ pub(crate) fn advance(world: &mut World) {
 }
 
 pub(crate) fn compass_rows(world: &mut World) -> Vec<crate::CompassVehicle> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let mut rows: Vec<_> = runtime
         .vehicles
         .iter()
@@ -1611,7 +1598,7 @@ pub(crate) fn compass_rows(world: &mut World) -> Vec<crate::CompassVehicle> {
     rows.sort_by_key(|(id, _, _, _)| *id);
     rows.into_iter()
         .filter_map(|(id, owner, native_team, (icons, size))| {
-            if !world.resource::<RoundScript>().live(&id) {
+            if !world.round_script.live(&id) {
                 return None;
             }
             let Value::Vector(origin) = super::players::entity_field(world, id, "origin") else {
@@ -1644,7 +1631,7 @@ pub(crate) fn compass_rows(world: &mut World) -> Vec<crate::CompassVehicle> {
 }
 
 pub(crate) fn hud_targets(world: &World) -> Vec<crate::VehicleHudTarget> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let mut rows: Vec<_> = runtime
         .vehicles
         .iter()

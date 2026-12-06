@@ -1,5 +1,4 @@
 use crate::debug_scalar::debug_scalars;
-use bevy::prelude::*;
 use render_frontend::assemble::drawsurf::dof::DofDvars;
 
 debug_scalars! {

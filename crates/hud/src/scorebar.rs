@@ -1,33 +1,13 @@
 use std::collections::HashMap;
 
-use asset_game::{MapTeamSettings, MenuCatalog, MenuDef, SessionTeamSettings};
-use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
-use bevy::ui::{Display, FocusPolicy};
+use asset_game::{MapTeamSettings, MenuDef};
 use hud_iw4::{ExprHost, Operand, ScorebarStatus, scorebar_gametype_loc_key};
 
 use crate::chrome::{ChromeAssets, ChromeFrame, execute_chrome_menu};
 use crate::draw2d::{Draw2dOp, tessellate_fonts};
-use crate::gpu_list::{GpuListLatch, HudTessPass, TessJob};
-use crate::images::HudImageLoader;
+use crate::gpu_list::{HudTessPass, TessJob};
+use crate::images::{HudGpuAccess, HudImageLoader};
 use crate::playercard::UiLocalVars;
-
-#[derive(Component)]
-pub(crate) struct ScorebarRaster;
-pub(crate) fn spawn_scorebar(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        ScorebarRaster,
-        GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
-}
 
 pub(crate) fn milliseconds() -> u32 {
     use std::sync::OnceLock;
@@ -273,14 +253,12 @@ fn eval_scorebar_status(
     Ok(found)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ScorebarRenderer<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
-    session_icons: Option<Res<'w, SessionTeamSettings>>,
+    catalog: Option<&'w assets::FrontendContent>,
+    session: Option<&'w assets::SessionPresentation>,
     hud_images: HudImageLoader<'w>,
-    exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
-    pass: ResMut<'w, HudTessPass>,
+    exprs: &'w mut crate::expr_cache::MenuExprCache,
+    pass: &'w mut HudTessPass,
 }
 
 impl ScorebarRenderer<'_> {
@@ -290,11 +268,11 @@ impl ScorebarRenderer<'_> {
 
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        presentation: net::LocalPresentation,
-        local_vars: Res<UiLocalVars>,
-        view: Option<Res<frame::ViewSubject>>,
-        vis_input: crate::weaponbar::HudPlayerVisInput,
+        surface: &crate::surface::Hud2dSurface,
+        presentation: net::LocalPresentation<'_>,
+        local_vars: &UiLocalVars,
+        view: Option<&frame::ViewSubject>,
+        vis_input: crate::weaponbar::HudPlayerVisInput<'_>,
     ) {
         if !surface.is_ready() {
             return;
@@ -344,12 +322,16 @@ impl ScorebarRenderer<'_> {
         let rank1 = rank_scores[0];
         let rank2 = if n_ranks > 1 { rank_scores[1] } else { 0 };
 
-        let Some(menu) = self.catalog.as_ref().and_then(|c| c.get("scorebar_hd")) else {
+        let Some(menu) = self
+            .catalog
+            .map(|content| &content.menus)
+            .and_then(|c| c.get("scorebar_hd"))
+        else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; scorebar visExp cannot run");
             self.hide();
             return;
         };
-        let Some(teams) = self.session_icons.as_deref() else {
+        let Some(teams) = self.session.map(|state| &state.teams) else {
             self.hide();
             return;
         };
@@ -361,7 +343,7 @@ impl ScorebarRenderer<'_> {
             time_left: remaining_s,
             dvars: snap.meta.script_dvars(presentation.client_id()),
             time_limit_minutes: (snap.meta.time_limit_ms / 60_000) as i32,
-            localize: self.strings.as_ref().map(|s| &s.0),
+            localize: self.session.map(|state| &state.strings).map(|s| &s.0),
             score_limit: snap.meta.score_limit,
             kind: snap.meta.kind,
             client_state_team: local_meta.client_state_team,
@@ -369,11 +351,11 @@ impl ScorebarRenderer<'_> {
             ffa_team: local_meta.ffa_team,
             menu,
             icons: &teams.0,
-            local_vars: &local_vars,
-            vis: vis_input.read(&presentation.presented, presentation.client_id()),
+            local_vars,
+            vis: vis_input.read(presentation.presented, presentation.client_id()),
         };
 
-        match eval_scorebar_status(menu, &host, &mut self.exprs) {
+        match eval_scorebar_status(menu, &host, self.exprs) {
             Ok(_) => {}
             Err((item, err)) => {
                 diag::warn_once!(
@@ -392,12 +374,12 @@ impl ScorebarRenderer<'_> {
         } = execute_chrome_menu(
             menu,
             &host,
-            &surface,
+            surface,
             ChromeAssets {
-                catalog: self.catalog.as_deref(),
-                localize: self.strings.as_ref().map(|s| &s.0),
+                catalog: self.catalog.map(|content| &content.menus),
+                localize: self.session.map(|state| &state.strings).map(|s| &s.0),
             },
-            &mut self.exprs,
+            self.exprs,
         );
         for (item, err) in vis_errors {
             diag::warn_once!(
@@ -419,7 +401,7 @@ impl ScorebarRenderer<'_> {
             }
             let _ = self.hud_images.load(cmd.material_namespace, &cmd.material);
         }
-        if let Some(cat) = self.catalog.as_deref() {
+        if let Some(cat) = self.catalog.map(|content| &content.menus) {
             for cmd in &list.cmds {
                 if let Draw2dOp::TextRun { font, .. } = &cmd.op {
                     if fonts.contains_key(font) {
@@ -441,12 +423,36 @@ impl ScorebarRenderer<'_> {
 }
 
 pub(crate) fn update_scorebar(
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    local_vars: Res<UiLocalVars>,
-    view: Option<Res<frame::ViewSubject>>,
-    vis_input: crate::weaponbar::HudPlayerVisInput,
-    mut renderer: ScorebarRenderer,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    renderer.update(surface, presentation, local_vars, view, vis_input);
+    let local_vars = hud
+        .ui_local_vars
+        .as_ref()
+        .unwrap_or(&hud.frontend_local_vars.0);
+    let vis_input = crate::weaponbar::HudPlayerVisInput {
+        input: Some(&frame.hud_input_view),
+        weapons: assets.weapons,
+        cg_clock: &net.frame_clock,
+    };
+    let mut renderer = ScorebarRenderer {
+        catalog: assets.frontend,
+        session: assets.session,
+        hud_images: HudImageLoader {
+            cache: &mut hud.images,
+            gpu: HudGpuAccess::from_scene(scene),
+        },
+        exprs: &mut hud.expr_cache,
+        pass: &mut hud.pass,
+    };
+    renderer.update(
+        &hud.surface,
+        net.local_presentation(),
+        local_vars,
+        Some(&frame.view_subject),
+        vis_input,
+    );
 }

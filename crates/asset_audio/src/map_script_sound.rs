@@ -1,5 +1,3 @@
-use bevy_ecs::prelude::Resource;
-
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MapScriptSoundFacts {
     pub ambient_alias: Option<String>,
@@ -10,9 +8,6 @@ pub struct MapScriptSoundFacts {
 
     pub script: Option<String>,
 }
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Resource)]
-pub struct SessionMapScriptSound(pub MapScriptSoundFacts);
 
 #[derive(Clone, Debug, Default)]
 pub struct MapScriptSoundSource {

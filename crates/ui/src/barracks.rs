@@ -1,7 +1,6 @@
 use asset_game::MenuCatalog;
-use bevy::prelude::*;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct BarracksProfile {
     pub selection: sim::PlayerProfile,
     pub loaded: bool,
@@ -57,14 +56,19 @@ pub fn valid_profile(catalog: &MenuCatalog, profile: sim::PlayerProfile) -> bool
 }
 
 pub(crate) fn load_profile(
-    identity: Option<Res<frame::LaunchIdentity>>,
-    catalog: Res<MenuCatalog>,
-    mut profile: ResMut<BarracksProfile>,
+    frame: &frame::FrameState,
+    session: &session::SessionState,
+    ui: &mut crate::UiState,
 ) {
+    let Some(frontend) = session.frontend_content.as_ref() else {
+        return;
+    };
+    let catalog = &frontend.menus;
+    let profile = &mut ui.barracks_profile;
     if profile.loaded {
         return;
     }
-    let Some(identity) = identity else {
+    let Some(identity) = frame.launch_identity.as_ref().map(|v| v.get()) else {
         return;
     };
     let Some(table) = catalog.string_table("mp/killstreakTable.csv") else {
@@ -127,7 +131,15 @@ pub(crate) fn load_profile(
     profile.path = Some(path);
 }
 
-pub(crate) fn save_profile(catalog: Res<MenuCatalog>, mut profile: ResMut<BarracksProfile>) {
+pub(crate) fn save_profile(
+    session: &session::SessionState,
+    ui: &mut crate::UiState,
+) {
+    let Some(frontend) = session.frontend_content.as_ref() else {
+        return;
+    };
+    let catalog = &frontend.menus;
+    let profile = &mut ui.barracks_profile;
     if !profile.loaded
         || profile.written == Some(profile.selection)
         || profile

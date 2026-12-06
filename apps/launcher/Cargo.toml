@@ -15,8 +15,6 @@ all-games = ["t5", "t6", "iw5"]
 t5 = ["bootstrap/t5"]
 t6 = ["bootstrap/t6"]
 iw5 = ["bootstrap/iw5"]
-bevy-debug = ["bootstrap/bevy-debug"]
-bevy-trace = ["bootstrap/bevy-trace"]
 
 [dependencies]
 updater.workspace = true

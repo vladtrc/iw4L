@@ -1,12 +1,10 @@
-use bevy::prelude::*;
-use frame::ScopeApp;
-use frame::{AppScreen, ClientSet, RuntimeRole};
-use net::SignonState;
+use frame::{AppScreen, FrameState, RuntimeRole};
+use net::NetState;
 
-use crate::classes::icons::{ClassSelectIconCache, UiAssetRoot, warm_class_select_icons};
+use crate::UiState;
 use crate::classes::store::SessionClassStore;
 
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ClassSelectOverlayOpen(pub bool);
 
 pub(crate) fn overlay_open_after_screen(
@@ -28,13 +26,13 @@ pub(crate) fn overlay_open_after_screen(
     false
 }
 
-#[derive(Resource, Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct ClassChangeAllowed(pub bool);
 
-#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ClassChangeBlockReason(pub Option<String>);
 
-#[derive(Resource, Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum ClassSelectPhase {
     #[default]
     Interactive,
@@ -49,13 +47,13 @@ impl ClassSelectPhase {
     }
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct PendingClassEquip(pub Option<usize>);
 
-#[derive(Resource, Debug, Default, Clone, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ClassSelectStatus(pub Option<String>);
 
-#[derive(Resource, Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default)]
 pub struct ClassSelectHighlight(pub usize);
 
 pub fn class_index_by_name(store: &SessionClassStore, name: &str) -> Option<usize> {
@@ -117,40 +115,21 @@ pub fn reject_class_equip(
     status.0 = Some(reason.into());
 }
 
-pub(crate) struct ClassSelectPlugin;
-
-impl Plugin for ClassSelectPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<ClassSelectOverlayOpen>()
-            .init_resource::<ClassChangeAllowed>()
-            .init_resource::<ClassChangeBlockReason>()
-            .scoped::<PendingClassEquip>(frame::MatchScope::Live)
-            .scoped::<ClassSelectPhase>(frame::MatchScope::Live)
-            .scoped::<ClassSelectStatus>(frame::MatchScope::Live)
-            .init_resource::<ClassSelectHighlight>()
-            .init_resource::<ClassSelectIconCache>()
-            .init_resource::<UiAssetRoot>()
-            .init_resource::<SessionClassStore>()
-            .add_systems(
-                PostUpdate,
-                sync_class_select_overlay_to_screen.before(crate::layers::ApplyUiLayers),
-            )
-            .add_systems(Update, warm_class_select_icons.in_set(ClientSet::Ui));
-    }
+#[derive(Default)]
+pub struct OverlayScreenRuntime {
+    last: Option<AppScreen>,
 }
 
-fn sync_class_select_overlay_to_screen(
-    screen: Res<AppScreen>,
-    role: Option<Res<RuntimeRole>>,
-    signon: Option<Res<SignonState>>,
-    mut overlay: ResMut<ClassSelectOverlayOpen>,
-    mut last: Local<Option<AppScreen>>,
-) {
-    let replay = role.is_some_and(|role| *role == RuntimeRole::Replay);
-    let failed = signon.is_some_and(|signon| signon.phase.is_failed());
-    let next = overlay_open_after_screen(*last, *screen, replay, failed, overlay.0);
-    if overlay.0 != next {
-        overlay.0 = next;
+impl OverlayScreenRuntime {
+    pub fn update(&mut self, frame: &FrameState, net: &NetState, ui: &mut UiState) {
+        let screen = frame.screen;
+        let replay = frame.role == RuntimeRole::Replay;
+        let failed = net.signon.phase.is_failed();
+        let next =
+            overlay_open_after_screen(self.last, screen, replay, failed, ui.class_overlay_open.0);
+        if ui.class_overlay_open.0 != next {
+            ui.class_overlay_open.0 = next;
+        }
+        self.last = Some(screen);
     }
-    *last = Some(*screen);
 }

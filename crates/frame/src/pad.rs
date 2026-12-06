@@ -1,16 +1,16 @@
-use bevy::prelude::{Entity, Message, Resource};
+use crate::controller::PadId;
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ActivePad(pub Option<Entity>);
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ActivePad(pub Option<PadId>);
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct InputDevices {
     pub pad_prompts: bool,
     pub focused: bool,
     pub aiming_with_pad: bool,
 }
 
-#[derive(Message)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct TestControllerRumble;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

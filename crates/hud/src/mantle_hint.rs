@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 
-use asset_game::MenuCatalog;
 use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
 use hud_iw4::{
     CG_OWNERDRAW_MANTLE, HINT_MANTLE_MATERIAL, KEY_UNBOUND, PLATFORM_MANTLE,
     default_mp_key_binding, draw_mantle_hint_layout, draw_mantle_hint_visible, hint_replace_bind,
@@ -11,17 +9,10 @@ use hud_iw4::{
 
 use crate::chrome::ui_text_width;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
-use crate::font_overlay;
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImageLoader;
+use crate::images::{HudGpuAccess, HudImageLoader};
 
 const HUD_FULLSCREEN: &str = "hud_fullscreen";
-
-#[derive(Component)]
-pub(crate) struct MantleHintRaster;
-pub(crate) fn spawn_mantle_hint(root: &mut ChildSpawnerCommands) {
-    font_overlay::spawn_overlay(root, MantleHintRaster);
-}
 
 fn hide(pass: &mut HudTessPass) {
     pass.mantle_hint = TessJob::Hide;
@@ -39,33 +30,38 @@ fn bind_letter(strings: &PreparedLocalizedStrings) -> Option<String> {
 }
 
 pub(crate) fn update_mantle_hint(
-    surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<MenuCatalog>>,
-    strings: Option<Res<PreparedLocalizedStrings>>,
-    presentation: net::LocalPresentation,
-    mut hud_images: HudImageLoader,
-    mut pass: ResMut<HudTessPass>,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
+    let surface = &hud.surface;
+    let presentation = net.local_presentation();
+    let pass = &mut hud.pass;
+    let mut hud_images = HudImageLoader {
+        cache: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+    };
     let Some(ps) = presentation.alive_player() else {
-        hide(&mut pass);
+        hide(pass);
         return;
     };
     if !crate::gameplay_hud_visible(&presentation) || !draw_mantle_hint_visible(ps.mantle_flags) {
-        hide(&mut pass);
+        hide(pass);
         return;
     }
     if !surface.is_ready() {
-        hide(&mut pass);
+        hide(pass);
         return;
     }
-    let Some(catalog) = catalog.as_ref() else {
+    let Some(catalog) = assets.frontend.map(|content| &content.menus) else {
         diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
-        hide(&mut pass);
+        hide(pass);
         return;
     };
     let Some(menu) = catalog.get(HUD_FULLSCREEN) else {
         diag::warn_once!(Ui, "hud_fullscreen has no ownerDraw 80 item");
-        hide(&mut pass);
+        hide(pass);
         return;
     };
     let Some(item) = menu
@@ -74,13 +70,13 @@ pub(crate) fn update_mantle_hint(
         .find(|it| it.owner_draw == CG_OWNERDRAW_MANTLE)
     else {
         diag::warn_once!(Ui, "hud_fullscreen has no ownerDraw 80 item");
-        hide(&mut pass);
+        hide(pass);
         return;
     };
 
-    let Some(strings) = strings.as_ref() else {
+    let Some(strings) = assets.session.map(|state| &state.strings) else {
         diag::warn_once!(Ui, "no localized string table is loaded");
-        hide(&mut pass);
+        hide(pass);
         return;
     };
     let Some(template) = strings.0.text(PLATFORM_MANTLE) else {
@@ -89,7 +85,7 @@ pub(crate) fn update_mantle_hint(
             "key `{key}` has no row in the loaded language",
             key = PLATFORM_MANTLE.to_owned()
         );
-        hide(&mut pass);
+        hide(pass);
         return;
     };
     let Some(bind) = bind_letter(strings) else {
@@ -98,7 +94,7 @@ pub(crate) fn update_mantle_hint(
             "key `{key}` has no row in the loaded language",
             key = KEY_UNBOUND.to_owned()
         );
-        hide(&mut pass);
+        hide(pass);
         return;
     };
     let text = hint_replace_bind(template, &bind);
@@ -114,7 +110,7 @@ pub(crate) fn update_mantle_hint(
             "catalog has no Font_s `{name}`",
             name = font_name.to_owned()
         );
-        hide(&mut pass);
+        hide(pass);
         return;
     };
 
@@ -151,7 +147,7 @@ pub(crate) fn update_mantle_hint(
             name = HINT_MANTLE_MATERIAL.to_owned(),
             miss = hud_images.miss_reason()
         );
-        hide(&mut pass);
+        hide(pass);
         return;
     }
 
@@ -225,7 +221,7 @@ pub(crate) fn update_mantle_hint(
                 }
             });
         }
-        hide(&mut pass);
+        hide(pass);
         return;
     }
     pass.mantle_hint = TessJob::Quads(quads);

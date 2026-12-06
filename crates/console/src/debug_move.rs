@@ -1,38 +1,13 @@
+use crate::client_actions::push_client_action;
 use crate::plugin::WaitKind;
-use bevy::prelude::*;
-use net::PresentedSnapshot;
+use frame::FrameState;
+use frame::clock::prelude::*;
+use net::{NetState, PresentedSnapshot};
 use sim::{ClientAction, ClientLifecycle, MatchPhase, SpawnPick};
-use ui::UiLayer;
+use ui::UiState;
+use ui::native_ui::canvas::{Canvas, text_width};
 
-use crate::feature_dispatch::DebugPosOverlay;
-use crate::{ConsoleCommand, ConsoleDispatch, ConsoleLine, ConsoleRegistry, plugin::WaitMovePose};
-
-#[derive(Component)]
-pub(crate) struct ShowposHud;
-
-pub(crate) fn spawn_showpos_hud(commands: &mut Commands, font: Handle<Font>) {
-    commands.spawn((
-        ShowposHud,
-        UiLayer::Overlay,
-        Visibility::Hidden,
-        Node {
-            position_type: PositionType::Absolute,
-            left: px(12),
-            top: px(12),
-            padding: UiRect::all(px(6)),
-            ..default()
-        },
-        BackgroundColor(Color::srgba(0.02, 0.03, 0.04, 0.72)),
-        GlobalZIndex(19_000),
-        Text::new(""),
-        TextFont {
-            font: font.into(),
-            font_size: FontSize::Px(14.0),
-            ..default()
-        },
-        TextColor(Color::srgb(0.95, 0.85, 0.40)),
-    ));
-}
+use crate::{ConsoleCommand, ConsoleDispatch, ConsoleDomain, ConsoleRegistry, plugin::WaitMovePose};
 
 pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("showpos").is_none() {
@@ -110,241 +85,228 @@ pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route_debug_move_commands(
-    mut events: MessageReader<ConsoleCommand>,
-    mut echo: crate::feature_dispatch::ConsoleEcho,
-    mut debug_pos: ResMut<DebugPosOverlay>,
-    presentation: net::LocalPresentation,
-    mut authority: Option<ResMut<net::AuthorityWorld>>,
-    mut target: crate::client_actions::ClientActionTarget,
-    mut dispatch: ResMut<ConsoleDispatch>,
+    commands: &[ConsoleCommand],
+    net: &mut NetState,
+    console: &mut ConsoleDomain,
 ) {
-    for cmd in events.read() {
+    let client_id = net.local_present_client.0;
+    for cmd in commands {
         match cmd.name.as_str() {
             "showpos" | "debug_pos" => match cmd.args.first().map(String::as_str) {
                 None => {
-                    debug_pos.0 = true;
-                    echo.write(format_showpos(
-                        &presentation.presented,
-                        presentation.client_id(),
-                    ));
+                    console.debug_pos_overlay.0 = true;
+                    console.echo_line(format_showpos(&net.presented, client_id));
                 }
                 Some("on") | Some("1") => {
-                    debug_pos.0 = true;
-                    echo.write("showpos on");
+                    console.debug_pos_overlay.0 = true;
+                    console.echo_line("showpos on");
                 }
                 Some("off") | Some("0") => {
-                    debug_pos.0 = false;
-                    echo.write("showpos off");
+                    console.debug_pos_overlay.0 = false;
+                    console.echo_line("showpos off");
                 }
-                Some(other) => echo.write(format!("usage: showpos [on|off] (got `{other}`)")),
+                Some(other) => console.echo_line(format!("usage: showpos [on|off] (got `{other}`)")),
             },
-            "move" | "tp" => {
-                match parse_move(&cmd.args, &presentation.presented, presentation.client_id()) {
-                    Err(msg) => echo.write(msg),
-                    Ok((origin, angles)) => {
-                        if !alive(&presentation.presented, presentation.client_id()) {
-                            echo.write("move: not Alive — spawn a class first");
-                            continue;
-                        }
-                        if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                            echo.write("move: cheats are off");
-                            continue;
-                        }
-                        let Some(mut inbox) = target.queue() else {
-                            echo.write("move: no action inbox (not a listen host)");
-                            continue;
-                        };
-                        if let Err(error) = inbox.push(
-                            presentation.client_id(),
-                            ClientAction::Move { origin, angles },
-                        ) {
-                            echo.write(format!("move: {error}"));
-                            continue;
-                        }
-
-                        arm_wait_move(
-                            &mut dispatch,
-                            cmd.background,
-                            presentation.client_id(),
-                            origin,
-                            angles,
-                            "move",
-                        );
-                        echo.write(format!(
-                            "move: queued ({:.1} {:.1} {:.1}) yaw={:.0} pitch={:.0}{}",
-                            origin[0],
-                            origin[1],
-                            origin[2],
-                            angles[1],
-                            angles[0],
-                            if cmd.background {
-                                " (async)"
-                            } else {
-                                " (sync until presented pose)"
-                            }
-                        ));
+            "move" | "tp" => match parse_move(&cmd.args, &net.presented, client_id) {
+                Err(msg) => console.echo_line(msg),
+                Ok((origin, angles)) => {
+                    if !alive(&net.presented, client_id) {
+                        console.echo_line("move: not Alive — spawn a class first");
+                        continue;
                     }
-                }
-            }
-            "look" => {
-                match parse_look(&cmd.args, &presentation.presented, presentation.client_id()) {
-                    Err(msg) => echo.write(msg),
-                    Ok((origin, angles)) => {
-                        if !alive(&presentation.presented, presentation.client_id()) {
-                            echo.write("look: not Alive — spawn a class first");
-                            continue;
-                        }
-                        if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                            echo.write("look: cheats are off");
-                            continue;
-                        }
-                        let Some(mut inbox) = target.queue() else {
-                            echo.write("look: no action inbox (not a listen host)");
-                            continue;
-                        };
-                        if let Err(error) = inbox.push(
-                            presentation.client_id(),
-                            ClientAction::Move { origin, angles },
-                        ) {
-                            echo.write(format!("look: {error}"));
-                            continue;
-                        }
-                        arm_wait_move(
-                            &mut dispatch,
-                            cmd.background,
-                            presentation.client_id(),
-                            origin,
-                            angles,
-                            "look",
-                        );
-                        echo.write(format!(
-                            "look: queued yaw={:.0} pitch={:.0}{}",
-                            angles[1],
-                            angles[0],
-                            if cmd.background {
-                                " (async)"
-                            } else {
-                                " (sync until presented pose)"
-                            }
-                        ));
+                    if net
+                        .authority_world
+                        .as_ref()
+                        .is_some_and(|a| !a.0.cheats_enabled())
+                    {
+                        console.echo_line("move: cheats are off");
+                        continue;
                     }
+                    if let Err(error) =
+                        push_client_action(net, client_id, ClientAction::Move { origin, angles })
+                    {
+                        console.echo_line(format!("move: {error}"));
+                        continue;
+                    }
+                    arm_wait_move(
+                        &mut console.dispatch,
+                        cmd.background,
+                        client_id,
+                        origin,
+                        angles,
+                        "move",
+                    );
+                    console.echo_line(format!(
+                        "move: queued ({:.1} {:.1} {:.1}) yaw={:.0} pitch={:.0}{}",
+                        origin[0],
+                        origin[1],
+                        origin[2],
+                        angles[1],
+                        angles[0],
+                        if cmd.background {
+                            " (async)"
+                        } else {
+                            " (sync until presented pose)"
+                        }
+                    ));
                 }
-            }
+            },
+            "look" => match parse_look(&cmd.args, &net.presented, client_id) {
+                Err(msg) => console.echo_line(msg),
+                Ok((origin, angles)) => {
+                    if !alive(&net.presented, client_id) {
+                        console.echo_line("look: not Alive — spawn a class first");
+                        continue;
+                    }
+                    if net
+                        .authority_world
+                        .as_ref()
+                        .is_some_and(|a| !a.0.cheats_enabled())
+                    {
+                        console.echo_line("look: cheats are off");
+                        continue;
+                    }
+                    if let Err(error) =
+                        push_client_action(net, client_id, ClientAction::Move { origin, angles })
+                    {
+                        console.echo_line(format!("look: {error}"));
+                        continue;
+                    }
+                    arm_wait_move(
+                        &mut console.dispatch,
+                        cmd.background,
+                        client_id,
+                        origin,
+                        angles,
+                        "look",
+                    );
+                    console.echo_line(format!(
+                        "look: queued yaw={:.0} pitch={:.0}{}",
+                        angles[1],
+                        angles[0],
+                        if cmd.background {
+                            " (async)"
+                        } else {
+                            " (sync until presented pose)"
+                        }
+                    ));
+                }
+            },
             "god" | "noclip" => {
                 if !cmd.args.is_empty() {
-                    echo.write(format!("usage: {}", cmd.name));
+                    console.echo_line(format!("usage: {}", cmd.name));
                     continue;
                 }
-                if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                    echo.write(format!("{}: cheats are off", cmd.name));
+                if net
+                    .authority_world
+                    .as_ref()
+                    .is_some_and(|a| !a.0.cheats_enabled())
+                {
+                    console.echo_line(format!("{}: cheats are off", cmd.name));
                     continue;
                 }
-                if !alive(&presentation.presented, presentation.client_id()) {
-                    echo.write(format!("{}: not Alive — spawn a class first", cmd.name));
+                if !alive(&net.presented, client_id) {
+                    console.echo_line(format!("{}: not Alive — spawn a class first", cmd.name));
                     continue;
                 }
-                let Some(mut inbox) = target.queue() else {
-                    echo.write(format!("{}: no action inbox", cmd.name));
-                    continue;
-                };
-                if let Err(error) = inbox.push(
-                    presentation.client_id(),
+                if let Err(error) = push_client_action(
+                    net,
+                    client_id,
                     if cmd.name == "noclip" {
                         ClientAction::ToggleNoclip
                     } else {
                         ClientAction::ToggleGod
                     },
                 ) {
-                    echo.write(format!("{}: {error}", cmd.name));
+                    console.echo_line(format!("{}: {error}", cmd.name));
                     continue;
                 }
-                echo.write(format!("{}: queued toggle", cmd.name));
+                console.echo_line(format!("{}: queued toggle", cmd.name));
             }
             "end_grace_period" => {
-                if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                    echo.write("end_grace_period: cheats are off");
-                    continue;
-                }
-                let Some(mut inbox) = target.queue() else {
-                    echo.write("end_grace_period: no action inbox");
-                    continue;
-                };
-                if let Err(error) =
-                    inbox.push(presentation.client_id(), ClientAction::EndGracePeriod)
+                if net
+                    .authority_world
+                    .as_ref()
+                    .is_some_and(|a| !a.0.cheats_enabled())
                 {
-                    echo.write(format!("end_grace_period: {error}"));
+                    console.echo_line("end_grace_period: cheats are off");
                     continue;
                 }
-                echo.write("end_grace_period: queued");
+                if let Err(error) = push_client_action(net, client_id, ClientAction::EndGracePeriod)
+                {
+                    console.echo_line(format!("end_grace_period: {error}"));
+                    continue;
+                }
+                console.echo_line("end_grace_period: queued");
             }
             "projectile_flight" => {
-                if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                    echo.write("projectile_flight: cheats are off");
+                if net
+                    .authority_world
+                    .as_ref()
+                    .is_some_and(|a| !a.0.cheats_enabled())
+                {
+                    console.echo_line("projectile_flight: cheats are off");
                     continue;
                 }
-                let Some(mut inbox) = target.queue() else {
-                    echo.write("projectile_flight: no action inbox");
-                    continue;
-                };
-                if let Err(error) = inbox.push(
-                    presentation.client_id(),
-                    ClientAction::ToggleProjectileFlight,
-                ) {
-                    echo.write(format!("projectile_flight: {error}"));
+                if let Err(error) =
+                    push_client_action(net, client_id, ClientAction::ToggleProjectileFlight)
+                {
+                    console.echo_line(format!("projectile_flight: {error}"));
                     continue;
                 }
-                echo.write("projectile_flight: queued toggle");
+                console.echo_line("projectile_flight: queued toggle");
             }
             "kill" => {
-                if !alive(&presentation.presented, presentation.client_id()) {
-                    echo.write("kill: not Alive — spawn a class first");
+                if !alive(&net.presented, client_id) {
+                    console.echo_line("kill: not Alive — spawn a class first");
                     continue;
                 }
-                if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                    echo.write("kill: cheats are off");
+                if net
+                    .authority_world
+                    .as_ref()
+                    .is_some_and(|a| !a.0.cheats_enabled())
+                {
+                    console.echo_line("kill: cheats are off");
                     continue;
                 }
-                let Some(mut inbox) = target.queue() else {
-                    echo.write("kill: no action inbox (not a listen host)");
-                    continue;
-                };
-                if let Err(error) = inbox.push(presentation.client_id(), ClientAction::ForceDeath) {
-                    echo.write(format!("kill: {error}"));
+                if let Err(error) = push_client_action(net, client_id, ClientAction::ForceDeath) {
+                    console.echo_line(format!("kill: {error}"));
                     continue;
                 }
-                echo.write("kill: queued ForceDeath");
+                console.echo_line("kill: queued ForceDeath");
             }
             "force_spawn" => {
                 let pick = match parse_force_spawn(&cmd.args) {
                     Ok(pick) => pick,
                     Err(error) => {
-                        echo.write(format!("force_spawn: {error}"));
+                        console.echo_line(format!("force_spawn: {error}"));
                         continue;
                     }
                 };
-                if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                    echo.write("force_spawn: cheats are off");
+                if net
+                    .authority_world
+                    .as_ref()
+                    .is_some_and(|a| !a.0.cheats_enabled())
+                {
+                    console.echo_line("force_spawn: cheats are off");
                     continue;
                 }
-                let Some(mut inbox) = target.queue() else {
-                    echo.write("force_spawn: no action inbox (not a listen host)");
-                    continue;
-                };
                 if let Err(error) =
-                    inbox.push(presentation.client_id(), ClientAction::ForceSpawn { pick })
+                    push_client_action(net, client_id, ClientAction::ForceSpawn { pick })
                 {
-                    echo.write(format!("force_spawn: {error}"));
+                    console.echo_line(format!("force_spawn: {error}"));
                     continue;
                 }
                 if !cmd.background {
-                    let life = authority
+                    let life = net
+                        .authority_world
                         .as_ref()
-                        .and_then(|a| a.0.client_meta(presentation.client_id()))
+                        .and_then(|a| a.0.client_meta(client_id))
                         .map(|m| m.life_sequence)
                         .unwrap_or(sim::LifeSequence(0));
-                    dispatch.wait(WaitKind::Alive(presentation.client_id(), life));
+                    console.dispatch.wait(WaitKind::Alive(client_id, life));
                 }
-                echo.write(format!("force_spawn: queued {pick:?}"));
+                console.echo_line(format!("force_spawn: queued {pick:?}"));
             }
             "damage" => {
                 let amount = match cmd.args.first() {
@@ -356,46 +318,49 @@ pub(crate) fn route_debug_move_commands(
                 let amount = match amount {
                     Ok(n) if n > 0 => n,
                     Ok(_) => {
-                        echo.write("damage: amount must be > 0");
+                        console.echo_line("damage: amount must be > 0");
                         continue;
                     }
                     Err(msg) => {
-                        echo.write(msg);
+                        console.echo_line(msg);
                         continue;
                     }
                 };
-                if !alive(&presentation.presented, presentation.client_id()) {
-                    echo.write("damage: not Alive — spawn a class first");
+                if !alive(&net.presented, client_id) {
+                    console.echo_line("damage: not Alive — spawn a class first");
                     continue;
                 }
-                if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                    echo.write("damage: cheats are off");
+                if net
+                    .authority_world
+                    .as_ref()
+                    .is_some_and(|a| !a.0.cheats_enabled())
+                {
+                    console.echo_line("damage: cheats are off");
                     continue;
                 }
-                let Some(mut inbox) = target.queue() else {
-                    echo.write("damage: no action inbox (not a listen host)");
-                    continue;
-                };
-                if let Err(error) = inbox.push(
-                    presentation.client_id(),
-                    ClientAction::DebugDamage { amount },
-                ) {
-                    echo.write(format!("damage: {error}"));
+                if let Err(error) =
+                    push_client_action(net, client_id, ClientAction::DebugDamage { amount })
+                {
+                    console.echo_line(format!("damage: {error}"));
                     continue;
                 }
-                echo.write(format!("damage: queued {amount}"));
+                console.echo_line(format!("damage: queued {amount}"));
             }
             "nudge" => {
                 if cmd.args.len() != 3 {
-                    echo.write("usage: nudge <dx> <dy> <dz>");
+                    console.echo_line("usage: nudge <dx> <dy> <dz>");
                     continue;
                 }
-                if !alive(&presentation.presented, presentation.client_id()) {
-                    echo.write("nudge: not Alive — spawn a class first");
+                if !alive(&net.presented, client_id) {
+                    console.echo_line("nudge: not Alive — spawn a class first");
                     continue;
                 }
-                if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                    echo.write("nudge: cheats are off");
+                if net
+                    .authority_world
+                    .as_ref()
+                    .is_some_and(|a| !a.0.cheats_enabled())
+                {
+                    console.echo_line("nudge: cheats are off");
                     continue;
                 }
                 let parse = |s: &str| {
@@ -411,93 +376,88 @@ pub(crate) fn route_debug_move_commands(
                 ) {
                     (Ok(x), Ok(y), Ok(z)) => [x, y, z],
                     (Err(msg), _, _) | (_, Err(msg), _) | (_, _, Err(msg)) => {
-                        echo.write(msg);
+                        console.echo_line(msg);
                         continue;
                     }
                 };
-                let Some(authority) = authority.as_deref_mut() else {
-                    echo.write("nudge: no authority world (not a listen host)");
+                let Some(authority) = net.authority_world.as_mut() else {
+                    console.echo_line("nudge: no authority world (not a listen host)");
                     continue;
                 };
-                authority
-                    .0
-                    .gate_nudge_origin(presentation.client_id(), delta);
-                echo.write(format!(
+                authority.0.gate_nudge_origin(client_id, delta);
+                console.echo_line(format!(
                     "nudge: authority origin += ({:.1} {:.1} {:.1})",
                     delta[0], delta[1], delta[2]
                 ));
             }
             "name" => match cmd.args.as_slice() {
                 [] => {
-                    let shown = presentation
+                    let shown = net
                         .presented
                         .snapshot()
-                        .and_then(|s| s.meta.for_client(presentation.client_id()))
+                        .and_then(|s| s.meta.for_client(client_id))
                         .and_then(|m| entity_iw4::client_state_name(&m.name).map(str::to_owned));
                     match shown {
-                        Some(n) => echo.write(format!("name is \"{n}\"")),
-                        None => echo.write("name is \"\""),
+                        Some(n) => console.echo_line(format!("name is \"{n}\"")),
+                        None => console.echo_line("name is \"\""),
                     }
                 }
                 [raw] => {
-                    let Some(mut inbox) = target.queue() else {
-                        echo.write("name: no action inbox (not a listen host)");
-                        continue;
-                    };
                     let packed = entity_iw4::pack_client_state_name(raw);
-                    if let Err(error) = inbox.push(
-                        presentation.client_id(),
-                        ClientAction::SetName { name: packed },
-                    ) {
-                        echo.write(format!("name: {error}"));
+                    if let Err(error) =
+                        push_client_action(net, client_id, ClientAction::SetName { name: packed })
+                    {
+                        console.echo_line(format!("name: {error}"));
                         continue;
                     }
-                    echo.write(format!("name: queued `{raw}`"));
+                    console.echo_line(format!("name: queued `{raw}`"));
                 }
-                _ => echo.write("usage: name [string]"),
+                _ => console.echo_line("usage: name [string]"),
             },
             "force_match_start" => {
-                if authority.as_ref().is_some_and(|a| !a.0.cheats_enabled()) {
-                    echo.write("force_match_start: cheats are off");
+                if net
+                    .authority_world
+                    .as_ref()
+                    .is_some_and(|a| !a.0.cheats_enabled())
+                {
+                    console.echo_line("force_match_start: cheats are off");
                     continue;
                 }
-                let Some(world) = authority.as_ref() else {
-                    echo.write("force_match_start: no authority world (not a listen host)");
+                let Some(world) = net.authority_world.as_ref() else {
+                    console.echo_line("force_match_start: no authority world (not a listen host)");
                     continue;
                 };
                 match world.0.phase() {
                     MatchPhase::Playing => {
-                        echo.write("force_match_start: already playing");
+                        console.echo_line("force_match_start: already playing");
                         continue;
                     }
                     MatchPhase::Warmup => {}
                     other => {
-                        echo.write(format!(
+                        console.echo_line(format!(
                             "force_match_start: match is not in warmup (phase={other:?})"
                         ));
                         continue;
                     }
                 }
-                let Some(mut inbox) = target.queue() else {
-                    echo.write("force_match_start: no action inbox (not a listen host)");
-                    continue;
-                };
-                if let Err(error) = inbox.push(
-                    presentation.client_id(),
+                if let Err(error) = push_client_action(
+                    net,
+                    client_id,
                     ClientAction::SetMatchPhase {
                         phase: MatchPhase::Playing,
                     },
                 ) {
-                    echo.write(format!("force_match_start: {error}"));
+                    console.echo_line(format!("force_match_start: {error}"));
                     continue;
                 }
                 if !cmd.background {
-                    dispatch.wait(WaitKind::Playing);
-                    echo.write(
+                    console.dispatch.wait(WaitKind::Playing);
+                    console.echo_line(
                         "force_match_start: queued SetMatchPhase Playing (sync until Playing)",
                     );
                 } else {
-                    echo.write("force_match_start &: queued SetMatchPhase Playing (async)");
+                    console
+                        .echo_line("force_match_start &: queued SetMatchPhase Playing (async)");
                 }
             }
             _ => {}
@@ -506,27 +466,42 @@ pub(crate) fn route_debug_move_commands(
 }
 
 pub(crate) fn update_showpos_overlay(
-    debug_pos: Res<DebugPosOverlay>,
-    player: net::LocalPresentation,
-    clock: Res<net::AuthorityClock>,
-    time: Res<Time>,
-    actions: Res<net::ClientActionInput>,
-    mut line: ResMut<ConsoleLine>,
-    mut hud: Query<(&mut Text, &mut Visibility), With<ShowposHud>>,
+    frame: &FrameState,
+    net: &NetState,
+    ui: &mut UiState,
+    console: &mut ConsoleDomain,
 ) {
-    let net::LocalPresentation { presented, local } = player;
-    if !debug_pos.0 {
-        for (_, mut vis) in &mut hud {
-            *vis = Visibility::Hidden;
-        }
+    if !console.debug_pos_overlay.0 {
+        ui.native_ui
+            .set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
         return;
     }
-    let text = format_showpos_live(&presented, local.0, clock.tick, &time, &actions);
-    line.0 = text.clone();
-    for (mut hud_text, mut vis) in &mut hud {
-        *vis = Visibility::Visible;
-        **hud_text = text.clone();
-    }
+    let text = format_showpos_live(
+        &net.presented,
+        net.local_present_client.0,
+        net.authority_clock.tick,
+        &frame.time,
+        &net.action_input,
+    );
+    console.line.0 = text.clone();
+    let Some(window) = frame.window.as_ref().map(|runtime| &runtime.window) else {
+        ui.native_ui
+            .set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
+        return;
+    };
+    let mut canvas = Canvas::new(window.width(), window.height());
+    let width = text_width(&ui.font.0, 14., &text) + 12.;
+    canvas.rect([12., 12., width, 26.], [0.02, 0.03, 0.04, 0.72]);
+    canvas.text([18., 18.], 14., [0.95, 0.85, 0.40, 1.], text);
+    ui.native_ui.set(
+        ui::native_ui::UiCanvasSlot::Diagnostics,
+        Some(std::sync::Arc::new(canvas)),
+    );
+}
+
+pub(crate) fn clear_showpos_overlay(ui: &mut UiState) {
+    ui.native_ui
+        .set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
 }
 
 fn alive(presented: &PresentedSnapshot, id: sim::ClientId) -> bool {

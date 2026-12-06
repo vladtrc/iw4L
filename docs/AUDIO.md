@@ -1,6 +1,6 @@
 # Client audio
 
-Bevy publishes cue intentions, listener snapshots and desired source scenes.
+The frame schedule publishes cue intentions, listener snapshots and desired source scenes.
 `AudioRuntime` control resolves cues and media; `render_core` mixes prepared
 PCM into CPAL, null or offline output. The callback reads fixed slots and
 atomic gains; retirement threads free payloads and join media workers.

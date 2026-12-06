@@ -1,5 +1,5 @@
 use super::{BindingWriter, FrameStep, MaterialSunInputs, float4_bits};
-use bevy::math::{Mat4, Vec4};
+use glam::{Mat4, Vec4};
 const VIEWPORT_ONE: f32 = 1.0;
 const T5_HDRCONTROL_HOST_EXPOSURE: f32 = 1.0;
 const CODE_LEFTOVER_T5_VPOSX: u16 = crate::material::t5_code_remap::LEFTOVER_T5_CODE_BASE

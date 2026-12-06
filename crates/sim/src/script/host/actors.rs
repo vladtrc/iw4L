@@ -4,7 +4,7 @@ use super::{
     natives::engine::entity_id,
 };
 use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 mod aim;
 pub(crate) mod anim_mode;
@@ -212,7 +212,7 @@ pub(crate) fn allocate(runtime: &mut RoundScript, id: u64, slot: u8) -> Result<(
 
 pub(super) fn actor_id(world: &World, receiver: &Value) -> Result<u64, String> {
     let id = entity_id(world, receiver)?;
-    if !world.resource::<RoundScript>().actors.contains_key(&id) {
+    if !world.round_script.actors.contains_key(&id) {
         return Err("entity is not an actor".into());
     }
     Ok(id)
@@ -554,7 +554,7 @@ fn set_engagement(
     if (minimum && range[0] < range[1]) || (!minimum && range[0] > range[1]) {
         return Err("engagement distance endpoints are in the wrong order".into());
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let actor = runtime.actors.get_mut(&id).unwrap();
     if minimum {
         actor.engagement_min = range;
@@ -567,8 +567,7 @@ fn set_engagement(
 fn thermal_draw(world: &mut World, receiver: &Value, enabled: bool) -> Result<Value, String> {
     let id = actor_id(world, receiver)?;
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .thermal_draw = enabled;
@@ -605,10 +604,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "clearenemy", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
         let old = world
-            .resource_mut::<RoundScript>()
-            .object_field(id, "enemy");
+            .round_script.object_field(id, "enemy");
         targeting::set_enemy(world, id, None);
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let actor = runtime.actors.get_mut(&id).unwrap();
         if let Value::Object(target) = old
             && let Some(info) = actor.sentient_info.get_mut(&target)
@@ -641,8 +639,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 }
             };
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .talk_to_species = mask;
@@ -662,7 +659,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Function, "getaicount", |world, _, args| {
         let (teams, species) = filter(args)?;
         Ok(Value::Int(
-            population(world.resource::<RoundScript>(), teams, species, false).len() as i32,
+            population(&world.round_script, teams, species, false).len() as i32,
         ))
     });
     registry.register(
@@ -672,7 +669,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let (teams, species) = filter(args)?;
             new_array(
                 world,
-                population(world.resource::<RoundScript>(), teams, species, false),
+                population(&world.round_script, teams, species, false),
             )
         },
     );
@@ -683,7 +680,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         new_array(
             world,
-            population(world.resource::<RoundScript>(), teams, None, true),
+            population(&world.round_script, teams, None, true),
         )
     });
     registry.register(
@@ -709,8 +706,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 mask |= stance(text(args, i)?)?;
             }
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .allowed_stances = mask;
@@ -723,7 +719,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
             let requested = stance(text(args, 0)?)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let actor = &runtime.actors[&id];
             let restriction = actor
                 .path_stances

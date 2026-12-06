@@ -1,6 +1,6 @@
 mod spawn;
 
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use std::collections::BTreeSet;
 
 use super::{args::string, arrays::new_array, natives::engine::entity_id};
@@ -63,7 +63,7 @@ pub(crate) fn install_map_actor(
 }
 
 pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if runtime.profile != asset_core::RuntimeProfile::Campaign {
         return Ok(());
     }
@@ -93,14 +93,13 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
     })?;
     let mut precached = BTreeSet::new();
     for (id, module, _) in owners {
-        if !world.resource::<RoundScript>().live(&id) {
+        if !world.round_script.live(&id) {
             continue;
         }
         for (entry, receiver) in [
             (
                 world
-                    .resource::<RoundScript>()
-                    .spawners
+                    .round_script.spawners
                     .contains_key(&id)
                     .then(|| format!("{module}::spawner")),
                 Value::Object(id),
@@ -116,8 +115,7 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
                 continue;
             };
             if !world
-                .resource::<RoundScript>()
-                .program
+                .round_script.program
                 .as_ref()
                 .unwrap()
                 .names
@@ -133,11 +131,10 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
                     format!("required actor type entry {entry} is missing"),
                 ));
             }
-            let errors = world.resource::<RoundScript>().errors.clone();
+            let errors = world.round_script.errors.clone();
             crate::script::runtime::run_now(world, &entry, receiver, vec![], 0)?;
             if let Some(((site, message), _)) = world
-                .resource::<RoundScript>()
-                .errors
+                .round_script.errors
                 .iter()
                 .find(|(key, hits)| errors.get(*key) != Some(*hits))
             {
@@ -154,14 +151,13 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
         }
     }
     let mut actors: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .map(|(&id, actor)| (actor.slot, id))
         .collect();
     actors.sort_unstable();
     for (_, id) in actors {
-        if !world.resource::<RoundScript>().can_receive_call(&id) {
+        if !world.round_script.can_receive_call(&id) {
             continue;
         }
         super::actors::startup::initialize(world, id, 0).map_err(|message| {
@@ -176,7 +172,7 @@ pub(crate) fn finish_spawning(world: &mut World) -> Result<(), Fault> {
             )
         })?;
     }
-    world.resource_mut::<RoundScript>().started = false;
+    world.round_script.started = false;
     Ok(())
 }
 
@@ -208,7 +204,7 @@ pub(super) fn team_flags(args: &[Value]) -> Result<u8, String> {
 }
 
 fn matching(world: &World, flags: Option<u8>) -> Vec<Value> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let mut nodes: Vec<_> = runtime
         .spawners
         .iter()
@@ -246,13 +242,12 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "setspawnerteam",
         |world, receiver, args| {
             let id = entity_id(world, receiver)?;
-            if !world.resource::<RoundScript>().spawners.contains_key(&id) {
+            if !world.round_script.spawners.contains_key(&id) {
                 return Err("setspawnerteam can only be applied to AI spawners".into());
             }
             let team = team(&string(args, 0)?)?;
             world
-                .resource_mut::<RoundScript>()
-                .spawners
+                .round_script.spawners
                 .get_mut(&id)
                 .unwrap()
                 .team = team;

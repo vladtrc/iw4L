@@ -1,12 +1,11 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use bevy::prelude::Resource;
 use fastfile_iw4::{AssetLinkSink, AssetType, Ptr, Result as ZoneResult, ZoneStream, load_zone};
 
 use crate::{FamilyId, ZoneMemory, open_zone};
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct LocalizeCatalog {
     entries: HashMap<String, String>,
     raw_entries: HashMap<String, Vec<u8>>,

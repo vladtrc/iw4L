@@ -1,20 +1,16 @@
-use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
-use frame::ClientSet;
+use async_task::Task;
+use futures_lite::future;
 
 use asset_game::{LocalizeCatalog, load_localized_strings_for_zone};
 use asset_transport::{
     GamesRoot, LoadProgress, find_runtime_common_mp, find_zone_file, list_mp_map_packs,
 };
-use assets::{LoadingPreviewSource, MatchLoadRequest};
+use assets::LoadingPreviewSource;
+use frame::{AppScreen, FrameState, LaunchReport};
+use render_scene::RenderSceneState;
 
-use crate::classes::select::ClassSelectOverlayOpen;
-use crate::layers::{UiLayer, UiLayers};
-use crate::loading::{
-    LoadingCamera, LoadingRoot, LoadingScreen, OverlayUiCamera, dismiss_loading_overlay,
-};
-use crate::menu::MenuMapList;
-use frame::{AppScreen, LaunchIdentity, LaunchReport, MapLoadApproved};
+use crate::UiState;
+use crate::loading::{LoadingScreen, dismiss_loading_overlay};
 
 type ResolveZoneOutput = (
     String,
@@ -28,14 +24,14 @@ fn launch_report(
     common_mp: Result<std::path::PathBuf, String>,
     zone_ff: Result<std::path::PathBuf, String>,
 ) -> LaunchReport {
-    LaunchReport {
+    LaunchReport::wrap(frame::LaunchReportValue {
         zone,
         common_mp,
         zone_ff,
         sim_gap: "map loading has not reached clipmap yet".into(),
         prediction_metrics: None,
         world_report: vec!["queued background zone walk".into()],
-    }
+    })
 }
 
 fn resolve_zone(games: &asset_transport::GamesRoot, requested: &str) -> ResolveZoneOutput {
@@ -66,22 +62,22 @@ fn resolve_zone(games: &asset_transport::GamesRoot, requested: &str) -> ResolveZ
 }
 
 fn insert_loading_chrome(
-    commands: &mut Commands,
+    session: &mut session::SessionState,
+    ui: &mut UiState,
     progress: LoadProgress,
     title: String,
     zone: &str,
     zone_ff: Result<std::path::PathBuf, String>,
     worlds: Vec<assets::LoadingWorld>,
-
     mode: sim::HostGameModeSelection,
 ) {
     diag::info!(Ui, "loading: map={zone} mode={}", mode.token());
-    commands.insert_resource(
+    session.loading_screen = Some(
         LoadingScreen::new(progress, title, mode.display_name().to_owned())
             .with_worlds(worlds.iter().map(|world| world.title.clone()).collect()),
     );
     if let Ok(path) = zone_ff {
-        commands.insert_resource(LoadingPreviewSource {
+        ui.loading_preview_source = Some(LoadingPreviewSource {
             path,
             map_name: zone.to_owned(),
             more: worlds
@@ -91,212 +87,165 @@ fn insert_loading_chrome(
                 .collect(),
         });
     }
-    commands.insert_resource({
-        let mut layers = UiLayers::default();
-        layers.show_only([UiLayer::Loading, UiLayer::Overlay]);
-        layers
-    });
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct MenuScreenTransition<'w> {
-    class_overlay: ResMut<'w, ClassSelectOverlayOpen>,
-    app_screen: ResMut<'w, AppScreen>,
-}
-
-impl MenuScreenTransition<'_> {
-    fn show(&mut self, destination: AppScreen) {
-        self.class_overlay.0 = false;
-        *self.app_screen = destination;
-    }
-}
-
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct SessionLoadingOverlay<'w, 's> {
-    commands: Commands<'w, 's>,
-    menu_screen: MenuScreenTransition<'w>,
-    identity: Option<ResMut<'w, LaunchIdentity>>,
-    window: Query<'w, 's, &'static mut Window, With<bevy::window::PrimaryWindow>>,
-}
-
-impl SessionLoadingOverlay<'_, '_> {
-    fn begin(
-        mut self,
-        mut approved: MessageReader<MapLoadApproved>,
-        mode: Option<Res<sim::HostGameModeSelection>>,
-        loading: Option<Res<LoadingScreen>>,
-        request: Option<Res<MatchLoadRequest>>,
-        transition: Res<session::SessionSwapRequest>,
-    ) {
-        let Some(fact) = approved.read().last() else {
-            return;
-        };
-        if !transition.load_pending() {
-            return;
-        }
-        let Some(mut identity) = self.identity else {
-            return;
-        };
-        let games = asset_transport::GamesRoot(identity.games_root.clone());
-        let merged = assets::MergedMap::find(&identity.artifacts, &fact.zone).and_then(Result::ok);
-        let requested = merged
-            .as_ref()
-            .map_or(fact.zone.as_str(), assets::MergedMap::zone);
-        let (zone, zone_ff, common_mp, mut loading_title) = resolve_zone(&games, requested);
-        let worlds = match &merged {
-            Some(merged) => {
-                loading_title = merged.name.clone();
-                merged.loading_worlds(&games)
-            }
-            None => Vec::new(),
-        };
-        if loading.as_ref().is_some_and(|s| s.title() == loading_title) {
-            return;
-        }
-        let probe = launch_report(zone.clone(), common_mp, zone_ff.clone());
-        let progress = request
-            .as_ref()
-            .map(|r| r.progress.clone())
-            .unwrap_or_else(LoadProgress::default);
-
-        identity.zone = zone.clone();
-        if let Ok(mut window) = self.window.single_mut() {
-            window.title = format!("iw4l — {zone}");
-        }
-        self.menu_screen.show(AppScreen::Loading);
-        self.commands.insert_resource(probe);
-        insert_loading_chrome(
-            &mut self.commands,
-            progress,
-            loading_title,
-            &zone,
-            zone_ff,
-            worlds,
-            mode.as_deref()
-                .copied()
-                .unwrap_or_else(sim::HostGameModeSelection::launch_default),
-        );
-        diag::info!(Ui, "session: loading overlay `{zone}`");
-    }
+fn show_screen(frame: &mut FrameState, ui: &mut UiState, destination: AppScreen) {
+    ui.class_overlay_open.0 = false;
+    frame.screen = destination;
 }
 
 pub(crate) fn begin_load_from_session(
-    overlay: SessionLoadingOverlay,
-    approved: MessageReader<MapLoadApproved>,
-    mode: Option<Res<sim::HostGameModeSelection>>,
-    loading: Option<Res<LoadingScreen>>,
-    request: Option<Res<MatchLoadRequest>>,
-    transition: Res<session::SessionSwapRequest>,
+    frame: &mut FrameState,
+    session: &mut session::SessionState,
+    ui: &mut UiState,
 ) {
-    overlay.begin(approved, mode, loading, request, transition);
+    let Some(fact_zone) = frame
+        .map_load_approved
+        .read(&mut ui.map_load_approved_cursor)
+        .last()
+        .map(|fact| fact.zone.clone())
+    else {
+        return;
+    };
+    if !session.session_swap_request.load_pending() {
+        return;
+    }
+    let Some(identity_ref) = frame.launch_identity.as_ref() else {
+        return;
+    };
+    let games = asset_transport::GamesRoot(identity_ref.games_root.clone());
+    let merged =
+        assets::MergedMap::find(&identity_ref.artifacts, &fact_zone).and_then(Result::ok);
+    let requested = merged
+        .as_ref()
+        .map_or(fact_zone.as_str(), assets::MergedMap::zone);
+    let (zone, zone_ff, common_mp, mut loading_title) = resolve_zone(&games, requested);
+    let worlds = match &merged {
+        Some(merged) => {
+            loading_title = merged.name.clone();
+            merged.loading_worlds(&games)
+        }
+        None => Vec::new(),
+    };
+    if session
+        .loading_screen
+        .as_ref()
+        .is_some_and(|s| s.title() == loading_title)
+    {
+        return;
+    }
+    let probe = launch_report(zone.clone(), common_mp, zone_ff.clone());
+    let progress = session
+        .load_runtime
+        .request
+        .as_ref()
+        .map(|r| r.progress.clone())
+        .unwrap_or_else(LoadProgress::default);
+
+    if let Some(identity) = frame.launch_identity.as_mut() {
+        identity.get_mut().zone = zone.clone();
+    }
+    if let Some(runtime) = frame.window.as_mut() {
+        runtime.window.title = format!("iw4l — {zone}");
+    }
+    show_screen(frame, ui, AppScreen::Loading);
+    frame.launch_report.set(probe);
+    let mode = session
+        .host_game_mode_selection
+        .unwrap_or_else(sim::HostGameModeSelection::launch_default);
+    insert_loading_chrome(
+        session,
+        ui,
+        progress,
+        loading_title,
+        &zone,
+        zone_ff,
+        worlds,
+        mode,
+    );
+    diag::info!(Ui, "session: loading overlay `{zone}`");
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub(crate) fn restore_menu_on_return(
-    mut commands: Commands,
-    mut returned: MessageReader<StateTransitionEvent<frame::MatchScope>>,
-    mut menu_screen: MenuScreenTransition,
-    mut maps: ResMut<MenuMapList>,
-    identity: Option<Res<LaunchIdentity>>,
-    chrome: Query<Entity, Or<(With<LoadingRoot>, With<LoadingCamera>)>>,
-    overlay_cams: Query<Entity, With<OverlayUiCamera>>,
+    frame: &mut FrameState,
+    scene: &mut RenderSceneState,
+    session: &mut session::SessionState,
+    ui: &mut UiState,
 ) {
-    if !returned
-        .read()
+    if !frame
+        .lifecycle_events
+        .scope
+        .read(&mut ui.scope_return_cursor)
         .any(|event| event.exited.is_some() && event.entered == Some(frame::MatchScope::Absent))
     {
         return;
     }
-    menu_screen.show(AppScreen::MainMenu);
+    show_screen(frame, ui, AppScreen::MainMenu);
 
-    dismiss_loading_overlay(&mut commands, chrome.iter(), overlay_cams.iter(), false);
-    if maps.0.is_empty()
-        && let Some(identity) = identity
+    dismiss_loading_overlay(session, ui, &mut scene.cameras, false);
+    if ui.menu_maps.0.is_empty()
+        && let Some(identity) = frame.launch_identity.as_ref()
     {
-        maps.0 = list_mp_map_packs(&asset_transport::GamesRoot(identity.games_root.clone()));
+        ui.menu_maps.0 =
+            list_mp_map_packs(&asset_transport::GamesRoot(identity.games_root.clone()));
     }
     diag::info!(Ui, "session: main menu enabled");
     diag::lifecycle_boundary("menu_interactive", "");
 }
 
-#[derive(Resource)]
-struct MenuStringsPrepare(Task<Option<LocalizeCatalog>>);
+#[derive(Default)]
+pub struct MenuStringsRuntime {
+    task: Option<Task<Option<LocalizeCatalog>>>,
+}
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn start_menu_strings_prepare(
-    loc: Res<LocalizeCatalog>,
-    running: Option<Res<MenuStringsPrepare>>,
-    root: Option<Res<crate::UiAssetRoot>>,
-    loading: (
-        Option<Res<assets::MatchLoadBusy>>,
-        Option<Res<MatchLoadRequest>>,
-        Option<Res<assets::MatchLoadAccepted>>,
-    ),
-    scope: Res<State<frame::MatchScope>>,
-    mut commands: Commands,
-) {
-    if !loc.is_empty() || running.is_some() {
-        return;
-    }
-    let (busy, request, accepted) = loading;
-    if busy.is_some_and(|busy| busy.0)
-        || request.is_some()
-        || accepted.is_some()
-        || *scope.get() == frame::MatchScope::Loading
-    {
-        return;
-    }
-    let Some(root) = root.as_ref().and_then(|root| root.0.clone()) else {
-        return;
-    };
-    let task = AsyncComputeTaskPool::get().spawn(async move {
-        match load_localized_strings_for_zone(&GamesRoot(root), "iw4:code_post_gfx_mp") {
-            Ok(catalog) => Some(catalog),
-            Err(error) => {
-                diag::warn!(Ui, "menu: localize: {error}");
-                None
+impl MenuStringsRuntime {
+    pub fn update(
+        &mut self,
+        frame: &FrameState,
+        session: &mut session::SessionState,
+        ui: &UiState,
+    ) {
+        let Some(loc) = session.frontend_content.as_ref() else {
+            return;
+        };
+        if loc.strings.is_empty()
+            && self.task.is_none()
+            && !session.load_runtime.pending()
+            && frame.lifecycle.scope != frame::MatchScope::Loading
+            && let Some(root) = ui.ui_asset_root.0.clone()
+        {
+            self.task = Some(assets::spawn_load(async move {
+                match load_localized_strings_for_zone(&GamesRoot(root), "iw4:code_post_gfx_mp") {
+                    Ok(catalog) => Some(catalog),
+                    Err(error) => {
+                        diag::warn!(Ui, "menu: localize: {error}");
+                        None
+                    }
+                }
+            }));
+        }
+        let Some(task) = self.task.as_mut() else {
+            return;
+        };
+        let Some(built) = future::block_on(future::poll_once(task)) else {
+            return;
+        };
+        self.task = None;
+        if let Some(built) = built {
+            diag::info!(Ui, "menu: {} localize keys resident", built.len());
+            if let Some(content) = session.frontend_content.as_mut() {
+                content.strings = built;
             }
         }
-    });
-    commands.insert_resource(MenuStringsPrepare(task));
+    }
 }
 
-fn install_menu_strings_prepare(
-    mut prepare: Option<ResMut<MenuStringsPrepare>>,
-    mut loc: ResMut<LocalizeCatalog>,
-    mut commands: Commands,
+pub(crate) fn run_menu_load(
+    frame: &mut FrameState,
+    scene: &mut RenderSceneState,
+    session: &mut session::SessionState,
+    ui: &mut UiState,
 ) {
-    let Some(prepare) = prepare.as_deref_mut() else {
-        return;
-    };
-    let Some(built) = future::block_on(future::poll_once(&mut prepare.0)) else {
-        return;
-    };
-    commands.remove_resource::<MenuStringsPrepare>();
-    let Some(built) = built else {
-        return;
-    };
-    diag::info!(Ui, "menu: {} localize keys resident", built.len());
-    *loc = built;
-}
-
-pub(crate) fn register_menu_load_systems(app: &mut App) {
-    app.add_systems(
-        PreUpdate,
-        (
-            begin_load_from_session,
-            restore_menu_on_return.after(begin_load_from_session),
-            start_menu_strings_prepare,
-            install_menu_strings_prepare.after(start_menu_strings_prepare),
-        )
-            .after(assets::MapLoadApproval)
-            .before(assets::MatchLoadDispatch)
-            .in_set(ClientSet::Load),
-    );
+    begin_load_from_session(frame, session, ui);
+    restore_menu_on_return(frame, scene, session, ui);
 }

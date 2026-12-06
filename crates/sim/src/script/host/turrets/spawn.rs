@@ -2,8 +2,7 @@ use super::*;
 
 pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
     let objects: Vec<_> = world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .iter()
         .filter(|(_, entity)| {
             entity.kind == EntityKind::Map
@@ -22,7 +21,7 @@ pub(super) fn dynamic(world: &mut World, _: &Value, args: &[Value]) -> Result<Va
     let origin = vector(args, 1)?;
     let weaponinfo = string(args, 2)?;
     let id = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let id = runtime.create_entity(EntityKind::Spawned, &classname)?;
         runtime.set_object_field(id, "origin", Value::Vector(origin));
         runtime.set_object_field(id, "angles", Value::Vector([0.; 3]));
@@ -30,18 +29,18 @@ pub(super) fn dynamic(world: &mut World, _: &Value, args: &[Value]) -> Result<Va
         id
     };
     if let Err(error) = install(world, id) {
-        world.resource_mut::<RoundScript>().delete_entity(id);
+        world.round_script.delete_entity(id);
         return Err(error);
     }
     Ok(Value::Object(id))
 }
 
 fn install(world: &mut World, object: u64) -> Result<(), String> {
-    if world.resource::<RoundScript>().engine.turrets.len() >= MAX_TURRETS {
+    if world.round_script.engine.turrets.len() >= MAX_TURRETS {
         return Err("turret pool exhausted (32)".into());
     }
     let (name, origin, angles, model) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let Value::String(name) = runtime.object_field(object, "weaponinfo") else {
             return Err("map turret requires weaponinfo".into());
         };
@@ -83,7 +82,7 @@ fn install(world: &mut World, object: u64) -> Result<(), String> {
         (weapon, settings, model)
     };
     let mut turret = Turret::new(weapon, settings);
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let mut scalar = |name: &str| {
         match runtime.object_field(object, name) {
             Value::Float(value) => Some(value),
@@ -150,10 +149,9 @@ fn install(world: &mut World, object: u64) -> Result<(), String> {
         .unwrap_or(-1)
     });
     turret.drop_hint = drop_hint;
-    let birthtime = world
-        .get_resource::<crate::step::StepRequest>()
+    let birthtime = world.step_request.as_ref()
         .map_or(0, |request| crate::level_time_ms(request.tick));
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.set_object_field(object, "birthtime", Value::Int(birthtime));
     if matches!(
         runtime.object_field(object, "health"),
@@ -204,7 +202,7 @@ pub(super) fn set_body(
     bounds: crate::EntityBodyBounds,
 ) -> Result<(), String> {
     let (presence, number, origin) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let origin = match runtime.object_field(object, "origin") {
             Value::Vector(value) => value,
             _ => return Err("turret origin is not a vector".into()),

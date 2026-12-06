@@ -1,14 +1,14 @@
+use crate::TextureHandle;
 use std::sync::Arc;
 
-use bevy::prelude::*;
 use render_material::{PreparedMaterialTable, RuntimeMaterialCatalog};
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct TessMaterials {
     catalog: Arc<RuntimeMaterialCatalog>,
     prepared: Arc<PreparedMaterialTable>,
 
-    pub material_images: Arc<Vec<Option<Handle<Image>>>>,
+    pub material_images: Arc<Vec<Option<TextureHandle>>>,
 }
 
 impl TessMaterials {
@@ -44,7 +44,7 @@ impl Default for TessMaterials {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct WorldPresentFacts {
     pub spawned: bool,
 }

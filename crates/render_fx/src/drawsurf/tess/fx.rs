@@ -1,7 +1,9 @@
+use frame::pose::LocalPose;
+use render_scene::TextureHandle;
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_PACKED_VERTEX;
-use bevy::prelude::*;
+use glam::prelude::*;
 use fx_iw4::{
     FX_SPRITE_QUAD_LOCAL_XY, FxSpriteAtlasUv, pack_code_mesh_vertex, sprite_quad_indices,
     trail_pack_normal, trail_pack_texcoord,
@@ -15,7 +17,7 @@ use render_frame::PackedVertexRefusal;
 
 #[derive(Clone, Debug)]
 pub struct FxPassMaterial {
-    pub color: Option<Handle<Image>>,
+    pub color: Option<TextureHandle>,
 
     pub sort_key: u8,
 
@@ -34,7 +36,7 @@ pub struct FxSurfaceDraw {
     pub arg_count: u16,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FxCodeMeshPlan {
     pub vertices: Arc<Vec<[u8; GFX_PACKED_VERTEX]>>,
     pub indices: Arc<Vec<u32>>,
@@ -104,7 +106,7 @@ impl FxCodeMeshPlan {
 
     pub fn push_quad(
         &mut self,
-        transform: Transform,
+        transform: LocalPose,
         color_rgba: [u8; 4],
         uv: FxSpriteAtlasUv,
     ) -> bool {
@@ -212,7 +214,7 @@ impl FxCodeMeshPlan {
 
     pub fn begin_material_draw(
         &mut self,
-        color: Option<Handle<Image>>,
+        color: Option<TextureHandle>,
         sort_key: u8,
         material_sorted_index: Option<u32>,
     ) -> u32 {

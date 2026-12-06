@@ -1,8 +1,7 @@
 use crate::{ReliableEventHub, ReliableRow, WireError, WireReader, WireWriter};
-use bevy::prelude::*;
 use sim::{ClientId, ScriptAudioCommand};
 
-#[derive(Message, Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct SvcScriptAudio(pub ScriptAudioCommand);
 
 pub(crate) fn fanout_script_audio(

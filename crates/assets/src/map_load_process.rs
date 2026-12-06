@@ -8,13 +8,10 @@
 
 use std::time::Instant;
 
-use bevy::prelude::Resource;
-
 use asset_transport::progress::{LoadProgress, StageHandle, StageId};
 
-#[derive(Resource)]
 pub struct MapLoadProcess {
-    pub match_key: frame::MatchKey,
+    pub match_key: runtime_contracts::MatchKey,
     pub zone: String,
     pub progress: LoadProgress,
     requested_at: Instant,
@@ -26,7 +23,7 @@ pub struct MapLoadProcess {
 
 impl MapLoadProcess {
     pub fn new(
-        match_key: frame::MatchKey,
+        match_key: runtime_contracts::MatchKey,
         zone: impl Into<String>,
         progress: LoadProgress,
     ) -> Self {

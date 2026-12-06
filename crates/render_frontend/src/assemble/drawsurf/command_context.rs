@@ -1,16 +1,12 @@
-use bevy::math::Mat4;
-use bevy::prelude::*;
+use glam::Mat4;
+use glam::prelude::*;
 pub use render_frame::code_math::{
     camera_relative_view_projection, code_transpose_matrix_row4, code_transpose_matrix_rows,
     float4_bits,
 };
 
-use super::frame_products::{MaterialFrameInputs, MaterialGeneration};
 use super::material_runtime::{RuntimeCodeSources, RuntimeImageId};
-use crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas;
-use crate::prepare::scene::view_parms::PreparedSceneView;
 use hud_iw4::{GfxCmdBufSource2d, begin_view, gfx_scene_def_float_time};
-use net::FrameClock;
 
 pub use crate::prepare::scene::view_parms::{host_clip_from_view, pack_live_view_parms};
 
@@ -124,29 +120,29 @@ pub use crate::prepare::scene::world::{
     LightAttenuationBind, MapDirPrimaryLight, MaterialLightOverrides,
 };
 
-#[derive(Clone, Copy, Debug, Resource)]
+#[derive(Clone, Copy, Debug)]
 pub struct MapT5SunParseExposure {
     pub exposure: f32,
 }
 
-#[derive(Clone, Copy, Debug, Resource)]
+#[derive(Clone, Copy, Debug)]
 pub struct MapT5TreeScatter {
     pub intensity: f32,
     pub amount: f32,
 }
 
-#[derive(Clone, Copy, Debug, Resource)]
+#[derive(Clone, Copy, Debug)]
 pub struct MapOutdoor {
     pub image: Option<RuntimeImageId>,
     pub lookup: [u32; 16],
 }
 
-#[derive(Clone, Copy, Debug, Default, Resource)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct MapSunEffects {
     pub def: Option<render_frame::SunEffectsDef>,
 }
 
-#[derive(Clone, Debug, Default, Resource)]
+#[derive(Clone, Debug, Default)]
 pub struct MapPrimaryLights {
     pub lights: Vec<lighting_iw4::GfxLightPack>,
 
@@ -452,45 +448,43 @@ pub fn produce_game_time(sources: &mut RuntimeCodeSources, game_time: f32) {
     sources.set_constant_rows(CODE_GAMETIME, &[float4_bits([sin, cos, frac, wrapped])]);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn update_command_context_code_sources(
-    mut runtime: ResMut<MaterialFrameInputs>,
-    generation: Res<MaterialGeneration>,
-    fog: Option<Res<MapFrameFog>>,
-    fog_dvars: Res<super::fog::FogDvars>,
-    mut dfog: ResMut<super::DrawMethodDfog>,
-    dir_light: Option<Res<MapDirPrimaryLight>>,
-    t5_exposure: Option<Res<MapT5SunParseExposure>>,
-    t5_tree_scatter: Option<Res<MapT5TreeScatter>>,
-    outdoor: Option<Res<MapOutdoor>>,
-    lighting: Option<Res<WorldModelLightingAtlas>>,
-    cg_clock: Option<Res<FrameClock>>,
-    prepared: Res<PreparedSceneView>,
-    sun_shadow: Res<render_scene::PreparedSunShadowFrame>,
-    scene: Option<Res<crate::prepare::scene::world::WorldScene>>,
-    gfx: Res<render_scene::HostGfxScene>,
+pub fn update_command_context_code_sources(
+    frontend: &mut crate::RenderFrontendState,
+    net: &net::NetState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
+    let prepared = &scene_state.prepared_scene_view;
     if !prepared.ready {
         return;
     }
+    let generation = &frontend.material_generation;
+    let fog = frontend.map_frame_fog.as_ref();
+    let fog_dvars = &frontend.fog_dvars;
+    let dfog = &mut frontend.draw_method_dfog;
+    let dir_light = frontend.map_dir_primary_light.as_ref();
+    let t5_exposure = frontend.map_t5_sun_parse_exposure.as_ref();
+    let t5_tree_scatter = frontend.map_t5_tree_scatter.as_ref();
+    let outdoor = frontend.map_outdoor.as_ref();
+    let lighting = scene_state.model_lighting_atlas.as_ref();
+    let cg_clock = &net.frame_clock;
+    let sun_shadow = &scene_state.prepared_sun_shadow_frame;
+    let scene = frontend.world_scene.as_ref();
+    let gfx = &scene_state.host_gfx_scene;
     let view = prepared.view_from_world;
     let clip_from_view = prepared.clip_from_view;
     let clip_from_world = prepared.clip_from_world;
     let viewmodel_clip_from_world =
         host_clip_from_view(prepared.fov, prepared.aspect, prepared.depth_hack_near) * view;
     let eye = prepared.eye;
-    let mat_frame = &mut *runtime;
+    let mat_frame = &mut frontend.material_frame_inputs;
     mat_frame.view_origin = eye;
     mat_frame.clip_from_world = Some(clip_from_world);
     mat_frame.view_from_world = Some(view);
     mat_frame.clip_from_view = Some(clip_from_view);
     mat_frame.viewmodel_clip_from_world = Some(viewmodel_clip_from_world);
     mat_frame.viewmodel_near = Some(prepared.depth_hack_near);
-    mat_frame.outdoor = outdoor.as_deref().copied();
-    mat_frame.portal = scene.as_deref().and_then(|scene| scene.portal_view.clone());
+    mat_frame.outdoor = outdoor.copied();
+    mat_frame.portal = scene.and_then(|scene| scene.portal_view.clone());
     if let Some(portal) = mat_frame.portal.as_mut() {
         let bounds = gfx
             .scene
@@ -510,12 +504,11 @@ pub(crate) fn update_command_context_code_sources(
     mat_frame.code_sources = RuntimeCodeSources::default();
     mat_frame.world_cameras.clear();
     mat_frame.sun_shadow = None;
-    let float_time_ms = cg_clock.map(|c| c.time()).unwrap_or(0);
+    let float_time_ms = cg_clock.time();
     mat_frame.float_time = float_time_ms as f32 / 1000.0;
     let float_time = mat_frame.float_time;
-    let host_fog = fog.as_ref().map(|fog| fog.sample(float_time_ms));
+    let host_fog = fog.map(|fog| fog.sample(float_time_ms));
     let mut world_fogs = scene
-        .as_deref()
         .map(|s| s.world_fogs.clone())
         .unwrap_or(Vec::new());
     if world_fogs.is_empty() {
@@ -602,11 +595,11 @@ pub(crate) fn update_command_context_code_sources(
     mat_frame
         .code_sources
         .set_constant_rows(CODE_ZNEAR, &[float4_bits([prepared.near, 0.0, 0.0, 0.0])]);
-    if let Some(light) = dir_light.as_deref() {
+    if let Some(light) = dir_light {
         let _ = produce_dir_primary_light(&mut mat_frame.code_sources, light);
     }
     let mut frame_inputs = None;
-    if let Some(scene) = scene.as_deref() {
+    if let Some(scene) = scene {
         let catalog = &generation.catalog;
         let generation = catalog.generation_id();
         if mat_frame
@@ -623,13 +616,12 @@ pub(crate) fn update_command_context_code_sources(
             world_from_view: view.inverse(),
             target_size: [prepared.rt_w, prepared.rt_h],
             time: float_time,
-            exposure: t5_exposure.as_deref().map(|e| e.exposure),
+            exposure: t5_exposure.map(|e| e.exposure),
             world: scene.material_world,
-            tree_scatter: t5_tree_scatter.as_deref().map(|s| [s.intensity, s.amount]),
+            tree_scatter: t5_tree_scatter.map(|s| [s.intensity, s.amount]),
             fog: crate::prepare::scene::world_bindings::fog(fog),
             fog_enabled: sampled_fog.is_some() && fog_dvars.enabled,
             sun: dir_light
-                .as_deref()
                 .filter(|l| l.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR)
                 .map(crate::prepare::scene::world_bindings::sun),
         };
@@ -647,7 +639,7 @@ pub(crate) fn update_command_context_code_sources(
     }
 
     produce_game_time(&mut mat_frame.code_sources, begun.float_time);
-    if let Some(lighting) = lighting.as_deref()
+    if let Some(lighting) = lighting
         && let Some(inv_h) =
             lighting_iw4::model_lighting_inv_image_height(lighting.dims.image_height)
     {

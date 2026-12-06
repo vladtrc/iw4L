@@ -1,11 +1,10 @@
-use frame::ScopeApp;
+use frame::pose::LocalPose;
+use render_scene::TextureHandle;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use asset_game::{FxDefinitions, OwnedFxVisual, lookup_fx_color_image};
-use assets::PreparedWeapons;
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use glam::prelude::*;
 use dpvs_iw4::pack_mark_mesh_draw_surf;
 use entity_iw4::{is_left_hand_fire_event, is_weapon_fire_last_shot_event};
 use frame::ViewSubject;
@@ -18,19 +17,13 @@ use fx_iw4::{
     glass_shatter_fx_fallback, glass_shatter_fx_name, laser_post_light_allows, tail_anchor_origin,
     tail_sprite_axes, tail_sprite_full_extent,
 };
-use net::{
-    CEntity, CEntitySlots, ClientPredictionState, ClientSet, GameActive, LastAdoptedSnapshot,
-    LocalPresentClient, PendingPelletFx, PlayerDrawGate, PresentedSnapshot, WeaponFirePing,
-    WeaponFirePingBus,
-};
+use net::{PlayerDrawGate, WeaponFirePing};
 
 use render_fx::{
-    CombatFxDump, EntityMarks, FireFxOccurrence, FireFxOutcome, FireFxRequest, FxCameraOrigin,
-    FxDumpRequest, FxFrameOutcome, FxGeneratedFrame, FxJournalCursor, FxMarkDvars,
-    FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights, HostFxSystem,
-    LaserDvars, PreparedFxCatalog, PreparedFxElemInfos, PreparedFxModels, PreparedImpactFx,
-    PresentedFireFx, PresentedVehicleFx, PresentedVehicleFxRow, TracerDrawGate, TracerWorld,
-    clear_fx_owned_plans, publish_empty_fx_owned_plans, tick_tracer_beams,
+    FireFxOccurrence, FireFxOutcome, FireFxRequest, FxFrameOutcome, FxGeneratedFrame,
+    FxJournalCursor, FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights,
+    LaserDvars, PreparedFxModels, clear_fx_owned_plans, publish_empty_fx_owned_plans,
+    tick_tracer_beams,
 };
 
 use render_fx::combat::{
@@ -39,7 +32,6 @@ use render_fx::combat::{
     try_play_weapon_fx_bolted,
 };
 use render_fx::fire_weapon_fx_should_client_trace;
-use render_fx::system::stamp_fx_camera_origin;
 
 use crate::{
     adapters::fx::{
@@ -53,11 +45,10 @@ use crate::{
         world_mark::FrontendFxScene,
     },
     assemble::drawsurf::{
-        FxCodeMeshPlan, FxModelDrawPlan, FxParticleCloudPlan, GfxMarkMeshPlan, GfxMarkSubKey,
-        MapOutdoor, MaterialGeneration, tan_half_fov_from_clip,
+        FxModelDrawPlan, FxParticleCloudPlan, GfxMarkMeshPlan, GfxMarkSubKey, MapOutdoor,
+        MaterialGeneration, tan_half_fov_from_clip,
     },
     prepare::scene::{
-        camera::FlyCamera,
         model_lighting_atlas::WorldModelLightingAtlas,
         model_lighting_cache::{
             ModelLightingOwner, ModelLightingRequest, ModelLightingRequests,
@@ -69,156 +60,104 @@ use crate::{
 };
 
 // Resolve muzzle tags after this frame's weapon poses, before advancing FX.
-#[derive(Message)]
-struct WeaponFireFx(net::EntityWeaponFire);
+pub(crate) struct WeaponFireFx(pub(crate) net::EntityWeaponFire);
 
-#[derive(Message)]
-struct BulletHitFx(net::DispatchedEntityEvent);
+pub(crate) struct BulletHitFx(pub(crate) net::DispatchedEntityEvent);
 
-struct FxFrameTransaction {
+pub(crate) struct FxFrameTransaction {
     outcome: FxFrameOutcome,
     _present_span: perf::SpanGuard,
 }
 
-#[derive(SystemParam)]
-pub(crate) struct FxSceneAccess<'w> {
-    scene: Option<Res<'w, WorldScene>>,
-    marks: Res<'w, EntityMarks>,
+pub(crate) fn run_fx_and_glass_update(
+    frame: &frame::FrameState,
+    _scene: &render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
+) {
+    maintain_fire_fx(fx);
+    drain_weapon_fire_fx(frame, net, anim, fx, frontend, assets);
+    super::flame::tick_flame_streams(net, anim, fx, frontend);
+    drain_bullet_hit_fx(net, anim, fx, frontend, assets);
+    drain_pellet_fx(net, anim, fx, frontend, assets);
+    present_tracker_light(net, anim, fx, frontend);
+    drain_tag_fx(anim, fx, frontend);
+    boot_createfx_oneshots(net, audio, fx, frontend);
+    sync_script_fx(net, fx, frontend);
+    crate::assemble::drawsurf::tess::glass::apply_glass_host(net, fx, frontend);
+    tick_fx_non_dependent_update(net, audio, fx, frontend);
+    crate::assemble::drawsurf::tess::glass::apply_cg_glass_tess(fx, frontend);
 }
 
-impl FxSceneAccess<'_> {
-    fn scene(&self) -> Option<&WorldScene> {
-        self.scene.as_deref()
-    }
-
-    fn marks(&self) -> &EntityMarks {
-        &self.marks
-    }
-
-    fn view(&self) -> Option<FrontendFxScene<'_>> {
-        FrontendFxScene::wrap(self.scene(), self.marks())
-    }
+pub(crate) fn run_tick_fx_remaining_update(
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+) {
+    tick_fx_remaining_update(net, anim, fx, frontend);
 }
 
-pub(crate) fn register_combat_fx_systems(app: &mut App) {
-    app.scoped_message::<BulletHitFx>(frame::Timeline::Live)
-        .scoped_message::<WeaponFireFx>(frame::Timeline::Live)
-        .scoped::<PresentedFireFx>(frame::Timeline::Live)
-        .scoped::<TrackerLight>(frame::Timeline::Live)
-        .scoped::<super::flame::FlameStreams>(frame::Timeline::Live)
-        .scoped::<render_fx::FxModelStaging>(frame::Timeline::Live)
-        .scoped::<crate::assemble::drawsurf::GfxGlassMeshPlan>(frame::Timeline::Live)
-        .scoped::<crate::assemble::drawsurf::GlassTable>(frame::Timeline::Live)
-        .add_systems(
-            Update,
-            (
-                boot_createfx_oneshots.in_set(frame::InMatch),
-                sync_script_fx.in_set(frame::InMatch),
-                crate::assemble::drawsurf::tess::glass::apply_glass_host.in_set(frame::InMatch),
-                tick_fx_non_dependent_update.in_set(frame::InMatch),
-            )
-                .chain()
-                .after(stamp_fx_camera_origin)
-                .in_set(net::ClientSet::Present),
-        )
-        .add_systems(
-            Update,
-            tick_fx_remaining_update
-                .after(tick_fx_non_dependent_update)
-                .after(render_anim::occupancy::missile::MissilePosesPublished)
-                .in_set(frame::InMatch)
-                .after(frame::WorkerCmdSet::ModelPose)
-                .in_set(net::ClientSet::Present),
-        )
-        .add_systems(
-            crate::assemble::StaticSunAndFx,
-            (
-                generate_fx_transaction.pipe(commit_fx_transaction),
-                super::super::motion_tracker::draw_motion_tracker,
-            )
-                .chain(),
-        )
-        .add_systems(
-            Update,
-            (
-                maintain_fire_fx.in_set(frame::InMatch),
-                drain_weapon_fire_fx.in_set(frame::InMatch),
-                super::flame::tick_flame_streams.in_set(frame::InMatch),
-                drain_bullet_hit_fx.in_set(frame::InMatch),
-                drain_pellet_fx.in_set(frame::InMatch),
-                present_tracker_light.in_set(frame::InMatch),
-                drain_tag_fx.in_set(frame::InMatch),
-            )
-                .chain()
-                .after(render_anim::occupancy::fpv_present::publish_fpv_dobj_pose)
-                .after(frame::WorkerCmdSet::ModelPose)
-                .before(boot_createfx_oneshots)
-                .in_set(ClientSet::Present),
-        )
-        .add_systems(
-            Update,
-            tick_missile_present_state
-                .in_set(frame::InMatch)
-                .in_set(ClientSet::Effects),
-        )
-        .add_observer(publish_weapon_fire)
-        .add_observer(eject_brass)
-        .add_observer(explosion)
-        .add_observer(retire_entity_bolts)
-        .scoped::<ScriptFxRows>(frame::Timeline::Live)
-        .add_systems(
-            OnEnter(frame::Timeline::Live),
-            reset_timeline_fx.after(frame::ScopeSet::Install),
-        )
-        .add_systems(
-            OnEnter(frame::Timeline::Killcam),
-            reset_timeline_fx.after(frame::ScopeSet::Install),
-        )
-        .scoped::<PendingTagFx>(frame::Timeline::Live)
-        .add_observer(play_fx)
-        .add_observer(play_fx_bullet_hit)
-        .add_observer(melee_blood);
+pub(crate) fn finish_fx_transaction(
+    tx: FxFrameTransaction,
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+) {
+    commit_fx_transaction(tx, scene, fx, frontend);
+    super::super::motion_tracker::run_draw_motion_tracker(net, audio, anim, fx, frontend);
 }
 
-#[derive(SystemParam)]
-pub(crate) struct FxRuntimeAccess<'w> {
-    catalog: Option<Res<'w, PreparedFxCatalog>>,
-    elem_infos: ResMut<'w, PreparedFxElemInfos>,
-    host: ResMut<'w, HostFxSystem>,
+#[allow(dead_code)]
+pub(crate) fn run_generate_and_commit_fx(
+    scene: &mut render_scene::RenderSceneState,
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
+) {
+    let tx = generate_fx_transaction(scene, anim, fx, frontend, assets);
+    commit_fx_transaction(tx, scene, fx, frontend);
+    super::super::motion_tracker::run_draw_motion_tracker(net, audio, anim, fx, frontend);
 }
 
-#[derive(SystemParam)]
-struct FxCombatJournal<'w> {
-    cursor: ResMut<'w, FxJournalCursor>,
-    combat: ResMut<'w, CombatFxDump>,
+pub(crate) fn run_tick_missile_present_state(
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
+) {
+    tick_missile_present_state(net, audio, anim, fx, frontend, assets);
 }
 
-#[derive(SystemParam)]
-struct WeaponSoundOutput<'w> {
-    sound_bank: Option<Res<'w, audio::SoundBank>>,
-    sounds: Option<ResMut<'w, Messages<audio::WeaponSound>>>,
-}
-
-#[derive(Resource, Default)]
-struct TrackerLight {
+#[derive(Default)]
+pub(crate) struct TrackerLight {
     owner: Option<(sim::ClientId, sim::LifeSequence, u32)>,
     bolt: Option<(u32, u16)>,
 }
 
 fn present_tracker_light(
-    presented: Res<PresentedSnapshot>,
-    local: Res<LocalPresentClient>,
-    prepared: Res<render_anim::PreparedFpv>,
-    bolts: Res<render_anim::FpvBoltTargets>,
-    runtime: FxRuntimeAccess,
-    fx_world: FxSceneAccess,
-    mut light: ResMut<TrackerLight>,
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let prepared = &anim.prepared_fpv;
+    let bolts = &anim.fpv_bolt_targets;
+    let light = &mut frontend.tracker_light;
 
     const EFFECT: &str = "misc/light_motion_tracker";
     let owner = presented.snapshot().and_then(|snapshot| {
@@ -234,7 +173,7 @@ fn present_tracker_light(
         if light.owner.is_some()
             && let Some((dobj, bone)) = light.bolt
         {
-            host.0.stop_bolted(EFFECT, dobj, bone);
+            fx.host_fx_system.0.stop_bolted(EFFECT, dobj, bone);
         }
         light.owner = owner;
         light.bolt = None;
@@ -242,17 +181,19 @@ fn present_tracker_light(
     if owner.is_none() || light.bolt.is_some() {
         return;
     }
-    let (Some(target), Some(catalog)) = (bolts.tracker_light, catalog) else {
+    let (Some(target), Some(catalog)) = (bolts.tracker_light, fx.prepared_catalog.as_ref()) else {
         return;
     };
-    elem_infos.0.sync(&catalog.0);
+    let world_scene = frontend.world_scene.as_ref();
+    let view = FrontendFxScene::wrap(world_scene, &fx.entity_marks);
+    fx.prepared_elem_infos.0.sync(&catalog.0);
     if render_fx::present::play_named_bolted_in_world(
-        &mut host.0,
+        &mut fx.host_fx_system.0,
         &catalog.0,
-        &elem_infos.0,
+        &fx.prepared_elem_infos.0,
         asset_game::FxName::engine(EFFECT),
         target,
-        fx_world.view().as_ref().map(|scene| scene as &dyn FxScene),
+        view.as_ref().map(|scene| scene as &dyn FxScene),
     )
     .and_then(PlayResult::handle)
     .is_some()
@@ -261,17 +202,16 @@ fn present_tracker_light(
     }
 }
 
-#[derive(SystemParam)]
-struct TagLaserLights<'w, 's> {
-    post_lights: ResMut<'w, HostFxPostLights>,
-    fpv_bolts: Res<'w, crate::adapters::anim::fpv_present::FpvBoltTargets>,
-    remotes: Query<'w, 's, &'static crate::adapters::anim::remote_body::RemoteFxBolts>,
-    dvars: Res<'w, LaserDvars>,
+struct TagLaserLights<'w> {
+    post_lights: &'w mut HostFxPostLights,
+    fpv_bolts: &'w crate::adapters::anim::fpv_present::FpvBoltTargets,
+    remotes: &'w crate::adapters::anim::remote_body::RemoteBodies,
+    dvars: &'w LaserDvars,
 }
 
-impl TagLaserLights<'_, '_> {
+impl TagLaserLights<'_> {
     fn queue(&mut self, view: [f32; 3]) {
-        let post_lights: &mut HostFxPostLights = &mut self.post_lights;
+        let post_lights: &mut HostFxPostLights = self.post_lights;
         let dvars = *self.dvars;
         let push = |post_lights: &mut HostFxPostLights, target: fx::FxBoltTarget, range: f32| {
             let Some(light) = fx_iw4::FxLaserRay {
@@ -295,8 +235,8 @@ impl TagLaserLights<'_, '_> {
         for target in self.fpv_bolts.laser.into_iter().flatten() {
             push(post_lights, target, dvars.range_player);
         }
-        for bolts in self.remotes.iter() {
-            if let Some(target) = bolts.laser {
+        for body in self.remotes.by_entity.values() {
+            if let Some(target) = body.bolts.laser {
                 push(post_lights, target, dvars.range);
             }
         }
@@ -308,55 +248,54 @@ impl TagLaserLights<'_, '_> {
 }
 
 fn boot_createfx_oneshots(
-    emitters: Option<Res<asset_audio::CreateFxOneshotEmitters>>,
-    runtime: FxRuntimeAccess,
-    mut cursor: ResMut<FxJournalCursor>,
-    fx_world: FxSceneAccess,
-    cgame_active: Res<GameActive>,
-    adopted: Option<Res<LastAdoptedSnapshot>>,
+    net: &net::NetState,
+    audio: &audio::AudioState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
 ) {
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
+    let emitters = audio.createfx_oneshot_emitters.as_ref();
+    let cgame_active = &net.game_active;
+    let adopted = &net.last_adopted;
 
-    if cursor.createfx_booted {
+    if fx.journal_cursor.createfx_booted {
         return;
     }
     if !cgame_active.get() {
         return;
     }
     if adopted
-        .as_ref()
-        .and_then(|a| a.next())
+        .next()
         .is_some_and(|snap| snap.meta.objectives.scripted_effects)
     {
-        cursor.createfx_booted = true;
+        fx.journal_cursor.createfx_booted = true;
         return;
     }
-    let Some(catalog) = catalog else {
+    let Some(catalog) = fx.prepared_catalog.as_ref() else {
         return;
     };
     let Some(emitters) = emitters else {
         return;
     };
-    cursor.createfx_booted = true;
-    cursor.createfx_boot_msec = Some(host.0.msec_now);
+    fx.journal_cursor.createfx_booted = true;
+    fx.journal_cursor.createfx_boot_msec = Some(fx.host_fx_system.0.msec_now);
     if emitters.0.is_empty() {
         return;
     }
-    let msec = host.0.msec_now;
-    elem_infos.0.sync(&catalog.0);
+    let msec = fx.host_fx_system.0.msec_now;
+    let view = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
+    fx.prepared_elem_infos.0.sync(&catalog.0);
     let census = boot_createfx_effects(
-        &mut host.0,
+        &mut fx.host_fx_system.0,
         &catalog.0,
-        &elem_infos.0,
+        &fx.prepared_elem_infos.0,
         &emitters.0,
         msec,
-        fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+        view.as_ref().map(|s| s as &dyn FxScene),
     );
-    cursor.createfx_miss = cursor.createfx_miss.saturating_add(census.miss_def);
+    fx.journal_cursor.createfx_miss = fx
+        .journal_cursor
+        .createfx_miss
+        .saturating_add(census.miss_def);
     for failure in &census.failed {
         diag::warn!(World, "fx: CreateFX spawn_oriented failed — {failure}");
     }
@@ -370,35 +309,28 @@ fn boot_createfx_oneshots(
 }
 
 pub(crate) fn tick_fx_non_dependent_update(
-    runtime: FxRuntimeAccess,
-    dvars: Res<FxMarkDvars>,
-    collision: Option<Res<net::ClientCollision>>,
-    camera_origin: Res<FxCameraOrigin>,
-    fx_world: FxSceneAccess,
-    mut post_lights: ResMut<HostFxPostLights>,
-    mut aliases: MessageWriter<audio::AliasCommand>,
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
 ) {
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
+    let dvars = fx.mark_dvars;
+    let collision = &net.client_collision;
+    let camera_origin = fx.camera_origin.0;
+    let aliases = &mut audio.alias_commands;
 
-    let msec = host.0.msec_now;
-    let clip_world = collision
-        .as_ref()
-        .filter(|scene| scene.0.has_world_clip())
-        .map(|scene| &scene.0);
+    let msec = fx.host_fx_system.0.msec_now;
+    let clip_world = collision.0.has_world_clip().then_some(&collision.0);
     {
         let glass_clip = clip_world.map(ClientGlassTrace);
-        host.0.glass.advance_in_world(
+        fx.host_fx_system.0.glass.advance_in_world(
             msec,
             glass_clip.as_ref().map(|g| g as &dyn fx::GlassWorldTrace),
         );
     }
     let mut shatter_fx = 0u32;
     let mut pending_fx = Vec::new();
-    for ev in host.0.glass.take_events() {
+    for ev in fx.host_fx_system.0.glass.take_events() {
         if !ev.play_oneshot {
             continue;
         }
@@ -424,30 +356,30 @@ pub(crate) fn tick_fx_non_dependent_update(
         }));
         pending_fx.push(ev);
     }
-    let Some(catalog) = catalog else {
+    let Some(catalog) = fx.prepared_catalog.as_ref() else {
         return;
     };
 
-    post_lights.queued.clear();
-    post_lights.cap_full = 0;
-    host.0.mark_receivers = MarkReceiverEnable {
+    fx.host_fx_post_lights.queued.clear();
+    fx.host_fx_post_lights.cap_full = 0;
+    fx.host_fx_system.0.mark_receivers = MarkReceiverEnable {
         fx_marks: dvars.fx_marks,
         fx_marks_ents: dvars.fx_marks_ents,
         fx_marks_smodels: dvars.fx_marks_smodels,
     };
     let _fx_update = perf::span!("fx_update", "iw4l.fx");
 
-    elem_infos.0.sync(&catalog.0);
+    fx.prepared_elem_infos.0.sync(&catalog.0);
+    let world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
+    let scene = world.as_ref().map(|s| s as &dyn FxScene);
     if !pending_fx.is_empty() {
-        let world = fx_world.view();
-        let scene = world.as_ref().map(|s| s as &dyn FxScene);
         for ev in pending_fx {
             let axis = axis_from_hit_normal(ev.normal);
             let name = glass_shatter_fx_name(ev.landing);
             let spawned = play_named_oriented_in_world(
-                &mut host.0,
+                &mut fx.host_fx_system.0,
                 &catalog.0,
-                &elem_infos.0,
+                &fx.prepared_elem_infos.0,
                 asset_game::FxName::engine(name),
                 ev.origin,
                 axis,
@@ -457,9 +389,9 @@ pub(crate) fn tick_fx_non_dependent_update(
                 && let Some(fallback) = glass_shatter_fx_fallback(ev.landing)
             {
                 let _ = play_named_oriented_in_world(
-                    &mut host.0,
+                    &mut fx.host_fx_system.0,
                     &catalog.0,
-                    &elem_infos.0,
+                    &fx.prepared_elem_infos.0,
                     asset_game::FxName::engine(fallback),
                     ev.origin,
                     axis,
@@ -469,13 +401,13 @@ pub(crate) fn tick_fx_non_dependent_update(
         }
     }
     tick_fx_non_dependent(
-        &mut host.0,
+        &mut fx.host_fx_system.0,
         &catalog.0,
-        &elem_infos.0,
+        &fx.prepared_elem_infos.0,
         msec,
-        camera_origin.0,
+        camera_origin,
         clip_world,
-        fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+        scene,
     );
 }
 
@@ -517,223 +449,184 @@ impl fx::GlassWorldTrace for ClientGlassTrace<'_> {
 }
 
 pub(crate) fn tick_fx_remaining_update(
-    runtime: FxRuntimeAccess,
-    collision: Option<Res<net::ClientCollision>>,
-    camera_origin: Res<FxCameraOrigin>,
-    fx_world: FxSceneAccess,
-    dobj_poses: Option<Res<crate::adapters::anim::dobj_pose::HostDObjPoseFrame>>,
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
 ) {
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
-
-    let msec = host.0.msec_now;
-    let Some(catalog) = catalog else {
+    let msec = fx.host_fx_system.0.msec_now;
+    let Some(catalog) = fx.prepared_catalog.as_ref() else {
         return;
     };
     let _fx_update = perf::span!("fx_update", "iw4l.fx");
-    let clip_world = collision
-        .as_ref()
-        .filter(|scene| scene.0.has_world_clip())
-        .map(|scene| &scene.0);
-    host.0.refresh_bolt_poses(|dobj, bone| {
-        dobj_poses
-            .as_deref()
-            .and_then(|poses| poses.resolve_live_bolt(dobj, bone))
-    });
-    elem_infos.0.sync(&catalog.0);
+    let clip_world = net.client_collision.0.has_world_clip().then_some(&net.client_collision.0);
+    let dobj_poses = &anim.host_dobj_pose_frame;
+    fx.host_fx_system
+        .0
+        .refresh_bolt_poses(|dobj, bone| dobj_poses.resolve_live_bolt(dobj, bone));
+    fx.prepared_elem_infos.0.sync(&catalog.0);
+    let view = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
     tick_fx_remaining(
-        &mut host.0,
+        &mut fx.host_fx_system.0,
         &catalog.0,
-        &elem_infos.0,
+        &fx.prepared_elem_infos.0,
         msec,
-        camera_origin.0,
+        fx.camera_origin.0,
         clip_world,
-        fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+        view.as_ref().map(|s| s as &dyn FxScene),
     );
-    perf::counter!("fx_elem_live", "iw4l.fx", f64::from(host.0.elem_live_count));
+    perf::counter!(
+        "fx_elem_live",
+        "iw4l.fx",
+        f64::from(fx.host_fx_system.0.elem_live_count)
+    );
     perf::counter!(
         "fx_elem_alloc_fail",
         "iw4l.fx",
-        f64::from(host.0.elem_alloc_failures)
+        f64::from(fx.host_fx_system.0.elem_alloc_failures)
     );
 }
 
-#[derive(SystemParam)]
 struct FxPresentEnv<'w> {
-    outdoor: Option<Res<'w, MapOutdoor>>,
-    dlights: ResMut<'w, HostFxDlights>,
-    post_lights: ResMut<'w, HostFxPostLights>,
-    models: Option<Res<'w, PreparedFxModels>>,
-    model_geometry: Option<Res<'w, render_fx::PreparedFxModelGeometry>>,
-    atlas: Option<Res<'w, WorldModelLightingAtlas>>,
-    atpoint: Res<'w, render_scene::DynAtPointLookup>,
-    lod_skinned: Res<'w, LodRampSkinnedDvar>,
-    staged_models: ResMut<'w, render_fx::FxModelStaging>,
+    outdoor: Option<&'w MapOutdoor>,
+    dlights: &'w mut HostFxDlights,
+    post_lights: &'w mut HostFxPostLights,
+    models: Option<&'w PreparedFxModels>,
+    model_geometry: Option<&'w render_fx::PreparedFxModelGeometry>,
+    atlas: Option<&'w WorldModelLightingAtlas>,
+    atpoint: &'w render_scene::DynAtPointLookup,
+    lod_skinned: &'w LodRampSkinnedDvar,
+    staged_models: &'w mut render_fx::FxModelStaging,
 }
 
-#[derive(SystemParam)]
-struct EntityMarkGeneration<'w, 's> {
-    models: Option<Res<'w, asset_world::MapXModelSceneCatalog>>,
-    owners: Query<
-        'w,
-        's,
-        (
-            &'static crate::prepare::scene::world::WorldScriptModelInstance,
-            &'static Transform,
-            &'static Visibility,
-        ),
-    >,
-    xanims: Option<Res<'w, assets::PreparedXAnims>>,
-}
-
-impl EntityMarkGeneration<'_, '_> {
-    fn generate(&self, host: &mut FxSystemHost, fx_world: &FxSceneAccess) {
-        if let (Some(scene), Some(models)) = (fx_world.scene(), self.models.as_deref()) {
-            super::entity_mark::generate(
-                host,
-                scene,
-                fx_world.marks(),
-                &self.owners,
-                self.xanims.as_deref(),
-                models,
-            );
-        }
-    }
-}
-
-#[derive(SystemParam)]
-struct FxFrameGenerator<'w> {
-    host: ResMut<'w, HostFxSystem>,
-    catalog: Option<Res<'w, PreparedFxCatalog>>,
-    dvars: Res<'w, FxMarkDvars>,
-    scene_view: Option<Res<'w, crate::prepare::scene::view_parms::PreparedSceneView>>,
-    tracers: ResMut<'w, TracerWorld>,
-}
-
-impl FxFrameGenerator<'_> {
-    fn generate(
-        &mut self,
-        cam_q: Query<&Transform, With<FlyCamera>>,
-        fx_world: FxSceneAccess,
-        lasers: &mut TagLaserLights,
-        marks: &EntityMarkGeneration,
-    ) -> FxFrameTransaction {
-        let present_span = perf::span!("fx_present", "iw4l.fx");
-        let Some(catalog) = self.catalog.as_ref() else {
-            return FxFrameTransaction {
-                outcome: FxFrameOutcome::Unavailable(FxUnavailableCause::CatalogAbsent),
-                _present_span: present_span,
-            };
-        };
-        let cam_tf = cam_q.iter().next().copied().unwrap_or(Transform::IDENTITY);
-        lasers.queue(cam_tf.translation.to_array());
-        self.host.0.generate_world_mark_verts();
-        marks.generate(&mut self.host.0, &fx_world);
-
-        restamp_missing_packed_lighting(
-            &mut self.host.0,
-            fx_world.view().as_ref().map(|s| s as &dyn FxScene),
-        );
-        let frustum_planes = self
-            .scene_view
-            .as_ref()
-            .map(|view| view.frustum_planes.to_vec())
-            .unwrap_or(Vec::new());
-        let (out, verts_gaps) = build_fx_verts(
-            &mut self.host.0,
-            &catalog.0,
-            FxDrawCull {
-                elem_draw: self.dvars.fx_cull_elem_draw,
-                planes: &frustum_planes,
-            },
-            cam_tf.translation.to_array(),
-        );
-        for def_index in &verts_gaps.lighting_frac_def_indices {
-            diag::warn_once!(
-                World,
-                "elem {def_index} authored lightingFrac with no light grid",
-                def_index = *def_index
-            );
-        }
-        let mut vis_write = self.host.0.vis_blocker_write;
-        let mut vis_read = self.host.0.vis_blocker_read;
-        fx_iw4::vis_blocker_generate_verts(&mut vis_write, &mut vis_read);
-        self.host.0.vis_blocker_write = vis_write;
-        self.host.0.vis_blocker_read = vis_read;
-        tick_tracer_beams(&mut self.tracers, FxMsec(self.host.0.msec_now));
-
-        FxFrameTransaction {
-            outcome: FxFrameOutcome::Generated(FxGeneratedFrame {
-                out,
-                verts_gaps,
-                mark_mesh: self.host.0.last_mark_mesh.take(),
-                post_lights: lasers.take(),
-                tracers: std::mem::take(&mut *self.tracers),
-                cam_tf,
-                frustum_planes,
-                clip_from_world: self
-                    .scene_view
-                    .as_ref()
-                    .map(|view| view.clip_from_world.to_cols_array()),
-                tan_half_fov: self
-                    .scene_view
-                    .as_ref()
-                    .map(|view| tan_half_fov_from_clip(view.clip_from_view)),
-                world_present: fx_world.scene().is_some_and(|scene| scene.spawned),
-            }),
-            _present_span: present_span,
-        }
-    }
-}
-
-fn generate_fx_transaction(
-    _main_thread: bevy::ecs::system::NonSendMarker,
-    cam_q: Query<&Transform, With<FlyCamera>>,
-    fx_world: FxSceneAccess,
-    mut lasers: TagLaserLights,
-    marks: EntityMarkGeneration,
-    mut generator: FxFrameGenerator,
+pub(crate) fn generate_fx_transaction(
+    scene: &render_scene::RenderSceneState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) -> FxFrameTransaction {
-    generator.generate(cam_q, fx_world, &mut lasers, &marks)
+    let present_span = perf::span!("fx_present", "iw4l.fx");
+    let Some(catalog) = fx.prepared_catalog.as_ref() else {
+        return FxFrameTransaction {
+            outcome: FxFrameOutcome::Unavailable(FxUnavailableCause::CatalogAbsent),
+            _present_span: present_span,
+        };
+    };
+    let cam_tf = scene
+        .active_camera
+        .host_pose()
+        .unwrap_or(LocalPose::IDENTITY);
+    let mut lasers = TagLaserLights {
+        post_lights: &mut fx.host_fx_post_lights,
+        fpv_bolts: &anim.fpv_bolt_targets,
+        remotes: &anim.remote_bodies,
+        dvars: &fx.laser_dvars,
+    };
+    lasers.queue(cam_tf.translation.to_array());
+    fx.host_fx_system.0.generate_world_mark_verts();
+    if let (Some(world_scene), Some(models)) = (
+        frontend.world_scene.as_ref(),
+        frontend.prepared_scene_models.as_ref().map(|p| &p.0),
+    ) {
+        super::entity_mark::generate(
+            &mut fx.host_fx_system.0,
+            world_scene,
+            &fx.entity_marks,
+            &scene.script_models,
+            assets.models.map(|state| &state.animations),
+            models,
+        );
+    }
+
+    let fx_world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
+    restamp_missing_packed_lighting(
+        &mut fx.host_fx_system.0,
+        fx_world.as_ref().map(|s| s as &dyn FxScene),
+    );
+    let scene_view = &scene.prepared_scene_view;
+    let frustum_planes = scene_view.frustum_planes.to_vec();
+    let (out, verts_gaps) = build_fx_verts(
+        &mut fx.host_fx_system.0,
+        &catalog.0,
+        FxDrawCull {
+            elem_draw: fx.mark_dvars.fx_cull_elem_draw,
+            planes: &frustum_planes,
+        },
+        cam_tf.translation.to_array(),
+    );
+    for def_index in &verts_gaps.lighting_frac_def_indices {
+        diag::warn_once!(
+            World,
+            "elem {def_index} authored lightingFrac with no light grid",
+            def_index = *def_index
+        );
+    }
+    let mut vis_write = fx.host_fx_system.0.vis_blocker_write;
+    let mut vis_read = fx.host_fx_system.0.vis_blocker_read;
+    fx_iw4::vis_blocker_generate_verts(&mut vis_write, &mut vis_read);
+    fx.host_fx_system.0.vis_blocker_write = vis_write;
+    fx.host_fx_system.0.vis_blocker_read = vis_read;
+    tick_tracer_beams(&mut fx.tracer_world, FxMsec(fx.host_fx_system.0.msec_now));
+
+    FxFrameTransaction {
+        outcome: FxFrameOutcome::Generated(FxGeneratedFrame {
+            out,
+            verts_gaps,
+            mark_mesh: fx.host_fx_system.0.last_mark_mesh.take(),
+            post_lights: lasers.take(),
+            tracers: std::mem::take(&mut fx.tracer_world),
+            cam_tf,
+            frustum_planes,
+            clip_from_world: Some(scene_view.clip_from_world.to_cols_array()),
+            tan_half_fov: Some(tan_half_fov_from_clip(scene_view.clip_from_view)),
+            world_present: frontend.world_scene.as_ref().is_some_and(|s| s.spawned),
+        }),
+        _present_span: present_span,
+    }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn commit_fx_transaction(
-    In(transaction): In<FxFrameTransaction>,
-    mut host: ResMut<HostFxSystem>,
-    catalog: Option<Res<PreparedFxCatalog>>,
-    color_images: Res<FxWorldColorImages>,
-    runtime: Res<MaterialGeneration>,
-    scene: Option<Res<WorldScene>>,
-    journal: FxCombatJournal,
-    mut plan: ResMut<FxCodeMeshPlan>,
-    mut spark_plan: ResMut<FxParticleCloudPlan>,
-    mut mark_plan: ResMut<GfxMarkMeshPlan>,
-    mut model_plan: ResMut<FxModelDrawPlan>,
-    mut dump_req: ResMut<FxDumpRequest>,
-    (mut tracer_world, flames): (ResMut<TracerWorld>, Res<super::flame::FlameStreams>),
-    mut env: FxPresentEnv,
-    lighting_cache: Option<Res<WorldModelLightingCache>>,
-    mut lighting_requests: ResMut<ModelLightingRequests>,
+    transaction: FxFrameTransaction,
+    scene: &mut render_scene::RenderSceneState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
 ) {
-    let FxCombatJournal {
-        mut cursor,
-        mut combat,
-    } = journal;
+    let host = &mut fx.host_fx_system;
+    let catalog = fx.prepared_catalog.as_ref();
+    let color_images = &fx.world_color_images;
+    let runtime = &frontend.material_generation;
+    let world_scene = frontend.world_scene.as_ref();
+    let cursor = &mut fx.journal_cursor;
+    let combat = &mut fx.combat_fx_dump;
+    let plan = &mut fx.code_mesh_plan;
+    let spark_plan = &mut fx.particle_cloud_plan;
+    let mark_plan = &mut fx.mark_mesh_plan;
+    let model_plan = &mut fx.model_draw_plan;
+    let dump_req = &mut fx.dump_request;
+    let tracer_world = &mut fx.tracer_world;
+    let flames = &frontend.flame_streams;
+    let mut env = FxPresentEnv {
+        outdoor: frontend.map_outdoor.as_ref(),
+        dlights: &mut fx.host_fx_dlights,
+        post_lights: &mut fx.host_fx_post_lights,
+        models: fx.prepared_models.as_ref(),
+        model_geometry: fx.prepared_model_geometry.as_ref(),
+        atlas: scene.model_lighting_atlas.as_ref(),
+        atpoint: &scene.dyn_atpoint_lookup,
+        lod_skinned: &scene.lod_ramp_skinned_dvar,
+        staged_models: &mut fx.model_staging,
+    };
+    let lighting_cache = frontend.world_model_lighting_cache.as_ref();
+    let lighting_requests = &mut scene.model_lighting_requests;
 
     let FxFrameTransaction {
         outcome,
         _present_span,
     } = transaction;
-    clear_fx_owned_plans(&mut plan, &mut spark_plan, &mut mark_plan);
+    clear_fx_owned_plans(plan, spark_plan, mark_plan);
     env.staged_models.0.clear();
-    if let Some(prepared) = &env.model_geometry {
+    if let Some(prepared) = env.model_geometry {
         env.staged_models.0.use_prepared(prepared);
     } else {
         env.staged_models.0 = FxModelDrawPlan::default();
@@ -750,8 +643,8 @@ fn commit_fx_transaction(
         FxFrameOutcome::Generated(generated) => generated,
         FxFrameOutcome::Unavailable(FxUnavailableCause::CatalogAbsent) => {
             host.0.last_mark_mesh = None;
-            fill_mark_mesh_plan(&mut host.0, None, &mut mark_plan, &runtime);
-            publish_empty_fx_owned_plans(&mut plan, &mut spark_plan);
+            fill_mark_mesh_plan(&mut host.0, None, mark_plan, runtime);
+            publish_empty_fx_owned_plans(plan, spark_plan);
             return;
         }
     };
@@ -769,21 +662,21 @@ fn commit_fx_transaction(
     } = generated;
     let Some(catalog) = catalog else {
         *tracer_world = tracers;
-        fill_mark_mesh_plan(&mut host.0, None, &mut mark_plan, &runtime);
-        publish_empty_fx_owned_plans(&mut plan, &mut spark_plan);
+        fill_mark_mesh_plan(&mut host.0, None, mark_plan, runtime);
+        publish_empty_fx_owned_plans(plan, spark_plan);
         return;
     };
     let mut zero_half = 0u32;
 
-    fill_mark_mesh_plan(&mut host.0, mark_mesh, &mut mark_plan, &runtime);
+    fill_mark_mesh_plan(&mut host.0, mark_mesh, mark_plan, runtime);
     let planes = frustum_planes.as_slice();
     env.fill_model_plan(
         &out.models,
-        scene.as_deref(),
+        world_scene,
         cam_tf.translation,
         planes,
-        lighting_cache.as_deref(),
-        &mut lighting_requests,
+        lighting_cache,
+        lighting_requests,
     );
     model_plan.publish_rebuild(&mut env.staged_models.0);
     let spot_cone = lighting_iw4::SpotLightConeDvars::register_defaults();
@@ -831,7 +724,7 @@ fn commit_fx_transaction(
         };
         match code_mesh_bind(light.material_name, &color_images, &runtime) {
             FxCodeMeshBind::Skip(cause) => {
-                count_fx_present_skip(&mut cursor, cause);
+                count_fx_present_skip(cursor, cause);
                 env.post_lights.miss_material = env.post_lights.miss_material.saturating_add(1);
                 continue;
             }
@@ -877,7 +770,7 @@ fn commit_fx_transaction(
     let cam_fwd = cam_tf.forward();
     for ((asset_id, viewmodel), sprites) in &batches {
         match code_mesh_bind_asset(*asset_id, &color_images, &runtime) {
-            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(&mut cursor, cause),
+            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(cursor, cause),
             FxCodeMeshBind::Ready {
                 color,
                 sort_key,
@@ -912,7 +805,7 @@ fn commit_fx_transaction(
                     let dist = delta.length();
                     dist_min = dist_min.min(dist);
                     dist_max = dist_max.max(dist);
-                    if delta.dot(*cam_fwd) > 0.0 {
+                    if delta.dot(cam_fwd) > 0.0 {
                         in_front = in_front.saturating_add(1);
                     } else {
                         behind = behind.saturating_add(1);
@@ -935,7 +828,7 @@ fn commit_fx_transaction(
             continue;
         };
         match code_mesh_bind_asset(asset_id, &color_images, &runtime) {
-            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(&mut cursor, cause),
+            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(cursor, cause),
             FxCodeMeshBind::Ready {
                 color,
                 sort_key,
@@ -1018,8 +911,8 @@ fn commit_fx_transaction(
         &cam_tf,
         clip_from_world,
         tan_half_fov,
-        &mut plan,
-        &mut combat,
+        plan,
+        combat,
         |asset_id| {
             let has_color = color_images.colors_by_asset.contains_key(&asset_id);
             let binding = code_mesh_bind_asset(asset_id, &color_images, &runtime);
@@ -1027,7 +920,7 @@ fn commit_fx_transaction(
         },
     );
     *tracer_world = tracers;
-    flames.present(&cam_tf, &color_images, &runtime, host.0.msec_now, &mut plan);
+    flames.present(&cam_tf, &color_images, &runtime, host.0.msec_now, plan);
 
     let mut spark_drawn = 0usize;
     for spark in &out.spark_clouds {
@@ -1037,7 +930,7 @@ fn commit_fx_transaction(
             continue;
         };
         match code_mesh_bind_asset(asset_id, &color_images, &runtime) {
-            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(&mut cursor, cause),
+            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(cursor, cause),
             FxCodeMeshBind::Ready {
                 color,
                 sort_key,
@@ -1055,7 +948,7 @@ fn commit_fx_transaction(
             continue;
         };
         match code_mesh_bind_asset(asset_id, &color_images, &runtime) {
-            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(&mut cursor, cause),
+            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(cursor, cause),
             FxCodeMeshBind::Ready {
                 color,
                 sort_key,
@@ -1078,7 +971,7 @@ fn commit_fx_transaction(
             continue;
         };
         match code_mesh_bind_asset(asset_id, &color_images, &runtime) {
-            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(&mut cursor, cause),
+            FxCodeMeshBind::Skip(cause) => count_fx_present_skip(cursor, cause),
             FxCodeMeshBind::Ready {
                 color,
                 sort_key,
@@ -1219,7 +1112,7 @@ fn commit_fx_transaction(
             &out,
             &batches,
             cam_origin,
-            *cam_fwd,
+            cam_fwd,
             dump_req.radius,
             &spark_plan,
             env.outdoor.as_ref().and_then(|o| o.image).map(|id| id.0),
@@ -1230,7 +1123,7 @@ fn commit_fx_transaction(
             &out.sprites,
             &out.spark_clouds,
             cam_origin,
-            *cam_fwd,
+            cam_fwd,
             dump_req.radius,
         );
         cursor.draw_logged = true;
@@ -1248,9 +1141,9 @@ impl FxPresentEnv<'_> {
         cache: Option<&WorldModelLightingCache>,
         lighting_requests: &mut ModelLightingRequests,
     ) {
-        let models = self.models.as_deref().map(|prepared| &prepared.0);
-        let atlas = self.atlas.as_deref();
-        let atpoint: &render_scene::DynAtPointLookup = &self.atpoint;
+        let models = self.models.map(|prepared| &prepared.0);
+        let atlas = self.atlas;
+        let atpoint: &render_scene::DynAtPointLookup = self.atpoint;
         let lod_ramp = self.lod_skinned.args();
         let plan = &mut self.staged_models.0;
         plan.generated = u32::try_from(instances.len()).unwrap_or(u32::MAX);
@@ -1262,10 +1155,10 @@ impl FxPresentEnv<'_> {
             return;
         };
         let scene_atlas = scene.and_then(|world| {
-            Some(WorldModelLightingAtlas {
+            Some(WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue {
                 image: world.model_lighting_image.clone()?,
                 dims: world.model_lighting_dims?,
-            })
+            }))
         });
         let Some(_) = atlas.or(scene_atlas.as_ref()) else {
             plan.skipped_no_lighting = plan.generated;
@@ -1750,7 +1643,7 @@ pub(crate) enum FxPresentSkip {
 
 pub(crate) enum FxCodeMeshBind {
     Ready {
-        color: Option<Handle<Image>>,
+        color: Option<TextureHandle>,
         sort_key: u8,
         ordinal: u32,
     },
@@ -1980,31 +1873,31 @@ fn runtime_material_for_bind<'a>(
     catalog.material_for_name(bind)
 }
 
-fn sprite_transform(sprite: &FxSpriteInstance, cam: &Transform) -> Transform {
+fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
     let spin = Quat::from_rotation_z(sprite.rotation_rad);
     if sprite.elem_type == 0 {
-        Transform {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(sprite.origin),
             rotation: cam.rotation * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        }
+        })
     } else if sprite.elem_type == 2 {
         let origin = tail_anchor_origin(sprite.origin, sprite.vel_dir, sprite.size1);
         let cam_o = cam.translation.to_array();
         let Some(axes) = tail_sprite_axes(sprite.vel_dir, cam_o, origin) else {
-            return Transform {
+            return LocalPose(frame::pose::LocalPoseValue {
                 translation: Vec3::from_array(origin),
                 rotation: cam.rotation,
                 scale: Vec3::ZERO,
-            };
+            });
         };
 
         let right = Vec3::from_array(axes[0]).normalize_or_zero();
         let up = Vec3::from_array(axes[1]).normalize_or_zero();
         let forward = Vec3::from_array(axes[2]).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        Transform {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_mat3(&mat) * spin,
             scale: Vec3::new(
@@ -2012,63 +1905,55 @@ fn sprite_transform(sprite: &FxSpriteInstance, cam: &Transform) -> Transform {
                 tail_sprite_full_extent(sprite.size1),
                 1.0,
             ),
-        }
+        })
     } else {
         let right = Vec3::from_array(sprite.axis[1]).normalize_or_zero();
         let up = Vec3::from_array(sprite.axis[2]).normalize_or_zero();
         let forward = right.cross(up).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        Transform {
+        LocalPose(frame::pose::LocalPoseValue {
             translation: Vec3::from_array(sprite.origin),
             rotation: Quat::from_mat3(&mat) * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        }
+        })
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn publish_weapon_fire(
-    fire: On<net::EntityWeaponFire>,
-    mut pending: MessageWriter<WeaponFireFx>,
-    identities: Query<&CEntity>,
-    local: Res<LocalPresentClient>,
-    presented: Res<PresentedSnapshot>,
-    (view, settings): (Res<ViewSubject>, Res<frame::GameSettings>),
-    weapons: Option<Res<PreparedWeapons>>,
-    sound_output: WeaponSoundOutput,
-    prediction: Res<ClientPredictionState>,
-    mut flames: Option<ResMut<Messages<audio::FlameFire>>>,
-    journal: FxCombatJournal,
-    (players, mut demand): (
-        Query<(), With<render_anim::RemoteFxBolts>>,
-        ResMut<render_anim::ScriptModelBoltDemand>,
-    ),
+pub fn on_weapon_fire(
+    fire: &net::EntityWeaponFire,
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let FxCombatJournal {
-        mut cursor,
-        mut combat,
-    } = journal;
-    let WeaponSoundOutput {
-        sound_bank,
-        mut sounds,
-    } = sound_output;
+    let cursor = &mut fx.journal_cursor;
+    let combat = &mut fx.combat_fx_dump;
+    let sound_bank = audio.sound_bank.as_ref();
+    let slots = &net.centity_slots;
+    let local = &net.local_present_client;
+    let presented = &net.presented;
+    let view = &frame.view_subject;
+    let settings = &frame.settings;
+    let prediction = &net.client_prediction;
+    let players = &anim.remote_bodies;
+    let demand = &mut anim.script_model_bolt_demand;
 
-    let weapons = weapons.as_deref().map(|weapons| weapons.bound());
+    let weapons = assets.weapons.map(|weapons| weapons.bound());
     if fire.event.payload.event_parm >= 0
-        && !players.contains(fire.entity)
+        && !players.by_entity.contains_key(&fire.entity)
         && let Ok(entnum) = u16::try_from(fire.event.payload.number)
     {
         demand.insert(entnum);
     }
-    pending.write(WeaponFireFx(*fire));
+    frontend.weapon_fire_fx.write(WeaponFireFx(*fire));
     let eyes = match *view {
-        ViewSubject::Seat {
+        ViewSubject(frame::ViewSubjectValue::Seat {
             focus: Some(focus), ..
-        } => i32::try_from(focus).unwrap_or(0),
+        }) => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let player = if view.in_killcam() {
@@ -2083,30 +1968,25 @@ fn publish_weapon_fire(
         eyes_entity_num: eyes,
         other_flags: player.map_or(0, |ps| ps.other_flags),
         rendering_third_person: crate::adapters::anim::third_person::presented_is_third_person(
-            &presented,
+            presented,
             local.0,
             view.in_killcam(),
             settings.third_person,
         ),
     };
-    let player_view = identities
-        .get(fire.entity)
-        .ok()
-        .is_some_and(|identity| gate.skip_self_fpv(identity.number()));
-    if let (Some(flames), Some(weapons), Some(bank)) = (
-        flames.as_deref_mut(),
-        weapons.as_ref(),
-        sound_bank.as_deref(),
-    ) && weapons
-        .registry()
-        .weapon_sound_alias(
-            fire.event.payload.weapon,
-            asset_game::WeaponSoundSlot::FireStart,
-            &bank.0,
-        )
-        .is_some()
+    let identity = slots.get_id(fire.entity).map(|entry| entry.identity);
+    let player_view = identity.is_some_and(|identity| gate.skip_self_fpv(identity.number()));
+    if let (Some(weapons), Some(bank)) = (weapons.as_ref(), sound_bank)
+        && weapons
+            .registry()
+            .weapon_sound_alias(
+                fire.event.payload.weapon,
+                asset_game::WeaponSoundSlot::FireStart,
+                &bank.0,
+            )
+            .is_some()
     {
-        flames.write(audio::FlameFire {
+        audio.flame_fires.write(audio::FlameFire {
             entity: fire.entity,
             weapon: fire.event.payload.weapon,
             player_view,
@@ -2114,9 +1994,9 @@ fn publish_weapon_fire(
         });
     }
     let last_shot = is_weapon_fire_last_shot_event(fire.event.event);
-    let alias = identities.get(fire.entity).ok().and_then(|_| {
+    let alias = identity.and_then(|_| {
         let weapons = weapons.as_ref()?;
-        let bank = sound_bank.as_deref()?;
+        let bank = sound_bank?;
         let weapon = fire.event.payload.weapon;
         audio::select_cg_fire_alias(
             last_shot,
@@ -2144,7 +2024,7 @@ fn publish_weapon_fire(
         )
         .map(|alias| (alias, player_view))
     });
-    if let (Some((alias, player_view)), Some(sounds)) = (alias, sounds.as_deref_mut()) {
+    if let Some((alias, player_view)) = alias {
         if audio::audio_diagnostics_enabled() {
             audio::emit_audio_diagnostic(format!(
                 "audio diag: fire producer weapon={} alias={alias} player_view={player_view} event={:?}",
@@ -2178,7 +2058,7 @@ fn publish_weapon_fire(
         }) else {
             return;
         };
-        sounds.write(audio::WeaponSound {
+        audio.weapon_sounds.write(audio::WeaponSound {
             event: Some(audio::AudioEvent::from_entity(fire.entity, &fire.event, 0)),
             namespace: sound_namespace,
             alias: alias.to_owned(),
@@ -2198,53 +2078,48 @@ fn publish_weapon_fire(
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn drain_weapon_fire_fx(
-    mut pending: MessageReader<WeaponFireFx>,
-    identities: Query<&CEntity>,
-    world_bolts: Query<(
-        &net::CEntityRuntime,
-        &crate::adapters::anim::remote_body::RemoteFxBolts,
-    )>,
-    fpv_bolts: Res<crate::adapters::anim::fpv_present::FpvBoltTargets>,
-    (local, mut occurrences): (Res<LocalPresentClient>, ResMut<PresentedFireFx>),
-    presented: Res<PresentedSnapshot>,
-    view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
-    weapons: Option<Res<PreparedWeapons>>,
-    runtime: FxRuntimeAccess,
-    journal: FxCombatJournal,
-    (mut ping_bus, mut flames): (
-        ResMut<WeaponFirePingBus>,
-        ResMut<super::flame::FlameStreams>,
-    ),
-    fx_world: FxSceneAccess,
-    poses: Option<Res<crate::adapters::anim::dobj_pose::HostDObjPoseFrame>>,
+    frame: &frame::FrameState,
+    net: &mut net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let FxCombatJournal {
-        mut cursor,
-        mut combat,
-    } = journal;
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
+    let slots = &net.centity_slots;
+    let remote_bodies = &anim.remote_bodies;
+    let fpv_bolts = &anim.fpv_bolt_targets;
+    let local = &net.local_present_client;
+    let presented = &net.presented;
+    let view = &frame.view_subject;
+    let settings = &frame.settings;
+    let poses = &anim.host_dobj_pose_frame;
+    let ping_bus = &mut net.weapon_fire_ping_bus;
+    let flames = &mut frontend.flame_streams;
+    let world_scene = frontend.world_scene.as_ref();
+    let fx_world = FrontendFxScene::wrap(world_scene, &fx.entity_marks);
+    let cursor = &mut fx.journal_cursor;
+    let combat = &mut fx.combat_fx_dump;
+    let catalog = fx.prepared_catalog.as_ref();
+    let elem_infos = &mut fx.prepared_elem_infos;
+    let host = &mut fx.host_fx_system;
+    let occurrences = &mut fx.presented_fire_fx;
 
-    let (view, settings) = view_settings;
-    for fire in pending.read().map(|record| record.0) {
-        let weapons = weapons.as_deref().map(|weapons| weapons.bound());
+    for fire in frontend
+        .weapon_fire_fx
+        .read(&mut frontend.weapon_fire_fx_cursor)
+        .map(|record| record.0)
+    {
+        let weapons = assets.weapons.map(|weapons| weapons.bound());
         let msec = host.0.msec_now;
         let combat_fx = weapons
             .as_ref()
             .and_then(|weapons| weapons.registry().combat_fx_of(fire.event.payload.weapon));
 
         let eyes = match *view {
-            ViewSubject::Seat {
+            ViewSubject(frame::ViewSubjectValue::Seat {
                 focus: Some(focus), ..
-            } => i32::try_from(focus).unwrap_or(0),
+            }) => i32::try_from(focus).unwrap_or(0),
             _ => i32::try_from(local.0.0).unwrap_or(0),
         };
         let gate = PlayerDrawGate {
@@ -2254,16 +2129,15 @@ fn drain_weapon_fire_fx(
                 .map(|ps| ps.other_flags)
                 .unwrap_or(0),
             rendering_third_person: crate::adapters::anim::third_person::presented_is_third_person(
-                &presented,
+                presented,
                 local.0,
                 view.in_killcam(),
                 settings.third_person,
             ),
         };
-        let player_view = identities
-            .get(fire.entity)
-            .ok()
-            .is_some_and(|identity| gate.skip_self_fpv(identity.number()));
+        let player_view = slots
+            .get_id(fire.entity)
+            .is_some_and(|entry| gate.skip_self_fpv(entry.identity.number()));
         combat.last_fire_player_view = Some(i64::from(player_view));
         if let Some(stream) = weapons.as_ref().and_then(|weapons| {
             weapons
@@ -2288,15 +2162,17 @@ fn drain_weapon_fire_fx(
         combat.last_muzzle_name = muzzle_name.map(|n| n.name.to_owned());
 
         let hand = usize::from(is_left_hand_fire_event(fire.event.event));
-        let remote_bolts = world_bolts
-            .get(fire.entity)
-            .ok()
-            .filter(|(runtime, _)| runtime.in_next_snap())
-            .map(|(_, bolts)| bolts);
+        let in_next_snap = slots
+            .get_id(fire.entity)
+            .is_some_and(|entry| entry.runtime.in_next_snap());
+        let remote_bolts = in_next_snap
+            .then(|| remote_bodies.by_entity.get(&fire.entity))
+            .flatten()
+            .map(|body| &body.bolts);
         let script_bolt = || {
             let entnum = u32::try_from(fire.event.payload.number).ok()?;
             let bone = u16::try_from(fire.event.payload.event_parm).ok()?;
-            let resolved = poses.as_deref()?.resolve_live_bolt(entnum, bone)?;
+            let resolved = poses.resolve_live_bolt(entnum, bone)?;
             Some(fx::FxBoltTarget {
                 dobj: entnum,
                 bone,
@@ -2306,7 +2182,9 @@ fn drain_weapon_fire_fx(
         };
         let flash_target = if player_view {
             fpv_bolts.flash[hand]
-        } else if world_bolts.contains(fire.entity) {
+        } else if slots.contains_id(fire.entity)
+            && remote_bodies.by_entity.contains_key(&fire.entity)
+        {
             remote_bolts.and_then(|bolts| bolts.flash)
         } else {
             script_bolt()
@@ -2316,7 +2194,7 @@ fn drain_weapon_fire_fx(
         } else {
             remote_bolts.and_then(|bolts| bolts.brass)
         };
-        if let Some(catalog) = catalog.as_deref() {
+        if let Some(catalog) = catalog {
             elem_infos.0.sync(&catalog.0);
             let mut muzzle_played = cursor.muzzle_played;
             let mut muzzle_gap = cursor.muzzle_gap;
@@ -2331,7 +2209,7 @@ fn drain_weapon_fire_fx(
                         muzzle_name,
                         flash_target,
                         &mut muzzle_played,
-                        fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+                        fx_world.as_ref().map(|s| s as &dyn FxScene),
                     );
                     if matches!(outcome, FireFxOutcome::Created(_)) {
                         cursor.muzzle_bolted = cursor.muzzle_bolted.saturating_add(1);
@@ -2368,9 +2246,9 @@ fn drain_weapon_fire_fx(
                             &mut host.0,
                             &catalog.0,
                             &mut elem_infos.0,
-                            &mut cursor,
-                            &mut combat,
-                            fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+                            cursor,
+                            combat,
+                            fx_world.as_ref().map(|s| s as &dyn FxScene),
                         )
                     },
                 );
@@ -2406,51 +2284,39 @@ fn drain_weapon_fire_fx(
                 origin_xy: [fire.event.payload.origin[0], fire.event.payload.origin[1]],
             });
         }
-        log_combat_fx_gaps(&mut cursor, &combat);
-        sync_combat_dump(&cursor, &mut combat);
+        log_combat_fx_gaps(cursor, combat);
+        sync_combat_dump(cursor, combat);
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn eject_brass(
-    brass: On<net::EntityEjectBrass>,
-    identities: Query<&CEntity>,
-    world_bolts: Query<(
-        &net::CEntityRuntime,
-        &crate::adapters::anim::remote_body::RemoteFxBolts,
-    )>,
-    fpv_bolts: Res<crate::adapters::anim::fpv_present::FpvBoltTargets>,
-    local_view: (
-        Res<LocalPresentClient>,
-        Res<PresentedSnapshot>,
-        Res<ViewSubject>,
-        Res<frame::GameSettings>,
-    ),
-    mut occurrences: ResMut<PresentedFireFx>,
-    weapons: Option<Res<PreparedWeapons>>,
-    runtime: FxRuntimeAccess,
-    journal: FxCombatJournal,
-    fx_world: FxSceneAccess,
+pub fn on_eject_brass(
+    brass: &net::EntityEjectBrass,
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let FxCombatJournal {
-        mut cursor,
-        mut combat,
-    } = journal;
+    let slots = &net.centity_slots;
+    let remote_bodies = &anim.remote_bodies;
+    let fpv_bolts = &anim.fpv_bolt_targets;
+    let local = &net.local_present_client;
+    let presented = &net.presented;
+    let view = &frame.view_subject;
+    let settings = &frame.settings;
+    let fx_world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
+    let cursor = &mut fx.journal_cursor;
+    let combat = &mut fx.combat_fx_dump;
+    let catalog = fx.prepared_catalog.as_ref();
+    let elem_infos = &mut fx.prepared_elem_infos;
+    let host = &mut fx.host_fx_system;
+    let occurrences = &mut fx.presented_fire_fx;
 
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
-
-    let weapons = weapons.as_deref().map(|weapons| weapons.bound());
-    let (local, presented, view, settings) = local_view;
+    let weapons = assets.weapons.map(|weapons| weapons.bound());
     let msec = host.0.msec_now;
     let third_person = crate::adapters::anim::third_person::presented_is_third_person(
-        &presented,
+        presented,
         local.0,
         view.in_killcam(),
         settings.third_person,
@@ -2458,25 +2324,23 @@ fn eject_brass(
     let combat_fx = weapons
         .as_ref()
         .and_then(|weapons| weapons.registry().combat_fx_of(brass.event.payload.weapon));
-    let player_view = identities
-        .get(brass.entity)
-        .ok()
-        .is_some_and(|identity| identity.client() == Some(local.0) && !third_person);
+    let entry = slots.get_id(brass.entity);
+    let player_view =
+        entry.is_some_and(|entry| entry.identity.client() == Some(local.0) && !third_person);
     let last_shot = is_weapon_fire_last_shot_event(brass.event.event);
     let hand = usize::from(is_left_hand_fire_event(brass.event.event));
     let target = if player_view {
         fpv_bolts.brass[hand]
     } else {
-        world_bolts
-            .get(brass.entity)
-            .ok()
-            .filter(|(runtime, _)| runtime.in_next_snap())
-            .and_then(|(_, bolts)| bolts.brass)
+        entry
+            .filter(|entry| entry.runtime.in_next_snap())
+            .and_then(|_| remote_bodies.by_entity.get(&brass.entity))
+            .and_then(|body| body.bolts.brass)
     };
     occurrences.execute(
         FireFxRequest::event(&brass.event, FireFxOccurrence::Brass, msec),
         || {
-            if let Some(catalog) = catalog.as_deref() {
+            if let Some(catalog) = catalog {
                 elem_infos.0.sync(&catalog.0);
                 ShellEjectRequest {
                     combat_fx,
@@ -2488,9 +2352,9 @@ fn eject_brass(
                     &mut host.0,
                     &catalog.0,
                     &mut elem_infos.0,
-                    &mut cursor,
-                    &mut combat,
-                    fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+                    cursor,
+                    combat,
+                    fx_world.as_ref().map(|s| s as &dyn FxScene),
                 )
             } else {
                 cursor.brass_gap = cursor.brass_gap.saturating_add(1);
@@ -2498,57 +2362,48 @@ fn eject_brass(
             }
         },
     );
-    log_combat_fx_gaps(&mut cursor, &combat);
-    sync_combat_dump(&cursor, &mut combat);
+    log_combat_fx_gaps(cursor, combat);
+    sync_combat_dump(cursor, combat);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn tick_missile_present_state(
-    occupancy: Option<Res<crate::adapters::anim::missile::MissileOccupancy>>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    projectile_meshes: Option<Res<assets::PreparedProjectileMeshes>>,
-    runtime: FxRuntimeAccess,
-    mut commands: Commands,
-    slots: Res<CEntitySlots>,
-    mut effects: Query<Option<&mut crate::adapters::anim::missile::MissileEffects>, With<CEntity>>,
-    poses: Option<Res<crate::adapters::anim::dobj_pose::HostDObjPoseFrame>>,
-    sound_output: WeaponSoundOutput,
-    fx_world: FxSceneAccess,
+    net: &net::NetState,
+    audio: &mut audio::AudioState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let WeaponSoundOutput {
-        sound_bank,
-        mut sounds,
-    } = sound_output;
+    let slots = &net.centity_slots;
+    anim.missile_effects
+        .by_entity
+        .retain(|id, _| slots.contains_id(*id));
+    let sound_bank = audio.sound_bank.as_ref();
+    let occupancy = &anim.missile_occupancy;
+    let poses = &anim.host_dobj_pose_frame;
+    let effects = &mut anim.missile_effects;
 
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
-
-    let Some(occupancy) = occupancy.as_deref() else {
-        return;
-    };
-    let Some(weapons) = weapons
-        .as_deref()
+    let Some(weapons) = assets
+        .weapons
         .map(|prepared| prepared.registry())
         .filter(|registry| !registry.is_empty())
     else {
         return;
     };
-    let Some(meshes) = projectile_meshes
-        .as_deref()
+    let Some(meshes) = assets
+        .models
+        .map(|state| &state.projectiles)
         .map(|prepared| &prepared.0)
         .filter(|catalog| !catalog.is_empty())
     else {
         return;
     };
-    let Some(catalog) = catalog.as_deref().map(|catalog| &catalog.0) else {
+    let Some(catalog) = fx.prepared_catalog.as_ref().map(|catalog| &catalog.0) else {
         return;
     };
+    let fx_world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
+    let elem_infos = &mut fx.prepared_elem_infos;
+    let host = &mut fx.host_fx_system;
     elem_infos.0.sync(catalog);
     for row in &occupancy.rows {
         let Some(entnum) = row.entnum else {
@@ -2560,11 +2415,7 @@ fn tick_missile_present_state(
         else {
             continue;
         };
-        let Ok(mut owned) = effects.get_mut(entity) else {
-            continue;
-        };
-        let mut fresh = crate::adapters::anim::missile::MissileEffects::default();
-        let state = owned.as_deref_mut().unwrap_or(&mut fresh);
+        let state = effects.by_entity.entry(entity).or_default();
         let want_trail = row.ignited && !state.trail_played;
         let want_beacon = !state.beacon_played;
         let want_ignition = row.ignited && !state.ignition_played;
@@ -2574,7 +2425,7 @@ fn tick_missile_present_state(
                 return false;
             };
             let Some(target) =
-                missile_bolt_target(poses.as_deref(), meshes, row.namespace, &row.name, entnum)
+                missile_bolt_target(Some(poses), meshes, row.namespace, &row.name, entnum)
             else {
                 return false;
             };
@@ -2585,7 +2436,7 @@ fn tick_missile_present_state(
                 Some(name),
                 Some(target),
                 &mut 0,
-                fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+                fx_world.as_ref().map(|s| s as &dyn FxScene),
             )
         };
         if want_trail {
@@ -2603,7 +2454,7 @@ fn tick_missile_present_state(
             && weapons
                 .authored_weapon_sound(row.weapon, asset_game::WeaponSoundSlot::ProjIgnition)
                 .is_some()
-            && let Some(alias) = sound_bank.as_deref().and_then(|bank| {
+            && let Some(alias) = sound_bank.and_then(|bank| {
                 weapons.weapon_sound_alias(
                     row.weapon,
                     asset_game::WeaponSoundSlot::ProjIgnition,
@@ -2612,9 +2463,8 @@ fn tick_missile_present_state(
             })
             && let Some(sound_namespace) =
                 weapons.component_namespace_of(row.weapon, asset_game::WeaponComponent::Sound)
-            && let Some(sounds) = sounds.as_deref_mut()
         {
-            sounds.write(audio::WeaponSound {
+            audio.weapon_sounds.write(audio::WeaponSound {
                 event: None,
                 namespace: sound_namespace,
                 alias: alias.to_owned(),
@@ -2623,38 +2473,26 @@ fn tick_missile_present_state(
             });
             state.ignition_played = true;
         }
-
-        if owned.is_none() {
-            commands.entity(entity).insert(fresh);
-        }
     }
 }
 
-fn explosion(
-    explosion: On<net::EntityExplosion>,
-    weapons: Option<Res<PreparedWeapons>>,
-    sound_output: WeaponSoundOutput,
-    runtime: FxRuntimeAccess,
-    impact_fx: Option<Res<PreparedImpactFx>>,
-    journal: FxCombatJournal,
-    fx_world: FxSceneAccess,
+pub fn on_explosion(
+    explosion: &net::EntityExplosion,
+    audio: &mut audio::AudioState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let FxCombatJournal {
-        mut cursor,
-        mut combat,
-    } = journal;
-    let WeaponSoundOutput {
-        sound_bank,
-        mut sounds,
-    } = sound_output;
+    let sound_bank = audio.sound_bank.as_ref();
+    let fx_world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
+    let cursor = &mut fx.journal_cursor;
+    let combat = &mut fx.combat_fx_dump;
+    let catalog = fx.prepared_catalog.as_ref();
+    let elem_infos = &mut fx.prepared_elem_infos;
+    let host = &mut fx.host_fx_system;
+    let impact_fx = fx.prepared_impact_fx.as_ref();
 
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
-
-    let weapons = weapons.as_deref().map(|weapons| weapons.bound());
+    let weapons = assets.weapons.map(|weapons| weapons.bound());
     let msec = host.0.msec_now;
     let payload = explosion.event.payload;
     let impact_type = weapons
@@ -2676,9 +2514,7 @@ fn explosion(
     let names = explosion_fx_names(
         impact_type,
         payload.surf_type,
-        impact_fx
-            .as_ref()
-            .and_then(|fx| fx.explosion_table(weapon_namespace)),
+        impact_fx.and_then(|fx| fx.explosion_table(weapon_namespace)),
         slot,
     );
     combat.last_explosion_table = names.table.map(|n| n.name.to_owned());
@@ -2694,7 +2530,7 @@ fn explosion(
     } else {
         axis_from_hit_normal(payload.direction)
     };
-    if let Some(catalog) = catalog.as_deref() {
+    if let Some(catalog) = catalog {
         elem_infos.0.sync(&catalog.0);
         let mut boom_played = cursor.boom_played;
         let orientation = fx_iw4::FxOrientation {
@@ -2708,7 +2544,7 @@ fn explosion(
             names.table,
             orientation,
             &mut boom_played,
-            fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+            fx_world.as_ref().map(|s| s as &dyn FxScene),
         );
         let slot_ok = try_play_weapon_fx_at_origin(
             &mut host.0,
@@ -2717,7 +2553,7 @@ fn explosion(
             names.slot,
             orientation,
             &mut boom_played,
-            fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+            fx_world.as_ref().map(|s| s as &dyn FxScene),
         );
         cursor.boom_played = boom_played;
         if table_ok || slot_ok {
@@ -2731,25 +2567,20 @@ fn explosion(
     }
     let mut sound_submitted = false;
     if explosion.event.event != entity_iw4::EntityEventKind::FLASHBANG_EXPLODE {
-        let surface_sound =
-            weapons
-                .as_ref()
-                .zip(sound_bank.as_deref())
-                .and_then(|(weapons, bank)| {
-                    let namespace = weapons.registry().component_namespace_of(
-                        payload.weapon,
-                        asset_game::WeaponComponent::Sound,
-                    )?;
-                    let resolve = asset_audio::audio_family(namespace)?.explosion_surfaces?;
-                    let (alias, fallback) = resolve(impact_type?, payload.surf_type)?;
-                    let alias = [alias, fallback]
-                        .into_iter()
-                        .find(|alias| bank.0.sound_in(namespace, alias).is_some())?;
-                    Some((namespace, alias))
-                });
-        if let (Some((namespace, alias)), Some(sounds)) = (surface_sound, sounds.as_deref_mut()) {
+        let surface_sound = weapons.as_ref().zip(sound_bank).and_then(|(weapons, bank)| {
+            let namespace = weapons
+                .registry()
+                .component_namespace_of(payload.weapon, asset_game::WeaponComponent::Sound)?;
+            let resolve = asset_audio::audio_family(namespace)?.explosion_surfaces?;
+            let (alias, fallback) = resolve(impact_type?, payload.surf_type)?;
+            let alias = [alias, fallback]
+                .into_iter()
+                .find(|alias| bank.0.sound_in(namespace, alias).is_some())?;
+            Some((namespace, alias))
+        });
+        if let Some((namespace, alias)) = surface_sound {
             sound_submitted = true;
-            sounds.write(audio::WeaponSound {
+            audio.weapon_sounds.write(audio::WeaponSound {
                 event: Some(audio::AudioEvent::from_entity(
                     explosion.entity,
                     &explosion.event,
@@ -2762,24 +2593,21 @@ fn explosion(
             });
         }
     }
-    let alias = weapons
-        .as_ref()
-        .zip(sound_bank.as_deref())
-        .and_then(|(weapons, bank)| {
-            weapons.registry().weapon_sound_alias(
-                payload.weapon,
-                asset_game::WeaponSoundSlot::ProjectileExplosion,
-                &bank.0,
-            )
-        });
-    if let (Some(alias), Some(sounds)) = (alias, sounds.as_deref_mut()) {
+    let alias = weapons.as_ref().zip(sound_bank).and_then(|(weapons, bank)| {
+        weapons.registry().weapon_sound_alias(
+            payload.weapon,
+            asset_game::WeaponSoundSlot::ProjectileExplosion,
+            &bank.0,
+        )
+    });
+    if let Some(alias) = alias {
         let Some(sound_namespace) = weapons.as_ref().and_then(|w| {
             w.registry()
                 .component_namespace_of(payload.weapon, asset_game::WeaponComponent::Sound)
         }) else {
             return;
         };
-        sounds.write(audio::WeaponSound {
+        audio.weapon_sounds.write(audio::WeaponSound {
             event: Some(audio::AudioEvent::from_entity(
                 explosion.entity,
                 &explosion.event,
@@ -2793,25 +2621,28 @@ fn explosion(
     } else if !sound_submitted {
         cursor.explosion_sound_gap = cursor.explosion_sound_gap.saturating_add(1);
     }
-    log_combat_fx_gaps(&mut cursor, &combat);
-    sync_combat_dump(&cursor, &mut combat);
+    log_combat_fx_gaps(cursor, combat);
+    sync_combat_dump(cursor, combat);
 }
 
-fn reset_timeline_fx(mut host: ResMut<HostFxSystem>, scene: Option<Res<WorldScene>>) {
-    if let Some(glass) = scene.as_ref().and_then(|scene| scene.fx_glass.as_ref()) {
-        host.0.glass.reset(fx::FxGlassInitTables {
+pub(crate) fn reset_timeline_fx(
+    fx: &mut render_fx::RenderFxState,
+    world_scene: Option<&WorldScene>,
+) {
+    if let Some(glass) = world_scene.and_then(|scene| scene.fx_glass.as_ref()) {
+        fx.host_fx_system.0.glass.reset(fx::FxGlassInitTables {
             piece_limit: glass.piece_limit as u32,
             geo_data_limit: glass.geo_data_limit as u32,
             init_states: &glass.init_piece_states,
             init_geo: &glass.init_geo_data,
             defs: &glass.defs,
         });
-        host.0.glass.moved = true;
+        fx.host_fx_system.0.glass.moved = true;
     }
 }
 
-#[derive(Resource, Default)]
-struct ScriptFxRows(HashMap<u32, ScriptFxRow>);
+#[derive(Default)]
+pub(crate) struct ScriptFxRows(HashMap<u32, ScriptFxRow>);
 
 #[derive(Default)]
 struct ScriptFxRow {
@@ -2832,27 +2663,20 @@ fn axis(forward: [f32; 3], up: [f32; 3]) -> [[f32; 3]; 3] {
 }
 
 fn sync_script_fx(
-    adopted: Option<Res<LastAdoptedSnapshot>>,
-    presented: Res<PresentedSnapshot>,
-    runtime: FxRuntimeAccess,
-    camera: Option<Res<FxCameraOrigin>>,
-    fx_world: FxSceneAccess,
-    local: Res<LocalPresentClient>,
-    mut rows: ResMut<ScriptFxRows>,
+    net: &net::NetState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
-
-    let (Some(adopted), Some(catalog)) = (adopted, catalog) else {
+    let adopted = &net.last_adopted;
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let Some(catalog) = fx.prepared_catalog.as_ref() else {
         return;
     };
     let Some(snap) = presented.snapshot() else {
         return;
     };
-    let rows = &mut rows.0;
+    let rows = &mut frontend.script_fx_rows.0;
     let effects: Vec<&sim::ScriptEffect> = snap
         .meta
         .objectives
@@ -2865,7 +2689,7 @@ fn sync_script_fx(
             .iter()
             .any(|fx| fx.id == *id && fx.effect == row.effect);
         if !keep && let Some(handle) = row.held {
-            host.0.stop_owned(handle);
+            fx.host_fx_system.0.stop_owned(handle);
         }
         keep
     });
@@ -2873,38 +2697,38 @@ fn sync_script_fx(
         return;
     }
     let server_now = sim::level_time_ms(snap.view_tick(local.0));
-    let offset = host.0.msec_now.wrapping_sub(server_now);
-    let eye = camera.map(|c| Vec3::from_array(c.0));
-    elem_infos.0.sync(&catalog.0);
-    let scene = fx_world.view();
-    let scene = scene.as_ref().map(|s| s as &dyn FxScene);
-    for fx in effects {
-        let row = rows.entry(fx.id).or_insert_with(|| ScriptFxRow {
-            effect: fx.effect,
+    let offset = fx.host_fx_system.0.msec_now.wrapping_sub(server_now);
+    let eye = Some(Vec3::from_array(fx.camera_origin.0));
+    fx.prepared_elem_infos.0.sync(&catalog.0);
+    let scene_view = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
+    let scene = scene_view.as_ref().map(|s| s as &dyn FxScene);
+    for effect in effects {
+        let row = rows.entry(effect.id).or_insert_with(|| ScriptFxRow {
+            effect: effect.effect,
             ..Default::default()
         });
-        let Some(name) = adopted.effect_name(fx.effect) else {
+        let Some(name) = adopted.effect_name(effect.effect) else {
             continue;
         };
         let name = catalog.0.map_fx_name(name);
-        let axis = axis(fx.forward, fx.up);
-        let retriggered = row.start != fx.start_ms;
-        row.start = fx.start_ms;
-        let Some(start) = fx.start_ms else {
+        let axis = axis(effect.forward, effect.up);
+        let retriggered = row.start != effect.start_ms;
+        row.start = effect.start_ms;
+        let Some(start) = effect.start_ms else {
             continue;
         };
-        if fx.repeat_ms <= 0 {
+        if effect.repeat_ms <= 0 {
             if retriggered {
                 if let Some(handle) = row.held.take() {
-                    host.0.stop_owned(handle);
+                    fx.host_fx_system.0.stop_owned(handle);
                 }
                 row.held = spawn_named_oriented_in_world(
-                    &mut host.0,
+                    &mut fx.host_fx_system.0,
                     &catalog.0,
-                    &elem_infos.0,
+                    &fx.prepared_elem_infos.0,
                     name,
                     fx::FxPlayPose {
-                        origin: fx.origin,
+                        origin: effect.origin,
                         axis,
                         msec: start.wrapping_add(offset),
                     },
@@ -2921,35 +2745,35 @@ fn sync_script_fx(
             row.next_ms = start;
         }
         let behind = server_now.saturating_sub(row.next_ms);
-        if behind > fx.repeat_ms.saturating_mul(4) {
-            row.next_ms = server_now - behind % fx.repeat_ms;
+        if behind > effect.repeat_ms.saturating_mul(4) {
+            row.next_ms = server_now - behind % effect.repeat_ms;
         }
         while row.next_ms <= server_now {
-            let culled = fx.cull_distance > 0.0
+            let culled = effect.cull_distance > 0.0
                 && eye.is_some_and(|eye| {
-                    eye.distance(Vec3::from_array(fx.origin)) > fx.cull_distance
+                    eye.distance(Vec3::from_array(effect.origin)) > effect.cull_distance
                 });
             if !culled {
                 play_named_oriented_at_msec(
-                    &mut host.0,
+                    &mut fx.host_fx_system.0,
                     &catalog.0,
-                    &elem_infos.0,
+                    &fx.prepared_elem_infos.0,
                     name,
                     fx::FxPlayPose {
-                        origin: fx.origin,
+                        origin: effect.origin,
                         axis,
                         msec: row.next_ms.wrapping_add(offset),
                     },
                     scene,
                 );
             }
-            row.next_ms = row.next_ms.saturating_add(fx.repeat_ms);
+            row.next_ms = row.next_ms.saturating_add(effect.repeat_ms);
         }
     }
 }
 
-#[derive(Resource, Default)]
-struct PendingTagFx(Vec<TagFxRequest>);
+#[derive(Default)]
+pub(crate) struct PendingTagFx(Vec<TagFxRequest>);
 
 struct TagFxRequest {
     stop: bool,
@@ -2964,29 +2788,23 @@ struct TagFxRequest {
 const TAG_FX_POSE_WAIT: u8 = 8;
 
 fn drain_tag_fx(
-    mut pending: ResMut<PendingTagFx>,
-    runtime: FxRuntimeAccess,
-    poses: Option<Res<crate::adapters::anim::dobj_pose::HostDObjPoseFrame>>,
-    mut demand: ResMut<render_anim::ScriptModelBoltDemand>,
-    fx_world: FxSceneAccess,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
-
-    let Some(catalog) = catalog else {
+    let Some(catalog) = fx.prepared_catalog.as_ref() else {
         return;
     };
-    if pending.0.is_empty() {
+    if frontend.pending_tag_fx.0.is_empty() {
         return;
     }
-    elem_infos.0.sync(&catalog.0);
-    let scene = fx_world.view();
-    let scene = scene.as_ref().map(|s| s as &dyn FxScene);
+    let poses = &anim.host_dobj_pose_frame;
+    let demand = &mut anim.script_model_bolt_demand;
+    fx.prepared_elem_infos.0.sync(&catalog.0);
+    let scene_view = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
+    let scene = scene_view.as_ref().map(|s| s as &dyn FxScene);
     let mut waiting = Vec::new();
-    for mut request in std::mem::take(&mut pending.0) {
+    for mut request in std::mem::take(&mut frontend.pending_tag_fx.0) {
         let name = catalog.0.map_fx_name(&request.def_name);
         if request.stop {
             waiting.retain(|queued: &TagFxRequest| {
@@ -2995,7 +2813,7 @@ fn drain_tag_fx(
                     || queued.bone != request.bone
             });
             if let Some(effect) = name.resolve(&catalog.0) {
-                host.0.stop_bolted(
+                fx.host_fx_system.0.stop_bolted(
                     effect.name.as_str(),
                     u32::from(request.entnum),
                     request.bone,
@@ -3005,8 +2823,7 @@ fn drain_tag_fx(
         }
         let entnum = u32::from(request.entnum);
         let resolved = poses
-            .as_deref()
-            .and_then(|poses| poses.resolve_live_bolt(entnum, request.bone))
+            .resolve_live_bolt(entnum, request.bone)
             .and_then(|resolved| {
                 Some(fx::FxBoltTarget {
                     dobj: entnum,
@@ -3018,9 +2835,9 @@ fn drain_tag_fx(
         match resolved {
             Some(target) => {
                 render_fx::present::play_named_bolted_in_world(
-                    &mut host.0,
+                    &mut fx.host_fx_system.0,
                     &catalog.0,
-                    &elem_infos.0,
+                    &fx.prepared_elem_infos.0,
                     name,
                     target,
                     scene,
@@ -3033,9 +2850,9 @@ fn drain_tag_fx(
             }
             None => {
                 play_named_oriented_in_world(
-                    &mut host.0,
+                    &mut fx.host_fx_system.0,
                     &catalog.0,
-                    &elem_infos.0,
+                    &fx.prepared_elem_infos.0,
                     name,
                     request.origin,
                     axis_from_hit_normal(request.direction),
@@ -3044,27 +2861,20 @@ fn drain_tag_fx(
             }
         }
     }
-    pending.0 = waiting;
+    frontend.pending_tag_fx.0 = waiting;
 }
 
-fn play_fx(
-    play: On<net::EntityPlayFx>,
-    runtime: FxRuntimeAccess,
-    adopted: Option<Res<LastAdoptedSnapshot>>,
-    mut presented: ResMut<PresentedVehicleFx>,
-    mut tag_fx: ResMut<PendingTagFx>,
-    mut demand: ResMut<render_anim::ScriptModelBoltDemand>,
-    fx_world: FxSceneAccess,
+pub fn on_play_fx(
+    play: &net::EntityPlayFx,
+    net: &net::NetState,
+    anim: &mut render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
-
-    let Some(catalog) = catalog else {
+    let Some(catalog) = fx.prepared_catalog.as_ref() else {
         return;
     };
+    let adopted = &net.last_adopted;
     let payload = play.event.payload;
     if play.event.event != entity_iw4::EntityEventKind::PLAY_FX {
         let (Ok(entnum), Ok(bone)) = (
@@ -3074,14 +2884,11 @@ fn play_fx(
             return;
         };
         let index = (payload.event_parm & 0xff) as u8;
-        let Some(def_name) = adopted
-            .as_ref()
-            .and_then(|snap| snap.effect_name(index).map(str::to_owned))
-        else {
+        let Some(def_name) = adopted.effect_name(index).map(str::to_owned) else {
             return;
         };
-        demand.insert(entnum);
-        tag_fx.0.push(TagFxRequest {
+        anim.script_model_bolt_demand.insert(entnum);
+        frontend.pending_tag_fx.0.push(TagFxRequest {
             stop: play.event.event == entity_iw4::EntityEventKind::STOP_FX_ON_TAG,
             def_name,
             entnum,
@@ -3098,14 +2905,11 @@ fn play_fx(
     }
     let index = u8::try_from(payload.event_parm).unwrap_or(0);
     let owner = (payload.correlation != 0).then_some(payload.correlation);
-    let Some(def_name) = adopted
-        .as_ref()
-        .and_then(|snap| snap.effect_name(index).map(str::to_owned))
-    else {
+    let Some(def_name) = adopted.effect_name(index).map(str::to_owned) else {
         if let Some(owner) = owner {
-            presented.by_id.insert(
+            fx.presented_vehicle_fx.by_id.insert(
                 owner,
-                PresentedVehicleFxRow {
+                render_fx::PresentedVehicleFxRow {
                     fx_spawn: Some("miss_cs"),
                     fx_spawn_def: None,
                 },
@@ -3118,23 +2922,24 @@ fn play_fx(
     } else {
         payload.direction
     };
-    elem_infos.0.sync(&catalog.0);
+    fx.prepared_elem_infos.0.sync(&catalog.0);
+    let fx_world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
     let spawn = match play_named_oriented_in_world(
-        &mut host.0,
+        &mut fx.host_fx_system.0,
         &catalog.0,
-        &elem_infos.0,
+        &fx.prepared_elem_infos.0,
         catalog.0.map_fx_name(&def_name),
         payload.origin,
         axis_from_hit_normal(normal),
-        fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+        fx_world.as_ref().map(|s| s as &dyn FxScene),
     ) {
         Some(PlayResult::PlayedReleased { .. } | PlayResult::Held { .. }) => "spawned",
         Some(PlayResult::Failed(_)) | None => "miss_def",
     };
     if let Some(owner) = owner {
-        presented.by_id.insert(
+        fx.presented_vehicle_fx.by_id.insert(
             owner,
-            PresentedVehicleFxRow {
+            render_fx::PresentedVehicleFxRow {
                 fx_spawn: Some(spawn),
                 fx_spawn_def: Some(def_name),
             },
@@ -3142,33 +2947,44 @@ fn play_fx(
     }
 }
 
-fn play_fx_bullet_hit(hit: On<net::EntityBulletHit>, mut hits: MessageWriter<BulletHitFx>) {
-    hits.write(BulletHitFx(hit.event));
+pub fn on_bullet_hit(hit: &net::EntityBulletHit, frontend: &mut crate::RenderFrontendState) {
+    frontend.bullet_hit_fx.write(BulletHitFx(hit.event));
 }
 
-fn maintain_fire_fx(
-    host: Res<HostFxSystem>,
-    mut occurrences: ResMut<PresentedFireFx>,
-    mut gate: ResMut<TracerDrawGate>,
-) {
-    occurrences.maintain(host.0.msec_now);
-    gate.maintain(host.0.msec_now);
+fn maintain_fire_fx(fx: &mut render_fx::RenderFxState) {
+    let now = fx.host_fx_system.0.msec_now;
+    fx.presented_fire_fx.maintain(now);
+    fx.tracer_draw_gate.maintain(now);
 }
 
 fn drain_bullet_hit_fx(
-    mut hits: MessageReader<BulletHitFx>,
-    mut presentation: PelletFxPresentation,
-    fx_world: FxSceneAccess,
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    for hit in hits.read() {
-        let payload = hit.0.payload;
+    let hits: Vec<net::DispatchedEntityEvent> = frontend
+        .bullet_hit_fx
+        .read(&mut frontend.bullet_hit_fx_cursor)
+        .map(|h| h.0)
+        .collect();
+    if hits.is_empty() {
+        return;
+    }
+    let world_scene = frontend.world_scene.as_ref();
+    let (mut presentation, marks_ref) =
+        PelletFxPresentation::from_state(net, anim, fx, assets.weapons.map(|t| &**t));
+    let fx_world = FrontendFxScene::wrap(world_scene, marks_ref);
+    for hit in hits {
+        let payload = hit.payload;
         let now = presentation.now();
         if payload.attacker_entity_num == presentation.local_number()
             && let Some(cause) = payload.fire_cause
         {
             perf::instant!("owner_impact", "iw4l.sim", |ctx| {
                 let (source, client, command, pellet, segment): (&str, u32, u32, u16, u16) = (
-                    match hit.0.domain {
+                    match hit.domain {
                         net::EntityEventDomain::Predicted => "predicted",
                         _ => "authority",
                     },
@@ -3201,7 +3017,7 @@ fn drain_bullet_hit_fx(
         };
         presentation.present(
             FireFxRequest::event(
-                &hit.0,
+                &hit,
                 FireFxOccurrence::Impact {
                     pellet: payload.pellet,
                     segment: payload.segment,
@@ -3212,20 +3028,27 @@ fn drain_bullet_hit_fx(
             u16::try_from(payload.other_entity_num)
                 .ok()
                 .filter(|&n| u32::from(n) < fx_iw4::FX_ENTITYNUM_WORLD),
-            fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+            fx_world.as_ref().map(|s| s as &dyn FxScene),
         );
     }
 }
 
 fn drain_pellet_fx(
-    mut pending: ResMut<PendingPelletFx>,
-    mut presentation: PelletFxPresentation,
-    fx_world: FxSceneAccess,
+    net: &mut net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+    assets: crate::RenderFrontendAssets<'_>,
 ) {
-    if pending.is_empty() {
+    if net.pending_pellet_fx.is_empty() {
         return;
     }
-    for record in pending.take() {
+    let records = net.pending_pellet_fx.take();
+    let world_scene = frontend.world_scene.as_ref();
+    let (mut presentation, marks_ref) =
+        PelletFxPresentation::from_state(net, anim, fx, assets.weapons.map(|t| &**t));
+    let fx_world = FrontendFxScene::wrap(world_scene, marks_ref);
+    for record in records {
         let request = FireFxRequest {
             cause: record.fire_cause,
             occurrence: FireFxOccurrence::Impact {
@@ -3238,43 +3061,34 @@ fn drain_pellet_fx(
             request,
             &record,
             None,
-            fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+            fx_world.as_ref().map(|s| s as &dyn FxScene),
         );
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn melee_blood(
-    hit: On<net::EntityMeleeBlood>,
-    identities: Query<&CEntity>,
-    world_bolts: Query<&crate::adapters::anim::remote_body::RemoteFxBolts>,
-    fpv_bolts: Res<crate::adapters::anim::fpv_present::FpvBoltTargets>,
-    local: Res<LocalPresentClient>,
-    presented: Res<PresentedSnapshot>,
-    view_settings: (Res<ViewSubject>, Res<frame::GameSettings>),
-    slots: Res<CEntitySlots>,
-    runtime: FxRuntimeAccess,
-    mut cursor: ResMut<FxJournalCursor>,
-    fx_world: FxSceneAccess,
+pub fn on_melee_blood(
+    hit: &net::EntityMeleeBlood,
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
 ) {
-    let FxRuntimeAccess {
-        catalog,
-        mut elem_infos,
-        mut host,
-    } = runtime;
-
-    let (view, settings) = view_settings;
+    let remote_bodies = &anim.remote_bodies;
+    let fpv_bolts = &anim.fpv_bolt_targets;
+    let local = &net.local_present_client;
+    let presented = &net.presented;
+    let view = &frame.view_subject;
+    let settings = &frame.settings;
+    let slots = &net.centity_slots;
     let payload = hit.event.payload;
-    let Some(catalog) = catalog else {
+    let Some(catalog) = fx.prepared_catalog.as_ref() else {
         return;
     };
     let eyes = match *view {
-        ViewSubject::Seat {
+        ViewSubject(frame::ViewSubjectValue::Seat {
             focus: Some(focus), ..
-        } => i32::try_from(focus).unwrap_or(0),
+        }) => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let gate = PlayerDrawGate {
@@ -3284,46 +3098,38 @@ fn melee_blood(
             .map(|ps| ps.other_flags)
             .unwrap_or(0),
         rendering_third_person: crate::adapters::anim::third_person::presented_is_third_person(
-            &presented,
+            presented,
             local.0,
             view.in_killcam(),
             settings.third_person,
         ),
     };
-    let player_view = identities
-        .get(hit.entity)
-        .ok()
-        .is_some_and(|identity| gate.skip_self_fpv(identity.number()));
+    let player_view = slots
+        .get_id(hit.entity)
+        .is_some_and(|entry| gate.skip_self_fpv(entry.identity.number()));
     let target = if player_view {
         fpv_bolts.knife[0].or(fpv_bolts.knife[1])
     } else {
         u16::try_from(payload.number)
             .ok()
             .and_then(|number| slots.entity_for_number(number))
-            .and_then(|entity| world_bolts.get(entity).ok())
-            .and_then(|bolts| bolts.knife)
+            .and_then(|entity| remote_bodies.by_entity.get(&entity))
+            .and_then(|body| body.bolts.knife)
     };
     let mut played = 0u32;
+    let fx_world = FrontendFxScene::wrap(frontend.world_scene.as_ref(), &fx.entity_marks);
     try_play_weapon_fx_bolted(
-        &mut host.0,
+        &mut fx.host_fx_system.0,
         &catalog.0,
-        &mut elem_infos.0,
+        &mut fx.prepared_elem_infos.0,
         Some(asset_game::FxName::engine("impacts/flesh_hit_knife")),
         target,
         &mut played,
-        fx_world.view().as_ref().map(|s| s as &dyn FxScene),
+        fx_world.as_ref().map(|s| s as &dyn FxScene),
     );
-    cursor.impact_played = cursor.impact_played.saturating_add(played);
+    fx.journal_cursor.impact_played = fx.journal_cursor.impact_played.saturating_add(played);
 }
 
-fn retire_entity_bolts(
-    event: On<Remove<CEntity>>,
-    identities: Query<&CEntity>,
-    host: Option<ResMut<HostFxSystem>>,
-) {
-    if let Ok(identity) = identities.get(event.entity)
-        && let Some(mut host) = host
-    {
-        host.0.kill_bolted(u32::from(identity.number()));
-    }
+pub fn on_centity_retired(event: &net::CEntityRetired, fx: &mut render_fx::RenderFxState) {
+    fx.host_fx_system.0.kill_bolted(u32::from(event.number));
 }

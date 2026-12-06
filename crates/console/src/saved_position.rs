@@ -1,9 +1,8 @@
-use bevy::prelude::*;
 use sim::ClientAction;
 
-use crate::{ConsoleCommand, ConsoleRegistry};
+use crate::{ConsoleCommand, ConsoleDomain, ConsoleRegistry};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct SavedPosition {
     saved: Option<([f32; 3], [f32; 3])>,
     on_spawn: bool,
@@ -27,90 +26,79 @@ pub(crate) fn register_saved_position_commands(registry: &mut ConsoleRegistry) {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct SavedPositionLoader<'w> {
-    authority: Option<Res<'w, net::AuthorityWorld>>,
-    actions: crate::client_actions::ClientActionTarget<'w>,
-}
-
-impl SavedPositionLoader<'_> {
-    fn load(
-        &mut self,
-        command: &str,
-        saved: Option<([f32; 3], [f32; 3])>,
-        client: sim::ClientId,
-        echo: &mut crate::feature_dispatch::ConsoleEcho,
-    ) {
-        let Some((origin, angles)) = saved else {
-            echo.write(format!("{command}: nothing saved — use save first"));
-            return;
-        };
-        if self
-            .authority
-            .as_ref()
-            .is_some_and(|a| !a.0.cheats_enabled())
-        {
-            echo.write(format!("{command}: cheats are off"));
-            return;
-        }
-        let Some(mut inbox) = self.actions.queue() else {
-            echo.write(format!("{command}: no action inbox (not a listen host)"));
-            return;
-        };
-        if let Err(error) = inbox.push(client, ClientAction::Move { origin, angles }) {
-            echo.write(format!("{command}: {error}"));
-            return;
-        }
-        echo.write(format!(
-            "{command}: moved to {:.1} {:.1} {:.1} yaw={:.0} pitch={:.0}",
-            origin[0], origin[1], origin[2], angles[1], angles[0]
-        ));
+fn load_position(
+    net: &mut net::NetState,
+    command: &str,
+    saved: Option<([f32; 3], [f32; 3])>,
+    console: &mut ConsoleDomain,
+) {
+    let client = net.local_present_client.0;
+    let Some((origin, angles)) = saved else {
+        console.echo_line(format!("{command}: nothing saved — use save first"));
+        return;
+    };
+    if net
+        .authority_world
+        .as_ref()
+        .is_some_and(|a| !a.0.cheats_enabled())
+    {
+        console.echo_line(format!("{command}: cheats are off"));
+        return;
     }
+    if let Err(error) =
+        crate::client_actions::push_client_action(net, client, ClientAction::Move { origin, angles })
+    {
+        console.echo_line(format!("{command}: {error}"));
+        return;
+    }
+    console.echo_line(format!(
+        "{command}: moved to {:.1} {:.1} {:.1} yaw={:.0} pitch={:.0}",
+        origin[0], origin[1], origin[2], angles[1], angles[0]
+    ));
 }
 
 pub(crate) fn route_saved_position_commands(
-    mut events: MessageReader<ConsoleCommand>,
-    mut lives: MessageReader<frame::LifeStarted>,
-    mut echo: crate::feature_dispatch::ConsoleEcho,
-    mut position: ResMut<SavedPosition>,
-    presentation: net::LocalPresentation,
-    mut loader: SavedPositionLoader,
+    commands: &[ConsoleCommand],
+    frame: &frame::FrameState,
+    net: &mut net::NetState,
+    console: &mut ConsoleDomain,
 ) {
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
-            "save" => match presentation.alive_player() {
-                Some(ps) => {
-                    position.saved = Some((ps.origin, ps.viewangles));
-                    echo.write(format!(
+            "save" => match net
+                .local_presentation()
+                .alive_player()
+                .map(|ps| (ps.origin, ps.viewangles))
+            {
+                Some((origin, viewangles)) => {
+                    console.saved_position.saved = Some((origin, viewangles));
+                    console.echo_line(format!(
                         "save: {:.1} {:.1} {:.1} yaw={:.0} pitch={:.0}",
-                        ps.origin[0],
-                        ps.origin[1],
-                        ps.origin[2],
-                        ps.viewangles[1],
-                        ps.viewangles[0]
+                        origin[0], origin[1], origin[2], viewangles[1], viewangles[0]
                     ));
                 }
-                None => echo.write("save: not Alive — spawn a class first"),
+                None => console.echo_line("save: not Alive — spawn a class first"),
             },
             "load" => {
-                if presentation.alive_player().is_none() {
-                    echo.write("load: not Alive — spawn a class first");
+                if net.local_presentation().alive_player().is_none() {
+                    console.echo_line("load: not Alive — spawn a class first");
                     continue;
                 }
-                loader.load("load", position.saved, presentation.client_id(), &mut echo);
+                let saved = console.saved_position.saved;
+                load_position(net, "load", saved, console);
             }
             "loadspawn" => {
                 let on = match cmd.args.first().map(String::as_str) {
-                    None => !position.on_spawn,
+                    None => !console.saved_position.on_spawn,
                     Some("on" | "1") => true,
                     Some("off" | "0") => false,
                     Some(other) => {
-                        echo.write(format!("usage: loadspawn [on|off] (got `{other}`)"));
+                        console.echo_line(format!("usage: loadspawn [on|off] (got `{other}`)"));
                         continue;
                     }
                 };
-                position.on_spawn = on;
-                echo.write(match (on, position.saved.is_some()) {
+                console.saved_position.on_spawn = on;
+                console.echo_line(match (on, console.saved_position.saved.is_some()) {
                     (true, true) => "loadspawn on: respawns move to the saved position",
                     (true, false) => "loadspawn on: nothing saved yet — use save",
                     (false, _) => "loadspawn off",
@@ -120,15 +108,13 @@ pub(crate) fn route_saved_position_commands(
         }
     }
 
-    let respawned = lives
-        .read()
-        .any(|life| life.client == presentation.client_id().0);
-    if respawned && position.on_spawn && position.saved.is_some() {
-        loader.load(
-            "loadspawn",
-            position.saved,
-            presentation.client_id(),
-            &mut echo,
-        );
+    let client = net.local_present_client.0;
+    let respawned = frame
+        .life_started
+        .read(&mut console.saved_position_life_cursor)
+        .any(|life| life.client == client.0);
+    if respawned && console.saved_position.on_spawn && console.saved_position.saved.is_some() {
+        let saved = console.saved_position.saved;
+        load_position(net, "loadspawn", saved, console);
     }
 }

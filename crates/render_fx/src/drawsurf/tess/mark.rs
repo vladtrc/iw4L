@@ -1,7 +1,6 @@
 use std::sync::Arc;
 
 use asset_iw4::size::GFX_WORLD_VERTEX;
-use bevy::prelude::*;
 use marks_iw4::GFX_MARK_MESH_VERTEX_STRIDE;
 
 use super::fx::FxPassMaterial;
@@ -57,7 +56,7 @@ pub fn mark_mesh_surface_samplers(sub_key: GfxMarkSubKey) -> SurfaceSamplerInput
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct GfxMarkMeshPlan {
     pub vertices: Arc<Vec<[u8; GFX_WORLD_VERTEX]>>,
     pub indices: Arc<Vec<u16>>,

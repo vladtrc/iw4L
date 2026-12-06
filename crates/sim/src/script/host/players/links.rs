@@ -105,7 +105,7 @@ pub(crate) fn interpolate(from: Axis, to: Axis, fraction: f32) -> Axis {
 }
 
 pub(crate) fn validate_parent(world: &World, child: u64, parent: u64) -> Result<(), String> {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let mut at = Some(parent);
     let mut visited = std::collections::HashSet::new();
     while let Some(id) = at {
@@ -131,8 +131,7 @@ pub(crate) fn validate_parent(world: &World, child: u64, parent: u64) -> Result<
 }
 
 fn clock(world: &World) -> i64 {
-    world
-        .get_resource::<crate::step::StepRequest>()
+    world.step_request.as_ref()
         .map_or(0, |request| i64::from(crate::level_time_ms(request.tick)))
 }
 
@@ -148,15 +147,14 @@ pub(crate) fn write_view(world: &mut World, client: u32, view: [f32; 3]) {
 
 pub(crate) fn refresh_references(world: &mut World) {
     let references: Vec<_> = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .iter()
         .map(|(&client, slot)| (client, slot.ground_reference.clone()))
         .collect();
     for (client, reference) in references {
         let Some(entity) = reference
             .entity
-            .filter(|id| world.resource::<RoundScript>().live(id))
+            .filter(|id| world.round_script.live(id))
         else {
             continue;
         };
@@ -178,7 +176,7 @@ pub(crate) fn refresh_references(world: &mut World) {
             ));
             write_view(world, client, view);
         }
-        if let Some(slot) = world.resource_mut::<RoundScript>().players.get_mut(&client) {
+        if let Some(slot) = world.round_script.players.get_mut(&client) {
             slot.ground_reference.axis = axis;
             if let Some(link) = slot.link.as_mut() {
                 link.link_axis = math_iw4::matrix_multiply(link.link_axis, delta);
@@ -196,7 +194,7 @@ pub(super) fn effective_clamp(link: &PlayerLink, now: i64) -> Option<[f32; 4]> {
 
 fn set_offset(world: &mut World, receiver: &Value, enabled: bool) -> Result<Value, String> {
     let client = super::super::natives::player::player(world, receiver)?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let link = runtime
         .players
         .get_mut(&client)
@@ -223,8 +221,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let client = super::super::natives::player::player(world, receiver)?;
             let child = world
-                .resource::<RoundScript>()
-                .players
+                .round_script.players
                 .get(&client)
                 .ok_or("player has disconnected")?
                 .object;
@@ -252,7 +249,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             if ps.pm_flags & stance_mask == stance_mask {
                 return Err("cannot link a player with standing and crouching disabled".into());
             }
-            let frame = world.resource::<RoundScript>().players[&client]
+            let frame = world.round_script.players[&client]
                 .ground_reference
                 .axis;
             let from_view = relative(math_iw4::angles_to_axis(ps.viewangles), frame);
@@ -303,7 +300,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 }
                 *limit = value.clamp(0.0, 180.0);
             }
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let link = runtime
                 .players
                 .get_mut(&client)
@@ -344,7 +341,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 },
             };
             {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 let slot = runtime
                     .players
                     .get_mut(&client)

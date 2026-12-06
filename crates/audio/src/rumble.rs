@@ -1,9 +1,10 @@
 use std::sync::Arc;
 
-use bevy::input::gamepad::{GamepadRumbleIntensity, GamepadRumbleRequest};
-use bevy::prelude::*;
-use frame::ScopeApp;
-use net::{LocalPresentClient, PresentedSnapshot};
+use frame::FrameState;
+use frame::controller::{GamepadRumbleIntensity, GamepadRumbleRequest, PadId};
+use net::NetState;
+
+use crate::AudioState;
 
 #[derive(Clone, Debug)]
 pub(crate) struct Rumble {
@@ -138,7 +139,6 @@ fn sample(points: &[(f32, f32)], fraction: f32) -> f32 {
     previous.1.clamp(0.0, 1.0)
 }
 
-#[derive(Message)]
 pub(crate) struct PlayRumble {
     pub bank_revision: u64,
     pub alias: Option<String>,
@@ -151,8 +151,7 @@ enum ScriptSource {
     Position([f32; 3]),
 }
 
-#[derive(Message)]
-struct ScriptRumbleRequest {
+pub(crate) struct ScriptRumbleRequest {
     revision: u64,
     alias: String,
     source: ScriptSource,
@@ -166,12 +165,12 @@ struct ActiveRumble {
     script: Option<(String, ScriptSource)>,
 }
 
-#[derive(Resource, Default)]
-struct RumblePlayback {
+#[derive(Default)]
+pub(crate) struct RumblePlayback {
     owner: Option<(sim::ClientId, sim::LifeSequence, u64)>,
     active: Vec<ActiveRumble>,
-    output: Option<(Entity, GamepadRumbleIntensity)>,
-    selected: Option<Entity>,
+    output: Option<(PadId, GamepadRumbleIntensity)>,
+    selected: Option<PadId>,
     next_refresh_ms: i32,
 }
 
@@ -191,16 +190,13 @@ fn canonical_alias(alias: &str) -> String {
     alias.strip_prefix("iw4:").unwrap_or(alias).to_owned()
 }
 
-fn script_rumble(
-    event: On<net::EntityRumble>,
-    adopted: Option<Res<net::LastAdoptedSnapshot>>,
-    bank: Option<Res<crate::SoundBank>>,
-    mut requests: MessageWriter<ScriptRumbleRequest>,
-    mut gaps: ResMut<crate::MissingAliasGaps>,
-) {
+pub(crate) fn script_rumble(net: &NetState, audio: &mut AudioState, event: net::EntityRumble) {
     let (Some(snapshot), Some(bank)) = (
-        adopted.and_then(|s| s.next_snap.clone().or_else(|| s.snap.clone())),
-        bank,
+        net.last_adopted
+            .next_snap
+            .clone()
+            .or_else(|| net.last_adopted.snap.clone()),
+        audio.sound_bank.as_ref(),
     ) else {
         return;
     };
@@ -212,7 +208,9 @@ fn script_rumble(
         .iter()
         .find(|(index, _)| *index == record.payload.event_parm)
     else {
-        gaps.record(&format!("rumble index {}", record.payload.event_parm));
+        audio
+            .missing_alias_gaps
+            .record(&format!("rumble index {}", record.payload.event_parm));
         return;
     };
     let source = if record.event == entity_iw4::EntityEventKind::PLAY_RUMBLE_ON_POS {
@@ -234,12 +232,14 @@ fn script_rumble(
         match Rumble::prepare(&bank.0, namespace, name) {
             Ok(rumble) => Some(rumble),
             Err(error) => {
-                gaps.record(&format!("rumble {alias}: {error}"));
+                audio
+                    .missing_alias_gaps
+                    .record(&format!("rumble {alias}: {error}"));
                 return;
             }
         }
     };
-    requests.write(ScriptRumbleRequest {
+    audio.script_rumbles.write(ScriptRumbleRequest {
         revision: bank.0.revision(),
         alias: canonical_alias(alias),
         source,
@@ -286,203 +286,178 @@ fn spatial_gain(
     }
 }
 
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<RumblePlayback>(frame::Timeline::Live)
-        .scoped_message::<PlayRumble>(frame::Timeline::Live)
-        .add_systems(OnExit(frame::Timeline::Live), stop_timeline_rumble)
-        .add_systems(OnExit(frame::Timeline::Killcam), stop_timeline_rumble)
-        .scoped_message::<ScriptRumbleRequest>(frame::Timeline::Live)
-        .add_observer(script_rumble)
-        .add_systems(
-            Update,
-            update
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Effects)
-                .after(crate::entity_events::play_viewmodel_notetrack_messages),
+pub(crate) fn update(frame: &mut FrameState, net: &NetState, audio: &mut AudioState) {
+    let now = (frame.time.elapsed_secs_f64() * 1000.0) as i32;
+    let selected = frame
+        .active_pad
+        .0
+        .filter(|entity| frame.gamepads.contains(*entity));
+    if audio.rumble_playback.selected != selected {
+        audio.rumble_playback.active.clear();
+        if let Some((gamepad, _)) = audio.rumble_playback.output.take() {
+            frame
+                .rumble_queue
+                .push(GamepadRumbleRequest::Stop { gamepad });
+        }
+        audio.rumble_playback.selected = selected;
+        audio.rumble_playback.next_refresh_ms = 0;
+    }
+    if !frame.settings.pad_vibration || !frame.input_devices.focused || selected.is_none() {
+        for _ in audio.play_rumbles.read(&mut audio.play_rumble_cursor) {}
+        for _ in audio.script_rumbles.read(&mut audio.script_rumble_cursor) {}
+        for _ in frame
+            .test_controller_rumble
+            .read(&mut audio.test_rumble_cursor)
+        {}
+        audio.rumble_playback.active.clear();
+        if let Some((gamepad, _)) = audio.rumble_playback.output.take() {
+            frame
+                .rumble_queue
+                .push(GamepadRumbleRequest::Stop { gamepad });
+        }
+        return;
+    }
+    let local = net.local_present_client.0;
+    let owner = audio.sound_bank.as_ref().and_then(|bank| {
+        let meta = net.presented.snapshot()?.meta.for_client(local)?;
+        (meta.lifecycle == sim::ClientLifecycle::Alive).then_some((
+            local,
+            meta.life_sequence,
+            bank.0.revision(),
+        ))
+    });
+    if owner != audio.rumble_playback.owner {
+        audio.rumble_playback.active.clear();
+        if let Some((gamepad, _)) = audio.rumble_playback.output.take() {
+            frame
+                .rumble_queue
+                .push(GamepadRumbleRequest::Stop { gamepad });
+        }
+        audio.rumble_playback.owner = owner;
+    }
+    audio
+        .rumble_playback
+        .active
+        .retain(|row| now.saturating_sub(row.start) < row.rumble.duration_ms);
+    for request in audio.play_rumbles.read(&mut audio.play_rumble_cursor) {
+        if owner.is_none_or(|owner| owner.2 != request.bank_revision) {
+            continue;
+        }
+        push_rumble(
+            &mut audio.rumble_playback.active,
+            ActiveRumble {
+                start: now,
+                rumble: Arc::clone(&request.rumble),
+                script: request.alias.as_ref().map(|alias| {
+                    (
+                        canonical_alias(alias),
+                        ScriptSource::Entity {
+                            number: local.0 as i32,
+                            origin: [0.0; 3],
+                        },
+                    )
+                }),
+            },
         );
-}
-
-#[derive(bevy::ecs::system::SystemParam)]
-struct RumblePlayer<'w, 's> {
-    requests: MessageReader<'w, 's, PlayRumble>,
-    scripted: MessageReader<'w, 's, ScriptRumbleRequest>,
-    tests: MessageReader<'w, 's, frame::TestControllerRumble>,
-    state: ResMut<'w, RumblePlayback>,
-    output: MessageWriter<'w, GamepadRumbleRequest>,
-    devices: Res<'w, frame::InputDevices>,
-    settings: Res<'w, frame::GameSettings>,
-    active: Option<Res<'w, frame::ActivePad>>,
-    gamepads: Query<'w, 's, Entity, With<Gamepad>>,
-}
-
-impl RumblePlayer<'_, '_> {
-    fn update(
-        mut self,
-        entities: Query<(&net::CEntity, &net::CEntityRuntime)>,
-        bank: Option<Res<crate::SoundBank>>,
-        presented: Res<PresentedSnapshot>,
-        local: Res<LocalPresentClient>,
-        time: Res<Time>,
-    ) {
-        let now = (time.elapsed_secs_f64() * 1000.0) as i32;
-        let selected = self
-            .active
-            .and_then(|active| active.0)
-            .filter(|entity| self.gamepads.contains(*entity));
-        if self.state.selected != selected {
-            self.state.active.clear();
-            if let Some((gamepad, _)) = self.state.output.take() {
-                self.output.write(GamepadRumbleRequest::Stop { gamepad });
-            }
-            self.state.selected = selected;
-            self.state.next_refresh_ms = 0;
+    }
+    for request in audio.script_rumbles.read(&mut audio.script_rumble_cursor) {
+        if owner.is_none_or(|owner| owner.2 != request.revision) {
+            continue;
         }
-        if !self.settings.pad_vibration || !self.devices.focused || selected.is_none() {
-            self.requests.clear();
-            self.scripted.clear();
-            self.tests.clear();
-            self.state.active.clear();
-            if let Some((gamepad, _)) = self.state.output.take() {
-                self.output.write(GamepadRumbleRequest::Stop { gamepad });
-            }
-            return;
-        }
-        let owner = bank.as_ref().and_then(|bank| {
-            let meta = presented.snapshot()?.meta.for_client(local.0)?;
-            (meta.lifecycle == sim::ClientLifecycle::Alive).then_some((
-                local.0,
-                meta.life_sequence,
-                bank.0.revision(),
-            ))
-        });
-        if owner != self.state.owner {
-            self.state.active.clear();
-            if let Some((gamepad, _)) = self.state.output.take() {
-                self.output.write(GamepadRumbleRequest::Stop { gamepad });
-            }
-            self.state.owner = owner;
-        }
-        self.state
-            .active
-            .retain(|row| now.saturating_sub(row.start) < row.rumble.duration_ms);
-        for request in self.requests.read() {
-            if owner.is_none_or(|owner| owner.2 != request.bank_revision) {
-                continue;
-            }
-            push_rumble(
-                &mut self.state.active,
-                ActiveRumble {
-                    start: now,
-                    rumble: Arc::clone(&request.rumble),
-                    script: request.alias.as_ref().map(|alias| {
-                        (
-                            canonical_alias(alias),
-                            ScriptSource::Entity {
-                                number: local.0.0 as i32,
-                                origin: [0.0; 3],
-                            },
+        if request.stop {
+            audio.rumble_playback.active.retain(|row| {
+                !row.script.as_ref().is_some_and(|(alias, source)| {
+                    alias == &request.alias
+                        && matches!(
+                            (*source, request.source),
+                            (
+                                ScriptSource::Entity { number: a, .. },
+                                ScriptSource::Entity { number: b, .. }
+                            ) if a == b
                         )
-                    }),
-                },
-            );
-        }
-        for request in self.scripted.read() {
-            if owner.is_none_or(|owner| owner.2 != request.revision) {
-                continue;
-            }
-            if request.stop {
-                self.state.active.retain(|row| !row.script.as_ref().is_some_and(|(alias, source)|
-                    alias == &request.alias && matches!((*source, request.source),
-                        (ScriptSource::Entity { number: a, .. }, ScriptSource::Entity { number: b, .. }) if a == b)));
-            } else if let Some(rumble) = &request.rumble {
-                push_rumble(
-                    &mut self.state.active,
-                    ActiveRumble {
-                        start: now,
-                        rumble: Arc::clone(rumble),
-                        script: Some((request.alias.clone(), request.source)),
-                    },
-                );
-            }
-        }
-        if self.tests.read().next().is_some() {
+                })
+            });
+        } else if let Some(rumble) = &request.rumble {
             push_rumble(
-                &mut self.state.active,
+                &mut audio.rumble_playback.active,
                 ActiveRumble {
                     start: now,
-                    script: None,
-                    rumble: Arc::new(Rumble {
-                        duration_ms: 400,
-                        low: vec![(0.0, 0.6), (1.0, 0.0)],
-                        high: vec![(0.0, 0.4), (1.0, 0.0)],
-                        range: 0.0,
-                        fade_with_distance: false,
-                        broadcast: false,
-                    }),
+                    rumble: Arc::clone(rumble),
+                    script: Some((request.alias.clone(), request.source)),
                 },
             );
-            self.tests.clear();
-        }
-        let mut intensity = GamepadRumbleIntensity {
-            strong_motor: 0.0,
-            weak_motor: 0.0,
-        };
-        let receiver = presented
-            .player(local.0)
-            .map(|ps| ps.origin)
-            .unwrap_or([0.0; 3]);
-        for row in &self.state.active {
-            let mut current = row.rumble.intensity(now.saturating_sub(row.start));
-            if let Some((_, source)) = &row.script {
-                let gain = spatial_gain(&row.rumble, *source, local.0, receiver, |number| {
-                    entities
-                        .iter()
-                        .find(|(identity, _)| i32::from(identity.number()) == number)
-                        .map(|(_, runtime)| runtime.origin)
-                });
-                current.strong_motor *= gain;
-                current.weak_motor *= gain;
-            }
-            intensity.strong_motor = intensity.strong_motor.max(current.strong_motor);
-            intensity.weak_motor = intensity.weak_motor.max(current.weak_motor);
-        }
-        if let Some(gamepad) = selected {
-            let zero = intensity.strong_motor == 0.0 && intensity.weak_motor == 0.0;
-            if zero {
-                if self.state.output.take().is_some() {
-                    self.output.write(GamepadRumbleRequest::Stop { gamepad });
-                }
-                self.state.next_refresh_ms = 0;
-            } else if self.state.output.is_none() || now >= self.state.next_refresh_ms {
-                self.output.write(GamepadRumbleRequest::Stop { gamepad });
-                self.output.write(GamepadRumbleRequest::Add {
-                    gamepad,
-                    duration: std::time::Duration::from_millis(160),
-                    intensity,
-                });
-                self.state.output = Some((gamepad, intensity));
-                self.state.next_refresh_ms = now.saturating_add(80);
-            }
         }
     }
-}
-
-fn update(
-    player: RumblePlayer,
-    entities: Query<(&net::CEntity, &net::CEntityRuntime)>,
-    bank: Option<Res<crate::SoundBank>>,
-    presented: Res<PresentedSnapshot>,
-    local: Res<LocalPresentClient>,
-    time: Res<Time>,
-) {
-    player.update(entities, bank, presented, local, time);
-}
-
-fn stop_timeline_rumble(
-    gamepads: Query<Entity, With<Gamepad>>,
-    mut output: MessageWriter<GamepadRumbleRequest>,
-) {
-    for gamepad in &gamepads {
-        output.write(GamepadRumbleRequest::Stop { gamepad });
+    let mut had_test = false;
+    for _ in frame
+        .test_controller_rumble
+        .read(&mut audio.test_rumble_cursor)
+    {
+        had_test = true;
+    }
+    if had_test {
+        push_rumble(
+            &mut audio.rumble_playback.active,
+            ActiveRumble {
+                start: now,
+                script: None,
+                rumble: Arc::new(Rumble {
+                    duration_ms: 400,
+                    low: vec![(0.0, 0.6), (1.0, 0.0)],
+                    high: vec![(0.0, 0.4), (1.0, 0.0)],
+                    range: 0.0,
+                    fade_with_distance: false,
+                    broadcast: false,
+                }),
+            },
+        );
+    }
+    let mut intensity = GamepadRumbleIntensity {
+        strong_motor: 0.0,
+        weak_motor: 0.0,
+    };
+    let receiver = net
+        .presented
+        .player(local)
+        .map(|ps| ps.origin)
+        .unwrap_or([0.0; 3]);
+    for row in &audio.rumble_playback.active {
+        let mut current = row.rumble.intensity(now.saturating_sub(row.start));
+        if let Some((_, source)) = &row.script {
+            let gain = spatial_gain(&row.rumble, *source, local, receiver, |number| {
+                u16::try_from(number)
+                    .ok()
+                    .and_then(|number| net.centity_slots.get_number(number))
+                    .map(|entry| entry.runtime.origin)
+            });
+            current.strong_motor *= gain;
+            current.weak_motor *= gain;
+        }
+        intensity.strong_motor = intensity.strong_motor.max(current.strong_motor);
+        intensity.weak_motor = intensity.weak_motor.max(current.weak_motor);
+    }
+    if let Some(gamepad) = selected {
+        let zero = intensity.strong_motor == 0.0 && intensity.weak_motor == 0.0;
+        if zero {
+            if audio.rumble_playback.output.take().is_some() {
+                frame
+                    .rumble_queue
+                    .push(GamepadRumbleRequest::Stop { gamepad });
+            }
+            audio.rumble_playback.next_refresh_ms = 0;
+        } else if audio.rumble_playback.output.is_none()
+            || now >= audio.rumble_playback.next_refresh_ms
+        {
+            frame
+                .rumble_queue
+                .push(GamepadRumbleRequest::Stop { gamepad });
+            frame.rumble_queue.push(GamepadRumbleRequest::Add {
+                gamepad,
+                duration: std::time::Duration::from_millis(160),
+                intensity,
+            });
+            audio.rumble_playback.output = Some((gamepad, intensity));
+            audio.rumble_playback.next_refresh_ms = now.saturating_add(80);
+        }
     }
 }

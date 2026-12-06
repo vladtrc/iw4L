@@ -5,9 +5,13 @@ use std::{
     time::{Duration, Instant},
 };
 
-use bevy::prelude::*;
-use session::LocalAccount;
+use frame::FrameState;
+use net::NetState;
+use session::{LocalAccount, SessionState};
 use sim::{AccountId, AccountSnapshot, PLAYER_DATA_BUFFER_BYTES};
+use tracing::warn;
+
+use crate::{ConsoleCommand, ConsoleDomain};
 
 const MAGIC: &[u8; 8] = b"IW4LACC3";
 const KEYED_MAGIC: &[u8; 8] = b"IW4LACC2";
@@ -19,7 +23,7 @@ const KEYED_SNAPSHOT_BYTES: usize = EMPTY_BYTES + 16 + PLAYER_DATA_BUFFER_BYTES;
 const SNAPSHOT_BYTES: usize = KEYED_SNAPSHOT_BYTES + sim::SKILL_RATING_BYTES;
 const SAVE_RETRY_DELAY: Duration = Duration::from_secs(5);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct AccountPersistence {
     path: Option<PathBuf>,
     saved: Option<AccountSnapshot>,
@@ -27,14 +31,9 @@ pub(crate) struct AccountPersistence {
     last_error: Option<(io::ErrorKind, String)>,
 }
 
-pub(crate) fn load(
-    mut commands: Commands,
-    identity: Res<ui::LaunchIdentity>,
-    role: Res<frame::RuntimeRole>,
-    mut persistence: ResMut<AccountPersistence>,
-) {
+pub(crate) fn load(frame: &FrameState, net: &mut NetState, console: &mut ConsoleDomain) {
     if !matches!(
-        *role,
+        frame.role,
         frame::RuntimeRole::Listen | frame::RuntimeRole::Client
     ) {
         return;
@@ -42,7 +41,10 @@ pub(crate) fn load(
     let path = std::env::var_os("IW4L_ACCOUNT_PATH")
         .map(PathBuf::from)
         .or_else(|| {
-            crate::user_settings::settings_path(&identity.artifacts)
+            frame
+                .launch_identity
+                .as_ref()
+                .and_then(|identity| crate::user_settings::settings_path(&identity.artifacts))
                 .map(|path| path.with_file_name("account.dat"))
         });
     let Some(path) = path else {
@@ -51,35 +53,33 @@ pub(crate) fn load(
     };
     match load_or_create(&path) {
         Ok(account) => {
-            persistence.path = Some(path);
-            persistence.saved = account.snapshot.clone();
-            commands.insert_resource(net::AccountSaveReceipt(account.snapshot.clone()));
-            commands.insert_resource(account);
+            console.account_persistence.path = Some(path);
+            console.account_persistence.saved = account.snapshot.clone();
+            net.account_save_receipt = net::AccountSaveReceipt(account.snapshot.clone());
+            net.local_account = Some(account);
         }
         Err(error) => warn!("could not load local account {}: {error}", path.display()),
     }
 }
 
 pub(crate) fn save(
-    role: Res<frame::RuntimeRole>,
-    authority: Option<ResMut<net::AuthorityWorld>>,
-    account: Option<ResMut<LocalAccount>>,
-    mut persistence: ResMut<AccountPersistence>,
-    mut receipt: Option<ResMut<net::AccountSaveReceipt>>,
-    mut player_data: ResMut<sim::LocalPlayerData>,
+    frame: &FrameState,
+    net: &mut NetState,
+    session: &mut SessionState,
+    console: &mut ConsoleDomain,
 ) {
     if !matches!(
-        *role,
+        frame.role,
         frame::RuntimeRole::Listen | frame::RuntimeRole::Client
     ) {
         return;
     }
-    let (Some(mut account), Some(path)) = (account, persistence.path.clone()) else {
+    let persistence = &mut console.account_persistence;
+    let (Some(account), Some(path)) = (net.local_account.as_mut(), persistence.path.clone()) else {
         return;
     };
-    let mut authority = authority;
-    let snapshot = if *role == frame::RuntimeRole::Listen {
-        authority
+    let snapshot = if frame.role == frame::RuntimeRole::Listen {
+        net.authority_world
             .as_ref()
             .and_then(|authority| authority.0.persistent_data().snapshot(account.id))
     } else {
@@ -88,15 +88,13 @@ pub(crate) fn save(
     let Some(snapshot) = snapshot else {
         return;
     };
-    let _ = player_data.refresh(Some(&snapshot));
+    let _ = session.local_player_data.get_mut().refresh(Some(&snapshot));
     if persistence.saved.as_ref() == Some(&snapshot) {
         persistence.retry_at = None;
         persistence.last_error = None;
-        if let Some(receipt) = receipt.as_mut() {
-            receipt.0 = Some(snapshot.clone());
-        }
-        if *role == frame::RuntimeRole::Listen
-            && let Some(authority) = authority.as_mut()
+        net.account_save_receipt.0 = Some(snapshot.clone());
+        if frame.role == frame::RuntimeRole::Listen
+            && let Some(authority) = net.authority_world.as_mut()
         {
             authority
                 .0
@@ -121,17 +119,15 @@ pub(crate) fn save(
         Ok(()) => {
             persistence.retry_at = None;
             persistence.last_error = None;
-            if *role == frame::RuntimeRole::Listen
-                && let Some(authority) = authority.as_mut()
+            if frame.role == frame::RuntimeRole::Listen
+                && let Some(authority) = net.authority_world.as_mut()
             {
                 authority
                     .0
                     .persistent_data_mut()
                     .acknowledge_saved(account.id, snapshot.revision);
             }
-            if let Some(receipt) = receipt.as_mut() {
-                receipt.0 = Some(snapshot.clone());
-            }
+            net.account_save_receipt.0 = Some(snapshot.clone());
             persistence.saved = Some(snapshot.clone());
             account.snapshot = Some(snapshot);
         }
@@ -151,23 +147,19 @@ pub(crate) fn save(
 }
 
 pub(crate) fn route_unlock_commands(
-    mut commands: MessageReader<crate::ConsoleCommand>,
-    mut echo: crate::feature_dispatch::ConsoleEcho,
-    (screen, world, role): (
-        Res<frame::AppScreen>,
-        Res<State<frame::MatchScope>>,
-        Res<frame::RuntimeRole>,
-    ),
-    (account, mut authority): (
-        Option<ResMut<LocalAccount>>,
-        Option<ResMut<net::AuthorityWorld>>,
-    ),
-    mut persistence: ResMut<AccountPersistence>,
-    mut receipt: Option<ResMut<net::AccountSaveReceipt>>,
-    mut player_data: ResMut<sim::LocalPlayerData>,
+    commands: &[ConsoleCommand],
+    frame: &FrameState,
+    net: &mut NetState,
+    session: &mut SessionState,
+    console: &mut ConsoleDomain,
 ) {
-    let mut account = account;
-    for command in commands.read().filter(|command| command.name == "unlock") {
+    let persistence = &mut console.account_persistence;
+    let mut echo = crate::feature_dispatch::ConsoleEcho::new(
+        &mut console.state,
+        &console.settings,
+        &mut console.line,
+    );
+    for command in commands.iter().filter(|command| command.name == "unlock") {
         let unlock = match command.args.as_slice() {
             [mode] if mode == "all" => true,
             [mode] if mode == "reset" => false,
@@ -176,20 +168,22 @@ pub(crate) fn route_unlock_commands(
                 continue;
             }
         };
-        if *screen != frame::AppScreen::MainMenu
-            || *world.get() == frame::MatchScope::Live
+        if frame.screen != frame::AppScreen::MainMenu
+            || frame.lifecycle.scope == frame::MatchScope::Live
             || !matches!(
-                *role,
+                frame.role,
                 frame::RuntimeRole::Listen | frame::RuntimeRole::Client
             )
         {
             echo.write("unlock: disconnect to the main menu first");
             continue;
         }
-        let (Some(account), Some(path)) = (account.as_mut(), persistence.path.as_ref()) else {
+        let (Some(account), Some(path)) = (net.local_account.as_mut(), persistence.path.as_ref())
+        else {
             echo.write("unlock: saved account is unavailable");
             continue;
         };
+        let player_data = session.local_player_data.get_mut();
         if !player_data.unlock_data_ready() {
             echo.write("unlock: progression content is loading");
             continue;
@@ -198,7 +192,8 @@ pub(crate) fn route_unlock_commands(
             let snapshot = player_data
                 .unlock_snapshot(account.id, account.snapshot.as_ref(), unlock)
                 .map_err(|error| format!("cannot edit progression: {error:?}"))?;
-            let store = authority
+            let store = net
+                .authority_world
                 .as_ref()
                 .filter(|authority| authority.0.persistent_data().snapshot(account.id).is_some())
                 .map(|authority| {
@@ -219,17 +214,15 @@ pub(crate) fn route_unlock_commands(
         })();
         match result {
             Ok((next, snapshot, store)) => {
-                if let (Some(authority), Some(store)) = (authority.as_mut(), store) {
+                if let (Some(authority), Some(store)) = (net.authority_world.as_mut(), store) {
                     authority.0.set_persistent_data(store);
                 }
                 let _ = player_data.refresh(Some(&snapshot));
                 persistence.saved = Some(snapshot.clone());
                 persistence.retry_at = None;
                 persistence.last_error = None;
-                if let Some(receipt) = receipt.as_mut() {
-                    receipt.0 = Some(snapshot);
-                }
-                **account = next;
+                net.account_save_receipt.0 = Some(snapshot);
+                *account = next;
                 echo.write(if unlock {
                     "unlock all: maximum level and native challenges saved; Pro perks unlocked"
                 } else {

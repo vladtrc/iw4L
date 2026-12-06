@@ -1,9 +1,6 @@
 use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};
-use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
-use bevy::ui::{Display, FocusPolicy};
 use hud_iw4::{
     ExprError, ExprHost, Operand, SPLASH_COL_DESCRIPTION, SPLASH_COL_DURATION, SPLASH_COL_MATERIAL,
     SPLASH_COL_MENU, SPLASH_COL_TEXT, SPLASH_SLOT_COUNT, SPLASH_TABLE_NAME, SplashSlot,
@@ -14,24 +11,22 @@ use hud_iw4::{
 use crate::chrome::{ChromeAssets, ChromeFrame, execute_chrome_menu_with_anim};
 use crate::draw2d::{Draw2dOp, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImages;
+use crate::images::{HudGpuAccess, HudImages};
 use crate::scorebar::milliseconds;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PendingSplash {
     pub key: Option<String>,
     pub optional_number: i32,
     queued: std::collections::VecDeque<(String, i32)>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct SplashSlots {
     pub slots: [SplashSlot; SPLASH_SLOT_COUNT],
     open: hud_iw4::MenuLerpFromScript,
     close: hud_iw4::MenuLerpFromScript,
 }
-#[derive(Component)]
-pub(crate) struct SplashRaster;
 
 struct SplashExprHost<'a> {
     menu: &'a asset_game::MenuDef,
@@ -236,21 +231,6 @@ impl ExprHost for SplashExprHost<'_> {
     }
 }
 
-pub(crate) fn spawn_splash(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        SplashRaster,
-        crate::gpu_list::GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
-}
-
 fn activate_pending(
     pending: &mut PendingSplash,
     slots: &mut SplashSlots,
@@ -293,35 +273,39 @@ fn expire_slots(slots: &mut SplashSlots, now_ms: i32) {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct SplashDisplay<'w, 's> {
-    clock: Res<'w, net::FrameClock>,
-    received: MessageReader<'w, 's, net::SvcHudSplash>,
-    pending: ResMut<'w, PendingSplash>,
-    slots: ResMut<'w, SplashSlots>,
-    hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
-    exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
-    pass: ResMut<'w, HudTessPass>,
+pub(crate) struct SplashDisplay<'w> {
+    clock: &'w net::FrameClock,
+    received: &'w frame::EventJournal<net::SvcHudSplash>,
+    received_cursor: &'w mut frame::JournalCursor,
+    pending: &'w mut PendingSplash,
+    slots: &'w mut SplashSlots,
+    hud_images: &'w mut HudImages,
+    gpu: HudGpuAccess<'w>,
+    exprs: &'w mut crate::expr_cache::MenuExprCache,
+    pass: &'w mut HudTessPass,
 }
 
-impl SplashDisplay<'_, '_> {
+impl SplashDisplay<'_> {
     fn hide(&mut self) {
         self.pass.splash = TessJob::Hide;
     }
 
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        catalog: Option<Res<MenuCatalog>>,
-        strings: Option<Res<PreparedLocalizedStrings>>,
-        input: Option<Res<frame::HudInputView>>,
-        presentation: net::LocalPresentation,
+        surface: &crate::surface::Hud2dSurface,
+        catalog: Option<&assets::FrontendContent>,
+        strings: Option<&assets::SessionPresentation>,
+        input: Option<&frame::HudInputView>,
+        presentation: net::LocalPresentation<'_>,
     ) {
         if !surface.is_ready() {
             return;
         }
-        for cmd in self.received.read().filter(|cmd| cmd.slot == 0) {
+        for cmd in self
+            .received
+            .read(self.received_cursor)
+            .filter(|cmd| cmd.slot == 0)
+        {
             self.pending
                 .queued
                 .push_back((cmd.key.clone(), cmd.optional));
@@ -331,7 +315,7 @@ impl SplashDisplay<'_, '_> {
         } else {
             milliseconds() as i32
         };
-        expire_slots(&mut self.slots, now_ms);
+        expire_slots(self.slots, now_ms);
         if self.pending.key.is_none()
             && !self.slots.slots.iter().any(|s| s.live())
             && let Some((key, optional)) = self.pending.queued.pop_front()
@@ -340,7 +324,7 @@ impl SplashDisplay<'_, '_> {
             self.pending.optional_number = optional;
         }
         let table = catalog
-            .as_ref()
+            .map(|content| &content.menus)
             .and_then(|c| c.string_table(SPLASH_TABLE_NAME));
         if self.pending.key.is_some() && catalog.is_some() && table.is_none() {
             diag::warn_once!(
@@ -349,10 +333,10 @@ impl SplashDisplay<'_, '_> {
             );
         }
         if let Some(miss) = activate_pending(
-            &mut self.pending,
-            &mut self.slots,
+            self.pending,
+            self.slots,
             table,
-            catalog.as_deref(),
+            catalog.map(|content| &content.menus),
             now_ms,
         ) {
             diag::warn_once!(Ui, "splashTable has no row `{key}`", key = miss);
@@ -385,7 +369,10 @@ impl SplashDisplay<'_, '_> {
             return;
         }
 
-        let Some(menu) = catalog.as_ref().and_then(|c| c.get(menu_name)) else {
+        let Some(menu) = catalog
+            .map(|content| &content.menus)
+            .and_then(|c| c.get(menu_name))
+        else {
             diag::warn_once!(
                 Ui,
                 "MenuCatalog has no `{name}` for this splash row",
@@ -405,7 +392,7 @@ impl SplashDisplay<'_, '_> {
                 .and_then(|meta| {
                     let column = meta.prestige.checked_add(1).filter(|column| *column > 0)?;
                     catalog
-                        .as_ref()?
+                        .map(|content| &content.menus)?
                         .string_table("mp/rankIconTable.csv")
                         .map(|table| table.lookup_col(&meta.rank.to_string(), column))
                 })
@@ -413,7 +400,7 @@ impl SplashDisplay<'_, '_> {
             let title = rank
                 .and_then(|meta| {
                     catalog
-                        .as_ref()?
+                        .map(|content| &content.menus)?
                         .string_table("mp/rankTable.csv")
                         .map(|table| table.lookup_col(&meta.rank.to_string(), 5))
                 })
@@ -443,9 +430,9 @@ impl SplashDisplay<'_, '_> {
             ms: now_ms,
             slots: &self.slots.slots,
             table: Some(table),
-            catalog: catalog.as_deref(),
-            localize: strings.as_ref().map(|s| &s.0),
-            input: input.as_deref(),
+            catalog: catalog.map(|content| &content.menus),
+            localize: strings.map(|state| &state.strings).map(|s| &s.0),
+            input,
         };
         let lerp = if live.expired(now_ms) {
             &self.slots.close
@@ -468,13 +455,13 @@ impl SplashDisplay<'_, '_> {
         } = execute_chrome_menu_with_anim(
             menu,
             &host,
-            &surface,
+            surface,
             ChromeAssets {
-                catalog: catalog.as_deref(),
-                localize: strings.as_ref().map(|s| &s.0),
+                catalog: catalog.map(|content| &content.menus),
+                localize: strings.map(|state| &state.strings).map(|s| &s.0),
             },
             anim,
-            &mut self.exprs,
+            self.exprs,
         );
         for (item, err) in vis_errors {
             diag::warn_once!(
@@ -486,13 +473,13 @@ impl SplashDisplay<'_, '_> {
 
         let mut fonts: HashMap<String, &asset_game::FontDef> = HashMap::new();
         for cmd in &list.cmds {
-            let _ = self.hud_images.get(
+            let _ = self.hud_images.get_native(
                 crate::images::HUD_CHROME_NAMESPACE,
                 &cmd.material,
-                &mut self.images,
+                &self.gpu,
             );
         }
-        if let Some(cat) = catalog.as_deref() {
+        if let Some(cat) = catalog.map(|content| &content.menus) {
             for cmd in &list.cmds {
                 if let Draw2dOp::TextRun { font, .. } = &cmd.op {
                     if fonts.contains_key(font) {
@@ -508,11 +495,7 @@ impl SplashDisplay<'_, '_> {
         if !material.is_empty()
             && self
                 .hud_images
-                .get(
-                    crate::images::HUD_CHROME_NAMESPACE,
-                    material,
-                    &mut self.images,
-                )
+                .get_native(crate::images::HUD_CHROME_NAMESPACE, material, &self.gpu)
                 .is_none()
         {
             diag::warn_once!(
@@ -543,12 +526,28 @@ impl SplashDisplay<'_, '_> {
 }
 
 pub(crate) fn update_splash(
-    surface: Res<crate::surface::Hud2dSurface>,
-    catalog: Option<Res<MenuCatalog>>,
-    strings: Option<Res<PreparedLocalizedStrings>>,
-    input: Option<Res<frame::HudInputView>>,
-    presentation: net::LocalPresentation,
-    mut display: SplashDisplay,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    display.update(surface, catalog, strings, input, presentation);
+    let mut display = SplashDisplay {
+        clock: &net.frame_clock,
+        received: &net.svc_hud_splashes,
+        received_cursor: &mut hud.splash_cursor,
+        pending: &mut hud.pending_splash,
+        slots: &mut hud.splash_slots,
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        exprs: &mut hud.expr_cache,
+        pass: &mut hud.pass,
+    };
+    display.update(
+        &hud.surface,
+        assets.frontend,
+        assets.session,
+        Some(&frame.hud_input_view),
+        net.local_presentation(),
+    );
 }

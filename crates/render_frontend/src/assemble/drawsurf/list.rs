@@ -1,7 +1,4 @@
-use bevy::prelude::*;
-
-use crate::prepare::scene::cull::DpvsFrameStats;
-use crate::prepare::scene::world::{WorldCull, WorldDrawItemKind, WorldScene};
+use crate::prepare::scene::world::{WorldCull, WorldDrawItemKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct DrawSurfItem {
@@ -13,7 +10,7 @@ pub struct DrawSurfItem {
     pub setup_key_changed: bool,
 }
 
-#[derive(Resource, Debug, Clone, Default)]
+#[derive(Debug, Clone, Default)]
 pub struct DrawSurfList {
     pub items: Vec<DrawSurfItem>,
     pub keys: u32,
@@ -48,18 +45,17 @@ impl DrawSurfList {
     }
 }
 
-pub(crate) fn ingest_drawsurf_list(
-    scene: Res<WorldScene>,
-    stats: Option<Res<DpvsFrameStats>>,
-    mut list: ResMut<DrawSurfList>,
-) {
-    let Some(cull) = scene.cull.as_ref() else {
+pub fn ingest_drawsurf_list(frontend: &mut crate::RenderFrontendState) {
+    let Some(cull) = frontend
+        .world_scene
+        .as_ref()
+        .and_then(|scene| scene.cull.as_ref())
+    else {
         return;
     };
+    let list = &mut frontend.drawsurf_list;
     list.ingest_from_cull(cull);
-    let Some(stats) = stats else {
-        return;
-    };
+    let stats = &frontend.dpvs_frame_stats;
     if list.keys != stats.keys || list.rebinds != stats.rebinds {
         diag::warn!(
             World,

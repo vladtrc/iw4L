@@ -195,17 +195,17 @@ pub fn load_map(
     let family = asset_transport::zone_game_for_path(&found.path)
         .ok_or("source game could not be identified")?;
     let common_mp = find_runtime_common_mp(games, &found.path).map(|zone| zone.path);
-    let prepared = match bevy::tasks::futures_lite::future::block_on(assets::load_prepared_match(
+    let prepared = match futures_lite::future::block_on(assets::load_prepared_match(
         Ok(found.path),
         common_mp,
         asset_transport::LoadProgress::default(),
-        frame::AssetFamilies::from_inventory(
+        runtime_contracts::AssetFamilies::from_inventory(
             &net::content_inventory(
                 NamespaceTrees::discover(games)
                     .present()
                     .map(|(id, _)| id.as_str()),
             ),
-            &frame::UiMenuDvars::default(),
+            &runtime_contracts::UiMenuDvars::default(),
         )?,
     )) {
         assets::MatchLoadOutcome::Ready(prepared) => *prepared,
@@ -465,14 +465,10 @@ fn model_door(
     let mut low = [f32::INFINITY; 3];
     let mut high = [f32::NEG_INFINITY; 3];
     for surface in mesh.surfaces() {
-        if let Some(bevy::mesh::VertexAttributeValues::Float32x3(vertices)) =
-            surface.mesh.attribute(bevy::mesh::Mesh::ATTRIBUTE_POSITION)
-        {
-            for v in vertices {
-                for i in 0..3 {
-                    low[i] = low[i].min(v[i]);
-                    high[i] = high[i].max(v[i]);
-                }
+        for v in &surface.mesh.positions {
+            for i in 0..3 {
+                low[i] = low[i].min(v[i]);
+                high[i] = high[i].max(v[i]);
             }
         }
     }
@@ -625,7 +621,7 @@ fn brush_intersects_panel(
     low: [f32; 3],
     high: [f32; 3],
 ) -> bool {
-    use bevy::math::{Mat3, Vec3};
+    use glam::{Mat3, Vec3};
     let axis = Mat3::from_cols_array_2d(&placement.axis);
     let inverse = axis.inverse() / placement.scale;
     let middle = Vec3::from_array(placement.origin)

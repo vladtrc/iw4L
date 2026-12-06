@@ -40,7 +40,7 @@ fn behavior(kind: u32) -> Option<scripted::ControlKind> {
     })
 }
 fn eligible(world: &World, id: u64) -> bool {
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     let actor = &r.actors[&id];
     r.can_receive_call(&id)
         && actor.alive
@@ -59,8 +59,7 @@ fn eligible(world: &World, id: u64) -> bool {
 }
 fn origin(world: &mut World, id: u64) -> Result<[f32; 3], String> {
     match world
-        .resource_mut::<RoundScript>()
-        .object_field(id, "origin")
+        .round_script.object_field(id, "origin")
     {
         Value::Vector(at) if at.into_iter().all(f32::is_finite) => Ok(at),
         _ => Err("cover requires a finite actor origin".into()),
@@ -112,8 +111,7 @@ fn faces_enemy(world: &World, index: u16, enemy: Option<[f32; 3]>) -> bool {
         return true;
     };
     let node = world
-        .resource::<RoundScript>()
-        .path_nodes
+        .round_script.path_nodes
         .at(index)
         .unwrap();
     let toward = Vec2::new(enemy[0] - node.origin[0], enemy[1] - node.origin[1]);
@@ -140,7 +138,7 @@ fn valid(
     enemy: Option<[f32; 3]>,
     now: i32,
 ) -> Result<bool, String> {
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     let Some(node) = r.path_nodes.at(index) else {
         return Ok(false);
     };
@@ -181,7 +179,7 @@ fn select(world: &mut World, id: u64, shuffle: bool) -> Result<Value, String> {
     goals::update_one(world, id, now)?;
     let enemy = reacquire::known_position(world, id)?;
     let from = origin(world, id)?;
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     let previous = r.actors[&id].claimed_node;
     let neighbors = if shuffle {
         let Some(previous) = previous else {
@@ -229,13 +227,12 @@ fn select(world: &mut World, id: u64, shuffle: bool) -> Result<Value, String> {
             continue;
         }
         let at = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .at(index)
             .unwrap()
             .origin;
         if navigation::direct_supported(world, id, from, at, false) {
-            return Ok(world.resource::<RoundScript>().path_nodes.value(index));
+            return Ok(world.round_script.path_nodes.value(index));
         }
         if !searched {
             search = navigation::RouteSearch::build(world, id, from, false);
@@ -245,7 +242,7 @@ fn select(world: &mut World, id: u64, shuffle: bool) -> Result<Value, String> {
             .as_ref()
             .is_some_and(|search| search.cost(index).is_some())
         {
-            return Ok(world.resource::<RoundScript>().path_nodes.value(index));
+            return Ok(world.round_script.path_nodes.value(index));
         }
     }
     Ok(Value::Undefined)
@@ -260,10 +257,10 @@ pub(super) fn clear(actor: &mut Actor) {
     actor.at_claim_node = false;
 }
 pub(super) fn at_claim(world: &mut World, id: u64) -> Result<bool, String> {
-    let Some(index) = world.resource::<RoundScript>().actors[&id].claimed_node else {
+    let Some(index) = world.round_script.actors[&id].claimed_node else {
         return Ok(false);
     };
-    let Some(node) = world.resource::<RoundScript>().path_nodes.at(index) else {
+    let Some(node) = world.round_script.path_nodes.at(index) else {
         return Ok(false);
     };
     let goal = node_goal(node.origin, index);
@@ -274,10 +271,10 @@ pub(super) fn stop_behavior(
     world: &mut World,
     id: u64,
 ) -> Result<Option<scripted::ControlKind>, String> {
-    if !world.resource::<RoundScript>().actors[&id].cover.holding() {
+    if !world.round_script.actors[&id].cover.holding() {
         return Ok(None);
     }
-    let r = world.resource::<RoundScript>();
+    let r = &world.round_script;
     Ok(r.actors[&id]
         .claimed_node
         .and_then(|index| r.path_nodes.at(index))
@@ -286,16 +283,16 @@ pub(super) fn stop_behavior(
 fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
     let now = super::super::players::now_ms(world) as i32;
     goals::update_one(world, id, now)?;
-    let region = world.resource::<RoundScript>().actors[&id]
+    let region = world.round_script.actors[&id]
         .goals
         .code
         .clone();
-    if matches!(world.resource_mut::<RoundScript>().object_field(id,"fixednode"), Value::Int(value) if value!=0)
+    if matches!(world.round_script.object_field(id,"fixednode"), Value::Int(value) if value!=0)
     {
         return Err("UseCoverNode cannot replace a fixed node".into());
     }
     let keep = {
-        let actor = &world.resource::<RoundScript>().actors[&id];
+        let actor = &world.round_script.actors[&id];
         (
             actor.goals.keep_claimed,
             actor.goals.keep_claimed_if_valid,
@@ -304,8 +301,7 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
     };
     let kept_in_goal = if let (false, true, Some(old)) = keep {
         let at = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .at(old)
             .ok_or("claimed node missing")?
             .origin;
@@ -325,8 +321,7 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
     }
     let from = origin(world, id)?;
     let at = world
-        .resource::<RoundScript>()
-        .path_nodes
+        .round_script.path_nodes
         .at(index)
         .unwrap()
         .origin;
@@ -335,7 +330,7 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
         return Ok(false);
     };
     {
-        let mut r = world.resource_mut::<RoundScript>();
+        let r = &mut world.round_script;
         let actor = r.actors.get_mut(&id).unwrap();
         let previous = actor.claimed_node;
         arrival::clear(actor);
@@ -357,14 +352,12 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
     }
     let arrived = at_claim(world, id)?;
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .at_claim_node = arrived;
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .cover
@@ -378,25 +371,24 @@ fn use_node(world: &mut World, id: u64, index: u16) -> Result<bool, String> {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_cover", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, a)| a.cover.claim.as_ref().map(|_| id))
         .collect();
     for id in ids {
         goals::update_one(world, id, now)?;
-        let claim = world.resource::<RoundScript>().actors[&id]
+        let claim = world.round_script.actors[&id]
             .cover
             .claim
             .clone()
             .unwrap();
-        let current = world.resource::<RoundScript>().actors[&id].claimed_node;
-        let region = world.resource::<RoundScript>().actors[&id]
+        let current = world.round_script.actors[&id].claimed_node;
+        let region = world.round_script.actors[&id]
             .goals
             .code
             .clone();
         let in_goal = goals::contains(world, &region, claim.goal.position)?;
-        let actor = &world.resource::<RoundScript>().actors[&id];
+        let actor = &world.round_script.actors[&id];
         let kept = actor.goals.keep_claimed || (actor.goals.keep_claimed_if_valid && in_goal);
         let changed =
             claim.script_goal != actor.goals.script || claim.goal_entity != actor.goals.entity;
@@ -408,8 +400,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         {
             let at = at_claim(world, id)?;
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .at_claim_node = at;
@@ -422,8 +413,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         if !valid {
             clear(
                 world
-                    .resource_mut::<RoundScript>()
-                    .actors
+                    .round_script.actors
                     .get_mut(&id)
                     .unwrap(),
             );
@@ -431,15 +421,13 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         }
         let at = at_claim(world, id)?;
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap()
             .at_claim_node = at;
         if at {
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .cover
@@ -450,14 +438,13 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         }
         if !at && !claim.arrived {
             let from = origin(world, id)?;
-            let route = world.resource::<RoundScript>().actors[&id]
+            let route = world.round_script.actors[&id]
                 .navigation
                 .clone();
             if !navigation::route_supported(world, id, &route, from, false) {
                 clear(
                     world
-                        .resource_mut::<RoundScript>()
-                        .actors
+                        .round_script.actors
                         .get_mut(&id)
                         .unwrap(),
                 );
@@ -478,8 +465,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "usecovernode", |w, r, args| {
         let id = actor_id(w, r)?;
         let node = w
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .index(arg(args, 0)?)?;
         use_node(w, id, node).map(|ok| Value::Int(ok.into()))
     });
@@ -487,7 +473,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let id = actor_id(w, r)?;
         let now = super::super::players::now_ms(w) as i32;
         let at = at_claim(w, id)?;
-        let r = w.resource::<RoundScript>();
+        let r = &w.round_script;
         Ok(Value::Int(i32::from(
             at && r.actors[&id]
                 .claimed_node
@@ -496,7 +482,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Namespace::Method, "iscovervalidagainstenemy", |w, r, _| {
         let id = actor_id(w, r)?;
-        let Some(index) = w.resource::<RoundScript>().actors[&id].claimed_node else {
+        let Some(index) = w.round_script.actors[&id].claimed_node else {
             return Ok(Value::Int(0));
         };
         let Some(enemy) = reacquire::known_position(w, id)? else {

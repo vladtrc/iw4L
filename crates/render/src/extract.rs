@@ -1,20 +1,20 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use bevy::prelude::*;
-use bevy::render::Extract;
-use render_frontend::assemble::drawsurf::tess::fx::FxCodeMeshPlan;
-use render_frontend::assemble::drawsurf::tess::glass::GfxGlassMeshPlan;
-use render_frontend::assemble::drawsurf::tess::mark::GfxMarkMeshPlan;
-use render_frontend::assemble::drawsurf::tess::particle_cloud::FxParticleCloudPlan;
+use frame::FrameState;
+use render_frontend::RenderFrontendState;
 use render_frontend::assemble::drawsurf::tess::smodel::SmodelGpuPlan;
 use render_frontend::assemble::drawsurf::tess::world::WorldDrawGpuPlan;
 use render_frontend::assemble::drawsurf::tess::xmodel::XModelDrawPlan;
-use render_gpu::diag::render_frame_diag::{ExtractColourStats, SharedRenderStagesSlot};
+use render_fx::RenderFxState;
+use render_gpu::diag::render_frame_diag::ExtractColourStats;
 use render_gpu::{
     ExtractedRenderFrameProducts, ExtractedRuntimeImageHandles, InstalledRenderWorld,
-    PublishedRenderFrame, SamplerTable,
+    PublishedRenderFrame,
 };
+use render_scene::RenderSceneState;
+
+use crate::RenderState;
 
 type OverlayWorldSharesOutput = (
     Arc<Vec<render_frame::WorldVertex>>,
@@ -65,19 +65,12 @@ fn overlay_smodel_shares(plan: Option<&SmodelGpuPlan>) -> OverlaySmodelSharesOut
     }
 }
 
-fn overlay_xmodel_shares(plan: Option<&XModelDrawPlan>) -> OverlaySmodelSharesOutput {
-    match plan {
-        Some(plan) => (
-            take_published(plan.decoded_share.as_ref()).0,
-            take_published(plan.index_share.as_ref()).0,
-            take_published(plan.range_share.as_ref()).0,
-        ),
-        None => (
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-        ),
-    }
+fn overlay_xmodel_shares(plan: &XModelDrawPlan) -> OverlaySmodelSharesOutput {
+    (
+        take_published(plan.decoded_share.as_ref()).0,
+        take_published(plan.index_share.as_ref()).0,
+        take_published(plan.range_share.as_ref()).0,
+    )
 }
 
 fn clear_colour(world: &mut InstalledRenderWorld, frame: &mut PublishedRenderFrame) {
@@ -110,15 +103,14 @@ fn smodel_colour_extract_counts(plan: Option<&SmodelGpuPlan>) -> (usize, usize) 
 }
 
 pub fn extract_exact_colour(
-    mut world: ResMut<InstalledRenderWorld>,
-    sealed: Extract<Option<Res<PublishedRenderFrame>>>,
-    mut existing: ResMut<PublishedRenderFrame>,
-    mut focus_submit: ResMut<render_gpu::FocusedOwnerSubmitState>,
-    slot: Option<Res<SharedRenderStagesSlot>>,
+    render_state: &RenderState,
+    render: &mut render_gpu::NativeRenderShared,
 ) {
+    let slot = render.stages.clone();
+    let sealed = &render_state.published_render_frame;
     let started = Instant::now();
-    focus_submit.emit(
-        &existing.frame_products,
+    render.focus_submit.emit(
+        &render.frame.frame_products,
         None,
         None,
         render_gpu::FocusedOwnerSubmitReport {
@@ -128,12 +120,8 @@ pub fn extract_exact_colour(
             drawn_passes: 0,
         },
     );
-    if let Some(sealed) = sealed.as_ref() {
-        *world = sealed.world().clone();
-        *existing = (**sealed).clone();
-    } else {
-        clear_colour(&mut world, &mut existing);
-    }
+    render.installed_world = sealed.world().clone();
+    render.frame = sealed.clone();
     if let Some(slot) = slot {
         slot.stamp_extract_products(started.elapsed().as_secs_f32() * 1000.0, 1, 0);
         slot.stamp_extract_colour(ExtractColourStats {
@@ -149,65 +137,94 @@ pub fn extract_exact_colour(
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub fn seal_render_frame(
-    material: (
-        Option<Res<render_frontend::assemble::drawsurf::MaterialGeneration>>,
-        Option<Res<render_frontend::assemble::drawsurf::MaterialFrameInputs>>,
-        Option<Res<render_frontend::assemble::drawsurf::FrameAssemblyInputs>>,
-        Option<Res<render_frontend::assemble::drawsurf::RenderFrameProducts>>,
-        Res<render_scene::SkinFailure>,
-    ),
-    world: Option<Res<WorldDrawGpuPlan>>,
-    smodel: Option<Res<SmodelGpuPlan>>,
-    smc: Option<Res<render_frontend::prepare::scene::smodel_geom_cache::WorldStaticModelCache>>,
-    static_identity: (
-        Option<Res<render_frontend::assemble::drawsurf::StaticDrawLane>>,
-        Option<Res<frame::WorldProducts>>,
-    ),
-    xmodel: Option<Res<XModelDrawPlan>>,
-    fx: Option<Res<FxCodeMeshPlan>>,
-    particle_cloud: Option<Res<FxParticleCloudPlan>>,
-    mark_mesh: Option<Res<GfxMarkMeshPlan>>,
-    glass_mesh: Option<Res<GfxGlassMeshPlan>>,
-    samplers: Option<Res<SamplerTable>>,
-    images: Option<Res<render_frontend::assemble::drawsurf::RuntimeImageHandles>>,
-    spawn_job: Option<Res<render_gpu::GpuSubmitReady>>,
-    sun: (
-        Option<Res<render_frontend::assemble::drawsurf::MapSunEffects>>,
-        Option<Res<render_frontend::assemble::drawsurf::SunEffectsFrameInput>>,
-    ),
-    (mut existing_world, mut existing_frame): (
-        ResMut<InstalledRenderWorld>,
-        ResMut<PublishedRenderFrame>,
-    ),
+#[derive(Default)]
+pub struct RenderProductRuntime {
+    enabled: bool,
+    live: bool,
+    installed: InstalledRenderWorld,
+    frame: PublishedRenderFrame,
+}
+
+impl RenderProductRuntime {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..Default::default()
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        frame: &FrameState,
+        scene: &RenderSceneState,
+        frontend: &RenderFrontendState,
+        fx: &RenderFxState,
+        render: &mut RenderState,
+        boundaries: frame::render_runtime::ScopeBoundaries,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        let live = frame.in_match();
+        if boundaries.live_scope || self.live != live {
+            clear_colour(&mut self.installed, &mut self.frame);
+        }
+        if live {
+            seal_render_frame(
+                frame,
+                scene,
+                frontend,
+                fx,
+                render,
+                &mut self.installed,
+                &mut self.frame,
+            );
+        }
+        if live || self.live || boundaries.live_scope {
+            render.published_render_frame = self.frame.clone();
+        }
+        self.live = live;
+    }
+}
+
+fn seal_render_frame(
+    frame: &FrameState,
+    scene: &RenderSceneState,
+    frontend: &RenderFrontendState,
+    fx_state: &RenderFxState,
+    render_state: &RenderState,
+    existing_world: &mut InstalledRenderWorld,
+    existing_frame: &mut PublishedRenderFrame,
 ) {
-    let (retained, world_products) = static_identity;
-    let world_products = world_products
-        .map(|products| *products)
-        .unwrap_or(frame::WorldProducts(None));
-    let (runtime, mat_frame, assembly, products, skin_failure) = material;
-    let Some(runtime) = runtime.as_ref() else {
-        clear_colour(&mut existing_world, &mut existing_frame);
-        return;
-    };
-    let Some(mat_frame) = mat_frame.as_ref() else {
-        clear_colour(&mut existing_world, &mut existing_frame);
-        return;
-    };
+    let runtime = &frontend.material_generation;
+    let mat_frame = &frontend.material_frame_inputs;
+    let assembly = &frontend.frame_assembly_inputs;
+    let products = &frontend.render_frame_products;
+    let skin_failure = &scene.skin_failure;
+    let world = frontend.world_draw_gpu_plan.as_ref();
+    let smodel = frontend.smodel_gpu_plan.as_ref();
+    let smc = frontend.world_static_model_cache.as_ref();
+    let retained = &frontend.static_draw_lane;
+    let world_products = frame
+        .world_products
+        .as_ref()
+        .map(|products| products.value)
+        .unwrap_or(frame::WorldProductsValue(None));
+    let xmodel = &frontend.xmodel_draw_plan;
+    let fx = &fx_state.code_mesh_plan;
+    let particle_cloud = &fx_state.particle_cloud_plan;
+    let mark_mesh = &fx_state.mark_mesh_plan;
+    let glass_mesh = &frontend.glass_mesh_plan;
+    let samplers = render_state.sampler_table.as_ref();
+    let images = frontend.runtime_image_handles.as_ref();
+    let spawn_job = &frontend.gpu_submit_demand;
+    let sun_def = frontend.map_sun_effects.def;
+    let sun_frame = frontend.sun_effects_frame_input.frame;
     let generation = runtime.catalog.generation_id();
-    let Some(products) = products.as_ref() else {
-        clear_colour(&mut existing_world, &mut existing_frame);
-        return;
-    };
     let snapshot = products.published();
-    let coherent = frame_submission_matches(assembly.as_deref(), &snapshot, generation);
+    let coherent = frame_submission_matches(Some(assembly), &snapshot, generation);
     if !coherent {
-        clear_colour(&mut existing_world, &mut existing_frame);
+        clear_colour(existing_world, existing_frame);
         return;
     }
     let frame_products = ExtractedRenderFrameProducts(snapshot);
@@ -240,7 +257,7 @@ pub fn seal_render_frame(
             .collect();
         (ports, ports_started.elapsed().as_secs_f32() * 1000.0)
     };
-    let warm_pipelines = spawn_job.as_ref().is_some_and(|job| job.warm_pipelines);
+    let warm_pipelines = spawn_job.warm_pipelines;
     let (world_v, world_i, world_layer_n) = world_colour_extract_counts(world.as_deref());
     let (smodel_v, smodel_i) = smodel_colour_extract_counts(smodel.as_deref());
 
@@ -336,14 +353,8 @@ pub fn seal_render_frame(
     let mut smc_vb_patches = Vec::new();
     let mut smc_ib_patches = Vec::new();
     let mut smc_index_baked = Vec::new();
-    let smodel_pretess_indices = retained
-        .as_ref()
-        .map(|retained| Arc::clone(retained.smodel_pretess_indices()))
-        .unwrap_or_else(|| Arc::new(Vec::new()));
-    let smodel_index_layout_revision = retained
-        .as_ref()
-        .map(|retained| retained.smodel_index_layout_revision())
-        .unwrap_or(0);
+    let smodel_pretess_indices = Arc::clone(retained.smodel_pretess_indices());
+    let smodel_index_layout_revision = retained.smodel_index_layout_revision();
     if let Some(cache) = smc.as_ref() {
         smc_vb_patches = cache.vb_patches().to_vec();
         smc_ib_patches = cache.ib_patches().to_vec();
@@ -359,39 +370,25 @@ pub fn seal_render_frame(
         _xmodel_arc,
         _xmodel_i_arc,
         _xmodel_r_arc,
-    ) = match xmodel.as_ref() {
-        Some(plan) => match plan.exact_packed_vertices() {
-            Ok(_) => {
-                let (verts, packed_arc) = take_published(plan.packed_share.as_ref());
-                let (inds, i_arc) = take_published(plan.index_share.as_ref());
-                let (ranges, r_arc) = take_published(plan.range_share.as_ref());
-                (verts, inds, ranges, None, packed_arc, i_arc, r_arc)
-            }
-            Err(cause) => (
-                Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
-                Some(cause),
-                0u32,
-                1u32,
-                1u32,
-            ),
-        },
-        None => (
+    ) = match xmodel.exact_packed_vertices() {
+        Ok(_) => {
+            let (verts, packed_arc) = take_published(xmodel.packed_share.as_ref());
+            let (inds, i_arc) = take_published(xmodel.index_share.as_ref());
+            let (ranges, r_arc) = take_published(xmodel.range_share.as_ref());
+            (verts, inds, ranges, None, packed_arc, i_arc, r_arc)
+        }
+        Err(cause) => (
             Arc::new(Vec::new()),
             Arc::new(Vec::new()),
             Arc::new(Vec::new()),
-            None,
+            Some(cause),
             0u32,
             1u32,
             1u32,
         ),
     };
-    let xmodel_revision = xmodel.as_ref().map(|plan| plan.revision).unwrap_or(0);
-    let xmodel_topology_revision = xmodel
-        .as_ref()
-        .map(|plan| plan.topology_revision)
-        .unwrap_or(0);
+    let xmodel_revision = xmodel.revision;
+    let xmodel_topology_revision = xmodel.topology_revision;
     let (
         fx_vertices,
         fx_indices,
@@ -401,31 +398,19 @@ pub fn seal_render_frame(
         _fx_v_arc,
         _fx_i_arc,
         _fx_r_arc,
-    ) = match fx.as_ref() {
-        Some(plan) => match plan.exact_packed_vertices() {
-            Ok(_) => {
-                let verts = Arc::clone(&plan.vertices);
-                let inds = Arc::clone(&plan.indices);
-                let (ranges, r_arc) = take_published(plan.range_share.as_ref());
-                (verts, inds, ranges, None, plan.revision, 1u32, 1u32, r_arc)
-            }
-            Err(cause) => (
-                Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
-                Some(cause),
-                plan.revision,
-                1u32,
-                1u32,
-                1u32,
-            ),
-        },
-        None => (
+    ) = match fx.exact_packed_vertices() {
+        Ok(_) => {
+            let verts = Arc::clone(&fx.vertices);
+            let inds = Arc::clone(&fx.indices);
+            let (ranges, r_arc) = take_published(fx.range_share.as_ref());
+            (verts, inds, ranges, None, fx.revision, 1u32, 1u32, r_arc)
+        }
+        Err(cause) => (
             Arc::new(Vec::new()),
             Arc::new(Vec::new()),
             Arc::new(Vec::new()),
-            None,
-            0,
+            Some(cause),
+            fx.revision,
             1u32,
             1u32,
             1u32,
@@ -438,26 +423,16 @@ pub fn seal_render_frame(
         particle_cloud_template,
         particle_cloud_revision,
         _particle_r_arc,
-    ) = match particle_cloud.as_ref() {
-        Some(plan) => {
-            let (ranges, r_arc) = take_published(plan.range_share.as_ref());
-            (
-                Arc::clone(&plan.vertices),
-                Arc::clone(&plan.indices),
-                ranges,
-                plan.template_counts(),
-                plan.revision,
-                r_arc,
-            )
-        }
-        None => (
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            (0, 0),
-            0,
-            1u32,
-        ),
+    ) = {
+        let (ranges, r_arc) = take_published(particle_cloud.range_share.as_ref());
+        (
+            Arc::clone(&particle_cloud.vertices),
+            Arc::clone(&particle_cloud.indices),
+            ranges,
+            particle_cloud.template_counts(),
+            particle_cloud.revision,
+            r_arc,
+        )
     };
     let (
         mark_mesh_vertices,
@@ -467,22 +442,11 @@ pub fn seal_render_frame(
         _mark_v_arc,
         _mark_i_arc,
         _mark_r_arc,
-    ) = match mark_mesh.as_ref() {
-        Some(plan) => {
-            let verts = Arc::clone(&plan.vertices);
-            let inds = Arc::clone(&plan.indices);
-            let (ranges, r_arc) = take_published(plan.range_share.as_ref());
-            (verts, inds, ranges, plan.revision, 1u32, 1u32, r_arc)
-        }
-        None => (
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            Arc::new(Vec::new()),
-            0,
-            1u32,
-            1u32,
-            1u32,
-        ),
+    ) = {
+        let verts = Arc::clone(&mark_mesh.vertices);
+        let inds = Arc::clone(&mark_mesh.indices);
+        let (ranges, r_arc) = take_published(mark_mesh.range_share.as_ref());
+        (verts, inds, ranges, mark_mesh.revision, 1u32, 1u32, r_arc)
     };
     let (
         glass_mesh_vertices,
@@ -493,31 +457,19 @@ pub fn seal_render_frame(
         _glass_v_arc,
         _glass_i_arc,
         _glass_r_arc,
-    ) = match glass_mesh.as_ref() {
-        Some(plan) => match plan.exact_packed_vertices() {
-            Ok(_) => {
-                let verts = Arc::clone(&plan.vertices);
-                let inds = Arc::clone(&plan.indices);
-                let (ranges, r_arc) = take_published(plan.range_share.as_ref());
-                (verts, inds, ranges, None, plan.revision, 1u32, 1u32, r_arc)
-            }
-            Err(cause) => (
-                Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
-                Some(cause),
-                plan.revision,
-                1u32,
-                1u32,
-                1u32,
-            ),
-        },
-        None => (
+    ) = match glass_mesh.exact_packed_vertices() {
+        Ok(_) => {
+            let verts = Arc::clone(&glass_mesh.vertices);
+            let inds = Arc::clone(&glass_mesh.indices);
+            let (ranges, r_arc) = take_published(glass_mesh.range_share.as_ref());
+            (verts, inds, ranges, None, glass_mesh.revision, 1u32, 1u32, r_arc)
+        }
+        Err(cause) => (
             Arc::new(Vec::new()),
             Arc::new(Vec::new()),
             Arc::new(Vec::new()),
-            None,
-            0,
+            Some(cause),
+            glass_mesh.revision,
             1u32,
             1u32,
             1u32,
@@ -525,14 +477,14 @@ pub fn seal_render_frame(
     };
     let image_handles = images
         .as_ref()
-        .map(|handles| (**handles).clone())
-        .unwrap_or_else(render_frontend::assemble::drawsurf::RuntimeImageHandles::default);
+        .map(|handles| handles.0.clone())
+        .unwrap_or_else(render_gpu::RuntimeImageHandles::default);
 
     let mut exec_frame = existing_frame.exec_frame.clone();
     render_frontend::assemble::drawsurf::material_exec::refresh(
         &mut exec_frame,
         mat_frame,
-        assembly.as_deref(),
+        Some(assembly),
     );
     let mut next_world = render_gpu::RenderWorldData {
         generation,
@@ -568,7 +520,7 @@ pub fn seal_render_frame(
         smc_index_baked: Arc::new(smc_index_baked),
         smodel_pretess_indices,
         smodel_index_layout_revision,
-        sampler_table: samplers.as_ref().map(|table| (**table).clone()),
+        sampler_table: samplers.cloned(),
         image_handles,
         sorted_material_names: Arc::new(if skip_ports {
             Vec::new()
@@ -580,32 +532,20 @@ pub fn seal_render_frame(
         } else {
             render_gpu::dump_shader_program_names(&runtime.catalog)
         }),
-        sun_effects: sun.0.and_then(|sun| sun.def),
+        sun_effects: sun_def,
     };
     let next_frame = render_gpu::RenderFrameData {
         skin_refused: skin_failure.reason.is_some(),
-        skin_jobs: xmodel
-            .as_ref()
-            .map(|plan| plan.skin_jobs.clone())
-            .unwrap_or(Vec::new()),
+        skin_jobs: xmodel.skin_jobs.clone(),
         frame_products,
         generation,
         exec_frame,
         sun_shadow: mat_frame.sun_shadow,
-        sun_effects: sun.1.and_then(|input| input.frame),
+        sun_effects: sun_frame,
         warm_pipelines,
-        pipeline_world_materials: spawn_job
-            .as_ref()
-            .map(|job| job.pipeline_world_materials.clone())
-            .unwrap_or_else(|| Arc::new(std::collections::HashSet::new())),
-        pipeline_smodel_materials: spawn_job
-            .as_ref()
-            .map(|job| job.pipeline_smodel_materials.clone())
-            .unwrap_or_else(|| Arc::new(std::collections::HashSet::new())),
-        pipeline_demand_revision: spawn_job
-            .as_ref()
-            .map(|job| job.pipeline_demand_revision)
-            .unwrap_or(0),
+        pipeline_world_materials: spawn_job.pipeline_world_materials.clone(),
+        pipeline_smodel_materials: spawn_job.pipeline_smodel_materials.clone(),
+        pipeline_demand_revision: spawn_job.pipeline_demand_revision,
         smc_vb_patches,
         smc_ib_patches,
         xmodel_vertices,
@@ -634,8 +574,8 @@ pub fn seal_render_frame(
         glass_mesh_revision,
         glass_mesh_vertex_refusal,
         glass_mesh_bounds: glass_mesh
-            .as_ref()
-            .and_then(|plan| plan.bounds_share.clone())
+            .bounds_share
+            .clone()
             .unwrap_or_else(|| Arc::new(Vec::new())),
     };
     reuse_installed_rows(
@@ -695,42 +635,37 @@ fn frame_submission_matches(
 }
 
 pub fn extract_image_handles(
-    mut commands: Commands,
-    handles: Extract<Option<Res<render_frontend::assemble::drawsurf::RuntimeImageHandles>>>,
-    existing: Option<ResMut<ExtractedRuntimeImageHandles>>,
-    slot: Option<Res<SharedRenderStagesSlot>>,
+    frontend: &RenderFrontendState,
+    render: &mut render_gpu::NativeRenderShared,
 ) {
-    let Some(handles) = handles.as_ref() else {
-        commands.insert_resource(ExtractedRuntimeImageHandles::default());
+    let slot = render.stages.clone();
+    let Some(handles) = frontend.runtime_image_handles.as_ref() else {
+        render.image_handles = ExtractedRuntimeImageHandles::default();
         return;
     };
     let started = Instant::now();
     let extract_images_arc = 1;
-    let next = (**handles).clone();
-    if let Some(mut existing) = existing {
-        existing.handles = next;
-    } else {
-        commands.insert_resource(ExtractedRuntimeImageHandles { handles: next });
-    }
+    let next = handles.0.clone();
+    render.image_handles.handles = next;
     if let Some(slot) = slot {
         slot.stamp_extract_images(started.elapsed().as_secs_f32() * 1000.0, extract_images_arc);
     }
 }
 
 pub fn extract_postfx(
-    runtime: Extract<Option<Res<render_frontend::assemble::drawsurf::MaterialGeneration>>>,
-    samplers: Extract<Option<Res<SamplerTable>>>,
-    view_frames: (
-        Extract<Res<render_frontend::assemble::drawsurf::dof::DofFrame>>,
-        Extract<Res<render_frontend::assemble::drawsurf::water_sheeting::WaterSheetingView>>,
-    ),
-    film: Extract<Res<render_frontend::assemble::drawsurf::FilmVisionView>>,
-    glow_dvars: Extract<Res<render_frontend::assemble::drawsurf::dof::GlowDvars>>,
-    draw_method: Extract<Res<render_frontend::assemble::drawsurf::ColourDrawMethod>>,
-    mut extracted: ResMut<render_gpu::ExtractedPostFx>,
+    frontend: &RenderFrontendState,
+    render_state: &RenderState,
+    render: &mut render_gpu::NativeRenderShared,
 ) {
+    let extracted = &mut render.postfx;
+    let runtime = Some(&frontend.material_generation);
+    let samplers = render_state.sampler_table.as_ref();
+    let film = &frontend.film_vision_view;
+    let glow_dvars = &frontend.glow_dvars;
+    let draw_method = &frontend.colour_draw_method;
     use render_frontend::assemble::drawsurf::postfx_plan::RuntimePostFxResources;
-    let (frame, water) = view_frames;
+    let frame = &frontend.dof_frame;
+    let water = &frontend.water_sheeting_view;
     let films = runtime.as_ref().and_then(|r| match &r.postfx {
         RuntimePostFxResources::Ready(films) => Some(films),
         _ => None,
@@ -753,7 +688,6 @@ pub fn extract_postfx(
                         layout: film.port.wgpu_layout().clone(),
                         lowering: film.port.lowering_recipe(),
                     },
-                    shader: film.shader.clone(),
                     shell: film.shell.clone(),
                 })
                 .collect();
@@ -775,7 +709,6 @@ pub fn extract_postfx(
                     layout: blood.film.port.wgpu_layout().clone(),
                     lowering: blood.film.port.lowering_recipe(),
                 },
-                shader: blood.film.shader.clone(),
                 shell: blood.film.shell.clone(),
             },
             texture_slots: blood.texture_slots.clone(),
@@ -804,7 +737,7 @@ pub fn extract_postfx(
             r_glow: glow_dvars.enable || film.script_forced,
             r_fullbright: !film.script_forced
                 && matches!(
-                    **draw_method,
+                    *draw_method,
                     render_frontend::assemble::drawsurf::ColourDrawMethod::Fullbright
                 ),
             ..render_gpu::GlowFrame::from_vision(extracted.vision)
@@ -814,32 +747,23 @@ pub fn extract_postfx(
     extracted.depth_sampler = samplers.as_ref().and_then(|s| s.decode(0x61).ok());
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub fn extract_geometry(
-    mut commands: Commands,
-    world: Extract<Option<Res<WorldDrawGpuPlan>>>,
-    smodel: Extract<Option<Res<SmodelGpuPlan>>>,
-    xmodel: Extract<Option<Res<XModelDrawPlan>>>,
-    runtime: Extract<Option<Res<render_frontend::assemble::drawsurf::MaterialGeneration>>>,
-    dpvs: Extract<Option<Res<render_frontend::prepare::scene::cull::DpvsFrameStats>>>,
-    spawn_job: Extract<Option<Res<render_gpu::GpuSubmitReady>>>,
-    existing: Option<ResMut<render_gpu::ExtractedDiagnosticGeometry>>,
-    slot: Option<Res<SharedRenderStagesSlot>>,
+    frontend: &RenderFrontendState,
+    render: &mut render_gpu::NativeRenderShared,
 ) {
+    let slot = render.stages.clone();
+    let existing = &mut render.diagnostic;
+    let world = frontend.world_draw_gpu_plan.as_ref();
+    let smodel = frontend.smodel_gpu_plan.as_ref();
+    let xmodel = &frontend.xmodel_draw_plan;
+    let runtime = &frontend.material_generation;
+    let dpvs = &frontend.dpvs_frame_stats;
+    let spawn_job = &frontend.gpu_submit_demand;
     if !render_gpu::geometry_diagnostic_enabled() {
         return;
     }
-    let Some(runtime) = runtime.as_ref() else {
-        return;
-    };
     let started = Instant::now();
-    let g0_world_surfs = dpvs
-        .as_ref()
-        .map(|stats| stats.g0_world_surfs.clone())
-        .unwrap_or(Vec::new());
+    let g0_world_surfs = dpvs.g0_world_surfs.clone();
     let generation = runtime.catalog.generation_id();
     let world_v = world
         .as_ref()
@@ -849,22 +773,14 @@ pub fn extract_geometry(
         .as_ref()
         .map_or(0, |plan| plan.decoded_vertices().len());
     let smodel_i = smodel.as_ref().map_or(0, |plan| plan.indices().len());
-    let overlay_gpu_wait = spawn_job.as_ref().is_some_and(|job| job.overlay_gpu_wait);
+    let overlay_gpu_wait = spawn_job.overlay_gpu_wait;
     let skip_world_smodel = overlay_gpu_wait
-        || existing.as_ref().is_some_and(|extracted| {
-            extracted.generation == generation
-                && extracted.world_vertices.len() == world_v
-                && extracted.world_indices.len() == world_i
-                && extracted.smodel_vertices.len() == smodel_v
-                && extracted.smodel_indices.len() == smodel_i
-        });
+        || (existing.generation == generation
+            && existing.world_vertices.len() == world_v
+            && existing.world_indices.len() == world_i
+            && existing.smodel_vertices.len() == smodel_v
+            && existing.smodel_indices.len() == smodel_i);
     if skip_world_smodel {
-        let Some(mut existing) = existing else {
-            if let Some(slot) = slot {
-                slot.stamp_extract_diag(started.elapsed().as_secs_f32() * 1000.0);
-            }
-            return;
-        };
         existing.overlay_gpu_wait = overlay_gpu_wait;
         if overlay_gpu_wait {
             if let Some(slot) = slot {
@@ -872,29 +788,25 @@ pub fn extract_geometry(
             }
             return;
         }
-        let (_, _, world_ranges) = overlay_world_shares(world.as_ref().map(|plan| plan.as_ref()));
-        let (_, _, smodel_ranges) =
-            overlay_smodel_shares(smodel.as_ref().map(|plan| plan.as_ref()));
+        let (_, _, world_ranges) = overlay_world_shares(world);
+        let (_, _, smodel_ranges) = overlay_smodel_shares(smodel);
         let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) =
-            overlay_xmodel_shares(xmodel.as_ref().map(|plan| plan.as_ref()));
+            overlay_xmodel_shares(xmodel);
         existing.world_surface_ranges = world_ranges;
         existing.smodel_surface_ranges = smodel_ranges;
         existing.xmodel_vertices = xmodel_vertices;
         existing.xmodel_indices = xmodel_indices;
         existing.xmodel_surface_ranges = xmodel_surface_ranges;
-        existing.xmodel_revision = xmodel.as_ref().map_or(0, |plan| plan.revision);
+        existing.xmodel_revision = xmodel.revision;
         existing.g0_world_surfs = g0_world_surfs;
         if let Some(slot) = slot {
             slot.stamp_extract_diag(started.elapsed().as_secs_f32() * 1000.0);
         }
         return;
     }
-    let (world_vertices, world_indices, world_surface_ranges) =
-        overlay_world_shares(world.as_ref().map(|plan| plan.as_ref()));
-    let (smodel_vertices, smodel_indices, smodel_surface_ranges) =
-        overlay_smodel_shares(smodel.as_ref().map(|plan| plan.as_ref()));
-    let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) =
-        overlay_xmodel_shares(xmodel.as_ref().map(|plan| plan.as_ref()));
+    let (world_vertices, world_indices, world_surface_ranges) = overlay_world_shares(world);
+    let (smodel_vertices, smodel_indices, smodel_surface_ranges) = overlay_smodel_shares(smodel);
+    let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) = overlay_xmodel_shares(xmodel);
     let next = render_gpu::ExtractedDiagnosticGeometry {
         generation,
         overlay_gpu_wait,
@@ -907,38 +819,11 @@ pub fn extract_geometry(
         xmodel_vertices,
         xmodel_indices,
         xmodel_surface_ranges,
-        xmodel_revision: xmodel.as_ref().map_or(0, |plan| plan.revision),
+        xmodel_revision: xmodel.revision,
         g0_world_surfs,
     };
-    if let Some(mut existing) = existing {
-        *existing = next;
-    } else {
-        commands.insert_resource(next);
-    }
+    render.diagnostic = next;
     if let Some(slot) = slot {
         slot.stamp_extract_diag(started.elapsed().as_secs_f32() * 1000.0);
     }
-}
-
-pub fn extract_model_lighting_tiles(
-    mut main_world: ResMut<bevy::render::MainWorld>,
-    mut uploads: ResMut<render_gpu::ModelLightingTileUploads>,
-) {
-    let pending = main_world
-        .get_resource::<render_scene::ModelLightingAtlasTileWrites>()
-        .is_some_and(|writes| !writes.tiles.is_empty());
-    if !pending {
-        return;
-    }
-    let mut writes = main_world.resource_mut::<render_scene::ModelLightingAtlasTileWrites>();
-    uploads.tiles.extend(
-        writes
-            .tiles
-            .drain(..)
-            .map(|tile| render_gpu::ModelLightingTileUpload {
-                image: tile.image,
-                origin: tile.origin,
-                texels: tile.texels,
-            }),
-    );
 }

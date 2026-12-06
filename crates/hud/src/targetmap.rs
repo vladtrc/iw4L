@@ -1,8 +1,5 @@
 use std::collections::HashMap;
 
-use asset_game::MenuCatalog;
-use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
 use frame::ViewSubject;
 use hud_iw4::{ExprError, ExprHost, Operand};
 use net::LocationCursor;
@@ -12,9 +9,8 @@ use crate::chrome::{
 };
 use crate::compass::DrawableCompass;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
-use crate::font_overlay;
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::{HUD_CHROME_NAMESPACE, HudImages};
+use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess, HudImages};
 use crate::scorebar::milliseconds;
 
 const MENU: &str = "targetmap_fullscreen";
@@ -27,12 +23,6 @@ const PLAYER_SIZE: f32 = 20.0;
 const DEFAULT_RADIUS_FRACTION: f32 = 0.15;
 const ARROW_MATERIAL: &str = "map_location_selector_arrow";
 const ARROW_SIZE: f32 = 24.0;
-
-#[derive(Component)]
-pub(crate) struct TargetmapRaster;
-pub(crate) fn spawn_targetmap(root: &mut ChildSpawnerCommands) {
-    font_overlay::spawn_overlay(root, TargetmapRaster);
-}
 
 struct TargetmapExprHost<'a> {
     menu: &'a asset_game::MenuDef,
@@ -300,14 +290,13 @@ fn owner_draw(
     OwnerDrawPaint::Painted
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct TargetmapRenderer<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
-    hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
-    exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
-    pass: ResMut<'w, HudTessPass>,
+    catalog: Option<&'w assets::FrontendContent>,
+    strings: Option<&'w assets::SessionPresentation>,
+    hud_images: &'w mut HudImages,
+    gpu: HudGpuAccess<'w>,
+    exprs: &'w mut crate::expr_cache::MenuExprCache,
+    pass: &'w mut HudTessPass,
 }
 
 impl TargetmapRenderer<'_> {
@@ -317,13 +306,13 @@ impl TargetmapRenderer<'_> {
 
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        view: Option<Res<ViewSubject>>,
-        presentation: net::LocalPresentation,
-        cursor: Res<LocationCursor>,
-        compass: Option<Res<assets::SessionCompass>>,
+        surface: &crate::surface::Hud2dSurface,
+        view: Option<&ViewSubject>,
+        presentation: net::LocalPresentation<'_>,
+        cursor: &LocationCursor,
+        compass: Option<&assets::SessionCompass>,
     ) {
-        if !surface.is_ready() || view.as_deref().is_some_and(|v| v.in_killcam()) {
+        if !surface.is_ready() || view.is_some_and(|v| v.in_killcam()) {
             self.hide();
             return;
         }
@@ -343,7 +332,7 @@ impl TargetmapRenderer<'_> {
             self.hide();
             return;
         };
-        let Some(catalog) = self.catalog.as_ref() else {
+        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
             self.hide();
             return;
@@ -353,8 +342,8 @@ impl TargetmapRenderer<'_> {
             return;
         };
         let Some(drawable) = crate::compass::resolve(
-            compass.as_deref().and_then(|c| c.at(ps.origin)),
-            &mut self.hud_images,
+            compass.and_then(|c| c.at(ps.origin)),
+            self.hud_images,
         ) else {
             self.hide();
             return;
@@ -365,7 +354,7 @@ impl TargetmapRenderer<'_> {
             directing: i32::from(cursor.directing),
             dvars: snapshot.meta.script_dvars(presentation.client_id()),
             kind: snapshot.meta.kind,
-            localize: self.strings.as_ref().map(|s| &s.0),
+            localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
         };
         let map_namespace = drawable.namespace;
         let scene = Scene {
@@ -384,13 +373,13 @@ impl TargetmapRenderer<'_> {
             crate::chrome::ChromeMenuPainter::new(
                 menu,
                 &host,
-                &surface,
+                surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self.strings.as_ref().map(|s| &s.0),
+                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
                 },
                 ChromeMenuAnim::IDENTITY,
-                &mut self.exprs,
+                self.exprs,
             )
             .paint(
                 MenuVisOnError::HideAll,
@@ -405,7 +394,7 @@ impl TargetmapRenderer<'_> {
         for cmd in &frame.list.cmds {
             let _ = self
                 .hud_images
-                .get(cmd.material_namespace, &cmd.material, &mut self.images);
+                .get_native(cmd.material_namespace, &cmd.material, &self.gpu);
             if let Draw2dOp::TextRun { font, .. } = &cmd.op
                 && !fonts.contains_key(font)
                 && let Some(def) = catalog.font(font)
@@ -416,7 +405,7 @@ impl TargetmapRenderer<'_> {
         for quad in &rotated {
             let _ = self
                 .hud_images
-                .get(quad.material_namespace, &quad.material, &mut self.images);
+                .get_native(quad.material_namespace, &quad.material, &self.gpu);
         }
         let list = Draw2dList {
             cmds: frame.list.cmds,
@@ -432,12 +421,25 @@ impl TargetmapRenderer<'_> {
 }
 
 pub(crate) fn update_targetmap(
-    surface: Res<crate::surface::Hud2dSurface>,
-    view: Option<Res<ViewSubject>>,
-    presentation: net::LocalPresentation,
-    cursor: Res<LocationCursor>,
-    compass: Option<Res<assets::SessionCompass>>,
-    mut renderer: TargetmapRenderer,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    renderer.update(surface, view, presentation, cursor, compass);
+    let mut renderer = TargetmapRenderer {
+        catalog: assets.frontend,
+        strings: assets.session,
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        exprs: &mut hud.expr_cache,
+        pass: &mut hud.pass,
+    };
+    renderer.update(
+        &hud.surface,
+        Some(&frame.view_subject),
+        net.local_presentation(),
+        &net.location_cursor,
+        assets.compass,
+    );
 }

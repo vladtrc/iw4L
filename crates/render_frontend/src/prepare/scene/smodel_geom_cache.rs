@@ -1,9 +1,6 @@
 use crate::assemble::drawsurf::tess::smodel::{SmodelGpuPlan, smodel_camera_lod};
 use crate::prepare::scene::cull::StaticModelCullView;
-use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
-use crate::prepare::scene::world::WorldScene;
-use bevy::platform::collections::{HashMap, HashSet};
-use bevy::prelude::*;
+use frame::collections::{HashMap, HashSet};
 use lighting_iw4::{
     CacheStaticModelSurface, SMC_BANK_N, SMC_CACHE_INDEX_LODS, SMC_CLASS_N, SMC_INDEX_U16_N,
     SMC_LEAF_N, SMC_LINK_N, SMC_TREE_N, SmcAllocatorStorage, SmcCachedVertLighting,
@@ -15,12 +12,12 @@ use render_frontend::{
     WorkerCmdQueues,
 };
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SmcEnableDvar {
     pub enabled: Option<bool>,
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct PretessDvar {
     pub enabled: bool,
 }
@@ -31,7 +28,7 @@ impl Default for PretessDvar {
     }
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct LodRampDvar {
     pub scale_mid: Option<f32>,
     pub bias_mid: Option<f32>,
@@ -65,7 +62,7 @@ impl LodRampDvar {
 
 pub use render_scene::LodRampSkinnedDvar;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct FrontendWorkerCmds {
     pub queues: WorkerCmdQueues,
 }
@@ -79,7 +76,6 @@ pub fn update_lod_parms(
     skinned.profiles.update(tan_half_fov_y);
 }
 
-#[derive(Resource)]
 pub struct WorldStaticModelCache {
     content_revision: u64,
     pub cache_index: Vec<[u16; SMC_CACHE_INDEX_LODS]>,
@@ -149,10 +145,10 @@ impl WorldStaticModelCache {
             indices: vec![0; SMC_INDEX_U16_N],
             pending_vb: Vec::new(),
             pending_ib: Vec::new(),
-            index_baked: HashSet::new(),
-            draw_ranges: HashMap::new(),
-            index_runs: HashMap::new(),
-            pending_skin: HashMap::new(),
+            index_baked: HashSet::default(),
+            draw_ranges: HashMap::default(),
+            index_runs: HashMap::default(),
+            pending_skin: HashMap::default(),
         };
         this.with_smc(|smc| smc.clear(0));
         this
@@ -283,21 +279,27 @@ impl WorldStaticModelCache {
     }
 }
 
-pub(crate) fn cache_visible_smodel_surfaces(
-    mut cache: Option<ResMut<WorldStaticModelCache>>,
-    plan: Option<Res<SmodelGpuPlan>>,
-    lighting: Option<Res<WorldSmodelLighting>>,
-    scene: Res<WorldScene>,
-    cull_view: StaticModelCullView,
-    smc_enable: Res<SmcEnableDvar>,
-    mut worker_cmds: ResMut<FrontendWorkerCmds>,
+pub fn cache_visible_smodel_surfaces(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let Some(cache) = cache.as_mut() else {
+    let Some(cache) = frontend.world_static_model_cache.as_mut() else {
         return;
     };
-    let Some(plan) = plan else {
+    let Some(plan) = frontend.smodel_gpu_plan.as_ref() else {
         return;
     };
+    let Some(scene) = frontend.world_scene.as_ref() else {
+        return;
+    };
+    let lighting = frontend.world_smodel_lighting.as_ref();
+    let cull_view = StaticModelCullView::new(
+        &scene_state.prepared_scene_view,
+        &scene_state.r_lock_pvs,
+        &frontend.lod_ramp_dvar,
+    );
+    let smc_enable = &frontend.smc_enable_dvar;
+    let worker_cmds = &mut frontend.frontend_worker_cmds;
     if plan.exact_packed_vertices().is_err() {
         return;
     }
@@ -334,8 +336,13 @@ pub(crate) fn cache_visible_smodel_surfaces(
     cache.pending_ib.clear();
     cache.pending_skin.clear();
     let _ = worker_cmds.queues.reset_type(WORKER_CMD_SMODELCACHE);
+    let Some(lighting) = lighting else {
+        return;
+    };
     let eyes = cull_view.eyes(&scene);
+    let lod_args = cull_view.lod_args();
     let cull = scene.cull.as_ref();
+    let smodel_vis = cull.map(|c| c.smodel_vis.as_slice()).unwrap_or(&[]);
     let cull_dists = cull
         .map(|c| c.static_model_cull_dists.as_slice())
         .unwrap_or(&[]);
@@ -343,19 +350,12 @@ pub(crate) fn cache_visible_smodel_surfaces(
         let Some(authored) = placement.lighting_slot else {
             continue;
         };
-        let vis = cull
-            .and_then(|c| c.smodel_vis.get(authored).copied())
-            .unwrap_or(0)
-            != 0;
-        if !vis {
+        if smodel_vis.get(authored).copied().unwrap_or(0) == 0 {
             continue;
         }
         if cull_view.distance_skips(cull_dists, authored, placement.origin, &eyes) {
             continue;
         }
-        let Some(lighting) = lighting.as_ref() else {
-            continue;
-        };
         let packed_light = lighting
             .packed_lighting
             .get(authored)
@@ -374,7 +374,7 @@ pub(crate) fn cache_visible_smodel_surfaces(
             placement.origin,
             placement.scale,
             eyes.at(placement.origin),
-            &cull_view.lod_args(),
+            &lod_args,
         ) else {
             continue;
         };
@@ -438,7 +438,7 @@ pub(crate) fn cache_visible_smodel_surfaces(
                         cache.pending_skin.insert(cache_index, job);
                     }
                     Ok(AddWorkerCmd::OverflowInline) => {
-                        skin_cached_static_model_job(cache, &plan, job);
+                        skin_cached_static_model_job(cache, plan, job);
                     }
                     Err(_) => {}
                 }
@@ -447,18 +447,15 @@ pub(crate) fn cache_visible_smodel_surfaces(
     }
 }
 
-pub(crate) fn skin_cached_static_model_cmd(
-    mut cache: Option<ResMut<WorldStaticModelCache>>,
-    plan: Option<Res<SmodelGpuPlan>>,
-    mut worker_cmds: ResMut<FrontendWorkerCmds>,
-) {
+pub fn skin_cached_static_model_cmd(frontend: &mut crate::RenderFrontendState) {
     let _perf_scope = perf::span!("present_static_model_cache", "iw4l.render");
-    let Some(cache) = cache.as_mut() else {
+    let Some(cache) = frontend.world_static_model_cache.as_mut() else {
         return;
     };
-    let Some(plan) = plan else {
+    let Some(plan) = frontend.smodel_gpu_plan.as_ref() else {
         return;
     };
+    let worker_cmds = &mut frontend.frontend_worker_cmds;
     let mut drained = Vec::new();
     let _ = worker_cmds.queues.wait_of_type(
         WORKER_CMD_SMODELCACHE,
@@ -473,7 +470,7 @@ pub(crate) fn skin_cached_static_model_cmd(
         let Some(job) = cache.pending_skin.remove(&cmd.cache_index) else {
             continue;
         };
-        skin_cached_static_model_job(cache, &plan, job);
+        skin_cached_static_model_job(cache, plan, job);
     }
 }
 

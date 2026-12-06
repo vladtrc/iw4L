@@ -1,11 +1,13 @@
-use bevy::prelude::*;
+use frame::pose::LocalPose;
+use glam::prelude::*;
 use dpvs_iw4::{
     Bounds, DpvsPlanes, dyn_ent_cell_bits_len, dyn_ent_client_word_count, dyn_ent_in_cell,
     dyn_ent_primary_light_vis_word_count, filter_dyn_ent_into_cells,
     link_dyn_ent_primary_light_bit, unfilter_dyn_ent_from_cells,
     unlink_dyn_ent_from_primary_lights,
 };
-use frame::ScopeApp;
+use render_scene::camera_state::Projection;
+use render_scene::camera_state::SceneVisibility;
 
 use crate::anim::body_frustum::AdmittedCellVis;
 use crate::anim::xmodel_pose::PosedModelSurface;
@@ -18,14 +20,13 @@ use crate::{
 };
 use anim_iw4::DOBJ_RADIUS_PARENT_ROOT;
 use render_scene::{
-    DynAtPointLookup, DynEntModelEntity, FpvLens, FrustumSpec, ModelLightingOwner,
-    ModelLightingRequest, ModelLightingRequests, PublishedCellVis, TessMaterials, WorldDpvsCells,
-    WorldDynEntInstance, WorldModelLightingAtlas, WorldPresentFacts, XModelColourRefusal,
+    ActiveSceneCamera, DynAtPointLookup, FrustumSpec, ModelLightingOwner, ModelLightingRequest,
+    PublishedCellVis, WorldDpvsCells, WorldDynEntId, WorldDynEntInstance, XModelColourRefusal,
     XModelSurfaceDraw, perspective_frustum_planes,
 };
 use render_scene::{SmodelPassMaterial, smodel_camera_lod};
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DynEntCellBits {
     pub word_count: usize,
     pub cell_count: usize,
@@ -58,7 +59,7 @@ impl DynEntCellBits {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DynEntPrimaryLightVis {
     pub words: Vec<u32>,
     pub closest: Vec<u8>,
@@ -66,7 +67,7 @@ pub struct DynEntPrimaryLightVis {
     pub primary_count: u32,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DynEntBrushPrimaryLightVis {
     pub words: Vec<u32>,
     pub sun_primary: u32,
@@ -110,10 +111,11 @@ pub fn relink_dyn_ent_primary_lights(
     }
 }
 
-#[derive(Resource, Default)]
-struct DynEntPoseProduct {
+#[derive(Default)]
+pub(crate) struct DynEntPoseProduct {
     assets: Vec<DynEntPosedAsset>,
     owners: Vec<DynEntPosedOwner>,
+    last_catalog_rev: Option<u64>,
 }
 
 struct DynEntPosedAsset {
@@ -124,7 +126,7 @@ struct DynEntPosedAsset {
 }
 
 struct DynEntPosedOwner {
-    entity: Entity,
+    entity: WorldDynEntId,
     asset_index: usize,
     model: String,
     world_from_local: Mat4,
@@ -145,40 +147,15 @@ impl DynEntPoseProduct {
     }
 }
 
-pub fn register_dyn_ent_systems(app: &mut App) {
-    dyn_ent_phys::register_dyn_ent_phys(app);
-    app.scoped::<DynEntDrawPlan>(frame::MatchScope::Live)
-        .scoped::<DynEntPoseProduct>(frame::MatchScope::Live)
-        .scoped::<DynEntCellBits>(frame::MatchScope::Live)
-        .scoped::<DynEntPrimaryLightVis>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            ((
-                link_dyn_ent_cells
-                    .in_set(frame::InMatch)
-                    .after(dyn_ent_phys::step_phys_world0),
-                cull_dyn_ent_cell_models
-                    .in_set(frame::InMatch)
-                    .after(link_dyn_ent_cells)
-                    .after(frame::WorkerCmdSet::WorldVisibility),
-                pose_dyn_ents
-                    .in_set(frame::InMatch)
-                    .after(cull_dyn_ent_cell_models),
-                append_dynent_draws
-                    .in_set(frame::InMatch)
-                    .after(pose_dyn_ents),
-            )
-                .in_set(frame::RenderSet::Anim)
-                .in_set(frame::WorkerCmdSet::DynamicModels))
-            .in_set(frame::InMatch),
-        )
-        .add_systems(
-            Update,
-            (dyn_ent_phys::step_phys_world0
-                .in_set(frame::InMatch)
-                .in_set(frame::ClientSet::Present))
-            .in_set(frame::InMatch),
-        );
+pub(crate) fn run_dyn_ent_draw(
+    scene: &mut render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
+) {
+    link_dyn_ent_cells(scene, anim, assets);
+    cull_dyn_ent_cell_models(scene, anim, assets);
+    pose_dyn_ents(scene, anim, assets);
+    append_dynent_draws(scene, anim, assets);
 }
 
 pub use dyn_ent_phys::{DynEntPhysClip, DynEntPhysImpulse, DynEntPhysWorld};
@@ -187,21 +164,19 @@ pub fn sphere_behind_frustum(origin: [f32; 3], radius: f32, planes: &[[f32; 4]])
     render_scene::XModelCasterBound { origin, radius }.outside(planes)
 }
 
-pub fn fpv_frustum_planes(
-    cameras: &Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
-) -> Vec<[f32; 4]> {
+pub fn fpv_frustum_planes(camera: &ActiveSceneCamera) -> Vec<[f32; 4]> {
     if matches!(
         std::env::var("IW4L_NO_FRUSTUM").as_deref(),
         Ok("1") | Ok("true") | Ok("yes")
     ) {
         return Vec::new();
     }
-    let Ok((cam_xf, projection, camera)) = cameras.single() else {
+    let Some((cam_xf, projection, camera)) = camera.fpv_view() else {
         return Vec::new();
     };
     let (fov, near, far, mut aspect) = match projection {
-        Projection::Perspective(p) => (p.fov, p.near, p.far, p.aspect_ratio),
-        Projection::Orthographic(_) | Projection::Custom(_) => return Vec::new(),
+        Projection(render_scene::camera_state::ProjectionState::Perspective(p)) => (p.fov, p.near, p.far, p.aspect_ratio),
+        Projection(render_scene::camera_state::ProjectionState::Orthographic(_)) => return Vec::new(),
     };
     if aspect < 1e-3
         && let Some(vw) = camera.logical_viewport_size()
@@ -288,7 +263,7 @@ fn xmodel_local_bounds(
 }
 
 pub(crate) fn dyn_ent_world_bounds(
-    transform: &Transform,
+    transform: &LocalPose,
     local: Option<([f32; 3], [f32; 3])>,
     radius: f32,
 ) -> Bounds {
@@ -301,7 +276,7 @@ pub(crate) fn dyn_ent_world_bounds(
 }
 
 fn transform_local_bounds(
-    transform: &Transform,
+    transform: &LocalPose,
     local_mid: [f32; 3],
     local_half: [f32; 3],
 ) -> Bounds {
@@ -340,29 +315,16 @@ fn admitted_vis(vis: &PublishedCellVis) -> AdmittedCellVis<'_> {
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn link_dyn_ent_cells(
-    cells: Res<WorldDpvsCells>,
-    atpoint: Res<DynAtPointLookup>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-    mut membership: ResMut<DynEntCellBits>,
-    mut vis: ResMut<DynEntPrimaryLightVis>,
-    changed: Query<
-        (&WorldDynEntInstance, &Transform),
-        (
-            With<DynEntModelEntity>,
-            Or<(
-                Changed<Transform>,
-                Changed<WorldDynEntInstance>,
-                Added<WorldDynEntInstance>,
-            )>,
-        ),
-    >,
-    all: Query<(&WorldDynEntInstance, &Transform), With<DynEntModelEntity>>,
+    scene: &mut render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let cells = &scene.world_dpvs_cells;
+    let atpoint = &scene.dyn_atpoint_lookup;
+    let membership = &mut anim.dyn_ent_cell_bits;
+    let vis = &mut anim.dyn_ent_primary_light_vis;
+    let instances = &mut scene.dyn_ents;
     if !cells.is_ready() {
         *membership = DynEntCellBits::default();
         *vis = DynEntPrimaryLightVis::default();
@@ -373,10 +335,10 @@ fn link_dyn_ent_cells(
         nodes: &cells.nodes,
         cell_count: cells.cell_count as u32,
     };
-    let catalog = catalog.as_deref();
-    let client_count = all
+    let catalog = assets.scene_models.map(|prepared| &prepared.0);
+    let client_count = instances
         .iter()
-        .map(|(inst, _)| inst.index)
+        .map(|entry| entry.instance.index)
         .max()
         .map(|index| u32::from(index) + 1)
         .unwrap_or(0);
@@ -393,7 +355,7 @@ fn link_dyn_ent_cells(
     let relink = |membership: &mut DynEntCellBits,
                   vis: &mut DynEntPrimaryLightVis,
                   inst: &WorldDynEntInstance,
-                  transform: &Transform| {
+                  transform: &LocalPose| {
         let id = u32::from(inst.index);
         if inst.dead {
             unfilter_dyn_ent_from_cells(
@@ -436,13 +398,17 @@ fn link_dyn_ent_cells(
     };
 
     if wiped {
-        for (inst, transform) in &all {
-            relink(&mut membership, &mut vis, inst, transform);
+        for entry in instances.iter_mut() {
+            relink(membership, vis, &entry.instance, &entry.pose);
+            entry.dirty = false;
         }
         return;
     }
-    for (inst, transform) in &changed {
-        relink(&mut membership, &mut vis, inst, transform);
+    for entry in instances.iter_mut() {
+        if entry.dirty {
+            relink(membership, vis, &entry.instance, &entry.pose);
+            entry.dirty = false;
+        }
     }
 }
 
@@ -495,78 +461,87 @@ pub(super) fn portal_lod_eye(
 }
 
 fn cull_dyn_ent_cell_models(
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
-    cell_vis: Res<PublishedCellVis>,
-    membership: Res<DynEntCellBits>,
-    cells: Res<WorldDpvsCells>,
-    mut instances: Query<
-        (&WorldDynEntInstance, &Transform, &mut Visibility),
-        With<DynEntModelEntity>,
-    >,
+    scene: &mut render_scene::RenderSceneState,
+    anim: &crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
-    let planes = fpv_frustum_planes(&cameras);
-    let vis = admitted_vis(&cell_vis);
-    let catalog = catalog.as_deref();
-    for (inst, transform, mut visibility) in &mut instances {
+    let cameras = &scene.active_camera;
+    let cell_vis = &scene.published_cell_vis;
+    let membership = &anim.dyn_ent_cell_bits;
+    let cells = &scene.world_dpvs_cells;
+    let instances = &mut scene.dyn_ents;
+    let planes = fpv_frustum_planes(cameras);
+    let vis = admitted_vis(cell_vis);
+    let catalog = assets.scene_models.map(|prepared| &prepared.0);
+    for entry in instances.iter_mut() {
+        let inst = &entry.instance;
+        let transform = &entry.pose;
+        let visibility = &mut entry.visibility;
         if inst.dead {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
             continue;
         }
         let (world, placed) = (inst.world.index(), *transform);
         let origin = placed.translation.to_array();
         let radius = xmodel_radius(catalog, &inst.current_model);
         let culled = !portal_dyn_ent_visible(
-            &cell_vis,
-            &membership,
-            &cells,
+            cell_vis,
+            membership,
+            cells,
             u32::from(inst.index),
             world,
             origin,
             radius,
         )
         .unwrap_or_else(|| {
-            !(cell_vis.world == 0 && cell_admission_hides(u32::from(inst.index), &membership, vis))
+            !(cell_vis.world == 0 && cell_admission_hides(u32::from(inst.index), membership, vis))
                 && !sphere_behind_frustum(origin, radius, &planes)
         });
         if culled {
-            *visibility = Visibility::Hidden;
+            *visibility = SceneVisibility::Hidden;
         } else {
-            *visibility = Visibility::Inherited;
+            *visibility = SceneVisibility::Visible;
         }
     }
 }
 
 fn pose_dyn_ents(
-    cell_vis: Res<PublishedCellVis>,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-    instances: Query<(Entity, &WorldDynEntInstance, &Transform, &Visibility)>,
-    cameras: Query<(&GlobalTransform, &Projection, &Camera), With<FpvLens>>,
-    lod_skinned: Res<render_scene::LodRampSkinnedDvar>,
-    prepared: Res<crate::anim::model_materials::PreparedModelMaterials>,
-    mut product: ResMut<DynEntPoseProduct>,
+    scene: &render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let cell_vis = &scene.published_cell_vis;
+    let instances = &scene.dyn_ents;
+    let cameras = &scene.active_camera;
+    let lod_skinned = &scene.lod_ramp_skinned_dvar;
+    let prepared = &anim.prepared_model_materials;
+    let product = &mut anim.dyn_ent_pose_product;
     product.owners.clear();
-    if catalog.as_ref().is_some_and(|c| c.is_changed()) {
+    let catalog_rev = assets.scene_models.map(frame::Tracked::rev);
+    if catalog_rev != product.last_catalog_rev {
+        product.last_catalog_rev = catalog_rev;
         product.assets.clear();
     }
-    let Some(catalog) = catalog.as_deref() else {
+    let Some(catalog) = assets.scene_models.map(|prepared| &prepared.0) else {
         product.assets.clear();
         return;
     };
     let camera_eye = cameras
-        .single()
-        .ok()
+        .fpv_view()
         .map(|(xf, _, _)| xf.translation().to_array());
     let skinned_ramp = lod_skinned.args();
-    for (entity, inst, transform, visibility) in &instances {
+    for entry in instances.iter() {
+        let entity = entry.id;
+        let inst = &entry.instance;
+        let transform = &entry.pose;
+        let visibility = &entry.visibility;
         if inst.dead {
             continue;
         }
 
         let (world, placed) = (inst.world.index(), *transform);
         let eye = portal_lod_eye(&cell_vis, world, placed.translation.to_array(), camera_eye);
-        let camera_hidden = *visibility == Visibility::Hidden;
+        let camera_hidden = *visibility == SceneVisibility::Hidden;
         // Foreign offscreen objects neither draw in a view nor cast into the
         // root sun map (R2). Keep hidden camera-world objects for sun casters.
         if camera_hidden && world != cell_vis.world {
@@ -637,147 +612,139 @@ fn pose_dyn_ents(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct DynEntDrawPublisher<'w, 's> {
-    plan: ResMut<'w, DynEntDrawPlan>,
-    lighting_requests: ResMut<'w, ModelLightingRequests>,
-    atpoint: Res<'w, DynAtPointLookup>,
-    last_material_generation: Local<'s, Option<render_material::MaterialGenerationId>>,
-    draws: Local<'s, Vec<XModelSurfaceDraw>>,
-    owners: Local<'s, Vec<DynEntOwnerDraw>>,
-}
-
-impl DynEntDrawPublisher<'_, '_> {
-    fn publish(
-        mut self,
-        catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-        atlas: Option<Res<WorldModelLightingAtlas>>,
-        tess: Option<Res<TessMaterials>>,
-        facts: Res<WorldPresentFacts>,
-        product: Res<DynEntPoseProduct>,
-        model_materials: Res<crate::anim::model_materials::PreparedModelMaterials>,
-    ) {
-        let atlas_ref = atlas.as_deref();
-        if catalog.is_none() || atlas_ref.is_none() || !facts.spawned || tess.is_none() {
-            self.plan.publish_no_rows();
-            return;
-        }
-        let catalog_changed = catalog.as_ref().is_some_and(|c| c.is_changed());
-        let atlas_changed = atlas.as_ref().is_some_and(|a| a.is_changed());
-        let tess_changed = tess.as_ref().is_some_and(|h| h.is_changed());
-        let tess = tess.as_deref().expect("checked");
-        let tess_catalog = std::sync::Arc::clone(tess.catalog());
-        let material_generation = tess.catalog().generation_id();
-        let catalog_reset = catalog_changed
-            || atlas_changed
-            || tess_changed
-            || *self.last_material_generation != Some(material_generation);
-        if catalog_reset {
-            let (revision, generation) = (self.plan.revision, self.plan.generation);
-            *self.plan = DynEntDrawPlan::default();
-            self.plan.revision = revision;
-            self.plan.generation = generation;
-            *self.last_material_generation = Some(material_generation);
-        }
-        self.draws.clear();
-        self.owners.clear();
-
-        let mut drawn = 0u16;
-        let mut packed_assets: Vec<Option<Vec<(u32, u32)>>> = vec![None; product.assets.len()];
-
-        for row in &product.owners {
-            let posed = &product.assets[row.asset_index];
-            let surfaces_idx = if let Some(asset) = self.plan.asset(&posed.key, posed.camera_lod) {
-                asset.surfaces.clone()
-            } else if let Some(surfaces) = packed_assets[row.asset_index].as_ref() {
-                surfaces.clone()
-            } else {
-                let materials: Vec<Option<SmodelPassMaterial>> = posed
-                    .surfaces
-                    .iter()
-                    .zip(posed.authored.iter().copied())
-                    .map(|(_surface, authored)| {
-                        model_materials.authored(&tess_catalog, authored?).cloned()
-                    })
-                    .collect();
-                if materials.iter().all(Option::is_none) {
-                    continue;
-                }
-                let surfaces = append_dynent_asset(
-                    &mut self.plan,
-                    posed.key.clone(),
-                    posed.camera_lod,
-                    &posed.surfaces,
-                    &materials,
-                );
-                packed_assets[row.asset_index] = Some(surfaces.clone());
-                surfaces
-            };
-            if surfaces_idx.is_empty() {
-                continue;
-            }
-            let box_half = row
-                .radius
-                .and_then(|radius| lighting_box_half(&[radius], &[DOBJ_RADIUS_PARENT_ROOT]));
-            let lookup_fallback = self.atpoint.fallback(row.lighting_origin, box_half);
-            let pending_lighting = (!row.camera_hidden).then(|| {
-                self.lighting_requests.request(ModelLightingRequest {
-                    owner: ModelLightingOwner::DynEnt(row.entity),
-                    origin: row.lighting_origin,
-                    lookup_fallback,
-                    hero_lighting: false,
-                    less_frequent_lighting: false,
-                })
-            });
-            let caster_bound = row.radius.map(|radius| render_scene::XModelCasterBound {
-                origin: row.world_from_local.w_axis.truncate().to_array(),
-                radius: radius.max(1.0),
-            });
-            let object_id = XMODEL_OBJECT_ID_DYNENT_BASE.saturating_add(drawn);
-            drawn = drawn.saturating_add(1);
-            self.owners.push(DynEntOwnerDraw {
-                object_id,
-                model: row.model.clone(),
-            });
-            for (surface, material) in surfaces_idx {
-                self.draws.push(XModelSurfaceDraw {
-                    surface,
-                    material,
-                    world_from_local: row.world_from_local,
-                    lighting_handle: 0,
-                    pending_lighting,
-                    colour_refusal: row
-                        .camera_hidden
-                        .then_some(XModelColourRefusal::CameraFrustum),
-                    object_id,
-                    scene_light_index: 0,
-                    reflection_probe_index: 0,
-                    packed_lighting: None,
-                    is_scope: false,
-                    scene_entnum: None,
-                    body_client: None,
-                    caster_bound,
-                });
-            }
-        }
-        if !self.draws.is_empty() {
-            let topology = self.plan.rows.topology();
-            let rev = self.plan.revision;
-            self.plan.revision = stamp_plan_geometry(&mut self.plan.revisions, rev, topology);
-        }
-        self.plan
-            .publish_frame_rows(&mut self.draws, &mut self.owners);
-    }
+#[derive(Default)]
+pub(crate) struct DynEntDrawLocals {
+    last_catalog_rev: Option<u64>,
+    last_atlas: Option<render_scene::TextureHandle>,
+    last_tess_rev: Option<u64>,
+    last_material_generation: Option<render_material::MaterialGenerationId>,
+    draws: Vec<XModelSurfaceDraw>,
+    owners: Vec<DynEntOwnerDraw>,
 }
 
 fn append_dynent_draws(
-    publisher: DynEntDrawPublisher,
-    catalog: Option<Res<asset_world::MapXModelSceneCatalog>>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    tess: Option<Res<TessMaterials>>,
-    facts: Res<WorldPresentFacts>,
-    product: Res<DynEntPoseProduct>,
-    model_materials: Res<crate::anim::model_materials::PreparedModelMaterials>,
+    scene: &mut render_scene::RenderSceneState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
-    publisher.publish(catalog, atlas, tess, facts, product, model_materials);
+    let plan = &mut anim.dyn_ent_draw_plan;
+    let locals = &mut anim.dyn_ent_draw_locals;
+    let product = &anim.dyn_ent_pose_product;
+    let model_materials = &anim.prepared_model_materials;
+    let atlas_ref = scene.model_lighting_atlas.as_ref();
+    let facts = &scene.world_present_facts;
+    if assets.scene_models.is_none() || atlas_ref.is_none() || !facts.spawned {
+        plan.publish_no_rows();
+        return;
+    }
+    let catalog_rev = assets.scene_models.map(frame::Tracked::rev);
+    let atlas_id = atlas_ref.map(|a| a.image.clone());
+    let tess_rev = Some(scene.tess_materials.rev());
+    let catalog_changed = locals.last_catalog_rev != catalog_rev;
+    let atlas_changed = locals.last_atlas != atlas_id;
+    let tess_changed = locals.last_tess_rev != tess_rev;
+    locals.last_catalog_rev = catalog_rev;
+    locals.last_atlas = atlas_id;
+    locals.last_tess_rev = tess_rev;
+    let tess = &*scene.tess_materials;
+    let tess_catalog = std::sync::Arc::clone(tess.catalog());
+    let material_generation = tess.catalog().generation_id();
+    let catalog_reset = catalog_changed
+        || atlas_changed
+        || tess_changed
+        || locals.last_material_generation != Some(material_generation);
+    if catalog_reset {
+        let (revision, generation) = (plan.revision, plan.generation);
+        *plan = DynEntDrawPlan::default();
+        plan.revision = revision;
+        plan.generation = generation;
+        locals.last_material_generation = Some(material_generation);
+    }
+    locals.draws.clear();
+    locals.owners.clear();
+
+    let mut drawn = 0u16;
+    let mut packed_assets: Vec<Option<Vec<(u32, u32)>>> = vec![None; product.assets.len()];
+
+    for row in &product.owners {
+        let posed = &product.assets[row.asset_index];
+        let surfaces_idx = if let Some(asset) = plan.asset(&posed.key, posed.camera_lod) {
+            asset.surfaces.clone()
+        } else if let Some(surfaces) = packed_assets[row.asset_index].as_ref() {
+            surfaces.clone()
+        } else {
+            let materials: Vec<Option<SmodelPassMaterial>> = posed
+                .surfaces
+                .iter()
+                .zip(posed.authored.iter().copied())
+                .map(|(_surface, authored)| {
+                    model_materials.authored(&tess_catalog, authored?).cloned()
+                })
+                .collect();
+            if materials.iter().all(Option::is_none) {
+                continue;
+            }
+            let surfaces = append_dynent_asset(
+                plan,
+                posed.key.clone(),
+                posed.camera_lod,
+                &posed.surfaces,
+                &materials,
+            );
+            packed_assets[row.asset_index] = Some(surfaces.clone());
+            surfaces
+        };
+        if surfaces_idx.is_empty() {
+            continue;
+        }
+        let box_half = row
+            .radius
+            .and_then(|radius| lighting_box_half(&[radius], &[DOBJ_RADIUS_PARENT_ROOT]));
+        let lookup_fallback = scene.dyn_atpoint_lookup.fallback(row.lighting_origin, box_half);
+        let pending_lighting = (!row.camera_hidden).then(|| {
+            scene.model_lighting_requests.request(ModelLightingRequest {
+                owner: ModelLightingOwner::DynEnt(row.entity),
+                origin: row.lighting_origin,
+                lookup_fallback,
+                hero_lighting: false,
+                less_frequent_lighting: false,
+            })
+        });
+        let caster_bound = row.radius.map(|radius| render_scene::XModelCasterBound {
+            origin: row.world_from_local.w_axis.truncate().to_array(),
+            radius: radius.max(1.0),
+        });
+        let object_id = XMODEL_OBJECT_ID_DYNENT_BASE.saturating_add(drawn);
+        drawn = drawn.saturating_add(1);
+        locals.owners.push(DynEntOwnerDraw {
+            object_id,
+            model: row.model.clone(),
+        });
+        for (surface, material) in surfaces_idx {
+            locals.draws.push(XModelSurfaceDraw {
+                surface,
+                material,
+                world_from_local: row.world_from_local,
+                lighting_handle: 0,
+                pending_lighting,
+                colour_refusal: row
+                    .camera_hidden
+                    .then_some(XModelColourRefusal::CameraFrustum),
+                object_id,
+                scene_light_index: 0,
+                reflection_probe_index: 0,
+                packed_lighting: None,
+                is_scope: false,
+                scene_entnum: None,
+                body_client: None,
+                caster_bound,
+            });
+        }
+    }
+    if !locals.draws.is_empty() {
+        let topology = plan.rows.topology();
+        let rev = plan.revision;
+        plan.revision = stamp_plan_geometry(&mut plan.revisions, rev, topology);
+    }
+    plan.publish_frame_rows(&mut locals.draws, &mut locals.owners);
 }

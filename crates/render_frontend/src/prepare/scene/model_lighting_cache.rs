@@ -1,19 +1,15 @@
-use bevy::platform::collections::{HashMap, HashSet};
+use frame::collections::{HashMap, HashSet};
 
 use anim_iw4::{DOBJ_COMPUTE_BOUNDS_MODEL_LIMIT, DOBJ_RADIUS_PARENT_ROOT, compute_bounds_radius};
 use asset_model::FpvMeshCatalog;
-use bevy::prelude::*;
 use lighting_iw4::{
     MODEL_LIGHTING_PIXEL_FREE_BITS_BUFFERS, ModelLightingCacheAlloc, ModelLightingCacheGlob,
     ModelLightingCadence, ModelLightingTileIndex, dyn_pixel_free_bits_index,
     lighting_query_box_half, model_lighting_cache_free_bits_words, toggle_dyn_model_lighting_frame,
 };
 
-use crate::prepare::scene::camera::FlyCamera;
 use crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas;
-use crate::prepare::scene::model_lighting_atlas::model_lighting_atlas_write_tile;
 use crate::prepare::scene::world::WorldScene;
-use render_anim::SessionViewmodel;
 
 pub use render_scene::{
     ModelLightingAtlasTileWrites, ModelLightingOwner, ModelLightingRequest, ModelLightingRequests,
@@ -22,7 +18,6 @@ pub use render_scene::{
 
 type LightingShOutput = (u32, std::sync::Arc<Vec<Option<[[f32; 4]; 3]>>>);
 
-#[derive(Resource)]
 pub struct WorldModelLightingCache {
     pub handle: u16,
 
@@ -73,7 +68,7 @@ impl WorldModelLightingCache {
             tweaks: None,
             hero_enabled: true,
             slot_hero_lighting: vec![false; limit],
-            body_handles: HashMap::new(),
+            body_handles: HashMap::default(),
             slot_owner: vec![None; limit],
             rover: 0,
             alloc_fail: false,
@@ -147,7 +142,7 @@ impl WorldModelLightingCache {
         request: ModelLightingRequest,
         atlas: &WorldModelLightingAtlas,
         scene: Option<&WorldScene>,
-        (images, tile_writes): (&mut Assets<Image>, &mut ModelLightingAtlasTileWrites),
+        tile_writes: &mut ModelLightingAtlasTileWrites,
         allow_moved_reuse: bool,
     ) -> u32 {
         let ModelLightingRequest {
@@ -314,13 +309,9 @@ impl WorldModelLightingCache {
                             );
                         }
                     }
-                    // Untracked: only `tile_writes` carries the tile to the GPU.
-                    if let (Some(entry), Some(img)) = (
-                        ModelLightingTileIndex::from_handle(handle),
-                        images.get_mut_untracked(&atlas.image),
-                    ) && model_lighting_atlas_write_tile(img, dims, entry, &sampled.tile)
-                    {
-                        tile_writes.push(atlas.image.id(), entry, &sampled.tile);
+                    // The extracted tile batch reaches the render queue after older frames.
+                    if let Some(entry) = ModelLightingTileIndex::from_handle(handle) {
+                        tile_writes.push(&atlas.image, entry, &sampled.tile);
                     }
                     self.lighting_info[slot as usize] = lighting_iw4::lighting_info_from_bytes(
                         sampled.picked_primary,
@@ -420,24 +411,24 @@ pub fn viewmodel_lighting_origin(
     lighting_iw4::viewmodel_lighting_origin(origin, view_height_current, view_yaw, leanf)
 }
 
-pub(crate) fn begin_dyn_model_lighting_frame(
-    cache: Option<ResMut<WorldModelLightingCache>>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    mut requests: ResMut<ModelLightingRequests>,
-    mut resolved: ResMut<ResolvedModelLightingTable>,
+pub fn begin_dyn_model_lighting_frame(
+    frontend: &mut crate::RenderFrontendState,
+    net: &net::NetState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
+    let requests = &mut scene_state.model_lighting_requests;
+    let resolved = &mut scene_state.resolved_model_lighting;
     requests.clear();
     resolved.clear();
-    let Some(mut cache) = cache else {
+    let Some(cache) = frontend.world_model_lighting_cache.as_mut() else {
         return;
     };
+    let presented = &net.presented;
     let tweaks = presented
-        .as_ref()
-        .and_then(|presented| presented.snapshot())
+        .snapshot()
         .and_then(|snapshot| light_grid_tweaks(&snapshot.meta.objectives.server_info));
     let hero_enabled = presented
-        .as_ref()
-        .and_then(|presented| presented.snapshot())
+        .snapshot()
         .is_none_or(|snapshot| hero_lighting_enabled(&snapshot.meta.objectives.server_info));
     if cache.tweaks != tweaks || cache.hero_enabled != hero_enabled {
         // Discard ownership, retaining the frame free-bit history so tiles still in
@@ -449,8 +440,7 @@ pub(crate) fn begin_dyn_model_lighting_frame(
         cache.hero_enabled = hero_enabled;
     }
     let dvars = presented
-        .as_ref()
-        .and_then(|view| view.snapshot())
+        .snapshot()
         .map(|snapshot| snapshot.meta.objectives.server_info.as_slice())
         .unwrap_or(&[]);
     cache.cadence.period = dvars
@@ -509,45 +499,42 @@ fn light_grid_tweaks(dvars: &[(String, String)]) -> Option<lighting_iw4::LightGr
 }
 
 pub fn enqueue_fpv_model_lighting(
-    atpoint: Res<render_scene::DynAtPointLookup>,
-    fpv_meshes: Option<Res<assets::PreparedFpvMeshes>>,
-    session_vm: Option<Res<SessionViewmodel>>,
-    cameras: Query<&Transform, With<FlyCamera>>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    local: Option<Res<net::LocalPresentClient>>,
-    mut requests: ResMut<ModelLightingRequests>,
+    assets: crate::RenderFrontendAssets<'_>,
+    anim: &render_anim::RenderAnimState,
+    net: &net::NetState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    if session_vm
-        .as_ref()
-        .and_then(|session| session.0.as_ref())
-        .is_none()
-    {
+    let session_vm = &anim.session_viewmodel;
+    if session_vm.0.is_none() {
         return;
     }
+    let atpoint = &scene_state.dyn_atpoint_lookup;
+    let fpv_meshes = assets.models.map(|m| m.get());
+    let cameras = &scene_state.active_camera;
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let requests = &mut scene_state.model_lighting_requests;
 
     let origin = presented
-        .as_ref()
-        .and_then(|presented| {
-            let local = local.as_ref()?;
-            let ps = presented.player(local.0)?;
-            Some(viewmodel_lighting_origin(
+        .player(local.0)
+        .map(|ps| {
+            viewmodel_lighting_origin(
                 ps.origin,
                 ps.view_height_current,
                 ps.viewangles[1],
                 ps.leanf,
-            ))
+            )
         })
         .or_else(|| {
-            let cam = cameras.single().ok()?;
+            let cam = cameras.host_pose()?;
             Some([cam.translation.x, cam.translation.y, cam.translation.z])
         });
     let Some(origin) = origin else {
         return;
     };
 
-    let box_half = session_vm.as_ref().and_then(|session| {
-        let handles = session.0.as_ref()?;
-        let catalog = fpv_meshes.as_ref()?;
+    let box_half = session_vm.0.as_ref().and_then(|handles| {
+        let catalog = fpv_meshes.map(|state| &state.fpv_meshes)?;
         (catalog.0.identity() == handles.catalog_id).then_some(())?;
         fpv_dobj_lighting_box_half(&catalog.0, handles.fpv.hands_index, handles.fpv.gun_index)
     });
@@ -561,90 +548,53 @@ pub fn enqueue_fpv_model_lighting(
     });
 }
 
-pub(crate) fn update_dirty_model_lighting(
-    cache: Option<ResMut<WorldModelLightingCache>>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    scene: Option<Res<WorldScene>>,
-    images: ResMut<Assets<Image>>,
-    tile_writes: ResMut<ModelLightingAtlasTileWrites>,
-    requests: ResMut<ModelLightingRequests>,
-    resolved: ResMut<ResolvedModelLightingTable>,
+pub fn update_dirty_model_lighting(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    drain_model_lighting_requests(
-        cache,
-        atlas,
-        scene,
-        (images, tile_writes),
-        requests,
-        resolved,
-        false,
-    );
+    drain_model_lighting_requests(frontend, scene_state, false);
 }
 
-pub(crate) fn update_glass_dyn_lighting(
-    cache: Option<ResMut<WorldModelLightingCache>>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    scene: Option<Res<WorldScene>>,
-    images: ResMut<Assets<Image>>,
-    tile_writes: ResMut<ModelLightingAtlasTileWrites>,
-    requests: ResMut<ModelLightingRequests>,
-    resolved: ResMut<ResolvedModelLightingTable>,
+pub fn update_glass_dyn_lighting(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    drain_model_lighting_requests(
-        cache,
-        atlas,
-        scene,
-        (images, tile_writes),
-        requests,
-        resolved,
-        true,
-    );
+    drain_model_lighting_requests(frontend, scene_state, true);
 }
 
-pub(crate) fn update_fx_dyn_lighting(
-    cache: Option<ResMut<WorldModelLightingCache>>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    scene: Option<Res<WorldScene>>,
-    images: ResMut<Assets<Image>>,
-    tile_writes: ResMut<ModelLightingAtlasTileWrites>,
-    requests: ResMut<ModelLightingRequests>,
-    resolved: ResMut<ResolvedModelLightingTable>,
+pub fn update_fx_dyn_lighting(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    drain_model_lighting_requests(
-        cache,
-        atlas,
-        scene,
-        (images, tile_writes),
-        requests,
-        resolved,
-        false,
-    );
+    drain_model_lighting_requests(frontend, scene_state, false);
 }
 
 fn drain_model_lighting_requests(
-    cache: Option<ResMut<WorldModelLightingCache>>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    scene: Option<Res<WorldScene>>,
-    (mut images, mut tile_writes): (ResMut<Assets<Image>>, ResMut<ModelLightingAtlasTileWrites>),
-    mut requests: ResMut<ModelLightingRequests>,
-    mut resolved: ResMut<ResolvedModelLightingTable>,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
     prune_glass: bool,
 ) {
     let _perf_scope = perf::span!("present_dyn_model_lighting", "iw4l.render");
+    let cache = frontend.world_model_lighting_cache.as_mut();
+    let atlas = scene_state.model_lighting_atlas.as_ref();
+    let scene = frontend.world_scene.as_ref();
+    let tile_writes = &mut scene_state.model_lighting_atlas_writes;
+    let requests = &mut scene_state.model_lighting_requests;
+    let resolved = &mut scene_state.resolved_model_lighting;
     let pending = requests.take_pending();
     let live_glass: HashSet<ModelLightingOwner> = pending
         .iter()
         .map(|request| request.owner)
         .filter(|owner| matches!(owner, ModelLightingOwner::Glass(_)))
         .collect();
-    let scene_atlas = scene.as_ref().and_then(|scene| {
-        Some(WorldModelLightingAtlas {
+    let scene_atlas = scene.and_then(|scene| {
+        Some(WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue {
             image: scene.model_lighting_image.clone()?,
             dims: scene.model_lighting_dims?,
-        })
+        }))
     });
-    let atlas = atlas.as_deref().or(scene_atlas.as_ref());
-    let (Some(mut cache), Some(atlas)) = (cache, atlas) else {
+    let atlas = atlas.or(scene_atlas.as_ref());
+    let (Some(cache), Some(atlas)) = (cache, atlas) else {
         for request in pending {
             resolved.insert_if_absent(request.owner, ResolvedModelLighting::Failed);
         }
@@ -653,20 +603,14 @@ fn drain_model_lighting_requests(
         }
         return;
     };
-    let scene = scene.as_deref();
     for request in pending {
         let moving_glass = matches!(request.owner, ModelLightingOwner::Glass(_));
         if moving_glass {
             resolved.remove(request.owner);
         }
         resolved.get_or_insert_with(request.owner, || {
-            let handle = cache.alloc_sample_at(
-                request,
-                atlas,
-                scene,
-                (&mut images, &mut tile_writes),
-                moving_glass,
-            );
+            let handle =
+                cache.alloc_sample_at(request, atlas, scene, tile_writes, moving_glass);
             if handle == 0 {
                 if request.owner == ModelLightingOwner::Eye {
                     cache.handle = 0;

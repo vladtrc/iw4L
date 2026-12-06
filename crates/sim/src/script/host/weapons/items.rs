@@ -2,8 +2,8 @@ use super::super::args::int;
 use super::super::entities::EntityKind;
 use crate::frame::FrameWorld;
 use crate::item::{DroppedItem, ItemWeaponAmmo};
-use crate::script::{RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::Value;
+use crate::SimWorld as World;
 use playerstate_iw4::ENTITYNUM_NONE;
 
 fn draw(seed: &mut u32, min: i32, max: i32) -> i32 {
@@ -60,12 +60,11 @@ fn random_ammo(
 }
 
 pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
-    if world.resource::<RoundScript>().profile != asset_core::RuntimeProfile::Campaign {
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return Ok(());
     }
     let objects: Vec<_> = world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .iter()
         .filter(|(_, entity)| {
             entity.kind == EntityKind::Map && entity.classname.starts_with("weapon_")
@@ -75,7 +74,7 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
     let mut prepared = Vec::new();
     for (object, classname) in objects {
         let (mut origin, mut angles, flags, clipmask) = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let Value::Vector(origin) = runtime.object_field(object, "origin") else {
                 return Err(format!("{classname}: weapon item has no origin"));
             };
@@ -186,7 +185,7 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
                 state.weapon_model,
             ),
         });
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.set_object_field(object, "origin", Value::Vector(origin));
         runtime.set_object_field(object, "angles", Value::Vector(angles));
         let entity = runtime.entities.get_mut(&object).unwrap();

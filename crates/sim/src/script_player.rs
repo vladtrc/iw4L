@@ -18,8 +18,9 @@ pub(crate) fn spectator_lifecycle(team: i32) -> ClientLifecycle {
 
 fn spawn_command_angles(world: &mut FrameWorld, id: ClientId) -> [i32; 3] {
     world
-        .ecs()
-        .get_resource::<crate::step::StepRequest>()
+        .world_ref()
+        .step_request
+        .as_ref()
         .and_then(|request| {
             request
                 .input
@@ -256,7 +257,7 @@ pub(crate) fn damage(
         }),
     };
     let commit = hit.commit;
-    crate::script::player_damage(world.ecs(), tick, &hit);
+    crate::script::player_damage(world.world(), tick, &hit);
     let meta = world.client_meta(intent.target);
     if meta.is_some_and(|m| {
         m.lifecycle == ClientLifecycle::Dead && m.life_sequence == intent.target_life
@@ -285,7 +286,7 @@ pub(crate) fn debug_damage(world: &mut FrameWorld, tick: Tick, id: ClientId, amo
         inflictor: None,
         commit: None,
     };
-    crate::script::player_damage(world.ecs(), tick, &hit);
+    crate::script::player_damage(world.world(), tick, &hit);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -372,7 +373,7 @@ pub(crate) fn kill(
         meta.controls.switch_to = 0;
         meta.life_sequence
     };
-    crate::script::host::triggers::release_client_claims(world.ecs(), victim.0);
+    crate::script::host::triggers::release_client_claims(world.world(), victim.0);
     crate::damage::play_death(world, victim, attacker, commit.as_ref());
     if let Some(ps) = world.player_mut(victim) {
         ps.health = 0;
@@ -856,7 +857,7 @@ pub(crate) fn stance(world: &FrameWorld, id: ClientId) -> &'static str {
 }
 
 pub(crate) fn buttons(world: &mut FrameWorld, id: ClientId) -> u32 {
-    let input = &world.ecs().resource::<crate::step::StepRequest>().input;
+    let input = &world.world().step_request.as_ref().expect("step_request").input;
     let mut commands = input
         .cmds
         .iter()

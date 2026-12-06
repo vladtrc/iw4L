@@ -204,7 +204,7 @@ pub(crate) fn magic_bullet(
             )
             .then(|| {
                 let now = crate::level_time_ms(tick);
-                crate::frame::collect_projectiles(world.ecs())
+                crate::frame::collect_projectiles(world.world())
                     .into_iter()
                     .filter(|p| {
                         p.owner.client() == Some(owner)
@@ -300,9 +300,7 @@ pub(crate) fn launch_owned(
 }
 
 fn stable_owner(world: &FrameWorld, owner: crate::ProjectileOwner) -> bool {
-    let Some(runtime) = world.ecs_ref().get_resource::<crate::script::RoundScript>() else {
-        return false;
-    };
+    let runtime = &world.world_ref().round_script;
     match owner {
         crate::ProjectileOwner::Player { client, life } => world
             .client_meta(client)
@@ -389,9 +387,7 @@ fn spawn_owned_missile(
         cause,
     };
     if let Some(client) = owner.client()
-        && let Some(mut run) = world
-            .ecs()
-            .get_resource_mut::<crate::input_program::InputProgramRun>()
+        && let Some(run) = world.world().input_program_run.as_mut()
         && let Some(actor) = run.actor_mut(client)
     {
         actor.launches.push(projectile);

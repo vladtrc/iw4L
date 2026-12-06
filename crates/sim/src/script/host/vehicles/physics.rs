@@ -51,8 +51,7 @@ fn vec(args: &[Value], at: usize) -> Result<Vec3, String> {
 fn bounds(world: &mut World, id: u64) -> Result<(Vec3, Vec3), String> {
     super::super::presence::settle_collision(world);
     let model = world
-        .resource_mut::<RoundScript>()
-        .object_field(id, "model");
+        .round_script.object_field(id, "model");
     if let Value::String(name) = &model {
         let retained = crate::frame::FrameWorld::from_world(world)
             .model_capability(name)
@@ -197,7 +196,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             return Err("Cannot set negative speed on vehicle".into());
         }
         let id = super::super::natives::engine::entity_id(world, receiver)?;
-        let angles = vec_field(&mut world.resource_mut::<RoundScript>(), id, "angles");
+        let angles = vec_field(&mut &mut world.round_script, id, "angles");
         let forward = Vec3::from_array(math_iw4::angle_vectors(angles).0);
         let h = heli(world, receiver)?;
         physics(h)?;
@@ -234,7 +233,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let id = super::super::natives::engine::entity_id(world, receiver)?;
         physics(heli(world, receiver)?)?;
         let (_, half) = bounds(world, id)?;
-        let angles = vec_field(&mut world.resource_mut::<RoundScript>(), id, "angles");
+        let angles = vec_field(&mut &mut world.round_script, id, "angles");
         let h = heli(world, receiver)?;
         wreck(h);
         if kick {
@@ -260,10 +259,10 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         physics(heli(world, receiver)?)?;
         let (center, half) = bounds(world, id)?;
         let (origin, angles) = {
-            let mut r = world.resource_mut::<RoundScript>();
+            let r = &mut world.round_script;
             (
-                vec_field(&mut r, id, "origin"),
-                vec_field(&mut r, id, "angles"),
+                vec_field(r, id, "origin"),
+                vec_field(r, id, "angles"),
             )
         };
         let axis = math_iw4::angles_to_axis(angles).map(Vec3::from_array);
@@ -379,19 +378,19 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<Motion, String> {
     let _span = perf::span_handle!("vehicle_physics", "iw4l.sim").enter();
     let (center, half) = bounds(world, id)?;
     let (origin, angles, presence, look_at) = {
-        let mut r = world.resource_mut::<RoundScript>();
+        let r = &mut world.round_script;
         let target = r.vehicles[&id]
             .look_at
             .filter(|target| r.entities.contains_key(target));
-        let look_at = target.map(|target| vec_field(&mut r, target, "origin"));
+        let look_at = target.map(|target| vec_field(r, target, "origin"));
         (
-            vec_field(&mut r, id, "origin"),
-            vec_field(&mut r, id, "angles"),
+            vec_field(r, id, "origin"),
+            vec_field(r, id, "angles"),
             r.entities[&id].presence,
             look_at,
         )
     };
-    let h = &world.resource::<RoundScript>().vehicles[&id];
+    let h = &world.round_script.vehicles[&id];
     let facts = physics(h)?;
     let mut body = h.physics.unwrap();
     let mut velocity = Vec3::from_array(h.velocity);
@@ -620,9 +619,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<Motion, String> {
         return Err("vehicle physics produced non-finite motion".into());
     }
     let h = world
-        .resource_mut::<RoundScript>()
-        .into_inner()
-        .vehicles
+        .round_script.vehicles
         .get_mut(&id)
         .unwrap();
     if body.wrecked {

@@ -1,17 +1,12 @@
-use bevy::prelude::*;
-use frame::ScopeApp;
 use playerstate_iw4::{eflags, pm_flags as movement_flags};
 
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate};
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::{HUD_CHROME_NAMESPACE, HudImages};
+use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess, HudImages};
 use crate::surface::Hud2dSurface;
 
-#[derive(Component)]
-pub(crate) struct CampaignControlsRaster;
-
-#[derive(Resource, Default)]
-struct StanceDisplay {
+#[derive(Default)]
+pub(crate) struct StanceDisplay {
     client: Option<u32>,
     stance: Option<u32>,
     time: i32,
@@ -24,7 +19,7 @@ impl StanceDisplay {
         if self.client != Some(client) || now < self.time {
             *self = Self {
                 client: Some(client),
-                ..default()
+                ..Default::default()
             };
         }
         let stance = pm_flags & (movement_flags::PRONE | movement_flags::CROUCH);
@@ -62,18 +57,6 @@ impl StanceDisplay {
             _ => "stance_stand",
         }
     }
-}
-
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<StanceDisplay>(frame::Timeline::Live)
-        .add_systems(
-            Update,
-            update
-                .in_set(frame::InMatch)
-                .in_set(frame::LifeFrontPublished)
-                .after(crate::surface::update_hud_surface)
-                .before(crate::plugin::flush_campaign_controls_tess),
-        );
 }
 
 fn picture(
@@ -199,20 +182,37 @@ fn paint(
     (list, layout_gaps)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 struct Display<'w> {
-    catalog: Option<Res<'w, asset_game::CampaignHudCatalog>>,
-    surface: Res<'w, Hud2dSurface>,
-    clock: Res<'w, net::FrameClock>,
-    stance: ResMut<'w, StanceDisplay>,
-    pass: ResMut<'w, HudTessPass>,
-    hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
-    input: Option<Res<'w, frame::HudInputView>>,
-    weapons: Option<Res<'w, assets::PreparedWeapons>>,
+    catalog: Option<&'w assets::SessionPresentation>,
+    surface: &'w Hud2dSurface,
+    clock: &'w net::FrameClock,
+    stance: &'w mut StanceDisplay,
+    pass: &'w mut HudTessPass,
+    hud_images: &'w mut HudImages,
+    gpu: HudGpuAccess<'w>,
+    input: Option<&'w frame::HudInputView>,
+    weapons: Option<&'w assets::PreparedWeapons>,
 }
 
-fn update(mut display: Display, presentation: net::LocalPresentation) {
+pub(crate) fn update(
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
+) {
+    let presentation = net.local_presentation();
+    let mut display = Display {
+        catalog: assets.session,
+        surface: &hud.surface,
+        clock: &net.frame_clock,
+        stance: &mut hud.stance_display,
+        pass: &mut hud.pass,
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        input: Some(&frame.hud_input_view),
+        weapons: assets.weapons,
+    };
     display.pass.campaign_controls = TessJob::Hide;
     let Some(snapshot) = presentation
         .snapshot()
@@ -231,13 +231,17 @@ fn update(mut display: Display, presentation: net::LocalPresentation) {
     if !display.surface.is_ready() || dvars.int("cg_draw2d") == Some(0) {
         return;
     }
-    let Some(catalog) = display.catalog.as_ref().map(|c| c.0.as_ref()) else {
+    let Some(catalog) = display
+        .catalog
+        .and_then(|state| state.campaign.as_ref())
+        .map(|c| c.0.as_ref())
+    else {
         return;
     };
     let settings = Settings::read(dvars);
     let alpha = display.stance.alpha(settings.fade);
     let scoped = ps.f_weapon_pos_frac > 0.
-        && display.weapons.as_ref().is_some_and(|w| {
+        && display.weapons.is_some_and(|w| {
             w.registry()
                 .overlay_is_hud_iris(weapon_iw4::get_viewmodel_weapon_index(ps))
         });
@@ -250,7 +254,7 @@ fn update(mut display: Display, presentation: net::LocalPresentation) {
         && ps.health > 0
         && !paused
         && !scoped
-        && !display.input.as_ref().is_some_and(|i| i.script_menu_open)
+        && !display.input.is_some_and(|i| i.script_menu_open)
         && hud_iw4::is_flashbanged(now, ps.shellshock_time, ps.shellshock_duration, shock) == 0
         && snapshot
             .meta
@@ -262,19 +266,19 @@ fn update(mut display: Display, presentation: net::LocalPresentation) {
         && (ps.e_flags & (0x100000 | eflags::SP_LINKED_STANCE)) != 0x100000;
     let (mut list, layout_gaps) = paint(
         catalog,
-        &display.surface,
-        &display.stance,
+        display.surface,
+        display.stance,
         settings,
         stance_allowed,
     );
     let requested = list.cmds.len();
     let mut missing = 0;
     let Display {
-        hud_images, images, ..
+        hud_images, gpu, ..
     } = &mut display;
     list.cmds.retain(|cmd| {
         let available = hud_images
-            .get(cmd.material_namespace, &cmd.material, images)
+            .get_native(cmd.material_namespace, &cmd.material, gpu)
             .is_some();
         if !available {
             missing += 1;

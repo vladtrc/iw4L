@@ -1,7 +1,6 @@
 use asset_game::{WeaponHandle, WeaponRegistry};
 use asset_model::{WorldWeaponCatalog, WorldWeaponEntry};
 use assets::{PreparedWeapons, PreparedWorldWeapons, WorldWeaponIndex};
-use bevy::prelude::Resource;
 use std::collections::HashMap;
 use std::sync::Arc;
 use xmodel_runtime::{Attach, DObj, ModelPoseSrc};
@@ -78,7 +77,7 @@ impl ItemComposition {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct PreparedItemCompositions {
     owner: Option<(Arc<WeaponRegistry>, Arc<WorldWeaponCatalog>)>,
     by_weapon: HashMap<(WeaponHandle, u8), Result<Arc<ItemComposition>, String>>,

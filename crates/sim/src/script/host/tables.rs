@@ -1,7 +1,7 @@
 use super::args::{int, string};
 use super::entities::table_key;
-use crate::script::{RoundScript, StringTable, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{StringTable, Value};
+use crate::SimWorld as World;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -13,7 +13,7 @@ pub(crate) fn table<'a>(
 }
 
 pub(super) fn perk_slot_code(world: &World, name: &str) -> Option<(usize, u32)> {
-    let tables = &world.resource::<RoundScript>().tables;
+    let tables = &world.round_script.tables;
     let table = table(tables, "mp/perkTable.csv")?;
     let row = table_search(table, 1, name)?;
     let slot = hud_iw4::get_perk_slot_index(table.cell(row, 5)?)?;
@@ -33,7 +33,7 @@ pub(crate) fn table_lookup(world: &World, args: &[Value]) -> Result<String, Stri
     if args.len() != 4 {
         return Err("wrong number of parameters".into());
     }
-    let tables = world.resource::<RoundScript>().tables.clone();
+    let tables = world.round_script.tables.clone();
     let name = string(args, 0)?;
     let column = int(args, 1)?;
     let value = string(args, 2)?;
@@ -51,7 +51,7 @@ pub(crate) fn table_lookup(world: &World, args: &[Value]) -> Result<String, Stri
 }
 
 pub(crate) fn table_lookup_by_row(world: &World, args: &[Value]) -> Result<Arc<str>, String> {
-    let tables = world.resource::<RoundScript>().tables.clone();
+    let tables = world.round_script.tables.clone();
     let name = string(args, 0)?;
     let (row, column) = (int(args, 1)?, int(args, 2)?);
     Ok(table(&tables, &name)

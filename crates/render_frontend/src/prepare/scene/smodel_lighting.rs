@@ -1,4 +1,3 @@
-use bevy::prelude::*;
 use lighting_iw4::{
     MODEL_LIGHTING_TILE_BYTES, ModelLightingAtlasDims, ModelLightingTileIndex,
     SMODEL_LIGHTING_WARN_TOO_MUCH, SModelDirtyLightingAction, SModelLightingAlloc,
@@ -7,11 +6,7 @@ use lighting_iw4::{
 };
 
 use crate::prepare::scene::cull::StaticModelCullView;
-use crate::prepare::scene::model_lighting_atlas::{
-    WorldModelLightingAtlas, model_lighting_atlas_write_tile,
-};
-use crate::prepare::scene::model_lighting_cache::ModelLightingAtlasTileWrites;
-use crate::prepare::scene::world::{WorldScene, WorldSmodelLightingSample};
+use crate::prepare::scene::world::WorldSmodelLightingSample;
 
 fn smodel_lighting_enabled() -> bool {
     !matches!(
@@ -22,7 +17,6 @@ fn smodel_lighting_enabled() -> bool {
 
 const SMODEL_LIGHTING_HOST_FLAGS_UNKNOWN: u8 = 0;
 
-#[derive(Resource)]
 pub struct WorldSmodelLighting {
     smodel_entry_limit: u32,
 
@@ -34,7 +28,7 @@ pub struct WorldSmodelLighting {
 
     pub handles: Vec<u16>,
 
-    pub parents: Vec<Option<Entity>>,
+    pub lit_slots: Vec<bool>,
     counters: SModelLightingCounters,
     freeable_handles: Vec<u16>,
     smodel_index: Vec<u16>,
@@ -77,7 +71,7 @@ impl WorldSmodelLighting {
             tiles,
             packed_lighting,
             handles: vec![0; slot_count],
-            parents: vec![None; slot_count],
+            lit_slots: vec![false; slot_count],
             counters: SModelLightingCounters::AFTER_LIGHT_WALK,
             freeable_handles: vec![0; entry_limit],
             smodel_index: vec![0; entry_limit],
@@ -177,38 +171,44 @@ pub(crate) fn slot_is_lit_candidate(
     surfaces_take_model_lighting && slot_has_lighting_sample(lighting, index)
 }
 
-pub(crate) fn update_smodel_lighting(
-    mut lighting: Option<ResMut<WorldSmodelLighting>>,
-    mut geom_cache: Option<ResMut<crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache>>,
-    atlas: Option<Res<WorldModelLightingAtlas>>,
-    scene: Res<WorldScene>,
-    mut images: ResMut<Assets<Image>>,
-    mut tile_writes: ResMut<ModelLightingAtlasTileWrites>,
-    cull_view: StaticModelCullView,
+pub fn update_smodel_lighting(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    let Some(lighting) = lighting.as_mut() else {
+    let Some(lighting) = frontend.world_smodel_lighting.as_mut() else {
         return;
     };
     lighting.last_dirty = 0;
-    let Some(atlas) = atlas else {
+    let Some(atlas) = scene_state.model_lighting_atlas.as_ref() else {
+        return;
+    };
+    let Some(scene) = frontend.world_scene.as_ref() else {
         return;
     };
     let Some(cull) = scene.cull.as_ref() else {
         return;
     };
+    let geom_cache = &mut frontend.world_static_model_cache;
+    let tile_writes = &mut scene_state.model_lighting_atlas_writes;
+    let cull_view = StaticModelCullView::new(
+        &scene_state.prepared_scene_view,
+        &scene_state.r_lock_pvs,
+        &frontend.lod_ramp_dvar,
+    );
 
     let portal = scene.portal_view.as_ref();
-    let mut visible: Vec<usize> = Vec::new();
+    let mut visible: Vec<usize> = Vec::with_capacity(lighting.tiles.len().min(1024));
     let eyes = cull_view.eyes(&scene);
-    for slot in 0..lighting.tiles.len() {
-        if lighting.tiles.get(slot).is_none_or(|t| t.is_none()) {
+    let smodel_vis = cull.smodel_vis.as_slice();
+    let n = lighting.tiles.len().min(smodel_vis.len()).min(lighting.lit_slots.len());
+    for slot in 0..n {
+        if smodel_vis[slot] == 0 {
             continue;
         }
-        if lighting.parents.get(slot).copied().flatten().is_none() {
+        if !lighting.lit_slots[slot] {
             continue;
         }
-        let seen = cull.smodel_vis.get(slot).copied().unwrap_or(0) != 0;
-        if !seen {
+        if lighting.tiles[slot].is_none() {
             continue;
         }
         let origin = scene
@@ -341,25 +341,18 @@ pub(crate) fn update_smodel_lighting(
     }
 
     if !dirty_slots.is_empty() {
-        let dims = atlas.dims;
-        let atlas_handle = atlas.image.clone();
-        // Untracked: only `tile_writes` carries the tiles to the GPU.
-        if let Some(atlas) = images.get_mut_untracked(&atlas_handle) {
-            for &(slot, handle) in &dirty_slots {
-                let Some(Some(tile)) = lighting.tiles.get(slot) else {
-                    continue;
-                };
-                let Some(entry) = ModelLightingTileIndex::from_handle(handle) else {
-                    continue;
-                };
-                if model_lighting_atlas_write_tile(atlas, dims, entry, tile) {
-                    tile_writes.push(atlas_handle.id(), entry, tile);
-                } else {
-                    diag::error!(
-                        World,
-                        "smodel lighting: tile for slot {slot} handle {handle} refused by atlas write"
-                    );
-                }
+        for &(slot, handle) in &dirty_slots {
+            let Some(Some(tile)) = lighting.tiles.get(slot) else {
+                continue;
+            };
+            let Some(entry) = ModelLightingTileIndex::from_handle(handle) else {
+                continue;
+            };
+            if !tile_writes.push(&atlas.image, entry, tile) {
+                diag::error!(
+                    World,
+                    "smodel lighting: tile for slot {slot} handle {handle} refused by atlas write"
+                );
             }
         }
     }

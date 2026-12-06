@@ -1,19 +1,17 @@
-use frame::ScopeApp;
-use render_scene::{SkinFailure, WorldPresentAck};
+use render_scene::TextureHandle;
+use render_scene::WorldPresentAck;
 
-use bevy::prelude::*;
-use bevy::render::render_resource::TextureFormat;
+use gpu_core::wgpu::TextureFormat;
 
 use crate::prepare::scene::world::WorldScene;
 use frame::LaunchReport;
-use render_fx::{HostFxSystem, PreparedFxCatalog, PreparedTracers};
 
 pub(crate) use super::world_gpu::WorldGpuReady;
 
 type TessImageSlices<'a> = (
-    &'a [Option<Handle<Image>>],
+    &'a [Option<TextureHandle>],
     &'a [Option<crate::assemble::drawsurf::RuntimeLightmapHandles>],
-    &'a [Option<Handle<Image>>],
+    &'a [Option<TextureHandle>],
 );
 
 fn hist_u8(values: impl IntoIterator<Item = u8>) -> String {
@@ -112,7 +110,7 @@ impl WorldSpawnPhase {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct WorldSpawnJob {
     pub phase: WorldSpawnPhase,
     pub last_work_ms: f32,
@@ -148,61 +146,49 @@ impl WorldSpawnJob {
             WorldSpawnPhase::Unarmed | WorldSpawnPhase::Yield | WorldSpawnPhase::Programs
         )
     }
-
-    pub fn request_pending_shaders(
-        &mut self,
-        shaders: &[bevy::asset::AssetId<bevy::shader::Shader>],
-    ) {
-        if !self.admit.has_pending() {
-            return;
-        }
-        for id in shaders {
-            self.admit.request_if_pending(*id);
-        }
-    }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn spawn_world(
-    mut commands: Commands,
-    load: Option<Res<assets::MapLoadProcess>>,
-    mut scene: ResMut<WorldScene>,
-    mut images: ResMut<Assets<Image>>,
-    mut common_images: ResMut<super::world_images::ResidentGpuImages>,
-    shaders: Res<Assets<bevy::shader::Shader>>,
-    mut job: ResMut<WorldSpawnJob>,
-    mut tess: ResMut<render_scene::TessMaterials>,
-    mut fx_host: Option<ResMut<HostFxSystem>>,
-    gpu: Option<Res<WorldGpuReady>>,
-    tracers: Option<Res<PreparedTracers>>,
-    fx_catalog: Option<Res<PreparedFxCatalog>>,
-    report: Option<Res<LaunchReport>>,
-    present_ack: Res<WorldPresentAck>,
-    prepared: (
-        Res<render_anim::PreparedFpv>,
-        Res<render_anim::PreparedModelMaterials>,
-    ),
-    profile: Option<Res<frame::MatchRuntimeProfile>>,
+pub fn spawn_world(
+    frame: &frame::FrameState,
+    assets: crate::RenderFrontendAssets<'_>,
+    anim: &render_anim::RenderAnimState,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    let (fpv, model_materials) = prepared;
+    let Some(scene) = frontend.world_scene.as_mut() else {
+        return;
+    };
+    let Some(gpu) = scene_state.gpu.as_ref() else {
+        return;
+    };
+    let device = &gpu.device;
+    let queue = &gpu.queue;
+    let common_images = &mut frontend.resident_gpu_images;
+    let job = &mut frontend.world_spawn_job;
+    let tess = &mut scene_state.tess_materials;
+    let gpu_ready_ref = &frontend.world_gpu_ready;
+    let report = Some(frame.launch_report.get());
+    let present_ack = &scene_state.world_present_ack;
+    let fpv = &anim.prepared_fpv;
+    let model_materials = &anim.prepared_model_materials;
+    let profile = frame.match_runtime_profile.as_ref();
     // Pacing belongs to the load that is still running, not to the screen that
     // happens to be drawing it: a run without an overlay must spawn the world
     // the same way this one does.
-    let progress = load
-        .as_deref()
+    let progress = assets
+        .load
+        .and_then(|state| state.process.as_ref())
         .filter(|process| !process.is_complete())
         .map(|process| process.progress.clone());
     let paced = progress.is_some();
     if job.phase == WorldSpawnPhase::Gpu {
         if !paced {
-            finish_world_spawn(&mut scene, &mut job, &mut commands);
+            finish_world_spawn(scene, job, &mut scene_state.world_present_facts);
             return;
         }
         let gap_ms = job.slice_gap_ms(std::time::Instant::now());
-        let gpu_ready = gpu.as_deref();
+        let gpu_ready = Some(gpu_ready_ref);
         let gpu_done = super::world_gpu::poll(&mut job.gpu_wait, gpu_ready, gap_ms);
         let fpv_done =
             fpv.settled_for(tess.catalog()) && model_materials.settled_for(tess.catalog());
@@ -215,7 +201,7 @@ pub(crate) fn spawn_world(
         if gpu_done && fpv_done {
             let quiet = job.gpu_wait.quiet();
             let elapsed_ms = job.gpu_wait.elapsed().as_secs_f32() * 1000.0;
-            finish_world_spawn(&mut scene, &mut job, &mut commands);
+            finish_world_spawn(scene, job, &mut scene_state.world_present_facts);
             diag::info!(
                 World,
                 "world spawn: GPU ready quiet={} images={} pipelines={} elapsed={:.1}ms; overlay waits for admission",
@@ -224,12 +210,12 @@ pub(crate) fn spawn_world(
                 gpu_ready.map(|g| i32::from(g.pipelines)).unwrap_or(-1),
                 elapsed_ms,
             );
-            log_load_ledger(&job, gpu_ready, elapsed_ms);
+            log_load_ledger(job, gpu_ready, elapsed_ms);
         }
         return;
     }
     if scene.spawned {
-        record_first_world_frame(progress.as_ref(), &present_ack, report.as_deref());
+        record_first_world_frame(progress.as_ref(), present_ack, report);
         return;
     }
     if scene.batches.is_empty() {
@@ -276,7 +262,7 @@ pub(crate) fn spawn_world(
     }
 
     if job.phase == WorldSpawnPhase::Programs && !job.compile.armed {
-        job.images.arm(&mut scene, progress.as_ref());
+        job.images.arm(scene, progress.as_ref());
     }
     let images_finished = if job.images.unfinished() {
         let gap_ms = job.slice_gap_ms(frame_started);
@@ -291,8 +277,9 @@ pub(crate) fn spawn_world(
         let byte_budget = byte_budget.min(super::world_images::MAX_IMAGE_BYTES_PER_SLICE);
         let bytes_before = job.images.handed_bytes;
         let finished = job.images.until(
-            &mut images,
-            &mut common_images,
+            device,
+            queue,
+            common_images,
             deadline,
             max_this_frame,
             byte_budget,
@@ -300,7 +287,7 @@ pub(crate) fn spawn_world(
         job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
         diag::info!(
             World,
-            "world spawn slice: phase=images done={}/{} skipped={} reused_handles={}/{}B common_reused={}/{}B {:.1}ms gap={gap_ms:.1}ms handed_bytes={} total_handed={} byte_budget={} largest_step={:.1}ms/{}B (budget 40ms; bytes are handed to Assets<Image>, not copied to the GPU; a reused handle is a slot whose variant was already an asset)",
+            "world spawn slice: phase=images done={}/{} skipped={} reused_handles={}/{}B common_reused={}/{}B {:.1}ms gap={gap_ms:.1}ms handed_bytes={} total_handed={} byte_budget={} largest_step={:.1}ms/{}B (budget 40ms; bytes submitted to the native GPU queue; reused handles retain the same texture)",
             job.images.done,
             job.images.total,
             job.images.skipped,
@@ -372,7 +359,6 @@ pub(crate) fn spawn_world(
             ));
             scene.exact_opcode = top_unknown_opcode(&job.compile.world_causes)
                 .or_else(|| top_unknown_opcode(&job.compile.packed_causes));
-            job.admit.reserve_shaders(&shaders);
             job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
             diag::info!(
                 World,
@@ -384,31 +370,21 @@ pub(crate) fn spawn_world(
                 return;
             }
         }
-        let (programs, exact_shaders) = job.admit.take_generation();
+        let programs = job.admit.take_generation();
         let generation = crate::assemble::drawsurf::admit_material_generation(
             scene.runtime_material_catalog.clone(),
             programs,
-            exact_shaders,
-            profile
-                .as_ref()
-                .map_or(Default::default(), |profile| profile.0),
+            profile.map_or(Default::default(), |profile| profile.0),
         );
-        {
-            let value = render_scene::TessMaterials::new(
-                std::sync::Arc::clone(&generation.catalog),
-                std::sync::Arc::clone(&generation.prepared),
-            )
-            .expect("admitted material publication");
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
-        {
-            let value = scene.map_xmodel_scene_assets.clone();
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
+        let tess_value = render_scene::TessMaterials::new(
+            std::sync::Arc::clone(&generation.catalog),
+            std::sync::Arc::clone(&generation.prepared),
+        )
+        .expect("admitted material publication");
+        tess.set(tess_value);
+        frontend.prepared_scene_models = Some(frame::Tracked::new(assets::PreparedSceneModels(
+            scene.map_xmodel_scene_assets.clone(),
+        )));
         match &generation.postfx {
             crate::assemble::drawsurf::RuntimePostFxResources::Ready(film) => diag::info!(
                 World,
@@ -422,19 +398,8 @@ pub(crate) fn spawn_world(
                 diag::warn!(World, "post-fx film material: RED cause=Uninstalled")
             }
         }
-        {
-            let value = generation;
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
-        commands.queue(move |world: &mut World| {
-            frame::scope::insert(
-                world,
-                crate::assemble::drawsurf::MaterialFrameInputs::default(),
-                frame::MatchScope::Live,
-            );
-        });
+        frontend.material_generation = generation;
+        frontend.material_frame_inputs = crate::assemble::drawsurf::MaterialFrameInputs::default();
         match scene.exp_fog {
             Some(fog) => {
                 diag::info!(
@@ -445,16 +410,10 @@ pub(crate) fn spawn_world(
                     fog.max_opacity,
                     fog.sun.is_some()
                 );
-                commands.queue(move |world: &mut World| {
-                    frame::scope::insert(
-                        world,
-                        crate::assemble::drawsurf::MapFrameFog::new(fog),
-                        frame::MatchScope::Live,
-                    );
-                });
+                frontend.map_frame_fog = Some(crate::assemble::drawsurf::MapFrameFog::new(fog));
             }
             None => {
-                commands.remove_resource::<crate::assemble::drawsurf::MapFrameFog>();
+                frontend.map_frame_fog = None;
                 diag::warn!(
                     World,
                     "drawsurf createart fog: missing setExpFog — fog code constants are fed as fog off"
@@ -474,15 +433,10 @@ pub(crate) fn spawn_world(
                     light.color[1],
                     light.color[2]
                 );
-                {
-                    let value = light;
-                    commands.queue(move |world: &mut World| {
-                        frame::scope::insert(world, value, frame::MatchScope::Live);
-                    });
-                };
+                frontend.map_dir_primary_light = Some(light);
             }
             None => {
-                commands.remove_resource::<crate::assemble::drawsurf::MapDirPrimaryLight>();
+                frontend.map_dir_primary_light = None;
                 diag::warn!(
                     World,
                     "drawsurf DIR primary light: RED no is_sun GFX_LIGHT_TYPE_DIR — code constants 0/1/2 stay unproduced"
@@ -496,16 +450,11 @@ pub(crate) fn spawn_world(
                     "drawsurf T5 sunParse exposure: READY {exposure:.4} volumes={}",
                     scene.t5_exposure_volume_count
                 );
-                commands.queue(move |world: &mut World| {
-                    frame::scope::insert(
-                        world,
-                        crate::assemble::drawsurf::MapT5SunParseExposure { exposure },
-                        frame::MatchScope::Live,
-                    )
-                });
+                frontend.map_t5_sun_parse_exposure =
+                    Some(crate::assemble::drawsurf::MapT5SunParseExposure { exposure });
             }
             None => {
-                commands.remove_resource::<crate::assemble::drawsurf::MapT5SunParseExposure>();
+                frontend.map_t5_sun_parse_exposure = None;
             }
         }
         match (
@@ -513,35 +462,21 @@ pub(crate) fn spawn_world(
             scene.t5_tree_scatter_amount,
         ) {
             (Some(intensity), Some(amount)) => {
-                {
-                    let value = crate::assemble::drawsurf::MapT5TreeScatter { intensity, amount };
-                    commands.queue(move |world: &mut World| {
-                        frame::scope::insert(world, value, frame::MatchScope::Live);
-                    });
-                };
+                frontend.map_t5_tree_scatter =
+                    Some(crate::assemble::drawsurf::MapT5TreeScatter { intensity, amount });
             }
             _ => {
-                commands.remove_resource::<crate::assemble::drawsurf::MapT5TreeScatter>();
+                frontend.map_t5_tree_scatter = None;
             }
         }
-        {
-            let value = crate::assemble::drawsurf::MapOutdoor {
-                image: scene
-                    .outdoor_image
-                    .map(crate::assemble::drawsurf::RuntimeImageId),
-                lookup: scene.outdoor_lookup,
-            };
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
-        {
-            let value = crate::assemble::drawsurf::MapSunEffects {
-                def: scene.sun_effects,
-            };
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
+        frontend.map_outdoor = Some(crate::assemble::drawsurf::MapOutdoor {
+            image: scene
+                .outdoor_image
+                .map(crate::assemble::drawsurf::RuntimeImageId),
+            lookup: scene.outdoor_lookup,
+        });
+        frontend.map_sun_effects = crate::assemble::drawsurf::MapSunEffects {
+            def: scene.sun_effects,
         };
         match scene.sun_effects {
             Some(sun) => diag::info!(
@@ -573,25 +508,15 @@ pub(crate) fn spawn_world(
                 f32::from_bits(scene.outdoor_lookup[12])
             ),
         }
-        {
-            let value = crate::assemble::drawsurf::MapPrimaryLightTypes {
-                types: scene.primary_light_types.clone(),
-            };
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
+        frontend.map_primary_light_types = crate::assemble::drawsurf::MapPrimaryLightTypes {
+            types: scene.primary_light_types.clone(),
         };
-        {
-            let value = crate::assemble::drawsurf::MapPrimaryLights {
-                lights: scene.primary_light_pack.clone(),
-                attenuation: scene.primary_light_attenuation.clone(),
-                overrides: scene.primary_light_overrides.clone(),
-                reflection_probe_sh: scene.reflection_probe_sh.clone(),
-                dynamic: scene.dynamic_light,
-            };
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
+        frontend.map_primary_lights = crate::assemble::drawsurf::MapPrimaryLights {
+            lights: scene.primary_light_pack.clone(),
+            attenuation: scene.primary_light_attenuation.clone(),
+            overrides: scene.primary_light_overrides.clone(),
+            reflection_probe_sh: scene.reflection_probe_sh.clone(),
+            dynamic: scene.dynamic_light,
         };
         {
             let n = scene.primary_light_pack.len();
@@ -714,12 +639,7 @@ pub(crate) fn spawn_world(
                 scene.reflection_probe_origins.len(),
             );
         }
-        {
-            let value = crate::assemble::drawsurf::DrawMethodDfog(false);
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, value, frame::MatchScope::Live);
-            });
-        };
+        frontend.draw_method_dfog = crate::assemble::drawsurf::DrawMethodDfog(false);
         if let Some(stage) = job.admit.take_stage() {
             stage.done();
         }
@@ -747,65 +667,63 @@ pub(crate) fn spawn_world(
 
     if job.phase == WorldSpawnPhase::Plan {
         super::world_plan::install(
-            &mut commands,
-            &scene,
-            &images,
+            scene,
             &job.images,
-            tracers.as_deref(),
-            fx_catalog.as_deref(),
+            fx,
+            &mut frontend.runtime_image_handles,
         );
-        tess.material_images = std::sync::Arc::new(job.images.exact_handles().to_vec());
-        if let Some(host) = fx_host.as_mut() {
-            match scene.fx_glass.as_ref() {
-                Some(glass) => host.0.glass.reset(fx::FxGlassInitTables {
-                    piece_limit: glass.piece_limit as u32,
-                    geo_data_limit: glass.geo_data_limit as u32,
-                    init_states: &glass.init_piece_states,
-                    init_geo: &glass.init_geo_data,
-                    defs: &glass.defs,
-                }),
-                None => host.0.glass = fx::FxGlassSystemHost::default(),
-            }
+        tess.get_mut().material_images = std::sync::Arc::new(job.images.exact_handles().to_vec());
+        match scene.fx_glass.as_ref() {
+            Some(glass) => fx.host_fx_system.0.glass.reset(fx::FxGlassInitTables {
+                piece_limit: glass.piece_limit as u32,
+                geo_data_limit: glass.geo_data_limit as u32,
+                init_states: &glass.init_piece_states,
+                init_geo: &glass.init_geo_data,
+                defs: &glass.defs,
+            }),
+            None => fx.host_fx_system.0.glass = fx::FxGlassSystemHost::default(),
         }
 
         job.phase = WorldSpawnPhase::WorldTess;
     }
 }
 
-pub(crate) fn spawn_world_finish(
-    mut commands: Commands,
-    load: Option<Res<assets::MapLoadProcess>>,
-    mut scene: ResMut<WorldScene>,
-    mut images: ResMut<Assets<Image>>,
-    mut job: ResMut<WorldSpawnJob>,
-    mut tess: ResMut<render_scene::TessMaterials>,
-    fx_models: Option<Res<render_fx::PreparedFxModels>>,
+pub fn spawn_world_finish(
+    frame: &mut frame::FrameState,
+    assets: crate::RenderFrontendAssets<'_>,
+    fx: &mut render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    if job.phase != WorldSpawnPhase::WorldTess {
+    if frontend.world_spawn_job.phase != WorldSpawnPhase::WorldTess {
         return;
     }
-    let progress = load
-        .as_deref()
+    let progress = assets
+        .load
+        .and_then(|state| state.process.as_ref())
         .filter(|process| !process.is_complete())
         .map(|process| process.progress.clone());
     let paced = progress.is_some();
     let frame_started = std::time::Instant::now();
+    let exact_handles = frontend.world_spawn_job.images.exact_handles().to_vec();
+    let probe_handles = frontend.world_spawn_job.images.probe_handles().to_vec();
+    let lightmap_handles = frontend.world_spawn_job.images.lightmap_handles().to_vec();
     super::world_occupancy::place(
-        &mut commands,
-        &mut scene,
-        &mut images,
-        job.images.exact_handles().to_vec(),
-        job.images.probe_handles().to_vec(),
-        job.images.lightmap_handles().to_vec(),
+        frame,
+        frontend,
+        scene_state,
+        exact_handles.clone(),
+        probe_handles,
+        lightmap_handles,
     );
-    let fx_geometry = super::world_plan::prepare_fx_model_geometry(&scene, fx_models.as_deref());
-    {
-        let value = fx_geometry;
-        commands.queue(move |world: &mut World| {
-            frame::scope::insert(world, value, frame::MatchScope::Live);
-        });
-    };
-    tess.material_images = std::sync::Arc::new(job.images.exact_handles().to_vec());
+    if let Some(scene) = frontend.world_scene.as_ref() {
+        fx.prepared_model_geometry = Some(super::world_plan::prepare_fx_model_geometry(
+            scene,
+            fx.prepared_models.as_ref(),
+        ));
+    }
+    scene_state.tess_materials.get_mut().material_images = std::sync::Arc::new(exact_handles);
+    let job = &mut frontend.world_spawn_job;
     job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
     if paced {
         job.phase = WorldSpawnPhase::Gpu;
@@ -819,7 +737,9 @@ pub(crate) fn spawn_world_finish(
         );
         return;
     }
-    finish_world_spawn(&mut scene, &mut job, &mut commands);
+    if let Some(scene) = frontend.world_scene.as_mut() {
+        finish_world_spawn(scene, job, &mut scene_state.world_present_facts);
+    }
     diag::info!(
         World,
         "world spawn: complete last_slice={:.1}ms images={}/{} (no overlay)",
@@ -864,11 +784,8 @@ fn record_first_world_frame(
     );
 }
 
-#[derive(Resource, Default)]
-struct ExtractedWorldPresent(bool);
-
-#[derive(Resource, Default)]
-struct SkinLimitsChecked(Option<u64>);
+#[derive(Default)]
+pub(crate) struct SkinLimitsChecked(pub(crate) Option<u64>);
 
 fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms: f32) {
     let images = &job.images;
@@ -892,51 +809,48 @@ fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms
     );
 }
 
-fn finish_world_spawn(scene: &mut WorldScene, job: &mut WorldSpawnJob, commands: &mut Commands) {
+fn finish_world_spawn(
+    scene: &mut WorldScene,
+    job: &mut WorldSpawnJob,
+    present_facts: &mut render_scene::WorldPresentFacts,
+) {
     job.phase = WorldSpawnPhase::Done;
     scene.spawned = true;
     scene.readiness.state = frame::ReadinessState::Ready;
-    {
-        let value = render_scene::WorldPresentFacts { spawned: true };
-        commands.queue(move |world: &mut World| {
-            frame::scope::insert(world, value, frame::MatchScope::Live);
-        });
-    };
+    *present_facts = render_scene::WorldPresentFacts { spawned: true };
     perf::instant!("world_ready", "iw4l.render", |ctx| {
         let spawned: i64 = 1;
         ctx.arg("spawned", spawned);
     });
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-fn check_skin_support(
-    support: Option<Res<render_scene::SkinSupport>>,
-    scene: Option<ResMut<WorldScene>>,
-    products: (
-        Option<Res<assets::PreparedBodies>>,
-        Option<Res<assets::PreparedFpvMeshes>>,
-        Option<Res<assets::PreparedWorldWeapons>>,
-        Option<Res<assets::PreparedWeapons>>,
-    ),
-    mut checked: ResMut<SkinLimitsChecked>,
-    mut failure: ResMut<SkinFailure>,
+pub fn check_skin_support(
+    assets: crate::RenderFrontendAssets<'_>,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
-    let Some(support) = support else {
+    let Some(support) = scene_state.skin_support.as_ref() else {
         return;
     };
-    let Some(mut scene) = scene else {
+    let Some(scene) = frontend.world_scene.as_mut() else {
         return;
     };
+    let checked = &mut frontend.skin_limits_checked;
+    let failure = &mut scene_state.skin_failure;
     let installation = support.device_generation();
     if checked.0 != Some(installation) {
         let Some(limits) = support.limits() else {
             scene.readiness.state = frame::ReadinessState::Pending;
             return;
         };
-        let (Some(bodies), Some(fpv), Some(weapons), Some(registry)) = products else {
+        let models = assets.models.map(|m| m.get());
+        let registry = assets.weapons.map(|w| w.get());
+        let (Some(bodies), Some(fpv), Some(weapons), Some(registry)) = (
+            models.map(|state| &state.bodies),
+            models.map(|state| &state.fpv_meshes),
+            models.map(|state| &state.world_weapons),
+            registry,
+        ) else {
             scene.readiness.state = frame::ReadinessState::Pending;
             return;
         };
@@ -1038,68 +952,13 @@ fn check_skin_support(
     }
 }
 
-pub(crate) fn register_world_gpu_ready(app: &mut App) {
-    app.scoped::<SkinLimitsChecked>(frame::MatchScope::Live)
-        .scoped::<SkinFailure>(frame::MatchScope::Live)
-        .scoped::<WorldPresentAck>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            check_skin_support
-                .in_set(frame::InMatch)
-                .after(spawn_world)
-                .in_set(frame::ClientSet::Present),
-        );
-    super::world_gpu::register_resources(app);
-    // Not match-scoped: the common set outlives every match, and so must the
-    // textures made from it, or each load copies and uploads them again.
-    app.init_resource::<super::world_images::ResidentGpuImages>();
-    app.add_systems(
-        Update,
-        supply_requested_shaders
-            .in_set(frame::InMatch)
-            .in_set(frame::ClientSet::Present)
-            .before(spawn_world),
-    );
-    let Some(render_app) = app.get_sub_app_mut(bevy::render::RenderApp) else {
-        return;
-    };
-    render_app.init_resource::<ExtractedWorldPresent>();
-    render_app.add_systems(
-        bevy::render::ExtractSchedule,
-        (
-            super::world_gpu::extract_images_ready,
-            extract_world_present,
-        ),
-    );
-    render_app.add_systems(
-        bevy::render::Render,
-        acknowledge_world_present
-            .after(bevy::render::RenderSystems::Render)
-            .before(bevy::render::RenderSystems::Cleanup),
-    );
-}
-
-fn extract_world_present(
-    main_world: Res<bevy::render::MainWorld>,
-    mut extracted: ResMut<ExtractedWorldPresent>,
-) {
-    extracted.0 = main_world
-        .get_resource::<WorldScene>()
-        .is_some_and(|scene| scene.spawned && scene.readiness.is_ready());
-}
-
-fn acknowledge_world_present(
-    extracted: Res<ExtractedWorldPresent>,
-    mut ack: ResMut<WorldPresentAck>,
-) {
-    if extracted.0 && ack.at.is_none() {
-        ack.at = Some(std::time::Instant::now());
-    }
-}
-
-fn supply_requested_shaders(
-    mut job: ResMut<WorldSpawnJob>,
-    mut shaders: ResMut<Assets<bevy::shader::Shader>>,
-) {
-    job.admit.supply(&mut shaders);
+pub fn transfer_world(
+    frontend: &mut crate::RenderFrontendState,
+    device: &render_scene::NativeDeviceValue,
+) -> bool {
+    super::world_gpu::extract_images_ready(frontend, device);
+    frontend
+        .world_scene
+        .as_ref()
+        .is_some_and(|scene| scene.spawned && scene.readiness.is_ready())
 }

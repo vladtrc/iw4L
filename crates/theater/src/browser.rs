@@ -1,12 +1,21 @@
+use crate::native_controls::{Control, directional, hit};
+use frame::{AppScreen, FrameState};
+use glam::prelude::*;
+use gpu_core::wgpu as rr;
+use render_scene::{NativeDevice, NativeQueue, RenderSceneState};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::SystemTime;
+use ui::native_ui::{
+    NativeTexture, NativeUi, NativeUiFont, TextureHandle, TextureUpload,
+    canvas::{Canvas, text_width},
+};
 
-use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
-use frame::{AppScreen, LaunchIdentity};
+use async_task::Task;
+use futures_lite::future;
 use replay::Playback;
 
-use crate::editor::{EditorAction, TheaterState};
+use crate::editor::{EditorAction, EditorState};
 use crate::project::inspect;
 
 #[derive(Clone)]
@@ -21,7 +30,7 @@ struct FilmEntry {
     modified: SystemTime,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct Browser {
     pub open: bool,
     pub(crate) actions: Vec<BrowserButton>,
@@ -29,13 +38,17 @@ pub(crate) struct Browser {
     entries: Vec<FilmEntry>,
     page: usize,
     redraw: bool,
+    needs_scan: bool,
+    presented: Option<(f32, f32, usize)>,
     error: Option<String>,
+    controls: Vec<Control<BrowserButton>>,
+    selected: usize,
+    cursor: Option<Vec2>,
+    previews: Vec<Option<TextureHandle>>,
+    preview_page: Option<usize>,
 }
 
-#[derive(Component)]
-pub(crate) struct BrowserRoot;
-
-#[derive(Component, Clone)]
+#[derive(Clone, Debug)]
 pub(crate) enum BrowserButton {
     Back,
     Refresh,
@@ -45,16 +58,31 @@ pub(crate) enum BrowserButton {
     Unavailable,
 }
 
-pub(crate) fn register(app: &mut App) {
-    app.init_resource::<Browser>()
-        .add_observer(activate_button)
-        .add_systems(
-            Update,
-            (browser_actions, scan_library, draw_browser)
-                .chain()
-                .in_set(frame::ClientSet::Ui)
-                .after(crate::navigation::TheaterNavigation),
-        );
+pub(crate) fn run_browser_actions_and_scan(
+    frame: &mut FrameState,
+    browser: &mut Browser,
+    editor: &mut EditorState,
+) {
+    browser_actions(browser, editor, &mut frame.ui_menu_request);
+    scan_library(frame.launch_identity.as_ref().map(|id| id.get()), browser);
+}
+
+pub(crate) fn run_draw_browser(
+    frame: &mut FrameState,
+    scene: &RenderSceneState,
+    ui: &mut ui::UiState,
+    browser: &mut Browser,
+) {
+    draw_browser(
+        browser,
+        &ui.font,
+        scene.device(),
+        scene.queue(),
+        frame.window.as_ref(),
+        frame.screen,
+        &mut frame.ui_menu_request,
+        &mut ui.native_ui,
+    );
 }
 
 fn preview_bytes(path: &Path) -> Option<Vec<u8>> {
@@ -150,7 +178,7 @@ fn scan(root: PathBuf) -> Result<Vec<FilmEntry>, String> {
     Ok(entries)
 }
 
-fn scan_library(identity: Option<Res<LaunchIdentity>>, mut browser: ResMut<Browser>) {
+fn scan_library(identity: Option<&frame::LaunchIdentity>, browser: &mut Browser) {
     if !browser.open {
         return;
     }
@@ -169,39 +197,26 @@ fn scan_library(identity: Option<Res<LaunchIdentity>>, mut browser: ResMut<Brows
             }
             browser.redraw = true;
         }
-    } else if browser.redraw && browser.entries.is_empty() && browser.error.is_none() {
+    } else if browser.needs_scan {
+        browser.needs_scan = false;
         let Some(identity) = identity else {
             browser.error = Some("recording directory unavailable".into());
             return;
         };
         let root = identity.artifacts.clone();
-        browser.task = Some(AsyncComputeTaskPool::get().spawn(async move { scan(root) }));
-    }
-}
-
-fn activate_button(
-    activation: On<bevy::ui_widgets::Activate>,
-    buttons: Query<&BrowserButton>,
-    mut browser: ResMut<Browser>,
-) {
-    if let Ok(button) = buttons.get(activation.entity) {
-        browser.actions.push(button.clone());
+        browser.task = Some(assets::spawn_load(async move { scan(root) }));
     }
 }
 
 fn browser_actions(
-    mut browser: ResMut<Browser>,
-    mut editor: ResMut<TheaterState>,
-    keys: Res<ButtonInput<KeyCode>>,
-    mut menus: MessageWriter<frame::UiMenuRequest>,
+    browser: &mut Browser,
+    editor: &mut EditorState,
+    menus: &mut frame::UiQueue<frame::UiMenuRequest>,
 ) {
     if !browser.open {
         return;
     }
-    let mut actions = std::mem::take(&mut browser.actions);
-    if keys.just_pressed(KeyCode::Escape) {
-        actions.push(BrowserButton::Back);
-    }
+    let actions = std::mem::take(&mut browser.actions);
     for action in actions {
         match action {
             BrowserButton::Back => {
@@ -216,6 +231,7 @@ fn browser_actions(
                 browser.error = None;
                 browser.task = None;
                 browser.page = 0;
+                browser.needs_scan = true;
                 browser.redraw = true;
             }
             BrowserButton::Previous => {
@@ -236,120 +252,287 @@ fn browser_actions(
     }
 }
 
-fn text(
-    parent: &mut ChildSpawnerCommands,
-    value: impl Into<String>,
-    font: &Handle<Font>,
-    size: f32,
-) {
-    parent.spawn((
-        Text::new(value),
-        TextLayout::default().with_linebreak(bevy::text::LineBreak::WordOrCharacter),
-        ui::game_text_font(font, size),
-        TextColor(Color::WHITE),
-        bevy::picking::Pickable::IGNORE,
-    ));
-}
-
-fn button(
-    parent: &mut ChildSpawnerCommands,
-    title: &str,
-    action: BrowserButton,
-    font: &Handle<Font>,
-) {
-    parent
-        .spawn((
-            bevy::ui_widgets::Button,
-            bevy::picking::hover::Hovered::default(),
-            action,
-            Node {
-                padding: UiRect::all(Val::Px(7.0)),
-                ..default()
+fn preview_texture(
+    entry: &FilmEntry,
+    device: &NativeDevice,
+    queue: &NativeQueue,
+) -> Option<TextureHandle> {
+    let path = entry.preview.as_ref()?;
+    let bytes = preview_bytes(path)?;
+    let pixels = image::load_from_memory_with_format(&bytes, image::ImageFormat::Png)
+        .ok()?
+        .into_rgba8();
+    let (width, height) = pixels.dimensions();
+    let limit = device.wgpu_device().limits().max_texture_dimension_2d;
+    if width > limit || height > limit {
+        return None;
+    }
+    Some(NativeTexture::upload(
+        device.wgpu_device(),
+        queue,
+        TextureUpload {
+            descriptor: rr::TextureDescriptor {
+                label: Some("recording preview"),
+                size: rr::Extent3d {
+                    width,
+                    height,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: rr::TextureDimension::D2,
+                format: rr::TextureFormat::Rgba8UnormSrgb,
+                usage: rr::TextureUsages::TEXTURE_BINDING | rr::TextureUsages::COPY_DST,
+                view_formats: &[],
             },
-            BackgroundColor(Color::srgb(0.15, 0.18, 0.20)),
-        ))
-        .with_children(|p| text(p, title, font, 16.0));
+            data: Some(pixels.into_raw()),
+            data_order: Default::default(),
+            view: None,
+            sampler: None,
+            retain_cpu: false,
+        },
+    ))
 }
 
-fn draw_browser(
-    mut commands: Commands,
-    mut browser: ResMut<Browser>,
-    font: Res<ui::GameUiFont>,
-    mut images: ResMut<Assets<Image>>,
-    roots: Query<Entity, With<BrowserRoot>>,
-    screen: Res<AppScreen>,
-    mut menus: MessageWriter<frame::UiMenuRequest>,
+fn fit_text(font: &NativeUiFont, size: f32, max: f32, text: &str) -> String {
+    let mut out = text.to_owned();
+    while !out.is_empty() && text_width(&font.0, size, &out) > max {
+        out.pop();
+    }
+    out
+}
+
+fn control(
+    canvas: &mut Canvas,
+    controls: &mut Vec<Control<BrowserButton>>,
+    selected: usize,
+    rect: [f32; 4],
+    action: BrowserButton,
+    color: [f32; 4],
 ) {
-    if !browser.open || *screen != AppScreen::MainMenu {
-        for root in &roots {
-            commands.entity(root).despawn();
-        }
+    if controls.len() == selected {
+        canvas.rect(
+            [rect[0] - 2., rect[1] - 2., rect[2] + 4., rect[3] + 4.],
+            [0.8, 0.85, 0.35, 1.],
+        );
+    }
+    canvas.rect(rect, color);
+    controls.push(Control { rect, action });
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Explicit references replace World lookup."
+)]
+fn draw_browser(
+    browser: &mut Browser,
+    font: &NativeUiFont,
+    device: Option<&NativeDevice>,
+    queue: Option<&NativeQueue>,
+    windows: Option<&frame::window::WindowRuntime>,
+    screen: AppScreen,
+    menus: &mut frame::UiQueue<frame::UiMenuRequest>,
+    ui: &mut NativeUi,
+) {
+    if !browser.open || screen != AppScreen::MainMenu {
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
+        browser.controls.clear();
+        browser.presented = None;
         return;
     }
-    if !browser.redraw && !roots.is_empty() {
+    let Some(window) = windows.map(|runtime| &runtime.window) else {
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
+        browser.controls.clear();
+        return;
+    };
+    let (width, height) = (window.width(), window.height());
+    if width <= 0. || height <= 0. {
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, None);
         return;
     }
-    for root in &roots {
-        commands.entity(root).despawn();
+    let invalid_device = device.is_some_and(|device| {
+        browser
+            .previews
+            .iter()
+            .flatten()
+            .any(|texture| !texture.belongs_to(device.wgpu_device()))
+    });
+    let preview_changed = browser.preview_page != Some(browser.page) || invalid_device;
+    let redraw = browser.redraw;
+    let signature = (width, height, browser.selected);
+    if !redraw
+        && !preview_changed
+        && browser.presented == Some(signature)
+        && ui.get(ui::native_ui::UiCanvasSlot::TheaterBrowser).is_some()
+    {
+        return;
     }
     browser.redraw = false;
-    menus.write(frame::UiMenuRequest::Close("iw4l_main".into()));
-    menus.write(frame::UiMenuRequest::Open("iw4l_theater_background".into()));
-    let previews: Vec<_> = browser
+    if redraw {
+        menus.write(frame::UiMenuRequest::Close("iw4l_main".into()));
+        menus.write(frame::UiMenuRequest::Open("iw4l_theater_background".into()));
+    }
+    if (redraw || preview_changed)
+        && let (Some(device), Some(queue)) = (device, queue)
+    {
+        browser.previews = browser
+            .entries
+            .iter()
+            .skip(browser.page * 6)
+            .take(6)
+            .map(|entry| preview_texture(entry, &device, &queue))
+            .collect();
+        browser.preview_page = Some(browser.page);
+    }
+    let mut canvas = Canvas::new(width, height);
+    let mut controls = Vec::with_capacity(10);
+    let selected = browser.selected.min(
+        3 + browser
+            .entries
+            .iter()
+            .skip(browser.page * 6)
+            .take(6)
+            .count(),
+    );
+    canvas.rect([0., 0., width, height], [0., 0., 0., 0.35]);
+    canvas.text([24., 24.], 24., [1.; 4], "THEATER  /  SAVED FILMS & CLIPS");
+    let bar_y = 58.;
+    let mut x = 24.;
+    for (label, action) in [
+        ("Back", BrowserButton::Back),
+        ("Refresh", BrowserButton::Refresh),
+        ("Previous", BrowserButton::Previous),
+        ("Next", BrowserButton::Next),
+    ] {
+        let w = text_width(&font.0, 16., label) + 18.;
+        control(
+            &mut canvas,
+            &mut controls,
+            selected,
+            [x, bar_y, w, 30.],
+            action,
+            [0.15, 0.18, 0.20, 1.],
+        );
+        canvas.text([x + 9., bar_y + 7.], 16., [1.; 4], label);
+        x += w + 10.;
+    }
+    canvas.text(
+        [x, bar_y + 5.],
+        18.,
+        [1.; 4],
+        format!(
+            "Page {} · {} recordings",
+            browser.page + 1,
+            browser.entries.len()
+        ),
+    );
+    let mut top = 102.;
+    let status = if browser.task.is_some() {
+        Some("Reading saved recordings…")
+    } else if let Some(error) = &browser.error {
+        Some(error.as_str())
+    } else if browser.entries.is_empty() {
+        Some("No saved recordings.")
+    } else {
+        None
+    };
+    if let Some(status) = status {
+        canvas.text(
+            [24., top],
+            20.,
+            [1.; 4],
+            fit_text(&font, 20., width - 48., status),
+        );
+        top += 32.;
+    }
+    let columns = if width >= 800. {
+        3
+    } else if width >= 500. {
+        2
+    } else {
+        1
+    };
+    let gap = 12.;
+    let card_w = ((width - 48. - gap * (columns - 1) as f32) / columns as f32).max(1.);
+    let available = (height - top - 24.).max(0.);
+    let rows = 6usize.div_ceil(columns);
+    let card_h = ((available - gap * (rows - 1) as f32) / rows as f32).clamp(60., 160.);
+    for (i, entry) in browser
         .entries
         .iter()
         .skip(browser.page * 6)
         .take(6)
-        .map(|entry| {
-            entry
-                .preview
-                .as_ref()
-                .and_then(|path| preview_bytes(&path.with_extension("iw4ldemo")))
-                .and_then(|bytes| {
-                    Image::from_buffer(
-                        &bytes,
-                        bevy::image::ImageType::Extension("png"),
-                        bevy::image::CompressedImageFormats::NONE,
-                        true,
-                        bevy::image::ImageSampler::linear(),
-                        bevy::asset::RenderAssetUsages::default(),
-                    )
-                    .ok()
-                })
-                .map(|image| images.add(image))
-        })
-        .collect();
-    commands.spawn((BrowserRoot, ui::UiLayer::Overlay, ui::UiLayerVisibility,
-        GlobalZIndex(100), Node { position_type: PositionType::Absolute, width: Val::Percent(100.0), height: Val::Percent(100.0), padding: UiRect::all(Val::Px(24.0)), flex_direction: FlexDirection::Column, row_gap: Val::Px(10.0), ..default() }, BackgroundColor(Color::srgba(0.0,0.0,0.0,0.35))))
-        .with_children(|root| {
-            text(root, "THEATER  /  SAVED FILMS & CLIPS", &font.0, 24.0);
-            root.spawn(Node { column_gap: Val::Px(10.0), ..default() }).with_children(|p| {
-                button(p,"Back",BrowserButton::Back,&font.0);
-                button(p,"Refresh",BrowserButton::Refresh,&font.0);
-                button(p,"Previous",BrowserButton::Previous,&font.0);
-                button(p,"Next",BrowserButton::Next,&font.0);
-                text(p,format!("Page {} · {} recordings",browser.page+1,browser.entries.len()),&font.0,18.0);
-            });
-            if browser.task.is_some() { text(root,"Reading saved recordings…",&font.0,20.0); }
-            else if let Some(error) = &browser.error { text(root,error,&font.0,20.0); }
-            else if browser.entries.is_empty() { text(root,"No saved recordings. In a match, use record / stoprecord or clip to save a film.",&font.0,20.0); }
-            root.spawn(Node { flex_wrap: FlexWrap::Wrap, column_gap: Val::Px(12.0), row_gap: Val::Px(12.0), ..default() }).with_children(|grid| {
-                for (entry, preview) in browser.entries.iter().skip(browser.page*6).take(6).zip(previews) {
-                    grid.spawn((bevy::ui_widgets::Button, bevy::picking::hover::Hovered::default(),
-                        if entry.error.is_some() { BrowserButton::Unavailable } else { BrowserButton::Play(entry.path.clone()) },
-                        Node { width: Val::Percent(30.0), padding: UiRect::all(Val::Px(12.0)), flex_direction: FlexDirection::Column, row_gap: Val::Px(6.0), min_width: Val::Px(0.0), overflow: Overflow::clip_x(), ..default() }, BackgroundColor(Color::srgba(0.02,0.02,0.02,0.72)))).with_children(|card| {
-                        if let Some(preview) = preview { card.spawn((ImageNode::new(preview), Node { width: Val::Percent(100.0), height: Val::Px(80.0), ..default() })); }
-                        else { card.spawn((Node { width: Val::Percent(100.0), height: Val::Px(80.0), align_items: AlignItems::Center, justify_content: JustifyContent::Center, ..default() }, BackgroundColor(Color::srgb(0.12,0.14,0.15)))).with_children(|p| text(p,"No saved preview",&font.0,16.0)); }
-                        text(card,&entry.name,&font.0,15.0);
-                        if let Some(error) = &entry.error { text(card,format!("Unavailable: {error}"),&font.0,11.0); }
-                        else {
-                            text(card,format!("{} · {} · {:.1}s",entry.kind,entry.zone,entry.frames as f64 * net::AUTHORITY_MS as f64 / 1000.0),&font.0,15.0);
-                            text(card,"A / Enter · PLAY",&font.0,15.0);
-                        }
-                    });
-                }
-            });
-        });
+        .enumerate()
+    {
+        let x = 24. + (i % columns) as f32 * (card_w + gap);
+        let y = top + (i / columns) as f32 * (card_h + gap);
+        control(
+            &mut canvas,
+            &mut controls,
+            selected,
+            [x, y, card_w, card_h],
+            if entry.error.is_some() {
+                BrowserButton::Unavailable
+            } else {
+                BrowserButton::Play(entry.path.clone())
+            },
+            [0.02, 0.02, 0.02, 0.72],
+        );
+        let inner = (card_w - 24.).max(1.);
+        let preview_h = (card_h - 68.).clamp(0., 80.);
+        if preview_h > 0. {
+            if let Some(Some(texture)) = browser.previews.get(i) {
+                canvas.image(
+                    [x + 12., y + 10., inner, preview_h],
+                    [1.; 4],
+                    texture.clone(),
+                );
+            } else {
+                canvas.rect([x + 12., y + 10., inner, preview_h], [0.12, 0.14, 0.15, 1.]);
+                canvas.text(
+                    [x + 20., y + 10. + (preview_h - 16.) * 0.5],
+                    16.,
+                    [1.; 4],
+                    fit_text(&font, 16., inner - 16., "No saved preview"),
+                );
+            }
+        }
+        let ty = y + 12. + preview_h;
+        canvas.text(
+            [x + 12., ty],
+            15.,
+            [1.; 4],
+            fit_text(&font, 15., inner, &entry.name),
+        );
+        let detail = if let Some(error) = &entry.error {
+            format!("Unavailable: {error}")
+        } else {
+            format!(
+                "{} · {} · {:.1}s",
+                entry.kind,
+                entry.zone,
+                entry.frames as f64 * net::AUTHORITY_MS as f64 / 1000.
+            )
+        };
+        canvas.text(
+            [x + 12., ty + 20.],
+            if entry.error.is_some() { 11. } else { 15. },
+            [1.; 4],
+            fit_text(
+                &font,
+                if entry.error.is_some() { 11. } else { 15. },
+                inner,
+                &detail,
+            ),
+        );
+        if entry.error.is_none() {
+            canvas.text([x + 12., ty + 40.], 15., [1.; 4], "A / Enter · PLAY");
+        }
+    }
+    browser.controls = controls;
+    browser.selected = selected;
+    browser.presented = Some((width, height, selected));
+    ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, Some(Arc::new(canvas)));
 }
 
 impl Browser {
@@ -360,5 +543,52 @@ impl Browser {
         self.error = None;
         self.page = 0;
         self.redraw = true;
+        self.needs_scan = true;
+        self.presented = None;
+        self.selected = 0;
+        self.controls.clear();
+        self.previews.clear();
+        self.preview_page = None;
+    }
+
+    pub(crate) fn navigate(
+        &mut self,
+        direction: Vec2,
+        tab: Option<bool>,
+        cursor: Option<Vec2>,
+        click: bool,
+        activate: bool,
+    ) {
+        if self.controls.is_empty() {
+            return;
+        }
+        self.selected = self.selected.min(self.controls.len() - 1);
+        if cursor != self.cursor || click {
+            if let Some(cursor) = cursor
+                && let Some(index) = hit(&self.controls, cursor.to_array())
+            {
+                self.selected = index;
+                if click {
+                    self.actions.push(self.controls[index].action.clone());
+                }
+            }
+            self.cursor = cursor;
+        }
+        if direction != Vec2::ZERO
+            && let Some(index) = directional(&self.controls, self.selected, direction.to_array())
+        {
+            self.selected = index;
+        }
+        if let Some(backward) = tab {
+            self.selected = if backward {
+                (self.selected + self.controls.len() - 1) % self.controls.len()
+            } else {
+                (self.selected + 1) % self.controls.len()
+            };
+        }
+        if activate {
+            self.actions
+                .push(self.controls[self.selected].action.clone());
+        }
     }
 }

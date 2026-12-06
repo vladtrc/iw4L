@@ -4,8 +4,9 @@ use std::sync::{
 };
 
 use crate::render_core::{QUANTUM, SAMPLE_RATE};
-use bevy::prelude::*;
-use frame::ScopeApp;
+use frame::FrameState;
+use net::NetState;
+use crate::AudioState;
 
 #[derive(Clone, Copy)]
 pub(crate) struct RoomVoice {
@@ -171,7 +172,6 @@ struct Group {
     goal: [f32; 2],
 }
 
-#[derive(Resource)]
 pub(crate) struct RoomAudioMix {
     groups: [Group; 4],
     selected: usize,
@@ -252,15 +252,15 @@ impl RoomAudioMix {
     }
 }
 
-fn update_room_mix(
-    mut mix: ResMut<RoomAudioMix>,
-    mut events: MessageReader<net::SvcScriptAudio>,
-    local: Option<Res<net::LocalPresentClient>>,
-    presented: Option<Res<net::PresentedSnapshot>>,
-    dvars: Option<Res<frame::UiMenuDvars>>,
-    runtime: Res<crate::AudioRuntime>,
-) {
-    for event in events.read() {
+pub(crate) fn update_room_mix(frame: &FrameState, net: &NetState, audio: &mut AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
+        return;
+    };
+    let mix = &mut audio.room_audio_mix;
+    for event in net
+        .svc_script_audio
+        .read(&mut audio.svc_script_audio_room_cursor)
+    {
         if matches!(
             event.0,
             sim::ScriptAudioCommand::Reverb { .. }
@@ -269,34 +269,28 @@ fn update_room_mix(
             mix.pending.push_back(event.0.clone());
         }
     }
-    let Some(local) = local else { return };
-    let setting = presented
-        .as_ref()
-        .and_then(|view| view.snapshot())
+    let local = net.local_present_client.0;
+    let setting = net
+        .presented
+        .snapshot()
         .and_then(|snapshot| {
             snapshot
                 .meta
-                .script_dvars(local.0)
+                .script_dvars(local)
                 .string("snd_enableReverb")
         })
-        .or_else(|| {
-            dvars
-                .as_ref()
-                .and_then(|dvars| dvars.get("snd_enableReverb"))
-        });
+        .or_else(|| frame.ui_menu_dvars.get("snd_enableReverb"));
     mix.target.enabled = setting
         .and_then(|v| v.parse::<f32>().ok())
         .filter(|v| v.is_finite())
         .is_none_or(|v| v != 0.0);
-    let frame = runtime.audio_frame();
+    let audio_frame = runtime.audio_frame();
     while let Some(command) = mix.pending.pop_front() {
-        if command.target() == Some(local.0) && command.valid() {
-            mix.apply(frame, command);
+        if command.target() == Some(local) && command.valid() {
+            mix.apply(audio_frame, command);
         }
     }
-    let preview_name = dvars
-        .as_ref()
-        .and_then(|dvars| dvars.get("snd_roomPreview"));
+    let preview_name = frame.ui_menu_dvars.get("snd_roomPreview");
     let preview = preview_name.and_then(crate::room_dsp::RoomProcessor::room_index);
     if preview != mix.preview {
         diag::info!(
@@ -308,9 +302,9 @@ fn update_room_mix(
     }
     let mut target = mix.target;
     if let Some(room) = preview {
-        let wet = dvars
-            .as_ref()
-            .and_then(|dvars| dvars.get("snd_roomPreviewWet"))
+        let wet = frame
+            .ui_menu_dvars
+            .get("snd_roomPreviewWet")
             .and_then(|value| value.parse::<f32>().ok())
             .filter(|value| value.is_finite())
             .unwrap_or(0.5)
@@ -318,18 +312,8 @@ fn update_room_mix(
         target.room = room;
         target.from = [1.0, wet];
         target.to = target.from;
-        target.start = frame;
-        target.end = frame;
+        target.start = audio_frame;
+        target.end = audio_frame;
     }
     runtime.set_room_mix(target);
-}
-
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<RoomAudioMix>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            update_room_mix
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Effects),
-        );
 }

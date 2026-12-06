@@ -7,7 +7,6 @@ description = "Recording and playback of the same frames that go over the wire; 
 
 [dependencies]
 diag.workspace = true
-bevy.workspace = true
 frame.workspace = true
 net.workspace = true
 session.workspace = true

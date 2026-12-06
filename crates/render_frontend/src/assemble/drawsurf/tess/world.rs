@@ -1,7 +1,7 @@
+use render_scene::TextureHandle;
 use std::sync::Arc;
 
-use bevy::prelude::*;
-use bevy::render::render_resource::Face;
+use gpu_core::wgpu::Face;
 
 use crate::assemble::drawsurf::{
     SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs,
@@ -12,14 +12,13 @@ pub use render_frame::WorldVertex;
 
 #[derive(Clone, Debug)]
 pub struct WorldPassMaterial {
-    pub color: Option<Handle<Image>>,
-    pub normal: Option<Handle<Image>>,
-    pub specular: Option<Handle<Image>>,
-    pub probe: Option<Handle<Image>>,
-    pub ambient: Option<Handle<Image>>,
-    pub directional: Option<Handle<Image>>,
+    pub color: Option<TextureHandle>,
+    pub normal: Option<TextureHandle>,
+    pub specular: Option<TextureHandle>,
+    pub probe: Option<TextureHandle>,
+    pub ambient: Option<TextureHandle>,
+    pub directional: Option<TextureHandle>,
     pub sun: Option<WorldSun>,
-    pub alpha_mode: AlphaMode,
 
     pub draw_mode: Option<asset_material::MaterialDrawMode>,
     pub square_color_map: bool,
@@ -33,7 +32,7 @@ pub struct WorldPassMaterial {
 
 pub use render_frame::WorldVertexRefusal;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct WorldDrawGpuPlan {
     pub packed_vertices: asset_world::WorldVertexPayload,
 
@@ -110,9 +109,9 @@ impl WorldDrawGpuPlan {
 
     pub fn from_scene(
         scene: &mut WorldScene,
-        exact_handles: &[Option<Handle<Image>>],
+        exact_handles: &[Option<TextureHandle>],
         lightmap_handles: &[Option<crate::assemble::drawsurf::RuntimeLightmapHandles>],
-        reflection_probe_handles: &[Option<Handle<Image>>],
+        reflection_probe_handles: &[Option<TextureHandle>],
     ) -> Self {
         let packed_vertices = std::mem::replace(
             &mut scene.retained_packed_vertices,
@@ -199,7 +198,6 @@ impl WorldDrawGpuPlan {
                 ambient,
                 directional,
                 sun: batch.sun,
-                alpha_mode: AlphaMode::Opaque,
                 draw_mode: None,
                 square_color_map: runtime.is_some_and(|m| m.square_color_map),
                 env_map_parms: runtime.map(|m| m.env_map_parms()).unwrap_or([0.0; 4]),
@@ -268,19 +266,15 @@ impl WorldDrawGpuPlan {
     }
 }
 
-pub(crate) fn build_world_draw_gpu_plan(
-    mut scene: Option<ResMut<WorldScene>>,
-    job: Res<crate::prepare::scene::spawn::WorldSpawnJob>,
-    existing: Option<Res<WorldDrawGpuPlan>>,
-    mut commands: Commands,
-) {
+pub fn build_world_draw_gpu_plan(frontend: &mut crate::RenderFrontendState) {
+    let job = &frontend.world_spawn_job;
     if job.phase != crate::prepare::scene::spawn::WorldSpawnPhase::WorldTess {
         return;
     }
-    if existing.is_some() {
+    if frontend.world_draw_gpu_plan.is_some() {
         return;
     }
-    let Some(scene) = scene.as_mut() else {
+    let Some(scene) = frontend.world_scene.as_mut() else {
         return;
     };
     let (exact, lightmaps, probes) = job.tess_image_handles();
@@ -331,6 +325,5 @@ pub(crate) fn build_world_draw_gpu_plan(
         scene.retained_lightmap_uvs.len(),
         scene.retained_normals.len(),
     );
-    commands
-        .queue(move |world: &mut World| frame::scope::insert(world, plan, frame::MatchScope::Live));
+    frontend.world_draw_gpu_plan = Some(plan);
 }

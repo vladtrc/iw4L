@@ -4,11 +4,10 @@ use std::sync::{Arc, RwLock};
 
 use asset_game::{LoadoutRules, WeaponSelection};
 use assets::PreparedWeapons;
-use bevy::prelude::*;
 use net::{ClientActionInbox, LocalPresentClient, PresentedSnapshot};
 use sim::{ClientAction, ClientLifecycle};
 
-use crate::{ArgCompleter, ConsoleCommand, ConsoleRegistry, StaticCompleter};
+use crate::{ArgCompleter, ConsoleCommand, ConsoleDomain, ConsoleRegistry, StaticCompleter};
 
 #[derive(Clone, Default)]
 pub struct WeaponArgCompletions {
@@ -20,7 +19,7 @@ pub struct WeaponArgCompletions {
     animation_catalog: Option<(PreparedWeapons, assets::PreparedXAnims)>,
 }
 
-#[derive(Resource, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct CompletionSlot(Arc<RwLock<Option<WeaponArgCompletions>>>);
 
 impl CompletionSlot {
@@ -33,7 +32,7 @@ impl CompletionSlot {
     }
 }
 
-pub(crate) fn clear_weapon_arg_completions(completions: Res<CompletionSlot>) {
+pub(crate) fn clear_weapon_arg_completions(completions: &CompletionSlot) {
     completions.publish(None);
 }
 
@@ -78,18 +77,28 @@ pub(crate) fn register_weapon_commands(
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct WeaponCompletionState(Option<(u32, Vec<String>)>);
 
 pub(crate) fn refresh_weapon_arg_completions(
-    weapons: Res<PreparedWeapons>,
-    animations: Option<Res<assets::PreparedXAnims>>,
-    killstreaks: Option<Res<assets::prepared::PreparedKillstreaks>>,
-    presented: Res<PresentedSnapshot>,
-    local: Res<LocalPresentClient>,
-    completions: Res<CompletionSlot>,
-    mut previous: ResMut<WeaponCompletionState>,
+    net: &net::NetState,
+    session: &session::SessionState,
+    console: &mut ConsoleDomain,
 ) {
+    let Some(weapons) = session.prepared_weapons.as_ref() else {
+        return;
+    };
+    let animations = session.prepared_model_content.as_ref();
+    let killstreaks = session.prepared_killstreaks.as_ref();
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let completions = &console.weapon_completion_slot;
+    let previous = &mut console.weapon_completion_state;
+    let revs = (
+        weapons.rev(),
+        animations.map_or(0, |value| value.rev()),
+        killstreaks.map_or(0, |value| value.rev()),
+    );
     let held = presented.held_weapon_id(local.0).unwrap_or(0);
     let bots = presented.snapshot().map_or_else(Vec::new, |snapshot| {
         snapshot
@@ -108,13 +117,13 @@ pub(crate) fn refresh_weapon_arg_completions(
         .0
         .as_ref()
         .is_some_and(|(old_held, old_bots)| *old_held == held && *old_bots == bots)
-        && !weapons.is_changed()
-        && animations.as_ref().is_none_or(|value| !value.is_changed())
-        && killstreaks.as_ref().is_none_or(|value| !value.is_changed())
+        && console.last_weapon_completion_revs == Some(revs)
     {
         return;
     }
+    console.last_weapon_completion_revs = Some(revs);
     previous.0 = Some((held, bots.clone()));
+    let weapons = weapons.get();
     let camos = if held == 0 {
         Vec::new()
     } else {
@@ -129,32 +138,35 @@ pub(crate) fn refresh_weapon_arg_completions(
             .collect()
     };
     completions.publish(Some(WeaponArgCompletions {
-        give: weapon_completions(&weapons),
-        animation_catalog: animations.map(|clips| ((*weapons).clone(), (*clips).clone())),
+        give: weapon_completions(weapons),
+        animation_catalog: animations
+            .map(|content| (weapons.clone(), content.get().animations.clone())),
         attach: if held == 0 {
             Vec::new()
         } else {
-            attach_completions(&weapons, held)
+            attach_completions(weapons, held)
         },
         camos,
-        killstreaks: killstreaks.map_or_else(Vec::new, |value| value.0.clone()),
+        killstreaks: killstreaks.map_or_else(Vec::new, |value| value.get().0.clone()),
         bots,
     }));
 }
 
 pub(crate) fn route_weapon_commands(
-    mut events: MessageReader<ConsoleCommand>,
-    mut output: crate::feature_dispatch::ConsoleEcho,
-    weapons: Option<Res<PreparedWeapons>>,
-    player: net::LocalPresentation,
-    mut inbox: ResMut<ClientActionInbox>,
-    completions: Res<CompletionSlot>,
-    authority: Option<Res<net::AuthorityWorld>>,
+    commands: &[ConsoleCommand],
+    net: &mut net::NetState,
+    session: &session::SessionState,
+    console: &mut ConsoleDomain,
 ) {
-    let net::LocalPresentation { presented, local } = player;
-    let mut echo = |msg: String| output.write(msg);
+    let weapons = session.prepared_weapons.as_ref().map(|w| w.get());
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let inbox = &mut net.action_inbox;
+    let authority = net.authority_world.as_ref();
+    let completions = console.weapon_completion_slot.clone();
+    let mut echo = |msg: String| console.echo_line(msg);
 
-    for cmd in events.read() {
+    for cmd in commands {
         if matches!(cmd.name.as_str(), "give" | "attach")
             && authority.as_ref().is_some_and(|a| !a.0.cheats_enabled())
         {
@@ -172,33 +184,26 @@ pub(crate) fn route_weapon_commands(
                 };
                 let arg = match target {
                     GiveTarget::Ammo => {
-                        resupply_ammo(&presented, &local, &mut inbox, &mut echo);
+                        resupply_ammo(presented, local, inbox, &mut echo);
                         continue;
                     }
                     GiveTarget::Killstreak(name) => {
                         grant_killstreak(
                             name,
                             &completions,
-                            &presented,
-                            &local,
-                            &mut inbox,
+                            presented,
+                            local,
+                            inbox,
                             &mut echo,
                         );
                         continue;
                     }
                     GiveTarget::Camo(name) => {
-                        change_camo(
-                            name,
-                            weapons.as_deref(),
-                            &presented,
-                            &local,
-                            &mut inbox,
-                            &mut echo,
-                        );
+                        change_camo(name, weapons, presented, local, inbox, &mut echo);
                         continue;
                     }
                     GiveTarget::Visuals(name) => {
-                        let Some(weapons) = weapons.as_ref() else {
+                        let Some(weapons) = weapons else {
                             echo("give visuals: weapon catalog not loaded".into());
                             continue;
                         };
@@ -234,11 +239,11 @@ pub(crate) fn route_weapon_commands(
                     }
                     GiveTarget::Weapon(name) => name,
                 };
-                let Some(weapons) = weapons.as_ref() else {
+                let Some(weapons) = weapons else {
                     echo("give: weapon catalog not loaded".into());
                     continue;
                 };
-                if !alive(&presented, local.0) {
+                if !alive(presented, local.0) {
                     echo("give: not Alive — spawn a class first".into());
                     continue;
                 }
@@ -265,7 +270,7 @@ pub(crate) fn route_weapon_commands(
                 }
             }
             "attach" => {
-                let Some(weapons) = weapons.as_ref() else {
+                let Some(weapons) = weapons else {
                     echo("attach: weapon catalog not loaded".into());
                     continue;
                 };

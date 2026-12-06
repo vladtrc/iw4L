@@ -1,7 +1,8 @@
+use frame::pose::LocalPose;
 use std::collections::HashMap;
 
 use asset_game::FlameStreamView;
-use bevy::prelude::*;
+use glam::prelude::*;
 use fx_iw4::{FX_TRAIL_TANGENT_PACKED, FxSpriteAtlasUv, trail_pack_normal, trail_pack_texcoord};
 use render_fx::FxWorldColorImages;
 
@@ -19,13 +20,13 @@ const MATERIAL_FIRE: usize = 0;
 const MATERIAL_FUEL: usize = 4;
 const MATERIAL_FLAME: usize = 6;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct FlameStreams {
     streams: HashMap<i32, FlameStream>,
 }
 
 struct FlameStream {
-    entity: Entity,
+    entity: net::CEntityId,
     player_view: bool,
     view: FlameStreamView,
     held_until_ms: i32,
@@ -62,7 +63,7 @@ impl FlameStreams {
     pub(crate) fn note_fire(
         &mut self,
         number: i32,
-        entity: Entity,
+        entity: net::CEntityId,
         player_view: bool,
         view: &FlameStreamView,
         now_ms: i32,
@@ -95,7 +96,7 @@ impl FlameStreams {
     pub(crate) fn tick(
         &mut self,
         now_ms: i32,
-        tag_of: impl Fn(Entity, bool) -> Option<([f32; 3], [f32; 3])>,
+        tag_of: impl Fn(net::CEntityId, bool) -> Option<([f32; 3], [f32; 3])>,
     ) {
         self.streams.retain(|_, stream| {
             let tag = tag_of(stream.entity, stream.player_view);
@@ -106,7 +107,7 @@ impl FlameStreams {
 
     pub(crate) fn present(
         &self,
-        cam: &Transform,
+        cam: &LocalPose,
         color_images: &FxWorldColorImages,
         runtime: &MaterialGeneration,
         now_ms: i32,
@@ -339,7 +340,7 @@ fn atlas_frame([rows, cols]: [u32; 2], frac: f32) -> FxSpriteAtlasUv {
 fn present_fires(
     stream: &FlameStream,
     material: &str,
-    cam: &Transform,
+    cam: &LocalPose,
     color_images: &FxWorldColorImages,
     runtime: &MaterialGeneration,
     now_ms: i32,
@@ -363,11 +364,11 @@ fn present_fires(
             continue;
         }
         let frac = (now_ms - fire.birth_ms) as f32 / (fire.death_ms - fire.birth_ms).max(1) as f32;
-        let transform = Transform {
+        let transform = LocalPose(frame::pose::LocalPoseValue {
             translation: fire.pos,
             rotation: cam.rotation * Quat::from_rotation_z(fire.rot.to_radians()),
             scale: Vec3::new(2.0 * fire.size, 2.0 * fire.size, 1.0),
-        };
+        });
         if !plan.push_quad(transform, [255; 4], atlas_frame(atlas, frac)) {
             break;
         }
@@ -507,17 +508,19 @@ fn resample(points: &[Vec3], count: usize) -> Vec<Vec3> {
 }
 
 pub(crate) fn tick_flame_streams(
-    mut flames: ResMut<FlameStreams>,
-    host: Res<render_fx::HostFxSystem>,
-    fpv_bolts: Res<crate::adapters::anim::fpv_present::FpvBoltTargets>,
-    world_bolts: Query<(
-        &net::CEntityRuntime,
-        &crate::adapters::anim::remote_body::RemoteFxBolts,
-    )>,
+    net: &net::NetState,
+    anim: &render_anim::RenderAnimState,
+    fx: &render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
+    let flames = &mut frontend.flame_streams;
     if flames.streams.is_empty() {
         return;
     }
+    let host = &fx.host_fx_system;
+    let fpv_bolts = &anim.fpv_bolt_targets;
+    let slots = &net.centity_slots;
+    let remote_bodies = &anim.remote_bodies;
     let tag = |target: Option<fx::FxBoltTarget>| {
         target.map(|target| (target.orientation.origin, target.orientation.axis[0]))
     };
@@ -525,11 +528,13 @@ pub(crate) fn tick_flame_streams(
         if player_view {
             tag(fpv_bolts.flash[0])
         } else {
-            tag(world_bolts
-                .get(entity)
-                .ok()
-                .filter(|(runtime, _)| runtime.in_next_snap())
-                .and_then(|(_, bolts)| bolts.flash))
+            let live = slots
+                .get_id(entity)
+                .is_some_and(|entry| entry.runtime.in_next_snap());
+            tag(live
+                .then(|| remote_bodies.by_entity.get(&entity))
+                .flatten()
+                .and_then(|body| body.bolts.flash))
         }
     });
 }

@@ -1,9 +1,9 @@
 use crate::ScriptModelId;
 use crate::frame::FrameWorld;
 use crate::script::runtime::raise;
-use crate::script::{RoundScript, Value};
+use crate::script::Value;
 use crate::world::ClientId;
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 mod scripted;
 pub(crate) use scripted::register;
@@ -113,15 +113,13 @@ pub(crate) fn attacker_value(
 ) -> Value {
     if let Some(entity) = entity {
         return world
-            .resource::<RoundScript>()
-            .presented_by(entity)
+            .round_script.presented_by(entity)
             .map_or(Value::Undefined, Value::Object);
     }
     client.map_or_else(
         || {
             world
-                .resource::<RoundScript>()
-                .engine
+                .round_script.engine
                 .world
                 .map_or(Value::Undefined, Value::Object)
         },
@@ -130,13 +128,10 @@ pub(crate) fn attacker_value(
 }
 
 pub(crate) fn apply_script_blasts(world: &mut World, tick: crate::Tick) {
-    let (blasts, hits) = match world.get_resource_mut::<RoundScript>() {
-        Some(mut runtime) => (
-            std::mem::take(&mut runtime.blasts),
-            std::mem::take(&mut runtime.hits),
-        ),
-        None => return,
-    };
+    let (blasts, hits) = (
+        std::mem::take(&mut world.round_script.blasts),
+        std::mem::take(&mut world.round_script.hits),
+    );
     for hit in hits {
         match hit.target {
             HitTarget::Player(_) => {
@@ -154,7 +149,7 @@ pub(crate) fn apply_script_blasts(world: &mut World, tick: crate::Tick) {
                     );
                     continue;
                 }
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 let at = match runtime
                     .presented_by(target)
                     .map(|o| runtime.object_field(o, "origin"))
@@ -219,9 +214,7 @@ pub(crate) fn radius_targets(
     origin: [f32; 3],
     radius: f32,
 ) -> Vec<(ScriptModelId, [f32; 3], f32)> {
-    let Some(mut runtime) = world.get_resource_mut::<RoundScript>() else {
-        return Vec::new();
-    };
+    let runtime = &mut world.round_script;
     let candidates: Vec<(u64, ScriptModelId)> = runtime
         .entities
         .iter()
@@ -268,10 +261,10 @@ pub(crate) fn radius_targets(
 }
 
 pub(crate) fn apply_object_hit(world: &mut World, object: u64, hit: &ObjectHit) -> bool {
-    let client = world.resource::<RoundScript>().player_client(object);
+    let client = world.round_script.player_client(object);
     let Some(client) = client else {
         let mut damage = hit.clone();
-        if hit.means != "MOD_MELEE" && world.resource::<RoundScript>().actors.contains_key(&object)
+        if hit.means != "MOD_MELEE" && world.round_script.actors.contains_key(&object)
         {
             let scale = FrameWorld::from_world(world)
                 .combat_facts_for(hit.weapon)
@@ -286,7 +279,7 @@ pub(crate) fn apply_object_hit(world: &mut World, object: u64, hit: &ObjectHit) 
         damage.amount = damage.amount.max(1);
         return damage_object(world, object, &damage);
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let (attacker, attacker_entity) = match hit.attacker {
         Value::Object(id) => (
             runtime.player_client(id).map(ClientId),
@@ -302,7 +295,7 @@ pub(crate) fn apply_object_hit(world: &mut World, object: u64, hit: &ObjectHit) 
             .map(crate::script_player::HitInflictor::ScriptModel),
         _ => None,
     };
-    let tick = world.resource::<crate::step::StepRequest>().tick;
+    let tick = world.step_request.as_ref().expect("step_request").tick;
     super::players::player_damage_from(
         world,
         tick,
@@ -328,10 +321,10 @@ pub(crate) fn apply_object_hit(world: &mut World, object: u64, hit: &ObjectHit) 
 
 pub(crate) fn damage_entity(world: &mut World, hit: &EntityHit) -> bool {
     let Some(object) = world
-        .get_resource::<RoundScript>()
-        .and_then(|runtime| runtime.presented_by(hit.target))
+        .round_script
+        .presented_by(hit.target)
         .filter(|object| {
-            world.resource::<RoundScript>().entities[object].accepts_damage(hit.flags)
+            world.round_script.entities[object].accepts_damage(hit.flags)
         })
     else {
         return false;
@@ -357,8 +350,7 @@ pub(crate) fn damage_entity(world: &mut World, hit: &EntityHit) -> bool {
 
 pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> bool {
     let Some(entity) = world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .get(&object)
         .filter(|entity| entity.accepts_damage(hit.flags))
     else {
@@ -380,13 +372,13 @@ pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> 
         .unwrap_or(String::new());
     let weapon = crate::script_player::weapon_name(&frame, hit.weapon);
     let attacker = &hit.attacker;
-    if world.resource::<RoundScript>().entities[&object].kind
+    if world.round_script.entities[&object].kind
         == super::entities::EntityKind::Vehicle
     {
         super::vehicles::damage(world, object, hit, attacker.clone(), &weapon, &part);
         return true;
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let model = match runtime.object_field(object, "model") {
         Value::String(model) => model,
         _ => "".into(),
@@ -438,10 +430,10 @@ pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> 
             "death",
             vec![attacker.clone(), Value::string(hit.means), death_weapon],
         );
-        if world.resource::<RoundScript>().actors.contains_key(&object)
+        if world.round_script.actors.contains_key(&object)
             && let Err(message) = super::actors::death::begin(world, object, hit, &weapon, attacker)
         {
-            world.resource_mut::<RoundScript>().fault = Some(crate::script::Fault::at(
+            world.round_script.fault = Some(crate::script::Fault::at(
                 &crate::script::Location {
                     module: "<engine>".into(),
                     function: "actor death".into(),
@@ -463,7 +455,7 @@ pub fn destructible_callback(
 ) {
     let Some(object) = owner
         .script_model()
-        .and_then(|id| world.get_resource::<RoundScript>()?.presented_by(id))
+        .and_then(|id| world.round_script.presented_by(id))
     else {
         return;
     };
@@ -489,7 +481,7 @@ pub fn destructible_effect(
     up: [f32; 3],
 ) -> Option<u64> {
     let now = super::players::now_ms(world);
-    let mut runtime = world.get_resource_mut::<RoundScript>()?;
+    let runtime = &mut world.round_script;
     let Ok(id) = runtime.create_entity(super::entities::EntityKind::Fx, "fxentity") else {
         return None;
     };
@@ -512,9 +504,7 @@ pub fn destructible_effect(
 }
 
 pub fn stop_destructible_effect(world: &mut World, id: u64) {
-    if let Some(mut runtime) = world.get_resource_mut::<RoundScript>() {
-        runtime.delete_entity(id);
-    }
+    world.round_script.delete_entity(id);
 }
 
 pub fn set_destructible_model(
@@ -523,9 +513,7 @@ pub fn set_destructible_model(
     model: Option<&str>,
     sound: Option<&str>,
 ) {
-    let Some(mut runtime) = world.get_resource_mut::<RoundScript>() else {
-        return;
-    };
+    let runtime = &mut world.round_script;
     let Some(object) = owner.script_model().and_then(|id| runtime.presented_by(id)) else {
         return;
     };
@@ -551,8 +539,7 @@ pub fn destructible_debris(
         0.0,
     ];
     let Ok(object) = world
-        .resource_mut::<RoundScript>()
-        .create_entity(super::entities::EntityKind::Spawned, "script_model")
+        .round_script.create_entity(super::entities::EntityKind::Spawned, "script_model")
     else {
         return;
     };
@@ -560,14 +547,13 @@ pub fn destructible_debris(
         Ok(presence) => presence,
         Err(_) => {
             let number = world
-                .resource::<RoundScript>()
-                .entities
+                .round_script.entities
                 .get(&object)
                 .map(|entity| entity.number);
             if let Some(number) = number {
                 crate::frame::FrameWorld::from_world(world).despawn_dynamic_entity(number);
             }
-            world.resource_mut::<RoundScript>().delete_entity(object);
+            world.round_script.delete_entity(object);
             return;
         }
     };
@@ -577,7 +563,7 @@ pub fn destructible_debris(
         row.dobj = Some(dobj);
         row.solid = false;
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     runtime.set_object_field(object, "origin", Value::Vector(origin));
     runtime.set_object_field(object, "angles", Value::Vector(angles));
     runtime.set_object_field(object, "model", Value::string(&model));
@@ -587,10 +573,8 @@ pub fn destructible_debris(
 
     let now = super::players::now_ms(world);
     world
-        .resource_mut::<RoundScript>()
-        .lingering
+        .round_script.lingering
         .push((now + 30000, object));
     world
-        .resource_mut::<super::mechanics::Mechanics>()
-        .launch_piece(object, velocity, offset, half);
+        .mechanics.launch_piece(object, velocity, offset, half);
 }

@@ -1,8 +1,7 @@
 use std::collections::HashMap;
 
-use asset_game::{FontDef, MapTeamSettings, MenuCatalog, SessionTeamSettings};
+use asset_game::{FontDef, MapTeamSettings};
 use assets::PreparedLocalizedStrings;
-use bevy::prelude::*;
 use entity_iw4::client_state_name;
 use frame::LaunchIdentity;
 use gamemode_iw4::{ParsedScores, Score};
@@ -14,7 +13,7 @@ use crate::chrome::ui_text_width;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::font_overlay::HUD_SMALL_FONT;
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::{HUD_CHROME_NAMESPACE, HudImageLoader};
+use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess, HudImageLoader};
 use crate::overhead_names::rank_presentation;
 use crate::surface::Hud2dSurface;
 
@@ -71,13 +70,6 @@ struct ScoreboardRow {
     name: String,
     prestige: i32,
     dead: bool,
-}
-
-#[derive(Component)]
-pub(crate) struct ScoreboardRaster;
-
-pub(crate) fn spawn_scoreboard(root: &mut ChildSpawnerCommands) {
-    crate::font_overlay::spawn_overlay(root, ScoreboardRaster);
 }
 
 fn rows_from_parsed(snap: &Snapshot, parsed: &ParsedScores) -> Vec<ScoreboardRow> {
@@ -314,34 +306,32 @@ pub(crate) fn recorded_hold(snap: &Snapshot, local: sim::ClientId) -> bool {
         != 0
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct ScoreboardRenderer<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
-    session_icons: Option<Res<'w, SessionTeamSettings>>,
+    catalog: Option<&'w assets::FrontendContent>,
+    session: Option<&'w assets::SessionPresentation>,
     hud_images: HudImageLoader<'w>,
-    pass: ResMut<'w, HudTessPass>,
+    pass: &'w mut HudTessPass,
 }
 
 impl ScoreboardRenderer<'_> {
     fn update(
         &mut self,
-        surface: Res<Hud2dSurface>,
-        presentation: net::LocalPresentation,
-        actions: Option<Res<ClientActionInput>>,
-        scores: Option<Res<Scoreboard>>,
-        identity: Option<Res<LaunchIdentity>>,
-        bridge: Option<Res<MasterBridge>>,
+        surface: &Hud2dSurface,
+        presentation: net::LocalPresentation<'_>,
+        actions: Option<&ClientActionInput>,
+        scores: Option<&Scoreboard>,
+        identity: Option<&LaunchIdentity>,
+        bridge: Option<&MasterBridge>,
     ) {
         self.pass.scoreboard = TessJob::Hide;
         let Some(snap) = presentation.snapshot() else {
             return;
         };
-        let down = actions.as_ref().is_some_and(|a| a.client.kb.scores.active);
+        let down = actions.is_some_and(|a| a.client.kb.scores.active);
         if !displayed(down, snap, presentation.client_id()) || !surface.is_ready() {
             return;
         }
-        let Some(catalog) = self.catalog.as_deref() else {
+        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
             return;
         };
         let Some(font) = catalog.font(HUD_SMALL_FONT) else {
@@ -349,15 +339,14 @@ impl ScoreboardRenderer<'_> {
         };
         let fallback = net::parse_scoreboard_cmd(&net::format_scoreboard_from_snapshot(snap));
         let parsed = scores
-            .as_ref()
             .filter(|s| s.cmd.is_some())
             .map_or(&fallback, |s| &s.parsed);
         let rows = rows_from_parsed(snap, parsed);
         if rows.is_empty() {
             return;
         }
-        let loc = self.strings.as_deref();
-        let Some(teams) = self.session_icons.as_deref() else {
+        let loc = self.session.map(|state| &state.strings);
+        let Some(teams) = self.session.map(|state| &state.teams) else {
             return;
         };
         let icons = &teams.0;
@@ -380,7 +369,7 @@ impl ScoreboardRenderer<'_> {
         let row_h = row_step - 2.0;
         let scale = 0.35 * (row_h / 18.0).min(1.0);
         let mut draw = BoardDraw {
-            surface: &surface,
+            surface,
             font,
             cmds: Vec::new(),
         };
@@ -509,13 +498,27 @@ impl ScoreboardRenderer<'_> {
 }
 
 pub(crate) fn update_scoreboard(
-    surface: Res<Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    actions: Option<Res<ClientActionInput>>,
-    scores: Option<Res<Scoreboard>>,
-    identity: Option<Res<LaunchIdentity>>,
-    bridge: Option<Res<MasterBridge>>,
-    mut renderer: ScoreboardRenderer,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    renderer.update(surface, presentation, actions, scores, identity, bridge);
+    let mut renderer = ScoreboardRenderer {
+        catalog: assets.frontend,
+        session: assets.session,
+        hud_images: HudImageLoader {
+            cache: &mut hud.images,
+            gpu: HudGpuAccess::from_scene(scene),
+        },
+        pass: &mut hud.pass,
+    };
+    renderer.update(
+        &hud.surface,
+        net.local_presentation(),
+        Some(&net.action_input),
+        Some(&net.scoreboard),
+        frame.launch_identity.as_deref(),
+        net.master_bridge.as_ref(),
+    );
 }

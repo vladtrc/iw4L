@@ -1,4 +1,3 @@
-use bevy_ecs::prelude::Resource;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -23,7 +22,7 @@ pub struct ModuleIdentity {
     pub origin: SourceOrigin,
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct Program {
     pub(crate) functions: Vec<Function>,
     pub(crate) names: BTreeMap<String, usize>,

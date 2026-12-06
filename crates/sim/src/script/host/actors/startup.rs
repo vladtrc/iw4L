@@ -17,10 +17,10 @@ pub(crate) struct InitialState {
 }
 
 fn run_entry(world: &mut World, id: u64, entry: &str, now: i64) -> Result<(), String> {
-    let errors = world.resource::<RoundScript>().errors.clone();
+    let errors = world.round_script.errors.clone();
     crate::script::runtime::run_now(world, entry, Value::Object(id), vec![], now)
         .map_err(|error| error.to_string())?;
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if let Some(((site, message), _)) = runtime
         .errors
         .iter()
@@ -36,28 +36,26 @@ fn run_entry(world: &mut World, id: u64, entry: &str, now: i64) -> Result<(), St
 
 pub(crate) fn start_type(world: &mut World, id: u64, now: i32) -> Result<(), String> {
     let actor = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .get(&id)
         .ok_or("entity is not an actor")?;
     if actor.type_started {
         return Ok(());
     }
     super::super::animations::initialize_actor_tree(
-        world.resource_mut::<RoundScript>().into_inner(),
+        &mut world.round_script,
         id,
     );
-    if !world.resource::<RoundScript>().actors[&id].physics_initialized {
+    if !world.round_script.actors[&id].physics_initialized {
         super::spatial::initialize_physics(world, id)?;
     }
     let module = super::super::spawners::aitype_module(
-        &world.resource::<RoundScript>().entities[&id].classname,
+        &world.round_script.entities[&id].classname,
     )
     .ok_or("actor has no authored type module")?;
     run_entry(world, id, &format!("{module}::main"), i64::from(now))?;
     world
-        .resource_mut::<RoundScript>()
-        .actors
+        .round_script.actors
         .get_mut(&id)
         .unwrap()
         .type_started = true;
@@ -66,8 +64,7 @@ pub(crate) fn start_type(world: &mut World, id: u64, now: i32) -> Result<(), Str
 
 pub(crate) fn start_animation(world: &mut World, id: u64, now: i32) -> Result<(), String> {
     let actor = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .get(&id)
         .ok_or("entity is not an actor")?;
     if actor.script_initialized {
@@ -76,17 +73,17 @@ pub(crate) fn start_animation(world: &mut World, id: u64, now: i32) -> Result<()
     if !actor.type_started {
         return Err("actor type main must start before its animation hook".into());
     }
-    let species = world.resource::<RoundScript>().actors[&id].species;
+    let species = world.round_script.actors[&id].species;
     let entry = match species {
         Species::Human => "animscripts/init::main",
         Species::Dog => "animscripts/dog/dog_init::main",
         Species::Civilian => "animscripts/civilian/civilian_init::main",
     };
-    if species.humanoid() && !world.resource::<RoundScript>().animators.contains_key(&id) {
+    if species.humanoid() && !world.round_script.animators.contains_key(&id) {
         return Err("actor slot animation tree generic_human is not loaded".into());
     }
     run_entry(world, id, entry, i64::from(now))?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let actor = runtime
         .actors
         .get_mut(&id)
@@ -110,13 +107,12 @@ pub(crate) fn initialize(world: &mut World, id: u64, now: i32) -> Result<(), Str
     let result = start_type(world, id, now).and_then(|()| start_animation(world, id, now));
     if result.is_err() {
         let number = world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .get(&id)
             .filter(|entity| entity.presence.is_some())
             .map(|entity| entity.number);
         crate::script::runtime::raise(world, Value::Object(id), "death", vec![]);
-        world.resource_mut::<RoundScript>().delete_entity(id);
+        world.round_script.delete_entity(id);
         if let Some(number) = number {
             crate::frame::FrameWorld::from_world(world).remove_script_mover_by_number(number);
         }

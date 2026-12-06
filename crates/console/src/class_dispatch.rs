@@ -1,15 +1,10 @@
 use crate::plugin::{Hold, WaitKind};
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
 use net::{SignonPhase, SignonState};
 use ui::{
-    ClassChangeAllowed, ClassChangeBlockReason, ClassSelectHighlight, ClassSelectPhase,
-    ClassSelectStatus, PendingClassEquip, SessionClassStore, class_index_by_name,
-    commit_class_equip,
+    SessionClassStore, UiState, class_index_by_name, commit_class_equip,
 };
 
-use crate::feature_dispatch::ConsoleEcho;
-use crate::{ConsoleCommand, ConsoleDispatch};
+use crate::{ConsoleCommand, ConsoleDomain};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum SpawnGate {
@@ -26,115 +21,105 @@ pub(crate) fn spawn_gate(change_allowed: bool, background: bool) -> SpawnGate {
     }
 }
 
-#[derive(SystemParam)]
-pub(crate) struct ClassSelection<'w> {
-    store: ResMut<'w, SessionClassStore>,
-    highlight: ResMut<'w, ClassSelectHighlight>,
-    phase: ResMut<'w, ClassSelectPhase>,
-    pending: ResMut<'w, PendingClassEquip>,
-    status: ResMut<'w, ClassSelectStatus>,
-}
-
-impl ClassSelection<'_> {
-    fn commit_spawn(
-        &mut self,
-        class: Option<&str>,
-        background: bool,
-        dispatch: &mut ConsoleDispatch,
-        echo: &mut ConsoleEcho<'_>,
-    ) {
-        let index = match class {
-            None => self.highlight.0,
-            Some(arg) => match class_index_by_name(&self.store, arg).or_else(|| arg.parse().ok()) {
-                Some(index) => index,
-                None => {
-                    echo.write(format!("spawn: unknown_class `{arg}`"));
-                    return;
-                }
-            },
-        };
-        match commit_class_equip(
-            index,
-            &mut self.store,
-            &mut self.highlight,
-            &mut self.phase,
-            &mut self.pending,
-            &mut self.status,
-        ) {
-            Ok(()) => {
-                if !background {
-                    dispatch.wait(WaitKind::Spawn);
-                    echo.write(format!(
-                        "spawn: equip {} -> Pending (sync until InGame)",
-                        describe_slot(&self.store, index)
-                    ));
-                } else {
-                    echo.write(format!(
-                        "spawn &: equip {} -> Pending (async)",
-                        describe_slot(&self.store, index)
-                    ));
-                }
+fn commit_spawn(
+    ui: &mut UiState,
+    class: Option<&str>,
+    background: bool,
+    console: &mut ConsoleDomain,
+) {
+    let index = match class {
+        None => ui.class_highlight.0,
+        Some(arg) => match class_index_by_name(ui.class_store.get(), arg)
+            .or_else(|| arg.parse().ok())
+        {
+            Some(index) => index,
+            None => {
+                console.echo_line(format!("spawn: unknown_class `{arg}`"));
+                return;
             }
-            Err(refusal) => echo.write(format!("spawn: {refusal}")),
+        },
+    };
+    match commit_class_equip(
+        index,
+        ui.class_store.get_mut(),
+        &mut ui.class_highlight,
+        &mut ui.class_select_phase,
+        &mut ui.pending_class_equip,
+        &mut ui.class_select_status,
+    ) {
+        Ok(()) => {
+            if !background {
+                console.dispatch.wait(WaitKind::Spawn);
+                console.echo_line(format!(
+                    "spawn: equip {} -> Pending (sync until InGame)",
+                    describe_slot(ui.class_store.get(), index)
+                ));
+            } else {
+                console.echo_line(format!(
+                    "spawn &: equip {} -> Pending (async)",
+                    describe_slot(ui.class_store.get(), index)
+                ));
+            }
         }
+        Err(refusal) => console.echo_line(format!("spawn: {refusal}")),
     }
 }
 
 pub(crate) fn route_class_commands(
-    mut events: MessageReader<ConsoleCommand>,
-    mut echo: ConsoleEcho,
-    mut dispatch: ResMut<ConsoleDispatch>,
-    mut selection: ClassSelection,
-    change_allowed: Res<ClassChangeAllowed>,
-    block_reason: Res<ClassChangeBlockReason>,
+    commands: &[ConsoleCommand],
+    ui: &mut UiState,
+    console: &mut ConsoleDomain,
 ) {
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
             "class" => {
                 let Some(arg) = cmd.args.first() else {
-                    for msg in class_listing(&selection.store, selection.highlight.0) {
-                        echo.write(msg);
+                    for msg in class_listing(ui.class_store.get(), ui.class_highlight.0) {
+                        console.echo_line(msg);
                     }
                     continue;
                 };
-                let Some(index) = class_index_by_name(&selection.store, arg) else {
-                    echo.write(format!(
+                let Some(index) = class_index_by_name(ui.class_store.get(), arg) else {
+                    console.echo_line(format!(
                         "class: unknown_class `{arg}` — `class` lists the presets"
                     ));
                     continue;
                 };
-                if selection.phase.is_pending() {
-                    echo.write("class: an Equip is already pending — wait for authority");
+                if ui.class_select_phase.is_pending() {
+                    console.echo_line("class: an Equip is already pending — wait for authority");
                     continue;
                 }
-                selection.highlight.0 = index;
-                selection.store.selected = index;
-                echo.write(format!(
+                ui.class_highlight.0 = index;
+                ui.class_store.get_mut().selected = index;
+                console.echo_line(format!(
                     "class: selected {}",
-                    describe_slot(&selection.store, index)
+                    describe_slot(ui.class_store.get(), index)
                 ));
             }
             "spawn" => {
                 match spawn_gate(
-                    change_allowed.0 && !selection.store.slots.is_empty(),
+                    ui.class_change_allowed.0 && !ui.class_store.get().slots.is_empty(),
                     cmd.background,
                 ) {
                     SpawnGate::RefuseNow => {
-                        let reason = block_reason
+                        let reason = ui
+                            .class_change_block_reason
                             .0
                             .clone()
                             .unwrap_or_else(|| "class change not allowed".to_owned());
-                        echo.write(format!("spawn: {reason}"));
+                        console.echo_line(format!("spawn: {reason}"));
                     }
                     SpawnGate::WaitForAdmission => {
-                        dispatch.wait(WaitKind::SpawnAdmission(cmd.args.first().cloned()));
-                        echo.write("spawn: waiting for class select");
+                        console
+                            .dispatch
+                            .wait(WaitKind::SpawnAdmission(cmd.args.first().cloned()));
+                        console.echo_line("spawn: waiting for class select");
                     }
-                    SpawnGate::EquipNow => selection.commit_spawn(
+                    SpawnGate::EquipNow => commit_spawn(
+                        ui,
                         cmd.args.first().map(String::as_str),
                         cmd.background,
-                        &mut dispatch,
-                        &mut echo,
+                        console,
                     ),
                 }
             }
@@ -144,40 +129,36 @@ pub(crate) fn route_class_commands(
 }
 
 pub(crate) fn complete_pending_spawn(
-    mut echo: ConsoleEcho,
-    mut dispatch: ResMut<ConsoleDispatch>,
-    mut selection: ClassSelection,
-    change_allowed: Res<ClassChangeAllowed>,
-    signon: Option<Res<SignonState>>,
+    ui: &mut UiState,
+    signon: &SignonState,
+    console: &mut ConsoleDomain,
 ) {
     if !matches!(
-        dispatch.hold.as_ref().map(|hold| &hold.until),
+        console.dispatch.hold.as_ref().map(|hold| &hold.until),
         Some(WaitKind::SpawnAdmission(_))
     ) {
         return;
     }
-    if signon.as_ref().is_some_and(|signon| {
-        signon.phase.is_failed() || matches!(signon.phase, SignonPhase::Cancelled)
-    }) {
+    if signon.phase.is_failed() || matches!(signon.phase, SignonPhase::Cancelled) {
         let reason = signon
-            .as_ref()
-            .and_then(|signon| signon.phase.status_line())
+            .phase
+            .status_line()
             .unwrap_or_else(|| "session failed".to_owned());
-        dispatch.release();
-        echo.write(format!("spawn: aborted — {reason}"));
+        console.dispatch.release();
+        console.echo_line(format!("spawn: aborted — {reason}"));
         return;
     }
-    if !change_allowed.0 || selection.store.slots.is_empty() {
+    if !ui.class_change_allowed.0 || ui.class_store.get().slots.is_empty() {
         return;
     }
     let Some(Hold {
         until: WaitKind::SpawnAdmission(class),
         ..
-    }) = dispatch.hold.take()
+    }) = console.dispatch.hold.take()
     else {
         return;
     };
-    selection.commit_spawn(class.as_deref(), false, &mut dispatch, &mut echo);
+    commit_spawn(ui, class.as_deref(), false, console);
 }
 
 fn describe_slot(store: &SessionClassStore, index: usize) -> String {

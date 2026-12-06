@@ -1,7 +1,7 @@
 use asset_iw4::size as sz;
 use asset_material::MaterialCatalog;
 use asset_model::*;
-use bevy::prelude::{Quat, Vec3};
+use glam::{Quat, Vec3};
 use xmodel_runtime::ModelPoseSrc;
 const BONE_STRIDE: u16 = 64;
 fn copy_packed_vertex_t5(

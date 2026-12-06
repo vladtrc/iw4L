@@ -1,14 +1,14 @@
-use bevy::prelude::Entity;
+use crate::client::presentation::entities::CEntityId;
 use entity_iw4::{EntityEventAction, EntityEventKind, entity_event_action};
 
-pub(crate) fn recipient(event: EntityEventKind, live: Option<Entity>) -> Option<Entity> {
+pub(crate) fn recipient(event: EntityEventKind, live: Option<CEntityId>) -> Option<CEntityId> {
     if matches!(
         entity_event_action(event),
         Ok(EntityEventAction::Explosion | EntityEventAction::PhysicsSphere)
     ) {
-        return Some(Entity::PLACEHOLDER);
+        return Some(CEntityId::PLACEHOLDER);
     }
-    live.or_else(|| without_centity(event).then_some(Entity::PLACEHOLDER))
+    live.or_else(|| without_centity(event).then_some(CEntityId::PLACEHOLDER))
 }
 
 fn without_centity(event: EntityEventKind) -> bool {

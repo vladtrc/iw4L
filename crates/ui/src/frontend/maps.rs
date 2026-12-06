@@ -26,7 +26,7 @@ pub fn pack_maps(maps: &MenuMapList, pack: usize) -> &[String] {
     maps.0.get(pack).map_or(&[], |pack| pack.maps.as_slice())
 }
 
-#[derive(bevy::prelude::Resource, Default)]
+#[derive(Default)]
 pub struct MapPresentation {
     ui_images: asset_material::UiImagePublication,
     entries: std::collections::BTreeMap<String, (asset_core::AssetKey, String)>,

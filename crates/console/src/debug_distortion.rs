@@ -1,5 +1,4 @@
 use crate::{ConsoleCommand, ConsoleLine, ConsoleSettings, ConsoleState};
-use bevy::prelude::*;
 use render_frontend::assemble::drawsurf::{
     DistortionSettings, FrameProductKind, MaterialGeneration, RenderFrameProducts,
 };
@@ -16,15 +15,15 @@ pub(crate) fn register(registry: &mut crate::ConsoleRegistry) {
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
-    mut distortion: ResMut<DistortionSettings>,
-    products: Res<RenderFrameProducts>,
-    runtime: Res<MaterialGeneration>,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
+    commands: &[ConsoleCommand],
+    distortion: &mut DistortionSettings,
+    products: &RenderFrameProducts,
+    runtime: &MaterialGeneration,
+    console: &mut ConsoleState,
+    settings: &ConsoleSettings,
+    line: &mut ConsoleLine,
 ) {
-    for cmd in commands.read() {
+    for cmd in commands {
         let msg = match cmd.name.as_str() {
             "r_distortion" => match cmd.args.as_slice() {
                 [] => format!(

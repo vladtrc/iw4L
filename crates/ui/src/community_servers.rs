@@ -1,6 +1,3 @@
-use bevy::prelude::*;
-
-#[derive(Resource)]
 pub struct CommunityServers {
     pub choices: Vec<(String, String)>,
     pub selected: String,

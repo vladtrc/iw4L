@@ -1,15 +1,24 @@
+use crate::native_controls::{Control, directional, hit};
+use frame::FrameState;
+use frame::input::{KeyCode, MouseButton};
+use frame::pose::LocalPose;
+use frame::{AppScreen, RuntimeRole};
 use std::path::PathBuf;
+use std::sync::Arc;
+use ui::native_ui::{
+    NativeUi, NativeUiFont,
+    canvas::{Canvas, text_width},
+};
 
-use bevy::input::mouse::AccumulatedMouseMotion;
-use bevy::prelude::*;
-use bevy::tasks::{AsyncComputeTaskPool, Task, futures_lite::future};
-use frame::{AppScreen, ClientSet, RuntimeRole};
-use net::{LocalPresentClient, PresentedSnapshot};
-use render_scene::{CameraView, FlyCamera, SimCamera};
-use replay::{Playback, PlaybackControl, ReplayPlayback, ReplayPump};
+use async_task::Task;
+use futures_lite::future;
+use glam::prelude::*;
+use render_scene::{ActiveSceneCamera, CameraView, RenderSceneState};
+use replay::{Playback, PlaybackControl, ReplayState};
+use tracing::warn;
 
-use crate::browser::Browser;
 use crate::project::{CameraKey, CameraMode, FilmInfo, Project, Segment, inspect};
+use crate::state::TheaterState;
 
 #[derive(Clone, Debug)]
 pub(crate) enum EditorAction {
@@ -60,8 +69,7 @@ struct CleanCapture {
     queued: bool,
 }
 
-#[derive(Resource)]
-pub(crate) struct TheaterState {
+pub(crate) struct EditorState {
     pub actions: Vec<EditorAction>,
     active: bool,
     closing: bool,
@@ -77,7 +85,7 @@ pub(crate) struct TheaterState {
     show_controls: bool,
     show_tools: bool,
     show_hud: bool,
-    free: Option<Transform>,
+    free: Option<LocalPose>,
     fov: f32,
     status: String,
     seek_loading: bool,
@@ -88,7 +96,7 @@ pub(crate) struct TheaterState {
     capture: Option<CleanCapture>,
 }
 
-impl Default for TheaterState {
+impl Default for EditorState {
     fn default() -> Self {
         Self {
             actions: Vec::new(),
@@ -119,86 +127,109 @@ impl Default for TheaterState {
     }
 }
 
-pub struct TheaterPlugin;
+pub fn pre_update_attach_editor(theater: &mut TheaterState, replay: &mut ReplayState) {
+    attach_editor(&mut theater.editor, replay);
+}
 
-impl Plugin for TheaterPlugin {
-    fn build(&self, app: &mut App) {
-        app.init_resource::<TheaterState>()
-            .add_systems(
-                PreUpdate,
-                attach_editor.in_set(ClientSet::Receive).after(ReplayPump),
-            )
-            .add_systems(
-                Update,
-                (route_commands, hotkeys, apply_actions, seek_cover)
-                    .chain()
-                    .in_set(ClientSet::Diag)
-                    .after(console::ConsoleDispatchSet),
-            )
-            .add_observer(button_actions)
-            .add_observer(timeline_actions)
-            .add_systems(Startup, register_command)
-            .add_systems(Update, select_player.in_set(ClientSet::Input))
-            .add_systems(
-                Update,
-                update_camera
-                    .after(frame::PresentedPublished)
-                    .before(render_anim::occupancy::view_kick::sync_camera_from_presented)
-                    .before(render_scene::GfxSceneAdd)
-                    .in_set(ClientSet::Present)
-                    .in_set(frame::InMatch)
-                    .run_if(resource_exists::<ReplayPlayback>),
-            )
-            .add_systems(Update, draw_editor.in_set(ClientSet::Ui))
-            .add_systems(OnEnter(frame::MatchScope::Absent), release_editor)
-            .add_systems(First, (sync_hud, clear_camera_without_replay).chain())
-            .add_systems(PostUpdate, capture_previews);
-        crate::browser::register(app);
-        crate::navigation::register(app);
+pub fn update_select_player(
+    theater: &TheaterState,
+    frame: &mut FrameState,
+    net: &mut net::NetState,
+    scene: &mut RenderSceneState,
+    replay: &ReplayState,
+) {
+    select_player(&theater.editor, frame, net, scene, replay);
+}
+
+pub fn update_camera_step(
+    theater: &mut TheaterState,
+    frame: &FrameState,
+    net: &mut net::NetState,
+    scene: &mut RenderSceneState,
+    anim: &render_anim::RenderAnimState,
+    replay: &ReplayState,
+    console: &console::ConsoleDomain,
+) {
+    if frame.in_match() && replay.playback.is_some() {
+        update_camera(&mut theater.editor, frame, net, scene, anim, replay, console);
     }
 }
 
-fn release_editor(
-    mut state: ResMut<TheaterState>,
-    mut pending: ResMut<replay::PendingReplayArm>,
-    mut browser: ResMut<Browser>,
-    mut menus: MessageWriter<frame::UiMenuRequest>,
-    (mut overlay, mut pointer, mut hud, mut camera): (
-        ResMut<frame::UiOverlayInput>,
-        ResMut<frame::UiPointerFree>,
-        ResMut<frame::HudDraw>,
-        ResMut<SimCamera>,
-    ),
+pub fn update_ui(
+    theater: &mut TheaterState,
+    frame: &mut FrameState,
+    scene: &RenderSceneState,
+    replay: &ReplayState,
+    ui: &mut ui::UiState,
+    console: &console::ConsoleDomain,
 ) {
-    if !state.active && !state.closing {
+    crate::navigation::navigate(
+        frame,
+        console.state.open,
+        &mut theater.browser,
+        &mut theater.editor,
+        &mut theater.view,
+        &mut theater.navigation,
+    );
+    crate::browser::run_browser_actions_and_scan(frame, &mut theater.browser, &mut theater.editor);
+    draw_editor(&theater.editor, frame, replay, ui, &mut theater.view);
+    crate::browser::run_draw_browser(frame, scene, ui, &mut theater.browser);
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Explicit domain state references replace World lookup."
+)]
+pub fn update_diag(
+    theater: &mut TheaterState,
+    frame: &mut FrameState,
+    net: &net::NetState,
+    scene: &RenderSceneState,
+    anim: &render_anim::RenderAnimState,
+    session: &mut session::SessionState,
+    replay: &mut ReplayState,
+    ui: &mut ui::UiState,
+    console: &console::ConsoleDomain,
+) {
+    route_commands(theater, frame, console);
+    hotkeys(&mut theater.editor, frame, console);
+    apply_actions(theater, frame, net, scene, anim, session, replay);
+    seek_cover(&mut theater.editor, frame, replay, ui);
+}
+
+pub(crate) fn release_editor(
+    theater: &mut TheaterState,
+    frame: &mut FrameState,
+    scene: &mut RenderSceneState,
+    replay: &mut ReplayState,
+) {
+    if !theater.editor.active && !theater.editor.closing {
         return;
     }
-    *state = TheaterState::default();
-    *pending = replay::PendingReplayArm::default();
-    browser.open = false;
-    browser.actions.clear();
-    overlay.0 = false;
-    pointer.0 = false;
-    hud.0 = true;
-    camera.view_override = None;
-    menus.write(frame::UiMenuRequest::Close(
+    theater.editor = EditorState::default();
+    replay.pending_arm = replay::PendingReplayArm::default();
+    theater.browser.open = false;
+    theater.browser.actions.clear();
+    frame.ui_overlay_input.0 = false;
+    frame.ui_pointer_free.0 = false;
+    frame.hud_draw.0 = true;
+    scene.sim_camera.view_override = None;
+    frame.ui_menu_request.write(frame::UiMenuRequest::Close(
         "iw4l_theater_background".into(),
     ));
-    menus.write(frame::UiMenuRequest::Open("iw4l_main".into()));
+    frame
+        .ui_menu_request
+        .write(frame::UiMenuRequest::Open("iw4l_main".into()));
 }
 
-fn attach_editor(
-    mut state: ResMut<TheaterState>,
-    mut playback: Option<ResMut<ReplayPlayback>>,
-    pending: Res<replay::PendingReplayArm>,
-) {
+fn attach_editor(state: &mut EditorState, replay: &mut ReplayState) {
     if state.closing {
         return;
     }
-    if pending.playback.is_some() {
+    if replay.pending_arm.playback.is_some() {
         return;
     }
-    let Some(playback) = playback.as_deref_mut() else {
+    let Some(playback) = replay.playback.as_mut() else {
         return;
     };
     if state.seek_loading {
@@ -212,12 +243,12 @@ fn attach_editor(
     playback.retain_at_end = true;
     if state.path.as_deref() != Some(playback.path()) {
         let path = playback.path().to_path_buf();
-        *state = TheaterState {
+        *state = EditorState {
             active: true,
             path: Some(path.clone()),
-            ..default()
+            ..Default::default()
         };
-        state.task = Some(AsyncComputeTaskPool::get().spawn(async move { inspect(&path) }));
+        state.task = Some(assets::spawn_load(async move { inspect(&path) }));
     }
     if let Some(task) = state.task.as_mut()
         && let Some(result) = future::block_on(future::poll_once(task))
@@ -242,32 +273,35 @@ fn attach_editor(
     }
 }
 
-fn register_command(mut registry: ResMut<console::ConsoleRegistry>) {
-    registry.register(
+pub fn register_command(console: &mut console::ConsoleDomain) {
+    console.registry.register(
         console::CommandSpec::new("ui_theater").usage("ui_theater — open the saved film library"),
     );
-    registry.register(console::CommandSpec::new("theater").usage("theater [pause|speed N|step|seek SECONDS|camera|player|record|shot|bookmark|key|dolly|attach ENTITY|highlights|save|load|export NAME [SEGMENT]|delete SEGMENT|move FROM TO|preview|exit]"));
+    console.registry.register(console::CommandSpec::new("theater").usage("theater [pause|speed N|step|seek SECONDS|camera|player|record|shot|bookmark|key|dolly|attach ENTITY|highlights|save|load|export NAME [SEGMENT]|delete SEGMENT|move FROM TO|preview|exit]"));
 }
 
 fn route_commands(
-    mut events: MessageReader<console::ConsoleCommand>,
-    mut state: ResMut<TheaterState>,
-    mut browser: ResMut<Browser>,
-    screen: Res<AppScreen>,
-    identity: Option<Res<frame::LaunchIdentity>>,
-    mut menus: MessageWriter<frame::UiMenuRequest>,
+    theater: &mut TheaterState,
+    frame: &mut FrameState,
+    console: &console::ConsoleDomain,
 ) {
-    for command in events.read() {
+    let identity = frame.launch_identity.as_ref().map(|id| id.get());
+    for command in console
+        .command_journal
+        .read(&mut theater.command_cursor)
+    {
         if command.name == "ui_theater"
             || (command.name == "theater"
                 && command.args.is_empty()
-                && *screen == AppScreen::MainMenu)
+                && frame.screen == AppScreen::MainMenu)
         {
-            if *screen != AppScreen::MainMenu {
+            if frame.screen != AppScreen::MainMenu {
                 continue;
             }
-            browser.show();
-            menus.write(frame::UiMenuRequest::Close("iw4l_main".into()));
+            theater.browser.show();
+            frame
+                .ui_menu_request
+                .write(frame::UiMenuRequest::Close("iw4l_main".into()));
             continue;
         }
         if command.name != "theater" {
@@ -276,7 +310,7 @@ fn route_commands(
         let args: Vec<_> = command.args.iter().map(String::as_str).collect();
         let action = match args.as_slice() {
             [] | ["pause"] => Some(EditorAction::Pause),
-            ["play", name] => identity.as_ref().map(|identity| {
+            ["play", name] => identity.map(|identity| {
                 EditorAction::Open(replay::resolve_playback_path(&identity.artifacts, name))
             }),
             ["speed", value] => value
@@ -319,23 +353,21 @@ fn route_commands(
             _ => None,
         };
         match action {
-            Some(action) => state.actions.push(action),
-            None => state.status = "Invalid theater command. Use help theater.".into(),
+            Some(action) => theater.editor.actions.push(action),
+            None => theater.editor.status = "Invalid theater command. Use help theater.".into(),
         }
     }
 }
 
 fn hotkeys(
-    mut state: ResMut<TheaterState>,
-    keys: Res<ButtonInput<KeyCode>>,
-    buttons: Res<ButtonInput<MouseButton>>,
-    console: Res<console::ConsoleState>,
-    screen: Res<AppScreen>,
-    time: Res<Time>,
+    state: &mut EditorState,
+    frame: &FrameState,
+    console: &console::ConsoleDomain,
 ) {
-    if !state.active || console.open || *screen != AppScreen::InGame {
+    if !state.active || console.state.open || frame.screen != AppScreen::InGame {
         return;
     }
+    let input = &frame.input_frame;
     for (key, action) in [
         (KeyCode::Space, EditorAction::Pause),
         (KeyCode::F2, EditorAction::Hud),
@@ -353,42 +385,42 @@ fn hotkeys(
         (KeyCode::PageDown, EditorAction::Player(true)),
         (KeyCode::KeyK, EditorAction::CameraKey),
     ] {
-        if keys.just_pressed(key) {
+        if input.keys.just_pressed(key) {
             state.actions.push(action);
         }
     }
     if !state.show_controls && state.project.camera_mode != CameraMode::Free {
-        if buttons.just_pressed(MouseButton::Left) {
+        if input.mouse.just_pressed(MouseButton::Left) {
             state.actions.push(EditorAction::Player(false));
         }
-        if buttons.just_pressed(MouseButton::Right) {
+        if input.mouse.just_pressed(MouseButton::Right) {
             state.actions.push(EditorAction::Player(true));
         }
     }
-    if keys.just_pressed(KeyCode::KeyR) {
+    if input.keys.just_pressed(KeyCode::KeyR) {
         state.screenshot_hold = 0.0;
         state.screenshot_taken = false;
     }
-    if keys.pressed(KeyCode::KeyR) {
-        state.screenshot_hold += time.delta_secs();
+    if input.keys.pressed(KeyCode::KeyR) {
+        state.screenshot_hold += frame.time.delta_secs();
         if state.screenshot_hold >= 0.5 && !state.screenshot_taken {
             state.actions.push(EditorAction::Screenshot);
             state.screenshot_taken = true;
         }
     }
-    if keys.just_released(KeyCode::KeyR) && !state.screenshot_taken {
+    if input.keys.just_released(KeyCode::KeyR) && !state.screenshot_taken {
         state.actions.push(EditorAction::Record);
     }
 }
 
-fn seek(state: &mut TheaterState, frame: u64, control: PlaybackControl) -> Result<(), String> {
+fn seek(state: &mut EditorState, frame: u64, control: PlaybackControl) -> Result<(), String> {
     if state.info.frames == 0 {
         return Err("recording index is still loading".into());
     }
     let path = state.path.as_ref().ok_or("no recording")?.clone();
     let target = frame.min(state.info.frames.saturating_sub(1));
     let index = state.info.seek.clone();
-    state.seek_task = Some(AsyncComputeTaskPool::get().spawn(async move {
+    state.seek_task = Some(assets::spawn_load(async move {
         let mut playback = Playback::open_path(&path).map_err(|e| e.to_string())?;
         playback.seek(target, &index).map_err(|e| e.to_string())?;
         Ok((playback, control))
@@ -398,21 +430,25 @@ fn seek(state: &mut TheaterState, frame: u64, control: PlaybackControl) -> Resul
     Ok(())
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn apply_actions(
-    mut state: ResMut<TheaterState>,
-    mut playback: Option<ResMut<ReplayPlayback>>,
-    mut pending: ResMut<replay::PendingReplayArm>,
-    mut swap: ResMut<session::SessionSwapRequest>,
-    identity: Option<Res<frame::LaunchIdentity>>,
-    mut browser: ResMut<Browser>,
-    camera: Query<(&Transform, &render_scene::CameraWorld), With<FlyCamera>>,
-    presented: Option<Res<PresentedSnapshot>>,
-    view: Option<Res<render_anim::occupancy::view_kick::SessionViewKick>>,
+    theater: &mut TheaterState,
+    frame: &FrameState,
+    net: &net::NetState,
+    scene: &RenderSceneState,
+    anim: &render_anim::RenderAnimState,
+    session: &mut session::SessionState,
+    replay: &mut ReplayState,
 ) {
+    let state = &mut theater.editor;
+    let browser = &mut theater.browser;
+    let playback = &mut replay.playback;
+    let pending = &mut replay.pending_arm;
+    let swap = &mut session.session_swap_request;
+    let identity = frame.launch_identity.as_ref().map(|id| id.get());
+    let camera = Some(&scene.active_camera);
+    let presented = Some(&net.presented);
+    let view = Some(&anim.session_view_kick);
+
     let actions = std::mem::take(&mut state.actions);
     for action in actions {
         if let EditorAction::Open(path) = action {
@@ -446,7 +482,7 @@ fn apply_actions(
         if state.closing {
             continue;
         }
-        let Some(playback) = playback.as_deref_mut() else {
+        let Some(playback) = playback.as_mut() else {
             state.status = "Open a saved recording from Theater first.".into();
             continue;
         };
@@ -471,7 +507,7 @@ fn apply_actions(
             match action {
                 EditorAction::Pause => {
                     if playback.ended {
-                        seek(&mut state, 0, PlaybackControl::default())?;
+                        seek(state, 0, PlaybackControl::default())?;
                     } else {
                         playback.control.paused = !playback.control.paused;
                     }
@@ -483,14 +519,14 @@ fn apply_actions(
                 EditorAction::Step => playback.step(),
                 EditorAction::Seek(target) => {
                     let control = playback.control;
-                    seek(&mut state, target, control)?;
+                    seek(state, target, control)?;
                 }
                 EditorAction::Skip(delta) => {
                     let target = frame.saturating_add_signed(delta);
                     let mut control = playback.control;
                     control.steps = 0;
                     control.paused = true;
-                    seek(&mut state, target, control)?;
+                    seek(state, target, control)?;
                 }
                 EditorAction::Event(next) => {
                     let target = if next {
@@ -500,21 +536,19 @@ fn apply_actions(
                     }
                     .map(|e| e.frame)
                     .ok_or("no more events")?;
-                    seek(&mut state, target, playback.control)?;
+                    seek(state, target, playback.control)?;
                 }
                 EditorAction::CameraMode(mode) => {
                     state.fov = view
-                        .as_ref()
                         .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.camera_mode = mode;
-                    state.free = camera.iter().next().map(|(pose, _)| *pose);
+                    state.free = camera.and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::Perspective => {
                     state.fov = view
-                        .as_ref()
                         .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.camera_mode = state.project.camera_mode.next();
-                    state.free = camera.iter().next().map(|(pose, _)| *pose);
+                    state.free = camera.and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::Player(next) => {
                     let players = &state.info.players;
@@ -556,7 +590,7 @@ fn apply_actions(
                         .artifacts
                         .join("screenshots")
                         .join(format!("theater-{id}.png"));
-                    arm_capture(&mut state, vec![preview, screenshot])?;
+                    arm_capture(state, vec![preview, screenshot])?;
                     state.status = "Clean screenshot queued.".into();
                 }
                 EditorAction::Bookmark => {
@@ -566,9 +600,11 @@ fn apply_actions(
                     }
                 }
                 EditorAction::CameraKey => {
-                    let (transform, world) = camera.iter().next().ok_or("camera unavailable")?;
+                    let cam = camera
+                        .and_then(ActiveSceneCamera::get)
+                        .ok_or("camera unavailable")?;
+                    let (transform, world) = (&cam.host_pose, &cam.world);
                     let fov = view
-                        .as_ref()
                         .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.add_camera(CameraKey {
                         frame,
@@ -587,7 +623,7 @@ fn apply_actions(
                 EditorAction::Attach(entnum) => {
                     state.project.attached_entity = Some(entnum);
                     state.project.camera_mode = CameraMode::Attached;
-                    state.free = camera.iter().next().map(|(pose, _)| *pose);
+                    state.free = camera.and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::Highlights => {
                     let events = state.info.events.clone();
@@ -646,10 +682,10 @@ fn apply_actions(
                         source_frames: state.info.frames,
                         source_sha256: state.info.source_sha256.clone(),
                         segments: vec![segment],
-                        ..default()
+                        ..Default::default()
                     };
                     let source = state.path.clone().ok_or("no recording")?;
-                    state.export_task = Some(AsyncComputeTaskPool::get().spawn(async move {
+                    state.export_task = Some(assets::spawn_load(async move {
                         let count = crate::project::export(&source, &destination, &project)?;
                         Ok(format!("Exported {count} frames to {name}."))
                     }));
@@ -702,7 +738,7 @@ fn apply_actions(
                         .map_or(0, |i| (i + 1) % targets.len());
                     state.project.attached_entity = Some(targets[next]);
                     state.project.camera_mode = CameraMode::Attached;
-                    state.free = camera.iter().next().map(|(pose, _)| *pose);
+                    state.free = camera.and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::DeleteCamera => state.project.cameras.retain(|c| c.frame != frame),
                 EditorAction::EditCamera(key_frame) => {
@@ -713,7 +749,7 @@ fn apply_actions(
                         .find(|key| key.frame == key_frame)
                         .ok_or("waypoint no longer exists")?;
                     state.free = Some(
-                        Transform::from_translation(Vec3::from_array(key.origin))
+                        LocalPose::from_translation(Vec3::from_array(key.origin))
                             .with_rotation(Quat::from_array(key.rotation)),
                     );
                     state.fov = key.fov;
@@ -723,12 +759,14 @@ fn apply_actions(
                         steps: 0,
                         ..playback.control
                     };
-                    seek(&mut state, key_frame, control)?;
+                    seek(state, key_frame, control)?;
                 }
                 EditorAction::UpdateCamera(key_frame) => {
-                    let (pose, world) = camera.iter().next().ok_or("camera unavailable")?;
+                    let cam = camera
+                        .and_then(ActiveSceneCamera::get)
+                        .ok_or("camera unavailable")?;
+                    let (pose, world) = (&cam.host_pose, &cam.world);
                     let fov = view
-                        .as_ref()
                         .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     let key = state
                         .project
@@ -801,11 +839,11 @@ fn apply_actions(
                     let start = segment.start;
                     let end = segment.end;
                     seek(
-                        &mut state,
+                        state,
                         start,
                         PlaybackControl {
                             stop_at: Some(end),
-                            ..default()
+                            ..Default::default()
                         },
                     )?;
                     state.preview_segment = Some(0);
@@ -865,7 +903,7 @@ fn apply_actions(
         }
     }
     if state.seek_task.is_some() {
-        if let Some(playback) = playback.as_deref_mut() {
+        if let Some(playback) = playback.as_mut() {
             playback.control.paused = true;
         }
         return;
@@ -873,7 +911,7 @@ fn apply_actions(
     if state.seek_loading {
         return;
     }
-    if let Some(playback) = playback.as_deref_mut()
+    if let Some(playback) = playback.as_mut()
         && let Some(index) = state.preview_segment
         && let Some(segment) = state.project.segments.get(index)
         && playback.ticks() >= segment.end
@@ -882,11 +920,11 @@ fn apply_actions(
             let start = next.start;
             let end = next.end;
             if let Err(error) = seek(
-                &mut state,
+                state,
                 start,
                 PlaybackControl {
                     stop_at: Some(end),
-                    ..default()
+                    ..Default::default()
                 },
             ) {
                 state.status = error;
@@ -902,55 +940,40 @@ fn apply_actions(
 }
 
 fn select_player(
-    state: Res<TheaterState>,
-    playback: Option<Res<ReplayPlayback>>,
-    mut local: Option<ResMut<LocalPresentClient>>,
-    role: Res<RuntimeRole>,
-    active: Option<Res<net::GameActive>>,
-    mut screen: ResMut<AppScreen>,
-    mut camera: ResMut<SimCamera>,
+    state: &EditorState,
+    frame: &mut FrameState,
+    net: &mut net::NetState,
+    scene: &mut RenderSceneState,
+    replay: &ReplayState,
 ) {
-    if state.active
-        && playback.is_some()
-        && *role == RuntimeRole::Replay
-        && let Some(local) = local.as_deref_mut()
-    {
-        local.0 = sim::ClientId(state.project.player);
-        if active.is_some_and(|active| active.0) {
-            *screen = AppScreen::InGame;
-            camera.enabled = true;
-            camera.freeze_fly = true;
+    if state.active && replay.playback.is_some() && frame.role == RuntimeRole::Replay {
+        net.local_present_client.0 = sim::ClientId(state.project.player);
+        if net.game_active.0 {
+            frame.screen = AppScreen::InGame;
+            scene.sim_camera.enabled = true;
+            scene.sim_camera.freeze_fly = true;
         }
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct EditorCameraInput<'w, 's> {
-    keys: Res<'w, ButtonInput<KeyCode>>,
-    buttons: Res<'w, ButtonInput<MouseButton>>,
-    motion: Res<'w, AccumulatedMouseMotion>,
-    time: Res<'w, Time>,
-    console: Res<'w, console::ConsoleState>,
-    world_camera: Query<'w, 's, &'static Transform, With<FlyCamera>>,
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 fn update_camera(
-    mut state: ResMut<TheaterState>,
-    playback: Option<Res<ReplayPlayback>>,
-    mut presented: ResMut<PresentedSnapshot>,
-    mut camera: ResMut<SimCamera>,
-    input: EditorCameraInput,
-    collision: Res<render_anim::occupancy::dyn_ent_phys::DynEntPhysClip>,
-    clock: Res<net::FrameClock>,
-    level: Option<Res<net::ClientLevel>>,
+    state: &mut EditorState,
+    frame: &FrameState,
+    net: &mut net::NetState,
+    scene: &mut RenderSceneState,
+    anim: &render_anim::RenderAnimState,
+    replay: &ReplayState,
+    console: &console::ConsoleDomain,
 ) {
+    let camera = &mut scene.sim_camera;
+    let presented = &mut net.presented;
+    let collision = &anim.dyn_ent_phys_clip;
+    let clock = &net.frame_clock;
+    let level = Some(&net.client_level);
+
     camera.view_override = None;
     presented.set_external_camera(false);
-    let Some(playback) = playback else {
+    let Some(playback) = replay.playback.as_ref() else {
         return;
     };
     if !state.active {
@@ -969,46 +992,46 @@ fn update_camera(
         presented.set_first_person_camera();
         return;
     }
-    let Some(current) = input.world_camera.iter().next().copied() else {
+    let Some(current) = scene.active_camera.host_pose() else {
         return;
     };
     let transform = match mode {
         CameraMode::Free => {
             let mut transform = state.free.unwrap_or(current);
-            if !input.console.open {
-                if input.buttons.pressed(MouseButton::Right) {
-                    transform.rotate_z(-input.motion.delta.x * 0.003);
-                    transform.rotate_local_x(-input.motion.delta.y * 0.003);
+            if !console.state.open {
+                if frame.input_frame.mouse.pressed(MouseButton::Right) {
+                    transform.rotate_z(-frame.input_frame.motion.x * 0.003);
+                    transform.rotate_local_x(-frame.input_frame.motion.y * 0.003);
                 }
                 let mut movement = Vec3::ZERO;
                 for (key, direction) in [
-                    (KeyCode::KeyW, *transform.forward()),
-                    (KeyCode::KeyS, *transform.back()),
-                    (KeyCode::KeyA, *transform.left()),
-                    (KeyCode::KeyD, *transform.right()),
+                    (KeyCode::KeyW, transform.forward()),
+                    (KeyCode::KeyS, transform.back()),
+                    (KeyCode::KeyA, transform.left()),
+                    (KeyCode::KeyD, transform.right()),
                     (KeyCode::KeyQ, -Vec3::Z),
                     (KeyCode::KeyE, Vec3::Z),
                 ] {
-                    if input.keys.pressed(key) {
+                    if frame.input_frame.keys.pressed(key) {
                         movement += direction;
                     }
                 }
-                let speed = if input.keys.pressed(KeyCode::ShiftLeft) {
+                let speed = if frame.input_frame.keys.pressed(KeyCode::ShiftLeft) {
                     1200.0
                 } else {
                     200.0
                 };
                 transform.translation +=
-                    movement.normalize_or_zero() * speed * input.time.delta_secs();
+                    movement.normalize_or_zero() * speed * frame.time.delta_secs();
             }
             state.free = Some(transform);
             transform
         }
         CameraMode::Dolly => {
-            let frame = playback.presented_frame();
-            let pose = match level.as_deref().and_then(|level| level.content.atlas()) {
-                Some(atlas) => state.project.camera_at_in_atlas(frame, atlas),
-                None => state.project.camera_at(frame),
+            let frame_idx = playback.presented_frame();
+            let pose = match level.and_then(|level| level.content.atlas()) {
+                Some(atlas) => state.project.camera_at_in_atlas(frame_idx, atlas),
+                None => state.project.camera_at(frame_idx),
             };
             if let Some((transform, fov)) = pose {
                 state.fov = fov;
@@ -1019,7 +1042,7 @@ fn update_camera(
         }
         CameraMode::Chase => {
             let Some(pose) = render_anim::occupancy::third_person::third_person_camera(
-                &presented,
+                presented,
                 sim::ClientId(state.project.player),
                 collision.0.as_deref(),
             ) else {
@@ -1049,7 +1072,6 @@ fn update_camera(
         .then(|| state.project.camera_world_at(playback.presented_frame()))
         .flatten();
     let world_count = level
-        .as_deref()
         .and_then(|level| level.content.atlas())
         .map_or(1, |atlas| atlas.worlds.len());
     if world.is_some_and(|world| world >= world_count) {
@@ -1064,137 +1086,74 @@ fn update_camera(
     presented.set_external_camera(true);
 }
 
-fn sync_hud(
-    browser: Res<Browser>,
-    screen: Res<AppScreen>,
-    mut overlay: ResMut<frame::UiOverlayInput>,
-    state: Res<TheaterState>,
-    playback: Option<Res<ReplayPlayback>>,
-    mut hud: ResMut<frame::HudDraw>,
-    mut pointer: ResMut<frame::UiPointerFree>,
+pub fn publish_editor_state(
+    theater: &TheaterState,
+    frame: &mut FrameState,
+    scene: &mut RenderSceneState,
+    replay: &ReplayState,
 ) {
-    overlay.0 = (browser.open && *screen == AppScreen::MainMenu)
-        || (state.active && playback.is_some() && *screen == AppScreen::InGame);
-    hud.0 = !state.active || playback.is_none() || state.show_hud;
-    pointer.0 = state.active && playback.is_some() && state.show_controls;
-}
-
-fn clear_camera_without_replay(
-    playback: Option<Res<ReplayPlayback>>,
-    mut camera: ResMut<SimCamera>,
-) {
-    if playback.is_none() {
-        camera.view_override = None;
+    let state = &theater.editor;
+    let browser_open = theater.browser.open;
+    let screen = frame.screen;
+    let playback = replay.playback.is_some();
+    let overlay = (browser_open && screen == AppScreen::MainMenu)
+        || (state.active && playback && screen == AppScreen::InGame);
+    let hud = !state.active || !playback || state.show_hud;
+    let pointer = state.active && playback && state.show_controls;
+    frame.ui_overlay_input.0 = overlay;
+    frame.hud_draw.0 = hud;
+    frame.ui_pointer_free.0 = pointer;
+    if !playback {
+        scene.sim_camera.view_override = None;
     }
 }
-
-#[derive(Component)]
-pub(crate) struct EditorRoot;
-#[derive(Component)]
-struct EditorLabel;
-#[derive(Component)]
-pub(crate) struct TimelineBar;
-#[derive(Component)]
-struct TimelineCursor;
-#[derive(Component)]
-struct PlayheadTime;
-#[derive(Component, Clone)]
-pub(crate) struct EditorButton(pub(crate) EditorAction);
-
-fn button_actions(
-    activation: On<bevy::ui_widgets::Activate>,
-    mut state: ResMut<TheaterState>,
-    buttons: Query<&EditorButton>,
-) {
-    if let Ok(button) = buttons.get(activation.entity) {
-        state.actions.push(button.0.clone());
-    }
-}
-
-fn timeline_actions(
-    activation: On<bevy::ui_widgets::Activate>,
-    mut state: ResMut<TheaterState>,
-    bars: Query<&bevy::ui::RelativeCursorPosition, With<TimelineBar>>,
-) {
-    if let Ok(cursor) = bars.get(activation.entity)
-        && let Some(position) = cursor.normalized
-    {
-        let target = ((position.x + 0.5).clamp(0.0, 1.0) as f64
-            * state.info.frames.saturating_sub(1) as f64)
-            .round() as u64;
-        state.actions.push(EditorAction::Seek(target));
-    }
-}
-
-type EditorSignature = (
-    Vec<Segment>,
-    Vec<CameraKey>,
-    Vec<u64>,
-    usize,
-    u32,
-    usize,
-    usize,
-    bool,
-);
 
 const SEEK_BLUR: f32 = 6.0;
 const SEEK_FADE_SECS: f32 = 0.5;
 
-#[derive(Component)]
-struct SeekCover;
-
 fn seek_cover(
-    mut commands: Commands,
-    mut state: ResMut<TheaterState>,
-    pending: Res<replay::PendingReplayArm>,
-    time: Res<Time>,
-    blur: Option<ResMut<frame::ScreenBlurRequest>>,
-    font: Res<ui::GameUiFont>,
-    covers: Query<Entity, With<SeekCover>>,
+    state: &mut EditorState,
+    frame: &mut FrameState,
+    replay: &ReplayState,
+    ui_state: &mut ui::UiState,
 ) {
-    let seeking = state.seek_task.is_some() || state.seek_loading || pending.in_place;
+    let seeking = state.seek_task.is_some() || state.seek_loading || replay.pending_arm.in_place;
     state.seek_fade = if seeking {
         1.0
     } else {
-        (state.seek_fade - time.delta_secs() / SEEK_FADE_SECS).max(0.0)
+        (state.seek_fade - frame.time.delta_secs() / SEEK_FADE_SECS).max(0.)
     };
-    if let Some(mut blur) = blur {
-        blur.0 = SEEK_BLUR * state.seek_fade;
-    }
+    frame.screen_blur_request.0 = SEEK_BLUR * state.seek_fade;
+    let ui: &mut NativeUi = &mut ui_state.native_ui;
     if !seeking {
-        for cover in &covers {
-            commands.entity(cover).despawn();
-        }
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterSeek, None);
         return;
     }
-    if !covers.is_empty() {
+    let Some(window) = frame.window.as_ref().map(|runtime| &runtime.window) else {
+        ui.set(ui::native_ui::UiCanvasSlot::TheaterSeek, None);
+        return;
+    };
+    let (w, h) = (window.width(), window.height());
+    if ui
+        .get(ui::native_ui::UiCanvasSlot::TheaterSeek)
+        .as_ref()
+        .is_some_and(|canvas| canvas.width == w && canvas.height == h)
+    {
         return;
     }
-    commands
-        .spawn((
-            SeekCover,
-            ui::UiLayer::Overlay,
-            ui::UiLayerVisibility,
-            GlobalZIndex(49),
-            Node {
-                position_type: PositionType::Absolute,
-                width: Val::Percent(100.0),
-                height: Val::Percent(100.0),
-                justify_content: JustifyContent::Center,
-                align_items: AlignItems::Center,
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.25)),
-            bevy::picking::Pickable::IGNORE,
-        ))
-        .with_children(|cover| {
-            cover.spawn((
-                Text::new("Seeking…"),
-                ui::game_text_font(&font.0, 28.0),
-                TextColor(Color::WHITE),
-                bevy::picking::Pickable::IGNORE,
-            ));
-        });
+    let mut canvas = Canvas::new(w, h);
+    canvas.rect([0., 0., w, h], [0., 0., 0., 0.25]);
+    let label = "Seeking…";
+    canvas.text(
+        [
+            (w - text_width(&ui_state.font.0, 28., label)) * 0.5,
+            (h - 28.) * 0.5,
+        ],
+        28.,
+        [1.; 4],
+        label,
+    );
+    ui.set(ui::native_ui::UiCanvasSlot::TheaterSeek, Some(Arc::new(canvas)));
 }
 
 fn editor_clock_text(seconds: f64) -> String {
@@ -1202,58 +1161,223 @@ fn editor_clock_text(seconds: f64) -> String {
     format!("{:02}:{:02}", total / 60, total % 60)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct EditorView<'w, 's> {
-    roots: Query<'w, 's, Entity, With<EditorRoot>>,
-    labels: Query<'w, 's, &'static mut Text, (With<EditorLabel>, Without<PlayheadTime>)>,
-    cursors: Query<'w, 's, &'static mut Node, With<TimelineCursor>>,
-    playhead_labels: Query<'w, 's, &'static mut Text, (With<PlayheadTime>, Without<EditorLabel>)>,
+#[derive(Clone, Debug)]
+enum EditorControl {
+    Action(EditorAction),
+    Timeline,
 }
 
-impl EditorView<'_, '_> {
-    fn clear(&self, commands: &mut Commands) {
-        for root in &self.roots {
-            commands.entity(root).despawn();
+#[derive(Default)]
+pub(crate) struct EditorView {
+    controls: Vec<Control<EditorControl>>,
+    selected: usize,
+    cursor: Option<Vec2>,
+}
+
+impl EditorView {
+    pub(crate) fn navigate(
+        &mut self,
+        state: &mut EditorState,
+        direction: Vec2,
+        tab: Option<bool>,
+        cursor: Option<Vec2>,
+        click: bool,
+        activate: bool,
+    ) {
+        if self.controls.is_empty() {
+            return;
+        }
+        self.selected = self.selected.min(self.controls.len() - 1);
+        if cursor != self.cursor || click {
+            if let Some(cursor) = cursor
+                && let Some(index) = hit(&self.controls, cursor.to_array())
+            {
+                self.selected = index;
+                if click {
+                    let control = &self.controls[index];
+                    match &control.action {
+                        EditorControl::Action(action) => state.actions.push(action.clone()),
+                        EditorControl::Timeline => {
+                            let fraction =
+                                ((cursor.x - control.rect[0]) / control.rect[2]).clamp(0., 1.);
+                            let target = (fraction as f64
+                                * state.info.frames.saturating_sub(1) as f64)
+                                .round() as u64;
+                            state.actions.push(EditorAction::Seek(target));
+                        }
+                    }
+                }
+            }
+            self.cursor = cursor;
+        }
+        if matches!(self.controls[self.selected].action, EditorControl::Timeline)
+            && direction.x != 0.
+        {
+            state.actions.push(EditorAction::Skip(if direction.x < 0. {
+                -100
+            } else {
+                100
+            }));
+        } else if direction != Vec2::ZERO
+            && let Some(index) = directional(&self.controls, self.selected, direction.to_array())
+        {
+            self.selected = index;
+        }
+        if let Some(backward) = tab {
+            self.selected = if backward {
+                (self.selected + self.controls.len() - 1) % self.controls.len()
+            } else {
+                (self.selected + 1) % self.controls.len()
+            };
+        }
+        if activate {
+            state
+                .actions
+                .push(match &self.controls[self.selected].action {
+                    EditorControl::Action(action) => action.clone(),
+                    EditorControl::Timeline => EditorAction::Pause,
+                });
         }
     }
+}
 
-    fn is_spawned(&self) -> bool {
-        !self.roots.is_empty()
+const WHITE: [f32; 4] = [1.; 4];
+const ACCENT: [f32; 4] = [0.85, 0.87, 0.45, 1.];
+const BLUE: [f32; 4] = [0.3, 0.7, 1., 1.];
+
+struct EditorLayout<'a> {
+    canvas: Canvas,
+    font: &'a NativeUiFont,
+    controls: Vec<Control<EditorControl>>,
+    selected: usize,
+    left: f32,
+    width: f32,
+    y: f32,
+}
+
+impl EditorLayout<'_> {
+    fn label(&mut self, text: impl AsRef<str>, size: f32, color: [f32; 4]) {
+        let text = self.fit(text.as_ref(), size, self.width);
+        self.canvas.text([self.left, self.y], size, color, text);
+        self.y += size + 6.;
     }
-
-    fn update_playhead(&mut self, label: &str, seconds: f64, frame: u64, total_frames: u64) {
-        for mut text in &mut self.labels {
-            text.0 = label.to_owned();
+    fn fit(&self, text: &str, size: f32, width: f32) -> String {
+        let mut text = text.to_owned();
+        while !text.is_empty() && text_width(&self.font.0, size, &text) > width {
+            text.pop();
         }
-        for mut text in &mut self.playhead_labels {
-            text.0 = editor_clock_text(seconds);
+        text
+    }
+    fn control(&mut self, rect: [f32; 4], action: EditorControl, color: [f32; 4]) {
+        if self.controls.len() == self.selected {
+            self.canvas.rect(
+                [rect[0] - 2., rect[1] - 2., rect[2] + 4., rect[3] + 4.],
+                [0.8, 0.85, 0.35, 1.],
+            );
         }
-        for mut cursor in &mut self.cursors {
-            cursor.left =
-                Val::Percent(100.0 * frame as f32 / total_frames.saturating_sub(1).max(1) as f32);
+        self.canvas.rect(rect, color);
+        self.controls.push(Control { rect, action });
+    }
+    fn buttons(
+        &mut self,
+        buttons: impl IntoIterator<Item = (&'static str, EditorAction)>,
+        size: f32,
+    ) {
+        let gap = 5.;
+        let height = size + 12.;
+        let mut x = self.left;
+        for (title, action) in buttons {
+            let w = (text_width(&self.font.0, size, title) + 14.).min(self.width);
+            if x > self.left && x + w > self.left + self.width {
+                x = self.left;
+                self.y += height + gap;
+            }
+            self.control(
+                [x, self.y, w, height],
+                EditorControl::Action(action),
+                [0.14, 0.17, 0.18, 0.94],
+            );
+            let label = self.fit(title, size, (w - 8.).max(0.));
+            self.canvas.text([x + 7., self.y + 6.], size, WHITE, label);
+            x += w + gap;
         }
+        self.y += height + gap;
+    }
+    fn timeline(&mut self, state: &EditorState, frame: u64, seconds: f64) {
+        self.y += 28.;
+        let y = self.y;
+        let rect = [self.left, y, self.width, 18.];
+        self.control(rect, EditorControl::Timeline, [0.02, 0.025, 0.02, 0.9]);
+        let pos = |frame: u64| {
+            self.left
+                + self.width
+                    * (frame as f32 / state.info.frames.saturating_sub(1).max(1) as f32)
+                        .clamp(0., 1.)
+        };
+        for event in &state.info.events {
+            let color = if event.victim == state.project.player {
+                [0.95, 0.2, 0.15, 1.]
+            } else if event.attacker == Some(state.project.player) {
+                [0.4, 0.95, 0.2, 1.]
+            } else {
+                continue;
+            };
+            self.canvas.rect([pos(event.frame), y, 2., 18.], color);
+        }
+        for key in &state.project.cameras {
+            self.canvas.rect([pos(key.frame), y, 4., 18.], BLUE);
+        }
+        for &frame in &state.project.bookmarks {
+            self.canvas
+                .rect([pos(frame), y, 3., 10.], [0.9, 0.8, 0.1, 1.]);
+        }
+        let x = pos(frame);
+        self.canvas.rect([x, y, 2., 18.], WHITE);
+        let label = editor_clock_text(seconds);
+        self.canvas.text(
+            [
+                (x - 20.).clamp(self.left, (self.left + self.width - 46.).max(self.left)),
+                y - 26.,
+            ],
+            20.,
+            WHITE,
+            label,
+        );
+        self.y += 24.;
     }
 }
 
 fn draw_editor(
-    mut commands: Commands,
-    state: Res<TheaterState>,
-    playback: Option<Res<ReplayPlayback>>,
-    screen: Res<AppScreen>,
-    font: Res<ui::GameUiFont>,
-    mut view: EditorView,
-    mut signature: Local<Option<EditorSignature>>,
+    state: &EditorState,
+    frame: &FrameState,
+    replay: &ReplayState,
+    ui_state: &mut ui::UiState,
+    view: &mut EditorView,
 ) {
+    let playback = replay.playback.as_ref();
+    let ui: &mut NativeUi = &mut ui_state.native_ui;
     let show =
-        state.active && state.show_controls && playback.is_some() && *screen == AppScreen::InGame;
+        state.active && state.show_controls && playback.is_some() && frame.screen == AppScreen::InGame;
     if !show {
-        view.clear(&mut commands);
+        view.controls.clear();
+        ui.set(ui::native_ui::UiCanvasSlot::Theater, None);
+        return;
+    }
+    let Some(window) = frame.window.as_ref().map(|runtime| &runtime.window) else {
+        view.controls.clear();
+        ui.set(ui::native_ui::UiCanvasSlot::Theater, None);
+        return;
+    };
+    let (w, h) = (window.width(), window.height());
+    if w < 80. || h < 80. {
+        view.controls.clear();
+        ui.set(ui::native_ui::UiCanvasSlot::Theater, None);
         return;
     }
     let playback = playback.unwrap();
     let frame = playback.ticks().saturating_sub(1);
-    let seconds = frame as f64 * net::AUTHORITY_MS as f64 / 1000.0;
-    let duration = state.info.frames as f64 * net::AUTHORITY_MS as f64 / 1000.0;
+    let seconds = frame as f64 * net::AUTHORITY_MS as f64 / 1000.;
+    let duration = state.info.frames as f64 * net::AUTHORITY_MS as f64 / 1000.;
     let camera_name = match state.project.camera_mode {
         CameraMode::FirstPerson => "1ST PERSON",
         CameraMode::Chase => "CHASE",
@@ -1262,7 +1386,7 @@ fn draw_editor(
         CameraMode::Attached => "ATTACHED",
     };
     let label = format!(
-        "{}   ·   PLAYER {}                      MODE: Film Editor   ·   {} {:.2}×{}",
+        "{} · PLAYER {}    MODE: Film Editor · {} {:.2}×{}",
         camera_name,
         state.project.player,
         if playback.ended {
@@ -1274,439 +1398,214 @@ fn draw_editor(
         },
         playback.control.rate,
         if state.capture_start.is_some() {
-            "   ·   RECORDING"
+            " · RECORDING"
         } else {
             ""
-        },
+        }
     );
-    view.update_playhead(&label, seconds, frame, state.info.frames);
-    let wanted = (
-        state.project.segments.clone(),
-        state.project.cameras.clone(),
-        state.project.bookmarks.clone(),
-        state.info.events.len(),
-        state.project.player,
-        state.cut_page,
-        state.camera_page,
-        state.show_tools,
+    let left = w * 0.12 + 12.;
+    let width = (w * 0.76 - 24.).max(1.);
+    let mut layout = EditorLayout {
+        canvas: Canvas::new(w, h),
+        font: &ui_state.font,
+        controls: Vec::new(),
+        selected: view.selected,
+        left,
+        width,
+        y: 12.,
+    };
+    layout.label(
+        "F4 / Start  Toggle Controls       F2 / North  Toggle HUD",
+        18.,
+        ACCENT,
     );
-    if view.is_spawned() && signature.as_ref() == Some(&wanted) {
-        return;
-    }
-    *signature = Some(wanted);
-    view.clear(&mut commands);
-    commands
-        .spawn((
-            EditorRoot,
-            ui::UiLayer::Overlay,
-            ui::UiLayerVisibility,
-            GlobalZIndex(50),
-            Node {
-                position_type: PositionType::Absolute,
-                bottom: Val::Px(25.0),
-                left: Val::Percent(12.0),
-                width: Val::Percent(76.0),
-                padding: UiRect::all(Val::Px(12.0)),
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(8.0),
-                ..default()
-            },
-            BackgroundColor(Color::srgba(0.0, 0.0, 0.0, 0.58)),
-        ))
-        .with_children(|root| {
-            root.spawn((
-                Text::new("F4 / Start  Toggle Controls                                   F2 / North  Toggle HUD"),
-                ui::game_text_font(&font.0, 18.0),
-                TextColor(Color::srgb(0.85, 0.87, 0.45)),
-                bevy::picking::Pickable::IGNORE,
-            ));
-            root.spawn((
-                EditorLabel,
-                Text::new(label),
-                ui::game_text_font(&font.0, 17.0),
-                TextColor(Color::WHITE),
-                bevy::picking::Pickable::IGNORE,
-            ));
-            root.spawn((
-                bevy::ui_widgets::Button,
-                bevy::picking::hover::Hovered::default(),
-                TimelineBar,
-                bevy::ui::RelativeCursorPosition::default(),
-                Node {
-                    width: Val::Percent(100.0),
-                    height: Val::Px(18.0),
-                    margin: UiRect::top(Val::Px(28.0)),
-                    border: UiRect::all(Val::Px(1.0)),
-                    ..default()
-                },
-                BorderColor::all(Color::srgb(0.45, 0.45, 0.42)),
-                BackgroundColor(Color::srgba(0.02, 0.025, 0.02, 0.9)),
-            ))
-            .with_children(|bar| {
-                for event in &state.info.events {
-                    let color = if event.victim == state.project.player {
-                        Color::srgb(0.95, 0.2, 0.15)
-                    } else if event.attacker == Some(state.project.player) {
-                        Color::srgb(0.4, 0.95, 0.2)
-                    } else {
-                        continue;
-                    };
-                    bar.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Percent(
-                                100.0 * event.frame as f32
-                                    / state.info.frames.saturating_sub(1).max(1) as f32,
-                            ),
-                            width: Val::Px(2.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(color),
-                        bevy::ui::FocusPolicy::Pass,
-                        bevy::picking::Pickable::IGNORE,
-                    ));
-                }
-                for key in &state.project.cameras {
-                    bar.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Percent(
-                                100.0 * key.frame as f32
-                                    / state.info.frames.saturating_sub(1).max(1) as f32,
-                            ),
-                            width: Val::Px(4.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.3, 0.7, 1.0)),
-                        bevy::ui::FocusPolicy::Pass,
-                        bevy::picking::Pickable::IGNORE,
-                    ));
-                }
-                for &frame in &state.project.bookmarks {
-                    bar.spawn((
-                        Node {
-                            position_type: PositionType::Absolute,
-                            left: Val::Percent(
-                                100.0 * frame as f32
-                                    / state.info.frames.saturating_sub(1).max(1) as f32,
-                            ),
-                            width: Val::Px(3.0),
-                            height: Val::Percent(55.0),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.9, 0.8, 0.1)),
-                        bevy::ui::FocusPolicy::Pass,
-                        bevy::picking::Pickable::IGNORE,
-                    ));
-                }
-                bar.spawn((
-                    TimelineCursor,
-                    Node {
-                        position_type: PositionType::Absolute,
-                        left: Val::Percent(
-                            100.0 * frame as f32
-                                / state.info.frames.saturating_sub(1).max(1) as f32,
-                        ),
-                        width: Val::Px(2.0),
-                        height: Val::Percent(100.0),
-                        ..default()
-                    },
-                    BackgroundColor(Color::WHITE),
-                    bevy::ui::FocusPolicy::Pass,
-                    bevy::picking::Pickable::IGNORE,
-                )).with_children(|cursor| {
-                    cursor.spawn((
-                        PlayheadTime,
-                        Text::new(editor_clock_text(seconds)),
-                        ui::game_text_font(&font.0, 20.0),
-                        TextColor(Color::WHITE),
-                        Node { position_type: PositionType::Absolute, top: Val::Px(-28.0), left: Val::Px(-20.0), ..default() },
-                        bevy::picking::Pickable::IGNORE,
-                    ));
-                });
-            });
-            root.spawn((
-                Text::new(format!("{}   ·   Green: kills   Red: deaths   ·   D-pad: navigate   A / Enter: select   B / Esc: exit", editor_clock_text(duration))),
-                ui::game_text_font(&font.0, 14.0),
-                TextColor(Color::srgb(0.85, 0.87, 0.45)),
-                bevy::picking::Pickable::IGNORE,
-            ));
-            root.spawn(Node { column_gap: Val::Px(3.0), ..default() }).with_children(|row| {
-                for (title, action) in [
-                    ("CAMERA", EditorAction::Perspective),
-                    ("|<", EditorAction::Seek(0)),
-                    ("<|", EditorAction::Event(false)),
-                    ("PLAY / PAUSE", EditorAction::Pause),
-                    ("STEP >", EditorAction::Step),
-                    (">>", EditorAction::Rate(4.0)),
-                    ("|>", EditorAction::Event(true)),
-                    ("RECORD", EditorAction::Record),
-                    ("SCREENSHOT", EditorAction::Screenshot),
-                    ("TOOLS", EditorAction::Tools),
-                    ("EXIT", EditorAction::Exit),
-                ] {
-                    row.spawn((
-                        bevy::ui_widgets::Button,
-                        bevy::picking::hover::Hovered::default(),
-                        EditorButton(action),
-                        Node { flex_grow: 1.0, padding: UiRect::axes(Val::Px(6.0), Val::Px(7.0)), justify_content: JustifyContent::Center, border: UiRect::all(Val::Px(1.0)), ..default() },
-                        BorderColor::all(Color::srgb(0.3, 0.3, 0.28)),
-                        BackgroundColor(Color::srgba(0.12, 0.12, 0.11, 0.85)),
-                    )).with_children(|p| {
-                        p.spawn((Text::new(title),
-                        TextLayout::no_wrap(), ui::game_text_font(&font.0, 12.0), TextColor(Color::WHITE), bevy::picking::Pickable::IGNORE));
-                    });
-                }
-            });
-            if !state.show_tools { return; }
-            root.spawn((Text::new(&state.status), ui::game_text_font(&font.0, 14.0), TextColor(Color::WHITE), bevy::picking::Pickable::IGNORE));
-            root.spawn(Node {
-                flex_wrap: FlexWrap::Wrap,
-                column_gap: Val::Px(5.0),
-                row_gap: Val::Px(5.0),
-                ..default()
-            })
-            .with_children(|row| {
-                for (title, action) in [
-                    ("|<", EditorAction::Seek(0)),
-                    ("< event", EditorAction::Event(false)),
-                    ("Pause / Play", EditorAction::Pause),
-                    ("Step", EditorAction::Step),
-                    ("event >", EditorAction::Event(true)),
+    layout.label(label, 17., WHITE);
+    layout.timeline(state, frame, seconds);
+    layout.label(format!("{} · Green: events   Red: other events · D-pad: navigate · A / Enter: select · B / Esc: exit",editor_clock_text(duration)),14.,ACCENT);
+    layout.buttons(
+        [
+            ("CAMERA", EditorAction::Perspective),
+            ("|<", EditorAction::Seek(0)),
+            ("<|", EditorAction::Event(false)),
+            ("PLAY / PAUSE", EditorAction::Pause),
+            ("STEP >", EditorAction::Step),
+            (">>", EditorAction::Rate(4.)),
+            ("|>", EditorAction::Event(true)),
+            ("RECORD", EditorAction::Record),
+            ("SCREENSHOT", EditorAction::Screenshot),
+            ("TOOLS", EditorAction::Tools),
+            ("EXIT", EditorAction::Exit),
+        ],
+        12.,
+    );
+    if state.show_tools {
+        layout.label(&state.status, 14., WHITE);
+        layout.buttons(
+            [
+                ("|<", EditorAction::Seek(0)),
+                ("< event", EditorAction::Event(false)),
+                ("Pause / Play", EditorAction::Pause),
+                ("Step", EditorAction::Step),
+                ("event >", EditorAction::Event(true)),
+                (
+                    "First person",
+                    EditorAction::CameraMode(CameraMode::FirstPerson),
+                ),
+                ("Chase", EditorAction::CameraMode(CameraMode::Chase)),
+                ("Free camera", EditorAction::CameraMode(CameraMode::Free)),
+                ("Camera key", EditorAction::CameraKey),
+                ("Dolly", EditorAction::Dolly),
+                ("Remove key", EditorAction::DeleteCamera),
+                ("Attach object", EditorAction::AttachNext),
+                ("FOV −", EditorAction::Fov(-5.)),
+                ("FOV +", EditorAction::Fov(5.)),
+                ("Bookmark", EditorAction::Bookmark),
+                ("0.25×", EditorAction::Rate(0.25)),
+                ("1×", EditorAction::Rate(1.)),
+                ("4×", EditorAction::Rate(4.)),
+                ("Player", EditorAction::Player(true)),
+                ("Record", EditorAction::Record),
+                ("Screenshot", EditorAction::Screenshot),
+                ("Highlight reel", EditorAction::Highlights),
+                ("Preview cuts", EditorAction::Preview),
+                ("Save project", EditorAction::Save),
+                ("Load project", EditorAction::Load),
+                ("Exit", EditorAction::Exit),
+            ],
+            15.,
+        );
+        for (index, segment) in state
+            .project
+            .segments
+            .iter()
+            .enumerate()
+            .skip(state.cut_page * 3)
+            .take(3)
+        {
+            layout.label(
+                format!(
+                    "Cut {index}: {:.2}–{:.2}s",
+                    segment.start as f64 * 0.05,
+                    segment.end as f64 * 0.05
+                ),
+                14.,
+                WHITE,
+            );
+            let name = format!(
+                "{}-cut-{index}",
+                state
+                    .path
+                    .as_ref()
+                    .and_then(|p| p.file_stem())
+                    .map(|s| s.to_string_lossy())
+                    .unwrap_or_else(|| "film".into())
+            );
+            layout.buttons(
+                [
+                    ("Go", EditorAction::Seek(segment.start)),
+                    ("Set start", EditorAction::Trim(index, true)),
+                    ("Set end", EditorAction::Trim(index, false)),
                     (
-                        "First person",
-                        EditorAction::CameraMode(CameraMode::FirstPerson),
+                        "Move up",
+                        EditorAction::Move(index, index.saturating_sub(1)),
                     ),
-                    ("Chase", EditorAction::CameraMode(CameraMode::Chase)),
-                    ("Free camera", EditorAction::CameraMode(CameraMode::Free)),
-                    ("Camera key", EditorAction::CameraKey),
-                    ("Dolly", EditorAction::Dolly),
-                    ("Remove key", EditorAction::DeleteCamera),
-                    ("Attach object", EditorAction::AttachNext),
-                    ("FOV −", EditorAction::Fov(-5.0)),
-                    ("FOV +", EditorAction::Fov(5.0)),
-                    ("Bookmark", EditorAction::Bookmark),
-                    ("0.25×", EditorAction::Rate(0.25)),
-                    ("1×", EditorAction::Rate(1.0)),
-                    ("4×", EditorAction::Rate(4.0)),
-                    ("Player", EditorAction::Player(true)),
-                    ("Record", EditorAction::Record),
-                    ("Screenshot", EditorAction::Screenshot),
-                    ("Highlight reel", EditorAction::Highlights),
-                    ("Preview cuts", EditorAction::Preview),
-                    ("Save project", EditorAction::Save),
-                    ("Load project", EditorAction::Load),
-                    ("Exit", EditorAction::Exit),
-                ] {
-                    row.spawn((
-                        bevy::ui_widgets::Button,
-                        bevy::picking::hover::Hovered::default(),
-                        EditorButton(action),
-                        Node {
-                            padding: UiRect::all(Val::Px(7.0)),
-                            ..default()
-                        },
-                        BackgroundColor(Color::srgb(0.14, 0.17, 0.18)),
-                    ))
-                    .with_children(|p| {
-                        p.spawn((
-                            Text::new(title),
-                            ui::game_text_font(&font.0, 15.0),
-                            TextColor(Color::WHITE),
-                            bevy::picking::Pickable::IGNORE,
-                        ));
-                    });
-                }
-            });
-            root.spawn(Node {
-                flex_direction: FlexDirection::Column,
-                row_gap: Val::Px(4.0),
-                ..default()
-            })
-            .with_children(|list| {
-                for (index, segment) in state
-                    .project
-                    .segments
-                    .iter()
-                    .enumerate()
-                    .skip(state.cut_page * 3)
-                    .take(3)
-                {
-                    list.spawn(Node {
-                        column_gap: Val::Px(5.0),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        row.spawn((
-                            Text::new(format!(
-                                "Cut {index}: {:.2}–{:.2}s",
-                                segment.start as f64 * 0.05,
-                                segment.end as f64 * 0.05
-                            )),
-                            ui::game_text_font(&font.0, 14.0),
-                            TextColor(Color::WHITE),
-                            bevy::picking::Pickable::IGNORE,
-                        ));
-                        let name = format!(
-                            "{}-cut-{index}",
-                            state
-                                .path
-                                .as_ref()
-                                .and_then(|p| p.file_stem())
-                                .map(|s| s.to_string_lossy())
-                                .unwrap_or_else(|| "film".into())
-                        );
-                        for (title, action) in [
-                            ("Go", EditorAction::Seek(segment.start)),
-                            ("Set start", EditorAction::Trim(index, true)),
-                            ("Set end", EditorAction::Trim(index, false)),
-                            (
-                                "Move up",
-                                EditorAction::Move(index, index.saturating_sub(1)),
-                            ),
-                            ("Delete", EditorAction::Delete(index)),
-                            ("Export demo", EditorAction::Export(name, index)),
-                        ] {
-                            row.spawn((
-                                bevy::ui_widgets::Button,
-                                bevy::picking::hover::Hovered::default(),
-                                EditorButton(action),
-                                Node {
-                                    padding: UiRect::all(Val::Px(5.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.1, 0.13, 0.15)),
-                            ))
-                            .with_children(|p| {
-                                p.spawn((
-                                    Text::new(title),
-                                    ui::game_text_font(&font.0, 13.0),
-                                    TextColor(Color::WHITE),
-                                    bevy::picking::Pickable::IGNORE,
-                                ));
-                            });
-                        }
-                    });
-                }
-                for (index, key) in state
-                    .project
-                    .cameras
-                    .iter()
-                    .enumerate()
-                    .skip(state.camera_page * 3)
-                    .take(3)
-                {
-                    list.spawn(Node {
-                        column_gap: Val::Px(5.0),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        row.spawn((
-                            Text::new(format!(
-                                "Waypoint {index}: {:.2}s · {:.0}°",
-                                key.frame as f64 * 0.05,
-                                key.fov
-                            )),
-                            ui::game_text_font(&font.0, 14.0),
-                            TextColor(Color::srgb(0.3, 0.7, 1.0)),
-                            bevy::picking::Pickable::IGNORE,
-                        ));
-                        for (title, action) in [
-                            ("Edit pose", EditorAction::EditCamera(key.frame)),
-                            ("Update pose", EditorAction::UpdateCamera(key.frame)),
-                            ("Set time", EditorAction::RetimeCamera(key.frame)),
-                            ("Delete waypoint", EditorAction::RemoveCamera(key.frame)),
-                        ] {
-                            row.spawn((
-                                bevy::ui_widgets::Button,
-                                bevy::picking::hover::Hovered::default(),
-                                EditorButton(action),
-                                Node {
-                                    padding: UiRect::all(Val::Px(5.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.1, 0.13, 0.15)),
-                            ))
-                            .with_children(|p| {
-                                p.spawn((
-                                    Text::new(title),
-                                    ui::game_text_font(&font.0, 13.0),
-                                    TextColor(Color::WHITE),
-                                    bevy::picking::Pickable::IGNORE,
-                                ));
-                            });
-                        }
-                    });
-                }
-                if state.project.cameras.len() > 3 {
-                    list.spawn(Node {
-                        column_gap: Val::Px(5.0),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        for (title, action) in [
-                            ("Earlier waypoints", EditorAction::CameraPage(false)),
-                            ("More waypoints", EditorAction::CameraPage(true)),
-                        ] {
-                            row.spawn((
-                                bevy::ui_widgets::Button,
-                                bevy::picking::hover::Hovered::default(),
-                                EditorButton(action),
-                                Node {
-                                    padding: UiRect::all(Val::Px(5.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.1, 0.13, 0.15)),
-                            ))
-                            .with_children(|p| {
-                                p.spawn((
-                                    Text::new(title),
-                                    ui::game_text_font(&font.0, 13.0),
-                                    TextColor(Color::WHITE),
-                                    bevy::picking::Pickable::IGNORE,
-                                ));
-                            });
-                        }
-                    });
-                }
-                if state.project.segments.len() > 3 {
-                    list.spawn(Node {
-                        column_gap: Val::Px(5.0),
-                        ..default()
-                    })
-                    .with_children(|row| {
-                        for (title, action) in [
-                            ("Earlier cuts", EditorAction::CutPage(false)),
-                            ("More cuts", EditorAction::CutPage(true)),
-                        ] {
-                            row.spawn((
-                                bevy::ui_widgets::Button,
-                                bevy::picking::hover::Hovered::default(),
-                                EditorButton(action),
-                                Node {
-                                    padding: UiRect::all(Val::Px(5.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgb(0.1, 0.13, 0.15)),
-                            ))
-                            .with_children(|p| {
-                                p.spawn((
-                                    Text::new(title),
-                                    ui::game_text_font(&font.0, 13.0),
-                                    TextColor(Color::WHITE),
-                                    bevy::picking::Pickable::IGNORE,
-                                ));
-                            });
-                        }
-                    });
-                }
-            });
-        });
+                    ("Delete", EditorAction::Delete(index)),
+                    ("Export demo", EditorAction::Export(name, index)),
+                ],
+                13.,
+            );
+        }
+        for (index, key) in state
+            .project
+            .cameras
+            .iter()
+            .enumerate()
+            .skip(state.camera_page * 3)
+            .take(3)
+        {
+            layout.label(
+                format!(
+                    "Waypoint {index}: {:.2}s · {:.0}°",
+                    key.frame as f64 * 0.05,
+                    key.fov
+                ),
+                14.,
+                BLUE,
+            );
+            layout.buttons(
+                [
+                    ("Edit pose", EditorAction::EditCamera(key.frame)),
+                    ("Update pose", EditorAction::UpdateCamera(key.frame)),
+                    ("Set time", EditorAction::RetimeCamera(key.frame)),
+                    ("Delete waypoint", EditorAction::RemoveCamera(key.frame)),
+                ],
+                13.,
+            );
+        }
+        if state.project.cameras.len() > 3 {
+            layout.buttons(
+                [
+                    ("Earlier waypoints", EditorAction::CameraPage(false)),
+                    ("More waypoints", EditorAction::CameraPage(true)),
+                ],
+                13.,
+            );
+        }
+        if state.project.segments.len() > 3 {
+            layout.buttons(
+                [
+                    ("Earlier cuts", EditorAction::CutPage(false)),
+                    ("More cuts", EditorAction::CutPage(true)),
+                ],
+                13.,
+            );
+        }
+    }
+    // Scale the whole panel uniformly on smaller windows so all controls remain
+    // visible and hit regions stay aligned with the painted rectangles.
+    let panel_h = layout.y + 6.;
+    let scale = ((h - 40.) / panel_h).clamp(0.1, 1.);
+    let panel_w = (width + 24.) * scale;
+    let x0 = (w - panel_w) * 0.5;
+    let y0 = h - 25. - panel_h * scale;
+    let tx = |x: f32| x0 + (x - (left - 12.)) * scale;
+    let ty = |y: f32| y0 + y * scale;
+    let mut canvas = Canvas::new(w, h);
+    canvas.rect([x0, y0, panel_w, panel_h * scale], [0., 0., 0., 0.58]);
+    use ui::native_ui::canvas::Draw;
+    for draw in layout.canvas.draws {
+        match draw {
+            Draw::Rect { rect, colour } => canvas.rect(
+                [tx(rect[0]), ty(rect[1]), rect[2] * scale, rect[3] * scale],
+                colour,
+            ),
+            Draw::Text {
+                origin,
+                size,
+                colour,
+                value,
+            } => canvas.text([tx(origin[0]), ty(origin[1])], size * scale, colour, value),
+            Draw::Image {
+                rect,
+                tint,
+                texture,
+            } => canvas.image(
+                [tx(rect[0]), ty(rect[1]), rect[2] * scale, rect[3] * scale],
+                tint,
+                texture,
+            ),
+        }
+    }
+    for control in &mut layout.controls {
+        let [x, y, w, h] = control.rect;
+        control.rect = [tx(x), ty(y), w * scale, h * scale];
+    }
+    view.selected = view.selected.min(layout.controls.len().saturating_sub(1));
+    view.controls = layout.controls;
+    ui.set(ui::native_ui::UiCanvasSlot::Theater, Some(Arc::new(canvas)));
 }
 
-fn arm_capture(state: &mut TheaterState, paths: Vec<PathBuf>) -> Result<(), String> {
+fn arm_capture(state: &mut EditorState, paths: Vec<PathBuf>) -> Result<(), String> {
     if state.capture.is_some() {
         return Err("a screenshot is still being saved".into());
     }
@@ -1722,87 +1621,119 @@ fn arm_capture(state: &mut TheaterState, paths: Vec<PathBuf>) -> Result<(), Stri
     Ok(())
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct PreviewMedia<'w, 's> {
-    recorder: Res<'w, replay::ReplaySession>,
-    previous: Local<'s, Option<PathBuf>>,
-    played: Local<'s, Option<PathBuf>>,
-    playback: Option<Res<'w, ReplayPlayback>>,
+#[derive(Default)]
+pub struct PreviewCaptureRuntime {
+    previous: Option<PathBuf>,
+    played: Option<PathBuf>,
+    events: frame::journal::JournalCursor,
 }
 
-fn capture_previews(
-    mut state: ResMut<TheaterState>,
-    mut media: PreviewMedia,
-    active: Option<Res<net::GameActive>>,
-    console: Res<console::ConsoleState>,
-    mut events: MessageReader<console::ConsoleCommand>,
-    identity: Option<Res<frame::LaunchIdentity>>,
-    mut capture: ResMut<render::diag::capture::CaptureQueue>,
-) {
-    if let Some(clean) = state.capture.as_mut() {
-        if clean.frames_left > 0 {
-            clean.frames_left -= 1;
-        } else if !clean.queued && !console.open {
-            for path in &clean.paths {
-                if let Some(parent) = path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
+impl PreviewCaptureRuntime {
+    pub fn update(
+        theater: &mut TheaterState,
+        frame: &FrameState,
+        net: &net::NetState,
+        render: &mut render::RenderState,
+        replay: &ReplayState,
+        console: &console::ConsoleDomain,
+    ) {
+        let TheaterState {
+            editor,
+            preview_capture,
+            ..
+        } = theater;
+        preview_capture.capture(
+            editor,
+            &mut render.capture_queue,
+            console.state.open,
+            &replay.session,
+            replay.playback.as_ref(),
+            Some(&net.game_active),
+            frame.launch_identity.as_ref().map(|id| id.get()),
+            &console.command_journal,
+        );
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Explicit references replace World lookup."
+    )]
+    fn capture(
+        &mut self,
+        state: &mut EditorState,
+        capture: &mut render::diag::capture::CaptureQueue,
+        console_open: bool,
+        recorder: &replay::ReplaySession,
+        playback: Option<&replay::ReplayPlayback>,
+        active: Option<&net::GameActive>,
+        identity: Option<&frame::LaunchIdentity>,
+        events: &console::ConsoleCommandJournal,
+    ) {
+        if let Some(clean) = state.capture.as_mut() {
+            if clean.frames_left > 0 {
+                clean.frames_left -= 1;
+            } else if !clean.queued && !console_open {
+                for path in &clean.paths {
+                    if let Some(parent) = path.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    capture.push(render::diag::capture::CaptureRequest {
+                        path: path.clone(),
+                        exit_after_capture: false,
+                        any_screen: false,
+                    });
                 }
-                capture.push(render::diag::capture::CaptureRequest {
-                    path: path.clone(),
-                    exit_after_capture: false,
-                    any_screen: false,
-                });
+                clean.queued = true;
+            } else if clean.queued && capture.owed_at_exit() == (0, 0) {
+                let controls = clean.controls;
+                let hud = clean.hud;
+                state.show_controls = controls;
+                state.show_hud = hud;
+                state.capture = None;
             }
-            clean.queued = true;
-        } else if clean.queued && capture.owed_at_exit() == (0, 0) {
-            let controls = clean.controls;
-            let hud = clean.hud;
-            state.show_controls = controls;
-            state.show_hud = hud;
-            state.capture = None;
         }
-    }
-    if !console.open
-        && state.capture.is_none()
-        && let Some(playback) = media.playback.as_ref()
-        && state.active
-        && active.is_some_and(|active| active.0)
-        && media.played.as_deref() != Some(playback.path())
-    {
-        let path = playback.path().to_path_buf();
-        if !path.with_extension("png").is_file() {
-            let _ = arm_capture(&mut state, vec![path.with_extension("png")]);
-        }
-        *media.played = Some(path);
-    }
-    if media.playback.is_none() {
-        *media.played = None;
-    }
-    if let Some(recording) = media.recorder.0.as_ref() {
-        if !console.open && media.previous.as_deref() != Some(recording.path()) {
-            let path = recording.path().to_path_buf();
-            capture.push(render::diag::capture::CaptureRequest {
-                path: path.with_extension("png"),
-                exit_after_capture: false,
-                any_screen: false,
-            });
-            *media.previous = Some(path);
-        }
-    } else {
-        *media.previous = None;
-    }
-    for event in events.read() {
-        if event.name == "clip"
-            && event.args.is_empty()
-            && let Some(identity) = identity.as_ref()
+        if !console_open
+            && state.capture.is_none()
+            && let Some(playback) = playback
+            && state.active
+            && active.is_some_and(|active| active.0)
+            && self.played.as_deref() != Some(playback.path())
         {
-            let path = replay::resolve_playback_path(&identity.artifacts, "LATEST");
-            if path.is_file() {
+            let path = playback.path().to_path_buf();
+            if !path.with_extension("png").is_file() {
+                let _ = arm_capture(state, vec![path.with_extension("png")]);
+            }
+            self.played = Some(path);
+        }
+        if playback.is_none() {
+            self.played = None;
+        }
+        if let Some(recording) = recorder.0.as_ref() {
+            if !console_open && self.previous.as_deref() != Some(recording.path()) {
+                let path = recording.path().to_path_buf();
                 capture.push(render::diag::capture::CaptureRequest {
                     path: path.with_extension("png"),
                     exit_after_capture: false,
                     any_screen: false,
                 });
+                self.previous = Some(path);
+            }
+        } else {
+            self.previous = None;
+        }
+        for event in events.read(&mut self.events) {
+            if event.name == "clip"
+                && event.args.is_empty()
+                && let Some(identity) = identity
+            {
+                let path = replay::resolve_playback_path(&identity.artifacts, "LATEST");
+                if path.is_file() {
+                    capture.push(render::diag::capture::CaptureRequest {
+                        path: path.with_extension("png"),
+                        exit_after_capture: false,
+                        any_screen: false,
+                    });
+                }
             }
         }
     }

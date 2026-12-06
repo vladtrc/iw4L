@@ -5,15 +5,13 @@ use crate::assemble::drawsurf::tess::fx::FxCodeMeshPlan;
 use crate::assemble::drawsurf::tess::glass::GfxGlassMeshPlan;
 use crate::assemble::drawsurf::tess::mark::{GfxMarkMeshPlan, mark_mesh_surface_samplers};
 use crate::assemble::drawsurf::tess::particle_cloud::FxParticleCloudPlan;
-use crate::prepare::scene::world::WorldScene;
-use bevy::prelude::*;
 use dpvs_iw4::{
     pack_code_mesh_draw_surf, pack_glass_mesh_draw_surf, pack_mark_mesh_draw_surf,
     pack_particle_cloud_draw_surf,
 };
 use render_frame::{RetainedDrawItem, RetainedDrawKind};
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FxDrawLane {
     pub(crate) colour: Vec<RetainedDrawItem>,
     pub(crate) emissive: Vec<RetainedDrawItem>,
@@ -272,21 +270,13 @@ fn mix_fx_payload_revision(
     id
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct MarkLightingSource<'w, 's> {
-    mark_owners: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static crate::prepare::scene::world::WorldScriptModelInstance,
-        ),
-    >,
-    lighting: Res<'w, crate::prepare::scene::model_lighting_cache::ResolvedModelLightingTable>,
-    smodel_lighting: Option<Res<'w, crate::prepare::scene::smodel_lighting::WorldSmodelLighting>>,
+struct MarkLightingSource<'w> {
+    mark_owners: &'w render_scene::WorldScriptModelStore,
+    lighting: &'w crate::prepare::scene::model_lighting_cache::ResolvedModelLightingTable,
+    smodel_lighting: Option<&'w crate::prepare::scene::smodel_lighting::WorldSmodelLighting>,
 }
 
-impl MarkLightingSource<'_, '_> {
+impl MarkLightingSource<'_> {
     fn resolve(
         &self,
         sub_key: &mut crate::assemble::drawsurf::tess::mark::GfxMarkSubKey,
@@ -298,8 +288,8 @@ impl MarkLightingSource<'_, '_> {
             let result = self
                 .mark_owners
                 .iter()
-                .find(|(_, owner)| owner.gentity_number == Some(number))
-                .and_then(|(entity, _)| self.lighting.get(ModelLightingOwner::ScriptModel(entity)));
+                .find(|entry| entry.instance.gentity_number == Some(number))
+                .and_then(|entry| self.lighting.get(ModelLightingOwner::ScriptModel(entry.id)));
             let Some(ResolvedModelLighting::Seated {
                 handle,
                 scene_light_index,
@@ -331,7 +321,6 @@ impl MarkLightingSource<'_, '_> {
         } else if let Some(index) = sub_key.smodel {
             let handle = self
                 .smodel_lighting
-                .as_ref()
                 .and_then(|l| l.handles.get(index as usize))
                 .copied()?;
             u32::from(handle)
@@ -342,55 +331,37 @@ impl MarkLightingSource<'_, '_> {
     }
 }
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn rebuild_fx_draw_lane(
-    plans: (
-        Option<Res<FxCodeMeshPlan>>,
-        Option<Res<FxParticleCloudPlan>>,
-        Option<Res<GfxMarkMeshPlan>>,
-        Option<Res<GfxGlassMeshPlan>>,
-    ),
-    runtime: Res<crate::assemble::drawsurf::MaterialGeneration>,
-    mut lane: ResMut<FxDrawLane>,
-    mark_lighting: MarkLightingSource,
-    camera_origin: Option<Res<render_fx::FxCameraOrigin>>,
-    scene: Option<Res<WorldScene>>,
+pub(crate) fn rebuild_fx_draw_lane_into(
+    fx_state: &render_fx::RenderFxState,
+    frontend: &crate::RenderFrontendState,
+    lane: &mut FxDrawLane,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let (fx, particle_cloud, mark_mesh, glass_mesh) = plans;
-    let eye = camera_origin.map(|c| c.0).unwrap_or([0.0; 3]);
-    let glass_plan = glass_mesh.as_deref();
-    let distortion_key = scene
-        .as_deref()
+    let fx = Some(&fx_state.code_mesh_plan);
+    let particle_cloud = Some(&fx_state.particle_cloud_plan);
+    let mark_mesh = Some(&fx_state.mark_mesh_plan);
+    let glass_mesh = Some(&frontend.glass_mesh_plan);
+    let runtime = &frontend.material_generation;
+    let mark_lighting = MarkLightingSource {
+        mark_owners: &scene_state.script_models,
+        lighting: &scene_state.resolved_model_lighting,
+        smodel_lighting: frontend.world_smodel_lighting.as_ref(),
+    };
+    let eye = fx_state.camera_origin.0;
+    let glass_plan = glass_mesh;
+    let distortion_key = frontend
+        .world_scene
+        .as_ref()
         .and_then(|scene| scene.cull.as_ref())
         .and_then(|cull| cull.sort_key_distortion);
-    let lane = &mut *lane;
-    let layout = lane_layout_hash(
-        fx.as_deref(),
-        particle_cloud.as_deref(),
-        mark_mesh.as_deref(),
-        glass_mesh.as_deref(),
-    );
-    let payload = mix_fx_payload_revision(
-        fx.as_deref(),
-        particle_cloud.as_deref(),
-        mark_mesh.as_deref(),
-        glass_mesh.as_deref(),
-    );
+    let layout = lane_layout_hash(fx, particle_cloud, mark_mesh, glass_mesh);
+    let payload = mix_fx_payload_revision(fx, particle_cloud, mark_mesh, glass_mesh);
     let context = FxMembershipContext {
         generation: runtime.catalog.generation_id(),
         distortion_key,
     };
     if lane.can_overlay(layout, context)
-        && overlay_fx_lane_payload(
-            fx.as_deref(),
-            particle_cloud.as_deref(),
-            mark_mesh.as_deref(),
-            glass_mesh.as_deref(),
-            lane,
-        )
+        && overlay_fx_lane_payload(fx, particle_cloud, mark_mesh, glass_mesh, lane)
     {
         sort_fx_draw_lane(lane, eye, glass_plan);
         lane.payload_revision = payload;

@@ -1,7 +1,5 @@
 use asset_world::{ExpFog, SunFog};
-use bevy::prelude::*;
 
-#[derive(Resource)]
 pub struct FogDvars {
     pub enabled: bool,
     pub zfar: f32,
@@ -15,7 +13,7 @@ impl Default for FogDvars {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug)]
 pub struct MapFrameFog {
     pub fog: ExpFog,
     pub sliders: ExpFog,
@@ -134,23 +132,23 @@ fn exp_fog(fog: sim::ScriptFogParams) -> ExpFog {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct ScriptFogPresentation {
     applied: Option<sim::ScriptFog>,
     baseline: Option<MapFrameFog>,
 }
 
-pub(crate) fn sync_script_fog(
-    scene: Res<crate::prepare::scene::world::WorldScene>,
-    presented: Res<net::PresentedSnapshot>,
-    mut state: ResMut<ScriptFogPresentation>,
-    mut map_fog: Option<ResMut<MapFrameFog>>,
-    mut commands: Commands,
-) {
+pub fn sync_script_fog(frontend: &mut crate::RenderFrontendState, net: &net::NetState) {
+    let Some(scene) = frontend.world_scene.as_ref() else {
+        return;
+    };
     if !scene.spawned {
         return;
     }
-    let fog = presented
+    let state = &mut frontend.script_fog_presentation;
+    let map_fog = &mut frontend.map_frame_fog;
+    let fog = net
+        .presented
         .snapshot()
         .and_then(|snapshot| snapshot.meta.objectives.fog);
     if fog == state.applied {
@@ -158,29 +156,17 @@ pub(crate) fn sync_script_fog(
     }
     if let Some(fog) = fog {
         if state.applied.is_none() {
-            state.baseline = map_fog.as_deref().copied();
+            state.baseline = *map_fog;
         }
         let mut target = MapFrameFog::new(exp_fog(fog.to));
         target.previous = exp_fog(fog.from);
         target.start_ms = fog.start_ms;
         target.duration_ms = fog.duration_ms;
-        if let Some(map_fog) = map_fog.as_deref_mut() {
-            *map_fog = target;
-        } else {
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, target, frame::MatchScope::Live)
-            });
-        }
+        *map_fog = Some(target);
     } else if let Some(baseline) = state.baseline.take() {
-        if let Some(map_fog) = map_fog.as_deref_mut() {
-            *map_fog = baseline;
-        } else {
-            commands.queue(move |world: &mut World| {
-                frame::scope::insert(world, baseline, frame::MatchScope::Live)
-            });
-        }
+        *map_fog = Some(baseline);
     } else {
-        commands.remove_resource::<MapFrameFog>();
+        *map_fog = None;
     }
     state.applied = fog;
 }

@@ -12,19 +12,17 @@ fn generation_matches(snapshot: &sim::Snapshot, number: u16, generation: u32) ->
     snapshot.meta.generations.get(usize::from(number)) == Some(&generation)
 }
 
-#[derive(SystemParam)]
-pub(super) struct Inputs<'w, 's> {
-    slots: Res<'w, net::CEntitySlots>,
-    runtimes: Query<'w, 's, (&'static net::CEntity, &'static net::CEntityRuntime)>,
-    level: Res<'w, net::ClientLevel>,
-    presented: Res<'w, net::PresentedSnapshot>,
-    clock: Res<'w, net::FrameClock>,
-    xanims: Option<Res<'w, assets::PreparedXAnims>>,
-    catalog: Option<Res<'w, asset_world::MapXModelSceneCatalog>>,
-    prepared: Res<'w, crate::anim::model_materials::PreparedModelMaterials>,
+pub(super) struct Inputs<'w> {
+    slots: &'w net::CEntitySlots,
+    level: &'w net::ClientLevel,
+    presented: &'w net::PresentedSnapshot,
+    clock: &'w net::FrameClock,
+    xanims: Option<&'w assets::PreparedModelContent>,
+    catalog: Option<&'w assets::PreparedSceneModels>,
+    prepared: &'w crate::anim::model_materials::PreparedModelMaterials,
 }
 
-impl Inputs<'_, '_> {
+impl Inputs<'_> {
     fn origin(&self, gaze: &sim::ActorGaze, at_ms: i32) -> Option<Vec3> {
         let snapshot = self.presented.snapshot()?;
         if !generation_matches(snapshot, gaze.target_number, gaze.target_generation) {
@@ -38,12 +36,13 @@ impl Inputs<'_, '_> {
             origin[2] += player.view_height_current;
             origin
         } else {
-            if let Some(entity) = self.slots.entity_for_number(gaze.target_number) {
-                let (identity, runtime) = self.runtimes.get(entity).ok()?;
-                if identity.generation() != gaze.target_generation || !runtime.in_next_snap() {
+            if let Some(entry) = self.slots.get_number(gaze.target_number) {
+                if entry.identity.generation() != gaze.target_generation
+                    || !entry.runtime.in_next_snap()
+                {
                     return None;
                 }
-                runtime.pose_at(at_ms).0
+                entry.runtime.pose_at(at_ms).0
             } else {
                 gaze.target_origin?
             }
@@ -59,10 +58,22 @@ impl Inputs<'_, '_> {
 }
 
 pub(super) fn update(
-    inputs: Inputs,
-    owners: Query<(Entity, &WorldScriptModelInstance, &Transform, &Visibility)>,
-    mut persist: ResMut<ScriptModelDobjs>,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let inputs = Inputs {
+        slots: &net.centity_slots,
+        level: &net.client_level,
+        presented: &net.presented,
+        clock: &net.frame_clock,
+        xanims: assets.models.map(|t| &**t),
+        catalog: assets.scene_models.map(|t| &**t),
+        prepared: &anim.prepared_model_materials,
+    };
+    let owners = &scene.script_models;
+    let persist = &mut anim.script_model_dobjs;
     let Some(snapshot) = inputs.presented.snapshot() else {
         return;
     };
@@ -71,7 +82,7 @@ pub(super) fn update(
     {
         return;
     }
-    let Some(catalog) = inputs.catalog.as_deref() else {
+    let Some(catalog) = inputs.catalog.map(|prepared| &prepared.0) else {
         return;
     };
     let at_ms = inputs
@@ -83,7 +94,13 @@ pub(super) fn update(
         });
     let live_owners: HashSet<_> = owners
         .iter()
-        .filter_map(|(_, owner, _, _)| owner.authority_owner?.script_model().map(|id| id.to_wire()))
+        .filter_map(|entry| {
+            entry
+                .instance
+                .authority_owner?
+                .script_model()
+                .map(|id| id.to_wire())
+        })
         .collect();
     for (id, slot) in &mut persist.by_id {
         if !live_owners.contains(id) {
@@ -100,13 +117,15 @@ pub(super) fn update(
             continue;
         }
         let target = if gaze.target_is_actor {
-            actor_eye(&inputs, &owners, &mut persist, gaze)
+            actor_eye(&inputs, owners, persist, gaze)
         } else {
             inputs.origin(gaze, at_ms)
         };
         targets.insert(gaze.actor.number(), (gaze.actor, target));
     }
-    for (_, owner, transform, _) in &owners {
+    for entry in owners.iter() {
+        let owner = &entry.instance;
+        let transform = &entry.pose;
         let (Some(number), Some(id)) = (
             owner.gentity_number,
             owner.authority_owner.and_then(|owner| owner.script_model()),
@@ -117,11 +136,11 @@ pub(super) fn update(
         let id = id.to_wire();
         if wanted.is_some()
             && compose_or_reuse_script_dobj(
-                &mut persist,
+                persist,
                 id,
                 catalog,
                 &owner.dobj_state,
-                &inputs.prepared,
+                inputs.prepared,
             )
             .is_none()
         {
@@ -151,7 +170,7 @@ pub(super) fn update(
         let Ok(request) = owner.dobj_state.resolve_request(|name| {
             inputs
                 .xanims
-                .as_ref()?
+                .map(|state| &state.animations)?
                 .0
                 .clip(asset_core::FamilyId::IW4, name)
         }) else {
@@ -198,8 +217,8 @@ pub(super) fn update(
 }
 
 fn actor_eye(
-    inputs: &Inputs<'_, '_>,
-    owners: &Query<(Entity, &WorldScriptModelInstance, &Transform, &Visibility)>,
+    inputs: &Inputs<'_>,
+    owners: &WorldScriptModelStore,
     persist: &mut ScriptModelDobjs,
     gaze: &sim::ActorGaze,
 ) -> Option<Vec3> {
@@ -210,16 +229,18 @@ fn actor_eye(
     ) {
         return None;
     }
-    let (_, owner, transform, _) = owners
+    let entry = owners
         .iter()
-        .find(|(_, owner, _, _)| owner.gentity_number == Some(gaze.target_number))?;
+        .find(|entry| entry.instance.gentity_number == Some(gaze.target_number))?;
+    let owner = &entry.instance;
+    let transform = &entry.pose;
     let id = owner.authority_owner?.script_model()?.to_wire();
     compose_or_reuse_script_dobj(
         persist,
         id,
-        inputs.catalog.as_deref()?,
+        inputs.catalog.map(|prepared| &prepared.0)?,
         &owner.dobj_state,
-        &inputs.prepared,
+        inputs.prepared,
     )?;
     let slot = persist.by_id.get(&id)?;
     let request = owner
@@ -227,7 +248,7 @@ fn actor_eye(
         .resolve_request(|name| {
             inputs
                 .xanims
-                .as_ref()?
+                .map(|state| &state.animations)?
                 .0
                 .clip(asset_core::FamilyId::IW4, name)
         })

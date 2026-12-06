@@ -1,8 +1,7 @@
-use bevy::prelude::*;
 use playerstate_iw4::PlayerState;
 use sim::{ClientSnapshotMeta, MatchPhase, Tick};
 
-#[derive(Component)]
+#[derive(Clone, Debug)]
 pub struct PredictedItem {
     pub item: sim::DroppedItem,
     pub present: bool,
@@ -106,24 +105,23 @@ impl PredictionScene<'_> {
 }
 
 pub fn player_bodies(
-    entities: &Query<(&crate::CEntity, &crate::CEntityRuntime)>,
+    slots: &crate::CEntitySlots,
     snapshot: Option<&sim::Snapshot>,
 ) -> Vec<sim::bg::player_collision::PlayerBodyClip> {
-    let mut bodies: Vec<_> = entities
-        .iter()
-        .filter(|(_, runtime)| runtime.next_state.e_type == entity_iw4::ET_PLAYER)
-        .filter(|(identity, _)| {
-            identity
+    let mut bodies: Vec<_> = slots
+        .iter_entries()
+        .filter(|entry| entry.runtime.next_state.e_type == entity_iw4::ET_PLAYER)
+        .filter(|entry| {
+            entry
+                .identity
                 .client()
                 .and_then(|id| snapshot.and_then(|snapshot| snapshot.meta.for_client(id)))
                 .is_some_and(|meta| meta.lifecycle == sim::ClientLifecycle::Alive)
         })
-        .map(
-            |(identity, runtime)| sim::bg::player_collision::PlayerBodyClip {
-                entnum: identity.number(),
-                origin: runtime.next_state.tr_base,
-            },
-        )
+        .map(|entry| sim::bg::player_collision::PlayerBodyClip {
+            entnum: entry.identity.number(),
+            origin: entry.runtime.next_state.tr_base,
+        })
         .collect();
     bodies.sort_unstable_by_key(|body| body.entnum);
     bodies

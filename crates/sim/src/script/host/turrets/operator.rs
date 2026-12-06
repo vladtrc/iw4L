@@ -6,7 +6,7 @@ pub(in crate::script::host) fn toggle(
     client: ClientId,
     player: u64,
 ) {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let turret = &runtime.engine.turrets[&object];
     let mounted = turret.active_user == Some(player);
     if !mounted
@@ -42,9 +42,7 @@ pub(in crate::script::host) fn toggle(
         ps.velocity = [0.; 3];
     }
     let turret = world
-        .resource_mut::<RoundScript>()
-        .into_inner()
-        .engine
+        .round_script.engine
         .turrets
         .get_mut(&object)
         .unwrap();
@@ -68,8 +66,7 @@ pub(super) fn advance(world: &mut World, object: u64, turret: &mut Turret, now: 
         return false;
     };
     let Some(client) = world
-        .resource::<RoundScript>()
-        .player_client(player)
+        .round_script.player_client(player)
         .map(ClientId)
     else {
         return false;
@@ -90,8 +87,7 @@ pub(super) fn advance(world: &mut World, object: u64, turret: &mut Turret, now: 
     let origin = ps.origin;
     let controls = frame.client_meta(client).unwrap().controls;
     let demand = world
-        .resource::<RoundScript>()
-        .players
+        .round_script.players
         .get(&client.0)
         .is_some_and(|p| p.turret_attack_held)
         && turret.fire_enabled
@@ -143,8 +139,7 @@ pub(super) fn advance(world: &mut World, object: u64, turret: &mut Turret, now: 
     turret.firing = demand && turret.spin.at_speed();
     let firing = turret.firing;
     world
-        .resource_mut::<RoundScript>()
-        .engine
+        .round_script.engine
         .turrets
         .insert(object, turret.clone());
     if firing && let Err(error) = shoot(world, object) {

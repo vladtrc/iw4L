@@ -1,83 +1,68 @@
-use ::ui::UiDraw;
-use bevy::prelude::*;
+use frame::FrameState;
+use net::NetState;
 
-use crate::{ConsoleCommand, ConsoleLine, ConsoleSettings, ConsoleState};
+use crate::{ConsoleCommand, ConsoleDomain};
 
-use super::state_dump::StateDumpWriter;
+use super::state_dump::write_state_dump;
 
 pub(crate) fn route_ui_commands(
-    mut events: MessageReader<ConsoleCommand>,
-    mut output: (
-        ResMut<ConsoleState>,
-        Res<ConsoleSettings>,
-        ResMut<ConsoleLine>,
-    ),
-    mut ui_draw: ResMut<UiDraw>,
-    mut game_settings: ResMut<frame::GameSettings>,
-    menus: hud::MenuState<'_>,
-    dump: StateDumpWriter,
-    mut menu_requests: MessageWriter<frame::UiMenuRequest>,
+    commands: &[ConsoleCommand],
+    frame: &mut FrameState,
+    net: &NetState,
+    hud: &hud::HudState,
+    console: &mut ConsoleDomain,
 ) {
-    let (console, settings, line) = &mut output;
-    let capacity = settings.log_capacity;
-    let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
-        diag::info!(Console, "{msg}");
-        line.0 = msg.clone();
-        console.echo(msg, capacity);
-    };
+    let menus = hud.menu_state();
 
-    for cmd in events.read() {
+    for cmd in commands {
         match cmd.name.as_str() {
             "ui" => match cmd.args.as_slice() {
-                [] => echo(
-                    format!("ui = {}", if ui_draw.0 { 1 } else { 0 }),
-                    console,
-                    line,
-                ),
+                [] => console.echo_line(format!("ui = {}", if frame.ui_draw.0 { 1 } else { 0 })),
                 [value] if value == "0" || value.eq_ignore_ascii_case("off") => {
-                    ui_draw.0 = false;
-                    echo("ui 0".into(), console, line);
+                    frame.ui_draw.0 = false;
+                    console.echo_line("ui 0");
                 }
                 [value] if value == "1" || value.eq_ignore_ascii_case("on") => {
-                    ui_draw.0 = true;
-                    echo("ui 1".into(), console, line);
+                    frame.ui_draw.0 = true;
+                    console.echo_line("ui 1");
                 }
-                _ => echo("usage: ui [0|1]".into(), console, line),
+                _ => console.echo_line("usage: ui [0|1]"),
             },
 
             "thirdperson" | "cg_thirdPerson" => {
+                let current = frame.settings.get().third_person;
                 let next = match cmd.args.as_slice() {
-                    [] => Some(!game_settings.third_person),
-                    [value] if value.eq_ignore_ascii_case("toggle") => {
-                        Some(!game_settings.third_person)
-                    }
+                    [] => Some(!current),
+                    [value] if value.eq_ignore_ascii_case("toggle") => Some(!current),
                     [value] if value == "1" || value.eq_ignore_ascii_case("on") => Some(true),
                     [value] if value == "0" || value.eq_ignore_ascii_case("off") => Some(false),
                     _ => None,
                 };
                 if let Some(next) = next {
-                    game_settings.third_person = next;
-                    game_settings.touch();
-                    echo(format!("thirdperson {}", u8::from(next)), console, line);
+                    let settings = frame.settings.get_mut();
+                    settings.third_person = next;
+                    console.echo_line(format!("thirdperson {}", u8::from(next)));
                 } else {
-                    echo("usage: thirdperson [0|1|toggle]".into(), console, line);
+                    console.echo_line("usage: thirdperson [0|1|toggle]");
                 }
             }
             "togglemenu" => {
-                menu_requests.write(frame::UiMenuRequest::Toggle);
+                frame.ui_menu_request.write(frame::UiMenuRequest::Toggle);
             }
             "openmenu" | "closemenu" => match cmd.args.as_slice() {
                 [name] => {
-                    menu_requests.write(if cmd.name == "openmenu" {
+                    frame.ui_menu_request.write(if cmd.name == "openmenu" {
                         frame::UiMenuRequest::Open(name.clone())
                     } else {
                         frame::UiMenuRequest::Close(name.clone())
                     });
                 }
-                _ => echo(format!("usage: {} <menu>", cmd.name), console, line),
+                _ => console.echo_line(format!("usage: {} <menu>", cmd.name)),
             },
             "menutext" => {
-                menu_requests.write(frame::UiMenuRequest::Text(cmd.args.join(" ")));
+                frame
+                    .ui_menu_request
+                    .write(frame::UiMenuRequest::Text(cmd.args.join(" ")));
             }
             "menukey" => {
                 let key = match cmd.args.first().map(|a| a.to_ascii_lowercase()).as_deref() {
@@ -95,40 +80,29 @@ pub(crate) fn route_ui_commands(
                 };
                 match key {
                     Some(key) => {
-                        menu_requests.write(frame::UiMenuRequest::Key(key));
+                        frame.ui_menu_request.write(frame::UiMenuRequest::Key(key));
                     }
-                    None => echo(
-                        "usage: menukey escape|enter|up|down|left|right|home|end|backspace|delete"
-                            .into(),
-                        console,
-                        line,
+                    None => console.echo_line(
+                        "usage: menukey escape|enter|up|down|left|right|home|end|backspace|delete",
                     ),
                 }
             }
 
             "menu" => match parse_menu_args(&cmd.args) {
-                Err(msg) => echo(msg, console, line),
+                Err(msg) => console.echo_line(msg),
                 Ok(MenuVerb::Status) => {
-                    echo(
-                        format!(
-                            "menu: stack=[{}] focus={:?}",
-                            menus.open_names().join(","),
-                            menus.focused_item()
-                        ),
-                        console,
-                        line,
-                    );
+                    console.echo_line(format!(
+                        "menu: stack=[{}] focus={:?}",
+                        menus.open_names().join(","),
+                        menus.focused_item()
+                    ));
                 }
-                Ok(MenuVerb::Dump) => match dump.write("menu", None) {
-                    Ok(path) => echo(
-                        format!("menu dump: wrote {}", path.display()),
-                        console,
-                        line,
-                    ),
-                    Err(error) => echo(format!("menu dump: {error}"), console, line),
+                Ok(MenuVerb::Dump) => match write_state_dump(frame, net, "menu", None) {
+                    Ok(path) => console.echo_line(format!("menu dump: wrote {}", path.display())),
+                    Err(error) => console.echo_line(format!("menu dump: {error}")),
                 },
                 Ok(MenuVerb::Open(name)) => {
-                    menu_requests.write(frame::UiMenuRequest::Open(name));
+                    frame.ui_menu_request.write(frame::UiMenuRequest::Open(name));
                 }
                 Ok(MenuVerb::Nav(dir)) => {
                     let key = match dir.as_str() {
@@ -136,13 +110,17 @@ pub(crate) fn route_ui_commands(
                         "down" => frame::UiMenuKey::Down,
                         _ => continue,
                     };
-                    menu_requests.write(frame::UiMenuRequest::Key(key));
+                    frame.ui_menu_request.write(frame::UiMenuRequest::Key(key));
                 }
                 Ok(MenuVerb::Accept) => {
-                    menu_requests.write(frame::UiMenuRequest::Key(frame::UiMenuKey::Enter));
+                    frame
+                        .ui_menu_request
+                        .write(frame::UiMenuRequest::Key(frame::UiMenuKey::Enter));
                 }
                 Ok(MenuVerb::Back) => {
-                    menu_requests.write(frame::UiMenuRequest::Key(frame::UiMenuKey::Escape));
+                    frame
+                        .ui_menu_request
+                        .write(frame::UiMenuRequest::Key(frame::UiMenuKey::Escape));
                 }
             },
             _ => {}

@@ -49,3 +49,6 @@ pub use brush_pose::brush_model_pose;
 
 mod path_nodes;
 pub use path_nodes::{capture_path_nodes, capture_path_visibility};
+
+mod model_transform;
+pub use model_transform::ModelTransform;

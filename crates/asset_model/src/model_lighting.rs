@@ -1,4 +1,3 @@
-use bevy::tasks::{ComputeTaskPool, TaskPool};
 use fastfile_iw4::{GfxLightGridGeometry, GfxWorldGeometry, ZoneStream};
 use lighting_iw4::{
     GFX_STATIC_MODEL_INST_SIZE, GfxLightGridEntry, LIGHT_GRID_ATPOINT_EMPTY_PRIMARY,
@@ -1002,47 +1001,48 @@ pub fn build_smodel_lighting_samples_with_sight(
         return (Vec::new(), census);
     }
 
-    let pool = ComputeTaskPool::get_or_init(TaskPool::default);
-    let chunk_size = origins.len().div_ceil(pool.thread_num().max(1)).max(1);
+    use rayon::prelude::*;
 
-    let per_chunk = pool.scope(|scope| {
-        for chunk in origins.chunks(chunk_size) {
-            scope.spawn(async move {
-                let mut tiles = Vec::with_capacity(chunk.len());
-                let mut census = SmodelLightingCensus::default();
-                for &(authored_slot, lighting_origin) in chunk {
-                    let sight_clear =
-                        sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
-                    match sample_light_grid_with_sight(grid, lighting_origin, sight_clear) {
-                        Ok(sample) => {
-                            census.lit += 1;
-                            census.corners_needing_sight +=
-                                usize::from(sample.corners_needing_sight);
-                            census.corners_sight_suppressed +=
-                                usize::from(sample.corners_sight_suppressed);
-                            tiles.push(SmodelLightingSample {
-                                authored_slot,
-                                lighting_origin,
-                                tile_rgba: sample.tile,
-                                colors: sample.colors,
-                                packed_lighting: [
-                                    sample.compressed[0],
-                                    sample.compressed[1],
-                                    sample.compressed[2],
-                                    0xff,
-                                ],
-                                path: sample.path,
-                                lighting_sh: sample.lighting_sh,
-                                vertex_lighting: None,
-                            });
-                        }
-                        Err(reason) => census.record_block(reason),
+    let worker_count = rayon::current_num_threads().max(1);
+    let chunk_size = origins.len().div_ceil(worker_count);
+
+    let per_chunk: Vec<_> = origins
+        .par_chunks(chunk_size)
+        .map(|chunk| {
+            let mut tiles = Vec::with_capacity(chunk.len());
+            let mut census = SmodelLightingCensus::default();
+            for &(authored_slot, lighting_origin) in chunk {
+                let sight_clear =
+                    sight_clear.map(|clear| clear as &dyn Fn([f32; 3], [f32; 3]) -> bool);
+                match sample_light_grid_with_sight(grid, lighting_origin, sight_clear) {
+                    Ok(sample) => {
+                        census.lit += 1;
+                        census.corners_needing_sight +=
+                            usize::from(sample.corners_needing_sight);
+                        census.corners_sight_suppressed +=
+                            usize::from(sample.corners_sight_suppressed);
+                        tiles.push(SmodelLightingSample {
+                            authored_slot,
+                            lighting_origin,
+                            tile_rgba: sample.tile,
+                            colors: sample.colors,
+                            packed_lighting: [
+                                sample.compressed[0],
+                                sample.compressed[1],
+                                sample.compressed[2],
+                                0xff,
+                            ],
+                            path: sample.path,
+                            lighting_sh: sample.lighting_sh,
+                            vertex_lighting: None,
+                        });
                     }
+                    Err(reason) => census.record_block(reason),
                 }
-                (tiles, census)
-            });
-        }
-    });
+            }
+            (tiles, census)
+        })
+        .collect();
     let mut tiles = Vec::new();
     for (chunk_tiles, chunk_census) in per_chunk {
         tiles.extend(chunk_tiles);

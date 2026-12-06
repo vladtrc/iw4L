@@ -1,8 +1,5 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use asset_game::MenuCatalog;
-use assets::{PreparedLocalizedStrings, PreparedWeapons};
-use bevy::prelude::*;
 use hud_iw4::{
     GAME_MSG_WIN0_FADE_IN_TIME_MS, GAME_MSG_WIN0_FADE_OUT_TIME_MS, GAME_MSG_WIN0_LINE_COUNT,
     GAME_MSG_WIN0_MSG_TIME_MS, GAME_MSG_WIN0_SCROLL_TIME_MS, KILLICON_DIED, gamenotify_line,
@@ -15,7 +12,7 @@ use crate::chrome::text_width;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::font_overlay::HUD_SMALL_FONT;
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImageLoader;
+use crate::images::{HudGpuAccess, HudImageLoader};
 
 #[derive(Clone, Debug)]
 enum KillfeedLine {
@@ -72,7 +69,7 @@ struct KillIconPick {
     flip: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct KillfeedWindow {
     lines: VecDeque<KillfeedLine>,
     bold: VecDeque<(i32, String)>,
@@ -97,13 +94,6 @@ const BOLD_LINE_COUNT: usize = 3;
 const BOLD_MSG_TIME_MS: i32 = 3000;
 const BOLD_TEXT_SCALE: f32 = 0.5;
 const BOLD_Y: f32 = 100.0;
-
-#[derive(Component)]
-pub(crate) struct KillfeedRaster;
-
-pub(crate) fn spawn_killfeed(root: &mut ChildSpawnerCommands) {
-    crate::font_overlay::spawn_overlay(root, KillfeedRaster);
-}
 
 fn pick_kill_icon(
     payload: &sim::EntityEventPayload,
@@ -226,25 +216,24 @@ fn snapshot_client_name(presented: &net::PresentedSnapshot, client: i32) -> Stri
     }
 }
 
-pub(crate) fn obituary(
-    obituary: On<net::EntityObituary>,
-    mut window: ResMut<KillfeedWindow>,
-    weapons: Option<Res<PreparedWeapons>>,
-    presented: Res<net::PresentedSnapshot>,
-    clock: Res<FrameClock>,
+pub fn on_entity_obituary(
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    weapons: Option<&assets::PreparedWeapons>,
+    obituary: &net::EntityObituary,
 ) {
     if obituary.in_killcam {
         return;
     }
     let payload = obituary.event.payload;
-    let bound = weapons.as_deref().map(|weapons| weapons.bound());
+    let bound = weapons.map(|weapons| weapons.bound());
     let pick = pick_kill_icon(&payload, bound.as_ref());
-    let attacker = snapshot_client_name(&presented, payload.attacker_entity_num);
-    let victim = snapshot_client_name(&presented, payload.other_entity_num);
-    let attacker_team = snapshot_client_team(&presented, payload.attacker_entity_num);
-    let victim_team = snapshot_client_team(&presented, payload.other_entity_num);
-    let now = clock.time();
-    window.push(
+    let attacker = snapshot_client_name(&net.presented, payload.attacker_entity_num);
+    let victim = snapshot_client_name(&net.presented, payload.other_entity_num);
+    let attacker_team = snapshot_client_team(&net.presented, payload.attacker_entity_num);
+    let victim_team = snapshot_client_team(&net.presented, payload.other_entity_num);
+    let now = net.frame_clock.time();
+    hud.killfeed.push(
         KillfeedLine::Obituary {
             start_ms: now,
             end_ms: now.saturating_add(GAME_MSG_WIN0_MSG_TIME_MS),
@@ -299,27 +288,27 @@ fn text_cmd(
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct KillfeedDisplay<'w, 's> {
-    clock: Res<'w, FrameClock>,
-    notifies: MessageReader<'w, 's, net::SvcGameNotify>,
-    window: ResMut<'w, KillfeedWindow>,
+pub(crate) struct KillfeedDisplay<'w> {
+    clock: &'w FrameClock,
+    notifies: &'w frame::EventJournal<net::SvcGameNotify>,
+    notifies_cursor: &'w mut frame::JournalCursor,
+    window: &'w mut KillfeedWindow,
     hud_images: HudImageLoader<'w>,
-    pass: ResMut<'w, HudTessPass>,
+    pass: &'w mut HudTessPass,
 }
 
-impl KillfeedDisplay<'_, '_> {
+impl KillfeedDisplay<'_> {
     fn hide(&mut self) {
         self.pass.killfeed = TessJob::Hide;
     }
 
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        presentation: net::LocalPresentation,
-        catalog: Option<Res<MenuCatalog>>,
-        strings: Option<Res<PreparedLocalizedStrings>>,
-        view: Option<Res<frame::ViewSubject>>,
+        surface: &crate::surface::Hud2dSurface,
+        presentation: net::LocalPresentation<'_>,
+        catalog: Option<&assets::FrontendContent>,
+        strings: Option<&assets::SessionPresentation>,
+        view: Option<&frame::ViewSubject>,
     ) {
         if !surface.is_ready() {
             self.hide();
@@ -335,7 +324,7 @@ impl KillfeedDisplay<'_, '_> {
         }
 
         let now = self.clock.time();
-        for cmd in self.notifies.read() {
+        for cmd in self.notifies.read(self.notifies_cursor) {
             if cmd.tag == net::SVC_CHAT {
                 continue;
             }
@@ -343,7 +332,7 @@ impl KillfeedDisplay<'_, '_> {
                 continue;
             }
             let Some(template) = strings
-                .as_ref()
+                .map(|state| &state.strings)
                 .and_then(|s| crate::hudelem::resolve_hud_text(s, &cmd.key))
             else {
                 diag::warn_once!(
@@ -358,7 +347,7 @@ impl KillfeedDisplay<'_, '_> {
                 .split(sim::HUD_PRINT_ARG_SEPARATOR)
                 .map(|arg| {
                     strings
-                        .as_ref()
+                        .map(|state| &state.strings)
                         .and_then(|s| crate::hudelem::resolve_hud_text(s, arg))
                         .unwrap_or_else(|| arg.to_owned())
                 })
@@ -430,7 +419,7 @@ impl KillfeedDisplay<'_, '_> {
         };
         let dvars = snapshot.meta.script_dvars(presentation.client_id());
         let Some(item) = catalog
-            .as_ref()
+            .map(|content| &content.menus)
             .and_then(|c| c.get("hud_fullscreen"))
             .and_then(|menu| {
                 menu.items.iter().find(|item| {
@@ -447,7 +436,9 @@ impl KillfeedDisplay<'_, '_> {
             surface.scale_virtual_to_real()[1],
             item.text_scale,
         );
-        let font = catalog.as_ref().and_then(|c| c.font(font_name));
+        let font = catalog
+            .map(|content| &content.menus)
+            .and_then(|c| c.font(font_name));
         let (nscale, font_material) = match font {
             Some(def) => (
                 normalized_text_scale(def.pixel_height, item.text_scale),
@@ -644,7 +635,7 @@ impl KillfeedDisplay<'_, '_> {
             }
         }
         if let Some(def) = catalog
-            .as_ref()
+            .map(|content| &content.menus)
             .and_then(|c| c.font(HUD_SMALL_FONT))
             .filter(|_| !self.window.bold.is_empty())
         {
@@ -697,12 +688,28 @@ impl KillfeedDisplay<'_, '_> {
 }
 
 pub(crate) fn update_killfeed(
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    catalog: Option<Res<MenuCatalog>>,
-    strings: Option<Res<PreparedLocalizedStrings>>,
-    view: Option<Res<frame::ViewSubject>>,
-    mut display: KillfeedDisplay,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    display.update(surface, presentation, catalog, strings, view);
+    let mut display = KillfeedDisplay {
+        clock: &net.frame_clock,
+        notifies: &net.svc_game_notifies,
+        notifies_cursor: &mut hud.killfeed_notify_cursor,
+        window: &mut hud.killfeed,
+        hud_images: HudImageLoader {
+            cache: &mut hud.images,
+            gpu: HudGpuAccess::from_scene(scene),
+        },
+        pass: &mut hud.pass,
+    };
+    display.update(
+        &hud.surface,
+        net.local_presentation(),
+        assets.frontend,
+        assets.session,
+        Some(&frame.view_subject),
+    );
 }

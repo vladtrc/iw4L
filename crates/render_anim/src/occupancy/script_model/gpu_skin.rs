@@ -32,8 +32,8 @@ pub(super) struct Pose {
     pub gaze_pose: Option<xmodel_runtime::ActorGazePose>,
 }
 
-#[derive(Resource, Default)]
-pub(super) struct Cache {
+#[derive(Default)]
+pub(crate) struct Cache {
     geometries: HashMap<Vec<ModelKey>, Arc<Geometry>>,
 }
 
@@ -47,21 +47,21 @@ impl Cache {
     }
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "The pose inputs are the existing CPU pose contract."
-)]
-pub(super) fn pose(
-    cache: &mut Cache,
-    catalog: &asset_world::MapXModelSceneCatalog,
+pub(super) struct PrecomputedPose {
+    signature: Vec<ModelKey>,
+    palettes: Vec<Arc<[[[f32; 4]; 4]]>>,
+    gaze_pose: Option<xmodel_runtime::ActorGazePose>,
+}
+
+pub(super) fn precompute_pose(
     skels: &[&asset_model::ModelSkel],
     keys: &[&str],
     dobj: &xmodel_runtime::DObj,
     request: &xmodel_runtime::DObjPoseRequest,
     gaze: Option<(&xmodel_runtime::ActorGazePose, &[Mat4])>,
-    lod_view: Option<DObjLodView<'_>>,
+    camera_lods: &[Option<u8>],
     entries: &[dpvs_iw4::SceneEntSkinEntry],
-) -> Option<Pose> {
+) -> Option<PrecomputedPose> {
     let skin = match gaze {
         Some((_, bones)) => dobj.skin_matrices(bones),
         None => super::script_skin_matrices(dobj, request, keys)?,
@@ -70,7 +70,7 @@ pub(super) fn pose(
         .iter()
         .enumerate()
         .map(|(model, skel)| {
-            let lod = submodel_camera_lod(skel, lod_view);
+            let lod = camera_lods.get(model).copied().flatten();
             let mut flags = vec![0; skel.surface_vertex_ranges.len()];
             if let Some(lod) = lod {
                 for surface in skel.surfaces_for_lod(lod) {
@@ -100,47 +100,53 @@ pub(super) fn pose(
             }
         })
         .collect();
-    let geometry = if let Some(found) = cache.geometries.get(&signature) {
-        Arc::clone(found)
-    } else {
-        let geometry = Arc::new(build_geometry(catalog, skels, &signature)?);
-        cache.geometries.insert(signature, Arc::clone(&geometry));
-        geometry
-    };
     let palettes: Vec<_> = dobj
         .models
         .iter()
         .map(|model| {
             let end = model.base.checked_add(model.bone_count)?;
-            Some(
-                skin.get(model.base..end)?
+            let slice = skin.get(model.base..end)?;
+            Some(if slice.is_empty() {
+                Arc::from([Mat4::IDENTITY.to_cols_array_2d()])
+            } else {
+                slice
                     .iter()
                     .map(Mat4::to_cols_array_2d)
-                    .collect::<Arc<[_]>>(),
-            )
+                    .collect::<Arc<[_]>>()
+            })
         })
         .collect::<Option<_>>()?;
+    Some(PrecomputedPose {
+        signature,
+        palettes,
+        gaze_pose: gaze.map(|(pose, _)| *pose),
+    })
+}
+
+pub(super) fn finish_pose(
+    cache: &mut Cache,
+    catalog: &asset_world::MapXModelSceneCatalog,
+    skels: &[&asset_model::ModelSkel],
+    dobj: &xmodel_runtime::DObj,
+    pre: PrecomputedPose,
+) -> Option<Pose> {
+    let geometry = if let Some(found) = cache.geometries.get(&pre.signature) {
+        Arc::clone(found)
+    } else {
+        let geometry = Arc::new(build_geometry(catalog, skels, &pre.signature)?);
+        cache.geometries.insert(pre.signature, Arc::clone(&geometry));
+        geometry
+    };
     for (part, surface) in geometry.parts.iter().zip(geometry.surfaces.iter()) {
         let drawn = !surface.indices.is_empty();
         if drawn && part.shape.required_bones() > dobj.models.get(part.model)?.bone_count {
             return None;
         }
     }
-    // Storage bindings need a nonempty palette even for an entirely unskinned model.
-    let palettes = palettes
-        .into_iter()
-        .map(|palette| {
-            if palette.is_empty() {
-                Arc::from([Mat4::IDENTITY.to_cols_array_2d()])
-            } else {
-                palette
-            }
-        })
-        .collect();
     Some(Pose {
         geometry,
-        palettes,
-        gaze_pose: gaze.map(|(pose, _)| *pose),
+        palettes: pre.palettes,
+        gaze_pose: pre.gaze_pose,
     })
 }
 

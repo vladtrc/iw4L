@@ -1,17 +1,12 @@
-use bevy::prelude::*;
-use net::FrameClock;
+use glam::prelude::*;
 use render_frame::{SunEffectsFrame, angular_lerp};
 
-use super::command_context::MapSunEffects;
-use crate::prepare::scene::camera::FpvLens;
-use crate::prepare::scene::view_parms::PreparedSceneView;
-
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct SunEffectsFrameInput {
     pub frame: Option<SunEffectsFrame>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct SunEffectsCameraTrack {
     camera_key: u64,
     origin: Vec3,
@@ -20,32 +15,25 @@ pub(crate) struct SunEffectsCameraTrack {
 
 const CAMERA_CUT_ORIGIN: f32 = 512.0;
 
-#[expect(
-    clippy::type_complexity,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn publish_sun_effects_frame(
-    mut published: ResMut<SunEffectsFrameInput>,
-    mut track: ResMut<SunEffectsCameraTrack>,
-    sun: Option<Res<MapSunEffects>>,
-    prepared: Option<Res<PreparedSceneView>>,
-    clock: Option<Res<FrameClock>>,
-    cameras: Query<(Entity, &GlobalTransform), (With<Camera3d>, Without<FpvLens>)>,
+pub fn publish_sun_effects_frame(
+    frontend: &mut crate::RenderFrontendState,
+    net: &net::NetState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let Some(def) = sun.and_then(|sun| sun.def) else {
+    let published = &mut frontend.sun_effects_frame_input;
+    let track = &mut frontend.sun_effects_camera_track;
+    let Some(def) = frontend.map_sun_effects.def else {
         *published = SunEffectsFrameInput::default();
         *track = SunEffectsCameraTrack::default();
         return;
     };
-    let Some(view) = prepared.filter(|view| view.ready) else {
+    let view = &scene_state.prepared_scene_view;
+    if !view.ready {
         *published = SunEffectsFrameInput::default();
         return;
-    };
-    let (camera_key, origin) = cameras
-        .iter()
-        .next()
-        .map(|(entity, transform)| (entity.to_bits(), transform.translation()))
-        .unwrap_or((0, view.eye));
+    }
+    let clock = &net.frame_clock;
+    let (camera_key, origin) = (0, view.eye);
     let origin_delta = if track.armed {
         origin.distance(track.origin)
     } else {
@@ -72,10 +60,7 @@ pub(crate) fn publish_sun_effects_frame(
     } else {
         0.0
     };
-    let dt_ms = clock
-        .map(|clock| clock.frametime())
-        .filter(|dt| *dt > 0)
-        .unwrap_or(10);
+    let dt_ms = Some(clock.frametime()).filter(|dt| *dt > 0).unwrap_or(10);
     published.frame = Some(SunEffectsFrame {
         camera_key,
         camera_cut,

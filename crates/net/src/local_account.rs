@@ -1,7 +1,6 @@
-use bevy::prelude::Resource;
 use sim::{AccountId, AccountSnapshot, ClientId, PersistentDataError, PersistentDataStore};
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct LocalAccount {
     pub id: AccountId,
     pub key: crate::AccountKey,
@@ -33,5 +32,5 @@ impl LocalAccount {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct AccountSaveReceipt(pub Option<AccountSnapshot>);

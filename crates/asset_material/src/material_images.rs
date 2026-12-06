@@ -1,3 +1,4 @@
+use crate::TextureData;
 mod decode;
 mod disk_cache;
 mod materialization;
@@ -20,14 +21,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, RwLock};
 
-use bevy::asset::RenderAssetUsages;
-use bevy::image::{ImageAddressMode, ImageFilterMode, ImageSampler, ImageSamplerDescriptor};
-use bevy::prelude::*;
-use bevy::render::render_resource::{
+use rayon::{ThreadPool, prelude::*};
+use wgpu_types::{
     Extent3d, TextureDataOrder, TextureDimension, TextureFormat, TextureViewDescriptor,
     TextureViewDimension,
 };
-use bevy::tasks::TaskPool;
 
 use crate::progress::StageHandle;
 use crate::{AuthoredImage, ImageVariantId, MaterialDefinitions, TS_NORMAL_MAP, TS_WATER_MAP};
@@ -62,7 +60,7 @@ pub fn decode_material_color_maps(
     trees: &asset_transport::NamespaceTrees,
     catalog: &mut MaterialDefinitions,
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> Result<MaterialImageStats, String> {
     let work = requested_color_map_slots(catalog);
     let (decoded, archives) =
@@ -153,7 +151,7 @@ pub fn decode_images_for_keys(
     catalog: &mut MaterialDefinitions,
     keys: impl IntoIterator<Item = crate::MaterialKey>,
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> Result<usize, String> {
     let work = requested_keyed_image_slots(catalog, keys);
     if work.is_empty() {
@@ -246,7 +244,7 @@ pub fn decode_catalog_images_from_iwd(
     catalog: &mut MaterialDefinitions,
     images: impl IntoIterator<Item = (usize, u8)>,
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> Result<usize, String> {
     let mut seen = std::collections::BTreeSet::new();
     let mut work: Vec<ImageRequest> = Vec::new();
@@ -310,7 +308,7 @@ pub fn decode_in_zone_builtin_images(catalog: &mut MaterialDefinitions) -> usize
         let is_normal = name.contains("normal");
         let format = texture_format(mips.layout().storage, is_normal || !image.use_srgb_reads);
         let levels = mips.layout().levels;
-        let mut gpu = Image::new_uninit(
+        let mut gpu = TextureData::new_uninit(
             Extent3d {
                 width: mips.layout().width,
                 height: mips.layout().height,
@@ -318,11 +316,11 @@ pub fn decode_in_zone_builtin_images(catalog: &mut MaterialDefinitions) -> usize
             },
             TextureDimension::D2,
             format,
-            RenderAssetUsages::RENDER_WORLD,
+            false,
         );
         gpu.texture_descriptor.mip_level_count = levels;
         gpu.data = Some(mips.into_payload());
-        gpu.sampler = ImageSampler::Descriptor(sampler_from_iw4(0, levels, false));
+        gpu.sampler = Some(sampler_from_iw4(0, levels, false));
         image.decoded = Some(Arc::new(gpu));
         decoded += 1;
     }
@@ -332,7 +330,7 @@ pub fn decode_in_zone_builtin_images(catalog: &mut MaterialDefinitions) -> usize
 enum ImageOutcome {
     Decoded {
         image_index: usize,
-        /// The texels, which askers share. The `Image` around them is built
+        /// The texels, which askers share. The `TextureData` around them is built
         /// where it is placed, from `wrap`, because that is the object two
         /// askers for one archive entry cannot share.
         payload: Arc<PreparedPayload>,
@@ -358,7 +356,7 @@ fn decode_requests_from_trees(
     trees: &asset_transport::NamespaceTrees,
     work: &[ImageRequest],
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> Result<(Vec<ImageOutcome>, usize), String> {
     stage.set_total(work.len() as u64);
     let mut decoded = Vec::with_capacity(work.len());
@@ -405,7 +403,7 @@ fn decode_requests_from_trees(
 ///
 /// The pool is a parameter because the right one is the loader's, and
 /// `asset_material` cannot ask for it: the dependency runs the other way.
-/// `ComputeTaskPool` is the frame's pool, with its own thread count and its
+/// The frame compute pool is separate, with its own thread count and its
 /// own affinity; a load stage that decodes on it runs on the frame's threads
 /// and competes with the frame for them.
 fn decode_requests_in_parallel(
@@ -413,16 +411,20 @@ fn decode_requests_in_parallel(
     index: &IwdIndex,
     work: &[ImageRequest],
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> Vec<ImageOutcome> {
     if work.is_empty() {
         return Vec::new();
     }
-    let chunk_size = work.len().div_ceil(pool.thread_num().max(1)).clamp(1, 64);
+    let chunk_size = work
+        .len()
+        .div_ceil(pool.current_num_threads().max(1))
+        .clamp(1, 64);
 
-    pool.scope(|scope| {
-        for chunk in work.chunks(chunk_size) {
-            scope.spawn(async move {
+    pool.install(|| {
+        work.par_chunks(chunk_size)
+            .map(|chunk| {
+                let _alloc = diag::alloc_scope(diag::AllocTag::Images);
                 let mut out = Vec::with_capacity(chunk.len());
                 for &(image_index, request) in chunk {
                     if stage.is_canceled() {
@@ -447,8 +449,8 @@ fn decode_requests_in_parallel(
                     stage.advance(1);
                 }
                 out
-            });
-        }
+            })
+            .collect::<Vec<_>>()
     })
     .into_iter()
     .flatten()
@@ -583,7 +585,7 @@ fn prepare_payload(
     }
 }
 
-pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<Image, String> {
+pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<TextureData, String> {
     if source.map_type != 5 || source.width == 0 || source.width != source.height {
         return Err(format!("{} is not a square cubemap", source.name));
     }
@@ -642,7 +644,7 @@ pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<Image, 
         }
         level_offset += level_bytes;
     }
-    let mut image = Image::new_uninit(
+    let mut image = TextureData::new_uninit(
         Extent3d {
             width: size,
             height: size,
@@ -650,23 +652,23 @@ pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<Image, 
         },
         TextureDimension::D2,
         TextureFormat::Rgba8Unorm,
-        RenderAssetUsages::MAIN_WORLD | RenderAssetUsages::RENDER_WORLD,
+        true,
     );
     image.texture_descriptor.mip_level_count = levels;
     // `data` above is packed level by level, six faces per level.
     image.data_order = TextureDataOrder::MipMajor;
     image.texture_view_descriptor = Some(TextureViewDescriptor {
         dimension: Some(TextureViewDimension::Cube),
-        ..default()
+        ..Default::default()
     });
-    image.sampler = ImageSampler::Descriptor(ImageSamplerDescriptor {
-        address_mode_u: ImageAddressMode::ClampToEdge,
-        address_mode_v: ImageAddressMode::ClampToEdge,
-        address_mode_w: ImageAddressMode::ClampToEdge,
-        mag_filter: ImageFilterMode::Linear,
-        min_filter: ImageFilterMode::Linear,
-        mipmap_filter: ImageFilterMode::Linear,
-        ..default()
+    image.sampler = Some(wgpu_types::SamplerDescriptor {
+        address_mode_u: wgpu_types::AddressMode::ClampToEdge,
+        address_mode_v: wgpu_types::AddressMode::ClampToEdge,
+        address_mode_w: wgpu_types::AddressMode::ClampToEdge,
+        mag_filter: wgpu_types::FilterMode::Linear,
+        min_filter: wgpu_types::FilterMode::Linear,
+        mipmap_filter: wgpu_types::MipmapFilterMode::Linear,
+        ..Default::default()
     });
     image.data = Some(data);
     Ok(image)
@@ -676,7 +678,7 @@ pub fn sampler_from_iw4(
     sampler_state: u8,
     levels: u32,
     alpha_test_color: bool,
-) -> ImageSamplerDescriptor {
+) -> wgpu_types::SamplerDescriptor<Option<&'static str>> {
     let clamp_u = (sampler_state >> 5) & 1 != 0;
     let clamp_v = (sampler_state >> 6) & 1 != 0;
     let clamp_w = (sampler_state >> 7) & 1 != 0;
@@ -689,34 +691,34 @@ pub fn sampler_from_iw4(
         _ => 1,
     };
     let point = if alpha_test_color {
-        ImageFilterMode::Nearest
+        wgpu_types::FilterMode::Nearest
     } else {
-        ImageFilterMode::Linear
+        wgpu_types::FilterMode::Linear
     };
-    ImageSamplerDescriptor {
+    wgpu_types::SamplerDescriptor {
         address_mode_u: if clamp_u {
-            ImageAddressMode::ClampToEdge
+            wgpu_types::AddressMode::ClampToEdge
         } else {
-            ImageAddressMode::Repeat
+            wgpu_types::AddressMode::Repeat
         },
         address_mode_v: if clamp_v {
-            ImageAddressMode::ClampToEdge
+            wgpu_types::AddressMode::ClampToEdge
         } else {
-            ImageAddressMode::Repeat
+            wgpu_types::AddressMode::Repeat
         },
         address_mode_w: if clamp_w {
-            ImageAddressMode::ClampToEdge
+            wgpu_types::AddressMode::ClampToEdge
         } else {
-            ImageAddressMode::Repeat
+            wgpu_types::AddressMode::Repeat
         },
         mag_filter: point,
         min_filter: point,
         mipmap_filter: if alpha_test_color {
-            ImageFilterMode::Nearest
+            wgpu_types::MipmapFilterMode::Nearest
         } else if mip_map == 2 || anisotropy > 1 {
-            ImageFilterMode::Linear
+            wgpu_types::MipmapFilterMode::Linear
         } else {
-            ImageFilterMode::Nearest
+            wgpu_types::MipmapFilterMode::Nearest
         },
         anisotropy_clamp: anisotropy,
         ..Default::default()
@@ -941,7 +943,7 @@ pub fn store_image_working_set(set: ImageWorkingSet) {
         .unwrap_or_else(|poisoned| poisoned.into_inner()) = set;
 }
 
-pub fn cpu_image_census<'a>(images: impl IntoIterator<Item = &'a Image>) -> (u64, u64) {
+pub fn cpu_image_census<'a>(images: impl IntoIterator<Item = &'a TextureData>) -> (u64, u64) {
     let mut n = 0u64;
     let mut bytes = 0u64;
     for image in images {
@@ -1031,7 +1033,7 @@ pub fn decode_iwi_texture(
     sampler_state: u8,
     is_normal: bool,
     use_srgb_reads: bool,
-) -> Result<Image, String> {
+) -> Result<TextureData, String> {
     let mips = decode_iwi_mips(bytes)?;
     let wrap = WrapRecipe {
         sampler_state,
@@ -1048,7 +1050,7 @@ pub fn decode_iwi_texture_native(
     bytes: &[u8],
     sampler_state: u8,
     use_srgb_reads: bool,
-) -> Result<Image, String> {
+) -> Result<TextureData, String> {
     let mips = decode_iwi_mips_with(bytes, true)?;
     let wrap = WrapRecipe {
         sampler_state,
@@ -1061,7 +1063,7 @@ pub fn decode_iwi_texture_native(
     Ok(wrap_mips(&mips, data, wrap))
 }
 
-pub fn with_opaque_alpha(image: &Image) -> Image {
+pub fn with_opaque_alpha(image: &TextureData) -> TextureData {
     let mut image = image.clone();
     let format = image.texture_descriptor.format;
     let Some(data) = image.data.as_mut() else {
@@ -1092,7 +1094,7 @@ pub fn with_opaque_alpha(image: &Image) -> Image {
     image
 }
 
-pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> Image {
+pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> TextureData {
     let mips = DecodedMips::single(1, 1, rgba.to_vec());
     let wrap = WrapRecipe {
         sampler_state: 0,
@@ -1104,19 +1106,21 @@ pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> Image {
     wrap_mips(&mips, rgba.to_vec(), wrap)
 }
 
-pub fn decoded_image_top_level_rgba8(image: &Image) -> Result<(u32, u32, Vec<u8>), String> {
-    if image.texture_descriptor.dimension != TextureDimension::D2
-        || image.texture_descriptor.size.depth_or_array_layers != 1
-    {
+pub fn decoded_image_top_level_rgba8(image: &TextureData) -> Result<(u32, u32, Vec<u8>), String> {
+    decode_texture_top_level_rgba8(&image.texture_descriptor, image.data.as_deref())
+}
+
+pub fn decode_texture_top_level_rgba8(
+    descriptor: &wgpu_types::TextureDescriptor<Option<&str>, &[TextureFormat]>,
+    data: Option<&[u8]>,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    if descriptor.dimension != TextureDimension::D2 || descriptor.size.depth_or_array_layers != 1 {
         return Err("decoded image is not a single 2D layer".to_owned());
     }
-    let width = image.texture_descriptor.size.width;
-    let height = image.texture_descriptor.size.height;
-    let data = image
-        .data
-        .as_deref()
-        .ok_or_else(|| "decoded image has no CPU data".to_owned())?;
-    let pixels = match image.texture_descriptor.format {
+    let width = descriptor.size.width;
+    let height = descriptor.size.height;
+    let data = data.ok_or_else(|| "decoded image has no CPU data".to_owned())?;
+    let pixels = match descriptor.format {
         TextureFormat::Rgba8Unorm | TextureFormat::Rgba8UnormSrgb => {
             take_rgba(data, width, height, false, false)?
         }
@@ -1142,7 +1146,7 @@ pub fn lit_color(albedo_rgb: [f32; 3], lighting: [f32; 3]) -> [f32; 3] {
     lighting_iw4::lit_fragment_color(albedo, lighting, [0.0, 0.0, 0.0])
 }
 
-pub fn decode_iwi_cubemap_native(bytes: &[u8], srgb: bool) -> Result<Image, String> {
+pub fn decode_iwi_cubemap_native(bytes: &[u8], srgb: bool) -> Result<TextureData, String> {
     let (size, faces) = decode_iwi_cubemap(bytes)?;
     Ok(pack_material_cubemap(size, &faces, srgb))
 }
@@ -1207,7 +1211,7 @@ pub struct ImageDemandPlan {
 
 /// One image this plan has ready, and how it got it.
 ///
-/// The texels, not an image: the `Image` is built in `apply`, for the rows the
+/// The texels, not an image: the `TextureData` is built in `apply`, for the rows the
 /// merge keeps. A claim the merge drops is then a decode that was wasted and
 /// not also a copy, and two claims on one archive entry are one buffer until
 /// they are placed.
@@ -1616,7 +1620,7 @@ impl ImageDemandPlan {
         self,
         stage: &StageHandle,
         job: asset_transport::Job,
-        pool: &TaskPool,
+        pool: &ThreadPool,
     ) -> DecodedImageBatch {
         if self.demands.is_empty() {
             return DecodedImageBatch::default();
@@ -1976,7 +1980,7 @@ pub fn plan_material_color_maps(
     zone_ff: &Path,
     catalog: &mut MaterialDefinitions,
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> (MaterialImageStats, ImageDemandPlan) {
     let mut plan = ImageDemandPlan::new(zone_ff);
     let requested = requested_color_map_slots(catalog);
@@ -2013,7 +2017,7 @@ pub fn plan_material_images_for_keys(
     catalog: &mut MaterialDefinitions,
     keys: impl IntoIterator<Item = crate::MaterialKey>,
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> ImageDemandPlan {
     let mut plan = ImageDemandPlan::new(zone_ff);
     plan_images_for_keys(&mut plan, catalog, keys, stage, pool);
@@ -2025,7 +2029,7 @@ pub fn plan_images_for_keys(
     catalog: &mut MaterialDefinitions,
     keys: impl IntoIterator<Item = crate::MaterialKey>,
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> usize {
     let requested = requested_keyed_image_slots(catalog, keys);
     let inline = claim(catalog, plan, requested);
@@ -2036,7 +2040,7 @@ fn decode_inline(
     catalog: &mut MaterialDefinitions,
     work: &[ImageRequest],
     stage: &StageHandle,
-    pool: &TaskPool,
+    pool: &ThreadPool,
 ) -> MaterialImageStats {
     let mut stats = MaterialImageStats {
         requested: work.len(),

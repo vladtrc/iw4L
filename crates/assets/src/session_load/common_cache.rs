@@ -8,7 +8,7 @@ pub struct CommonKey {
     pub(super) foreign: Option<PathBuf>,
     source_revision: u64,
     collision_adapter_version: u32,
-    families: frame::AssetFamilies,
+    families: runtime_contracts::AssetFamilies,
     profile: asset_core::RuntimeProfile,
 }
 
@@ -17,7 +17,7 @@ impl CommonKey {
         zone_ff: Option<&Path>,
         runtime: Option<&Path>,
         report: &mut Vec<String>,
-        families: frame::AssetFamilies,
+        families: runtime_contracts::AssetFamilies,
         profile: asset_core::RuntimeProfile,
     ) -> Self {
         let source_revision =
@@ -49,7 +49,7 @@ impl CommonKey {
             source_revision: asset_transport::installation_revision(&games.0),
             runtime,
             foreign: None,
-            families: frame::AssetFamilies::all_installed(),
+            families: runtime_contracts::AssetFamilies::all_installed(),
             profile: asset_core::RuntimeProfile::Multiplayer,
         }
     }
@@ -90,7 +90,7 @@ pub(super) struct CommonMaterialDonor {
 
 #[derive(Clone)]
 pub(super) struct CommonProducts {
-    pub(super) campaign_hud: Option<asset_game::CampaignHudCatalog>,
+    pub(super) campaign_hud: Option<crate::CampaignHudCatalog>,
     pub(super) scripts: crate::ScriptSources,
     pub(super) material_seed: MaterialCatalog,
     pub(super) map_payloads: super::map_common_payloads::MapCommonPayloads,
@@ -164,33 +164,32 @@ impl CommonSet {
             .into_iter()
             .map(|(namespace, plan)| (namespace, plan.enqueue(&progress)))
             .collect();
-        load_pool()
-            .spawn(async move {
-                let completion = completion;
-                let keeping = &completion.0;
-                let mut kept = Vec::new();
-                for (namespace, pending) in pending {
-                    let job = pending.job;
-                    let (label, batch) = pending.join().await;
-                    let batch = batch.into_kept();
-                    keeping.retain(&batch);
-                    kept.push(KeptImages {
-                        label,
-                        namespace,
-                        batch,
-                        job,
-                    });
-                }
-                diag::info!(
-                    World,
-                    "common set: {} donor image batches kept, {} payloads ({:.1}MiB)",
-                    kept.len(),
-                    keeping.retained_payloads(),
-                    keeping.retained_bytes() as f64 / (1024.0 * 1024.0),
-                );
-                let _ = keeping.donor_images.set(Ok(kept)).await;
-            })
-            .detach();
+        spawn_load(diag::tag_future(diag::AllocTag::Images, async move {
+            let completion = completion;
+            let keeping = &completion.0;
+            let mut kept = Vec::new();
+            for (namespace, pending) in pending {
+                let job = pending.job;
+                let (label, batch) = pending.join().await;
+                let batch = batch.into_kept();
+                keeping.retain(&batch);
+                kept.push(KeptImages {
+                    label,
+                    namespace,
+                    batch,
+                    job,
+                });
+            }
+            diag::info!(
+                World,
+                "common set: {} donor image batches kept, {} payloads ({:.1}MiB)",
+                kept.len(),
+                keeping.retained_payloads(),
+                keeping.retained_bytes() as f64 / (1024.0 * 1024.0),
+            );
+            let _ = keeping.donor_images.set(Ok(kept)).await;
+        }))
+        .detach();
     }
 
     pub(super) async fn donor_images(&self) -> Result<&[KeptImages], &str> {
@@ -303,15 +302,17 @@ pub(super) async fn ensure_common(key: CommonKey) -> (Arc<CommonSet>, &'static s
                     diag::info!(World, "common set: {} replaced by {key}", previous.key);
                 }
                 let running = Arc::clone(&flight);
-                load_pool()
-                    .spawn(async move {
+                spawn_load(diag::tag_future(
+                    diag::AllocTag::CommonAssets,
+                    async move {
                         let mut guard = FlightGuard(Some(running));
                         let set = prepare_common(key).await;
                         if let Some(flight) = guard.0.take() {
                             let _ = flight.set.set(Some(set)).await;
                         }
-                    })
-                    .detach();
+                    },
+                ))
+                .detach();
                 (flight, "prepared")
             }
         }
@@ -332,6 +333,27 @@ pub struct ShellCommon {
     pub strings: LocalizeCatalog,
     pub tables: Vec<(asset_core::FamilyId, asset_game::CapturedStringTable)>,
     pub report: Vec<String>,
+}
+
+/// Kick off `prepare_common` in the background so it overlaps with synchronous
+/// startup work (such as `load_ui_menu_catalog`) before the match task starts.
+pub fn prewarm_match_common(
+    zone_ff: Option<PathBuf>,
+    common_mp: Option<PathBuf>,
+    families: runtime_contracts::AssetFamilies,
+) {
+    let mut ignored_report = Vec::new();
+    let key = CommonKey::for_match(
+        zone_ff.as_deref(),
+        common_mp.as_deref(),
+        &mut ignored_report,
+        families,
+        asset_core::RuntimeProfile::Multiplayer,
+    );
+    spawn_load(async move {
+        let _ = ensure_common(key).await;
+    })
+    .detach();
 }
 
 pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon {
@@ -410,13 +432,12 @@ pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon
 async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     let started = std::time::Instant::now();
     let progress = LoadProgress::default();
-    let pool = load_pool();
     let anchor = key.runtime.clone();
     let profile = key.profile;
     let startup_walk = {
         let anchor = anchor.clone();
         let progress = progress.clone();
-        pool.spawn(
+        spawn_load(
             async move { walk_startup_material_zones(anchor.as_ref(), &progress, profile).await },
         )
     };
@@ -424,7 +445,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         let anchor = anchor.clone();
         let progress = progress.clone();
         let enabled = key.families.clone();
-        pool.spawn(async move {
+        spawn_load(async move {
             if profile == asset_core::RuntimeProfile::Campaign {
                 return SeededCommonPrep::default();
             }
@@ -435,17 +456,38 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         let anchor = anchor.clone();
         let progress = progress.clone();
         let enabled = key.families.clone();
-        pool.spawn(async move {
+        spawn_load(async move {
             if profile == asset_core::RuntimeProfile::Campaign {
                 return SupplementalCommonProducts::default();
             }
             walk_supplemental_common(anchor.as_deref(), &progress, enabled)
         })
     };
+    let runtime_open = {
+        let anchor = anchor.clone();
+        let progress = progress.clone();
+        spawn_load(async move {
+            let path = anchor?;
+            let stage = progress.begin_scoped(StageId::CommonAssets, "runtime common", None);
+            let opened = open_zone_shared(&path);
+            finish_zone_open(stage, &opened);
+            Some((path, opened))
+        })
+    };
+    let ui_archives = spawn_load(async move {
+        let mut ui_images = asset_material::UiImageBuild::default();
+        let mut err = None;
+        if let Ok(games) = games_root()
+            && let Err(error) = ui_images.retain_archives(&games)
+        {
+            err = Some(format!("UI archives: {error}"));
+        }
+        (ui_images, err)
+    });
     let localize_walk = {
         let anchor = anchor.clone();
         let progress = progress.clone();
-        pool.spawn(async move {
+        spawn_load(diag::tag_future(diag::AllocTag::Localization, async move {
             let mut report = Vec::new();
             let strings = match anchor {
                 Some(path) => {
@@ -464,11 +506,11 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                 }
             };
             (strings, report)
-        })
+        }))
     };
     let campaign_hud_walk = {
         let anchor = anchor.clone();
-        pool.spawn(async move {
+        spawn_load(async move {
             let mut report = Vec::new();
             let catalog = if profile == asset_core::RuntimeProfile::Campaign {
                 anchor.as_deref().map(|path| {
@@ -495,7 +537,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                             Err(error) => report.push(format!("campaign HUD gap: {name}: {error}")),
                         }
                     }
-                    asset_game::CampaignHudCatalog(Arc::new(catalog))
+                    crate::CampaignHudCatalog(Arc::new(catalog))
                 })
             } else {
                 None
@@ -526,78 +568,111 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         .len()
         .saturating_sub(startup_count)
         .saturating_add(seed_reuse_mat);
-    let SupplementalCommonProducts {
-        sources: mut ordinary_sources,
-        images,
-        report,
-    } = supplemental_walk.await;
-    let ordinary_images = images;
-    let mut donor_plans = Vec::new();
-    common_report.extend(report);
 
-    // One common capture supplies both a material seed and weapon products when
-    // the requested donor path is already among the supplemental sources.
-    let mut foreign_count = 0;
-    if let Some(path) = key.foreign.as_deref() {
-        if seeded_sources.iter().any(|source| source.path == path) {
-            // This source already captured directly into the shared seed.
-        } else if let Some(source) = ordinary_sources
-            .iter_mut()
-            .find(|source| source.path.as_deref() == Some(path))
-        {
-            if let Some(census) = &mut source.census {
-                let materials = std::mem::take(&mut census.material_population);
-                foreign_count = materials.materials.len();
-                let linked = material_seed.absorb_asset_population(materials);
-                census.scene_models.remap_walk_materials(&linked);
-            }
-        } else if let Some((family, mut census)) = capture_common_zone(
-            path,
-            None,
-            "material donor common",
-            "material donor common",
-            &progress,
-            &mut common_report,
-        ) {
-            foreign_count = census.material_population.materials.len();
-            material_seed.absorb_asset_population(census.material_population);
-            common_report.extend(census.report);
-            if let Some(plan) = hold_image_plan(
-                "material donor common",
-                census.pending_images.take(),
-                load_jobs::open(JobKind::ImageDecode).namespace(family.as_str()),
-            ) {
-                donor_plans.push((family.as_str(), plan));
-            }
-        }
-    }
-    donor_plans.extend(ordinary_images);
     let mut runtime_family = None;
     let mut runtime = crate::CommonCensus::default();
-    if let Some(path) = &anchor {
-        let stage = progress.begin_scoped(StageId::CommonAssets, "runtime common", None);
-        let opened = open_zone_shared(path);
-        finish_zone_open(stage, &opened);
-        match opened {
-            Ok(image) => match lane(image.game) {
-                Some(selected) => {
-                    runtime_family = Some(image.game);
-                    // Common zones have no world assets from which to infer the match profile.
-                    runtime = selected.load_common(
-                        path,
-                        &image,
-                        key.profile,
-                        &progress,
-                        true,
-                        std::mem::take(&mut material_seed),
-                    );
-                    material_seed = std::mem::take(&mut runtime.material_population);
+    let mut foreign_count = 0;
+    let mut donor_plans = Vec::new();
+    let ordinary_sources;
+
+    if key.foreign.is_none() {
+        // No foreign material donor is needed before loading runtime common_mp,
+        // so walk runtime common_mp while supplemental donors (e.g. T6) finish in parallel.
+        if let Some((path, opened)) = runtime_open.await {
+            match opened {
+                Ok(image) => match lane(image.game) {
+                    Some(selected) => {
+                        runtime_family = Some(image.game);
+                        runtime = selected.load_common(
+                            &path,
+                            &image,
+                            key.profile,
+                            &progress,
+                            true,
+                            std::mem::take(&mut material_seed),
+                        );
+                        material_seed = std::mem::take(&mut runtime.material_population);
+                    }
+                    None => common_report
+                        .push(format!("zone lane not installed: {}", image.game.as_str())),
+                },
+                Err(error) => common_report.push(format!("common_mp models: open zone: {error}")),
+            }
+        }
+        let SupplementalCommonProducts {
+            sources,
+            images,
+            report,
+        } = supplemental_walk.await;
+        ordinary_sources = sources;
+        common_report.extend(report);
+        donor_plans.extend(images);
+    } else {
+        let SupplementalCommonProducts {
+            mut sources,
+            images,
+            report,
+        } = supplemental_walk.await;
+        common_report.extend(report);
+
+        // One common capture supplies both a material seed and weapon products when
+        // the requested donor path is already among the supplemental sources.
+        if let Some(path) = key.foreign.as_deref() {
+            if seeded_sources.iter().any(|source| source.path == path) {
+                // This source already captured directly into the shared seed.
+            } else if let Some(source) = sources
+                .iter_mut()
+                .find(|source| source.path.as_deref() == Some(path))
+            {
+                if let Some(census) = &mut source.census {
+                    let materials = std::mem::take(&mut census.material_population);
+                    foreign_count = materials.materials.len();
+                    let linked = material_seed.absorb_asset_population(materials);
+                    census.scene_models.remap_walk_materials(&linked);
                 }
-                None => {
-                    common_report.push(format!("zone lane not installed: {}", image.game.as_str()))
+            } else if let Some((family, mut census)) = capture_common_zone(
+                path,
+                None,
+                "material donor common",
+                "material donor common",
+                &progress,
+                &mut common_report,
+            ) {
+                foreign_count = census.material_population.materials.len();
+                material_seed.absorb_asset_population(census.material_population);
+                common_report.extend(census.report);
+                if let Some(plan) = hold_image_plan(
+                    "material donor common",
+                    census.pending_images.take(),
+                    load_jobs::open(JobKind::ImageDecode).namespace(family.as_str()),
+                ) {
+                    donor_plans.push((family.as_str(), plan));
                 }
-            },
-            Err(error) => common_report.push(format!("common_mp models: open zone: {error}")),
+            }
+        }
+        ordinary_sources = sources;
+        donor_plans.extend(images);
+        if let Some((path, opened)) = runtime_open.await {
+            match opened {
+                Ok(image) => match lane(image.game) {
+                    Some(selected) => {
+                        runtime_family = Some(image.game);
+                        // Common zones have no world assets from which to infer the match profile.
+                        runtime = selected.load_common(
+                            &path,
+                            &image,
+                            key.profile,
+                            &progress,
+                            true,
+                            std::mem::take(&mut material_seed),
+                        );
+                        material_seed = std::mem::take(&mut runtime.material_population);
+                    }
+                    None => common_report
+                        .push(format!("zone lane not installed: {}", image.game.as_str())),
+                },
+                Err(error) => common_report.push(format!("common_mp models: open zone: {error}")),
+            }
         }
     }
     common_report.append(&mut runtime.report);
@@ -849,13 +924,13 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         "common set: {key} prepared in {prepared_ms:.0}ms; donor images deferred until a match"
     );
 
+    let tail_started = std::time::Instant::now();
     material_seed.mark_images_common_owned();
-    let mut ui_images = asset_material::UiImageBuild::default();
-    if let Ok(games) = games_root()
-        && let Err(error) = ui_images.retain_archives(&games)
-    {
-        common_report.push(format!("UI archives: {error}"));
+    let (mut ui_images, ui_err) = ui_archives.await;
+    if let Some(err) = ui_err {
+        common_report.push(err);
     }
+    let after_archives_ms = tail_started.elapsed().as_secs_f32() * 1000.0;
     ui_images.retain_materials(&material_seed);
     for donor in &material_donors {
         ui_images.retain_materials(&donor.materials);
@@ -863,7 +938,9 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     for (family, images) in source_ui_images {
         ui_images.zone_images(family, images);
     }
+    let after_retain_ms = tail_started.elapsed().as_secs_f32() * 1000.0;
     let preview_weapons = weapons.clone().publish_for_editor();
+    let after_editor_ms = tail_started.elapsed().as_secs_f32() * 1000.0;
     for family in preview_weapons.weapon_families().families() {
         if let Some(id) = family.base
             && let Some(image) = preview_weapons.hud_icon_image_of(id)
@@ -873,6 +950,13 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         }
     }
     let (campaign_hud, hud_report) = campaign_hud_walk.await;
+    let tail_ms = tail_started.elapsed().as_secs_f32() * 1000.0;
+    diag::info!(
+        World,
+        "common set: tail total={tail_ms:.0}ms (archives={after_archives_ms:.0}ms, retain={:.0}ms, editor_weapons={:.0}ms)",
+        after_retain_ms - after_archives_ms,
+        after_editor_ms - after_retain_ms
+    );
     common_report.extend(hud_report);
     Arc::new(CommonSet {
         ui_images: ui_images.publish(),

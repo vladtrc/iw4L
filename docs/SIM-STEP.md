@@ -37,11 +37,11 @@ frames and snapshots rather than rerunning the world step.
 
 `crates/sim/src/step.rs::run_frame` calls the phases directly: time, scripts,
 actions, players, collision history, entity updates, touches, finalization and
-publication. `SimWorld` still owns a Bevy ECS world; these phases do not use an
-ECS schedule.
+publication. `SimWorld` owns plain native Rust simulation state; these phases
+do not use an ECS schedule.
 
 Humans and bots both arrive through `TickInput.cmds`.
-* **State is explicit.** `&mut SimWorld` owns the `bevy_ecs` world.
+* **State is explicit.** `&mut SimWorld` owns the authoritative simulation state directly.
 * **Time is explicit.** `tick` and `msec` arrive per call. Player commands carry
   their own timestamps; a frame can process several commands for one client,
   using each command's delta from the player's command time.

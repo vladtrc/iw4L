@@ -1,7 +1,6 @@
-use bevy_ecs::prelude::Resource;
 use std::collections::BTreeMap;
 
-#[derive(Resource, Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct LocalKeyBindings {
     commands: BTreeMap<u8, String>,
 }

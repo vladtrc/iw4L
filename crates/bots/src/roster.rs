@@ -1,4 +1,3 @@
-use bevy::prelude::Resource;
 use sim::{ClientId, LifeSequence};
 
 use crate::controller::HostController;
@@ -62,7 +61,7 @@ const BOT_NAMES: [&str; 52] = [
     "Gryphon",
 ];
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct BotAddQueue(pub Vec<BotAddRequest>);
 
 #[derive(Debug)]
@@ -118,7 +117,7 @@ impl BotAddQueue {
     }
 }
 
-#[derive(Resource, Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct BotHold(pub bool);
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -146,7 +145,7 @@ pub struct BotTpRequest {
     pub where_: BotTpWhere,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct BotTpQueue(pub Vec<BotTpRequest>);
 
 impl BotTpQueue {
@@ -159,7 +158,7 @@ impl BotTpQueue {
     }
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct BotFireQueue(pub Vec<BotTpTarget>);
 
 impl BotFireQueue {
@@ -184,7 +183,7 @@ pub struct BotSlot {
     pub side: Option<BotSide>,
 }
 
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct BotRoster {
     pub bots: Vec<BotSlot>,
     pub rules_filled: bool,

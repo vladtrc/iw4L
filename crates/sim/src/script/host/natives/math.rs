@@ -2,8 +2,8 @@ use super::super::args::{arg, float, int, kind, optional, string, vector};
 use super::super::arrays::{array_values, iteration_key, new_array};
 use super::super::tables::{table, table_lookup, table_lookup_by_row, table_search};
 use super::iw4::atoi;
-use crate::script::{ArrayKey, Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{ArrayKey, Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 
 fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
     a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -41,7 +41,7 @@ fn nearest_on_segment(a: [f32; 3], b: [f32; 3], point: [f32; 3]) -> [f32; 3] {
 }
 
 pub fn random(world: &mut World) -> u32 {
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let mut x = runtime.rng;
     x ^= x << 13;
     x ^= x >> 17;
@@ -348,8 +348,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             return Err("getarraykeys expects an array".into());
         };
         let keys: Vec<_> = world
-            .resource::<RoundScript>()
-            .arrays
+            .round_script.arrays
             .get(id)
             .ok_or("invalid array reference")?
             .keys()
@@ -374,7 +373,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         Ok(Value::LocalizedString(table_lookup_by_row(world, args)?))
     });
     registry.register(Function, "tablelookuprownum", |world, _, args| {
-        let tables = world.resource::<RoundScript>().tables.clone();
+        let tables = world.round_script.tables.clone();
         let name = string(args, 0)?;
         let column = int(args, 1)?;
         let value = string(args, 2)?;

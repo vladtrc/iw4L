@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-use bevy::prelude::*;
+use glam::prelude::*;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PosedPlayerHead {
@@ -16,7 +16,7 @@ pub struct PosedPlayer {
     pub head: PosedPlayerHead,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PosedPlayerFrame {
     players: Vec<PosedPlayer>,
 }
@@ -43,7 +43,7 @@ struct HostDObjPose {
     bones: Vec<xmodel_runtime::DObjBoneOrientation>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct HostDObjPoseFrame {
     by_dobj: HashMap<u32, HostDObjPose>,
 }
@@ -116,14 +116,14 @@ impl HostDObjPoseFrame {
 }
 
 pub fn begin_dobj_pose_frame(
-    mut dobj_poses: ResMut<HostDObjPoseFrame>,
-    mut posed_players: ResMut<PosedPlayerFrame>,
+    dobj_poses: &mut HostDObjPoseFrame,
+    posed_players: &mut PosedPlayerFrame,
 ) {
     dobj_poses.clear();
     posed_players.clear();
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ScriptModelBoltDemand {
     entnums: HashSet<u16>,
 }
@@ -146,7 +146,7 @@ impl ScriptModelBoltDemand {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ScriptModelDObjFrame {
     models: HashMap<(sim::ScriptModelId, u16), std::sync::Arc<xmodel_runtime::DObj>>,
 }

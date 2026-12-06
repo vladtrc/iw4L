@@ -1,10 +1,11 @@
-use bevy::{
-    prelude::*,
-    window::{MonitorSelection, PresentMode, PrimaryWindow},
-};
 use std::collections::BTreeMap;
 
-#[derive(Resource, Clone, Debug, Default)]
+use frame::FrameState;
+use frame::window::PresentMode;
+
+use crate::UiState;
+
+#[derive(Clone, Debug, Default)]
 pub struct BindingView {
     pub chords: BTreeMap<u32, String>,
     pub listening: Option<u32>,
@@ -20,43 +21,48 @@ impl BindingView {
     }
 }
 
-#[derive(Resource)]
 pub struct PresentModeOverride(pub PresentMode);
 
-pub(crate) fn apply_window_settings(
-    settings: Res<frame::GameSettings>,
-    present_override: Option<Res<PresentModeOverride>>,
-    mut windows: Query<&mut Window, With<PrimaryWindow>>,
-    mut applied: Local<Option<(frame::DisplayResolution, bool, PresentMode)>>,
-) {
-    let present_mode = present_override.map_or_else(
-        || {
-            if settings.vsync {
-                PresentMode::AutoVsync
-            } else {
-                PresentMode::AutoNoVsync
-            }
-        },
-        |mode| mode.0,
-    );
-    let display = (settings.resolution, settings.fullscreen, present_mode);
-    if applied.as_ref() == Some(&display) {
-        return;
+#[derive(Default)]
+pub struct WindowControlRuntime {
+    applied: Option<(frame::DisplayResolution, bool, PresentMode)>,
+}
+
+impl WindowControlRuntime {
+    pub fn apply(&mut self, frame: &mut FrameState, ui: &UiState) {
+        let settings = frame.settings.get();
+        let (resolution, fullscreen, vsync) =
+            (settings.resolution, settings.fullscreen, settings.vsync);
+        let present_mode = ui.present_mode_override.as_ref().map_or_else(
+            || {
+                if vsync {
+                    PresentMode::AutoVsync
+                } else {
+                    PresentMode::AutoNoVsync
+                }
+            },
+            |mode| mode.0,
+        );
+        let display = (resolution, fullscreen, present_mode);
+        if self.applied.as_ref() == Some(&display) {
+            return;
+        }
+        let Some(runtime) = frame.window.as_mut() else {
+            return;
+        };
+        let window = &mut runtime.window;
+        // Fullscreen covers the display; there the resolution sets the render size.
+        if !fullscreen {
+            window
+                .resolution
+                .set_physical_resolution(resolution.width, resolution.height);
+        }
+        window.mode = if fullscreen {
+            frame::window::WindowMode::BorderlessFullscreen
+        } else {
+            frame::window::WindowMode::Windowed
+        };
+        window.present_mode = present_mode;
+        self.applied = Some(display);
     }
-    let Ok(mut window) = windows.single_mut() else {
-        return;
-    };
-    // Fullscreen covers the display; there the resolution sets the render size.
-    if !settings.fullscreen {
-        window
-            .resolution
-            .set_physical_resolution(settings.resolution.width, settings.resolution.height);
-    }
-    window.mode = if settings.fullscreen {
-        bevy::window::WindowMode::BorderlessFullscreen(MonitorSelection::Current)
-    } else {
-        bevy::window::WindowMode::Windowed
-    };
-    window.present_mode = present_mode;
-    *applied = Some(display);
 }

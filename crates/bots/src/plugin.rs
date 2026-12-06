@@ -1,11 +1,7 @@
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
-use bevy::tasks::{Task, futures_lite::future};
-use frame::ScopeApp;
-use net::{
-    AUTHORITY_MS, AuthorityClock, AuthorityWorld, ClientActionInbox, ClientCommandInbox,
-    LocalPresentClient, ReliableEventHub, authority_should_tick, look_angles_from_degrees,
-};
+use async_task::Task;
+use frame::{FrameState, RuntimeRole};
+use futures_lite::future;
+use net::{AUTHORITY_MS, NetState, look_angles_from_degrees};
 use sim::{ClientAction, ClientLifecycle, SimWorld, Tick};
 
 use crate::nav::{self, NAV_HULL, NAV_SCHEMA, NavGraph};
@@ -15,77 +11,88 @@ use crate::roster::{
     default_class_index,
 };
 use crate::sensor;
-use frame::{AuthoritySet, BotNavigationReady, ClientSet, RuntimeRole};
 
 const VIEW_PITCH_DOWN: f32 = 85.0;
 const TRACE_QUOTA: u32 = 96;
 const ASTAR_QUOTA: u32 = 2048;
-#[derive(Resource, Default)]
+
+#[derive(Default)]
 struct BotNav {
     graph: NavGraph,
     pending: Option<(u64, Task<NavGraph>, Option<asset_transport::StageHandle>)>,
 }
 
-pub struct BotsPlugin;
+#[derive(Default)]
+pub struct BotsState {
+    pub roster: BotRoster,
+    pub add_queue: BotAddQueue,
+    pub hold: BotHold,
+    pub tp_queue: BotTpQueue,
+    pub fire_queue: BotFireQueue,
+    nav: BotNav,
+}
 
-impl Plugin for BotsPlugin {
-    fn build(&self, app: &mut App) {
-        app.scoped::<BotRoster>(frame::MatchScope::Live)
-            .init_resource::<BotAddQueue>()
-            .init_resource::<BotHold>()
-            .init_resource::<BotTpQueue>()
-            .init_resource::<BotFireQueue>()
-            .scoped::<BotNav>(frame::MatchScope::Live)
-            .scoped::<BotNavigationReady>(frame::MatchScope::Live)
-            .add_systems(
-                PreUpdate,
-                (
-                    fill_bots_from_rules.in_set(frame::InMatch),
-                    drain_bot_add_queue.in_set(frame::InMatch),
-                    evict_bots_claiming_local_client.in_set(frame::InMatch),
-                    boot_bots.in_set(frame::InMatch),
-                    apply_bot_tp.in_set(frame::InMatch),
-                )
-                    .chain()
-                    .after(ClientSet::Load)
-                    .before(ClientSet::Receive),
-            )
-            .add_systems(
-                PreUpdate,
-                (prepare_navigation.in_set(frame::InMatch))
-                    .chain()
-                    .in_set(ClientSet::Load),
-            )
-            .add_systems(
-                FixedUpdate,
-                (
-                    evict_bots_claiming_local_client.in_set(frame::InMatch),
-                    think_bots.in_set(frame::InMatch),
-                )
-                    .chain()
-                    .in_set(AuthoritySet::Ingress)
-                    .run_if(authority_should_tick),
-            );
+impl BotsState {
+    pub fn exit_match_scope(&mut self) {
+        self.roster = BotRoster::default();
+        self.nav = BotNav::default();
     }
 }
 
-fn fill_bots_from_rules(
-    mut roster: ResMut<BotRoster>,
-    mut queue: ResMut<BotAddQueue>,
-    installed: Option<Res<State<frame::MatchScope>>>,
-    rules: Option<Res<frame::HostMatchRules>>,
-    world: Option<Res<AuthorityWorld>>,
+pub struct BotsPlugin;
+
+impl BotsPlugin {
+    pub fn init() -> BotsState {
+        BotsState::default()
+    }
+}
+
+pub fn pre_update_prepare_navigation(
+    frame: &mut FrameState,
+    net: &NetState,
+    bots: &mut BotsState,
+    load: Option<&assets::LoadRuntime>,
 ) {
-    if roster.rules_filled
-        || !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live)
-    {
+    if !frame.in_match() {
         return;
     }
-    let Some(world) = world else {
+    prepare_navigation(frame, net, bots, load);
+}
+
+pub fn pre_update_fill_and_add(frame: &FrameState, net: &NetState, bots: &mut BotsState) {
+    if !frame.in_match() {
+        return;
+    }
+    fill_bots_from_rules(frame, net, bots);
+    drain_bot_add_queue(net, bots);
+}
+
+pub fn pre_update_boot_and_tp(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
+    if !frame.in_match() {
+        return;
+    }
+    evict_bots_claiming_local_client(&mut bots.roster, net.local_present_client.0);
+    boot_bots(frame, net, bots);
+    apply_bot_tp(net, bots);
+}
+
+pub fn fixed_think(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
+    if !net::authority_should_tick(frame, net) || !frame.in_match() {
+        return;
+    }
+    evict_bots_claiming_local_client(&mut bots.roster, net.local_present_client.0);
+    think_bots(net, bots);
+}
+
+fn fill_bots_from_rules(frame: &FrameState, net: &NetState, bots: &mut BotsState) {
+    if bots.roster.rules_filled || frame.lifecycle.scope != frame::MatchScope::Live {
+        return;
+    }
+    let Some(world) = net.authority_world.as_ref() else {
         return;
     };
-    roster.rules_filled = true;
-    let Some(rules) = rules else {
+    bots.roster.rules_filled = true;
+    let Some(rules) = frame.host_match_rules.as_ref() else {
         return;
     };
     let count = |dvar: &str| {
@@ -102,8 +109,8 @@ fn fill_bots_from_rules(
     } else {
         count(sim::FRIENDLY_BOTS_DVAR)
     };
-    queue.push_side(enemies, crate::BotSide::Enemy);
-    queue.push_side(friends, crate::BotSide::Friendly);
+    bots.add_queue.push_side(enemies, crate::BotSide::Enemy);
+    bots.add_queue.push_side(friends, crate::BotSide::Friendly);
     if enemies > 0 || friends > 0 {
         diag::info!(
             Sim,
@@ -112,27 +119,23 @@ fn fill_bots_from_rules(
     }
 }
 
-fn drain_bot_add_queue(
-    mut queue: ResMut<BotAddQueue>,
-    mut roster: ResMut<BotRoster>,
-    local: Res<LocalPresentClient>,
-    world: Option<Res<AuthorityWorld>>,
-    hub: Option<Res<net::UdpAuthorityHub>>,
-) {
-    let requests = queue.drain();
+fn drain_bot_add_queue(net: &NetState, bots: &mut BotsState) {
+    let requests = bots.add_queue.drain();
     if requests.is_empty() {
         return;
     }
-    let mut taken = vec![local.0];
-    if let Some(world) = world.as_ref() {
+    let mut taken = vec![net.local_present_client.0];
+    if let Some(world) = net.authority_world.as_ref() {
         taken.extend(world.0.clients_scoreboard().into_iter().map(|(id, _)| id));
     }
-    if let Some(hub) = hub.as_ref() {
+    if let Some(hub) = net.udp_authority_hub.as_ref() {
         taken.extend(hub.connections.clients().map(sim::ClientId));
     }
     for request in requests {
         let count = request.count;
-        let added = roster.add_bots(count, &taken, request.dummy, request.side);
+        let added = bots
+            .roster
+            .add_bots(count, &taken, request.dummy, request.side);
         if added.len() < count as usize {
             diag::warn!(
                 Sim,
@@ -149,42 +152,33 @@ fn drain_bot_add_queue(
     }
 }
 
-// The link hands the local player its real id during signon, which can land
-// after a bot was already minted. A slot holding that id would make `is_bot`
-// claim the player, so retire it — loudly, because by then it is a bug.
-fn evict_bots_claiming_local_client(mut roster: ResMut<BotRoster>, local: Res<LocalPresentClient>) {
-    if !roster.is_bot(local.0) {
+fn evict_bots_claiming_local_client(roster: &mut BotRoster, local: sim::ClientId) {
+    if !roster.is_bot(local) {
         return;
     }
-    roster.bots.retain(|bot| bot.id != local.0);
+    roster.bots.retain(|bot| bot.id != local);
     diag::warn!(
         Sim,
         "bots: retired the slot on client {} — that id is the local player",
-        local.0.0
+        local.0
     );
 }
 
-fn boot_bots(
-    mut roster: ResMut<BotRoster>,
-    mut actions: ResMut<ClientActionInbox>,
-    installed: Option<Res<State<frame::MatchScope>>>,
-    world: Option<ResMut<AuthorityWorld>>,
-    local: Res<LocalPresentClient>,
-) {
-    let Some(mut world) = world else {
+fn boot_bots(frame: &FrameState, net: &mut NetState, bots: &mut BotsState) {
+    let Some(world) = net.authority_world.as_mut() else {
         return;
     };
-    if !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live) {
+    if frame.lifecycle.scope != frame::MatchScope::Live {
         return;
     }
-    let seed = roster.seed;
+    let seed = bots.roster.seed;
     let team_based = world.0.game_mode_kind() != gamemode_iw4::GameModeKind::FreeForAll;
-    let local_team = match world.0.client_state_team(local.0) {
+    let local_team = match world.0.client_state_team(net.local_present_client.0) {
         Some(entity_iw4::TEAM_AXIS) => Some(("axis", "allies")),
         Some(entity_iw4::TEAM_ALLIES) => Some(("allies", "axis")),
         _ => None,
     };
-    for bot in &mut roster.bots {
+    for bot in &mut bots.roster.bots {
         if bot.joined {
             continue;
         }
@@ -215,20 +209,21 @@ fn boot_bots(
         }
         let index = default_class_index(seed, bot.id, bot.class_picks);
         let queued = [
-            actions.push(bot.id, ClientAction::JoinMatch),
+            net.action_inbox.push(bot.id, ClientAction::JoinMatch),
             team.map_or(Ok(()), |team| {
                 match (
                     sim::menu_response_field(sim::TEAM_MENU),
                     sim::menu_response_field(team),
                 ) {
-                    (Some(menu), Some(response)) => {
-                        actions.push(bot.id, ClientAction::MenuResponse { menu, response })
-                    }
+                    (Some(menu), Some(response)) => net
+                        .action_inbox
+                        .push(bot.id, ClientAction::MenuResponse { menu, response }),
                     _ => Ok(()),
                 }
             }),
-            actions.push(bot.id, ClientAction::ChooseDefaultClass { index }),
-            actions.push(
+            net.action_inbox
+                .push(bot.id, ClientAction::ChooseDefaultClass { index }),
+            net.action_inbox.push(
                 bot.id,
                 ClientAction::SetName {
                     name: entity_iw4::pack_client_state_name(bot.name),
@@ -251,38 +246,33 @@ fn boot_bots(
     }
 }
 
-fn apply_bot_tp(
-    mut queue: ResMut<BotTpQueue>,
-    roster: Res<BotRoster>,
-    mut actions: ResMut<ClientActionInbox>,
-    world: Option<Res<AuthorityWorld>>,
-    local: Res<LocalPresentClient>,
-) {
-    let requests = queue.drain();
+fn apply_bot_tp(net: &mut NetState, bots: &mut BotsState) {
+    let requests = bots.tp_queue.drain();
     if requests.is_empty() {
         return;
     }
-    let Some(world) = world else {
+    let Some(world) = net.authority_world.as_ref() else {
         return;
     };
+    let local = net.local_present_client.0;
     let snapshot = world.0.snapshot(Tick(0));
     let local_ps = snapshot
         .meta
-        .for_client(local.0)
+        .for_client(local)
         .is_some_and(|m| m.lifecycle == ClientLifecycle::Alive)
         .then(|| {
             snapshot
                 .players
                 .iter()
-                .find(|(id, _)| *id == local.0)
+                .find(|(id, _)| *id == local)
                 .map(|(_, ps)| ps)
         })
         .flatten();
     for request in requests {
         let ids: Vec<sim::ClientId> = match request.target {
-            BotTpTarget::All => roster.bots.iter().map(|b| b.id).collect(),
+            BotTpTarget::All => bots.roster.bots.iter().map(|b| b.id).collect(),
             BotTpTarget::Id(id) => {
-                if roster.is_bot(id) {
+                if bots.roster.is_bot(id) {
                     vec![id]
                 } else {
                     diag::warn!(Sim, "bots: tp skipped — client {} is not a bot", id.0);
@@ -317,7 +307,10 @@ fn apply_bot_tp(
                     (origin, aim_viewangles(origin, ps.origin))
                 }
             };
-            if let Err(error) = actions.push(id, ClientAction::Move { origin, angles }) {
+            if let Err(error) = net
+                .action_inbox
+                .push(id, ClientAction::Move { origin, angles })
+            {
                 diag::warn!(Sim, "bots: tp client={} not queued — {error}", id.0);
                 continue;
             }
@@ -333,42 +326,30 @@ fn apply_bot_tp(
     }
 }
 
-#[derive(SystemParam)]
-struct ThinkBots<'w> {
-    clock: Res<'w, AuthorityClock>,
-    world: ResMut<'w, AuthorityWorld>,
-    nav: Res<'w, BotNav>,
-    roster: ResMut<'w, BotRoster>,
-    cmds: ResMut<'w, ClientCommandInbox>,
-    actions: ResMut<'w, ClientActionInbox>,
-    hold: Res<'w, BotHold>,
-    fire: ResMut<'w, BotFireQueue>,
-    reliable: ResMut<'w, ReliableEventHub>,
-}
-
-fn think_bots(mut p: ThinkBots) {
-    // A bot has no client reading its reliable channel to ack it, so nothing
-    // else ever drains it — leave this out and match broadcasts (deaths, hit
-    // markers, ...) overflow the queue and the bot gets retired as if its
-    // connection had died.
-    for bot in &p.roster.bots {
-        p.reliable.ack_all(bot.id);
+fn think_bots(net: &mut NetState, bots: &mut BotsState) {
+    for bot in &bots.roster.bots {
+        net.reliable_hub.ack_all(bot.id);
     }
-    if p.roster.bots.is_empty() {
-        p.fire.drain();
+    if bots.roster.bots.is_empty() {
+        bots.fire_queue.drain();
         return;
     }
+    let Some(world) = net.authority_world.as_mut() else {
+        return;
+    };
 
-    let snapshot = p.world.0.snapshot(Tick(p.clock.tick.saturating_sub(1)));
-    let fires = p.fire.drain();
+    let snapshot = world
+        .0
+        .snapshot(Tick(net.authority_clock.tick.saturating_sub(1)));
+    let fires = bots.fire_queue.drain();
     let mut budget = TraceBudget::new(TRACE_QUOTA);
     let mut astar = ASTAR_QUOTA;
-    let count = p.roster.bots.len();
-    let start = (p.clock.tick as usize / 2) % count.max(1);
-    let seed = p.roster.seed;
+    let count = bots.roster.bots.len();
+    let start = (net.authority_clock.tick as usize / 2) % count.max(1);
+    let seed = bots.roster.seed;
     for offset in 0..count {
-        let bot = &mut p.roster.bots[(start + offset) % count];
-        if p.world.0.input_program_owns(bot.id) {
+        let bot = &mut bots.roster.bots[(start + offset) % count];
+        if world.0.input_program_owns(bot.id) {
             continue;
         }
         let Some(meta) = snapshot.meta.for_client(bot.id) else {
@@ -383,8 +364,8 @@ fn think_bots(mut p: ThinkBots) {
         if bot.class_picked_in != Some(meta.life_sequence) {
             bot.class_picked_in = Some(meta.life_sequence);
             let index = default_class_index(seed, bot.id, bot.class_picks);
-            match p
-                .actions
+            match net
+                .action_inbox
                 .push(bot.id, ClientAction::ChooseDefaultClass { index })
             {
                 Ok(()) => bot.class_picks += 1,
@@ -395,12 +376,12 @@ fn think_bots(mut p: ThinkBots) {
                 ),
             }
         }
-        let mut cmd = if p.hold.0 || bot.brain.is_none() {
+        let mut cmd = if bots.hold.0 || bot.brain.is_none() {
             let Some((_, ps)) = snapshot.players.iter().find(|(id, _)| *id == bot.id) else {
                 continue;
             };
             playerstate_iw4::UserCmd {
-                server_time: p.clock.time_ms,
+                server_time: net.authority_clock.time_ms,
                 angles: look_angles_from_degrees(std::array::from_fn(|axis| {
                     ps.viewangles[axis] - ps.delta_angles[axis]
                 })),
@@ -409,7 +390,7 @@ fn think_bots(mut p: ThinkBots) {
                 ..playerstate_iw4::UserCmd::default()
             }
         } else if let Some(brain) = bot.brain.as_mut() {
-            let mut queried = Budgeted::new(&mut p.world.0, &mut budget);
+            let mut queried = Budgeted::new(&mut world.0, &mut budget);
             let Some(obs) =
                 sensor::observe_focused(&snapshot, bot.id, &mut queried, brain.focus_target())
             else {
@@ -418,11 +399,11 @@ fn think_bots(mut p: ThinkBots) {
             let mut cmd = brain.drive_nav(
                 &obs,
                 &mut queried,
-                Some(&p.nav.graph),
+                Some(&bots.nav.graph),
                 &mut astar,
                 AUTHORITY_MS,
             );
-            cmd.server_time = p.clock.time_ms;
+            cmd.server_time = net.authority_clock.time_ms;
             cmd
         } else {
             continue;
@@ -433,31 +414,33 @@ fn think_bots(mut p: ThinkBots) {
         }) {
             cmd.buttons |= playerstate_iw4::buttons::ATTACK;
         }
-        p.cmds.push(bot.id, None, cmd, None);
+        net.cmd_inbox.push(bot.id, None, cmd, None);
     }
 }
 
 fn prepare_navigation(
-    world: Option<Res<AuthorityWorld>>,
-    installed: Option<Res<State<frame::MatchScope>>>,
-    role: Res<RuntimeRole>,
-    mut nav: ResMut<BotNav>,
-    mut ready: ResMut<BotNavigationReady>,
-    load: Option<Res<assets::MapLoadProcess>>,
+    frame: &mut FrameState,
+    net: &NetState,
+    bots: &mut BotsState,
+    load: Option<&assets::LoadRuntime>,
 ) {
-    ready.0 = frame::WorldReadiness::new(frame::ReadinessState::Pending);
-    if !matches!(*role, RuntimeRole::Listen | RuntimeRole::Dedicated) {
-        ready.0.state = frame::ReadinessState::Ready;
+    frame.bot_navigation_ready.0 = frame::WorldReadiness::new(frame::ReadinessState::Pending);
+    if !matches!(frame.role, RuntimeRole::Listen | RuntimeRole::Dedicated) {
+        frame.bot_navigation_ready.0.state = frame::ReadinessState::Ready;
         return;
     }
-    if !installed.is_some_and(|installed| *installed.get() == frame::MatchScope::Live) {
+    if frame.lifecycle.scope != frame::MatchScope::Live {
         return;
     }
-    let Some(world) = world else {
+    let Some(world) = net.authority_world.as_ref() else {
         return;
     };
-    if refresh_nav(&world.0, &mut nav, load.as_deref()) {
-        ready.0.state = frame::ReadinessState::Ready;
+    if refresh_nav(
+        &world.0,
+        &mut bots.nav,
+        load.and_then(|state| state.process.as_ref()),
+    ) {
+        frame.bot_navigation_ready.0.state = frame::ReadinessState::Ready;
     }
 }
 
@@ -518,7 +501,7 @@ fn refresh_nav(world: &SimWorld, nav: &mut BotNav, load: Option<&assets::MapLoad
     let generation = nav.graph.generation.wrapping_add(1);
     nav.pending = Some((
         digest,
-        assets::load_pool().spawn(async move {
+        assets::spawn_load(diag::tag_future(diag::AllocTag::Navigation, async move {
             let mut graph = navigation_for(&collision, bounds, &seeds, digest);
             if let Some(atlas) = &atlas {
                 for (world_id, world) in atlas.worlds.iter().enumerate().skip(1) {
@@ -562,7 +545,7 @@ fn refresh_nav(world: &SimWorld, nav: &mut BotNav, load: Option<&assets::MapLoad
             }
             graph.generation = generation;
             graph
-        }),
+        })),
         stage,
     ));
     false

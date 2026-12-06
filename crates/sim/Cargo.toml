@@ -10,7 +10,6 @@ input_iw4.workspace = true
 indexmap = "2.14.0"
 asset_core.workspace = true
 structured_data_iw4.workspace = true
-bevy_ecs.workspace = true
 sha2.workspace = true
 diag.workspace = true
 playerstate_iw4.workspace = true

@@ -4,7 +4,7 @@ use super::{
     natives::engine::entity_id,
 };
 use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use std::sync::Arc;
 use xmodel_runtime::{
     XAnimNodeId, XAnimNodeKind, XAnimSyncTree, XAnimTreeDefinition, XAnimTreeRuntime,
@@ -123,8 +123,7 @@ fn receiver(world: &World, value: &Value) -> Result<u64, String> {
 }
 fn animator(world: &World, id: u64) -> Result<&Animator, String> {
     world
-        .resource::<RoundScript>()
-        .animators
+        .round_script.animators
         .get(&id)
         .ok_or_else(|| "entity has no animation tree".into())
 }
@@ -333,8 +332,8 @@ fn set_anim(
         return Err("flagged animation weight must be positive".into());
     }
     let weight = anim_iw4::sanitize_goal_weight(weight, i32::from(flagged), 0);
-    let mut runtime = world.resource_mut::<RoundScript>();
-    model(&mut runtime, id)?;
+    let runtime = &mut world.round_script;
+    model(runtime, id)?;
     let anim = runtime
         .animators
         .get_mut(&id)
@@ -415,7 +414,7 @@ mod notifies;
 pub(crate) use notifies::advance;
 
 fn publish_trees(world: &mut World, changed_actors_only: bool) {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if (changed_actors_only && runtime.actors.values().all(|actor| !actor.tree_changed))
         || (!changed_actors_only && runtime.actors.is_empty() && runtime.animators.is_empty())
     {
@@ -460,7 +459,7 @@ fn publish_trees(world: &mut World, changed_actors_only: bool) {
             applied.push(id);
         }
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     for id in applied {
         if let Some(actor) = runtime.actors.get_mut(&id) {
             actor.tree_changed = false;
@@ -492,7 +491,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let Value::AnimationTree(name) = arg(args, 0)? else {
             return Err("argument is not an animation tree".into());
         };
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         if runtime.entities[&id].kind == EntityKind::Player
             || runtime
                 .actors
@@ -513,7 +512,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         {
             return Ok(Value::Undefined);
         }
-        scripted::clear_motion(&mut runtime, id);
+        scripted::clear_motion(runtime, id);
         runtime.animators.insert(id, Animator::new(name, data));
         if let Some(actor) = runtime.actors.get_mut(&id) {
             actor.tree_changed = true;
@@ -523,7 +522,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "stopuseanimtree", |world, receiver_value, _| {
         let id = receiver(world, receiver_value)?;
         let presence = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             if runtime.entities[&id].kind == EntityKind::Player
                 || runtime
                     .actors
@@ -566,7 +565,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         if !(0.0..=1.0).contains(&time) {
             return Err("animation time must be between zero and one".into());
         }
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let anim = runtime
             .animators
             .get_mut(&id)
@@ -595,7 +594,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         if !blend.is_finite() || blend < 0.0 {
             return Err("animation blend time must be finite and nonnegative".into());
         }
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let anim = runtime
             .animators
             .get_mut(&id)

@@ -1,24 +1,25 @@
-use bevy::prelude::*;
-
-use super::view_parms::PreparedSceneView;
-use super::world::{MapDirPrimaryLight, WorldScene, cell_caster_bits};
+use super::world::cell_caster_bits;
 use crate::assemble::drawsurf::SunShadowUnmatchedLights;
 
 const SUN_DIR_MATCH_DOT: f32 = 0.9999;
 
 pub fn update_active_sun_stage(
-    scene: Option<ResMut<WorldScene>>,
-    prepared: Res<PreparedSceneView>,
-    dir_light: Option<ResMut<MapDirPrimaryLight>>,
-    mut unmatched: ResMut<SunShadowUnmatchedLights>,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let Some(mut scene) = scene.filter(|scene| !scene.sun_stages.is_empty()) else {
+    let prepared = &scene_state.prepared_scene_view;
+    let unmatched = &mut frontend.sun_shadow_unmatched_lights;
+    let Some(scene) = frontend
+        .world_scene
+        .as_mut()
+        .filter(|scene| !scene.sun_stages.is_empty())
+    else {
         if *unmatched != SunShadowUnmatchedLights::default() {
             *unmatched = SunShadowUnmatchedLights::default();
         }
         return;
     };
-    let Some(mut dir_light) = dir_light else {
+    let Some(dir_light) = frontend.map_dir_primary_light.as_mut() else {
         return;
     };
     if !prepared.ready {

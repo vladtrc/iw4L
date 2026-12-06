@@ -1,8 +1,6 @@
-use bevy::platform::collections::HashSet;
-use frame::ScopeApp;
+use frame::collections::HashSet;
 
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
+use glam::prelude::*;
 use dpvs_iw4::{
     Bounds, DpvsPlanes, GFX_CFG_ENT_COUNT, dyn_brush_scene_list_admits, dyn_ent_in_cell,
     filter_bmodel_into_cells, filter_dyn_ent_into_cells, msb_iter, scene_ent_cell_bits_len,
@@ -19,18 +17,15 @@ use crate::adapters::anim::dyn_ent::{
     relink_dyn_ent_primary_lights,
 };
 use crate::prepare::scene::cull::{
-    DpvsFrameStats, append_bmodel_colour_span, draw_item_rebinds, refresh_draw_items_id,
+    append_bmodel_colour_span, draw_item_rebinds, refresh_draw_items_id,
 };
-use crate::prepare::scene::gfx_scene::HostGfxScene;
-use crate::prepare::scene::smodel_geom_cache::FrontendWorkerCmds;
-use crate::prepare::scene::world::WorldScene;
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DynEntBrushCellBits {
     pub membership: DynEntCellBits,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SceneEntCellBits {
     pub cell_count: usize,
     pub bits: Vec<u32>,
@@ -57,56 +52,41 @@ impl SceneEntCellBits {
     }
 }
 
-pub fn register_dyn_ent_brush_systems(app: &mut App) {
-    app.scoped::<DynEntBrushCellBits>(frame::MatchScope::Live)
-        .scoped::<DynEntBrushPrimaryLightVis>(frame::MatchScope::Live)
-        .scoped::<SceneEntCellBits>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            (
-                link_dyn_ent_brush_cells.in_set(frame::InMatch),
-                exec_cell_dyn_brush_cmds
-                    .in_set(frame::InMatch)
-                    .after(link_dyn_ent_brush_cells)
-                    .after(crate::prepare::scene::gfx_scene::occupy_script_brush_scene)
-                    .after(frame::WorkerCmdSet::WorldVisibility),
-            )
-                .in_set(frame::RenderSet::Anim),
-        )
-        .add_systems(
-            Update,
-            (
-                size_scene_ent_cell_bits.in_set(frame::InMatch),
-                link_scene_ents
-                    .in_set(frame::InMatch)
-                    .after(size_scene_ent_cell_bits)
-                    .after(crate::prepare::scene::gfx_scene::GfxSceneAdd),
-                exec_cell_scene_ent_cmds
-                    .in_set(frame::InMatch)
-                    .after(link_scene_ents)
-                    .after(frame::WorkerCmdSet::WorldVisibility),
-            )
-                .in_set(frame::RenderSet::Anim)
-                .in_set(frame::WorkerCmdSet::SceneVisibility),
-        )
-        .add_systems(
-            Update,
-            drain_dpvs_ent_cmds
-                .in_set(frame::InMatch)
-                .after(exec_cell_scene_ent_cmds)
-                .after(link_scene_ents)
-                .after(size_scene_ent_cell_bits)
-                .in_set(frame::WorkerCmdSet::SceneVisibility),
-        );
+pub(crate) fn run_link_dyn_ent_brush_cells(
+    scene: &render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
+) {
+    link_dyn_ent_brush_cells(scene, frontend);
+}
+
+pub(crate) fn run_size_scene_ent_cell_bits(frontend: &mut crate::RenderFrontendState) {
+    size_scene_ent_cell_bits(frontend);
+}
+
+pub(crate) fn run_exec_cell_dyn_brush_cmds(
+    scene: &render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
+) {
+    exec_cell_dyn_brush_cmds(scene, frontend);
+}
+
+pub(crate) fn run_scene_ent_visibility(
+    scene: &mut render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
+) {
+    link_scene_ents(scene, frontend);
+    exec_cell_scene_ent_cmds(scene, frontend);
+    drain_dpvs_ent_cmds(scene, frontend);
 }
 
 fn link_dyn_ent_brush_cells(
-    scene: Option<Res<WorldScene>>,
-    atpoint: Res<render_scene::DynAtPointLookup>,
-    mut membership: ResMut<DynEntBrushCellBits>,
-    mut vis: ResMut<DynEntBrushPrimaryLightVis>,
+    render_scene: &render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let Some(scene) = scene.as_ref() else {
+    let atpoint = &render_scene.dyn_atpoint_lookup;
+    let membership = &mut frontend.dyn_ent_brush_cell_bits;
+    let vis = &mut frontend.dyn_ent_brush_primary_light_vis;
+    let Some(scene) = frontend.world_scene.as_ref() else {
         membership.membership = DynEntCellBits::default();
         *vis = DynEntBrushPrimaryLightVis::default();
         return;
@@ -171,18 +151,17 @@ fn link_dyn_ent_brush_cells(
 }
 
 pub(crate) fn exec_cell_dyn_brush_cmds(
-    mut scene: Option<ResMut<WorldScene>>,
-    mut stats: Option<ResMut<DpvsFrameStats>>,
-    membership: Res<DynEntBrushCellBits>,
-    published: Res<render_scene::PublishedCellVis>,
-    native_cells: Res<render_scene::WorldDpvsCells>,
-    gfx: Res<HostGfxScene>,
-    mut worker_cmds: ResMut<FrontendWorkerCmds>,
+    render_scene: &render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let planes: Vec<[f32; 4]> = stats
-        .as_ref()
-        .map(|s| s.frustum_planes.clone())
-        .unwrap_or(Vec::new());
+    let published = &render_scene.published_cell_vis;
+    let native_cells = &render_scene.world_dpvs_cells;
+    let gfx = &render_scene.host_gfx_scene;
+    let membership = &frontend.dyn_ent_brush_cell_bits;
+    let worker_cmds = &mut frontend.frontend_worker_cmds;
+    let stats = &mut frontend.dpvs_frame_stats;
+    let scene = &mut frontend.world_scene;
+    let planes: Vec<[f32; 4]> = stats.frustum_planes.clone();
     let brushes: Vec<_> = scene
         .as_ref()
         .map(|s| s.dyn_ent_brushes.clone())
@@ -308,7 +287,7 @@ pub(crate) fn exec_cell_dyn_brush_cmds(
     let Some(cull) = scene.cull.as_mut() else {
         return;
     };
-    let mut already = HashSet::new();
+    let mut already = HashSet::default();
     for item in &cull.draws.items {
         for offset in 0..item.run {
             already.insert(item.surf.saturating_add(offset));
@@ -337,10 +316,8 @@ pub(crate) fn exec_cell_dyn_brush_cmds(
         return;
     }
     refresh_draw_items_id(cull);
-    if let Some(stats) = stats.as_mut() {
-        stats.keys = cull.draws.items.len() as u32;
-        stats.rebinds = draw_item_rebinds(&cull.draws.items);
-    }
+    stats.keys = cull.draws.items.len() as u32;
+    stats.rebinds = draw_item_rebinds(&cull.draws.items);
 }
 
 fn brush_view_admission(
@@ -368,8 +345,9 @@ fn brush_view_admission(
     (union.into_iter().collect(), views)
 }
 
-fn size_scene_ent_cell_bits(scene: Option<Res<WorldScene>>, mut bits: ResMut<SceneEntCellBits>) {
-    let Some(scene) = scene.as_ref() else {
+fn size_scene_ent_cell_bits(frontend: &mut crate::RenderFrontendState) {
+    let bits = &mut frontend.scene_ent_cell_bits;
+    let Some(scene) = frontend.world_scene.as_ref() else {
         *bits = SceneEntCellBits::default();
         return;
     };
@@ -381,9 +359,9 @@ fn size_scene_ent_cell_bits(scene: Option<Res<WorldScene>>, mut bits: ResMut<Sce
 }
 
 #[derive(Default)]
-struct SceneEntCellCache {
+pub(crate) struct SceneEntCellCache {
     tree: (usize, usize),
-    by_ent: bevy::platform::collections::HashMap<u32, ([u32; 6], Vec<u32>)>,
+    by_ent: frame::collections::HashMap<u32, ([u32; 6], Vec<u32>)>,
     linked: HashSet<u32>,
 }
 
@@ -418,17 +396,18 @@ impl SceneEntCellCache {
 }
 
 fn link_scene_ents(
-    scene: Option<Res<WorldScene>>,
-    gfx: Res<HostGfxScene>,
-    mut bits: ResMut<SceneEntCellBits>,
-    mut cache: Local<SceneEntCellCache>,
+    render_scene: &render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
+    let gfx = &render_scene.host_gfx_scene;
+    let bits = &mut frontend.scene_ent_cell_bits;
+    let cache = &mut frontend.scene_ent_cell_cache;
     if !bits.is_ready() {
         return;
     }
     bits.bits.fill(0);
     bits.ent_info.fill(None);
-    let Some(scene) = scene.as_ref() else {
+    let Some(scene) = frontend.world_scene.as_ref() else {
         return;
     };
     let Some(cull) = scene.cull.as_ref() else {
@@ -543,44 +522,30 @@ fn skin_scene_ent_and_mark(
     scene.mark_scene_ent_visible(entnum);
 }
 
-#[derive(SystemParam)]
-pub(crate) struct SceneEntSkinning<'w> {
-    gfx: ResMut<'w, HostGfxScene>,
-    skin_inputs: ResMut<'w, crate::prepare::scene::gfx_scene::SceneEntSkinInputs>,
-    surface_cache: ResMut<'w, crate::prepare::scene::gfx_scene::SceneEntSurfaceCache>,
-}
-
 pub(crate) fn exec_cell_scene_ent_cmds(
-    bits: Res<SceneEntCellBits>,
-    skinning: SceneEntSkinning,
-    world: Option<Res<WorldScene>>,
-    stats: Option<Res<DpvsFrameStats>>,
-    mut worker_cmds: ResMut<FrontendWorkerCmds>,
+    render_scene: &mut render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let SceneEntSkinning {
-        mut gfx,
-        mut skin_inputs,
-        mut surface_cache,
-    } = skinning;
+    let bits = &frontend.scene_ent_cell_bits;
+    let world = frontend.world_scene.as_ref();
+    let stats = &frontend.dpvs_frame_stats;
+    let worker_cmds = &mut frontend.frontend_worker_cmds;
 
     let _ = worker_cmds.queues.reset_type(WORKER_CMD_DPVS_ENT);
     let ready = bits.is_ready();
-    gfx.scene.scene_ent_walked = false;
+    render_scene.host_gfx_scene.scene.scene_ent_walked = false;
     let cell_count = bits.cell_count;
-    let planes: Vec<[f32; 4]> = stats
-        .as_ref()
-        .map(|s| s.frustum_planes.clone())
-        .unwrap_or(Vec::new());
+    let planes: Vec<[f32; 4]> = stats.frustum_planes.clone();
     let mut pending: Vec<DpvsEntWorkerCmd> = Vec::new();
-    let cull = world.as_ref().and_then(|w| w.cull.as_ref());
+    let cull = world.and_then(|w| w.cull.as_ref());
     let dpvs = cull.map(|cull| DpvsPlanes {
         planes: &cull.dpvs.planes,
         nodes: &cull.dpvs.nodes,
         cell_count: cull.dpvs.cell_count as u32,
     });
-    let inputs = &mut *skin_inputs;
-    let cache = &mut *surface_cache;
-    let scene = &mut gfx.scene;
+    let inputs = &mut render_scene.scene_ent_skin_inputs;
+    let cache = &mut render_scene.scene_ent_surface_cache;
+    let scene = &mut render_scene.host_gfx_scene.scene;
     let _ = worker_cmds.queues.wait_of_type(
         WORKER_CMD_CELL_SCENE_ENT,
         WorkerCmdBusyInput::default(),
@@ -600,22 +565,20 @@ pub(crate) fn exec_cell_scene_ent_cmds(
 
             scene.scene_ent_walked = true;
             let bit_count = scene_ent_cell_walk_bits(GFX_CFG_ENT_COUNT);
-            let cell_planes: Vec<[f32; 4]> = stats
-                .as_ref()
-                .and_then(|s| match cmd.visit {
-                    render_frontend::CELL_VISIT_FRUSTUM => None,
-                    render_frontend::CELL_VISIT_FIRST => s
-                        .cell_clips
-                        .get(cell)
-                        .filter(|c| c.plane_count > 0)
-                        .map(|c| c.as_slice().to_vec()),
-                    visit => s
-                        .cell_clip_visits
-                        .get(visit as usize - 1)
-                        .filter(|(visited, c)| *visited as usize == cell && c.plane_count > 0)
-                        .map(|(_, c)| c.as_slice().to_vec()),
-                })
-                .unwrap_or_else(|| planes.clone());
+            let cell_planes: Vec<[f32; 4]> = match cmd.visit {
+                render_frontend::CELL_VISIT_FRUSTUM => None,
+                render_frontend::CELL_VISIT_FIRST => stats
+                    .cell_clips
+                    .get(cell)
+                    .filter(|c| c.plane_count > 0)
+                    .map(|c| c.as_slice().to_vec()),
+                visit => stats
+                    .cell_clip_visits
+                    .get(visit as usize - 1)
+                    .filter(|(visited, c)| *visited as usize == cell && c.plane_count > 0)
+                    .map(|(_, c)| c.as_slice().to_vec()),
+            }
+            .unwrap_or_else(|| planes.clone());
             let sphere_planes =
                 scene_ent_inner_planes(&cell_planes, cmd.plane_begin, cmd.plane_count);
             for (second_pass, row) in [(false, row0), (true, row1)] {
@@ -704,32 +667,25 @@ pub(crate) fn exec_cell_scene_ent_cmds(
 }
 
 fn drain_dpvs_ent_cmds(
-    mut worker_cmds: ResMut<FrontendWorkerCmds>,
-    skinning: SceneEntSkinning,
-    world: Option<Res<WorldScene>>,
-    stats: Option<Res<DpvsFrameStats>>,
-    prepared: Option<Res<crate::prepare::scene::view_parms::PreparedSceneView>>,
-    mut last_atlas_world: Local<Option<usize>>,
+    render_scene: &mut render_scene::RenderSceneState,
+    frontend: &mut crate::RenderFrontendState,
 ) {
-    let SceneEntSkinning {
-        mut gfx,
-        mut skin_inputs,
-        mut surface_cache,
-    } = skinning;
+    let worker_cmds = &mut frontend.frontend_worker_cmds;
+    let world = frontend.world_scene.as_ref();
+    let stats = &frontend.dpvs_frame_stats;
+    let prepared = &render_scene.prepared_scene_view;
+    let last_atlas_world = &mut frontend.drain_dpvs_last_atlas_world;
 
-    let planes: Vec<[f32; 4]> = stats
-        .as_ref()
-        .map(|s| s.frustum_planes.clone())
-        .unwrap_or(Vec::new());
-    let cull = world.as_ref().and_then(|w| w.cull.as_ref());
+    let planes: Vec<[f32; 4]> = stats.frustum_planes.clone();
+    let cull = world.and_then(|w| w.cull.as_ref());
     let dpvs = cull.map(|cull| DpvsPlanes {
         planes: &cull.dpvs.planes,
         nodes: &cull.dpvs.nodes,
         cell_count: cull.dpvs.cell_count as u32,
     });
-    let inputs = &mut *skin_inputs;
-    let cache = &mut *surface_cache;
-    let scene = &mut gfx.scene;
+    let inputs = &mut render_scene.scene_ent_skin_inputs;
+    let cache = &mut render_scene.scene_ent_surface_cache;
+    let scene = &mut render_scene.host_gfx_scene.scene;
     let _ = worker_cmds.queues.wait_of_type(
         WORKER_CMD_DPVS_ENT,
         WorkerCmdBusyInput::default(),
@@ -766,7 +722,7 @@ fn drain_dpvs_ent_cmds(
     );
     // The retail cell bitsets above belong to world 0. Other atlas worlds
     // need their own view admission, not a test against Terminal's cells.
-    if let (Some(world), Some(prepared)) = (world.as_deref(), prepared.as_deref())
+    if let Some(world) = world
         && prepared.ready
         && let Some(view) = world.portal_view.as_ref()
     {

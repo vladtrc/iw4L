@@ -1,4 +1,4 @@
-use bevy::prelude::*;
+use glam::Mat4;
 
 use crate::ModelLightingRequest;
 
@@ -56,7 +56,7 @@ impl XModelCasterBound {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreparedSunShadowFrame(pub Option<render_frame::SunShadowForcedFrame>);
 
 impl PreparedSunShadowFrame {

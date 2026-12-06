@@ -1,48 +1,95 @@
 use std::io::Write;
 
-use bevy::prelude::*;
-use net::{MasterBridge, MasterBridgeState};
+use frame::FrameState;
+use net::{MasterBridge, MasterBridgeState, NetState};
+
+use crate::ConsoleDomain;
 
 const LEAVE_BUDGET: std::time::Duration = std::time::Duration::from_millis(250);
 
-#[derive(Resource)]
-pub(crate) struct PendingExit(i32);
+#[derive(Default)]
+pub struct ConsoleTailRuntime {
+    enabled: bool,
+    exit_processed: bool,
+    settings: crate::user_settings::UserSettingsPersistence,
+    profile: crate::local_profile::ProfilePersistence,
+}
 
-pub(crate) fn request_exit(
-    mut exit: MessageReader<AppExit>,
-    bridge: Option<Res<MasterBridge>>,
-    mut commands: Commands,
-) {
-    let Some(code) = exit.read().last().map(|exit| match exit {
-        AppExit::Success => 0,
-        AppExit::Error(code) => i32::from(code.get()),
-    }) else {
-        return;
-    };
-    if let Some(bridge) = bridge {
-        leave_master(&bridge);
+impl ConsoleTailRuntime {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..Default::default()
+        }
     }
-    commands.insert_resource(PendingExit(code));
+
+    pub fn initialize(
+        &mut self,
+        frame: &mut FrameState,
+        net: &mut NetState,
+        session: &mut ::session::SessionState,
+        console: &mut ConsoleDomain,
+    ) {
+        if !self.enabled {
+            return;
+        }
+        crate::plugin::setup_console(console);
+        self.settings.load(frame, console);
+        crate::local_input::sync(net, session, console);
+        self.profile.load(frame, net, session);
+        crate::local_account::load(frame, net, console);
+    }
+
+    pub fn save_settings(&mut self, frame: &FrameState, console: &ConsoleDomain) {
+        if self.enabled {
+            self.settings.save(frame, console);
+        }
+    }
+
+    pub fn update(
+        &mut self,
+        frame: &FrameState,
+        net: &mut NetState,
+        audio: &audio::AudioState,
+        session: &mut ::session::SessionState,
+        console: &mut ConsoleDomain,
+        code: Option<i32>,
+    ) -> Option<i32> {
+        if !self.enabled {
+            return None;
+        }
+        if code.is_some() && self.exit_processed {
+            return code;
+        }
+        if code.is_some()
+            && let Some(bridge) = net.master_bridge.as_ref()
+        {
+            leave_master(bridge);
+        }
+        self.profile.save(frame, net, session);
+        crate::local_account::save(frame, net, session, console);
+        if code.is_some() {
+            silence_audio(audio);
+            self.exit_processed = true;
+        }
+        code
+    }
 }
 
 const AUDIO_FADE: std::time::Duration = std::time::Duration::from_millis(60);
 
-pub(crate) fn exit_process(world: &mut World) {
-    let Some(PendingExit(code)) = world.remove_resource::<PendingExit>() else {
-        return;
-    };
-    silence_audio(world);
+pub fn finish_exit(code: i32) -> ! {
     diag::lifecycle_boundary("process_exit", &format!(" code={code}"));
     diag::flush();
     let _ = std::io::stdout().flush();
     diag::exit::exit_now(code);
 }
 
-fn silence_audio(world: &mut World) {
-    let Some(audio) = world.get_resource::<audio::AudioRuntime>() else {
+fn silence_audio(audio: &audio::AudioState) {
+    let Some(runtime) = audio.runtime.as_ref() else {
         return;
     };
-    audio.set_master_volume(0.0);
+    runtime.set_master_volume(0.0);
     std::thread::sleep(AUDIO_FADE);
 }
 

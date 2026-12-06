@@ -1,4 +1,3 @@
-use bevy::prelude::*;
 use playerstate_iw4::SeatFocus;
 use sim::ClientId;
 

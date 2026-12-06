@@ -1,41 +1,58 @@
-use bevy::prelude::*;
-use frame::{ClientSet, register_ui_contracts};
+use frame::FrameState;
+use net::NetState;
+use render_scene::RenderSceneState;
 
-use crate::classes::equip_txn::register_equip_systems;
-use crate::classes::select::ClassSelectPlugin;
-use crate::gap_hud::register_gap_hud_systems;
+use crate::UiState;
 use crate::launch_report::publish_gap_hud;
-use crate::layers::{GameUiFontPlugin, UiLayersPlugin};
-use crate::loading::{poll_loading_preview, spawn_loading_screen, update_loading_screen};
-use crate::menu::MenuPlugin;
-use crate::screen::register_screen_systems;
 
-pub struct UiPlugin;
+pub fn pre_update_menu_load(
+    frame: &mut FrameState,
+    scene: &mut RenderSceneState,
+    session: &mut session::SessionState,
+    ui: &mut UiState,
+) {
+    crate::menu_load::run_menu_load(frame, scene, session, ui);
+}
 
-impl Plugin for UiPlugin {
-    fn build(&self, app: &mut App) {
-        register_ui_contracts(app);
-        app.add_plugins((
-            GameUiFontPlugin,
-            UiLayersPlugin,
-            MenuPlugin,
-            ClassSelectPlugin,
-        ))
-        .add_systems(Startup, spawn_loading_screen)
-        .add_systems(
-            Update,
-            (
-                spawn_loading_screen,
-                poll_loading_preview,
-                update_loading_screen,
-            )
-                .chain()
-                .in_set(ClientSet::Ui),
-        )
-        .add_systems(Update, publish_gap_hud.in_set(ClientSet::Ui));
-        register_screen_systems(app);
-        register_equip_systems(app);
-        register_gap_hud_systems(app);
-        crate::menu_load::register_menu_load_systems(app);
-    }
+pub fn update_class_availability(
+    frame: &mut FrameState,
+    net: &NetState,
+    session: &session::SessionState,
+    ui: &mut UiState,
+) {
+    crate::classes::equip_txn::run_class_availability(frame, net, session, ui);
+}
+
+pub fn update_class_equip(
+    frame: &FrameState,
+    net: &mut NetState,
+    session: &session::SessionState,
+    ui: &mut UiState,
+) {
+    crate::classes::equip_txn::run_class_equip(frame, net, session, ui);
+}
+
+pub fn update_gap_hud(
+    frame: &FrameState,
+    session: &session::SessionState,
+    ui: &mut UiState,
+) {
+    publish_gap_hud(frame, ui);
+    crate::gap_hud::update_gap_ui(frame, session, ui);
+}
+
+pub fn update_warm_class_select_icons(
+    scene: &RenderSceneState,
+    session: &session::SessionState,
+    ui: &mut UiState,
+) {
+    crate::classes::icons::warm_class_select_icons(scene, session, ui);
+}
+
+pub fn update_menu_stores(
+    frame: &mut FrameState,
+    session: &session::SessionState,
+    ui: &mut UiState,
+) {
+    crate::menu::run_menu_stores(frame, session, ui);
 }

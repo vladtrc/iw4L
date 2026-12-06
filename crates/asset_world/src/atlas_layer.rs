@@ -8,9 +8,8 @@
 //! layer-local surface and static-model numbers, so a camera in that world
 //! walks that world's cells.
 
-use bevy::mesh::VertexAttributeValues;
-use bevy::prelude::*;
 use dpvs_iw4::Bounds;
+use glam::{Mat3, Mat4, Vec3};
 use std::sync::Arc;
 
 use crate::{DpvsWorldData, SurfaceCastsSunShadow, WorldDraw, WorldShadowGeometry};
@@ -639,23 +638,18 @@ impl WorldDraw {
             .extend(extra.surface_materials.iter().map(|&slot| material(slot)));
 
         for mut batch in extra.batches {
-            if let Some(VertexAttributeValues::Float32x3(positions)) =
-                batch.mesh.attribute_mut(Mesh::ATTRIBUTE_POSITION)
             {
+                let positions = &mut batch.mesh.positions;
                 for p in positions {
                     *p = frame.point_to_scene(*p);
                 }
             }
-            if let Some(VertexAttributeValues::Float32x3(normals)) =
-                batch.mesh.attribute_mut(Mesh::ATTRIBUTE_NORMAL)
-            {
+            if let Some(normals) = batch.mesh.normals.as_mut() {
                 for normal in normals {
                     *normal = frame.vector_to_scene(*normal);
                 }
             }
-            if let Some(VertexAttributeValues::Float32x4(tangents)) =
-                batch.mesh.attribute_mut(Mesh::ATTRIBUTE_TANGENT)
-            {
+            if let Some(tangents) = batch.mesh.tangents.as_mut() {
                 for tangent in tangents {
                     let v = frame.vector_to_scene([tangent[0], tangent[1], tangent[2]]);
                     *tangent = [v[0], v[1], v[2], tangent[3]];

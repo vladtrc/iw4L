@@ -1,9 +1,9 @@
-use bevy::prelude::*;
-use bevy::render::render_resource::{
-    Buffer, BufferDescriptor, BufferUsages, Extent3d, Texture, TextureDescriptor, TextureDimension,
-    TextureFormat, TextureUsages, TextureView, TextureViewDescriptor,
+use render_contracts::{NativeDevice, NativeQueue};
+use wgpu::{Buffer, Texture, TextureView};
+use wgpu::{
+    BufferDescriptor, BufferUsages, Extent3d, TextureDescriptor, TextureDimension, TextureFormat,
+    TextureUsages, TextureViewDescriptor,
 };
-use bevy::render::renderer::{RenderDevice, RenderQueue};
 
 use super::backend::partition::D3dScissorRect;
 use render_frame::SUN_SHADOW_FORCED_PROFILE;
@@ -21,7 +21,7 @@ struct ShadowmapSunGpuTarget {
     height: u32,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ShadowmapSunGpu {
     target: Option<ShadowmapSunGpuTarget>,
 }
@@ -34,7 +34,7 @@ impl ShadowmapSunGpu {
 
 pub(super) fn ensure_shadowmap_sun_target(
     gpu: &mut ShadowmapSunGpu,
-    device: &RenderDevice,
+    device: &NativeDevice,
 ) -> (Option<TextureView>, bool) {
     let profile = SUN_SHADOW_FORCED_PROFILE;
     let width = profile.gpu_width();
@@ -49,7 +49,7 @@ pub(super) fn ensure_shadowmap_sun_target(
             false,
         );
     }
-    let color = device.create_texture(&TextureDescriptor {
+    let color = device.wgpu_device().create_texture(&TextureDescriptor {
         label: Some("iw4_shadowmap_sun"),
         size: Extent3d {
             width,
@@ -67,7 +67,7 @@ pub(super) fn ensure_shadowmap_sun_target(
         label: Some("iw4_shadowmap_sun_color"),
         ..Default::default()
     });
-    let depth = device.create_texture(&TextureDescriptor {
+    let depth = device.wgpu_device().create_texture(&TextureDescriptor {
         label: Some("iw4_shadowmap_sun_depth"),
         size: Extent3d {
             width,
@@ -99,8 +99,8 @@ pub(super) fn ensure_shadowmap_sun_target(
 pub(super) fn upload_shadow_index_epochs(
     buffers: &mut Vec<Buffer>,
     capacities: &mut Vec<u64>,
-    device: &RenderDevice,
-    queue: &RenderQueue,
+    device: &NativeDevice,
+    queue: &NativeQueue,
     epochs: &[Vec<u32>],
     label: &'static str,
 ) -> Vec<Buffer> {
@@ -110,7 +110,7 @@ pub(super) fn upload_shadow_index_epochs(
     for (i, indices) in epochs.iter().enumerate() {
         let bytes = (indices.len() * 4) as u64;
         if buffers.len() <= i {
-            buffers.push(device.create_buffer(&BufferDescriptor {
+            buffers.push(device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some(label),
                 size: bytes.max(4),
                 usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
@@ -118,7 +118,7 @@ pub(super) fn upload_shadow_index_epochs(
             }));
             capacities.push(bytes.max(4));
         } else if capacities[i] < bytes {
-            buffers[i] = device.create_buffer(&BufferDescriptor {
+            buffers[i] = device.wgpu_device().create_buffer(&BufferDescriptor {
                 label: Some(label),
                 size: bytes,
                 usage: BufferUsages::INDEX | BufferUsages::COPY_DST,

@@ -1,7 +1,5 @@
-use bevy::ecs::system::SystemParam;
-use bevy::platform::collections::HashMap;
-use bevy::prelude::*;
-use bevy::tasks::ComputeTaskPool;
+use glam::prelude::*;
+use frame::collections::HashMap;
 use std::sync::Arc;
 
 use super::command_context::LightAttenuationBind;
@@ -10,10 +8,8 @@ use super::material_runtime::{
     MaterialGenerationId, PreparedMaterialTable, RuntimeCodeSources, RuntimeMaterialCatalog,
     RuntimeProgramPort, RuntimeProgramRegistry, SurfaceSamplerInputs,
 };
-use super::retained_list::{RetainedDrawItem, RetainedDrawKind, StaticDrawLane};
+use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
 use super::setup::TechType;
-use super::tess::world::WorldDrawGpuPlan;
-use crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas;
 use render_frame::PackedFrontendLists;
 pub use render_frame::{
     FrameProduct, FrameProductKind, FrameProductStatus, FrameProductsSnapshot, MissingProductCause,
@@ -32,7 +28,6 @@ type FrameProductFields<'a> = (
     u32,
 );
 
-#[derive(Resource)]
 pub struct DistortionSettings {
     pub enabled: bool,
 }
@@ -43,7 +38,7 @@ impl Default for DistortionSettings {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ColourDrawMethod {
     #[default]
     Standard,
@@ -74,23 +69,29 @@ pub(crate) fn product_log_enabled() -> bool {
     *ON.get_or_init(|| std::env::var_os("IW4L_PRODUCT_LOG").is_some())
 }
 
-pub(crate) fn log_probe_index_census(
-    frame: Res<RenderFrameProducts>,
-    mut previous: Local<Option<String>>,
-) {
-    if !product_log_enabled() {
-        return;
+#[derive(Default)]
+pub struct ProbeCensusRuntime {
+    previous: Option<String>,
+}
+
+impl ProbeCensusRuntime {
+    pub fn update(&mut self, frame_state: &frame::FrameState, frontend: &crate::RenderFrontendState) {
+        if !product_log_enabled() || !frame_state.in_match() {
+            return;
+        }
+        let colour = frontend
+            .render_frame_products
+            .product(FrameProductKind::Colour);
+        if colour.ordered_draws.is_empty() {
+            return;
+        }
+        let line = probe_index_census_line(&colour.ordered_draws);
+        if self.previous.as_ref() == Some(&line) {
+            return;
+        }
+        self.previous = Some(line.clone());
+        diag::warn!(World, "{line}");
     }
-    let colour = frame.product(FrameProductKind::Colour);
-    if colour.ordered_draws.is_empty() {
-        return;
-    }
-    let line = probe_index_census_line(&colour.ordered_draws);
-    if previous.as_ref() == Some(&line) {
-        return;
-    }
-    *previous = Some(line.clone());
-    diag::warn!(World, "{line}");
 }
 
 fn probe_index_census_line(draws: &[RetainedDrawItem]) -> String {
@@ -148,7 +149,7 @@ pub use render_anim::RenderFocus;
 
 const PRODUCT_BANKS: usize = 3;
 
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct RenderFrameProducts {
     pub frame_id: u64,
     pub camera_world: usize,
@@ -241,7 +242,7 @@ impl RenderFrameProducts {
     }
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct ExtractedRenderFrameProducts(pub Arc<FrameProductsSnapshot>);
 
 impl Default for ExtractedRenderFrameProducts {
@@ -250,21 +251,19 @@ impl Default for ExtractedRenderFrameProducts {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct MaterialGeneration {
     pub catalog: Arc<RuntimeMaterialCatalog>,
     pub programs: RuntimeProgramRegistry,
 
     pub prepared: Arc<PreparedMaterialTable>,
 
-    pub exact_shaders: Vec<Handle<bevy::shader::Shader>>,
-
     pub postfx: super::RuntimePostFxResources,
 
     pub blood: Option<super::RuntimeBloodMaterial>,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct MaterialFrameInputs {
     pub(crate) material_bindings: Option<asset_material::PreparedMaterialBindings>,
     pub code_sources: RuntimeCodeSources,
@@ -297,7 +296,6 @@ pub struct MaterialFrameInputs {
 pub(crate) fn admit_material_generation(
     catalog: Arc<RuntimeMaterialCatalog>,
     programs: RuntimeProgramRegistry,
-    exact_shaders: Vec<Handle<bevy::shader::Shader>>,
     profile: asset_core::RuntimeProfile,
 ) -> MaterialGeneration {
     let prepared = PreparedMaterialTable::from_catalog(&catalog, |pass, vertex_type| {
@@ -305,15 +303,14 @@ pub(crate) fn admit_material_generation(
             .port_for(pass, vertex_type)
             .map(RuntimeProgramPort::admitted_facts)
     });
-    let postfx = super::build_runtime_postfx(&catalog, &prepared, &programs, &exact_shaders);
-    let blood = super::build_runtime_blood(&catalog, &prepared, &programs, &exact_shaders, profile)
+    let postfx = super::build_runtime_postfx(&catalog, &prepared, &programs);
+    let blood = super::build_runtime_blood(&catalog, &prepared, &programs, profile)
         .inspect_err(|cause| diag::warn!(World, "blood material admission: RED cause={cause:?}"))
         .ok();
     MaterialGeneration {
         catalog,
         prepared: Arc::new(prepared),
         programs,
-        exact_shaders,
         postfx,
         blood,
     }
@@ -921,7 +918,7 @@ fn commit_compacted_payload(
     product.status = FrameProductStatus::Ready { tech_type, target };
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct FrameAssemblyInputs {
     pub frame_id: u64,
 
@@ -940,36 +937,32 @@ pub struct FrameAssemblyInputs {
     pub xmodel_lighting_sh: std::sync::Arc<Vec<Option<[[f32; 4]; 3]>>>,
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn open_frame_products(
-    generation: Res<MaterialGeneration>,
-    lighting: Option<Res<WorldModelLightingAtlas>>,
-    dfog: Option<Res<super::DrawMethodDfog>>,
-    primary_lights: Option<Res<super::MapPrimaryLights>>,
-    smodel_plan: Option<Res<super::tess::smodel::SmodelGpuPlan>>,
-    model_lighting: Option<
-        Res<crate::prepare::scene::model_lighting_cache::WorldModelLightingCache>,
-    >,
-    fx_dlights: Option<Res<render_fx::HostFxDlights>>,
-    prepared: Option<Res<crate::prepare::scene::view_parms::PreparedSceneView>>,
-    mut inputs: ResMut<FrameAssemblyInputs>,
-    mut spot_casters: ResMut<super::SpotShadowCasterPlan>,
-    mut spot_lights: ResMut<super::SpotShadowMapLights>,
-    mut mat_frame: ResMut<MaterialFrameInputs>,
+pub fn open_frame_products(
+    fx: &render_fx::RenderFxState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
+    let generation = &frontend.material_generation;
+    let lighting = scene_state.model_lighting_atlas.as_ref();
+    let dfog = frontend.draw_method_dfog;
+    let primary_lights = &frontend.map_primary_lights;
+    let smodel_plan = frontend.smodel_gpu_plan.as_ref();
+    let model_lighting = frontend.world_model_lighting_cache.as_ref();
+    let fx_dlights = &fx.host_fx_dlights;
+    let prepared = &scene_state.prepared_scene_view;
+    let inputs = &mut frontend.frame_assembly_inputs;
+    let spot_casters = &mut frontend.spot_shadow_caster_plan;
+    let spot_lights = &mut frontend.spot_shadow_map_lights;
+    let mat_frame = &mut frontend.material_frame_inputs;
     spot_casters.clear_frame();
     spot_lights.0.clear();
     mat_frame.spot_receivers.clear();
-    let inputs = inputs.as_mut();
     inputs.frame_id = perf::frames::open_index();
     inputs.catalog_generation = generation.catalog.generation_id();
-    inputs.inv_image_height = lighting.as_ref().and_then(|lighting| {
+    inputs.inv_image_height = lighting.and_then(|lighting| {
         lighting_iw4::model_lighting_inv_image_height(lighting.dims.image_height)
     });
-    inputs.dfog = dfog.map(|flag| flag.0).unwrap_or(false);
+    inputs.dfog = dfog.0;
     inputs.primary_lights.clear();
     inputs.attenuation.clear();
     inputs.local_light_bindings.clear();
@@ -980,23 +973,19 @@ pub(crate) fn open_frame_products(
     (inputs.xmodel_lighting_base, inputs.xmodel_lighting_sh) = model_lighting
         .map(|cache| cache.lighting_sh())
         .unwrap_or_else(|| (0, Arc::new(Vec::new())));
-    if let Some(map) = primary_lights.as_ref() {
-        inputs
-            .reflection_probe_sh
-            .extend_from_slice(&map.reflection_probe_sh);
-        inputs.primary_lights.extend_from_slice(&map.lights);
-        inputs.attenuation.extend_from_slice(&map.attenuation);
-    }
+    inputs
+        .reflection_probe_sh
+        .extend_from_slice(&primary_lights.reflection_probe_sh);
+    inputs
+        .primary_lights
+        .extend_from_slice(&primary_lights.lights);
+    inputs
+        .attenuation
+        .extend_from_slice(&primary_lights.attenuation);
     inputs.map_light_n = inputs.primary_lights.len();
-    if let (Some(fx), Some(dynamic)) = (
-        fx_dlights.as_ref(),
-        primary_lights.as_ref().and_then(|map| map.dynamic),
-    ) {
-        let view = prepared
-            .as_ref()
-            .map(|view| view.eye.to_array())
-            .unwrap_or([0.0; 3]);
-        let slots: Vec<lighting_iw4::SceneDlight> = fx
+    if let Some(dynamic) = primary_lights.dynamic {
+        let view = prepared.eye.to_array();
+        let slots: Vec<lighting_iw4::SceneDlight> = fx_dlights
             .scene
             .iter()
             .copied()
@@ -1004,13 +993,11 @@ pub(crate) fn open_frame_products(
             .collect();
         let mut extra = [lighting_iw4::omni_light_pack([0.0; 3], 1.0, [0.0; 3]);
             lighting_iw4::R_DLIGHT_BACKEND_MAX];
-        let planes = prepared.as_ref().and_then(|view| {
-            if view.ready && !view.frustum_planes.is_empty() {
-                Some(view.frustum_planes.as_slice())
-            } else {
-                None
-            }
-        });
+        let planes = if prepared.ready && !prepared.frustum_planes.is_empty() {
+            Some(prepared.frustum_planes.as_slice())
+        } else {
+            None
+        };
         let n = lighting_iw4::append_scene_dlights_to_backend(
             &slots,
             view,
@@ -1042,8 +1029,8 @@ pub(crate) fn open_frame_products(
         .expect("current material bindings");
     for (index, light) in inputs.primary_lights.iter().enumerate() {
         let pack = primary_lights
-            .as_ref()
-            .and_then(|map| map.overrides.get(index))
+            .overrides
+            .get(index)
             .copied()
             .unwrap_or_else(super::command_context::MaterialLightOverrides::default);
         let light_inputs = asset_material::MaterialLocalLightInputs {
@@ -1071,7 +1058,7 @@ const COLOUR_MISSING: MissingProductCause = MissingProductCause::MissingFrontend
 const SUN_MISSING: MissingProductCause = MissingProductCause::MissingSunShadowProducer;
 const SPOT_MISSING: MissingProductCause = MissingProductCause::MissingSpotShadowProducer;
 
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct CameraProducts {
     colour: FrameProduct,
     emissive: FrameProduct,
@@ -1098,7 +1085,7 @@ impl Default for CameraProducts {
     }
 }
 
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct SunProduct {
     product: FrameProduct,
     persist: ProductBindPersist,
@@ -1179,7 +1166,7 @@ fn try_reuse_sun_pack(
     true
 }
 
-#[derive(Resource, Debug)]
+#[derive(Debug)]
 pub struct SpotProduct {
     product: FrameProduct,
     persist: ProductBindPersist,
@@ -1239,35 +1226,38 @@ fn try_reuse_spot_compact(
     true
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct StaticSunCasters {
     partitions: Option<[super::SunShadowCasterPlan; 2]>,
     visibility_counts: [usize; 4],
 }
 
-#[expect(
-    clippy::type_complexity,
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn bake_static_sun_shadow_casters(
-    generation: Res<MaterialGeneration>,
-    frame: Res<MaterialFrameInputs>,
-    scene: Option<Res<crate::prepare::scene::world::WorldScene>>,
-    world_plan: Option<Res<WorldDrawGpuPlan>>,
-    smodel_plan: (
-        Option<Res<super::SmodelGpuPlan>>,
-        Res<crate::prepare::scene::smodel_geom_cache::LodRampDvar>,
-        Option<Res<crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache>>,
-        Res<crate::prepare::scene::smodel_geom_cache::PretessDvar>,
-        Option<Res<crate::prepare::scene::smodel_lighting::WorldSmodelLighting>>,
-    ),
-    mut casters: ResMut<super::SunShadowCasterPlan>,
-    mut staged: ResMut<StaticSunCasters>,
-    mut sun_staging: Local<super::SunShadowStaging>,
+pub fn bake_static_sun_shadow_casters(frontend: &mut crate::RenderFrontendState) {
+    let mut casters = std::mem::take(&mut frontend.sun_shadow_caster_plan);
+    let mut staged = std::mem::take(&mut frontend.static_sun_casters);
+    let mut sun_staging = std::mem::take(&mut frontend.sun_shadow_staging);
+    bake_static_sun_shadow_casters_into(frontend, &mut casters, &mut staged, &mut sun_staging);
+    frontend.sun_shadow_caster_plan = casters;
+    frontend.static_sun_casters = staged;
+    frontend.sun_shadow_staging = sun_staging;
+}
+
+pub(crate) fn bake_static_sun_shadow_casters_into(
+    frontend: &crate::RenderFrontendState,
+    casters: &mut super::SunShadowCasterPlan,
+    staged: &mut StaticSunCasters,
+    sun_staging: &mut super::SunShadowStaging,
 ) {
     let _static = perf::span!("static_sun", "iw4l.render");
-    let (smodel_plan, lod_ramp, smc_cache, pretess, smodel_lighting) = smodel_plan;
+    let generation = &frontend.material_generation;
+    let frame = &frontend.material_frame_inputs;
+    let scene = frontend.world_scene.as_ref();
+    let world_plan = frontend.world_draw_gpu_plan.as_ref();
+    let smodel_plan = frontend.smodel_gpu_plan.as_ref();
+    let lod_ramp = &frontend.lod_ramp_dvar;
+    let smc_cache = frontend.world_static_model_cache.as_ref();
+    let pretess = &frontend.pretess_dvar;
+    let smodel_lighting = frontend.world_smodel_lighting.as_ref();
     let camera_view = frame.view_from_world;
     staged.partitions = None;
     let super::SunShadowStaging {
@@ -1275,13 +1265,10 @@ pub(crate) fn bake_static_sun_shadow_casters(
         smodel_vis: sun_smodel_vis,
         frustum_draw_msb: sun_frustum_draw_msb,
         draw_cell_n: sun_draw_cell_n,
-    } = &mut *sun_staging;
-    let (Some(sun_frame), Some(scene), Some(world_plan), Some(smodel_plan)) = (
-        frame.sun_shadow,
-        scene.as_deref(),
-        world_plan.as_deref(),
-        smodel_plan.as_deref(),
-    ) else {
+    } = sun_staging;
+    let (Some(sun_frame), Some(scene), Some(world_plan), Some(smodel_plan)) =
+        (frame.sun_shadow, scene, world_plan, smodel_plan)
+    else {
         return;
     };
     if let Some(cull) = scene.cull.as_ref() {
@@ -1320,8 +1307,8 @@ pub(crate) fn bake_static_sun_shadow_casters(
         let lod_origin_eye = camera_view.map(|view| view.inverse().transform_point3(Vec3::ZERO));
         let buckets = super::retained_list::SmodelBucketBakeSrc {
             pretess_enable: pretess.enabled,
-            cache: smc_cache.as_deref(),
-            lighting: smodel_lighting.as_deref(),
+            cache: smc_cache,
+            lighting: smodel_lighting,
         };
         let mut bsp_ids = std::mem::take(&mut casters.bsp_ids);
         let mut smodel_ids = std::mem::take(&mut casters.smodel_ids);
@@ -1332,68 +1319,65 @@ pub(crate) fn bake_static_sun_shadow_casters(
 
         // Each partition owns its visibility -> LOD -> bake chain. Only the
         // final merge needs both results; intermediate joins serialize the chains.
-        let [(near, draw0), (far, draw1)] = ComputeTaskPool::get()
-            .scope(|scope| {
-                for (planes, surface_vis, smodel_vis, frustum_msb, bsp_ids, smodel_ids) in [
-                    (
-                        planes0.as_slice(),
-                        &mut surf_near[0],
-                        &mut smodel_near[0],
-                        &mut msb_near[0],
-                        &mut bsp_ids,
-                        &mut smodel_ids,
-                    ),
-                    (
-                        planes1.as_slice(),
-                        &mut surf_far[0],
-                        &mut smodel_far[0],
-                        &mut msb_far[0],
-                        &mut bsp_ids_far,
-                        &mut smodel_ids_far,
-                    ),
-                ] {
-                    let ramp = ramp.clone();
-                    scope.spawn(async move {
-                        let (_, draw_cells) =
-                            crate::prepare::scene::cull::add_world_surfaces_frustum_only(
-                                dpvs,
-                                planes,
-                                cell_vis,
-                                cell_vis_all,
-                                &mut surface_vis[surface_base..surface_base + surface_count],
-                                &mut smodel_vis[smodel_base..],
-                                frustum_msb,
-                            );
-                        if let Some(eye) = lod_origin_eye {
-                            dpvs_iw4::cull_smodel_sun_shadow_vis(
-                                smodel_vis,
-                                &smodel_plan.shadow_draw_insts,
-                                eye.to_array(),
-                                ramp.scale_last,
-                            );
-                        }
-                        let plan = super::retained_list::SunShadowBake::new(
-                            cull,
-                            &smodel_plan.shadow_draw_insts,
-                            world_plan,
-                            smodel_plan,
-                            catalog,
-                            buckets,
-                        )
-                        .bake(
-                            Some(surface_vis),
-                            Some(smodel_vis),
-                            lod_origin_eye,
-                            ramp,
-                            bsp_ids,
-                            smodel_ids,
-                        );
-                        (plan, draw_cells)
-                    });
+        let [(near, draw0), (far, draw1)] = frame::workers::compute_map(
+            vec![
+                (
+                    planes0.as_slice(),
+                    &mut surf_near[0],
+                    &mut smodel_near[0],
+                    &mut msb_near[0],
+                    &mut bsp_ids,
+                    &mut smodel_ids,
+                ),
+                (
+                    planes1.as_slice(),
+                    &mut surf_far[0],
+                    &mut smodel_far[0],
+                    &mut msb_far[0],
+                    &mut bsp_ids_far,
+                    &mut smodel_ids_far,
+                ),
+            ],
+            |(planes, surface_vis, smodel_vis, frustum_msb, bsp_ids, smodel_ids)| {
+                let ramp = ramp.clone();
+                let (_, draw_cells) = crate::prepare::scene::cull::add_world_surfaces_frustum_only(
+                    dpvs,
+                    planes,
+                    cell_vis,
+                    cell_vis_all,
+                    &mut surface_vis[surface_base..surface_base + surface_count],
+                    &mut smodel_vis[smodel_base..],
+                    frustum_msb,
+                );
+                if let Some(eye) = lod_origin_eye {
+                    dpvs_iw4::cull_smodel_sun_shadow_vis(
+                        smodel_vis,
+                        &smodel_plan.shadow_draw_insts,
+                        eye.to_array(),
+                        ramp.scale_last,
+                    );
                 }
-            })
-            .try_into()
-            .expect("two sun partitions");
+                let plan = super::retained_list::SunShadowBake::new(
+                    cull,
+                    &smodel_plan.shadow_draw_insts,
+                    world_plan,
+                    smodel_plan,
+                    catalog,
+                    buckets,
+                )
+                .bake(
+                    Some(surface_vis),
+                    Some(smodel_vis),
+                    lod_origin_eye,
+                    ramp,
+                    bsp_ids,
+                    smodel_ids,
+                );
+                (plan, draw_cells)
+            },
+        )
+        .try_into()
+        .expect("two sun partitions");
         *sun_draw_cell_n = draw0.max(draw1);
         casters.bsp_ids = bsp_ids;
         casters.smodel_ids = smodel_ids;
@@ -1411,15 +1395,14 @@ pub(crate) fn bake_static_sun_shadow_casters(
     }
 }
 
-pub(crate) fn bake_sun_shadow_casters(
-    inputs: Res<FrameAssemblyInputs>,
-    generation: Res<MaterialGeneration>,
-    frame: Res<MaterialFrameInputs>,
-    xmodel_plan: Option<Res<super::XModelDrawPlan>>,
-    mut staged: ResMut<StaticSunCasters>,
-    mut casters: ResMut<super::SunShadowCasterPlan>,
-    mut present: ResMut<super::SunShadowMapPresent>,
-) {
+pub fn bake_sun_shadow_casters(frontend: &mut crate::RenderFrontendState) {
+    let inputs = &frontend.frame_assembly_inputs;
+    let generation = &frontend.material_generation;
+    let frame = &frontend.material_frame_inputs;
+    let xmodel_plan = Some(&frontend.xmodel_draw_plan);
+    let staged = &mut frontend.static_sun_casters;
+    let casters = &mut frontend.sun_shadow_caster_plan;
+    let present = &mut frontend.sun_shadow_map_present;
     present.0 = false;
     let Some([mut near, mut far]) = staged.partitions.take() else {
         return;
@@ -1437,7 +1420,7 @@ pub(crate) fn bake_sun_shadow_casters(
     let (mut ordered0, mut ordered1) = super::retained_list::merge_sun_shadow_caster_partitions(
         &mut near,
         &mut far,
-        xmodel_plan.as_deref(),
+        xmodel_plan,
         &generation.catalog,
         [planes0.as_slice(), planes1.as_slice()],
         frame.portal.as_ref(),
@@ -1519,61 +1502,44 @@ pub(crate) fn bake_sun_shadow_casters(
     present.0 = !casters.items.is_empty();
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn execute_sun_product(
-    inputs: Res<FrameAssemblyInputs>,
-    generation: Res<MaterialGeneration>,
-    frame: Res<MaterialFrameInputs>,
-    retained: Res<StaticDrawLane>,
-    lights: Option<Res<super::MapPrimaryLightTypes>>,
-    world_plan: Option<Res<WorldDrawGpuPlan>>,
-    xmodel_plan: Option<Res<super::XModelDrawPlan>>,
-    smodel_plan: Option<Res<super::SmodelGpuPlan>>,
-    present: Res<super::SunShadowMapPresent>,
-    mut casters: ResMut<super::SunShadowCasterPlan>,
-    mut owner: ResMut<SunProduct>,
-) {
+pub fn execute_sun_product(frontend: &mut crate::RenderFrontendState) {
+    let inputs = &frontend.frame_assembly_inputs;
+    let generation = &frontend.material_generation;
+    let frame = &frontend.material_frame_inputs;
+    let retained = &frontend.static_draw_lane;
+    let lights = &frontend.map_primary_light_types;
+    let world_plan = frontend.world_draw_gpu_plan.as_ref();
+    let xmodel_plan = &frontend.xmodel_draw_plan;
+    let smodel_plan = frontend.smodel_gpu_plan.as_ref();
+    let present = &frontend.sun_shadow_map_present;
+    let casters = &mut frontend.sun_shadow_caster_plan;
     let SunProduct {
         product,
         persist,
         last_stamp,
         last_packed,
-    } = owner.as_mut();
+    } = &mut frontend.sun_product;
     product.begin_fill(SUN_MISSING);
     persist.prepare(inputs.catalog_generation);
     if !present.0 {
         return;
     }
-    let light_types = lights
-        .as_ref()
-        .map(|lights| lights.types.as_slice())
-        .unwrap_or(&[]);
+    let light_types = lights.types.as_slice();
     let (_, _, _, _, world_run_surfs) = retained.draws();
 
-    let (Some(_), Some(world_plan), Some(smodel_plan)) = (
-        frame.sun_shadow,
-        world_plan.as_deref(),
-        smodel_plan.as_deref(),
-    ) else {
+    let (Some(_), Some(world_plan), Some(smodel_plan)) =
+        (frame.sun_shadow, world_plan, smodel_plan)
+    else {
         return;
     };
     if casters.items.is_empty() {
         return;
     }
-    let xmodel_ranges = xmodel_plan
-        .as_ref()
-        .map(|plan| plan.range_rows())
-        .unwrap_or(&[]);
+    let xmodel_ranges = xmodel_plan.range_rows();
     let world_ranges = world_plan.surface_ranges();
     let world_verts = world_plan.decoded_vertices().len() as u32;
     let smodel_ranges = smodel_plan.surface_ranges();
-    let xmodel_topology = xmodel_plan
-        .as_ref()
-        .map(|plan| plan.topology_revision)
-        .unwrap_or(0);
+    let xmodel_topology = xmodel_plan.topology_revision;
 
     product.ordered_draws = std::mem::take(&mut casters.items);
     product.sun_near_n = casters.sun_near_n;
@@ -1620,36 +1586,20 @@ pub(crate) fn execute_sun_product(
         let near_n = sun.sun_near_n.min(sun.ordered_draws.len());
         let draws = sun.ordered_draws.as_slice();
 
-        let [packed0, packed1] = ComputeTaskPool::get()
-            .scope(|scope| {
-                scope.spawn(async {
-                    let packed_draws = draws[..near_n]
-                        .iter()
-                        .map(crate::assemble::pack::PackDraw::from)
-                        .collect::<Vec<_>>();
-                    crate::pack_sun_shadow_frontend(
-                        &packed_draws,
-                        world_run_surfs,
-                        world_ranges,
-                        world_verts,
-                        smodel_ranges,
-                        xmodel_ranges,
-                    )
-                });
-                scope.spawn(async {
-                    let packed_draws = draws[near_n..]
-                        .iter()
-                        .map(crate::assemble::pack::PackDraw::from)
-                        .collect::<Vec<_>>();
-                    crate::pack_sun_shadow_frontend(
-                        &packed_draws,
-                        world_run_surfs,
-                        world_ranges,
-                        world_verts,
-                        smodel_ranges,
-                        xmodel_ranges,
-                    )
-                });
+        let [packed0, packed1] =
+            frame::workers::compute_map(vec![&draws[..near_n], &draws[near_n..]], |draws| {
+                let packed_draws = draws
+                    .iter()
+                    .map(crate::assemble::pack::PackDraw::from)
+                    .collect::<Vec<_>>();
+                crate::pack_sun_shadow_frontend(
+                    &packed_draws,
+                    world_run_surfs,
+                    world_ranges,
+                    world_verts,
+                    smodel_ranges,
+                    xmodel_ranges,
+                )
             })
             .try_into()
             .expect("two sun pack partitions");
@@ -1659,35 +1609,26 @@ pub(crate) fn execute_sun_product(
     *last_stamp = Some(stamp);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn bake_spot_shadow_casters(
-    inputs: (Res<FrameAssemblyInputs>, Res<MaterialGeneration>),
-    retained: Res<StaticDrawLane>,
-    scene: Option<Res<crate::prepare::scene::world::WorldScene>>,
-    world_plan: Option<Res<WorldDrawGpuPlan>>,
-    xmodel_plan: Option<Res<super::XModelDrawPlan>>,
-    smodel_plan: (
-        Option<Res<super::SmodelGpuPlan>>,
-        Res<crate::prepare::scene::smodel_geom_cache::LodRampDvar>,
-    ),
-    spot_occ: Res<crate::prepare::scene::gfx_scene::SpotShadowSceneOccupancy>,
-    host_gfx: Option<Res<crate::prepare::scene::gfx_scene::HostGfxScene>>,
-    prepared: Option<Res<crate::prepare::scene::view_parms::PreparedSceneView>>,
-    sm: (
-        Res<crate::prepare::scene::view_parms::SmEnableDvar>,
-        Res<crate::prepare::scene::view_parms::SmSunEnableDvar>,
-    ),
-    mut spot_casters: ResMut<super::SpotShadowCasterPlan>,
-    mut spot_lights: ResMut<super::SpotShadowMapLights>,
-    mut mat_frame: ResMut<MaterialFrameInputs>,
+pub fn bake_spot_shadow_casters(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let (inputs, generation) = inputs;
-    let (smodel_plan, lod_ramp) = smodel_plan;
-    let (sm_enable, sm_sun_enable) = sm;
-    let Some(world) = scene.as_deref() else {
+    let inputs = &frontend.frame_assembly_inputs;
+    let generation = &frontend.material_generation;
+    let retained = &frontend.static_draw_lane;
+    let world_plan = frontend.world_draw_gpu_plan.as_ref();
+    let xmodel_plan = Some(&frontend.xmodel_draw_plan);
+    let smodel_plan = frontend.smodel_gpu_plan.as_ref();
+    let lod_ramp = &frontend.lod_ramp_dvar;
+    let spot_occ = &scene_state.spot_shadow_occupancy;
+    let host_gfx = Some(&scene_state.host_gfx_scene);
+    let prepared = Some(&scene_state.prepared_scene_view);
+    let sm_enable = &scene_state.sm_enable;
+    let sm_sun_enable = &scene_state.sm_sun_enable;
+    let spot_casters = &mut frontend.spot_shadow_caster_plan;
+    let spot_lights = &mut frontend.spot_shadow_map_lights;
+    let mat_frame = &mut frontend.material_frame_inputs;
+    let Some(world) = frontend.world_scene.as_ref() else {
         spot_casters.clear_frame();
         spot_lights.0.clear();
         mat_frame.spot_receivers.clear();
@@ -1695,28 +1636,21 @@ pub(crate) fn bake_spot_shadow_casters(
     };
     let (retained_items, _, _, _, world_run_surfs) = retained.draws();
     super::spot_shadow_casters::fill_spot_shadow_caster_plan(
-        &mut spot_casters,
-        &spot_occ,
-        host_gfx.as_ref().map(|g| &g.scene),
+        spot_casters,
+        spot_occ,
+        host_gfx.map(|g| &g.scene),
         world,
-        prepared.as_deref(),
-        xmodel_plan.as_deref(),
+        prepared,
+        xmodel_plan,
         &generation.catalog,
         retained_items,
         world_run_surfs,
+        world_plan.map(|p| p.surface_ranges()).unwrap_or(&[]),
         world_plan
-            .as_ref()
-            .map(|p| p.surface_ranges())
-            .unwrap_or(&[]),
-        world_plan
-            .as_ref()
             .map(|p| p.decoded_vertices().len() as u32)
             .unwrap_or(0),
-        smodel_plan
-            .as_ref()
-            .map(|p| p.surface_ranges())
-            .unwrap_or(&[]),
-        smodel_plan.as_deref(),
+        smodel_plan.map(|p| p.surface_ranges()).unwrap_or(&[]),
+        smodel_plan,
         lod_ramp.args(),
         inputs.frame_id as u32,
         sm_enable.enabled,
@@ -1727,31 +1661,26 @@ pub(crate) fn bake_spot_shadow_casters(
     mat_frame.spot_receivers = spot_casters.receivers_by_light_index();
 }
 
-pub(crate) fn execute_spot_product(
-    inputs: Res<FrameAssemblyInputs>,
-    generation: Res<MaterialGeneration>,
-    retained: Res<StaticDrawLane>,
-    lights: Option<Res<super::MapPrimaryLightTypes>>,
-    mut spot_casters: ResMut<super::SpotShadowCasterPlan>,
-    mut owner: ResMut<SpotProduct>,
-) {
+pub fn execute_spot_product(frontend: &mut crate::RenderFrontendState) {
+    let inputs = &frontend.frame_assembly_inputs;
+    let generation = &frontend.material_generation;
+    let retained = &frontend.static_draw_lane;
+    let lights = &frontend.map_primary_light_types;
+    let spot_casters = &mut frontend.spot_shadow_caster_plan;
     let SpotProduct {
         product,
         persist,
         last_stamp,
         last_pack_id,
         last_packed,
-    } = owner.as_mut();
+    } = &mut frontend.spot_product;
     product.begin_fill(SPOT_MISSING);
     persist.prepare(inputs.catalog_generation);
     let spot_ready = spot_casters.packed.iter().any(|packed| !packed.is_empty());
     if !spot_ready {
         return;
     }
-    let light_types = lights
-        .as_ref()
-        .map(|lights| lights.types.as_slice())
-        .unwrap_or(&[]);
+    let light_types = lights.types.as_slice();
 
     product.ordered_draws = std::mem::take(&mut spot_casters.items);
     let stamp = SpotFillStamp {
@@ -1788,41 +1717,31 @@ pub(crate) fn execute_spot_product(
     *last_stamp = Some(stamp);
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
-pub(crate) fn execute_camera_products(
-    inputs: Res<FrameAssemblyInputs>,
-    lanes: (
-        Res<StaticDrawLane>,
-        Res<super::XModelDrawLane>,
-        Res<super::FxDrawLane>,
-    ),
-    draw_method: Res<ColourDrawMethod>,
-    distortion_settings: Res<DistortionSettings>,
-    generation: Res<MaterialGeneration>,
-    lights: Option<Res<super::MapPrimaryLightTypes>>,
-    scene: Option<Res<crate::prepare::scene::world::WorldScene>>,
-    gfx: Option<Res<crate::prepare::scene::gfx_scene::HostGfxScene>>,
-    sun_present: Res<super::SunShadowMapPresent>,
-    sun_unmatched: Res<super::SunShadowUnmatchedLights>,
-    spot_lights: Res<super::SpotShadowMapLights>,
-    published: Res<RenderFrameProducts>,
-    mut owner: ResMut<CameraProducts>,
+pub fn execute_camera_products(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
     let _post_execute = perf::span!("post_execute", "iw4l.render");
-    let (retained, xmodel_lane, fx_lane) = lanes;
+    let inputs = &frontend.frame_assembly_inputs;
+    let retained = &frontend.static_draw_lane;
+    let xmodel_lane = &frontend.xmodel_draw_lane;
+    let fx_lane = &frontend.fx_draw_lane;
+    let draw_method = &frontend.colour_draw_method;
+    let distortion_settings = &frontend.distortion_settings;
+    let generation = &frontend.material_generation;
+    let lights = &frontend.map_primary_light_types;
+    let scene = frontend.world_scene.as_ref();
+    let gfx = Some(&scene_state.host_gfx_scene);
+    let sun_present = &frontend.sun_shadow_map_present;
+    let sun_unmatched = &frontend.sun_shadow_unmatched_lights;
+    let spot_lights = &frontend.spot_shadow_map_lights;
+    let published = &frontend.render_frame_products;
     let (_, static_colour, static_emissive, static_distortion, world_run_surfs) = retained.draws();
     let sort_key_distortion = scene
-        .as_deref()
         .and_then(|scene| scene.cull.as_ref())
         .and_then(|cull| cull.sort_key_distortion);
-    let map_types = lights
-        .as_ref()
-        .map(|lights| lights.types.as_slice())
-        .unwrap_or(&[]);
-    let light_types_owned = super::dlight_receivers::combined_light_types(map_types, &inputs);
+    let map_types = lights.types.as_slice();
+    let light_types_owned = super::dlight_receivers::combined_light_types(map_types, inputs);
     let sun_receivers = super::SunShadowReceivers {
         present: sun_present.0,
         unmatched: *sun_unmatched,
@@ -1854,7 +1773,7 @@ pub(crate) fn execute_camera_products(
         emissive_persist,
         light_persist,
         last_fill,
-    } = owner.as_mut();
+    } = &mut frontend.camera_products;
     let payload_hold =
         last_fill.is_some_and(|prev| prev.composition_eq(stamp) && prev.payload_eq(stamp));
     if payload_hold
@@ -1889,9 +1808,9 @@ pub(crate) fn execute_camera_products(
         }
         .fill_dlight(
             colour,
-            &inputs,
-            scene.as_deref(),
-            gfx.as_deref().map(|g| &g.scene),
+            inputs,
+            scene,
+            gfx.map(|g| &g.scene),
             world_run_surfs,
             ProductTechniquePolicy {
                 base: draw_method.tech_type(),
@@ -2096,9 +2015,9 @@ pub(crate) fn execute_camera_products(
     }
     .fill_dlight(
         colour,
-        &inputs,
-        scene.as_deref(),
-        gfx.as_deref().map(|g| &g.scene),
+        inputs,
+        scene,
+        gfx.map(|g| &g.scene),
         world_run_surfs,
         ProductTechniquePolicy {
             base: draw_method.tech_type(),
@@ -2130,46 +2049,37 @@ fn dlight_list_digest(composition_digest: u64, inputs: &FrameAssemblyInputs) -> 
     digest
 }
 
-#[derive(SystemParam)]
-pub(crate) struct ProductPublishSources<'w> {
-    camera: ResMut<'w, CameraProducts>,
-    sun: ResMut<'w, SunProduct>,
-    spot: ResMut<'w, SpotProduct>,
-}
-
-impl ProductPublishSources<'_> {
-    fn adopt_into(&mut self, frame: &mut RenderFrameProducts) {
-        let camera = self.camera.as_mut();
-        frame.adopt(&mut camera.colour);
-        frame.adopt(&mut camera.light);
-        frame.adopt(&mut camera.emissive);
-        frame.adopt(&mut camera.distortion);
-        frame.adopt(&mut self.sun.product);
-        frame.adopt(&mut self.spot.product);
-    }
-}
-
-pub(crate) fn publish_frame_products(
-    inputs: Res<FrameAssemblyInputs>,
-    material_frame: Res<MaterialFrameInputs>,
-    retained: Res<StaticDrawLane>,
-    focus: Option<Res<RenderFocus>>,
-    prepared: Option<Res<crate::prepare::scene::view_parms::PreparedSceneView>>,
-    mut frame: ResMut<RenderFrameProducts>,
-    mut sources: ProductPublishSources,
+pub fn publish_frame_products(
+    anim: &render_anim::RenderAnimState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
+    let inputs = &frontend.frame_assembly_inputs;
+    let material_frame = &frontend.material_frame_inputs;
+    let retained = &frontend.static_draw_lane;
+    let focus = &anim.render_focus;
+    let prepared = Some(&scene_state.prepared_scene_view);
+    let frame = &mut frontend.render_frame_products;
+    let camera = &mut frontend.camera_products;
+    let sun = &mut frontend.sun_product;
+    let spot = &mut frontend.spot_product;
     let (_, _, _, _, world_run_surfs) = retained.draws();
     frame.frame_id = inputs.frame_id;
     frame.camera_world = material_frame.portal.as_ref().map_or(0, |p| p.camera_world);
     frame.view_origin = material_frame.view_origin;
     frame.begin_fill();
     frame.set_world_run_surfs(world_run_surfs);
-    sources.adopt_into(&mut frame);
-    let focused = focus.as_ref().and_then(|focus| focus.frame.clone());
+    frame.adopt(&mut camera.colour);
+    frame.adopt(&mut camera.light);
+    frame.adopt(&mut camera.emissive);
+    frame.adopt(&mut camera.distortion);
+    frame.adopt(&mut sun.product);
+    frame.adopt(&mut spot.product);
+    let focused = focus.frame.clone();
     frame.set_focus(focused.clone());
     frame.finish_fill();
     if let Some(focused) = focused.as_ref() {
-        let camera_origin = prepared.as_ref().map(|view| view.eye.to_array());
+        let camera_origin = prepared.map(|view| view.eye.to_array());
         perf::instant!("render_owner_plan", "iw4l.render", |ctx| {
             let (
                 frame_id,

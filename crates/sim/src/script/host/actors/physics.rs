@@ -422,12 +422,11 @@ fn hit_id(hit: &Trace) -> u16 {
 pub(crate) fn advance(world: &mut World) -> Result<(), String> {
     let _span = perf::span_handle!("actor_physics", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter_map(|(&id, actor)| {
             ((actor.alive || actor.death.is_some())
-                && world.resource::<RoundScript>().entities[&id]
+                && world.round_script.entities[&id]
                     .linked_to
                     .is_none()
                 && actor.physics_initialized
@@ -446,7 +445,7 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
 
 fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
     let (origin, presence, bounds, mut physics, team) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let entity = &runtime.entities[&id];
         let presence = entity.presence.ok_or("actor has no physical presence")?;
         let Value::Vector(origin) = runtime.object_field(id, "origin") else {
@@ -474,7 +473,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
     let target = if physics.trace_mask & PLAYER == 0 {
         None
     } else {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let mut target = None;
         for (client, ps) in &players {
             let Some(object) = runtime.players.get(&client.0).map(|slot| slot.object) else {
@@ -531,8 +530,8 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
         target
     };
     physics.close_player = target.map(|(object, ..)| object);
-    let animation_mode = super::anim_mode::effective(&world.resource::<RoundScript>().actors[&id]);
-    let root_physics = world.resource::<RoundScript>().actors[&id]
+    let animation_mode = super::anim_mode::effective(&world.round_script.actors[&id]);
+    let root_physics = world.round_script.actors[&id]
         .traversal
         .active()
         || matches!(
@@ -545,8 +544,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
         let delta = super::anim_mode::delta(world, id)?.translation;
         let yaw = {
             let Value::Vector(angles) = world
-                .resource_mut::<RoundScript>()
-                .object_field(id, "angles")
+                .round_script.object_field(id, "angles")
             else {
                 return Err("actor angles are not a vector".into());
             };
@@ -562,8 +560,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
     };
     physics.wish_delta = super::arrival::motion(
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap(),
         physics.wish_delta,
@@ -571,8 +568,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
     );
     physics.wish_delta = super::traversal::motion(
         world
-            .resource_mut::<RoundScript>()
-            .actors
+            .round_script.actors
             .get_mut(&id)
             .unwrap(),
         physics.wish_delta,
@@ -601,7 +597,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
         physics.wish_delta = add(physics.wish_delta, scale(side, speed.max(60.) * 0.05));
     }
     let neighbors: Vec<_> = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let others: Vec<_> = runtime
             .actors
             .iter()
@@ -619,7 +615,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
             })
             .collect()
     };
-    let actor = &world.resource::<RoundScript>().actors[&id];
+    let actor = &world.round_script.actors[&id];
     let alive = actor.alive;
     let z_only = matches!(
         super::anim_mode::effective(actor),
@@ -711,7 +707,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
     }
     physics.trace_mask = old.trace_mask;
     let team_blocked = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         runtime.entities.iter().any(|(other, entity)| {
             *other != id
                 && entity.number == i32::from(physics.hit)
@@ -723,7 +719,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
         })
     };
     let now = super::super::players::now_ms(world) as i32;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let actor = runtime.actors.get_mut(&id).unwrap();
     super::arrival::accepted(actor, origin, position);
     super::traversal::accepted(actor, origin, position);
@@ -741,7 +737,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "pushplayer", |world, receiver, args| {
         let id = actor_id(world, receiver)?;
         let enabled = super::super::args::int(args, 0)? != 0;
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let physics = &mut runtime.actors.get_mut(&id).unwrap().motion;
         if enabled {
             physics.trace_mask &= !PLAYER;

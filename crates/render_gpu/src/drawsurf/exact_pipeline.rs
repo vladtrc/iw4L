@@ -1,16 +1,15 @@
+use render_contracts::NativeDevice;
 use std::sync::{Arc, Mutex};
 
-use bevy::mesh::VertexBufferLayout;
-use bevy::platform::collections::HashMap;
-use bevy::prelude::Resource;
-use bevy::render::render_resource::{
-    BindGroupLayout, BindGroupLayoutDescriptor, ColorTargetState, DepthStencilState,
-    MultisampleState, PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState,
-    RawFragmentState, RawRenderPipelineDescriptor, RawVertexBufferLayout, RawVertexState,
-    RenderPipeline, ShaderModule, ShaderModuleDescriptor, ShaderSource,
+use async_task::Task;
+use futures_lite::future;
+use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
+use std::collections::HashMap;
+use wgpu::{
+    ColorTargetState, DepthStencilState, FragmentState, MultisampleState,
+    PipelineCompilationOptions, PipelineLayoutDescriptor, PrimitiveState, RenderPipelineDescriptor,
+    ShaderModule, ShaderModuleDescriptor, ShaderSource, VertexState,
 };
-use bevy::render::renderer::RenderDevice;
-use bevy::tasks::{Task, futures_lite::future};
 
 use super::sm3_wgsl::{PASS_VERTEX_ENTRY, ValidatedPassWgsl};
 use render_material::PortId;
@@ -46,9 +45,9 @@ pub(super) struct ExactPipelinePlan {
     pub(super) primitive: PrimitiveState,
     pub(super) depth_stencil: DepthStencilState,
     pub(super) multisample: MultisampleState,
-    pub(super) constants_layout: BindGroupLayout,
-    pub(super) textures_layout: BindGroupLayout,
-    pub(super) exit_clip_layout: Option<BindGroupLayout>,
+    pub(super) constants_layout: wgpu::BindGroupLayout,
+    pub(super) textures_layout: wgpu::BindGroupLayout,
+    pub(super) exit_clip_layout: Option<wgpu::BindGroupLayout>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, PartialOrd, Ord)]
@@ -56,20 +55,18 @@ pub(super) struct ExactPipelineSlot(u32);
 
 enum SlotState {
     Building,
-    Ready(RenderPipeline),
+    Ready(wgpu::RenderPipeline),
 }
 
 struct PortBuild {
-    module: ModuleKey,
-    created: Option<Arc<ShaderModule>>,
-    pipelines: Vec<(ExactPipelineSlot, RenderPipeline)>,
+    pipelines: Vec<(ExactPipelineSlot, wgpu::RenderPipeline)>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(super) struct ExactPipelineRegistry {
     slots: Vec<SlotState>,
     by_key: HashMap<super::colour_submit::ExactColourPipelineKey, ExactPipelineSlot>,
-    modules: HashMap<ModuleKey, Arc<ShaderModule>>,
+    modules_built: usize,
 
     queued: HashMap<
         ModuleKey,
@@ -80,13 +77,13 @@ pub(super) struct ExactPipelineRegistry {
     >,
     jobs: Vec<Task<PortBuild>>,
 
-    layouts: Mutex<HashMap<BindGroupLayoutDescriptor, BindGroupLayout>>,
+    layouts: Mutex<HashMap<gpu_core::pipeline::BindingLayout, wgpu::BindGroupLayout>>,
 
     discovered: Mutex<Vec<super::colour_submit::ExactColourPipelineKey>>,
 
     portal_masks: Mutex<
         HashMap<
-            (bevy::render::render_resource::TextureFormat, u32),
+            (wgpu::TextureFormat, u32),
             Arc<super::colour_submit::portal_scene::PortalMaskPipelines>,
         >,
     >,
@@ -97,23 +94,21 @@ pub(super) struct ExactPipelineRegistry {
 impl ExactPipelineRegistry {
     pub(super) fn bind_group_layout(
         &self,
-        device: &RenderDevice,
-        descriptor: &BindGroupLayoutDescriptor,
-    ) -> BindGroupLayout {
+        device: &NativeDevice,
+        descriptor: &gpu_core::pipeline::BindingLayout,
+    ) -> wgpu::BindGroupLayout {
         self.layouts
             .lock()
             .expect("exact pipeline layout cache is never poisoned")
             .entry(descriptor.clone())
-            .or_insert_with_key(|descriptor| {
-                device.create_bind_group_layout(descriptor.label.as_ref(), &descriptor.entries)
-            })
+            .or_insert_with_key(|descriptor| descriptor.create(device.wgpu_device()))
             .clone()
     }
 
     pub(super) fn portal_masks(
         &self,
-        device: &RenderDevice,
-        format: bevy::render::render_resource::TextureFormat,
+        device: &wgpu::Device,
+        format: wgpu::TextureFormat,
         samples: u32,
     ) -> Arc<super::colour_submit::portal_scene::PortalMaskPipelines> {
         self.portal_masks
@@ -153,7 +148,7 @@ impl ExactPipelineRegistry {
         self.by_key.get(key).copied()
     }
 
-    pub(super) fn ready(&self, slot: ExactPipelineSlot) -> Option<&RenderPipeline> {
+    pub(super) fn ready(&self, slot: ExactPipelineSlot) -> Option<&wgpu::RenderPipeline> {
         match self.slots.get(slot.0 as usize) {
             Some(SlotState::Ready(pipeline)) => Some(pipeline),
             _ => None,
@@ -192,18 +187,16 @@ impl ExactPipelineRegistry {
         slot
     }
 
-    pub(super) fn flush(&mut self, device: &RenderDevice) {
+    pub(super) fn flush(&mut self, device: &NativeDevice) {
         if self.queued.is_empty() {
             return;
         }
 
-        let pool = assets::load_pool();
         for (module, (source, plans)) in self.queued.drain() {
-            let device = device.clone();
-            let existing = self.modules.get(&module).cloned();
-            self.jobs.push(
-                pool.spawn(async move { build_port(&device, module, source, existing, plans) }),
-            );
+            let device = device.wgpu_device().clone();
+            self.jobs.push(runtime_contracts::workers::spawn_load(async move {
+                build_port(&device, module, source, plans)
+            }));
         }
     }
 
@@ -216,9 +209,7 @@ impl ExactPipelineRegistry {
             };
 
             drop(self.jobs.swap_remove(index));
-            if let Some(created) = build.created {
-                self.modules.insert(build.module, created);
-            }
+            self.modules_built += 1;
             for (slot, pipeline) in build.pipelines {
                 self.slots[slot.0 as usize] = SlotState::Ready(pipeline);
             }
@@ -226,7 +217,7 @@ impl ExactPipelineRegistry {
     }
 
     pub(super) fn module_n(&self) -> usize {
-        self.modules.len()
+        self.modules_built
     }
 
     pub(super) fn building_n(&self) -> usize {
@@ -235,10 +226,9 @@ impl ExactPipelineRegistry {
 }
 
 fn build_port(
-    device: &RenderDevice,
+    device: &wgpu::Device,
     module: ModuleKey,
     source: ExactModuleSource,
-    existing: Option<Arc<ShaderModule>>,
     plans: Vec<(ExactPipelineSlot, ExactPipelinePlan)>,
 ) -> PortBuild {
     let label = format!(
@@ -252,69 +242,179 @@ fn build_port(
         }
     );
 
-    let (shader, created) = match existing {
-        Some(shader) => (shader, None),
-        None => {
-            let wgsl = source.wgsl();
-            let shader = Arc::new(device.create_and_validate_shader_module(
-                ShaderModuleDescriptor {
-                    label: Some(&label),
-                    source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(wgsl)),
-                },
-            ));
-            (shader.clone(), Some(shader))
-        }
+    let shader = {
+        let _alloc = diag::alloc_scope(diag::AllocTag::Shaders);
+        let wgsl = source.wgsl();
+        create_exact_shader_module(device, &label, wgsl)
     };
-    let pipelines = plans
-        .into_iter()
-        .map(|(slot, plan)| (slot, build_pipeline(device, &shader, &plan)))
-        .collect();
-    PortBuild {
-        module,
-        created,
-        pipelines,
+    let pipelines = {
+        let _alloc = diag::alloc_scope(diag::AllocTag::Pipelines);
+        plans
+            .into_iter()
+            .map(|(slot, plan)| (slot, build_pipeline(device, &shader, &plan)))
+            .collect()
+    };
+    // Drop `shader` immediately: `wgpu::RenderPipeline` does not need the
+    // CPU-side `ShaderModule` / Naga IR kept alive after pipeline creation.
+    drop(shader);
+    PortBuild { pipelines }
+}
+
+/// Compile WGSL to SPIR-V on the load worker and upload a raw `vk::ShaderModule`
+/// via `PASSTHROUGH_SHADERS` when supported. This avoids `wgpu-core`/`wgpu-hal`
+/// retaining a full `naga::Module` + `ModuleInfo` (~500 KiB per module) inside
+/// every live `RenderPipeline` for the entire duration of the match.
+fn create_exact_shader_module(device: &wgpu::Device, label: &str, wgsl: &str) -> ShaderModule {
+    if device.features().contains(wgpu::Features::PASSTHROUGH_SHADERS)
+        && let Some((words, entry_points)) = compile_wgsl_to_spirv(wgsl)
+    {
+        let eps: Vec<wgpu::PassthroughShaderEntryPoint<'_>> = entry_points
+            .iter()
+            .map(|name| wgpu::PassthroughShaderEntryPoint {
+                name: std::borrow::Cow::Borrowed(name.as_str()),
+                workgroup_size: (0, 0, 0),
+            })
+            .collect();
+        // SAFETY: `words` is freshly produced by `wgpu::naga` from our
+        // validated WGSL source with Vulkan-compatible options.
+        return unsafe {
+            device.create_shader_module_passthrough(wgpu::ShaderModuleDescriptorPassthrough {
+                label: Some(label),
+                entry_points: std::borrow::Cow::Borrowed(&eps),
+                spirv: Some(std::borrow::Cow::Borrowed(&words)),
+                ..Default::default()
+            })
+        };
     }
+    device.create_shader_module(ShaderModuleDescriptor {
+        label: Some(label),
+        source: ShaderSource::Wgsl(std::borrow::Cow::Borrowed(wgsl)),
+    })
+}
+
+const SPV_CACHE_FORMAT: u32 = 1;
+const SPV_CACHE_MAGIC: &[u8; 8] = b"IWLSPV1\n";
+
+fn spv_cache_key(wgsl: &str) -> String {
+    let mut hash = asset_transport::fnv1a64(&SPV_CACHE_FORMAT.to_le_bytes());
+    hash = asset_transport::fnv1a64_more(hash, &(wgsl.len() as u64).to_le_bytes());
+    hash = asset_transport::fnv1a64_more(hash, wgsl.as_bytes());
+    format!("{hash:016x}")
+}
+
+fn decode_spv_cache(bytes: &[u8]) -> Option<(Vec<u32>, Vec<String>)> {
+    if bytes.len() < SPV_CACHE_MAGIC.len() + 12 || &bytes[..8] != SPV_CACHE_MAGIC {
+        return None;
+    }
+    let mut pos = 8;
+    let read_u32 = |p: &mut usize| -> Option<u32> {
+        let slice = bytes.get(*p..*p + 4)?;
+        *p += 4;
+        Some(u32::from_le_bytes(slice.try_into().ok()?))
+    };
+    if read_u32(&mut pos)? != SPV_CACHE_FORMAT {
+        return None;
+    }
+    let ep_count = read_u32(&mut pos)? as usize;
+    let mut entry_points = Vec::with_capacity(ep_count);
+    for _ in 0..ep_count {
+        let len = read_u32(&mut pos)? as usize;
+        let name_bytes = bytes.get(pos..pos + len)?;
+        pos += len;
+        entry_points.push(std::str::from_utf8(name_bytes).ok()?.to_owned());
+    }
+    let word_count = read_u32(&mut pos)? as usize;
+    let word_bytes = bytes.get(pos..pos + word_count.checked_mul(4)?)?;
+    if pos + word_bytes.len() != bytes.len() {
+        return None;
+    }
+    let words = word_bytes
+        .chunks_exact(4)
+        .map(|chunk| u32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]))
+        .collect();
+    Some((words, entry_points))
+}
+
+fn encode_spv_cache(words: &[u32], entry_points: &[String]) -> Vec<u8> {
+    let ep_bytes: usize = entry_points.iter().map(|s| 4 + s.len()).sum();
+    let mut out = Vec::with_capacity(SPV_CACHE_MAGIC.len() + 12 + ep_bytes + words.len() * 4);
+    out.extend_from_slice(SPV_CACHE_MAGIC);
+    out.extend_from_slice(&SPV_CACHE_FORMAT.to_le_bytes());
+    out.extend_from_slice(&(entry_points.len() as u32).to_le_bytes());
+    for ep in entry_points {
+        out.extend_from_slice(&(ep.len() as u32).to_le_bytes());
+        out.extend_from_slice(ep.as_bytes());
+    }
+    out.extend_from_slice(&(words.len() as u32).to_le_bytes());
+    out.extend_from_slice(bytemuck::cast_slice(words));
+    out
+}
+
+fn compile_wgsl_to_spirv(wgsl: &str) -> Option<(Vec<u32>, Vec<String>)> {
+    let key = spv_cache_key(wgsl);
+    if let Some(bytes) = asset_transport::cache_get("spv", &key)
+        && let Some(cached) = decode_spv_cache(&bytes)
+    {
+        return Some(cached);
+    }
+    let module = wgpu::naga::front::wgsl::parse_str(wgsl).ok()?;
+    let info = wgpu::naga::valid::Validator::new(
+        wgpu::naga::valid::ValidationFlags::empty(),
+        wgpu::naga::valid::Capabilities::all(),
+    )
+    .validate(&module)
+    .ok()?;
+    let entry_points: Vec<String> = module
+        .entry_points
+        .iter()
+        .map(|ep| ep.name.clone())
+        .collect();
+    // Match `wgpu-hal`'s Vulkan `spv::Options` (`FORCE_POINT_SIZE`, no
+    // `ADJUST_COORDINATE_SPACE` since Vulkan uses negative viewport height).
+    let options = wgpu::naga::back::spv::Options {
+        lang_version: (1, 3),
+        flags: wgpu::naga::back::spv::WriterFlags::FORCE_POINT_SIZE,
+        ..Default::default()
+    };
+    let words = wgpu::naga::back::spv::write_vec(&module, &info, &options, None).ok()?;
+    let encoded = encode_spv_cache(&words, &entry_points);
+    let _ = asset_transport::cache_put("spv", &key, &encoded);
+    Some((words, entry_points))
 }
 
 fn build_pipeline(
-    device: &RenderDevice,
+    device: &wgpu::Device,
     shader: &ShaderModule,
     plan: &ExactPipelinePlan,
-) -> RenderPipeline {
-    let mut layouts = vec![Some(&*plan.constants_layout), Some(&*plan.textures_layout)];
+) -> wgpu::RenderPipeline {
+    let mut layouts = vec![Some(&plan.constants_layout), Some(&plan.textures_layout)];
     if let Some(exit) = plan.exit_clip_layout.as_ref() {
-        layouts.push(Some(&**exit));
+        layouts.push(Some(exit));
     }
     let layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
         label: Some(&plan.label),
         bind_group_layouts: &layouts,
         immediate_size: 0,
     });
-    let buffers: Vec<Option<RawVertexBufferLayout>> = plan
+    let buffers: Vec<Option<wgpu::VertexBufferLayout>> = plan
         .vertex_buffers
         .iter()
-        .map(|buffer| {
-            Some(RawVertexBufferLayout {
-                array_stride: buffer.array_stride,
-                attributes: &buffer.attributes,
-                step_mode: buffer.step_mode,
-            })
-        })
+        .map(|buffer| Some(buffer.as_wgpu()))
         .collect();
     let compilation_options = PipelineCompilationOptions {
         constants: &[],
         zero_initialize_workgroup_memory: false,
     };
-    device.create_render_pipeline(&RawRenderPipelineDescriptor {
+    device.create_render_pipeline(&RenderPipelineDescriptor {
         label: Some(&plan.label),
         layout: Some(&layout),
-        vertex: RawVertexState {
+        vertex: VertexState {
             module: shader,
             entry_point: Some(PASS_VERTEX_ENTRY),
             buffers: &buffers,
             compilation_options: compilation_options.clone(),
         },
-        fragment: Some(RawFragmentState {
+        fragment: Some(FragmentState {
             module: shader,
             entry_point: Some(&plan.fragment_entry),
             targets: &plan.targets,

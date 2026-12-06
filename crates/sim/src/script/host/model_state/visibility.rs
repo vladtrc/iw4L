@@ -23,7 +23,7 @@ fn set(world: &mut World, receiver: &Value, args: &[Value], hidden: bool) -> Res
         entnum,
         generation,
         ..
-    } = world.resource::<RoundScript>().entities[&object].kind
+    } = world.round_script.entities[&object].kind
     {
         let frame = FrameWorld::from_world(world);
         if frame.entity_kernel().reserved_generation(entnum) != Some(generation)
@@ -36,7 +36,7 @@ fn set(world: &mut World, receiver: &Value, args: &[Value], hidden: bool) -> Res
             return Err("visibility corpse identity is no longer live".into());
         }
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if !runtime.can_receive_call(&object) {
         return Err("visibility receiver is no longer live".into());
     }
@@ -108,9 +108,7 @@ fn number(
 }
 
 pub(super) fn publish(world: &World, snapshot: &mut crate::Snapshot) {
-    let Some(runtime) = world.get_resource::<RoundScript>() else {
-        return;
-    };
+    let runtime = &world.round_script;
     let mut masks = std::collections::BTreeMap::<u16, u64>::new();
     for (&object, entity) in &runtime.entities {
         let mask = entity.hidden_from | if entity.hidden { !entity.shown_to } else { 0 };

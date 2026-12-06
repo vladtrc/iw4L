@@ -1,7 +1,6 @@
 use std::collections::{HashMap, HashSet};
 
 use asset_core::FamilyId;
-use bevy::prelude::Resource;
 
 pub(crate) fn voice_prefixes_for_zone(
     catalog: Option<&asset_game::MenuCatalog>,
@@ -83,7 +82,7 @@ const TEAM_MUSIC: [&str; 5] = [
 
 const IW4_LINE: &str = "1mc_";
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct AnnouncerRoutes(HashMap<String, (FamilyId, String)>, HashSet<String>);
 
 impl AnnouncerRoutes {

@@ -6,29 +6,29 @@ mod xmodel_lane;
 use common::{merge_presorted_retained, with_catalog};
 pub(crate) use common::{mix_draw_membership, retained_draw_order_tie};
 pub use fx_lane::FxDrawLane;
-pub(crate) use fx_lane::rebuild_fx_draw_lane;
+pub(crate) use fx_lane::rebuild_fx_draw_lane_into;
 use smodel::{
     SmodelBucketEmitQueues, SmodelBucketEmitSource, SmodelDestinationPass, SmodelDestinationRecord,
     SmodelDestinationWriter, SmodelPretessBuilder, packed_lighting_dword_nonzero,
     push_smodel_surf_bucket, smodel_cache_index_u16, smodel_lod_is_rigid, smodel_lod_smc_flag,
 };
-pub(crate) use static_lane::rebuild_static_draw_lane;
+pub(crate) use static_lane::rebuild_static_draw_lane_into;
 pub use static_lane::{RetainedRebuildCensus, StaticDrawLane};
 pub use xmodel_lane::XModelDrawLane;
-pub(crate) use xmodel_lane::rebuild_xmodel_draw_lane;
+pub(crate) use xmodel_lane::rebuild_xmodel_draw_lane_into;
 
 use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, SmodelPlacement, smodel_camera_lod};
 use super::tess::xmodel::{XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan};
 use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
-use bevy::prelude::*;
+use glam::prelude::*;
 use common::world_surface_rank;
 use dpvs_iw4::{GfxDrawSurf, pack_xmodel_rigid_skinned_draw_surf};
 use std::collections::HashSet;
 
 pub use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind, SmodelPretessRange};
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SunShadowCasterPlan {
     pub generation_id: super::MaterialGenerationId,
     pub items: Vec<RetainedDrawItem>,
@@ -470,19 +470,23 @@ impl<'a> SunShadowBake<'a> {
             .plan
             .smodel_no_custom
             .saturating_add(consumed.skipped_custom);
-        let destination_placements: HashSet<u32> = pass
-            .destinations
-            .iter()
-            .map(|record| record.placement())
-            .collect();
-        pass.plan.smodel_missing_key = pass.plan.smodel_missing_key.saturating_add(
-            pass.destination_sources
-                .into_iter()
-                .filter(|source| {
-                    !destination_placements.contains(source) && !pass.custom_skip.contains(source)
-                })
-                .count() as u32,
-        );
+        if !pass.destination_sources.is_empty() {
+            let mut seen_dest = vec![false; smodel_plan.placements.len()];
+            for record in &pass.destinations {
+                if let Some(slot) = seen_dest.get_mut(record.placement() as usize) {
+                    *slot = true;
+                }
+            }
+            pass.plan.smodel_missing_key = pass.plan.smodel_missing_key.saturating_add(
+                pass.destination_sources
+                    .into_iter()
+                    .filter(|source| {
+                        !seen_dest.get(*source as usize).copied().unwrap_or(false)
+                            && !pass.custom_skip.contains(source)
+                    })
+                    .count() as u32,
+            );
+        }
         pass.plan.smodel_pretess_indices = pass.pretess.finish();
         pass.plan.items.extend(
             pass.destinations
@@ -843,7 +847,7 @@ pub(super) fn portal_caster_bound(
     let carry = destination.as_dmat4() * source.as_dmat4().inverse();
     bound.map(|b| render_scene::XModelCasterBound {
         origin: carry
-            .transform_point3(bevy::math::DVec3::from_array(b.origin.map(f64::from)))
+            .transform_point3(glam::DVec3::from_array(b.origin.map(f64::from)))
             .as_vec3()
             .to_array(),
         radius: b.radius,

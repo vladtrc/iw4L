@@ -1,7 +1,7 @@
-use bevy_ecs::world::World;
 use std::sync::Arc;
 
 use crate::Tick;
+use crate::carrier::SimWorld;
 use crate::frame::FrameCheckpoint;
 use crate::script::{MatchScript, RoundScript};
 
@@ -29,9 +29,9 @@ impl CampaignCheckpoint {
         self.tick
     }
 
-    pub(crate) fn capture(world: &World) -> Result<Self, String> {
+    pub(crate) fn capture(world: &SimWorld) -> Result<Self, String> {
         quiescent(world)?;
-        let round = world.resource::<RoundScript>();
+        let round = &world.round_script;
         if !round.started || round.loading || round.fault.is_some() {
             return Err("checkpoint requires healthy started campaign scripts".into());
         }
@@ -39,30 +39,25 @@ impl CampaignCheckpoint {
             .last_tick
             .ok_or("checkpoint requires a completed frame")?;
         Ok(Self {
-            content_digest: world
-                .get::<crate::world::SimState>(crate::frame::state_entity(world))
-                .unwrap()
-                .checkpoint_content_digest(),
+            content_digest: world.state.checkpoint_content_digest(),
             save_info: None,
             tick,
             frame: FrameCheckpoint::capture(world)?,
             round: round.clone(),
-            match_script: world.resource::<MatchScript>().clone(),
-            mechanics: world.resource::<crate::script::Mechanics>().clone(),
-            remote_missiles: world
-                .get_resource::<crate::remote_missile::RemoteMissiles>()
-                .cloned(),
+            match_script: world.match_script.clone(),
+            mechanics: world.mechanics.clone(),
+            remote_missiles: world.remote_missiles.clone(),
         })
     }
 
-    pub(crate) fn restore(&self, world: &mut World) -> Result<Tick, String> {
+    pub(crate) fn restore(&self, world: &mut SimWorld) -> Result<Tick, String> {
         quiescent(world)?;
-        if world.contains_resource::<crate::input_program::InputProgramRun>() {
+        if world.input_program_run.is_some() {
             return Err(
                 "checkpoint restore requires releasing the input program's timeline".into(),
             );
         }
-        let round = world.resource::<RoundScript>();
+        let round = &world.round_script;
         let same_program = round
             .program
             .as_ref()
@@ -73,10 +68,7 @@ impl CampaignCheckpoint {
             .as_ref()
             .zip(self.round.restart.as_ref())
             .is_some_and(|(a, b)| Arc::ptr_eq(a, b));
-        let content = world
-            .get::<crate::world::SimState>(crate::frame::state_entity(world))
-            .unwrap()
-            .content();
+        let content = world.state.content();
         if !same_program || !same_session || !Arc::ptr_eq(&content, &self.frame.content()) {
             return Err("checkpoint belongs to a different campaign map session".into());
         }
@@ -100,14 +92,14 @@ impl CampaignCheckpoint {
 
     fn apply(
         &self,
-        world: &mut World,
+        world: &mut SimWorld,
         round: RoundScript,
         audio: Vec<crate::ScriptAudioCommand>,
     ) -> Tick {
         // User preferences, account state and unsaved dvars belong to the live
         // session. Restore only registered savegame dvars, alongside match state.
         let mut match_script = self.match_script.clone();
-        let live = world.resource::<MatchScript>();
+        let live = &world.match_script;
         match_script.dvars = live.dvars.clone();
         match_script.latched_dvars = live.latched_dvars.clone();
         let saved = crate::script::host::natives::iw4::saved::is_saved;
@@ -129,9 +121,9 @@ impl CampaignCheckpoint {
         );
 
         self.frame.restore(world);
-        world.insert_resource(round);
-        world.insert_resource(match_script);
-        world.insert_resource(self.mechanics.clone());
+        world.round_script = round;
+        world.match_script = match_script;
+        world.mechanics = self.mechanics.clone();
         {
             let mut frame = crate::frame::FrameWorld::from_world(world);
             // Tracked sounds restart with fresh delivery IDs; old commands are history.
@@ -163,11 +155,8 @@ impl CampaignCheckpoint {
                 }
             }
         }
-        world.remove_resource::<crate::remote_missile::RemoteMissiles>();
-        if let Some(missiles) = &self.remote_missiles {
-            world.insert_resource(missiles.clone());
-        }
-        if let Some(mut saves) = world.get_resource_mut::<SaveMemory>() {
+        world.remote_missiles = self.remote_missiles.clone();
+        if let Some(saves) = world.save_memory.as_mut() {
             saves.pending = None;
             saves.waiting = None;
             saves.forced = false;
@@ -201,30 +190,31 @@ impl std::fmt::Debug for CampaignCheckpointLoad {
 }
 
 impl CampaignCheckpointLoad {
-    pub(crate) fn prepare(world: &World) -> Result<Self, String> {
+    pub(crate) fn prepare(world: &SimWorld) -> Result<Self, String> {
         quiescent(world)?;
         let saves = world
-            .get_resource::<SaveMemory>()
+            .save_memory
+            .as_ref()
             .ok_or("campaign save memory is absent")?;
         let checkpoint = saves
             .checkpoint()
             .ok_or("no committed campaign checkpoint")?
             .clone();
-        let live = world.resource::<MatchScript>();
+        let live = &world.match_script;
         Ok(Self {
             checkpoint,
             dvars: live.dvars.clone(),
             latched_dvars: live.latched_dvars.clone(),
-            profile: *world.resource::<crate::LocalPlayerProfile>(),
-            bindings: world.resource::<crate::LocalKeyBindings>().clone(),
-            persistent: world.resource::<crate::PersistentDataStore>().clone(),
+            profile: world.local_profile,
+            bindings: world.local_key_bindings.clone(),
+            persistent: world.persistent_data.clone(),
             next_save_id: saves.next_id,
         })
     }
 
-    pub(crate) fn install(&self, world: &mut World) -> Result<Tick, String> {
+    pub(crate) fn install(&self, world: &mut SimWorld) -> Result<Tick, String> {
         quiescent(world)?;
-        let round = world.resource::<RoundScript>();
+        let round = &world.round_script;
         let same_program = round
             .program
             .as_ref()
@@ -240,9 +230,7 @@ impl CampaignCheckpointLoad {
                     && a.keys == b.keys
                     && a.absent_effects == b.absent_effects
             });
-        let state = world
-            .get::<crate::world::SimState>(crate::frame::state_entity(world))
-            .unwrap();
+        let state = &world.state;
         if !same_program
             || !same_authored_level
             || state.checkpoint_content_digest() != self.checkpoint.content_digest
@@ -258,27 +246,21 @@ impl CampaignCheckpointLoad {
         {
             return Err("campaign checkpoint local player differs from the prepared map".into());
         }
-        if round.started
-            || round.last_tick.is_some()
-            || world.contains_resource::<crate::input_program::InputProgramRun>()
-        {
+        if round.started || round.last_tick.is_some() || world.input_program_run.is_some() {
             return Err("campaign checkpoint load requires a fresh map installation".into());
         }
         let map_epoch = state.world_objects().map_round_epoch();
         let (round, audio) = self.checkpoint.prepare_round()?;
-        {
-            let mut live = world.resource_mut::<MatchScript>();
-            live.dvars = self.dvars.clone();
-            live.latched_dvars = self.latched_dvars.clone();
-        }
-        world.insert_resource(self.profile);
-        world.insert_resource(self.bindings.clone());
-        world.insert_resource(self.persistent.clone());
+        world.match_script.dvars = self.dvars.clone();
+        world.match_script.latched_dvars = self.latched_dvars.clone();
+        world.local_profile = self.profile;
+        world.local_key_bindings = self.bindings.clone();
+        world.persistent_data = self.persistent.clone();
         let tick = self.checkpoint.apply(world, round, audio);
         crate::frame::FrameWorld::from_world(world)
             .world_objects_mut()
             .set_map_round_epoch(map_epoch);
-        let mut saves = world.resource_mut::<SaveMemory>();
+        let saves = world.save_memory.as_mut().expect("campaign save memory");
         saves.next_id = self.next_save_id;
         saves.committed = Some((
             self.checkpoint.save_info.as_ref().map_or(0, |info| info.id),
@@ -303,7 +285,7 @@ pub struct CampaignSaveInfo {
     pub suppress_print: bool,
 }
 
-#[derive(bevy_ecs::prelude::Resource, Default)]
+#[derive(Default)]
 pub(crate) struct SaveMemory {
     next_id: i32,
     pending: Option<PendingSave>,
@@ -394,15 +376,16 @@ impl SaveMemory {
     }
 }
 
-pub(crate) fn process_pending(world: &mut World) {
+pub(crate) fn process_pending(world: &mut SimWorld) {
     let Some(pending) = world
-        .get_resource_mut::<SaveMemory>()
-        .and_then(|mut saves| saves.pending.take())
+        .save_memory
+        .as_mut()
+        .and_then(|saves| saves.pending.take())
     else {
         return;
     };
     {
-        let mut saves = world.resource_mut::<SaveMemory>();
+        let saves = world.save_memory.as_mut().expect("campaign save memory");
         saves.loaded_at = None;
         if pending.commit && saves.waiting.is_some() {
             saves.committed = saves.waiting.take();
@@ -410,7 +393,7 @@ pub(crate) fn process_pending(world: &mut World) {
         }
     }
     let result = CampaignCheckpoint::capture(world);
-    let mut saves = world.resource_mut::<SaveMemory>();
+    let saves = world.save_memory.as_mut().expect("campaign save memory");
     match result {
         Ok(mut checkpoint) => {
             saves.error = None;
@@ -430,12 +413,12 @@ pub(crate) fn process_pending(world: &mut World) {
     }
 }
 
-fn quiescent(world: &World) -> Result<(), String> {
-    let round = world.resource::<RoundScript>();
+fn quiescent(world: &SimWorld) -> Result<(), String> {
+    let round = &world.round_script;
     if round.profile != asset_core::RuntimeProfile::Campaign {
         return Err("checkpoints require campaign mode".into());
     }
-    if world.contains_resource::<crate::step::StepRequest>()
+    if world.step_request.is_some()
         || !round.suspended.is_empty()
         || round.suspended_frames != 0
     {

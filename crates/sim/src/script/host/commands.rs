@@ -1,6 +1,6 @@
 use super::args::{byte_string, string};
-use crate::script::{RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::Value;
+use crate::SimWorld as World;
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -25,7 +25,7 @@ pub(crate) fn register(
     else {
         return Ok(Value::Undefined);
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     if runtime
         .command_notifies
         .iter()
@@ -48,7 +48,7 @@ pub(crate) fn execute(world: &mut World, client: u32, command: u32) -> bool {
     if input_iw4::command_name(command).is_none() {
         return false;
     };
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     let Some(player) = runtime.players.get(&client) else {
         return false;
     };

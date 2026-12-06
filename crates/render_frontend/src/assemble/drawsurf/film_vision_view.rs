@@ -1,8 +1,6 @@
-use bevy::prelude::*;
-
 use super::dof::GlowDvars;
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FilmVisionView {
     pub current: Option<asset_world::FilmVision>,
     pub native_vision: Option<asset_world::T6Vision>,
@@ -206,8 +204,8 @@ pub fn presented_film_vision_with_glow_tweaks(
     Some(vision)
 }
 
-#[derive(Resource, Default)]
-struct AppliedVision {
+#[derive(Default)]
+pub(crate) struct AppliedVision {
     vision: Option<Option<sim::VisionChange>>,
     instant_thermal: bool,
     pain: Option<Option<sim::VisionChange>>,
@@ -335,45 +333,36 @@ fn mix_optional_native_vision(
     })
 }
 
-pub fn register(app: &mut App) {
-    app.init_resource::<AppliedVision>();
-    app.init_resource::<FilmVisionView>()
-        .init_resource::<frame::ScreenBlurRequest>()
-        .add_systems(
-            Update,
-            (update_film_vision_view, apply_screen_blur_request)
-                .chain()
-                .in_set(frame::InMatch)
-                .after(crate::prepare::scene::view_parms::stamp_prepared_scene_view)
-                .after(frame::ScreenEffectsPublished)
-                .in_set(net::ClientSet::Present),
-        );
+pub fn run_film_vision_view(
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
+) {
+    update_film_vision_view(frame, net, frontend, scene_state);
+    apply_screen_blur_request(&frame.screen_blur_request, &mut frontend.film_vision_view);
 }
 
-fn apply_screen_blur_request(
-    request: Res<frame::ScreenBlurRequest>,
-    mut film: ResMut<FilmVisionView>,
-) {
+fn apply_screen_blur_request(request: &frame::ScreenBlurRequest, film: &mut FilmVisionView) {
     film.blur = film.blur.max(request.0);
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 struct FilmVisionPlayback<'w> {
-    film: ResMut<'w, FilmVisionView>,
-    applied: ResMut<'w, AppliedVision>,
-    clock: Res<'w, net::FrameClock>,
-    profile: Option<Res<'w, frame::MatchRuntimeProfile>>,
+    film: &'w mut FilmVisionView,
+    applied: &'w mut AppliedVision,
+    clock: &'w net::FrameClock,
+    profile: Option<&'w frame::MatchRuntimeProfile>,
 }
 
 impl FilmVisionPlayback<'_> {
     fn update(
         &mut self,
-        view: Res<crate::prepare::scene::view_parms::PreparedSceneView>,
-        scene: Res<crate::prepare::scene::world::WorldScene>,
-        glow: Res<GlowDvars>,
-        presentation: net::LocalPresentation,
-        settings: Res<frame::GameSettings>,
-        screen_effects: Res<frame::ScreenEffectsView>,
+        view: &crate::prepare::scene::view_parms::PreparedSceneView,
+        scene: &crate::prepare::scene::world::WorldScene,
+        glow: &GlowDvars,
+        presentation: net::LocalPresentation<'_>,
+        settings: &frame::GameSettings,
+        screen_effects: &frame::ScreenEffectsView,
     ) {
         if !view.ready {
             self.applied.vision = None;
@@ -440,7 +429,7 @@ impl FilmVisionPlayback<'_> {
             if self.applied.vision.as_ref() != Some(&wanted) {
                 let preset = wanted
                     .as_ref()
-                    .and_then(|vision| loaded_script_vision(&scene, vision));
+                    .and_then(|vision| loaded_script_vision(scene, vision));
                 let duration_ms = if screen_effects.instant_thermal || self.applied.instant_thermal
                 {
                     0
@@ -503,7 +492,7 @@ impl FilmVisionPlayback<'_> {
             if self.applied.pain.as_ref() != Some(&wanted) {
                 let preset = wanted
                     .as_ref()
-                    .and_then(|vision| loaded_script_vision(&scene, vision));
+                    .and_then(|vision| loaded_script_vision(scene, vision));
                 let duration = if self.applied.pain.is_some() {
                     wanted.as_ref().map_or(0, |v| v.duration_ms)
                 } else {
@@ -666,15 +655,29 @@ impl FilmVisionPlayback<'_> {
 }
 
 fn update_film_vision_view(
-    view: Res<crate::prepare::scene::view_parms::PreparedSceneView>,
-    scene: Res<crate::prepare::scene::world::WorldScene>,
-    glow: Res<GlowDvars>,
-    presentation: net::LocalPresentation,
-    settings: Res<frame::GameSettings>,
-    screen_effects: Res<frame::ScreenEffectsView>,
-    mut playback: FilmVisionPlayback,
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    playback.update(view, scene, glow, presentation, settings, screen_effects);
+    let Some(scene) = frontend.world_scene.as_ref() else {
+        return;
+    };
+    let presentation = net.local_presentation();
+    let mut playback = FilmVisionPlayback {
+        film: &mut frontend.film_vision_view,
+        applied: &mut frontend.applied_vision,
+        clock: &net.frame_clock,
+        profile: frame.match_runtime_profile.as_ref(),
+    };
+    playback.update(
+        &scene_state.prepared_scene_view,
+        scene,
+        &frontend.glow_dvars,
+        presentation,
+        frame.settings.get(),
+        &frame.screen_effects_view,
+    );
 }
 
 fn loaded_script_vision(

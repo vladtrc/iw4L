@@ -1,12 +1,12 @@
 use crate::script::runtime::raise;
-use crate::script::{BTreeMap, Resource, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{BTreeMap, RoundScript, Value};
+use crate::SimWorld as World;
 
 /// Script-driven entity mechanics: timed moves, launched physics bodies and
 /// entity/player links. They run before the VM each tick and settle native
 /// collision, so a thread woken by movedone or physics_finished already
 /// queries the final pose.
-#[derive(Resource, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct Mechanics {
     motions: BTreeMap<u64, Vec<Motion>>,
     bodies: BTreeMap<u64, Body>,
@@ -166,9 +166,9 @@ impl Mechanics {
 
 pub(crate) fn advance_mechanics(world: &mut World) {
     let _span = perf::span_handle!("script_mechanics", "iw4l.sim").enter();
-    let request = world.resource::<crate::step::StepRequest>();
+    let request = world.step_request.as_ref().expect("step_request");
     let now = i64::from(request.tick.0) * i64::from(crate::MATCH_TICK_MS);
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if runtime.fault.is_some() || runtime.program.is_none() {
         return;
     }
@@ -181,53 +181,48 @@ pub(crate) fn advance_mechanics(world: &mut World) {
 }
 
 pub(crate) fn deliver_finished(world: &mut World) {
-    let finished = std::mem::take(&mut world.resource_mut::<Mechanics>().finished);
+    let finished = std::mem::take(&mut world.mechanics.finished);
     for (object, name) in finished {
         raise(world, Value::Object(object), name, Vec::new());
     }
 }
 
 fn advance_motions(world: &mut World, now: i64) {
-    world.resource_scope::<Mechanics, _>(|world, mut mechanics| {
-        let mut runtime = world.resource_mut::<RoundScript>();
-        let Mechanics {
-            motions, finished, ..
-        } = &mut *mechanics;
-        motions.retain(|object, _| runtime.entities.contains_key(object));
-        for (object, list) in motions.iter_mut() {
-            list.retain(|motion| {
-                let (value, _) = motion.sample(now);
-                runtime.set_object_field(*object, motion.field, Value::Vector(value));
-                let done = now - motion.start_ms >= motion.duration_ms;
-                if done {
-                    finished.push((*object, motion.done));
-                }
-                !done
-            });
-        }
-        motions.retain(|_, list| !list.is_empty());
-    });
+    let runtime = &mut world.round_script;
+    let Mechanics {
+        motions, finished, ..
+    } = &mut world.mechanics;
+    motions.retain(|object, _| runtime.entities.contains_key(object));
+    for (object, list) in motions.iter_mut() {
+        list.retain(|motion| {
+            let (value, _) = motion.sample(now);
+            runtime.set_object_field(*object, motion.field, Value::Vector(value));
+            let done = now - motion.start_ms >= motion.duration_ms;
+            if done {
+                finished.push((*object, motion.done));
+            }
+            !done
+        });
+    }
+    motions.retain(|_, list| !list.is_empty());
 }
 
 fn advance_bodies(world: &mut World) {
     let mut crushed = Vec::new();
-    world.resource_scope::<Mechanics, _>(|world, mut mechanics| {
+    let mut mechanics = std::mem::take(&mut world.mechanics);
+    {
         let Mechanics {
             bodies, finished, ..
-        } = &mut *mechanics;
+        } = &mut mechanics;
         bodies.retain(|object, body| {
-            if !world
-                .resource::<RoundScript>()
-                .entities
-                .contains_key(object)
-            {
+            if !world.round_script.entities.contains_key(object) {
                 return false;
             }
             if !body.active {
                 return true;
             }
             let (origin, angles) = {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 if !runtime.entities.contains_key(object) {
                     return false;
                 }
@@ -266,7 +261,7 @@ fn advance_bodies(world: &mut World) {
             }
             body.ticks += 1;
             let rested = fraction < 1.0 || body.ticks >= SETTLE_TICKS;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             runtime.set_object_field(*object, "origin", Value::Vector(at));
             if rested {
                 runtime.set_object_field(*object, "angles", Value::Vector([0.0, angles[1], 0.0]));
@@ -276,7 +271,8 @@ fn advance_bodies(world: &mut World) {
             }
             true
         });
-    });
+    }
+    world.mechanics = mechanics;
     for (victim, pusher, point) in crushed {
         super::players::crush_player(world, victim, pusher, point);
     }
@@ -289,7 +285,7 @@ fn crush_victims(
     at: [f32; 3],
     body: &Body,
 ) -> Vec<(crate::ClientId, [f32; 3])> {
-    let presence = world.resource::<RoundScript>().entities[&object].presence;
+    let presence = world.round_script.entities[&object].presence;
     let frame = crate::frame::FrameWorld::from_world(world);
     let (mins, maxs) = presence
         .and_then(|id| {
@@ -350,13 +346,11 @@ pub(crate) struct Slide {
 pub(crate) fn load_slide_field(world: &World, object: u64, name: &str) -> Option<Value> {
     (name == "slidevelocity"
         && world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .contains_key(&object))
     .then(|| {
         world
-            .resource::<Mechanics>()
-            .slides
+            .mechanics.slides
             .get(&object)
             .map_or(Value::Vector([0.0; 3]), |slide| {
                 Value::Vector(slide.velocity)
@@ -372,8 +366,7 @@ pub(crate) fn store_slide_field(
 ) -> Result<bool, String> {
     if name != "slidevelocity"
         || !world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .contains_key(&object)
     {
         return Ok(false);
@@ -384,7 +377,7 @@ pub(crate) fn store_slide_field(
     if velocity.iter().any(|v| !v.is_finite()) {
         return Err("slideVelocity must be finite".into());
     }
-    let mut mechanics = world.resource_mut::<Mechanics>();
+    let mechanics = &mut world.mechanics;
     let slide = mechanics
         .slides
         .get_mut(&object)
@@ -394,31 +387,29 @@ pub(crate) fn store_slide_field(
 }
 
 fn advance_slides(world: &mut World) {
-    world.resource_scope::<Mechanics, _>(|world, mut mechanics| {
-        mechanics.slides.retain(|object, slide| {
-            let origin = {
-                let mut runtime = world.resource_mut::<RoundScript>();
-                if !runtime.entities.contains_key(object) {
-                    return false;
-                }
-                let Value::Vector(origin) = runtime.object_field(*object, "origin") else {
-                    return false;
-                };
-                origin
-            };
-            if origin.iter().any(|v| !v.is_finite()) {
+    let mut mechanics = std::mem::take(&mut world.mechanics);
+    mechanics.slides.retain(|object, slide| {
+        let origin = {
+            let runtime = &mut world.round_script;
+            if !runtime.entities.contains_key(object) {
                 return false;
             }
-            super::presence::settle_collision(world);
-            let at = crate::step::script_slide(world, *object, origin, slide);
-            world.resource_mut::<RoundScript>().set_object_field(
-                *object,
-                "origin",
-                Value::Vector(at),
-            );
-            true
-        });
+            let Value::Vector(origin) = runtime.object_field(*object, "origin") else {
+                return false;
+            };
+            origin
+        };
+        if origin.iter().any(|v| !v.is_finite()) {
+            return false;
+        }
+        super::presence::settle_collision(world);
+        let at = crate::step::script_slide(world, *object, origin, slide);
+        world
+            .round_script
+            .set_object_field(*object, "origin", Value::Vector(at));
+        true
     });
+    world.mechanics = mechanics;
 }
 
 impl Slide {

@@ -1,8 +1,6 @@
-use bevy::prelude::*;
 use std::sync::Arc;
 
 /// Shared match content, installed directly from the prepared session.
-#[derive(Resource)]
 pub struct ClientLevel {
     pub content: Arc<sim::SimContent>,
     pub schemas: std::collections::BTreeMap<String, Arc<structured_data_iw4::DefinitionSet>>,
@@ -35,5 +33,5 @@ impl ClientLevel {
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct ClientCollision(pub sim::CollisionScene);

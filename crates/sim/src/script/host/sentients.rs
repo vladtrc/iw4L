@@ -256,7 +256,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let ignored = string(args, 0)?;
         let observing = string(args, 1)?;
-        let groups = &mut world.resource_mut::<RoundScript>().threat_groups;
+        let groups = &mut world.round_script.threat_groups;
         let key = (groups.require(&ignored)?, groups.require(&observing)?);
         groups.biases.insert(key, IGNORE_GROUP_BIAS);
         Ok(Value::Undefined)
@@ -267,7 +267,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let from = string(args, 0)?;
         let to = string(args, 1)?;
-        let groups = &world.resource::<RoundScript>().threat_groups;
+        let groups = &world.round_script.threat_groups;
         Ok(Value::Int(
             groups.bias(groups.require(&from)?, groups.require(&to)?),
         ))
@@ -279,7 +279,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let from = string(args, 0)?;
         let to = string(args, 1)?;
         let bias = int(args, 2)?;
-        let groups = &mut world.resource_mut::<RoundScript>().threat_groups;
+        let groups = &mut world.round_script.threat_groups;
         let key = (groups.require(&from)?, groups.require(&to)?);
         groups.biases.insert(key, bias);
         Ok(Value::Undefined)
@@ -295,7 +295,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }
             let from = string(args, 0)?;
             let bias = int(args, 1)?;
-            let groups = &mut world.resource_mut::<RoundScript>().threat_groups;
+            let groups = &mut world.round_script.threat_groups;
             let from = groups.require(&from)?;
             groups.set_all(from, bias);
             Ok(Value::Undefined)
@@ -303,12 +303,12 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     );
     registry.register(Namespace::Method, "isindoor", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
-        if !world.resource::<RoundScript>().sentients.contains_key(&id) {
+        if !world.round_script.sentients.contains_key(&id) {
             return Err("entity is not a sentient".into());
         }
         let origin = super::natives::engine::origin_of(world, receiver)?;
         let node = super::actors::navigation::nearest(world, id, origin);
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Ok(Value::Int(i32::from(
             node.and_then(|node| runtime.path_nodes.at(node))
                 .is_some_and(|node| node.spawnflags & 0x2000 != 0),
@@ -323,8 +323,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }
             let name = string(args, 0)?;
             world
-                .resource_mut::<RoundScript>()
-                .threat_groups
+                .round_script.threat_groups
                 .create(name);
             Ok(Value::Undefined)
         },
@@ -339,8 +338,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let name = string(args, 0)?;
             Ok(Value::Int(i32::from(
                 world
-                    .resource::<RoundScript>()
-                    .threat_groups
+                    .round_script.threat_groups
                     .find(&name)
                     .is_some(),
             )))
@@ -351,7 +349,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "setthreatbiasgroup",
         |world, receiver, args| {
             let id = entity_id(world, receiver)?;
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             if !runtime.sentients.contains_key(&id) {
                 return Err("entity is not a sentient".into());
             }
@@ -373,7 +371,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "getthreatbiasgroup",
         |world, receiver, _| {
             let id = entity_id(world, receiver)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             let sentient = runtime
                 .sentients
                 .get(&id)
@@ -386,7 +384,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 
     registry.register(Namespace::Method, "isbadguy", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let sentient = runtime
             .sentients
             .get(&id)
@@ -410,7 +408,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Namespace::Function, "isai", |world, _, args| {
         let value = arg(args, 0)?;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Ok(Value::Int(i32::from(runtime.entity(value).is_some_and(
             |(id, e)| {
                 runtime.live(&id) && e.kind == EntityKind::Actor && runtime.actors.contains_key(&id)
@@ -419,7 +417,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Namespace::Function, "issentient", |world, _, args| {
         let value = arg(args, 0)?;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         Ok(Value::Int(i32::from(runtime.entity(value).is_some_and(
             |(id, _)| runtime.live(&id) && runtime.sentients.contains_key(&id),
         ))))
@@ -429,7 +427,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "makeentitysentient",
         |world, receiver, args| {
             let id = entity_id(world, receiver)?;
-            if protected(world.resource::<RoundScript>(), id) {
+            if protected(&world.round_script, id) {
                 return Err("cannot use makeentitysentient on a player or actor".into());
             }
             let expendable = if args.len() > 1 {
@@ -437,13 +435,13 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             } else {
                 false
             };
-            if let Some(sentient) = world.resource_mut::<RoundScript>().sentients.get_mut(&id) {
+            if let Some(sentient) = world.round_script.sentients.get_mut(&id) {
                 sentient.expendable = expendable;
                 return Ok(Value::Int(1));
             }
             let team = super::spawners::team(&string(args, 0)?)?;
             allocate(
-                &mut world.resource_mut::<RoundScript>(),
+                &mut &mut world.round_script,
                 id,
                 team,
                 expendable,
@@ -456,12 +454,12 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "freeentitysentient",
         |world, receiver, _| {
             let id = entity_id(world, receiver)?;
-            if protected(world.resource::<RoundScript>(), id) {
+            if protected(&world.round_script, id) {
                 return Err("do not use freeentitysentient on players or actors".into());
             }
-            let mut runtime = world.resource_mut::<RoundScript>();
-            super::actors::suppression::dissociate(&mut runtime, id);
-            super::actors::targeting::dissociate(&mut runtime, id);
+            let runtime = &mut world.round_script;
+            super::actors::suppression::dissociate(runtime, id);
+            super::actors::targeting::dissociate(runtime, id);
             runtime.sentients.remove(&id);
             Ok(Value::Undefined)
         },

@@ -1,12 +1,11 @@
 use core::fmt;
 use core::ops::{Deref, DerefMut};
 
-use bevy_ecs::prelude::{Entity, World};
 use playerstate_iw4::PlayerState;
 
 use crate::frame::{
-    FrameWorld, PayloadIndex, collect_dropped_items, collect_players, collect_projectiles,
-    collect_script_movers, install_state_entity, player_ref,
+    FrameWorld, PayloadStore, collect_dropped_items, collect_players, collect_projectiles,
+    collect_script_movers, player_ref,
 };
 use crate::gentity::ScriptMoverGentity;
 use crate::identities::ScriptModelId;
@@ -15,30 +14,48 @@ use crate::snapshot::Snapshot;
 use crate::world::{ClientId, SimState, Tick};
 
 pub struct SimWorld {
-    ecs: World,
-    state_entity: Entity,
+    pub(crate) state: SimState,
+    pub(crate) payloads: PayloadStore,
+    pub(crate) local_profile: crate::LocalPlayerProfile,
+    pub(crate) local_key_bindings: crate::LocalKeyBindings,
+    pub(crate) persistent_data: crate::PersistentDataStore,
+    pub(crate) match_script: crate::script::MatchScript,
+    pub round_script: crate::script::RoundScript,
+    pub(crate) mechanics: crate::script::Mechanics,
+    pub(crate) native_registry: crate::script::NativeRegistry,
+    pub(crate) step_request: Option<crate::step::StepRequest>,
+    pub(crate) input_program_run: Option<crate::input_program::InputProgramRun>,
+    pub(crate) pending_input_streaks: Option<crate::input_program::PendingInputStreaks>,
+    pub(crate) save_memory: Option<crate::campaign_checkpoint::SaveMemory>,
+    pub(crate) campaign_reload: Option<crate::campaign_reload::CampaignReload>,
+    pub(crate) remote_missiles: Option<crate::remote_missile::RemoteMissiles>,
 }
 
 impl Default for SimWorld {
     fn default() -> Self {
-        let mut ecs = World::new();
-        let state_entity = ecs.spawn(SimState::default()).id();
-        ecs.entity_mut(state_entity).insert(PayloadIndex::default());
-        install_state_entity(&mut ecs, state_entity);
-        ecs.insert_resource(crate::LocalPlayerProfile::default());
-        ecs.init_resource::<crate::LocalKeyBindings>();
-        ecs.insert_resource(crate::PersistentDataStore::default());
-        ecs.init_resource::<crate::script::MatchScript>();
-        ecs.init_resource::<crate::script::RoundScript>();
-        ecs.insert_resource(crate::script::Mechanics::default());
-        ecs.insert_resource(crate::script::NativeRegistry::default());
-        Self { ecs, state_entity }
+        Self {
+            state: SimState::default(),
+            payloads: PayloadStore::default(),
+            local_profile: crate::LocalPlayerProfile::default(),
+            local_key_bindings: crate::LocalKeyBindings::default(),
+            persistent_data: crate::PersistentDataStore::default(),
+            match_script: crate::script::MatchScript::default(),
+            round_script: crate::script::RoundScript::default(),
+            mechanics: crate::script::Mechanics::default(),
+            native_registry: crate::script::NativeRegistry::default(),
+            step_request: None,
+            input_program_run: None,
+            pending_input_streaks: None,
+            save_memory: None,
+            campaign_reload: None,
+            remote_missiles: None,
+        }
     }
 }
 
 impl fmt::Debug for SimWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SimWorld").field("state", &**self).finish()
+        f.debug_struct("SimWorld").field("state", &self.state).finish()
     }
 }
 
@@ -46,31 +63,24 @@ impl Deref for SimWorld {
     type Target = SimState;
 
     fn deref(&self) -> &Self::Target {
-        self.ecs
-            .get::<SimState>(self.state_entity)
-            .expect("simulation state entity is missing its SimState component")
+        &self.state
     }
 }
 
 impl DerefMut for SimWorld {
     fn deref_mut(&mut self) -> &mut Self::Target {
-        self.ecs
-            .get_mut::<SimState>(self.state_entity)
-            .expect("simulation state entity is missing its SimState component")
-            .into_inner()
+        &mut self.state
     }
 }
 
 impl SimWorld {
     pub fn campaign_reload_request(&self) -> Option<crate::CampaignReloadRequest> {
-        self.ecs
-            .get_resource::<crate::campaign_reload::CampaignReload>()?
-            .request
+        self.campaign_reload.as_ref()?.request
     }
     pub fn prepare_campaign_checkpoint_load(
         &self,
     ) -> Result<crate::CampaignCheckpointLoad, String> {
-        crate::CampaignCheckpointLoad::prepare(&self.ecs)
+        crate::CampaignCheckpointLoad::prepare(self)
     }
 
     /// Install into a freshly prepared map before starting its script entries.
@@ -79,19 +89,17 @@ impl SimWorld {
         &mut self,
         load: &crate::CampaignCheckpointLoad,
     ) -> Result<Tick, String> {
-        load.install(&mut self.ecs)
+        load.install(self)
     }
 
     /// Last committed in-process campaign save, available for a coordinated load.
     pub fn committed_campaign_checkpoint(&self) -> Option<&crate::CampaignCheckpoint> {
-        self.ecs
-            .get_resource::<crate::campaign_checkpoint::SaveMemory>()?
-            .checkpoint()
+        self.save_memory.as_ref()?.checkpoint()
     }
 
     /// Capture after a successful frame, when all script threads are parked.
     pub fn capture_campaign_checkpoint(&self) -> Result<crate::CampaignCheckpoint, String> {
-        crate::CampaignCheckpoint::capture(&self.ecs)
+        crate::CampaignCheckpoint::capture(self)
     }
 
     /// Restore an in-process checkpoint from this map session. The caller must
@@ -101,11 +109,11 @@ impl SimWorld {
         &mut self,
         checkpoint: &crate::CampaignCheckpoint,
     ) -> Result<Tick, String> {
-        checkpoint.restore(&mut self.ecs)
+        checkpoint.restore(self)
     }
 
     pub fn validate_entity_lifetimes(&self) -> Result<(), String> {
-        crate::frame::validate_entity_payloads(&self.ecs)
+        crate::frame::validate_entity_payloads(self)
     }
 
     pub fn entity_lifetime_summary(&self) -> String {
@@ -123,7 +131,7 @@ impl SimWorld {
                     .is_some_and(|slot| slot.transient_event_time_ms.is_some())
             })
             .count();
-        let runtime = self.ecs.resource::<crate::script::RoundScript>();
+        let runtime = &self.round_script;
         let actors: Vec<_> = runtime.actors.iter().map(|(id, actor)| {
             format!("object={id} presence={:?} script={:?} mode={} animmode={:?} velocity={:?} ground={} stairs={} goal={:?} path={:?} prone_nodes={:?} prone={:?}",
                 runtime.entities.get(id).and_then(|entity| entity.presence), actor.anim_script_kind,
@@ -133,9 +141,9 @@ impl SimWorld {
         }).collect();
         format!(
             "occupied_slots = {occupied}\nevent_holds = {held}\nprojectile_payloads = {}\nitem_payloads = {}\nmover_payloads = {}\nscript_objects = {}\nscript_defined_entities = {}\nentity_consistency = {:?}\nmap_glass = {:?}\ncampaign_save = {}\n",
-            collect_projectiles(&self.ecs).len(),
-            collect_dropped_items(&self.ecs).len(),
-            collect_script_movers(&self.ecs).len(),
+            collect_projectiles(self).len(),
+            collect_dropped_items(self).len(),
+            collect_script_movers(self).len(),
             runtime.objects.len(),
             runtime
                 .entities
@@ -144,8 +152,8 @@ impl SimWorld {
                 .count(),
             self.validate_entity_lifetimes(),
             self.content().map().glass,
-            self.ecs
-                .get_resource::<crate::campaign_checkpoint::SaveMemory>()
+            self.save_memory
+                .as_ref()
                 .map_or_else(|| "inactive".into(), |saves| saves.summary())
         ) + &format!(
             "actor_motion = {actors:#?}\nai_event_listeners = {:?}\n",
@@ -158,42 +166,39 @@ impl SimWorld {
     }
 
     pub fn persistent_data(&self) -> &crate::PersistentDataStore {
-        self.ecs.resource::<crate::PersistentDataStore>()
+        &self.persistent_data
     }
 
     pub fn persistent_data_mut(&mut self) -> &mut crate::PersistentDataStore {
-        self.ecs
-            .resource_mut::<crate::PersistentDataStore>()
-            .into_inner()
+        &mut self.persistent_data
     }
 
     pub fn set_persistent_data(&mut self, store: crate::PersistentDataStore) {
-        self.ecs.insert_resource(store);
+        self.persistent_data = store;
     }
 
     pub fn local_player_profile(&self) -> crate::LocalPlayerProfile {
-        *self.ecs.resource::<crate::LocalPlayerProfile>()
+        self.local_profile
     }
 
     pub fn set_local_player_profile(&mut self, profile: crate::LocalPlayerProfile) {
-        self.ecs.insert_resource(profile);
+        self.local_profile = profile;
     }
 
     pub fn set_local_key_bindings(&mut self, bindings: crate::LocalKeyBindings) {
-        self.ecs.insert_resource(bindings);
+        self.local_key_bindings = bindings;
     }
 
     pub fn local_key_bindings(&self) -> &crate::LocalKeyBindings {
-        self.ecs.resource::<crate::LocalKeyBindings>()
+        &self.local_key_bindings
     }
 
     pub fn frame(&mut self) -> FrameWorld<'_> {
-        FrameWorld::new(&mut self.ecs, self.state_entity)
+        FrameWorld::new(self)
     }
 
     pub fn input_program(&self) -> Option<&crate::input_program::InputProgramRun> {
-        self.ecs
-            .get_resource::<crate::input_program::InputProgramRun>()
+        self.input_program_run.as_ref()
     }
 
     pub fn input_program_owns(&self, client: ClientId) -> bool {
@@ -230,7 +235,7 @@ impl SimWorld {
             .into_iter()
             .map(|actor| crate::input_program::InputProgramRun::prepare(self, actor))
             .collect::<Result<_, _>>()?;
-        self.ecs.insert_resource(run);
+        self.input_program_run = Some(run);
         Ok(())
     }
 
@@ -240,10 +245,7 @@ impl SimWorld {
         input: &TickInput,
         msec: i32,
     ) -> Result<crate::TickResult, crate::script::Fault> {
-        let resolved = if let Some(mut run) = self
-            .ecs
-            .remove_resource::<crate::input_program::InputProgramRun>()
-        {
+        let resolved = if let Some(mut run) = self.input_program_run.take() {
             // Ownership outlives capture, so a forgotten tape cannot grow logs forever.
             let duration = std::iter::once(&run)
                 .chain(&run.actors)
@@ -311,12 +313,12 @@ impl SimWorld {
                     .retain(|((id, _), _)| run.actor(*id).is_none());
                 resolved.actions.retain(|(id, _)| run.actor(*id).is_none());
             }
-            self.ecs.insert_resource(run);
+            self.input_program_run = Some(run);
             resolved
         } else {
             input.clone()
         };
-        let result = crate::step::run_frame(&mut self.ecs, tick, resolved, msec)?;
+        let result = crate::step::run_frame(self, tick, resolved, msec)?;
         if self
             .input_program()
             .is_none_or(|run| run.start_tick.is_none() || run.failure.is_some())
@@ -324,10 +326,12 @@ impl SimWorld {
             return Ok(result);
         }
         let final_seats = self.script_seats();
-        let ended = matches!(self.ecs.resource_mut::<crate::script::RoundScript>().object_field(0,"gameended"), crate::script::Value::Int(n) if n!=0);
+        let ended = matches!(
+            self.round_script.object_field(0, "gameended"),
+            crate::script::Value::Int(n) if n != 0
+        );
         let score_limit = self
-            .ecs
-            .resource::<crate::script::MatchScript>()
+            .match_script
             .dvars
             .get("ui_scorelimit")
             .and_then(|v| v.parse().ok())
@@ -345,9 +349,7 @@ impl SimWorld {
             score_limit,
             scores,
         };
-        if let Some(mut run) = self
-            .ecs
-            .get_resource_mut::<crate::input_program::InputProgramRun>()
+        if let Some(run) = self.input_program_run.as_mut()
             && run.start_tick.is_some()
         {
             if result
@@ -403,23 +405,23 @@ impl SimWorld {
     }
 
     pub fn visit_projectiles(&self, visit: impl FnMut(&crate::ProjectileState)) {
-        crate::frame::visit_projectiles(&self.ecs, visit);
+        crate::frame::visit_projectiles(self, visit);
     }
 
     pub fn script_mover_count(&self) -> usize {
-        crate::frame::script_mover_row_count(&self.ecs)
+        crate::frame::script_mover_row_count(self)
     }
 
     pub fn visit_script_movers(&self, visit: impl FnMut(&ScriptMoverGentity)) {
-        crate::frame::visit_script_movers(&self.ecs, visit);
+        crate::frame::visit_script_movers(self, visit);
     }
 
     pub fn script_mover_by_number(&self, number: i32) -> Option<ScriptMoverGentity> {
-        crate::frame::script_mover_by_number(&self.ecs, number)
+        crate::frame::script_mover_by_number(self, number)
     }
 
     pub fn script_mover_by_id(&self, id: ScriptModelId) -> Option<ScriptMoverGentity> {
-        crate::frame::script_mover_by_id(&self.ecs, id)
+        crate::frame::script_mover_by_id(self, id)
     }
 
     pub fn install_gsc_program(
@@ -428,7 +430,7 @@ impl SimWorld {
         natives: crate::script::NativeRegistry,
         level: crate::script::LevelData,
     ) -> Result<(), crate::script::Fault> {
-        crate::script::install(&mut self.ecs, program, natives, level)
+        crate::script::install(self, program, natives, level)
     }
 
     pub fn start_gsc(
@@ -437,21 +439,20 @@ impl SimWorld {
         receiver: crate::script::Value,
         arguments: Vec<crate::script::Value>,
     ) -> Result<u64, crate::script::Fault> {
-        crate::script::start(&mut self.ecs, name, receiver, arguments)
+        crate::script::start(self, name, receiver, arguments)
     }
 
     /// Registers the local FoF floats before installing scripts on listen authority.
     pub fn register_local_presentation_dvars(&mut self, local: Option<ClientId>) {
-        crate::script::host::natives::iw4::register_local_presentation_dvars(&mut self.ecs, local);
+        crate::script::host::natives::iw4::register_local_presentation_dvars(self, local);
     }
 
     pub fn set_gsc_dvar(&mut self, name: &str, value: &str) {
-        crate::script::set_dvar(&mut self.ecs, name, value);
+        crate::script::set_dvar(self, name, value);
     }
 
     pub fn gsc_realm(&self) -> Option<crate::script::FamilyId> {
-        self.ecs
-            .resource::<crate::script::RoundScript>()
+        self.round_script
             .program
             .as_ref()
             .map(|program| program.rules())
@@ -463,8 +464,7 @@ impl SimWorld {
         requested_ms: i32,
         attained_ms: i32,
     ) {
-        let mut runtime = self.ecs.resource_mut::<crate::script::RoundScript>();
-        if let Some(slot) = runtime.players.get_mut(&client.0)
+        if let Some(slot) = self.round_script.players.get_mut(&client.0)
             && slot.seat.archive_ms == requested_ms
         {
             slot.seat.archive_ms = attained_ms;
@@ -472,11 +472,11 @@ impl SimWorld {
     }
 
     pub fn script_seats(&self) -> Vec<(ClientId, crate::ScriptSeat)> {
-        crate::script::script_seats(&self.ecs)
+        crate::script::script_seats(self)
     }
 
     pub fn take_script_fault(&mut self) -> Option<crate::script::Fault> {
-        let mut runtime = self.ecs.resource_mut::<crate::script::RoundScript>();
+        let runtime = &mut self.round_script;
         if runtime.fault_reported {
             return None;
         }
@@ -488,8 +488,7 @@ impl SimWorld {
     /// These do not necessarily produce a terminal Fault; headless acceptance
     /// must inspect them as well as the result of stepping the simulation.
     pub fn script_runtime_errors(&self) -> Vec<(String, String, u64)> {
-        self.ecs
-            .resource::<crate::script::RoundScript>()
+        self.round_script
             .errors
             .iter()
             .map(|((site, message), count)| (site.clone(), message.clone(), *count))
@@ -564,7 +563,7 @@ impl SimWorld {
     }
 
     pub fn player(&self, id: ClientId) -> Option<&PlayerState> {
-        player_ref(&self.ecs, id)
+        player_ref(self, id)
     }
 
     pub fn prepare_input_actor(
@@ -598,19 +597,19 @@ impl SimWorld {
             if streak.count > p.kills {
                 return Err("live streak cannot exceed total kills".into());
             }
-            crate::script::host::players::validate_streak(&self.ecs, streak)?;
+            crate::script::host::players::validate_streak(self, streak)?;
         }
-        crate::script::host::players::prepare_card(&mut self.ecs, id.0, p.title, p.icon)?;
+        crate::script::host::players::prepare_card(self, id.0, p.title, p.icon)?;
         crate::script::host::players::prepare_round_stats(
-            &mut self.ecs,
+            self,
             id.0,
             p.score,
             p.kills,
             p.deaths,
         )?;
         if let Some(streak) = &p.streak {
-            self.ecs
-                .get_resource_or_init::<crate::input_program::PendingInputStreaks>()
+            self.pending_input_streaks
+                .get_or_insert_with(Default::default)
                 .0
                 .insert(id, streak.clone());
         }
@@ -626,7 +625,7 @@ impl SimWorld {
     }
 
     pub fn input_actor_streak(&self, id: ClientId) -> crate::input_program::InputStreakState {
-        crate::script::host::players::streak_state(&self.ecs, id.0)
+        crate::script::host::players::streak_state(self, id.0)
     }
 
     pub fn prepare_input_team_scores(&mut self, allies: i32, axis: i32) -> Result<(), String> {
@@ -646,9 +645,9 @@ impl SimWorld {
             return Err("score preparation requires a team mode".into());
         }
         let limit = self
-            .ecs
-            .get_resource::<crate::script::MatchScript>()
-            .and_then(|script| script.dvars.get("ui_scorelimit"))
+            .match_script
+            .dvars
+            .get("ui_scorelimit")
             .and_then(|value| value.parse().ok())
             .unwrap_or(self.bootstrap_ref().score_limit);
         if [allies, axis]
@@ -659,7 +658,7 @@ impl SimWorld {
                 "prepared team scores must be nonnegative and below the score limit".into(),
             );
         }
-        crate::script::host::objectives::prepare_team_scores(&mut self.ecs, allies, axis)?;
+        crate::script::host::objectives::prepare_team_scores(self, allies, axis)?;
         self.objectives.scores = [0, axis, allies];
         Ok(())
     }
@@ -809,22 +808,19 @@ impl SimWorld {
     }
 
     pub fn visit_players(&self, visit: impl FnMut(ClientId, &PlayerState)) {
-        crate::frame::visit_players(&self.ecs, visit);
+        crate::frame::visit_players(self, visit);
     }
 
     pub fn player_count(&self) -> usize {
-        crate::frame::player_row_count(&self.ecs)
+        crate::frame::player_row_count(self)
     }
 
     pub fn retire_client(&mut self, id: ClientId) {
-        let mut runtime = self.ecs.resource_mut::<crate::script::RoundScript>();
-        if runtime.players.contains_key(&id.0) {
-            runtime.disconnects.insert(id.0);
+        if self.round_script.players.contains_key(&id.0) {
+            self.round_script.disconnects.insert(id.0);
         } else {
             self.frame().retire_client(id);
-            self.ecs
-                .resource_mut::<crate::PersistentDataStore>()
-                .unbind(id);
+            self.persistent_data.unbind(id);
         }
     }
 
@@ -857,57 +853,43 @@ impl SimWorld {
     }
 
     pub fn snapshot(&self, tick: Tick) -> Snapshot {
-        let state = self
-            .ecs
-            .get::<SimState>(self.state_entity)
-            .expect("simulation state entity is missing its SimState component");
-        let mut snapshot = state.snapshot_with_dynamic_rows(
+        let mut snapshot = self.state.snapshot_with_dynamic_rows(
             tick,
-            collect_players(&self.ecs),
-            collect_projectiles(&self.ecs),
-            collect_script_movers(&self.ecs),
-            collect_dropped_items(&self.ecs),
-            crate::script::host::audio::eq_disabled_entities(&self.ecs),
+            collect_players(self),
+            collect_projectiles(self),
+            collect_script_movers(self),
+            collect_dropped_items(self),
+            crate::script::host::audio::eq_disabled_entities(self),
         );
+        crate::script::host::model_state::publish(self, &mut snapshot);
         snapshot.meta.campaign_dvars =
-            crate::script::host::natives::iw4::campaign_shared_dvars(&self.ecs);
+            crate::script::host::natives::iw4::campaign_shared_dvars(self);
         snapshot
     }
 
     pub fn slow_motion(&self) -> Option<crate::ScriptSlowMotion> {
-        self.ecs
-            .resource::<crate::script::RoundScript>()
-            .engine
-            .slow_motion
+        self.round_script.engine.slow_motion
     }
 
     pub fn cinematic(&self) -> Option<crate::ScriptCinematic> {
-        self.ecs
-            .resource::<crate::script::RoundScript>()
-            .engine
-            .cinematic
-            .clone()
+        self.round_script.engine.cinematic.clone()
     }
 
     pub fn request_round_restart(&mut self) -> Result<(), String> {
         if !self.is_running() || !self.cheats_enabled() {
             return Err("round restart needs an active match with cheats".into());
         }
-        self.ecs
-            .resource_mut::<crate::script::RoundScript>()
-            .request_round_restart(true)
+        self.round_script.request_round_restart(true)
     }
 
     pub fn shutdown_game(&mut self) {
         self.frame().shutdown_game();
-        crate::script::reset(&mut self.ecs);
-        self.ecs
-            .resource_mut::<crate::PersistentDataStore>()
-            .clear_bindings();
+        crate::script::reset(self);
+        self.persistent_data.clear_bindings();
     }
 
     pub fn hitvol_dump(&self) -> Vec<crate::world::HitvolDumpRow> {
-        SimState::hitvol_dump(self, |id| player_ref(&self.ecs, id).copied())
+        SimState::hitvol_dump(self, |id| player_ref(self, id).copied())
     }
 
     pub fn lagcomp_query_for(
@@ -916,7 +898,7 @@ impl SimWorld {
         current: Tick,
     ) -> crate::bullet_collision::LagcompQuery {
         SimState::lagcomp_query_for(self, attacker, current, |id| {
-            player_ref(&self.ecs, id).copied()
+            player_ref(self, id).copied()
         })
     }
 }

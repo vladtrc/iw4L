@@ -1,7 +1,7 @@
 use asset_audio::ChannelKey;
 use asset_core::FamilyId;
-use bevy::prelude::*;
-use frame::ScopeApp;
+use frame::FrameState;
+use net::NetState;
 use std::{
     collections::HashMap,
     sync::{
@@ -10,12 +10,14 @@ use std::{
     },
 };
 
-#[derive(Resource)]
+use crate::AudioState;
+
 pub(crate) struct SoundTimeScale {
     factors: HashMap<ChannelKey, f32>,
     rates: Arc<HashMap<ChannelKey, Arc<AtomicU32>>>,
     pending: std::collections::VecDeque<sim::ScriptAudioCommand>,
 }
+
 impl Default for SoundTimeScale {
     fn default() -> Self {
         let factors: HashMap<_, _> = asset_audio::audio_families()
@@ -35,18 +37,19 @@ impl Default for SoundTimeScale {
         }
     }
 }
+
 impl SoundTimeScale {
     pub(crate) fn bindings(&self) -> Arc<HashMap<ChannelKey, Arc<AtomicU32>>> {
         self.rates.clone()
     }
 }
-fn update(
-    mut state: ResMut<SoundTimeScale>,
-    mut events: MessageReader<net::SvcScriptAudio>,
-    bank: Option<Res<crate::SoundBank>>,
-    time: Res<Time<Virtual>>,
-) {
-    for event in events.read() {
+
+pub(crate) fn update(frame: &FrameState, net: &NetState, audio: &mut AudioState) {
+    let state = &mut audio.sound_time_scale;
+    for event in net
+        .svc_script_audio
+        .read(&mut audio.svc_script_audio_time_scale_cursor)
+    {
         if matches!(
             event.0,
             sim::ScriptAudioCommand::TimeScaleFactor { .. }
@@ -55,7 +58,7 @@ fn update(
             state.pending.push_back(event.0.clone());
         }
     }
-    if let Some(bank) = bank {
+    if let Some(bank) = audio.sound_bank.as_ref() {
         while let Some(command) = state.pending.pop_front() {
             match command {
                 sim::ScriptAudioCommand::TimeScaleFactor { channel, factor } => {
@@ -83,18 +86,9 @@ fn update(
             }
         }
     }
-    let speed = time.relative_speed();
+    let speed = frame.time_virtual.relative_speed();
     let speed = if speed > 0.0 { speed } else { 1.0 };
     for (key, factor) in &state.factors {
         state.rates[key].store((1.0 + factor * (speed - 1.0)).to_bits(), Ordering::Relaxed);
     }
-}
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<SoundTimeScale>(frame::Timeline::Live)
-        .add_systems(
-            Update,
-            update
-                .in_set(frame::InMatch)
-                .in_set(net::ClientSet::Effects),
-        );
 }

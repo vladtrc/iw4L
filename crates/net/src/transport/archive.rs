@@ -1,6 +1,5 @@
 use std::collections::VecDeque;
 
-use bevy::prelude::Resource;
 use playerstate_iw4::PlayerState;
 use sim::{ClientId, ClientLifecycle, Snapshot, Tick};
 
@@ -22,7 +21,7 @@ pub const ARCHIVE_MB_DVAR: &str = "sv_archive_mb";
 
 /// The archive's byte budget for the match: `ARCHIVE_MB_DVAR`, else
 /// `ARCHIVE_BYTE_BUDGET`.
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ArchiveBudget(pub usize);
 
 impl Default for ArchiveBudget {
@@ -115,7 +114,7 @@ pub struct ArchiveMetrics {
     pub peak_bytes: usize,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct FrameArchive {
     /// `ArchiveBudget`'s bytes; none is `ARCHIVE_BYTE_BUDGET`.
     budget: Option<usize>,

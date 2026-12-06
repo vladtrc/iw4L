@@ -3,7 +3,7 @@ use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
-use bevy::prelude::*;
+use glam::prelude::*;
 
 use super::smodel::{PackedVertexRefusal, SmodelPassMaterial, SmodelVertex};
 
@@ -28,7 +28,7 @@ pub use render_frame::XMODEL_OBJECT_ID_VIEWMODEL;
 pub use render_fx::{FxModelAssetDraw, FxModelDrawPlan, XMODEL_OBJECT_ID_FX_BASE};
 pub use render_scene::{XModelColourRefusal, XModelSurfaceDraw};
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct XModelDrawPlan {
     pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
     pub vertices: Vec<SmodelVertex>,
@@ -1332,25 +1332,18 @@ fn append_source_plan(
     }
 }
 
-pub(crate) fn apply_resolved_xmodel_lighting(
-    resolved: Res<crate::prepare::scene::model_lighting_cache::ResolvedModelLightingTable>,
-    mut script: ResMut<ScriptModelDrawPlan>,
-    mut item: ResMut<ItemDrawPlan>,
-    mut missile: ResMut<MissileDrawPlan>,
-    mut dynent: ResMut<DynEntDrawPlan>,
-    mut fpv: ResMut<FpvDrawPlan>,
-    mut focus: ResMut<crate::assemble::drawsurf::RenderFocus>,
+pub fn apply_resolved_xmodel_lighting(
+    anim: &mut render_anim::RenderAnimState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let script = script.as_mut();
-    let script_failed = script.finalize_lighting(&resolved);
-    let item = item.as_mut();
-    item.finalize_lighting(&resolved);
-    let missile = missile.as_mut();
-    missile.finalize_lighting(&resolved);
-    let dynent = dynent.as_mut();
-    dynent.finalize_lighting(&resolved);
-    fpv.finalize_lighting(&resolved);
-    if let Some(frame) = focus.frame.as_mut()
+    let resolved = &scene_state.resolved_model_lighting;
+    let script = &mut anim.script_model_draw_plan;
+    let script_failed = script.finalize_lighting(resolved);
+    anim.item_draw_plan.finalize_lighting(resolved);
+    anim.missile_draw_plan.finalize_lighting(resolved);
+    anim.dyn_ent_draw_plan.finalize_lighting(resolved);
+    anim.fpv_draw_plan.finalize_lighting(resolved);
+    if let Some(frame) = anim.render_focus.frame.as_mut()
         && let Some(object_id) = frame.object_id
     {
         if script_failed.contains(&object_id) {
@@ -1367,9 +1360,10 @@ pub(crate) fn apply_resolved_xmodel_lighting(
     }
 }
 
-pub(crate) fn apply_resolved_fx_model_lighting(
-    resolved: Res<crate::prepare::scene::model_lighting_cache::ResolvedModelLightingTable>,
-    mut plan: ResMut<FxModelDrawPlan>,
+pub fn apply_resolved_fx_model_lighting(
+    fx: &mut render_fx::RenderFxState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    plan.finalize_lighting(&resolved);
+    fx.model_draw_plan
+        .finalize_lighting(&scene_state.resolved_model_lighting);
 }

@@ -194,10 +194,12 @@ impl Runtime {
             asset_transport::find_runtime_common_mp(&games, &found.path).map(|zone| zone.path);
         let trees = asset_transport::NamespaceTrees::discover(&games);
         let inventory = net::content_inventory(trees.present().map(|(family, _)| family.as_str()));
-        let families =
-            frame::AssetFamilies::from_inventory(&inventory, &frame::UiMenuDvars::default())?;
+        let families = runtime_contracts::AssetFamilies::from_inventory(
+            &inventory,
+            &runtime_contracts::UiMenuDvars::default(),
+        )?;
         let atlas = assets::session_load::atlas_load(Some(&games), scene);
-        let mut prepared = match bevy::tasks::futures_lite::future::block_on(
+        let mut prepared = match futures_lite::future::block_on(
             assets::session_load::load_prepared_match_with_atlas(
                 Ok(found.path),
                 common,

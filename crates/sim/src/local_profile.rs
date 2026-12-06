@@ -1,6 +1,4 @@
-use bevy_ecs::prelude::Resource;
-
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalPlayerProfile {
     pub take_cover_warnings: i32,
     pub intel_found: u64,

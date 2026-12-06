@@ -61,7 +61,7 @@ fn remote_missile_link(
 // The missile leaves the snapshot on impact, before the link goes and the
 // static starts. The last pose is held until then so that neither the
 // player's own view nor a black frame shows in between.
-#[derive(bevy::prelude::Resource, Default)]
+#[derive(Default)]
 pub struct RemoteMissileView {
     held: Option<HeldMissileView>,
     turn: MissileTurn,

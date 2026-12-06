@@ -1,9 +1,8 @@
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImageLoader;
-use asset_game::MenuCatalog;
+use crate::images::{HudGpuAccess, HudImageLoader};
 use assets::PreparedWeapons;
-use bevy::prelude::*;
+use frame::clock::prelude::*;
 use std::collections::HashMap;
 
 type UseHintCaption = Option<(
@@ -12,22 +11,18 @@ type UseHintCaption = Option<(
     Option<(asset_core::FamilyId, String, i32, bool)>,
 )>;
 
-#[derive(Component)]
-pub(crate) struct UseHintRaster;
-
 #[derive(Default)]
 pub(crate) struct HintMemory {
     caption: UseHintCaption,
     last_seen: f64,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct UseHintHistory<'w, 's> {
-    memory: Local<'s, HintMemory>,
-    time: Res<'w, Time>,
+pub(crate) struct UseHintHistory<'w> {
+    memory: &'w mut HintMemory,
+    time: &'w Time,
 }
 
-impl UseHintHistory<'_, '_> {
+impl UseHintHistory<'_> {
     fn clear(&mut self) {
         self.memory.caption = None;
     }
@@ -37,8 +32,8 @@ impl UseHintHistory<'_, '_> {
         ps: &playerstate_iw4::PlayerState,
         snapshot: &sim::Snapshot,
         input: &frame::HudInputView,
-        weapons: Option<Res<PreparedWeapons>>,
-        strings: Option<Res<assets::PreparedLocalizedStrings>>,
+        weapons: Option<&PreparedWeapons>,
+        strings: Option<&assets::SessionPresentation>,
     ) -> bool {
         let result = (|| {
             if ps.cursor_hint <= 0 {
@@ -47,14 +42,19 @@ impl UseHintHistory<'_, '_> {
             let bind = input
                 .use_key
                 .as_deref()
-                .or_else(|| strings.as_ref()?.0.text(hud_iw4::KEY_UNBOUND))
+                .or_else(|| {
+                    strings
+                        .map(|state| &state.strings)?
+                        .0
+                        .text(hud_iw4::KEY_UNBOUND)
+                })
                 .ok_or_else(|| "KEY_UNBOUND localization missing".to_owned())?;
             if ps.cursor_hint <= 4 {
                 if ps.cursor_hint_string < 0 {
                     return Ok(None);
                 }
                 let strings = strings
-                    .as_ref()
+                    .map(|state| &state.strings)
                     .ok_or_else(|| "localized strings missing".to_owned())?;
                 let raw =
                     sim::hud_string_in_occupied(&snapshot.meta.hud_strings, ps.cursor_hint_string)
@@ -85,14 +85,12 @@ impl UseHintHistory<'_, '_> {
                 return Ok(Some((hint, raw.to_owned(), None)));
             }
             let weapon = (ps.cursor_hint - 4) as u32;
-            let weapons = weapons
-                .as_ref()
-                .ok_or_else(|| "weapon catalog missing".to_owned())?;
+            let weapons = weapons.ok_or_else(|| "weapon catalog missing".to_owned())?;
             let bound = weapons
                 .snapshot_weapon(weapon)
                 .map_err(|refusal| format!("weapon binding refused: {refusal:?}"))?;
             let strings = strings
-                .as_ref()
+                .map(|state| &state.strings)
                 .ok_or_else(|| "localized strings missing".to_owned())?;
             let primary_count = ps
                 .weapons
@@ -169,12 +167,11 @@ impl UseHintHistory<'_, '_> {
     }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 pub(crate) struct UseHintPainter<'w> {
-    surface: Res<'w, crate::surface::Hud2dSurface>,
-    catalog: Option<Res<'w, MenuCatalog>>,
+    surface: &'w crate::surface::Hud2dSurface,
+    catalog: Option<&'w assets::FrontendContent>,
     hud_images: HudImageLoader<'w>,
-    pass: ResMut<'w, HudTessPass>,
+    pass: &'w mut HudTessPass,
 }
 
 impl UseHintPainter<'_> {
@@ -186,7 +183,7 @@ impl UseHintPainter<'_> {
         let Some((text, key, icon)) = memory.caption.as_ref().filter(|_| alpha > 0.0) else {
             return;
         };
-        let Some(catalog) = self.catalog.as_ref() else {
+        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; Font_s cannot be walked");
             return;
         };
@@ -327,19 +324,31 @@ impl UseHintPainter<'_> {
 }
 
 pub(crate) fn update(
-    mut painter: UseHintPainter,
-    strings: Option<Res<assets::PreparedLocalizedStrings>>,
-    presentation: net::LocalPresentation,
-    input: Res<frame::HudInputView>,
-    weapons: Option<Res<PreparedWeapons>>,
-    mut history: UseHintHistory,
-    view: Option<Res<frame::ViewSubject>>,
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
+    let presentation = net.local_presentation();
+    let mut painter = UseHintPainter {
+        surface: &hud.surface,
+        catalog: assets.frontend,
+        hud_images: HudImageLoader {
+            cache: &mut hud.images,
+            gpu: HudGpuAccess::from_scene(scene),
+        },
+        pass: &mut hud.pass,
+    };
+    let mut history = UseHintHistory {
+        memory: &mut hud.use_hint_memory,
+        time: &frame.time,
+    };
     painter.hide();
     if !painter.surface.is_ready()
         || !crate::gameplay_hud_visible(&presentation)
-        || input.script_menu_open
-        || view.as_ref().is_some_and(|v| v.in_killcam())
+        || frame.hud_input_view.script_menu_open
+        || frame.view_subject.in_killcam()
     {
         history.clear();
         return;
@@ -356,9 +365,15 @@ pub(crate) fn update(
         history.clear();
         return;
     };
-    if !history.refresh(ps, snapshot, &input, weapons, strings) {
+    if !history.refresh(
+        ps,
+        snapshot,
+        &frame.hud_input_view,
+        assets.weapons,
+        assets.session,
+    ) {
         return;
     }
     let alpha = history.alpha();
-    painter.draw(&history.memory, alpha);
+    painter.draw(history.memory, alpha);
 }

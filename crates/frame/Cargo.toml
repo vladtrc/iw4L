@@ -6,9 +6,10 @@ license.workspace = true
 description = "Shared frame schedules, session identity and state-scoped ownership."
 
 [dependencies]
+glam.workspace = true
 asset_core.workspace = true
-bevy.workspace = true
 master_protocol.workspace = true
+runtime_contracts = { workspace = true, features = ["native-input"] }
 
 [lints]
 workspace = true

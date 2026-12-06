@@ -339,8 +339,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     use Namespace::{Function, Method};
     registry.register(Function, "getallnodes", |world, _, _| {
         let values = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .objects
             .iter()
             .copied()
@@ -349,19 +348,18 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         new_array(world, values)
     });
     registry.register(Function, "getnode", |world, _, args| {
-        Ok(find(world.resource::<RoundScript>(), args, false)?
+        Ok(find(&world.round_script, args, false)?
             .into_iter()
             .next()
             .unwrap_or(Value::Undefined))
     });
     registry.register(Function, "getnodearray", |world, _, args| {
-        let values = find(world.resource::<RoundScript>(), args, true)?;
+        let values = find(&world.round_script, args, true)?;
         new_array(world, values)
     });
     registry.register(Method, "getvalidcoverpeekouts", |world, receiver, _| {
         let flags = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .node(receiver)?
             .spawnflags;
         // Authored node flags and script strings are the compatibility format.
@@ -374,8 +372,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "gethighestnodestance", |world, receiver, _| {
         let flags = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .node(receiver)?
             .spawnflags;
         for (mask, name) in [(4, "stand"), (8, "crouch"), (16, "prone")] {
@@ -387,8 +384,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "doesnodeallowstance", |world, receiver, args| {
         let flags = world
-            .resource::<RoundScript>()
-            .path_nodes
+            .round_script.path_nodes
             .node(receiver)?
             .spawnflags;
         let stance = string(args, 0)?;

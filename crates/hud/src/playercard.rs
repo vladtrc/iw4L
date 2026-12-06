@@ -1,10 +1,6 @@
 use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};
-use assets::PreparedLocalizedStrings;
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::*;
-use bevy::ui::{Display, FocusPolicy};
 use hud_iw4::{
     ExprError, ExprHost, Operand, PLAYER_CARD_SCRIPT_SLOT_COUNT, PLAYERCARD_KILLED_BY_MENU,
     PLAYERCARD_YOU_KILLED_MENU, PlayerCardData, player_cards_set_script_slot, script_menu_name,
@@ -15,16 +11,16 @@ use net::{FrameClock, PresentedSnapshot};
 use crate::chrome::{ChromeAssets, ChromeFrame, ChromeMenuAnim, execute_chrome_menu_with_anim};
 use crate::draw2d::{Draw2dOp, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
-use crate::images::HudImages;
+use crate::images::{HudGpuAccess, HudImages};
 use crate::scorebar::milliseconds;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct UiLocalVars {
     ints: HashMap<String, i32>,
     strings: HashMap<String, String>,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct FrontendLocalVars(pub UiLocalVars);
 
 impl UiLocalVars {
@@ -57,7 +53,6 @@ impl UiLocalVars {
     }
 }
 
-#[derive(Resource)]
 pub(crate) struct PlayerCardCache {
     slots: [PlayerCardData; PLAYER_CARD_SCRIPT_SLOT_COUNT],
     broadcast: Option<(hud_iw4::SplashSlot, String)>,
@@ -83,9 +78,6 @@ impl PlayerCardCache {
         self.slots.get(slot as usize)
     }
 }
-
-#[derive(Component)]
-pub(crate) struct PlayerCardRaster;
 
 #[derive(Clone, Copy)]
 struct PlayerCardExprHost<'a> {
@@ -268,28 +260,14 @@ impl ExprHost for OpenMenuHost {
     }
 }
 
-pub(crate) fn spawn_playercard(root: &mut ChildSpawnerCommands) {
-    root.spawn((
-        PlayerCardRaster,
-        crate::gpu_list::GpuListLatch::default(),
-        Node {
-            position_type: PositionType::Absolute,
-            display: Display::None,
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
-            ..default()
-        },
-        FocusPolicy::Pass,
-    ));
-}
-
 fn apply_card_slots(
-    slots: &mut MessageReader<net::SvcCardSlotCmd>,
+    slots: &frame::EventJournal<net::SvcCardSlotCmd>,
+    cursor: &mut frame::JournalCursor,
     cache: &mut PlayerCardCache,
     presented: &PresentedSnapshot,
     cg_time: i32,
 ) {
-    for cmd in slots.read() {
+    for cmd in slots.read(cursor) {
         let data = presented
             .snapshot()
             .and_then(|s| s.meta.for_client(sim::ClientId(cmd.client)))
@@ -313,14 +291,15 @@ fn apply_card_slots(
 }
 
 fn apply_open_menus(
-    menus: &mut MessageReader<net::SvcOpenMenuCmd>,
+    menus: &frame::EventJournal<net::SvcOpenMenuCmd>,
+    cursor: &mut frame::JournalCursor,
     local_vars: &mut UiLocalVars,
     catalog: Option<&MenuCatalog>,
     exprs: &mut crate::expr_cache::MenuExprCache,
     ms: i32,
 ) {
     let host = OpenMenuHost { ms };
-    for cmd in menus.read() {
+    for cmd in menus.read(cursor) {
         let Some(name) = script_menu_name(cmd.cs_index) else {
             continue;
         };
@@ -358,23 +337,24 @@ fn operand_int(value: &Operand) -> i32 {
     }
 }
 
-#[derive(SystemParam)]
-pub(crate) struct PlayerCardMessages<'w, 's> {
-    card_slots: MessageReader<'w, 's, net::SvcCardSlotCmd>,
-    splashes: MessageReader<'w, 's, net::SvcHudSplash>,
-    open_menus: MessageReader<'w, 's, net::SvcOpenMenuCmd>,
-    sound: MessageWriter<'w, frame::UiPlaySound>,
+pub(crate) struct PlayerCardMessages<'w> {
+    card_slots: &'w frame::EventJournal<net::SvcCardSlotCmd>,
+    card_slots_cursor: &'w mut frame::JournalCursor,
+    splashes: &'w frame::EventJournal<net::SvcHudSplash>,
+    splashes_cursor: &'w mut frame::JournalCursor,
+    open_menus: &'w frame::EventJournal<net::SvcOpenMenuCmd>,
+    open_menus_cursor: &'w mut frame::JournalCursor,
+    sound: &'w mut frame::UiQueue<frame::UiPlaySound>,
 }
 
-#[derive(SystemParam)]
 pub(crate) struct PlayerCardDisplay<'w> {
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, PreparedLocalizedStrings>>,
-    hud_images: ResMut<'w, HudImages>,
-    images: ResMut<'w, Assets<Image>>,
-    pass: ResMut<'w, HudTessPass>,
-    exprs: ResMut<'w, crate::expr_cache::MenuExprCache>,
-    cg_clock: Res<'w, FrameClock>,
+    catalog: Option<&'w assets::FrontendContent>,
+    strings: Option<&'w assets::SessionPresentation>,
+    hud_images: &'w mut HudImages,
+    gpu: HudGpuAccess<'w>,
+    pass: &'w mut HudTessPass,
+    exprs: &'w mut crate::expr_cache::MenuExprCache,
+    cg_clock: &'w FrameClock,
 }
 
 impl PlayerCardDisplay<'_> {
@@ -384,35 +364,41 @@ impl PlayerCardDisplay<'_> {
 
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        mut cache: ResMut<PlayerCardCache>,
-        mut local_vars: ResMut<UiLocalVars>,
-        mut messages: PlayerCardMessages,
-        presentation: net::LocalPresentation,
-        view: Option<Res<frame::ViewSubject>>,
+        surface: &crate::surface::Hud2dSurface,
+        cache: &mut PlayerCardCache,
+        local_vars: &mut UiLocalVars,
+        messages: PlayerCardMessages<'_>,
+        presentation: net::LocalPresentation<'_>,
+        view: Option<&frame::ViewSubject>,
     ) {
         if !surface.is_ready() {
             return;
         }
         let now_ms = milliseconds() as i32;
         apply_card_slots(
-            &mut messages.card_slots,
-            &mut cache,
-            &presentation.presented,
+            messages.card_slots,
+            messages.card_slots_cursor,
+            cache,
+            presentation.presented,
             self.cg_clock.time(),
         );
         apply_open_menus(
-            &mut messages.open_menus,
-            &mut local_vars,
-            self.catalog.as_deref(),
-            &mut self.exprs,
+            messages.open_menus,
+            messages.open_menus_cursor,
+            local_vars,
+            self.catalog.map(|content| &content.menus),
+            self.exprs,
             now_ms,
         );
 
-        for cmd in messages.splashes.read().filter(|cmd| cmd.slot == 1) {
+        for cmd in messages
+            .splashes
+            .read(messages.splashes_cursor)
+            .filter(|cmd| cmd.slot == 1)
+        {
             let Some(table) = self
                 .catalog
-                .as_deref()
+                .map(|content| &content.menus)
                 .and_then(|c| c.string_table(hud_iw4::SPLASH_TABLE_NAME))
             else {
                 diag::warn_once!(
@@ -431,7 +417,11 @@ impl PlayerCardDisplay<'_> {
             let key = table
                 .cell(row, hud_iw4::SPLASH_COL_DESCRIPTION)
                 .trim_start_matches('@');
-            let Some(description) = self.strings.as_deref().and_then(|s| s.0.text(key)) else {
+            let Some(description) = self
+                .strings
+                .map(|state| &state.strings)
+                .and_then(|s| s.0.text(key))
+            else {
                 diag::warn_once!(
                     Ui,
                     "key `{key}` has no row in the loaded language",
@@ -444,7 +434,7 @@ impl PlayerCardDisplay<'_> {
                 hud_iw4::splash_replace_optional(description, cmd.optional),
             ));
             local_vars.set_int("callout_update_time", now_ms + 1500);
-            messages.sound.write(frame::UiPlaySound {
+            messages.sound.write(frame::UiPlaySoundValue {
                 alias: "mp_card_slide".into(),
             });
         }
@@ -464,7 +454,7 @@ impl PlayerCardDisplay<'_> {
             self.hide();
             return;
         }
-        let Some(catalog) = self.catalog.as_ref() else {
+        let Some(catalog) = self.catalog.map(|content| &content.menus) else {
             diag::warn_once!(Ui, "MenuCatalog is not loaded; playercard menus cannot run");
             self.hide();
             return;
@@ -478,7 +468,7 @@ impl PlayerCardDisplay<'_> {
         let host = PlayerCardExprHost {
             menu: None,
             ms: now_ms,
-            in_killcam: view.as_deref().is_some_and(|v| v.in_killcam()),
+            in_killcam: view.is_some_and(|v| v.in_killcam()),
             game_ended: presentation.snapshot().is_some_and(|s| {
                 matches!(
                     s.meta.phase,
@@ -490,8 +480,8 @@ impl PlayerCardDisplay<'_> {
                 .snapshot()
                 .map(|s| s.meta.script_dvars(presentation.client_id()))
                 .unwrap_or_else(sim::ScriptDvars::default),
-            local_vars: &local_vars,
-            cache: &cache,
+            local_vars,
+            cache,
             catalog: Some(catalog),
         };
 
@@ -560,13 +550,13 @@ impl PlayerCardDisplay<'_> {
             } = execute_chrome_menu_with_anim(
                 menu,
                 &host,
-                &surface,
+                surface,
                 ChromeAssets {
                     catalog: Some(catalog),
-                    localize: self.strings.as_ref().map(|s| &s.0),
+                    localize: self.strings.map(|state| &state.strings).map(|s| &s.0),
                 },
                 anim,
-                &mut self.exprs,
+                self.exprs,
             );
             for (item, err) in vis_errors {
                 diag::warn_once!(
@@ -586,10 +576,10 @@ impl PlayerCardDisplay<'_> {
         for cmd in &list.cmds {
             if self
                 .hud_images
-                .get(
+                .get_native(
                     crate::images::HUD_CHROME_NAMESPACE,
                     &cmd.material,
-                    &mut self.images,
+                    &self.gpu,
                 )
                 .is_none()
             {
@@ -632,13 +622,40 @@ impl PlayerCardDisplay<'_> {
 }
 
 pub(crate) fn update_playercard(
-    surface: Res<crate::surface::Hud2dSurface>,
-    cache: ResMut<PlayerCardCache>,
-    local_vars: ResMut<UiLocalVars>,
-    messages: PlayerCardMessages,
-    presentation: net::LocalPresentation,
-    view: Option<Res<frame::ViewSubject>>,
-    mut display: PlayerCardDisplay,
+    frame: &mut frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    display.update(surface, cache, local_vars, messages, presentation, view);
+    let local_vars = hud
+        .ui_local_vars
+        .as_mut()
+        .unwrap_or(&mut hud.frontend_local_vars.0);
+    let messages = PlayerCardMessages {
+        card_slots: &net.svc_card_slots,
+        card_slots_cursor: &mut hud.playercard_slot_cursor,
+        splashes: &net.svc_hud_splashes,
+        splashes_cursor: &mut hud.playercard_splash_cursor,
+        open_menus: &net.svc_open_menus,
+        open_menus_cursor: &mut hud.playercard_open_menu_cursor,
+        sound: &mut frame.ui_play_sound,
+    };
+    let mut display = PlayerCardDisplay {
+        catalog: assets.frontend,
+        strings: assets.session,
+        hud_images: &mut hud.images,
+        gpu: HudGpuAccess::from_scene(scene),
+        pass: &mut hud.pass,
+        exprs: &mut hud.expr_cache,
+        cg_clock: &net.frame_clock,
+    };
+    display.update(
+        &hud.surface,
+        &mut hud.player_card_cache,
+        local_vars,
+        messages,
+        net.local_presentation(),
+        Some(&frame.view_subject),
+    );
 }

@@ -1,9 +1,9 @@
 # Build dependencies
 
 Rust stable via rustup (`rust-toolchain.toml` pins it), plus a C toolchain
-and the Bevy system libs. IW4L enables both `x11` and `wayland`
+and native windowing/audio/gamepad system libs. IW4L enables both `x11` and `wayland`
 (`Cargo.toml`), so the Wayland headers stay required. Gamepad input and
-rumble (`bevy_gilrs`) link libudev, so the udev headers (`systemd-devel` /
+rumble (`gilrs`) link libudev, so the udev headers (`systemd-devel` /
 `libudev-dev`) are required too.
 
 ```bash
@@ -17,8 +17,8 @@ sudo apt install g++ pkg-config libx11-dev libasound2-dev libudev-dev libwayland
 sudo pacman -S gcc pkgconf libx11 alsa-lib systemd wayland libxkbcommon libxcursor libxrandr libxi
 ```
 
-Upstream list (other distros, GPU Vulkan drivers): Bevy
-[`linux_dependencies.md`](https://github.com/bevyengine/bevy/blob/main/docs/linux_dependencies.md).
+For GPU Vulkan drivers and other Linux distros, ensure a Vulkan ICD loader
+and the X11/Wayland/ALSA/udev development packages above are installed.
 
 What is **not** needed for a native Linux build: `clang` / `llvm` / `lld` /
 `glibc-static` — plain `gcc-c++` links it. `llvm` (the `llvm-lib` tool) is

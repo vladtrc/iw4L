@@ -1,5 +1,4 @@
 use crate::ConsoleCommand;
-use bevy::prelude::*;
 use render_frontend::assemble::drawsurf::fog::{FogDvars, MapFrameFog};
 use render_frontend::prepare::scene::view_parms::PreparedSceneView;
 
@@ -232,25 +231,19 @@ fn execute(
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
-    mut dvars: ResMut<FogDvars>,
-    mut map: Option<ResMut<MapFrameFog>>,
-    clock: Option<Res<net::FrameClock>>,
-    prepared: Res<PreparedSceneView>,
-    mut output: crate::feature_dispatch::ConsoleEcho,
+    commands: &[ConsoleCommand],
+    dvars: &mut FogDvars,
+    mut map: Option<&mut MapFrameFog>,
+    clock: &net::FrameClock,
+    prepared: &PreparedSceneView,
+    output: &mut crate::feature_dispatch::ConsoleEcho<'_>,
 ) {
-    for cmd in commands.read() {
+    for cmd in commands {
         if !CONTROLS.contains(&cmd.name.as_str()) && !READONLY.contains(&cmd.name.as_str()) {
             continue;
         }
-        let msg = execute(
-            cmd,
-            &mut dvars,
-            map.as_deref_mut(),
-            clock.as_ref().map(|c| c.time()).unwrap_or(0),
-            &prepared,
-        )
-        .unwrap_or_else(|reason| format!("{}: refused: {reason}", cmd.name));
+        let msg = execute(cmd, dvars, map.as_deref_mut(), clock.time(), prepared)
+            .unwrap_or_else(|reason| format!("{}: refused: {reason}", cmd.name));
         output.write(msg);
     }
 }

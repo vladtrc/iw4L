@@ -7,7 +7,6 @@ use std::time::Instant;
 use asset_audio::SoundCatalog;
 use asset_core::FamilyId;
 use assets::NamespaceSoundIwd;
-use bevy::prelude::*;
 
 use crate::media::PcmBuffer;
 use crate::media_queue::{ClipJob, MediaJobQueue, MediaPriority, QueueRefusal};
@@ -173,7 +172,7 @@ struct PreparedClipCacheInner {
 #[derive(Clone, Default)]
 struct PreparedClipCache(Arc<Mutex<PreparedClipCacheInner>>);
 
-#[derive(Resource, Clone, Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ResidentClipCache {
     prepared: PreparedClipCache,
 }
@@ -315,7 +314,6 @@ impl Drop for ClipWorkers {
     }
 }
 
-#[derive(Resource)]
 pub struct ClipStore {
     service: MediaService,
 }
@@ -497,6 +495,7 @@ impl MediaService {
                             return;
                         }
                         QUEUE_WAIT_NS.fetch_add(job.queued_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+                        let _alloc = diag::alloc_scope(diag::AllocTag::Audio);
                         let prepare_at = Instant::now();
                         let (path, mut result) = prepare_clip_now(&bank, iwd.as_deref(), &job.key);
                         note_prepared(path, prepare_at, result.as_ref());
@@ -710,7 +709,7 @@ pub(crate) struct CueFeedbackEntry {
     pub handle: crate::cue::CueHandle,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct CueFeedback {
     pub cues: Vec<CueFeedbackEntry>,
     pub dropped: u64,

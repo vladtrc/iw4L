@@ -1,8 +1,6 @@
 use std::sync::Mutex;
 
-use bevy::prelude::*;
-
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct EntityMarks {
     inner: Mutex<EntityMarkStore>,
 }

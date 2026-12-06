@@ -2,8 +2,8 @@ use super::args::{arg, int, optional, string};
 use super::entities::{EntityKind, Link};
 use super::natives::engine::entity_id;
 use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::script::{Namespace, NativeRegistry, Value};
+use crate::SimWorld as World;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -22,8 +22,7 @@ pub struct BlendToTag {
 }
 
 fn now(world: &World) -> i64 {
-    world
-        .get_resource::<crate::step::StepRequest>()
+    world.step_request.as_ref()
         .map_or(0, |r| i64::from(crate::level_time_ms(r.tick)))
 }
 
@@ -49,15 +48,14 @@ impl BlendToTag {
 pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "enablelinkto", |world, receiver, _| {
         let id = entity_id(world, receiver)?;
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let entity = &runtime.entities[&id];
         if entity.link_enabled {
             return Err("entity already has linkTo enabled".into());
         }
         if !matches!(entity.kind, EntityKind::Map | EntityKind::Spawned)
             || world
-                .resource::<super::mechanics::Mechanics>()
-                .has_physics_body(id)
+                .mechanics.has_physics_body(id)
         {
             return Err(format!(
                 "entity '{}' does not support enableLinkTo",
@@ -65,8 +63,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             ));
         }
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&id)
             .unwrap()
             .link_enabled = true;
@@ -78,7 +75,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = entity_id(world, receiver)?;
             let parent = entity_id(world, arg(args, 0)?)?;
-            if world.resource::<RoundScript>().player_client(id).is_some() {
+            if world.round_script.player_client(id).is_some() {
                 return Err("linktoblendtotag requires a non-player entity".into());
             }
             require_enabled(world, id)?;
@@ -91,7 +88,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let (base, parent_axis) =
                 super::players::link_parent_pose(world, parent, tag.as_deref())?;
             let (origin, angles) = {
-                let mut runtime = world.resource_mut::<RoundScript>();
+                let runtime = &mut world.round_script;
                 (
                     runtime.object_field(id, "origin"),
                     runtime.object_field(id, "angles"),
@@ -114,7 +111,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 yaw_only,
                 collision_slide,
             };
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             runtime.entities.get_mut(&id).unwrap().linked_to = Some(Link {
                 parent,
                 origin: local,
@@ -154,7 +151,7 @@ pub(crate) fn enabled_at_spawn(kind: &EntityKind, classname: &str) -> bool {
 }
 
 pub(crate) fn require_enabled(world: &World, id: u64) -> Result<(), String> {
-    let entity = &world.resource::<RoundScript>().entities[&id];
+    let entity = &world.round_script.entities[&id];
     if entity.link_enabled {
         Ok(())
     } else {
@@ -187,18 +184,16 @@ fn ordered(links: BTreeMap<u64, Link>) -> Vec<(u64, Link)> {
 
 pub(crate) fn advance(world: &mut World) {
     let links = world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .iter()
         .filter_map(|(&id, e)| Some((id, e.linked_to.clone()?)))
         .collect();
     let now = now(world);
     let mut updated = BTreeSet::new();
     for (id, link) in ordered(links) {
-        if !world.resource::<RoundScript>().live(&link.parent) {
+        if !world.round_script.live(&link.parent) {
             world
-                .resource_mut::<RoundScript>()
-                .entities
+                .round_script.entities
                 .get_mut(&id)
                 .unwrap()
                 .linked_to = None;
@@ -209,8 +204,7 @@ pub(crate) fn advance(world: &mut World) {
         }
         let Some((base, parent_axis)) = super::presence::link_parent_pose(world, &link) else {
             world
-                .resource_mut::<RoundScript>()
-                .entities
+                .round_script.entities
                 .get_mut(&id)
                 .unwrap()
                 .linked_to = None;
@@ -230,13 +224,12 @@ pub(crate) fn advance(world: &mut World) {
         let mut angles = math_iw4::axis_to_angles(axis);
         if link.blend.as_ref().is_some_and(|blend| blend.yaw_only)
             && let Value::Vector(current) = world
-                .resource_mut::<RoundScript>()
-                .object_field(id, "angles")
+                .round_script.object_field(id, "angles")
         {
             angles[0] = current[0];
             angles[2] = current[2];
         }
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.set_object_field(id, "origin", Value::Vector(origin));
         runtime.set_object_field(id, "angles", Value::Vector(angles));
         if let Some(actor) = runtime.actors.get_mut(&id) {
@@ -250,7 +243,7 @@ pub(crate) fn advance(world: &mut World) {
 
 fn constrained_origin(world: &mut World, id: u64, target: [f32; 3], slide: bool) -> [f32; 3] {
     let (start, owner, actor) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let Value::Vector(start) = runtime.object_field(id, "origin") else {
             return target;
         };

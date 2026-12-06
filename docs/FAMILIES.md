@@ -172,8 +172,8 @@ shared catalog. `AnimationFamilies` supplies source decoding, grammar data,
 leaf selection and optional type aliases. Native pose-condition mappings and
 modifiers live in the games; the shared parser consumes those descriptors.
 `PlayerAnimSources` refuses unknown or mixed families. Collision counting uses
-sets of family IDs. The animation crate needs ECS component/resource traits,
-so it depends on bevy_ecs rather than the full Bevy facade.
+sets of family IDs. The animation crate operates on plain native Rust state
+without an ECS dependency.
 
 
 Audio capture and playback semantics use `AudioFamilies`, keyed by `FamilyId`.

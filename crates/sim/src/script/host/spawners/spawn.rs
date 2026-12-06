@@ -5,8 +5,7 @@ use super::super::{
 use super::*;
 
 fn time(world: &World) -> i32 {
-    world
-        .get_resource::<crate::step::StepRequest>()
+    world.step_request.as_ref()
         .map_or(0, |request| crate::level_time_ms(request.tick))
 }
 
@@ -27,8 +26,7 @@ pub(super) fn normal(world: &mut World, receiver: &Value, args: &[Value]) -> Res
 
 fn visible_to_player(world: &mut World, parent: u64) -> Result<bool, String> {
     let Value::Vector(origin) = world
-        .resource_mut::<RoundScript>()
-        .object_field(parent, "origin")
+        .round_script.object_field(parent, "origin")
     else {
         return Err("AI spawner has no origin".into());
     };
@@ -79,7 +77,7 @@ fn spawn(
     let parent = entity_id(world, receiver)?;
     let now = time(world);
     let (classname, fields, count, flags, last_spawn) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let spawner = runtime
             .spawners
             .get(&parent)
@@ -88,8 +86,8 @@ fn spawn(
         (
             runtime.entities[&parent].classname.clone(),
             runtime.objects[&parent].clone(),
-            number(&mut runtime, parent, "count"),
-            number(&mut runtime, parent, "spawnflags"),
+            number(runtime, parent, "count"),
+            number(runtime, parent, "spawnflags"),
             last_spawn,
         )
     };
@@ -102,7 +100,7 @@ fn spawn(
     } else {
         None
     };
-    let dvars = &world.resource::<crate::script::MatchScript>().dvars;
+    let dvars = &world.match_script.dvars;
     let disabled = dvars
         .get("ai_disablespawn")
         .is_some_and(|value| super::super::natives::iw4::atoi(value) != 0);
@@ -112,10 +110,10 @@ fn spawn(
     if disabled || count == 0 {
         return Ok(Value::Undefined);
     }
-    if !forced && !world.resource::<RoundScript>().loading && visible_to_player(world, parent)? {
+    if !forced && !world.round_script.loading && visible_to_player(world, parent)? {
         return Ok(Value::Undefined);
     }
-    if world.resource::<RoundScript>().actors.len() >= limit {
+    if world.round_script.actors.len() >= limit {
         if flags & 2 != 0 {
             return Err("forced actor eviction is not implemented".into());
         }
@@ -126,10 +124,9 @@ fn spawn(
         copied.insert(field, crate::script::runtime::copy_value(world, value)?);
     }
     let child = world
-        .resource_mut::<RoundScript>()
-        .create_entity(EntityKind::Actor, &classname)?;
+        .round_script.create_entity(EntityKind::Actor, &classname)?;
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.objects.insert(child, copied);
         runtime.set_object_field(child, "activator", Value::Undefined);
         runtime.set_object_field(
@@ -153,13 +150,12 @@ fn spawn(
     })();
     if let Err(error) = result {
         let number = world
-            .resource::<RoundScript>()
-            .entities
+            .round_script.entities
             .get(&child)
             .filter(|entity| entity.presence.is_some())
             .map(|entity| entity.number);
         crate::script::runtime::raise(world, Value::Object(child), "death", vec![]);
-        world.resource_mut::<RoundScript>().delete_entity(child);
+        world.round_script.delete_entity(child);
         if let Some(number) = number {
             crate::frame::FrameWorld::from_world(world).remove_script_mover_by_number(number);
         }
@@ -172,8 +168,8 @@ fn spawn(
         "spawned",
         vec![Value::Object(child)],
     );
-    let mut runtime = world.resource_mut::<RoundScript>();
-    let remaining = number(&mut runtime, parent, "count");
+    let runtime = &mut world.round_script;
+    let remaining = number(runtime, parent, "count");
     if remaining > 0 {
         runtime.set_object_field(parent, "count", Value::Int(remaining - 1));
     }

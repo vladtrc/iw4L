@@ -1,7 +1,6 @@
 use std::collections::VecDeque;
 use std::fmt;
 
-use bevy::prelude::*;
 
 use asset_core::FamilyId;
 
@@ -193,7 +192,7 @@ impl StartDecision {
     }
 }
 
-#[derive(Resource, Default, Debug)]
+#[derive(Default, Debug)]
 pub struct StartDecisions {
     entries: VecDeque<StartDecision>,
     pressure_refusals: u64,

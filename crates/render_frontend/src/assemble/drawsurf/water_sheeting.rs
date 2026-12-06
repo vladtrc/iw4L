@@ -1,7 +1,6 @@
-use bevy::prelude::*;
 use render_frame::water_sheeting::WaterSheetingFrame;
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct WaterSheetingView {
     pub current: Option<WaterSheetingFrame>,
     owner: Option<sim::ClientId>,
@@ -54,26 +53,17 @@ impl WaterSettings {
     }
 }
 
-pub fn register(app: &mut App) {
-    app.init_resource::<WaterSheetingView>().add_systems(
-        Update,
-        update_water_sheeting
-            .after(crate::prepare::scene::view_parms::stamp_prepared_scene_view)
-            .in_set(net::ClientSet::Present),
-    );
-}
-
-fn update_water_sheeting(
-    mut water: ResMut<WaterSheetingView>,
-    view: Res<crate::prepare::scene::view_parms::PreparedSceneView>,
-    presentation: net::LocalPresentation,
-    clock: Option<Res<net::FrameClock>>,
-    local: Res<frame::UiMenuDvars>,
+pub fn update_water_sheeting(
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
 ) {
-    let Some(clock) = clock else {
-        *water = WaterSheetingView::default();
-        return;
-    };
+    let water = &mut frontend.water_sheeting_view;
+    let view = &scene_state.prepared_scene_view;
+    let presentation = net.local_presentation();
+    let clock = &net.frame_clock;
+    let local = &frame.ui_menu_dvars;
     let Some(snapshot) = presentation.snapshot().filter(|_| view.ready) else {
         *water = WaterSheetingView::default();
         return;
@@ -89,7 +79,7 @@ fn update_water_sheeting(
             ..Default::default()
         };
     }
-    let settings = WaterSettings::read(snapshot.meta.script_dvars(client), &local);
+    let settings = WaterSettings::read(snapshot.meta.script_dvars(client), local);
     let requested = meta.view_effects.water_sheeting;
     if requested != water.applied {
         water.applied = requested;

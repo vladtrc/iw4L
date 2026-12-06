@@ -38,7 +38,10 @@ PROFILE_ARG = --profile $(PROFILE)
 RELEASE ?=
 TAG ?=
 NOTES ?=
-CARGO = cargo
+# Default to Forge (https://forge.prismsdk.dev/) when installed, falling back to
+# `cargo`. Override with `CARGO=cargo` (e.g. `make map mp_rust CARGO=cargo`).
+FORGE_BIN := $(or $(shell command -v forge 2>/dev/null),$(wildcard $(HOME)/.forge/bin/forge))
+CARGO ?= $(if $(FORGE_BIN),$(FORGE_BIN),cargo)
 
 # The scripted match. Jump on the spawn pad (open sky) before +forward carries under cover.
 # Trailing wait lets the automatic reload finish. `quit` flushes `.pftrace`.
@@ -382,4 +385,5 @@ help:
 	@echo "make clean        wipe target/debug (keep play + release); no rebuild"
 	@echo "IW4L_GAMES=$(IW4L_GAMES)"
 	@echo "config: $(ROOT)/.env (from .env.example)"
+	@echo "CARGO=$(CARGO)"
 	@echo "ROOT=$(ROOT)"

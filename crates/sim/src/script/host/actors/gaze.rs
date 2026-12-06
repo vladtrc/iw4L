@@ -12,8 +12,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 .transpose()?
                 .filter(|target| *target != id);
             world
-                .resource_mut::<RoundScript>()
-                .actors
+                .round_script.actors
                 .get_mut(&id)
                 .unwrap()
                 .gaze_target = target;
@@ -24,9 +23,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 }
 
 pub(crate) fn publish(world: &World, snapshot: &mut crate::Snapshot) {
-    let Some(runtime) = world.get_resource::<RoundScript>() else {
-        return;
-    };
+    let runtime = &world.round_script;
     let reference = |number: i32| {
         let generation = *snapshot
             .meta

@@ -1,16 +1,14 @@
+use frame::pose::LocalPose;
 use asset_game::{WeaponFpvFacts, WeaponKickFacts};
-use assets::PreparedWeapons;
-use bevy::prelude::*;
-use frame::{LifeStarted, ViewSubject};
+use glam::prelude::*;
 use hud_iw4::{
     CG_FOV_MIN_DEFAULT, CG_FOV_SCALE_DEFAULT, FovInputs, WeaponAdsOverlayFacts, calc_fov_from_ads,
     horizontal_to_vertical_fov_deg, zoom_sensitivity,
 };
 use math_iw4::{add_lean_to_position, angle_vectors};
-use net::{
-    AppliedEntityEventWalk, ClientActionInput, FrameClock, LocalPresentClient, PresentedSnapshot,
-};
+use net::{ClientActionInput, PresentedSnapshot};
 use playerstate_iw4::{ENTITYNUM_NONE, PlayerState, eflags, pm_flags};
+use render_scene::camera_state::Projection;
 use weapon_iw4::{
     VIEW_DAMAGE_UNDIRECTED, VIEW_ORG_BOB_Z_MIN_OFS, ViewAngleBobInputs, ViewOrgBobInputs,
     crash_land_fall_height, crash_land_view_dip, damage_feedback_kick, get_viewmodel_weapon_index,
@@ -20,12 +18,11 @@ use weapon_iw4::{
 
 use crate::anim::view_kick_state::{KickParams, ViewKickState, add_kick_to_viewangles};
 use crate::anim::view_sway::ViewSwayState;
-use crate::occupancy::remote_body::RemotePlayer;
 use crate::occupancy::third_person::{
-    RemoteMissileView, linked_weapon_camera, presented_is_third_person, third_person_camera,
+    linked_weapon_camera, presented_is_third_person, third_person_camera,
 };
-use render_scene::{FlyCamera, FpvLens, SimCamera, transform_from_iw_view};
-use render_scene::{WorldCameraPose, WorldScriptModelInstance};
+use render_scene::{ActiveSceneCamera, transform_from_iw_view};
+use render_scene::WorldCameraPose;
 
 const MISSILE_CAM_FOV: f32 = 15.0;
 const MAX_VIEW_STEP: f32 = 18.0;
@@ -94,10 +91,10 @@ fn kick_params(k: &WeaponKickFacts) -> KickParams {
     *k
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct PendingViewHurt(pub u32);
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct SessionViewKick {
     pub state: ViewKickState,
     pub sway: ViewSwayState,
@@ -182,27 +179,32 @@ impl SessionViewKick {
 }
 
 pub fn reset_view_kick_on_life_started(
-    local: Res<LocalPresentClient>,
-    mut started: MessageReader<LifeStarted>,
-    mut kick: ResMut<SessionViewKick>,
-    mut hurt: ResMut<PendingViewHurt>,
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
 ) {
-    for ev in started.read() {
-        if ev.client == local.0.0 {
-            kick.clear_for_new_life();
-            hurt.0 = 0;
+    for ev in frame
+        .life_started
+        .read(&mut anim.view_kick_life_started_cursor)
+    {
+        if ev.client == net.local_present_client.0.0 {
+            anim.session_view_kick.clear_for_new_life();
+            anim.pending_view_hurt.0 = 0;
         }
     }
 }
 
 pub fn tick_session_view_kick(
-    clock: Res<FrameClock>,
-    presented: Res<PresentedSnapshot>,
-    local: Res<LocalPresentClient>,
-    weapons: Option<Res<PreparedWeapons>>,
-    walk: Option<Res<AppliedEntityEventWalk>>,
-    mut kick: ResMut<SessionViewKick>,
+    net: &net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
+    let clock = &net.frame_clock;
+    let presented = &net.presented;
+    let local = &net.local_present_client;
+    let weapons = assets.weapons.map(|t| &**t);
+    let walk = &net.applied_entity_event_walk;
+    let kick = &mut anim.session_view_kick;
     let Some(ps) = presented.player(local.0) else {
         return;
     };
@@ -221,7 +223,7 @@ pub fn tick_session_view_kick(
         kick.b_position_to_ads = true;
     }
 
-    let Some(reg) = weapons.as_ref() else {
+    let Some(reg) = weapons else {
         return;
     };
     let Some(facts) = reg
@@ -238,7 +240,7 @@ pub fn tick_session_view_kick(
     let dt = clock.frametime_secs();
     kick.seeded_this_frame = 0;
 
-    let n = walk.map(|w| w.local_fire).unwrap_or(0);
+    let n = walk.local_fire;
     if n > 0 {
         let reduce_window_active = ps.weapon_restrict_kick_time > 0;
         let params = kick_params(&facts.kick);
@@ -277,68 +279,60 @@ pub fn tick_session_view_kick(
     );
 }
 
-#[expect(
-    clippy::type_complexity,
-    clippy::too_many_arguments,
-    reason = "Bevy system parameters keep scheduler resource access explicit."
-)]
 pub fn sync_camera_from_presented(
-    camera_entities: (
-        ResMut<super::killcam::KillcamCamera>,
-        Res<net::CEntitySlots>,
-        Query<&net::CEntity>,
-    ),
-    clock: Res<FrameClock>,
-    presentation: net::LocalPresentation,
-    sim_cam: Res<SimCamera>,
-    level: Option<Res<net::ClientLevel>>,
-    settings: Res<frame::GameSettings>,
-    mut kick: ResMut<SessionViewKick>,
-    mut hurt: ResMut<PendingViewHurt>,
-    weapons: Option<Res<PreparedWeapons>>,
-    mut actions: Option<ResMut<ClientActionInput>>,
-    mut q: Query<
-        (&mut Transform, &mut render_scene::CameraWorld),
-        (
-            With<FlyCamera>,
-            Without<RemotePlayer>,
-            Without<WorldScriptModelInstance>,
-        ),
-    >,
-    mut lenses: Query<&mut Projection, With<FpvLens>>,
-    view: Res<ViewSubject>,
-    (death_cam_clip, atlas_clips): (
-        Res<crate::occupancy::dyn_ent::DynEntPhysClip>,
-        Option<Res<crate::occupancy::killcam::AtlasClips>>,
-    ),
-    mut missile_view: ResMut<RemoteMissileView>,
+    frame: &mut frame::FrameState,
+    scene: &mut render_scene::RenderSceneState,
+    net: &mut net::NetState,
+    anim: &mut crate::RenderAnimState,
+    assets: crate::RenderAnimAssets<'_>,
 ) {
-    let space = level
-        .as_deref()
-        .and_then(|level| level.content.atlas())
+    let space = net
+        .client_level
+        .content
+        .atlas()
         .map(|atlas| &atlas.space);
-    let (mut killcam, entity_slots, identities) = camera_entities;
+    let presentation = net::LocalPresentation {
+        presented: &net.presented,
+        local: &net.local_present_client,
+    };
+    let clock = &net.frame_clock;
+    let sim_cam = &scene.sim_camera;
+    let settings = &frame.settings;
+    let weapons = assets.weapons.map(|t| &**t);
+    let view = &frame.view_subject;
+    let killcam = &mut anim.killcam_camera;
+    let entity_slots = &net.centity_slots;
+    let kick = &mut anim.session_view_kick;
+    let hurt = &mut anim.pending_view_hurt;
+    let actions = &mut net.action_input;
+    let scene_cam = &mut scene.active_camera;
+    let listener = &mut frame.audio_listener_pose;
+    let death_cam_clip = &anim.dyn_ent_phys_clip;
+    let atlas_clips = anim.atlas_clips.as_ref();
+    let missile_view = &mut anim.remote_missile_view;
     kick.killcam_focus_distance = None;
     if let Some(view) = sim_cam.view_override {
         kick.step_view = StepView::default();
-        for (mut transform, mut camera_world) in &mut q {
-            *transform = view.transform;
-            camera_world.0 = view.world.unwrap_or_else(|| {
+        if let Some(cam) = scene_cam.get_mut() {
+            cam.host_pose = view.transform;
+            cam.world.0 = view.world.unwrap_or_else(|| {
                 asset_core::atlas::WorldLayout
                     .world_at(view.transform.translation.to_array())
                     .index()
             });
-        }
-        for mut projection in &mut lenses {
-            if let Projection::Perspective(perspective) = &mut *projection {
+            if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) =
+                &mut cam.projection
+            {
                 perspective.fov = horizontal_to_vertical_fov_deg(view.horizontal_fov).to_radians();
             }
+            cam.recompute_world_pose();
+            listener.0 = Some(cam.host_pose);
         }
         kick.horiz_fov_deg = view.horizontal_fov;
         kick.refdef_vieworg = view.transform.translation.to_array();
-        let forward = *view.transform.forward();
-        let right = *view.transform.right();
-        let up = *view.transform.up();
+        let forward = view.transform.forward();
+        let right = view.transform.right();
+        let up = view.transform.up();
         kick.refdef_view_angles = [
             -forward.z.clamp(-1.0, 1.0).asin().to_degrees(),
             forward.y.atan2(forward.x).to_degrees(),
@@ -350,17 +344,6 @@ pub fn sync_camera_from_presented(
         kick.step_view = StepView::default();
         return;
     }
-    let mut place_camera = |pose: WorldCameraPose| {
-        let eye = render_scene::place_simulation_transform(space, transform_from_iw_view(pose));
-        let world = space.map_or(asset_core::atlas::WorldId(0), |space| {
-            space.simulation_owner(pose.origin)
-        });
-        for (mut transform, mut camera_world) in &mut q {
-            camera_world.0 = world.index();
-            transform.translation = eye.translation;
-            transform.rotation = eye.rotation;
-        }
-    };
     let Some(ps) = presentation.presented.player(presentation.client_id()) else {
         kick.step_view = StepView::default();
         return;
@@ -373,21 +356,21 @@ pub fn sync_camera_from_presented(
         &presentation,
         clock.time(),
         view.in_killcam(),
-        weapons.as_deref(),
-        super::killcam::KillcamWorld::new(death_cam_clip.0.as_deref(), atlas_clips.as_deref()),
+        weapons,
+        super::killcam::KillcamWorld::new(death_cam_clip.0.as_deref(), atlas_clips),
         u16::try_from(ps.kill_cam_entity)
             .ok()
-            .and_then(|number| entity_slots.entity_for_number(number))
-            .and_then(|entity| identities.get(entity).ok())
-            .map(|identity| identity.generation()),
+            .and_then(|number| entity_slots.get_number(number))
+            .map(|entry| entry.identity.generation()),
     ) {
         kick.step_view = StepView::default();
-        let pose = earthquake_pose(pose, &presentation.presented, clock.time());
-        place_camera(pose);
-        for mut projection in &mut lenses {
-            if let Projection::Perspective(perspective) = &mut *projection {
-                perspective.fov = horizontal_to_vertical_fov_deg(fov).to_radians();
-            }
+        let pose = earthquake_pose(pose, presentation.presented, clock.time());
+        place_camera(scene_cam, listener, space, pose);
+        if let Some(cam) = scene_cam.get_mut()
+            && let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) =
+                &mut cam.projection
+        {
+            perspective.fov = horizontal_to_vertical_fov_deg(fov).to_radians();
         }
         kick.horiz_fov_deg = fov;
         kick.refdef_vieworg = pose.origin;
@@ -396,38 +379,37 @@ pub fn sync_camera_from_presented(
         return;
     }
     if let Some(pose) = missile_view.camera(
-        &presentation.presented,
+        presentation.presented,
         presentation.client_id(),
         clock.time(),
         death_cam_clip.0.as_deref(),
     ) {
         kick.step_view = StepView::default();
-        let pose = earthquake_pose(pose, &presentation.presented, clock.time());
-        place_camera(pose);
+        let pose = earthquake_pose(pose, presentation.presented, clock.time());
+        place_camera(scene_cam, listener, space, pose);
         let horiz = MISSILE_CAM_FOV;
-        if let Some(actions) = actions.as_deref_mut() {
-            actions.fov_scale = zoom_sensitivity(horiz) * actions.shellshock_look_scale;
-        }
+        actions.fov_scale = zoom_sensitivity(horiz) * actions.shellshock_look_scale;
         let vertical = horizontal_to_vertical_fov_deg(horiz).to_radians();
-        for mut projection in lenses.iter_mut() {
-            if let Projection::Perspective(perspective) = &mut *projection {
-                perspective.fov = vertical;
-            }
+        if let Some(cam) = scene_cam.get_mut()
+            && let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) =
+                &mut cam.projection
+        {
+            perspective.fov = vertical;
         }
         kick.horiz_fov_deg = horiz;
         return;
     }
     if presented_is_third_person(
-        &presentation.presented,
+        presentation.presented,
         presentation.client_id(),
         view.in_killcam(),
         settings.third_person,
     ) {
         kick.step_view = StepView::default();
-        let Some(pose) = linked_weapon_camera(&presentation.presented, presentation.client_id())
+        let Some(pose) = linked_weapon_camera(presentation.presented, presentation.client_id())
             .or_else(|| {
                 third_person_camera(
-                    &presentation.presented,
+                    presentation.presented,
                     presentation.client_id(),
                     death_cam_clip.0.as_deref(),
                 )
@@ -435,28 +417,28 @@ pub fn sync_camera_from_presented(
         else {
             return;
         };
-        let pose = earthquake_pose(pose, &presentation.presented, clock.time());
-        place_camera(pose);
+        let pose = earthquake_pose(pose, presentation.presented, clock.time());
+        place_camera(scene_cam, listener, space, pose);
         kick.refdef_vieworg = pose.origin;
         kick.refdef_view_angles = pose.angles;
         let horiz = fpv_horizontal_fov(
             script_fov(
-                &presentation.presented,
+                presentation.presented,
                 presentation.client_id(),
                 settings.fov,
             ),
-            script_fov_scale(&presentation.presented),
+            script_fov_scale(presentation.presented),
             ps,
             0.0,
             false,
             viewmodel,
-            weapons.as_ref().and_then(|w| {
+            weapons.and_then(|w| {
                 w.snapshot_weapon(viewmodel)
                     .ok()
                     .and_then(|weapon| weapon.fpv_facts())
             }),
         );
-        apply_fpv_lens_fov(&mut lenses, horiz, actions.as_deref_mut());
+        apply_fpv_lens_fov(scene_cam, horiz, Some(actions));
         kick.horiz_fov_deg = horiz;
         return;
     }
@@ -474,8 +456,8 @@ pub fn sync_camera_from_presented(
         weapon_pos_frac: ps.f_weapon_pos_frac,
         perks0: ps.perks[0],
     };
-    kick.stamp_damage_feedback(&mut hurt, ps, clock.time());
-    let bob_angles = match weapons.as_ref().and_then(|w| {
+    kick.stamp_damage_feedback(hurt, ps, clock.time());
+    let bob_angles = match weapons.and_then(|w| {
         w.snapshot_weapon(viewmodel)
             .ok()
             .and_then(|weapon| weapon.fpv_facts())
@@ -528,7 +510,7 @@ pub fn sync_camera_from_presented(
     origin[1] += bob.horizontal * right[1];
     origin[2] += bob.horizontal * right[2];
     let land_ofs = stamp_and_land_origin_z(
-        &mut kick,
+        kick,
         ps.gravity,
         ps.origin,
         ps.velocity,
@@ -550,12 +532,12 @@ pub fn sync_camera_from_presented(
     }
     let pose = earthquake_pose(
         WorldCameraPose { origin, angles },
-        &presentation.presented,
+        presentation.presented,
         clock.time(),
     );
     kick.refdef_vieworg = pose.origin;
     kick.refdef_view_angles = pose.angles;
-    place_camera(pose);
+    place_camera(scene_cam, listener, space, pose);
 
     if ps.f_weapon_pos_frac > kick.last_weapon_pos_frac {
         kick.b_position_to_ads = true;
@@ -565,22 +547,22 @@ pub fn sync_camera_from_presented(
     kick.last_weapon_pos_frac = ps.f_weapon_pos_frac;
     let horiz = fpv_horizontal_fov(
         script_fov(
-            &presentation.presented,
+            presentation.presented,
             presentation.client_id(),
             settings.fov,
         ),
-        script_fov_scale(&presentation.presented),
+        script_fov_scale(presentation.presented),
         ps,
         ps.f_weapon_pos_frac,
         kick.b_position_to_ads,
         viewmodel,
-        weapons.as_ref().and_then(|w| {
+        weapons.and_then(|w| {
             w.snapshot_weapon(viewmodel)
                 .ok()
                 .and_then(|weapon| weapon.fpv_facts())
         }),
     );
-    apply_fpv_lens_fov(&mut lenses, horiz, actions.as_deref_mut());
+    apply_fpv_lens_fov(scene_cam, horiz, Some(actions));
     kick.horiz_fov_deg = horiz;
 }
 
@@ -651,8 +633,27 @@ fn fpv_horizontal_fov(
     horiz
 }
 
+fn place_camera(
+    scene_cam: &mut ActiveSceneCamera,
+    listener: &mut frame::AudioListenerPose,
+    space: Option<&asset_core::world_frame::SceneSpace>,
+    pose: WorldCameraPose,
+) {
+    let eye = render_scene::place_simulation_transform(space, transform_from_iw_view(pose));
+    let world = space.map_or(asset_core::atlas::WorldId(0), |space| {
+        space.simulation_owner(pose.origin)
+    });
+    if let Some(cam) = scene_cam.get_mut() {
+        cam.world.0 = world.index();
+        cam.host_pose.translation = eye.translation;
+        cam.host_pose.rotation = eye.rotation;
+        cam.recompute_world_pose();
+        listener.0 = Some(cam.host_pose);
+    }
+}
+
 fn apply_fpv_lens_fov(
-    lenses: &mut Query<&mut Projection, With<FpvLens>>,
+    scene_cam: &mut ActiveSceneCamera,
     horiz: f32,
     actions: Option<&mut ClientActionInput>,
 ) {
@@ -661,10 +662,11 @@ fn apply_fpv_lens_fov(
         actions.fov_scale = zoom_sensitivity * actions.shellshock_look_scale;
     }
     let vertical = horizontal_to_vertical_fov_deg(horiz).to_radians();
-    for mut projection in lenses.iter_mut() {
-        if let Projection::Perspective(perspective) = &mut *projection {
-            perspective.fov = vertical;
-        }
+    if let Some(cam) = scene_cam.get_mut()
+        && let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) =
+            &mut cam.projection
+    {
+        perspective.fov = vertical;
     }
 }
 
@@ -741,7 +743,7 @@ impl SessionViewKick {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct GunOffset {
     pub x: f32,
 
@@ -771,14 +773,14 @@ pub(crate) fn apply_viewweapon_land_view(origin: [f32; 3], land_view: [f32; 3]) 
 pub(crate) fn iw_view_placement_to_bevy_camera_local(
     origin: [f32; 3],
     angles_deg: [f32; 3],
-) -> Transform {
+) -> LocalPose {
     let [fwd, right, up] = origin;
     let translation = Vec3::new(right, up, -fwd);
-    Transform {
+    LocalPose(frame::pose::LocalPoseValue {
         translation,
         rotation: crate::anim::fpv_pose::placement_angles_to_bevy_camera_quat(angles_deg),
         ..Default::default()
-    }
+    })
 }
 
 fn earthquake_pose(

@@ -1,10 +1,11 @@
 use asset_material::AssetPointerIdentity;
+use asset_world::ModelTransform;
 use asset_world::{
     MapXModelAssetKey, MapXModelSceneAsset, MapXModelSceneCatalog, ModelMesh, PreparedMapModels,
     ScriptModelMetadata, ScriptModelPlacement, ScriptModelSceneInstance, StaticModelDraw,
     StaticModelDrawError, StaticModelInstance, StaticModelPlacement,
 };
-use bevy::prelude::{Mat3, Quat, Transform, Vec3};
+use glam::{Mat3, Quat, Vec3};
 use std::collections::HashMap;
 
 #[derive(Default)]
@@ -176,7 +177,7 @@ pub fn link_model_placements(
             );
             instances[slot] = Some(StaticModelPlacement {
                 mesh,
-                transform: Transform {
+                transform: ModelTransform {
                     translation: Vec3::from_array(placement.origin),
                     rotation: Quat::from_mat3(&basis),
                     scale: Vec3::splat(placement.scale),
@@ -239,9 +240,9 @@ pub fn link_model_placements(
             id: placement.id,
             dobj_state,
             current_model,
-            transform: Transform {
+            transform: ModelTransform {
                 translation: Vec3::from_array(placement.origin),
-                rotation: Quat::from_euler(bevy::math::EulerRot::ZYX, yaw, pitch, roll),
+                rotation: Quat::from_euler(glam::EulerRot::ZYX, yaw, pitch, roll),
                 scale: Vec3::ONE,
             },
             lighting_origin: placement.lighting_origin.unwrap_or(placement.origin),

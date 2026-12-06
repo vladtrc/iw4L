@@ -27,8 +27,7 @@ fn attribution(world: &World, args: &[Value], index: usize) -> Result<Value, Str
     match args.get(index) {
         Some(value) => entity_id(world, value).map(Value::Object),
         None => Ok(world
-            .resource::<RoundScript>()
-            .engine
+            .round_script.engine
             .world
             .map_or(Value::Undefined, Value::Object)),
     }
@@ -38,15 +37,14 @@ fn weapon(world: &mut World, inflictor: &Value) -> u32 {
     let Value::Object(object) = inflictor else {
         return 0;
     };
-    let client = world.resource::<RoundScript>().player_client(*object);
+    let client = world.round_script.player_client(*object);
     if let Some(client) = client {
         return FrameWorld::from_world(world)
             .player(ClientId(client))
             .map_or(0, |ps| ps.weapon);
     }
     match world
-        .resource_mut::<RoundScript>()
-        .object_field(*object, "weapon")
+        .round_script.object_field(*object, "weapon")
     {
         Value::String(name) => FrameWorld::from_world(world)
             .weapon_index_by_script_name(&name)
@@ -110,8 +108,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let object = entity_id(world, receiver)?;
         if world
-            .resource::<RoundScript>()
-            .actors
+            .round_script.actors
             .get(&object)
             .is_some_and(|actor| actor.damage_shield)
         {
@@ -132,17 +129,15 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             attacker,
             inflictor,
         )?;
-        let client = world.resource::<RoundScript>().player_client(object);
+        let client = world.round_script.player_client(object);
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&object)
             .unwrap()
             .can_damage = true;
         if let Some(client) = client {
             world
-                .resource_mut::<RoundScript>()
-                .players
+                .round_script.players
                 .get_mut(&client)
                 .unwrap()
                 .campaign_damage

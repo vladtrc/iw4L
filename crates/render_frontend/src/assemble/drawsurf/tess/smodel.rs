@@ -1,7 +1,7 @@
+use render_scene::TextureHandle;
 use std::sync::Arc;
 
-use bevy::mesh::{Indices, VertexAttributeValues};
-use bevy::prelude::*;
+use glam::prelude::*;
 
 use crate::prepare::scene::world::WorldStaticModelMesh;
 
@@ -65,8 +65,6 @@ pub struct SmodelPlacement {
 
     pub packed_lighting: Option<[u8; 4]>,
 
-    pub entity: Entity,
-
     pub world_from_local: Mat4,
 
     pub origin: [f32; 3],
@@ -74,7 +72,7 @@ pub struct SmodelPlacement {
     pub scale: f32,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct SmodelGpuPlan {
     pub packed_vertices: asset_world::PackedVertexPayload,
 
@@ -213,51 +211,23 @@ impl SmodelDrawImmediate {
     }
 }
 
-fn f32x3(values: &VertexAttributeValues) -> Option<&[[f32; 3]]> {
-    match values {
-        VertexAttributeValues::Float32x3(v) => Some(v.as_slice()),
-        _ => None,
-    }
-}
-
-fn f32x2(values: &VertexAttributeValues) -> Option<&[[f32; 2]]> {
-    match values {
-        VertexAttributeValues::Float32x2(v) => Some(v.as_slice()),
-        _ => None,
-    }
-}
-
-fn f32x4(values: &VertexAttributeValues) -> Option<&[[f32; 4]]> {
-    match values {
-        VertexAttributeValues::Float32x4(v) => Some(v.as_slice()),
-        _ => None,
-    }
-}
-
 fn append_mesh_surface(
-    mesh: &Mesh,
+    mesh: &asset_core::TriangleMesh,
     vertices: &mut Vec<SmodelVertex>,
     indices: &mut Vec<u32>,
     surface_ranges: &mut Vec<(u32, u32)>,
 ) -> Option<u32> {
-    let positions = mesh.attribute(Mesh::ATTRIBUTE_POSITION).and_then(f32x3)?;
-    let normals = mesh.attribute(Mesh::ATTRIBUTE_NORMAL).and_then(f32x3);
-    let uvs = mesh.attribute(Mesh::ATTRIBUTE_UV_0).and_then(f32x2);
-    let colors = mesh.attribute(Mesh::ATTRIBUTE_COLOR).and_then(f32x4);
-    let mesh_indices = mesh.indices()?;
-    let index_count = match mesh_indices {
-        Indices::U32(ix) => ix.len(),
-        Indices::U16(ix) => ix.len(),
-    };
+    let positions = &mesh.positions;
+    let normals = mesh.normals.as_deref();
+    let uvs = mesh.uv0.as_deref();
+    let colors = mesh.colors.as_deref();
+    let mesh_indices = &mesh.indices;
+    let index_count = mesh_indices.len();
     let n = positions.len();
     if n == 0 || index_count == 0 {
         return None;
     }
-    let indices_in_range = match mesh_indices {
-        Indices::U32(ix) => ix.iter().all(|&index| (index as usize) < n),
-        Indices::U16(ix) => ix.iter().all(|&index| usize::from(index) < n),
-    };
-    if !indices_in_range {
+    if !mesh.indices_in_range() {
         return None;
     }
     let base = vertices.len() as u32;
@@ -273,10 +243,7 @@ fn append_mesh_surface(
         });
     }
     let index_start = indices.len() as u32;
-    match mesh_indices {
-        Indices::U32(ix) => indices.extend(ix.iter().map(|&i| base.saturating_add(i))),
-        Indices::U16(ix) => indices.extend(ix.iter().map(|&i| base.saturating_add(u32::from(i)))),
-    }
+    indices.extend(mesh_indices.iter().map(|&i| base.saturating_add(i)));
     let range_idx = surface_ranges.len() as u32;
     surface_ranges.push((index_start, index_count as u32));
     Some(range_idx)
@@ -497,7 +464,7 @@ fn register_shadow_only_material(
     plan: &mut SmodelGpuPlan,
     authored: Option<assets::MaterialIndex>,
     catalog: &render_material::RuntimeMaterialCatalog,
-    exact: &[Option<Handle<Image>>],
+    exact: &[Option<TextureHandle>],
     material_sorted_index: Option<u32>,
 ) -> bool {
     let Some(derived) = authored.and_then(|id| catalog.derived(id)) else {
@@ -515,7 +482,6 @@ fn register_shadow_only_material(
             specular: None,
             probe: None,
             atlas: None,
-            alpha_mode: maps.alpha_mode,
             draw_mode: maps.draw_mode,
             cull_mode: maps.cull_mode,
             env_map_parms: maps.env_map_parms,
@@ -529,12 +495,8 @@ fn register_shadow_only_material(
     true
 }
 
-pub(crate) fn build_smodel_gpu_plan(
-    mut scene: Option<ResMut<crate::prepare::scene::world::WorldScene>>,
-    job: Res<crate::prepare::scene::spawn::WorldSpawnJob>,
-    existing: Option<Res<SmodelGpuPlan>>,
-    mut commands: Commands,
-) {
+pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
+    let job = &frontend.world_spawn_job;
     if !matches!(
         job.phase,
         crate::prepare::scene::spawn::WorldSpawnPhase::Gpu
@@ -542,10 +504,10 @@ pub(crate) fn build_smodel_gpu_plan(
     ) {
         return;
     }
-    if existing.is_some() {
+    if frontend.smodel_gpu_plan.is_some() {
         return;
     }
-    let Some(scene) = scene.as_mut() else {
+    let Some(scene) = frontend.world_scene.as_mut() else {
         return;
     };
     if scene.static_model_meshes.is_empty() {
@@ -555,7 +517,7 @@ pub(crate) fn build_smodel_gpu_plan(
     if !scene
         .cull
         .as_ref()
-        .is_some_and(|cull| cull.static_model_entities.len() == slot_count)
+        .is_some_and(|cull| cull.static_model_present.len() == slot_count)
     {
         return;
     }
@@ -647,13 +609,14 @@ pub(crate) fn build_smodel_gpu_plan(
         if let Some(mesh) = slot_mesh[index] {
             instance.mesh = mesh;
         }
-        let Some(parent) = scene
+        if !scene
             .cull
             .as_ref()
-            .and_then(|cull| cull.static_model_entities.get(index).copied().flatten())
-        else {
+            .and_then(|cull| cull.static_model_present.get(index).copied())
+            .unwrap_or(false)
+        {
             continue;
-        };
+        }
         let Some(authored_row) = mesh_authored.get(instance.mesh) else {
             continue;
         };
@@ -712,7 +675,6 @@ pub(crate) fn build_smodel_gpu_plan(
                     specular: maps.specular,
                     probe,
                     atlas: Some(atlas),
-                    alpha_mode: maps.alpha_mode,
                     draw_mode: maps.draw_mode,
                     cull_mode: maps.cull_mode,
                     env_map_parms: maps.env_map_parms,
@@ -753,7 +715,6 @@ pub(crate) fn build_smodel_gpu_plan(
                     specular: None,
                     probe: None,
                     atlas: None,
-                    alpha_mode: maps.alpha_mode,
                     draw_mode: maps.draw_mode,
                     cull_mode: maps.cull_mode,
                     env_map_parms: maps.env_map_parms,
@@ -779,7 +740,6 @@ pub(crate) fn build_smodel_gpu_plan(
             flags: instance.flags,
             lighting_slot: Some(index),
             packed_lighting: None,
-            entity: parent,
             world_from_local: instance.transform.to_matrix(),
             origin: instance.origin,
             axis: instance.axis,
@@ -838,6 +798,5 @@ pub(crate) fn build_smodel_gpu_plan(
         plan.materials.len(),
     );
     plan.publish_extract_shares();
-    commands
-        .queue(move |world: &mut World| frame::scope::insert(world, plan, frame::MatchScope::Live));
+    frontend.smodel_gpu_plan = Some(plan);
 }

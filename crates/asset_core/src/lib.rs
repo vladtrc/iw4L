@@ -26,3 +26,6 @@ pub use runtime_profile::RuntimeProfile;
 
 mod path_node;
 pub use path_node::{PathLink, PathNode};
+
+mod triangle_mesh;
+pub use triangle_mesh::TriangleMesh;

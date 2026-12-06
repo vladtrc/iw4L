@@ -1,5 +1,3 @@
-use bevy::prelude::*;
-
 use crate::{BindButton, KeyBinds};
 
 fn script_key_name(button: BindButton) -> String {
@@ -32,18 +30,20 @@ pub(crate) fn snapshot(binds: &KeyBinds) -> sim::LocalKeyBindings {
 }
 
 pub(crate) fn sync(
-    binds: Res<KeyBinds>,
-    mut bindings: ResMut<sim::LocalKeyBindings>,
-    authority: Option<ResMut<net::AuthorityWorld>>,
+    net: &mut net::NetState,
+    session: &mut session::SessionState,
+    console: &mut crate::ConsoleDomain,
 ) {
-    if !binds.is_changed() {
+    let rev = console.key_binds.rev();
+    if console.last_local_input_binds_rev == Some(rev) {
         return;
     }
-    let current = snapshot(&binds);
-    if *bindings != current {
-        *bindings = current.clone();
+    console.last_local_input_binds_rev = Some(rev);
+    let current = snapshot(console.key_binds.get());
+    if session.local_key_bindings.as_ref() != Some(&current) {
+        session.local_key_bindings = Some(current.clone());
     }
-    if let Some(mut authority) = authority {
+    if let Some(authority) = net.authority_world.as_mut() {
         authority.0.set_local_key_bindings(current);
     }
 }

@@ -32,7 +32,7 @@ game. Keep them this short: nobody opens a long file twice.
 | [`SCENARIOS.md`](SCENARIOS.md) | generic Rust/YAML compilation and authority receipt checks | authoring multi-actor scenes |
 | [`SIM-STEP.md`](SIM-STEP.md) | authoritative frame inputs, phase order and publication; separate client prediction; timing and reproducibility limits | touching the step or prediction |
 | [`SKILL.md`](SKILL.md) | local Elo ratings, account persistence and migration | changing skill updates or account synchronization |
-| [`GSC-RUNTIME.md`](GSC-RUNTIME.md) | GSC → executable IR → Bevy runtime; args, arrays and tables still share one `Runtime` | implementing gameplay or script execution |
+| [`GSC-RUNTIME.md`](GSC-RUNTIME.md) | GSC → executable IR → native runtime; args, arrays and tables still share one `Runtime` | implementing gameplay or script execution |
 | [`POSTFX.md`](POSTFX.md) | authored map-family film, bloom and highlight profiles; remaining effects | comparing game-family presentation |
 | [`GSC-POSTFX.md`](GSC-POSTFX.md) | script vision, color correction, blur, DoF and bloom | authoring or debugging GSC post effects |
 | [`KILLSTREAKS.md`](KILLSTREAKS.md) | EMP ownership and sentry script/engine boundaries, including the missing visible turret aim pose | checking killstreak damage or sentry rotation |

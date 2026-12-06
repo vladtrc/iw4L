@@ -113,11 +113,11 @@ fn delta(target: f32, current: f32) -> f32 {
 fn body_angle(world: &mut World, id: u64, yaw: f32) -> Result<(), String> {
     let angles = [0., normalize(yaw), 0.];
     let number = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         runtime.set_object_field(id, "angles", Value::Vector(angles));
         runtime.entities[&id].number
     };
-    if world.resource::<RoundScript>().actors[&id].physics_initialized {
+    if world.round_script.actors[&id].physics_initialized {
         let mut frame = FrameWorld::from_world(world);
         let mover = frame
             .script_mover_mut_by_number(number)
@@ -131,7 +131,7 @@ fn orient_mode(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Va
     let id = actor_id(world, receiver)?;
     let mode = text(args, 0)?;
     {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let origin = runtime.object_field(id, "origin");
         let actor = runtime.actors.get_mut(&id).unwrap();
         let orient = &mut actor.orientation;
@@ -173,7 +173,7 @@ fn orient_mode(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Va
     }
     if args.len() > 2 && super::super::args::int(args, 2)? > 0 {
         let yaw = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let orient = &mut runtime.actors.get_mut(&id).unwrap().orientation;
             orient.code.body = normalize(orient.script.body);
             orient.script.body
@@ -188,7 +188,7 @@ fn should_face_motion(
     id: u64,
     target: Option<[f32; 3]>,
 ) -> Result<bool, String> {
-    if world.resource::<RoundScript>().actors[&id]
+    if world.round_script.actors[&id]
         .navigation
         .steering_point()
         .is_none()
@@ -201,7 +201,7 @@ fn should_face_motion(
     let Value::Vector(origin) = super::super::players::entity_field(world, id, "origin") else {
         return Err("actor has no position for orientation".into());
     };
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     // Scripts may narrow the distance at which an enemy takes precedence over
     // locomotion. Otherwise this runtime uses the actor's sight range.
     let distance = match runtime.object_field(id, "maxfaceenemydist") {
@@ -222,34 +222,33 @@ fn should_face_motion(
 pub(crate) fn advance(world: &mut World) -> Result<(), String> {
     let _span = perf::span_handle!("actor_orientation", "iw4l.sim").enter();
     let mut ids: Vec<_> = world
-        .resource::<RoundScript>()
-        .actors
+        .round_script.actors
         .iter()
         .filter(|(_, a)| (a.alive || a.death.is_some()) && a.physics_initialized)
         .map(|(&id, a)| (a.slot, id))
         .collect();
     ids.sort_unstable();
     for (_, id) in ids {
-        if super::turret::active(world.resource::<RoundScript>(), id).is_some() {
+        if super::turret::active(&world.round_script, id).is_some() {
             continue;
         }
-        if world.resource::<RoundScript>().entities[&id]
+        if world.round_script.entities[&id]
             .linked_to
             .as_ref()
             .is_some_and(|link| link.blend.is_some())
         {
             continue;
         }
-        if super::anim_mode::effective(&world.resource::<RoundScript>().actors[&id])
+        if super::anim_mode::effective(&world.round_script.actors[&id])
             .uses_root_motion()
-            && !world.resource::<RoundScript>().actors[&id]
+            && !world.round_script.actors[&id]
                 .traversal
                 .pending()
         {
             let delta = super::anim_mode::delta(world, id)?.yaw();
             if delta != 0. {
                 let yaw = {
-                    let mut runtime = world.resource_mut::<RoundScript>();
+                    let runtime = &mut world.round_script;
                     let Value::Vector(angles) = runtime.object_field(id, "angles") else {
                         return Err("actor angles are not a vector".into());
                     };
@@ -266,7 +265,7 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
                 body_angle(world, id, yaw)?;
             }
         }
-        let mode = world.resource::<RoundScript>().actors[&id]
+        let mode = world.round_script.actors[&id]
             .orientation
             .active_mode();
         let target = if matches!(mode, 3 | 4) {
@@ -276,7 +275,7 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
         };
         let face_motion = mode == 4 && should_face_motion(world, id, target)?;
         let yaw = {
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let Value::Vector(angles) = runtime.object_field(id, "angles") else {
                 return Err("actor angles are not a vector".into());
             };
@@ -363,7 +362,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     );
     registry.register(Namespace::Method, "getmotionangle", |world, receiver, _| {
         let id = actor_id(world, receiver)?;
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let Value::Vector(origin) = runtime.object_field(id, "origin") else {
             return Err("actor origin is not a vector".into());
         };

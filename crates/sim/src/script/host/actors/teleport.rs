@@ -29,7 +29,7 @@ fn teleport(
         return Err("teleport placement must be finite".into());
     }
     let (number, distance, scripted, linked) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let entity = &runtime.entities[&id];
         let linked = entity.linked_to.is_some();
         if !runtime.actors[&id].physics_initialized {

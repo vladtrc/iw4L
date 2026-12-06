@@ -1,12 +1,8 @@
-use bevy::prelude::*;
-use frame::{LifeStarted, UiDraw, ViewSubject};
+use frame::{UiDraw, ViewSubject};
 use net::FrameClock;
 
 use crate::draw2d::{Draw2dProvenance, Draw2dQuad};
 use crate::gpu_list::{HudTessPass, TessJob};
-
-#[derive(Component)]
-pub(crate) struct DamageDirectionRaster;
 
 #[derive(Clone, Copy, Default)]
 struct Hit {
@@ -16,7 +12,7 @@ struct Hit {
     stun: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub(crate) struct DamageDirections {
     hits: [Hit; 12],
     event: Option<u32>,
@@ -27,33 +23,29 @@ pub(crate) struct DamageDirections {
     random: u32,
 }
 
-pub(crate) fn spawn(root: &mut ChildSpawnerCommands) {
-    crate::font_overlay::spawn_overlay(root, DamageDirectionRaster);
+pub(crate) struct DamageDirectionDisplay<'w> {
+    clock: &'w FrameClock,
+    started: &'w frame::EventJournal<frame::LifeStarted>,
+    started_cursor: &'w mut frame::JournalCursor,
+    directions: &'w mut DamageDirections,
+    pass: &'w mut HudTessPass,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct DamageDirectionDisplay<'w, 's> {
-    clock: Res<'w, FrameClock>,
-    started: MessageReader<'w, 's, LifeStarted>,
-    directions: ResMut<'w, DamageDirections>,
-    pass: ResMut<'w, HudTessPass>,
-}
-
-impl DamageDirectionDisplay<'_, '_> {
+impl DamageDirectionDisplay<'_> {
     fn update(
         &mut self,
-        surface: Res<crate::surface::Hud2dSurface>,
-        presentation: net::LocalPresentation,
-        view: Res<ViewSubject>,
-        ui_draw: Res<UiDraw>,
-        aim: Res<net::ViewweaponAim>,
-        weapons: Option<Res<assets::PreparedWeapons>>,
+        surface: &crate::surface::Hud2dSurface,
+        presentation: net::LocalPresentation<'_>,
+        view: &ViewSubject,
+        ui_draw: &UiDraw,
+        aim: &net::ViewweaponAim,
+        weapons: Option<&assets::PreparedWeapons>,
     ) {
         self.pass.damage_direction = TessJob::Hide;
         let now = self.clock.time();
         let reset = self
             .started
-            .read()
+            .read(self.started_cursor)
             .filter(|ev| ev.client == presentation.client_id().0)
             .count()
             != 0
@@ -125,7 +117,7 @@ impl DamageDirectionDisplay<'_, '_> {
                                 weapons.registry().overlay_material_of(index).is_some(),
                             ),
                             overlay_reticle: facts.overlay_reticle,
-                            ..default()
+                            ..Default::default()
                         },
                     )
                     .active
@@ -220,13 +212,24 @@ impl DamageDirectionDisplay<'_, '_> {
 }
 
 pub(crate) fn update(
-    surface: Res<crate::surface::Hud2dSurface>,
-    presentation: net::LocalPresentation,
-    view: Res<ViewSubject>,
-    ui_draw: Res<UiDraw>,
-    aim: Res<net::ViewweaponAim>,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    mut display: DamageDirectionDisplay,
+    frame: &frame::FrameState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    display.update(surface, presentation, view, ui_draw, aim, weapons);
+    let mut display = DamageDirectionDisplay {
+        clock: &net.frame_clock,
+        started: &frame.life_started,
+        started_cursor: &mut hud.damage_dir_life_cursor,
+        directions: &mut hud.damage_directions,
+        pass: &mut hud.pass,
+    };
+    display.update(
+        &hud.surface,
+        net.local_presentation(),
+        &frame.view_subject,
+        &frame.ui_draw,
+        &net.viewweapon_aim,
+        assets.weapons,
+    );
 }

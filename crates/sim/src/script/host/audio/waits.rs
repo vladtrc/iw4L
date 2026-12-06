@@ -1,7 +1,7 @@
 use super::super::args::{byte_string, int, string};
 use crate::frame::FrameWorld;
 use crate::script::{RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -17,7 +17,7 @@ pub(crate) struct SoundWait {
 
 fn completion_client(world: &World) -> Option<crate::ClientId> {
     world
-        .get_resource::<RoundScript>()?
+        .round_script
         .restart
         .as_ref()?
         .campaign_player
@@ -38,7 +38,7 @@ pub(crate) fn play(
     if !(1..=3).contains(&args.len()) {
         return Err("expected alias, optional notify and replacement flag".into());
     }
-    let entity = u16::try_from(world.resource::<RoundScript>().entities[&id].number)
+    let entity = u16::try_from(world.round_script.entities[&id].number)
         .ok()
         .filter(|number| *number < 2046)
         .ok_or("invalid sound entity number")?;
@@ -48,7 +48,7 @@ pub(crate) fn play(
         if alias_index == 0 {
             return Err("sound alias configstring table is full".into());
         }
-        let tick = world.resource::<crate::step::StepRequest>().tick;
+        let tick = world.step_request.as_ref().expect("step_request").tick;
         FrameWorld::from_world(world).push_entity_event(
             tick,
             crate::EventAudience::All,
@@ -75,8 +75,7 @@ pub(crate) fn play(
     let completion_client =
         completion_client(world).ok_or("tracked entity sound requires a campaign audio owner")?;
     let request_id = world
-        .resource::<RoundScript>()
-        .restart
+        .round_script.restart
         .as_ref()
         .unwrap()
         .next_presentation_request()?;
@@ -93,7 +92,7 @@ pub(crate) fn play(
     }
     // Refused replacement still publishes playback and raises the prior notification.
     FrameWorld::from_world(world).push_script_audio(command);
-    let old = world.resource::<RoundScript>().entities[&id]
+    let old = world.round_script.entities[&id]
         .sound_wait
         .clone();
     if let Some(old) = old {
@@ -105,8 +104,7 @@ pub(crate) fn play(
         }
     }
     world
-        .resource_mut::<RoundScript>()
-        .entities
+        .round_script.entities
         .get_mut(&id)
         .unwrap()
         .sound_wait = Some(SoundWait {
@@ -157,7 +155,7 @@ pub(crate) fn acknowledge(world: &mut World, client: crate::ClientId, request_id
     if completion_client(world) != Some(client) || request_id == 0 {
         return false;
     }
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let Some(wait) = runtime
         .entities
         .values_mut()
@@ -176,9 +174,7 @@ pub(crate) fn acknowledge(world: &mut World, client: crate::ClientId, request_id
 
 pub(crate) fn advance(world: &mut World) {
     let completed: Vec<_> = {
-        let Some(mut runtime) = world.get_resource_mut::<RoundScript>() else {
-            return;
-        };
+        let runtime = &mut world.round_script;
         runtime
             .entities
             .iter_mut()
@@ -197,6 +193,6 @@ pub(crate) fn advance(world: &mut World) {
     for (id, notify) in completed {
         crate::script::runtime::raise(world, Value::Object(id), &notify, Vec::new());
     }
-    let now = crate::level_time_ms(world.resource::<crate::step::StepRequest>().tick);
+    let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
     crate::script::runtime::deliver_external(world, i64::from(now));
 }

@@ -24,7 +24,10 @@ pub use observation::{
     ObjectiveAction, SelfState, Stance, TeamRole, Visibility, WeaponAction, WeaponClass,
     WeaponFacts, WeaponSlot,
 };
-pub use plugin::BotsPlugin;
+pub use plugin::{
+    BotsPlugin, BotsState, fixed_think, pre_update_boot_and_tp, pre_update_fill_and_add,
+    pre_update_prepare_navigation,
+};
 pub use query::{
     Budgeted, HullTrace, ObstacleKind, QueryDenied, QueryResult, SightSample, TraceBudget,
     WalkSample, WorldQuery,

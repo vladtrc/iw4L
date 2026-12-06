@@ -1,7 +1,4 @@
-use bevy::prelude::*;
-use frame::ScopeApp;
-
-use super::spawn::{WorldSpawnJob, WorldSpawnPhase};
+use super::spawn::WorldSpawnPhase;
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -70,7 +67,7 @@ pub struct OverlayWarmup {
     pub ready: u32,
 }
 
-#[derive(Resource, Debug, Default, Clone, Copy)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct WorldGpuReady {
     pub images: bool,
     pub pipelines: bool,
@@ -90,7 +87,7 @@ impl WorldGpuReady {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct GpuSubmitDemand {
     pub warm_pipelines: bool,
 
@@ -104,7 +101,7 @@ pub struct GpuSubmitDemand {
 
 /// Producer of the working pipeline demand set. Spawn snapshots are adopted by
 /// pointer identity.
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PipelineDemandTracker {
     spawn_world: Arc<HashSet<u16>>,
     spawn_smodel: Arc<HashSet<u16>>,
@@ -130,7 +127,7 @@ impl PipelineDemandTracker {
     }
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct GpuLoadProgress {
     pub skin_failure: Option<&'static str>,
     pub presented_at: Option<std::time::Instant>,
@@ -141,8 +138,6 @@ pub struct GpuLoadProgress {
     pub working_hits: u32,
     pub working_not_ready: u32,
 
-    pub pending_shaders: Vec<bevy::asset::AssetId<bevy::shader::Shader>>,
-
     pub residency: Option<GpuImageResidency>,
 }
 
@@ -152,38 +147,27 @@ pub struct GpuImageResidency {
     pub ready: u32,
 }
 
-pub(crate) fn publish_gpu_submit_demand(
-    spawn: Option<Res<WorldSpawnJob>>,
-    mut tracker: ResMut<PipelineDemandTracker>,
-    mut demand: ResMut<GpuSubmitDemand>,
-) {
-    let warm_pipelines = spawn.as_ref().is_some_and(|job| {
-        matches!(
-            job.phase,
-            WorldSpawnPhase::Images
-                | WorldSpawnPhase::Plan
-                | WorldSpawnPhase::WorldTess
-                | WorldSpawnPhase::Gpu
-        )
-    });
-    let overlay_gpu_wait = spawn
-        .as_ref()
-        .is_some_and(|job| job.phase == WorldSpawnPhase::Gpu);
-    let spawn_world = spawn
-        .as_ref()
-        .map(|job| job.images.pipeline_world_materials.clone())
-        .unwrap_or_else(|| Arc::new(std::collections::HashSet::new()));
-    let spawn_smodel = spawn
-        .as_ref()
-        .map(|job| job.images.pipeline_smodel_materials.clone())
-        .unwrap_or_else(|| Arc::new(std::collections::HashSet::new()));
+pub fn publish_gpu_submit_demand(frontend: &mut crate::RenderFrontendState) {
+    let spawn = &frontend.world_spawn_job;
+    let tracker = &mut frontend.pipeline_demand_tracker;
+    let demand = &mut frontend.gpu_submit_demand;
+    let warm_pipelines = matches!(
+        spawn.phase,
+        WorldSpawnPhase::Images
+            | WorldSpawnPhase::Plan
+            | WorldSpawnPhase::WorldTess
+            | WorldSpawnPhase::Gpu
+    );
+    let overlay_gpu_wait = spawn.phase == WorldSpawnPhase::Gpu;
+    let spawn_world = spawn.images.pipeline_world_materials.clone();
+    let spawn_smodel = spawn.images.pipeline_smodel_materials.clone();
     tracker.sync_spawn(spawn_world, spawn_smodel);
     let (pipeline_world_materials, pipeline_smodel_materials, pipeline_demand_revision) =
         tracker.snapshot();
     *demand = GpuSubmitDemand {
         warm_pipelines,
         overlay_gpu_wait,
-        wants_residency: spawn.is_some() && overlay_gpu_wait,
+        wants_residency: overlay_gpu_wait,
         pipeline_world_materials,
         pipeline_smodel_materials,
         pipeline_demand_revision,
@@ -256,88 +240,60 @@ pub(crate) fn poll(wait: &mut WorldGpuWait, gpu: Option<&WorldGpuReady>, gap_ms:
     true
 }
 
-pub(crate) fn register_resources(app: &mut App) {
-    app.scoped::<WorldGpuReady>(frame::MatchScope::Live)
-        .scoped::<GpuSubmitDemand>(frame::MatchScope::Live)
-        .scoped::<PipelineDemandTracker>(frame::MatchScope::Live)
-        .scoped::<GpuLoadProgress>(frame::MatchScope::Live)
-        .add_systems(
-            Update,
-            (
-                consume_gpu_load_progress
-                    .in_set(frame::InMatch)
-                    .before(super::spawn::spawn_world),
-                publish_gpu_submit_demand
-                    .in_set(frame::InMatch)
-                    .after(super::spawn::spawn_world),
-            )
-                .in_set(frame::ClientSet::Present),
-        );
-}
-
-pub(crate) fn extract_images_ready(
-    mut main_world: ResMut<bevy::render::MainWorld>,
-    gpu_images: Res<bevy::render::render_asset::RenderAssets<bevy::render::texture::GpuImage>>,
+pub fn extract_images_ready(
+    frontend: &mut crate::RenderFrontendState,
+    device: &render_scene::NativeDeviceValue,
 ) {
-    let wants_residency = main_world
-        .get_resource::<GpuSubmitDemand>()
-        .is_some_and(|demand| demand.wants_residency);
+    let wants_residency = frontend.gpu_submit_demand.wants_residency;
     if !wants_residency {
-        if let Some(mut progress) = main_world.get_resource_mut::<GpuLoadProgress>() {
-            progress.residency = None;
-        }
+        frontend.gpu_load_progress.residency = None;
         return;
     }
     let residency = {
-        let mut ids = HashSet::new();
-        if let Some(handles) =
-            main_world.get_resource::<crate::assemble::drawsurf::RuntimeImageHandles>()
-        {
-            ids.extend(
+        let mut images = HashSet::new();
+        if let Some(handles) = frontend.runtime_image_handles.as_ref() {
+            images.extend(
                 handles
                     .material_images
                     .iter()
                     .chain(&handles.reflection_probes)
-                    .flatten()
-                    .map(Handle::id),
+                    .flatten(),
             );
-            ids.extend(handles.model_lighting.iter().map(Handle::id));
+            images.extend(handles.model_lighting.iter());
             for page in handles.lightmaps.iter().flatten() {
-                ids.extend(
+                images.extend(
                     page.primary
                         .iter()
                         .chain(&page.secondary)
-                        .chain(&page.secondary_b)
-                        .map(Handle::id),
+                        .chain(&page.secondary_b),
                 );
-                ids.extend([
-                    page.ambient_diagnostic.id(),
-                    page.directional_diagnostic.id(),
-                    page.sun_mask_diagnostic.id(),
+                images.extend([
+                    &page.ambient_diagnostic,
+                    &page.directional_diagnostic,
+                    &page.sun_mask_diagnostic,
                 ]);
             }
         }
         GpuImageResidency {
-            need: ids.len() as u32,
-            ready: ids
+            need: images.len() as u32,
+            ready: images
                 .iter()
-                .filter(|id| gpu_images.get(**id).is_some())
+                .filter(|handle| handle.belongs_to(device.wgpu_device()))
                 .count() as u32,
         }
     };
-    if let Some(mut progress) = main_world.get_resource_mut::<GpuLoadProgress>() {
-        progress.residency = Some(residency);
-    }
+    frontend.gpu_load_progress.residency = Some(residency);
 }
 
-pub(crate) fn consume_gpu_load_progress(
-    progress: Res<GpuLoadProgress>,
-    demand: Res<GpuSubmitDemand>,
-    mut job: Option<ResMut<WorldSpawnJob>>,
-    mut ready: ResMut<WorldGpuReady>,
-    mut skin_failure: ResMut<render_scene::SkinFailure>,
-    mut present_ack: ResMut<render_scene::WorldPresentAck>,
+pub fn consume_gpu_load_progress(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &mut render_scene::RenderSceneState,
 ) {
+    let progress = &frontend.gpu_load_progress;
+    let demand = &frontend.gpu_submit_demand;
+    let ready = &mut frontend.world_gpu_ready;
+    let skin_failure = &mut scene_state.skin_failure;
+    let present_ack = &mut scene_state.world_present_ack;
     if skin_failure.reason.is_none() {
         skin_failure.reason = progress.skin_failure;
     }
@@ -345,9 +301,6 @@ pub(crate) fn consume_gpu_load_progress(
         present_ack.at = progress.presented_at;
     }
 
-    if let Some(job) = job.as_mut() {
-        job.request_pending_shaders(&progress.pending_shaders);
-    }
     ready.waiting_n = progress.waiting_n;
     ready.pipeline_n = progress.pipeline_n;
     ready.warmup = progress.warmup;
@@ -361,7 +314,7 @@ pub(crate) fn consume_gpu_load_progress(
         }
         None => ready.images = false,
     }
-    let job_phase_live = job.is_some() && demand.overlay_gpu_wait;
+    let job_phase_live = demand.overlay_gpu_wait;
     ready.pipelines = job_phase_live
         && progress.warmup.initialized
         && progress.warmup.ready == progress.warmup.total

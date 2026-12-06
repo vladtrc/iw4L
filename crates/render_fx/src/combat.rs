@@ -1,4 +1,3 @@
-use bevy::prelude::*;
 use fx::{FxMsec, FxSystemHost, PlayResult, SpawnFail, axis_from_hit_normal};
 use fx_iw4::{
     FX_IMPACT_EXIT_SURFACE_FLAG, FX_SURF_TYPE_FLESH, flesh_effect_index, impact_table_row,
@@ -190,32 +189,61 @@ pub fn explosion_fx_names<'a>(
     ExplosionFxNames { table, slot, row }
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
 struct ImpactFxPresentation<'w> {
-    catalog: Option<Res<'w, PreparedFxCatalog>>,
-    elem_infos: ResMut<'w, crate::PreparedFxElemInfos>,
-    impact_fx: Option<Res<'w, PreparedImpactFx>>,
-    host: ResMut<'w, HostFxSystem>,
-    cursor: ResMut<'w, FxJournalCursor>,
-    combat: ResMut<'w, CombatFxDump>,
+    catalog: Option<&'w PreparedFxCatalog>,
+    elem_infos: &'w mut crate::PreparedFxElemInfos,
+    impact_fx: Option<&'w PreparedImpactFx>,
+    host: &'w mut HostFxSystem,
+    cursor: &'w mut FxJournalCursor,
+    combat: &'w mut CombatFxDump,
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub struct PelletFxPresentation<'w, 's> {
-    level: Option<Res<'w, net::ClientLevel>>,
-    world_bolts: Query<'w, 's, &'static render_anim::RemoteFxBolts>,
-    fpv_bolts: Res<'w, render_anim::FpvBoltTargets>,
-    slots: Res<'w, CEntitySlots>,
-    weapons: Option<Res<'w, assets::PreparedWeapons>>,
-    tracers: Option<Res<'w, PreparedTracers>>,
-    tracer_world: ResMut<'w, TracerWorld>,
-    gate: ResMut<'w, TracerDrawGate>,
-    local: Res<'w, net::LocalPresentClient>,
-    occurrences: ResMut<'w, PresentedFireFx>,
+pub struct PelletFxPresentation<'w> {
+    level: Option<&'w net::ClientLevel>,
+    world_bolts: &'w render_anim::RemoteBodies,
+    fpv_bolts: &'w render_anim::FpvBoltTargets,
+    slots: &'w CEntitySlots,
+    weapons: Option<&'w assets::PreparedWeapons>,
+    tracers: Option<&'w PreparedTracers>,
+    tracer_world: &'w mut TracerWorld,
+    gate: &'w mut TracerDrawGate,
+    local: &'w net::LocalPresentClient,
+    occurrences: &'w mut PresentedFireFx,
     impact: ImpactFxPresentation<'w>,
 }
 
-impl PelletFxPresentation<'_, '_> {
+impl<'w> PelletFxPresentation<'w> {
+    pub fn from_state(
+        net: &'w net::NetState,
+        anim: &'w render_anim::RenderAnimState,
+        fx: &'w mut crate::RenderFxState,
+        weapons: Option<&'w assets::PreparedWeapons>,
+    ) -> (Self, &'w crate::EntityMarks) {
+        (
+            Self {
+                level: Some(&net.client_level),
+                world_bolts: &anim.remote_bodies,
+                fpv_bolts: &anim.fpv_bolt_targets,
+                slots: &net.centity_slots,
+                weapons,
+                tracers: fx.prepared_tracers.as_ref(),
+                tracer_world: &mut fx.tracer_world,
+                gate: &mut fx.tracer_draw_gate,
+                local: &net.local_present_client,
+                occurrences: &mut fx.presented_fire_fx,
+                impact: ImpactFxPresentation {
+                    catalog: fx.prepared_catalog.as_ref(),
+                    elem_infos: &mut fx.prepared_elem_infos,
+                    impact_fx: fx.prepared_impact_fx.as_ref(),
+                    host: &mut fx.host_fx_system,
+                    cursor: &mut fx.journal_cursor,
+                    combat: &mut fx.combat_fx_dump,
+                },
+            },
+            &fx.entity_marks,
+        )
+    }
+
     pub fn now(&self) -> i32 {
         self.impact.host.0.msec_now
     }
@@ -232,21 +260,13 @@ impl PelletFxPresentation<'_, '_> {
         scene: Option<&dyn FxScene>,
     ) {
         let mut placed = *record;
-        if let Some(atlas) = self.level.as_ref().and_then(|level| level.content.atlas()) {
+        if let Some(atlas) = self.level.and_then(|level| level.content.atlas()) {
             let world = asset_core::atlas::WorldLayout.world_at(record.start);
             placed.start = atlas.space.simulation_point_in(world, record.start);
             placed.end = atlas.space.simulation_point_in(world, record.end);
             placed.normal = atlas.space.simulation_vector(record.start, record.normal);
         }
         let record = &placed;
-        // Deduplicated events still publish the mutable presentation resources as changed.
-        self.occurrences.set_changed();
-        self.tracer_world.set_changed();
-        self.gate.set_changed();
-        self.impact.elem_infos.set_changed();
-        self.impact.host.set_changed();
-        self.impact.cursor.set_changed();
-        self.impact.combat.set_changed();
         let Self {
             level: _,
             world_bolts,
@@ -260,9 +280,9 @@ impl PelletFxPresentation<'_, '_> {
             occurrences,
             impact,
         } = self;
-        let bound = weapons.as_deref().map(|weapons| weapons.bound());
+        let bound = weapons.map(|weapons| weapons.bound());
         let weapons = bound.as_ref();
-        let tracers = tracers.as_deref();
+        let tracers = *tracers;
         let local_number = local.0.0 as i32;
         let sim::PelletFxRecord {
             attacker: attacker_entity_num,
@@ -318,8 +338,8 @@ impl PelletFxPresentation<'_, '_> {
                         u16::try_from(attacker_entity_num)
                             .ok()
                             .and_then(|number| slots.entity_for_number(number))
-                            .and_then(|entity| world_bolts.get(entity).ok())
-                            .and_then(|bolts| bolts.flash)
+                            .and_then(|entity| world_bolts.by_entity.get(&entity))
+                            .and_then(|body| body.bolts.flash)
                     }
                 })
                 .flatten()
@@ -422,8 +442,8 @@ impl ImpactFxPresentation<'_> {
         let surf_type = record.surf_type;
         let surface_flags = record.surface_flags;
         let flesh_flags = u32::from(record.flesh_flags);
-        let catalog = self.catalog.as_deref();
-        let impact_fx = self.impact_fx.as_deref();
+        let catalog = self.catalog;
+        let impact_fx = self.impact_fx;
         let cache = &mut self.elem_infos.0;
         let host = &mut *self.host;
         let cursor = &mut *self.cursor;

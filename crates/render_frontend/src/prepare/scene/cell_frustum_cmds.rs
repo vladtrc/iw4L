@@ -1,12 +1,8 @@
-use bevy::prelude::*;
 use render_frontend::{
     AddWorkerCmd, CELL_VISIT_FIRST, CELL_VISIT_FRUSTUM, CellFrustumWorkerCmd,
     WORKER_CMD_CELL_DYN_BRUSH, WORKER_CMD_CELL_DYN_MODEL, WORKER_CMD_CELL_SCENE_ENT,
     enqueue_cell_frustum_cmds,
 };
-
-use crate::prepare::scene::cull::DpvsFrameStats;
-use crate::prepare::scene::smodel_geom_cache::FrontendWorkerCmds;
 
 #[must_use]
 pub fn admitted_cell_indices(words: &[u32], cell_count: usize) -> Vec<u32> {
@@ -25,26 +21,12 @@ pub fn admitted_cell_indices(words: &[u32], cell_count: usize) -> Vec<u32> {
     out
 }
 
-pub fn register_cell_frustum_cmds(app: &mut App) {
-    app.add_systems(
-        Update,
-        enqueue_cell_frustum_cmds_after_vis
-            .in_set(frame::InMatch)
-            .after(crate::prepare::scene::cull::apply_dpvs_cull)
-            .in_set(frame::WorkerCmdSet::WorldVisibility),
-    );
-}
-
-fn enqueue_cell_frustum_cmds_after_vis(
-    stats: Option<Res<DpvsFrameStats>>,
-    mut worker_cmds: ResMut<FrontendWorkerCmds>,
-) {
+pub fn enqueue_cell_frustum_cmds_after_vis(frontend: &mut crate::RenderFrontendState) {
+    let worker_cmds = &mut frontend.frontend_worker_cmds;
+    let stats = &frontend.dpvs_frame_stats;
     let _ = worker_cmds.queues.reset_type(WORKER_CMD_CELL_DYN_BRUSH);
     let _ = worker_cmds.queues.reset_type(WORKER_CMD_CELL_DYN_MODEL);
     let _ = worker_cmds.queues.reset_type(WORKER_CMD_CELL_SCENE_ENT);
-    let Some(stats) = stats.as_deref() else {
-        return;
-    };
     let frustum_n = u8::try_from(stats.frustum_planes.len()).unwrap_or(u8::MAX);
     let mut enqueue =
         |cmd: CellFrustumWorkerCmd| match enqueue_cell_frustum_cmds(&mut worker_cmds.queues, cmd) {

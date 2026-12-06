@@ -1,4 +1,3 @@
-use bevy::prelude::Resource;
 use playerstate_iw4::UserCmd;
 use sim::{ClientId, Tick};
 use std::collections::{HashMap, VecDeque};
@@ -71,7 +70,7 @@ impl core::fmt::Display for InputBacklogFault {
 
 impl std::error::Error for InputBacklogFault {}
 
-#[derive(Resource, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AuthorityClock {
     pub tick: u32,
     pub time_ms: i32,
@@ -98,7 +97,7 @@ pub struct GatheredCommands {
     pub backlog_faults: Vec<(ClientId, InputBacklogFault)>,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ClientCommandInbox {
     queued: HashMap<ClientId, VecDeque<(Option<CmdSeq>, UserCmd, sim::ShotSampleProvenance)>>,
 
@@ -386,7 +385,7 @@ impl core::fmt::Display for ActionEnqueueError {
 
 impl std::error::Error for ActionEnqueueError {}
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ClientActionInbox {
     pending: Vec<(ClientId, sim::ClientAction)>,
     outgoing: Option<crate::transport::reliable::ReliableQueue<sim::ClientAction>>,

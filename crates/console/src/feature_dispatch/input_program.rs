@@ -1,40 +1,23 @@
 use super::ConsoleEcho;
-use bevy::prelude::*;
+use crate::ConsoleCommand;
+use frame::FrameState;
+use net::NetState;
 use serde_json::{Value, json};
 use sim::input_program::InputProgram;
 
-#[derive(bevy::ecs::system::SystemParam)]
-pub(crate) struct InputProgramInstaller<'w> {
-    prediction: ResMut<'w, net::ClientPredictionState>,
-    pending: ResMut<'w, net::PendingClientSends>,
-}
-
-impl InputProgramInstaller<'_> {
-    fn install(
-        &mut self,
-        world: &mut sim::SimWorld,
-        program: InputProgram,
-        actors: Vec<InputProgram>,
-    ) -> Result<(), String> {
-        world.install_input_ensemble(program, actors)?;
-        self.prediction.0.disarm();
-        *self.pending = net::PendingClientSends::default();
-        Ok(())
-    }
-}
-
 pub(crate) fn route_input_program(
-    mut events: MessageReader<crate::ConsoleCommand>,
-    mut authority: Option<ResMut<net::AuthorityWorld>>,
-    role: Res<frame::RuntimeRole>,
-    local: Res<net::LocalPresentClient>,
-    mut installer: InputProgramInstaller,
-    weapons: Option<Res<assets::PreparedWeapons>>,
-    mut echo: ConsoleEcho,
+    commands: &[ConsoleCommand],
+    frame: &FrameState,
+    net: &mut NetState,
+    session: &::session::SessionState,
+    echo: &mut ConsoleEcho<'_>,
 ) {
-    for cmd in events.read().filter(|cmd| cmd.name == "input_program") {
+    let role = frame.role;
+    let local = net.local_present_client.0;
+    let weapons = session.prepared_weapons.as_ref().map(|w| w.get());
+    for cmd in commands.iter().filter(|cmd| cmd.name == "input_program") {
         let result = (|| -> Result<String, String> {
-            let world = &mut authority.as_mut().ok_or("no authority")?.0;
+            let world = &mut net.authority_world.as_mut().ok_or("no authority")?.0;
             match cmd
                 .args
                 .iter()
@@ -43,7 +26,7 @@ pub(crate) fn route_input_program(
                 .as_slice()
             {
                 ["prepare_actor", client, path] => {
-                    if *role != frame::RuntimeRole::Listen {
+                    if role != frame::RuntimeRole::Listen {
                         return Err("actor preparation requires a listen host".into());
                     }
                     let client = sim::ClientId(client.parse::<u32>().map_err(|e| e.to_string())?);
@@ -64,7 +47,7 @@ pub(crate) fn route_input_program(
                     Ok(format!("input actor {} prepared", client.0))
                 }
                 ["prepare_team_scores", allies, axis] => {
-                    if *role != frame::RuntimeRole::Listen {
+                    if role != frame::RuntimeRole::Listen {
                         return Err("score preparation requires a listen host".into());
                     }
                     world.prepare_input_team_scores(
@@ -74,7 +57,7 @@ pub(crate) fn route_input_program(
                     Ok(format!("input team scores prepared: allies={allies} axis={axis}"))
                 }
                 ["prepare_unarmed", client] => {
-                    if *role != frame::RuntimeRole::Listen {
+                    if role != frame::RuntimeRole::Listen {
                         return Err("actor preparation requires a listen host".into());
                     }
                     let client = sim::ClientId(client.parse::<u32>().map_err(|e| e.to_string())?);
@@ -82,7 +65,7 @@ pub(crate) fn route_input_program(
                     Ok(format!("input actor {} prepared unarmed", client.0))
                 }
                 ["prepare_health", client, health] => {
-                    if *role != frame::RuntimeRole::Listen {
+                    if role != frame::RuntimeRole::Listen {
                         return Err("actor preparation requires a listen host".into());
                     }
                     let client = sim::ClientId(client.parse::<u32>().map_err(|e| e.to_string())?);
@@ -91,12 +74,14 @@ pub(crate) fn route_input_program(
                     Ok(format!("input actor {} prepared with {health} health", client.0))
                 }
                 ["load", path] => {
-                    if *role != frame::RuntimeRole::Listen {
+                    if role != frame::RuntimeRole::Listen {
                         return Err("input programs currently require a listen host".into());
                     }
                     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
-                    let (program, actors) = parse_program(&text, local.0)?;
-                    installer.install(world, program, actors)?;
+                    let (program, actors) = parse_program(&text, local)?;
+                    world.install_input_ensemble(program, actors)?;
+                    net.client_prediction.get_mut().0.disarm();
+                    net.pending_client_sends = net::PendingClientSends::default();
                     Ok("input program loaded; exclusive ownership until map reload".into())
                 }
                 ["status"] => {
@@ -112,7 +97,7 @@ pub(crate) fn route_input_program(
                 }
                 ["dump", path] => {
                     let run = world.input_program().ok_or("no input program")?;
-                    let report = actor_report(world, weapons.as_deref(), run);
+                    let report = actor_report(world, weapons, run);
                     std::fs::write(
                         path,
                         serde_json::to_vec_pretty(&report).map_err(|e| e.to_string())?,

@@ -1,6 +1,5 @@
 use std::collections::{HashMap, HashSet};
 
-use bevy::prelude::*;
 use dpvs_iw4::set_scene_ent_part_bit;
 use lighting_iw4::{
     SPOT_SHADOW_ENTITY_ORIGIN_TRACK_ENTS, SPOT_SHADOW_ENTITY_RELINK_THRESH_SQ, SpotShadowSceneSlot,
@@ -9,20 +8,20 @@ use lighting_iw4::{
 
 use crate::{AddBModelArgs, AddBModelPose, AddDObjArgs, AddDObjPose, GfxScene, scene_info_entnum};
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct HostGfxScene {
     pub scene: GfxScene,
 
     pub census_valid: bool,
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct SpotShadowSceneOccupancy {
     pub dobjs: Vec<SpotShadowSceneSlot>,
     pub models: Vec<SpotShadowSceneSlot>,
 }
 
-#[derive(Resource, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct SpotShadowEntityOriginTrack {
     pub last: Vec<[f32; 3]>,
     pub relink_n: u32,
@@ -64,13 +63,13 @@ pub fn gfx_scene_spot_shadow_model_slots(scene: &GfxScene) -> Vec<SpotShadowScen
 }
 
 pub fn snapshot_spot_shadow_occupancy(
-    gfx: Res<HostGfxScene>,
-    mut occ: ResMut<SpotShadowSceneOccupancy>,
-    mut track: ResMut<SpotShadowEntityOriginTrack>,
+    gfx: &HostGfxScene,
+    occ: &mut SpotShadowSceneOccupancy,
+    track: &mut SpotShadowEntityOriginTrack,
 ) {
     occ.dobjs = gfx_scene_spot_shadow_dobj_slots(&gfx.scene);
     occ.models = gfx_scene_spot_shadow_model_slots(&gfx.scene);
-    track_spot_shadow_entity_origins(&gfx, &mut track);
+    track_spot_shadow_entity_origins(gfx, track);
 }
 
 fn track_spot_shadow_entity_origins(gfx: &HostGfxScene, track: &mut SpotShadowEntityOriginTrack) {
@@ -95,16 +94,10 @@ fn track_spot_shadow_entity_origins(gfx: &HostGfxScene, track: &mut SpotShadowEn
     }
 }
 
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GfxSceneClear;
-
-#[derive(SystemSet, Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct GfxSceneAdd;
-
 pub fn clear_host_gfx_scene(
-    mut scene: ResMut<HostGfxScene>,
-    mut skin_inputs: ResMut<SceneEntSkinInputs>,
-    mut spot: ResMut<SpotShadowSceneOccupancy>,
+    scene: &mut HostGfxScene,
+    skin_inputs: &mut SceneEntSkinInputs,
+    spot: &mut SpotShadowSceneOccupancy,
 ) {
     scene.scene.clear();
     scene.census_valid = true;
@@ -230,7 +223,7 @@ pub fn occupy_script_brushes(
     }
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct SceneEntSkinInputs {
     pub by_ent: HashMap<u32, SceneEntSkinInput>,
 
@@ -267,7 +260,7 @@ pub struct SceneEntSkinPending {
     pub hide_part_bits: [u32; 6],
 }
 
-#[derive(Resource, Default)]
+#[derive(Default)]
 pub struct SceneEntSurfaceCache {
     by_name: HashMap<String, HashMap<u8, std::sync::Arc<[dpvs_iw4::PreSkinSurface]>>>,
 }

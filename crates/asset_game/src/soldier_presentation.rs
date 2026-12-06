@@ -5,7 +5,6 @@ use asset_anim::{
 };
 use asset_core::{FamilyId, FpvMeshIndex};
 use asset_model::{BodyMeshCatalog, BodyMeshEntry, FpvHands, FpvMeshCatalog, SoldierKit};
-use bevy::prelude::Resource;
 use xmodel_runtime::{AnimClip, DObj};
 
 #[derive(Debug)]
@@ -421,7 +420,7 @@ impl FpvHandsPresentation {
     }
 }
 
-#[derive(Clone, Debug, Resource)]
+#[derive(Clone, Debug)]
 pub struct SoldierPresentations {
     sides: [Result<Arc<SoldierPresentation>, String>; 2],
     characters: std::collections::BTreeMap<(u32, Option<usize>), Arc<SoldierPresentation>>,

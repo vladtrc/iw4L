@@ -1,8 +1,6 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bevy::ecs::system::SystemParam;
-use bevy::prelude::{Res, Resource};
 use playerstate_iw4::PlayerState;
 use sim::{ClientId, ClientLifecycle, EntityEventRecord, EventRecord, SimEvent, Snapshot};
 
@@ -37,14 +35,14 @@ pub struct FpvRawHandSample {
     pub weap_flags: u32,
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct PresentLocalCensus {
     pub choice: Option<&'static str>,
     pub snapshot_delta_time: Option<i32>,
     pub predicted_delta_time: Option<i32>,
 }
 
-#[derive(Resource, Clone, Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct PresentedSnapshot {
     external_camera: Option<bool>,
     inner: Option<Arc<Snapshot>>,
@@ -478,7 +476,7 @@ fn fire_weapon_count_in(entity_events: &[EntityEventRecord], subject: ClientId) 
         .count() as u32
 }
 
-#[derive(Resource, Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default)]
 pub struct ViewweaponAim {
     pub live: bool,
     pub weapon: u32,
@@ -491,10 +489,9 @@ pub struct ViewweaponAim {
     pub from_composed_axis: bool,
 }
 
-#[derive(SystemParam)]
 pub struct LocalPresentation<'w> {
-    pub presented: Res<'w, PresentedSnapshot>,
-    pub local: Res<'w, LocalPresentClient>,
+    pub presented: &'w PresentedSnapshot,
+    pub local: &'w LocalPresentClient,
 }
 
 impl LocalPresentation<'_> {
@@ -519,7 +516,7 @@ impl LocalPresentation<'_> {
     }
 }
 
-#[derive(Resource, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LocalPresentClient(pub ClientId);
 
 impl Default for LocalPresentClient {

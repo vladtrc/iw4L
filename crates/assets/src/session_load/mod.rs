@@ -1,8 +1,6 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use bevy::tasks::{TaskPool, TaskPoolBuilder};
-
 use crate::{LoadedWorld, PreparedGaps, PreparedMap, PreparedWorld, lane};
 use asset_anim::{XAnimBuild, XAnimCatalog};
 use asset_game::{
@@ -39,67 +37,18 @@ mod match_walk;
 use common_cache::*;
 use common_walks::*;
 
-pub use common_cache::{CommonKey, CommonSet, ShellCommon, load_shell_common};
+pub use common_cache::{
+    CommonKey, CommonSet, ShellCommon, load_shell_common, prewarm_match_common,
+};
 pub use common_walks::{
     MatchMaterialSeed, apply_match_material_map, load_match_material_catalog,
     load_match_material_seed,
 };
 pub use match_walk::{load_prepared_match, load_prepared_match_with_atlas};
 
-static PROCESS_CPUS: std::sync::OnceLock<Vec<usize>> = std::sync::OnceLock::new();
-
-pub fn publish_process_cpus(cpus: Vec<usize>) {
-    let _ = PROCESS_CPUS.set(cpus);
-}
-
-pub fn use_process_cpus() {
-    if let Some(cpus) = PROCESS_CPUS.get() {
-        set_thread_cpus(cpus);
-    }
-}
-
-pub fn load_workers() -> usize {
-    PROCESS_CPUS
-        .get()
-        .map(Vec::len)
-        .or_else(|| std::thread::available_parallelism().ok().map(|n| n.get()))
-        .map_or(1, |n| n.saturating_sub(2).max(1))
-}
-
-pub fn load_pool() -> &'static TaskPool {
-    static POOL: std::sync::OnceLock<TaskPool> = std::sync::OnceLock::new();
-    POOL.get_or_init(|| {
-        TaskPoolBuilder::new()
-            .num_threads(load_workers())
-            // Native zone parsers carry bounded capture tables on the stack.
-            // The debug IW4 world path exceeds the platform's 2 MiB default.
-            .stack_size(8 * 1024 * 1024)
-            .thread_name("iw4l load".to_owned())
-            .on_thread_spawn(|| {
-                if let Some(cpus) = PROCESS_CPUS.get() {
-                    set_thread_cpus(cpus);
-                }
-            })
-            .build()
-    })
-}
-
-#[cfg(target_os = "linux")]
-fn set_thread_cpus(cpus: &[usize]) {
-    unsafe {
-        let mut set: libc::cpu_set_t = std::mem::zeroed();
-        for cpu in cpus {
-            if *cpu >= libc::CPU_SETSIZE as usize {
-                return;
-            }
-            libc::CPU_SET(*cpu, &mut set);
-        }
-        libc::sched_setaffinity(0, size_of::<libc::cpu_set_t>(), &raw const set);
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn set_thread_cpus(_cpus: &[usize]) {}
+pub use runtime_contracts::workers::{
+    load_pool, load_workers, publish_process_cpus, spawn_load, use_process_cpus,
+};
 
 pub struct PreparedAtlasWorld {
     pub id: asset_core::atlas::WorldId,
@@ -109,7 +58,7 @@ pub struct PreparedAtlasWorld {
 }
 
 pub struct PreparedMatch {
-    pub campaign_hud: Option<asset_game::CampaignHudCatalog>,
+    pub campaign_hud: Option<crate::CampaignHudCatalog>,
     pub profile: asset_core::RuntimeProfile,
     pub ui_images: asset_material::UiImagePublication,
     pub scripts: crate::ScriptSources,

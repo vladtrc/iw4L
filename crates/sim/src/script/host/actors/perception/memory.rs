@@ -14,7 +14,7 @@ fn known_enemies(world: &mut World, id: u64) -> Vec<[f32; 3]> {
     const MEMORY_MS: i32 = 10_000;
     let now = now(world);
     let candidates: Vec<_> = {
-        let runtime = world.resource::<RoundScript>();
+        let runtime = &world.round_script;
         let team = runtime.sentients[&id].team;
         runtime.actors[&id]
             .sentient_info
@@ -54,7 +54,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let id = actor_id(world, receiver)?;
             let target = target(world, args)?;
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             if !runtime.sentients.contains_key(&target) {
                 return Err("lastknowntime requires a sentient target".into());
             }
@@ -73,7 +73,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let id = actor_id(world, receiver)?;
             let target = target(world, args)?;
             let now = now(world);
-            let runtime = world.resource::<RoundScript>();
+            let runtime = &world.round_script;
             if runtime.sentients.contains_key(&target)
                 && let Some(info) = runtime.actors[&id].sentient_info.get(&target)
                 && !info.visible
@@ -95,8 +95,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             let id = actor_id(world, receiver)?;
             let target = target(world, args)?;
             if !world
-                .resource::<RoundScript>()
-                .sentients
+                .round_script.sentients
                 .contains_key(&target)
             {
                 return Ok(Value::Undefined);
@@ -107,7 +106,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
                 return Err("sentient has no origin".into());
             };
             let now = now(world);
-            let mut runtime = world.resource_mut::<RoundScript>();
+            let runtime = &mut world.round_script;
             let info = runtime
                 .actors
                 .get_mut(&id)
@@ -125,8 +124,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let id = actor_id(world, receiver)?;
         let target = target(world, args)?;
         if world
-            .resource::<RoundScript>()
-            .sentients
+            .round_script.sentients
             .contains_key(&target)
         {
             let seconds = float(args, 1)?;
@@ -137,7 +135,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             }
             let window = (seconds * 1000.0) as i32;
             let now = now(world);
-            if let Some(info) = world.resource::<RoundScript>().actors[&id]
+            if let Some(info) = world.round_script.actors[&id]
                 .sentient_info
                 .get(&target)
                 && info

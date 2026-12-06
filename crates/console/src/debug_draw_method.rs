@@ -1,4 +1,3 @@
-use bevy::prelude::*;
 use render_frontend::assemble::drawsurf::ColourDrawMethod;
 
 use crate::{ConsoleCommand, ConsoleLine, ConsoleRegistry, ConsoleSettings, ConsoleState};
@@ -13,11 +12,11 @@ pub(crate) fn register_debug_draw_method_commands(registry: &mut ConsoleRegistry
 }
 
 pub(crate) fn route_debug_draw_method_commands(
-    mut events: MessageReader<ConsoleCommand>,
-    mut console: ResMut<ConsoleState>,
-    settings: Res<ConsoleSettings>,
-    mut line: ResMut<ConsoleLine>,
-    mut draw_method: ResMut<ColourDrawMethod>,
+    commands: &[ConsoleCommand],
+    console: &mut ConsoleState,
+    settings: &ConsoleSettings,
+    line: &mut ConsoleLine,
+    draw_method: &mut ColourDrawMethod,
 ) {
     let capacity = settings.log_capacity;
     let echo = |msg: String, console: &mut ConsoleState, line: &mut ConsoleLine| {
@@ -26,7 +25,7 @@ pub(crate) fn route_debug_draw_method_commands(
         console.echo(msg, capacity);
     };
 
-    for cmd in events.read() {
+    for cmd in commands {
         if cmd.name != "r_fullbright" {
             continue;
         }
@@ -41,29 +40,29 @@ pub(crate) fn route_debug_draw_method_commands(
                         ColourDrawMethod::DebugMaterial => "debug-material tech 46",
                     }
                 ),
-                &mut console,
-                &mut line,
+                console,
+                line,
             ),
             [arg] => match parse_fullbright_arg(arg) {
                 Some(true) => {
                     *draw_method = ColourDrawMethod::Fullbright;
                     echo(
                         "r_fullbright = 1 (ColourDrawMethod::Fullbright, tech 4)".into(),
-                        &mut console,
-                        &mut line,
+                        console,
+                        line,
                     );
                 }
                 Some(false) => {
                     *draw_method = ColourDrawMethod::Standard;
                     echo(
                         "r_fullbright = 0 (ColourDrawMethod::Standard, tech 9)".into(),
-                        &mut console,
-                        &mut line,
+                        console,
+                        line,
                     );
                 }
-                None => echo("usage: r_fullbright [0|1]".into(), &mut console, &mut line),
+                None => echo("usage: r_fullbright [0|1]".into(), console, line),
             },
-            _ => echo("usage: r_fullbright [0|1]".into(), &mut console, &mut line),
+            _ => echo("usage: r_fullbright [0|1]".into(), console, line),
         }
     }
 }

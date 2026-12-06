@@ -67,9 +67,10 @@ fn send_text(
     }
     let line = format!("{name}{}: {text}", crate::HUD_PRINT_ARG_SEPARATOR);
     let dead_chat = world
-        .ecs()
-        .get_resource::<crate::script::MatchScript>()
-        .and_then(|script| script.dvars.get("g_deadChat"))
+        .world_ref()
+        .match_script
+        .dvars
+        .get("g_deadChat")
         .is_some_and(|value| value.parse::<i32>().is_ok_and(|value| value != 0));
     for recipient in world.client_ids_sorted() {
         if world.client_meta(recipient).is_none_or(|meta| {

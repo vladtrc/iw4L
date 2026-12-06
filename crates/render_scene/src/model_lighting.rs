@@ -1,15 +1,14 @@
-use bevy::platform::collections::HashMap;
+use frame::collections::HashMap;
 
-use bevy::prelude::*;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum ModelLightingOwner {
     Eye,
     RemoteClient(u16),
-    Corpse(Entity),
-    ScriptModel(Entity),
+    Corpse(u64),
+    ScriptModel(crate::WorldScriptModelHandle),
 
-    Missile(Entity),
+    Missile(u64),
 
     Item(u32),
 
@@ -17,7 +16,7 @@ pub enum ModelLightingOwner {
 
     Glass(u16),
 
-    DynEnt(Entity),
+    DynEnt(crate::WorldDynEntId),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -29,7 +28,7 @@ pub struct ModelLightingRequest {
     pub less_frequent_lighting: bool,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ModelLightingRequests {
     pending: Vec<ModelLightingRequest>,
 }
@@ -60,7 +59,7 @@ pub enum ResolvedModelLighting {
     Failed,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct ResolvedModelLightingTable {
     by_owner: HashMap<ModelLightingOwner, ResolvedModelLighting>,
 }
@@ -82,10 +81,7 @@ impl ResolvedModelLightingTable {
         self.by_owner.remove(&owner);
     }
 
-    pub fn retain_glass(
-        &mut self,
-        live: &bevy::platform::collections::HashSet<ModelLightingOwner>,
-    ) {
+    pub fn retain_glass(&mut self, live: &frame::collections::HashSet<ModelLightingOwner>) {
         self.by_owner.retain(|owner, _| {
             !matches!(owner, ModelLightingOwner::Glass(_)) || live.contains(owner)
         });

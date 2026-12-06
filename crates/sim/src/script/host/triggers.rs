@@ -2,7 +2,7 @@ use crate::bullet_collision::{PLAYER_MAXS, PLAYER_MINS};
 use crate::frame::FrameWorld;
 use crate::script::runtime::raise;
 use crate::script::{RoundScript, Value};
-use bevy_ecs::prelude::World;
+use crate::SimWorld as World;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TriggerPolicy {
@@ -27,9 +27,7 @@ pub(crate) fn record_grenade_touch(
     end: [f32; 3],
     damage: i32,
 ) {
-    let Some(mut runtime) = world.get_resource_mut::<RoundScript>() else {
-        return;
-    };
+    let runtime = &mut world.round_script;
     if runtime.program.is_some()
         && runtime.started
         && runtime
@@ -178,11 +176,7 @@ pub(crate) fn damage_line(
     missile: Option<crate::ProjectileId>,
     means: &'static str,
 ) {
-    let activator = world
-        .get_resource::<RoundScript>()
-        .map_or(Value::Undefined, |runtime| {
-            attacker(runtime, client, missile)
-        });
+    let activator = attacker(&world.round_script, client, missile);
     damage_line_from(world, start, end, amount, activator, means);
 }
 
@@ -195,13 +189,12 @@ pub(crate) fn damage_line_from(
     means: &'static str,
 ) {
     if amount <= 0
-        || world
-            .get_resource::<RoundScript>()
-            .is_none_or(|runtime| runtime.program.is_none() || !runtime.started)
+        || world.round_script.program.is_none()
+        || !world.round_script.started
     {
         return;
     }
-    let mut runtime = std::mem::take(&mut *world.resource_mut::<RoundScript>());
+    let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let hit = TriggerHit {
         activator,
         amount,
@@ -220,7 +213,7 @@ pub(crate) fn damage_line_from(
             }
         }
     }
-    *world.resource_mut::<RoundScript>() = runtime;
+    world.round_script = runtime;
     for (trigger, name, args) in raised {
         raise(world, Value::Object(trigger), name, args);
     }
@@ -325,14 +318,13 @@ pub(crate) fn damage_blast(world: &mut World, blast: &TriggerBlast) {
             .into_iter()
             .chain([blast.radius, blast.max, blast.min])
             .all(f32::is_finite)
-        || world
-            .get_resource::<RoundScript>()
-            .is_none_or(|runtime| runtime.program.is_none() || !runtime.started)
+        || world.round_script.program.is_none()
+        || !world.round_script.started
     {
         return;
     }
     super::presence::settle_collision(world);
-    let mut runtime = std::mem::take(&mut *world.resource_mut::<RoundScript>());
+    let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let activator = attacker(&runtime, blast.client, blast.missile);
     let mut raised = Vec::new();
     {
@@ -378,14 +370,14 @@ pub(crate) fn damage_blast(world: &mut World, blast: &TriggerBlast) {
             damage_trigger(&mut runtime, trigger, &hit, &mut raised);
         }
     }
-    *world.resource_mut::<RoundScript>() = runtime;
+    world.round_script = runtime;
     for (trigger, name, args) in raised {
         raise(world, Value::Object(trigger), name, args);
     }
 }
 
 pub(crate) fn dispatch_grenade_touches(world: &mut World) {
-    let mut runtime = std::mem::take(&mut *world.resource_mut::<RoundScript>());
+    let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let mut raised = Vec::new();
     {
         let frame = FrameWorld::from_world(world);
@@ -421,7 +413,7 @@ pub(crate) fn dispatch_grenade_touches(world: &mut World) {
             }
         }
     }
-    *world.resource_mut::<RoundScript>() = runtime;
+    world.round_script = runtime;
     for (trigger, name, args) in raised {
         raise(world, Value::Object(trigger), name, args);
     }
@@ -451,15 +443,12 @@ impl RoundScript {
 }
 
 pub(crate) fn release_client_claims(world: &mut World, client: u32) {
-    if let Some(mut runtime) = world.get_resource_mut::<RoundScript>() {
-        runtime.release_trigger_claims(client);
-    }
+    world.round_script.release_trigger_claims(client);
 }
 
 pub(crate) fn refresh_claims(world: &mut World) {
     let claims: Vec<(u32, TriggerPolicy)> = world
-        .resource::<RoundScript>()
-        .entities
+        .round_script.entities
         .values()
         .filter_map(|entity| {
             Some((
@@ -470,8 +459,7 @@ pub(crate) fn refresh_claims(world: &mut World) {
         .collect();
     for (client, policy) in claims {
         let connected = world
-            .resource::<RoundScript>()
-            .players
+            .round_script.players
             .contains_key(&client);
         if !connected || !policy.allows(&FrameWorld::from_world(world), client) {
             release_client_claims(world, client);
@@ -489,7 +477,7 @@ fn set_grenade_touch(
         return Err("grenade touch damage controls take no arguments".into());
     }
     let object = super::natives::engine::entity_id(world, receiver)?;
-    let mut runtime = world.resource_mut::<RoundScript>();
+    let runtime = &mut world.round_script;
     let entity = runtime.entities.get_mut(&object).unwrap();
     if entity.classname.as_ref() != "trigger_damage" {
         return Err("grenade touch damage requires a damage trigger".into());
@@ -524,8 +512,7 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
             _ => return Err(format!("invalid trigger team '{name}'")),
         };
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&object)
             .unwrap()
             .trigger_policy
@@ -537,7 +524,7 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
         let client = player(world, receiver)?;
         let object = entity_id(world, arg(args, 0)?)?;
         refresh_claims(world);
-        let policy = world.resource::<RoundScript>().entities[&object]
+        let policy = world.round_script.entities[&object]
             .trigger_policy
             .clone();
         if !policy.allows(&FrameWorld::from_world(world), client) {
@@ -545,8 +532,7 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
         }
         release_client_claims(world, client);
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&object)
             .unwrap()
             .trigger_policy
@@ -556,7 +542,7 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
     registry.register(Method, "clientreleasetrigger", |world, receiver, args| {
         let client = player(world, receiver)?;
         let object = entity_id(world, arg(args, 0)?)?;
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let policy = &mut runtime.entities.get_mut(&object).unwrap().trigger_policy;
         if policy.claimed_by == Some(client) {
             policy.claimed_by = None;
@@ -566,8 +552,7 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
     registry.register(Method, "releaseclaimedtrigger", |world, receiver, _| {
         let object = entity_id(world, receiver)?;
         world
-            .resource_mut::<RoundScript>()
-            .entities
+            .round_script.entities
             .get_mut(&object)
             .unwrap()
             .trigger_policy
@@ -936,7 +921,7 @@ fn toucher(runtime: &mut RoundScript, frame: &FrameWorld, object: u64) -> ([f32;
 }
 
 pub(crate) fn entity_bounds(world: &mut World, object: u64) -> ([f32; 3], [f32; 3]) {
-    let runtime = world.resource::<RoundScript>();
+    let runtime = &world.round_script;
     if let Some(client) = runtime.player_client(object) {
         let frame = FrameWorld::from_world(world);
         let mut maxs = PLAYER_MAXS;
@@ -998,7 +983,7 @@ pub(crate) fn entity_bounds(world: &mut World, object: u64) -> ([f32; 3], [f32; 
 pub(crate) fn world_bounds(world: &mut World, object: u64) -> Result<([f32; 3], [f32; 3]), String> {
     super::presence::settle_collision(world);
     let (origin, angles, cylinder) = {
-        let mut runtime = world.resource_mut::<RoundScript>();
+        let runtime = &mut world.round_script;
         let entity = runtime
             .entities
             .get(&object)
@@ -1037,7 +1022,7 @@ pub(crate) fn world_bounds(world: &mut World, object: u64) -> Result<([f32; 3], 
 }
 
 pub(crate) fn is_touching(world: &mut World, a: u64, b: u64) -> bool {
-    let mut runtime = std::mem::take(&mut *world.resource_mut::<RoundScript>());
+    let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let touching = {
         let frame = FrameWorld::from_world(world);
         [(a, b), (b, a)].into_iter().find_map(|(trigger, other)| {
@@ -1046,7 +1031,7 @@ pub(crate) fn is_touching(world: &mut World, a: u64, b: u64) -> bool {
             Some(volume.touches(mins, maxs))
         })
     };
-    *world.resource_mut::<RoundScript>() = runtime;
+    world.round_script = runtime;
     touching.unwrap_or(false)
 }
 
@@ -1054,7 +1039,7 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
     // Re-evaluate the same target used by the hint after any script movement
     // or usability changes earlier in this tick.
     super::physics::select_usables(world);
-    let mut runtime = std::mem::take(&mut *world.resource_mut::<RoundScript>());
+    let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let mut raised = Vec::new();
     let mut turret_presses = Vec::new();
     {
@@ -1160,7 +1145,7 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
             }
         }
     }
-    *world.resource_mut::<RoundScript>() = runtime;
+    world.round_script = runtime;
     for (object, client, player) in turret_presses {
         super::turrets::toggle(world, object, crate::ClientId(client), player);
     }
@@ -1185,7 +1170,8 @@ pub(crate) fn contact_point(
         return Err("contact point must be finite".into());
     }
     super::presence::settle_collision(world);
-    world.resource_scope(|world, mut runtime: bevy_ecs::prelude::Mut<RoundScript>| {
+    let mut runtime = std::mem::take(&mut world.round_script);
+    let result = (|| {
         let entity = runtime
             .entities
             .get(&object)
@@ -1267,7 +1253,9 @@ pub(crate) fn contact_point(
             },
         );
         Ok(trace.allsolid != 0)
-    })
+    })();
+    world.round_script = runtime;
+    result
 }
 
 /// Exact contact intervals with retained brush/hull planes, including live pose.
@@ -1279,7 +1267,8 @@ pub(crate) fn brush_intervals(
     end: [f32; 3],
 ) -> Result<Vec<(f32, f32)>, String> {
     super::presence::settle_collision(world);
-    world.resource_scope(|world, mut runtime: bevy_ecs::prelude::Mut<RoundScript>| {
+    let mut runtime = std::mem::take(&mut world.round_script);
+    let result = (|| {
         let entity = runtime
             .entities
             .get(&object)
@@ -1363,5 +1352,7 @@ pub(crate) fn brush_intervals(
             }
             _ => Err("brush volume lacks retained brush planes".into()),
         }
-    })
+    })();
+    world.round_script = runtime;
+    result
 }

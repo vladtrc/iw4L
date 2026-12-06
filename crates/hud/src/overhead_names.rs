@@ -1,10 +1,11 @@
+use frame::pose::WorldPose;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
 use asset_game::MenuCatalog;
-use bevy::prelude::*;
-use frame::ScopeApp;
+use glam::prelude::*;
 use hud_iw4::*;
-use net::{CEntity, CEntityRuntime, FrameClock};
+use net::FrameClock;
+use render_scene::camera_state::Camera;
 
 use std::collections::HashMap;
 
@@ -14,13 +15,18 @@ pub enum OverheadPosedHead {
     NoDObjOrHead,
 }
 
-#[derive(Component, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct OverheadNameState {
     pub head: Option<OverheadPosedHead>,
     seen: Option<(i32, i32, bool)>,
 }
 
-#[derive(Resource, Debug, Default)]
+#[derive(Debug, Default)]
+pub struct OverheadNameStates {
+    pub by_entity: std::collections::HashMap<net::CEntityId, OverheadNameState>,
+}
+
+#[derive(Debug, Default)]
 pub struct OverheadPosedModelFrame {
     models: std::collections::HashSet<(sim::ScriptModelId, u16)>,
 }
@@ -31,14 +37,8 @@ impl OverheadPosedModelFrame {
     }
 }
 
-#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
-pub struct OverheadPosedPlayerFramePublished;
-
-#[derive(Component)]
-pub(crate) struct OverheadNamesRaster;
-
 #[derive(Clone, Copy, Debug)]
-struct TargetBoxSettings {
+pub(crate) struct TargetBoxSettings {
     client: Option<sim::ClientId>,
     scale: f32,
     min_size: f32,
@@ -79,21 +79,6 @@ impl TargetBoxSettings {
             }
         }
     }
-}
-
-pub(crate) fn register(app: &mut App) {
-    app.scoped::<OverheadPosedModelFrame>(frame::MatchScope::Live)
-        .add_observer(install_entity_hud)
-        .add_systems(
-            Update,
-            update_overhead_names
-                .in_set(frame::InMatch)
-                .after(OverheadPosedPlayerFramePublished)
-                .after(frame::ScreenEffectsPublished)
-                .after(crate::surface::update_hud_surface)
-                .before(crate::plugin::flush_overhead_names_tess)
-                .in_set(frame::LifeFrontPublished),
-        );
 }
 
 fn name_color(local_team: i32, target_team: i32) -> [f32; 4] {
@@ -146,35 +131,36 @@ fn aimed_distance(eye: Vec3, forward: Vec3, origin: Vec3, head: Vec3) -> Option<
     (near <= far).then_some(near)
 }
 
-#[derive(bevy::ecs::system::SystemParam)]
-struct OverheadNameDisplay<'w, 's> {
-    slots: Res<'w, net::CEntitySlots>,
-    posed_models: Res<'w, OverheadPosedModelFrame>,
-    players: Query<'w, 's, (&'static CEntity, &'static CEntityRuntime)>,
-    cg_clock: Res<'w, FrameClock>,
-    catalog: Option<Res<'w, MenuCatalog>>,
-    strings: Option<Res<'w, assets::PreparedLocalizedStrings>>,
-    collision: Option<Res<'w, net::ClientCollision>>,
-    pass: ResMut<'w, HudTessPass>,
-    names: Query<'w, 's, &'static mut OverheadNameState>,
-    target_settings: Local<'s, TargetBoxSettings>,
+struct OverheadNameDisplay<'w> {
+    slots: &'w net::CEntitySlots,
+    posed_models: &'w OverheadPosedModelFrame,
+    cg_clock: &'w FrameClock,
+    catalog: Option<&'w assets::FrontendContent>,
+    strings: Option<&'w assets::SessionPresentation>,
+    collision: Option<&'w net::ClientCollision>,
+    pass: &'w mut HudTessPass,
+    names: &'w mut OverheadNameStates,
+    target_settings: &'w mut TargetBoxSettings,
 }
 
-impl OverheadNameDisplay<'_, '_> {
+impl OverheadNameDisplay<'_> {
     fn update(
         &mut self,
-        presentation: net::LocalPresentation,
-        surface: Res<crate::surface::Hud2dSurface>,
-        cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-        view: Res<frame::ViewSubject>,
-        effects: Res<frame::ScreenEffectsView>,
+        presentation: net::LocalPresentation<'_>,
+        surface: &crate::surface::Hud2dSurface,
+        cameras: &render_scene::ActiveSceneCamera,
+        view: &frame::ViewSubject,
+        effects: &frame::ScreenEffectsView,
     ) {
         self.pass.overhead_names = TessJob::Hide;
+        self.names
+            .by_entity
+            .retain(|id, _| self.slots.contains_id(*id));
 
         let now = self.cg_clock.time();
         let Some(snapshot) = presentation.snapshot() else {
             *self.target_settings = TargetBoxSettings::default();
-            for mut name in &mut self.names {
+            for name in self.names.by_entity.values_mut() {
                 name.seen = None;
             }
             return;
@@ -184,13 +170,13 @@ impl OverheadNameDisplay<'_, '_> {
             snapshot.meta.script_dvars(presentation.client_id()),
         );
         if !surface.is_ready() {
-            for mut name in &mut self.names {
+            for name in self.names.by_entity.values_mut() {
                 name.seen = None;
             }
             return;
         }
         let Some(ps) = presentation.player() else {
-            for mut name in &mut self.names {
+            for name in self.names.by_entity.values_mut() {
                 name.seen = None;
             }
             return;
@@ -214,19 +200,19 @@ impl OverheadNameDisplay<'_, '_> {
                         .shellshock()
                         .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type),
                 ) != 0;
-            if !hidden && let Some(catalog) = self.catalog.as_deref() {
+            if !hidden && let Some(catalog) = self.catalog.map(|content| &content.menus) {
                 self.pass.overhead_names = crate::actor_overlay::draw(
                     overlay,
                     dvars,
-                    &surface,
+                    surface,
                     catalog,
-                    self.strings.as_deref(),
+                    self.strings.map(|state| &state.strings),
                 );
             }
             return;
         }
         if ps.other_flags & 0x10 != 0 {
-            for mut name in &mut self.names {
+            for name in self.names.by_entity.values_mut() {
                 name.seen = None;
             }
             let dvars = snapshot.meta.script_dvars(presentation.client_id());
@@ -237,26 +223,26 @@ impl OverheadNameDisplay<'_, '_> {
             {
                 return;
             }
-            let Some((camera, transform)) = cameras.iter().find(|(c, _)| c.is_active) else {
+            let Some((camera, transform)) = cameras.active_3d() else {
                 return;
             };
             let mut quads = thermal_target_quads(
                 snapshot,
                 presentation.client_id(),
                 now,
-                &surface,
+                surface,
                 (camera, transform),
-                &self.players,
-                &self.target_settings,
+                self.slots,
+                self.target_settings,
             );
             quads.extend(vehicle_target_quads(
                 snapshot,
                 presentation.client_id(),
-                &surface,
+                surface,
                 (camera, transform),
-                &self.players,
-                &self.posed_models,
-                &self.target_settings,
+                self.slots,
+                self.posed_models,
+                self.target_settings,
             ));
             if !quads.is_empty() {
                 self.pass.overhead_names = TessJob::Quads(quads);
@@ -264,7 +250,7 @@ impl OverheadNameDisplay<'_, '_> {
             return;
         }
         if view.in_killcam() || presentation.alive_player().is_none() {
-            for mut name in &mut self.names {
+            for name in self.names.by_entity.values_mut() {
                 name.seen = None;
             }
             return;
@@ -281,17 +267,16 @@ impl OverheadNameDisplay<'_, '_> {
                 .map_or(SCREEN_BLEND_BLURRED, |shock| shock.screen_type),
         ) != 0
         {
-            for mut name in &mut self.names {
+            for name in self.names.by_entity.values_mut() {
                 name.seen = None;
             }
             return;
         }
-        let Some((camera, transform)) = cameras.iter().find(|(c, _)| c.is_active) else {
+        let Some((camera, transform)) = cameras.active_3d() else {
             return;
         };
         let Some(world) = self
             .collision
-            .as_ref()
             .filter(|scene| scene.0.has_world_clip())
             .map(|scene| &scene.0)
         else {
@@ -299,14 +284,20 @@ impl OverheadNameDisplay<'_, '_> {
             return;
         };
         let font_name = ui_get_font_handle(2, surface.scale_virtual_to_real()[1], 1.0);
-        let Some(font) = self.catalog.as_ref().and_then(|c| c.font(font_name)) else {
+        let Some(font) = self
+            .catalog
+            .map(|content| &content.menus)
+            .and_then(|c| c.font(font_name))
+        else {
             diag::warn_once!(Ui, "fonts/hudsmallfont or its atlas is unavailable");
             return;
         };
         let eye = transform.translation();
-        let forward = *transform.forward();
+        let forward = transform.forward();
         let mut candidates = Vec::new();
-        for (identity, runtime) in &self.players {
+        for entry in self.slots.iter_entries() {
+            let identity = &entry.identity;
+            let runtime = &entry.runtime;
             if !runtime.in_next_snap()
                 || runtime.next_state.e_type != entity_iw4::ET_PLAYER
                 || (runtime.next_state.e_flags & (0x20 | 0x20000)) != 0
@@ -338,9 +329,9 @@ impl OverheadNameDisplay<'_, '_> {
                 continue;
             };
             let origin = Vec3::from_array(runtime.origin);
-            let entity = self.slots.entity_for_number(identity.number());
+            let entity = Some(entry.id);
             let head = match entity
-                .and_then(|entity| self.names.get(entity).ok())
+                .and_then(|entity| self.names.by_entity.get(&entity))
                 .and_then(|state| state.head)
             {
                 Some(OverheadPosedHead::ExactWorld(head)) => Vec3::from_array(head),
@@ -396,10 +387,9 @@ impl OverheadNameDisplay<'_, '_> {
             .filter_map(|c| c.6.map(|d| (c.0, d)))
             .min_by(|a, b| a.1.total_cmp(&b.1))
             .map(|c| c.0);
-        for (identity, _) in &self.players {
-            if !candidates.iter().any(|c| c.0 == identity.number())
-                && let Some(entity) = self.slots.entity_for_number(identity.number())
-                && let Ok(mut state) = self.names.get_mut(entity)
+        for entry in self.slots.iter_entries() {
+            if !candidates.iter().any(|c| c.0 == entry.identity.number())
+                && let Some(state) = self.names.by_entity.get_mut(&entry.id)
             {
                 state.seen = None;
             }
@@ -409,9 +399,7 @@ impl OverheadNameDisplay<'_, '_> {
             let Some(entity) = self.slots.entity_for_number(ent) else {
                 continue;
             };
-            let Ok(mut state) = self.names.get_mut(entity) else {
-                continue;
-            };
+            let state = self.names.by_entity.entry(entity).or_default();
             let friendly =
                 local_meta.client_state_team != 0 && local_meta.client_state_team == team;
             let active = visible && (friendly || aimed == Some(ent));
@@ -465,7 +453,7 @@ impl OverheadNameDisplay<'_, '_> {
             let mut text_runs = vec![(name, x, pixel.y.round(), scale, color)];
             if let Some((icon, level)) = self
                 .catalog
-                .as_ref()
+                .map(|content| &content.menus)
                 .and_then(|c| rank_presentation(c, rank, prestige))
             {
                 let text_size = font.pixel_height as f32 * scale;
@@ -541,15 +529,31 @@ impl OverheadNameDisplay<'_, '_> {
     }
 }
 
-fn update_overhead_names(
-    presentation: net::LocalPresentation,
-    surface: Res<crate::surface::Hud2dSurface>,
-    cameras: Query<(&Camera, &GlobalTransform), With<Camera3d>>,
-    view: Res<frame::ViewSubject>,
-    effects: Res<frame::ScreenEffectsView>,
-    mut display: OverheadNameDisplay,
+pub(crate) fn update_overhead_names(
+    frame: &frame::FrameState,
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    hud: &mut crate::HudState,
+    assets: crate::HudAssets<'_>,
 ) {
-    display.update(presentation, surface, cameras, view, effects);
+    let mut display = OverheadNameDisplay {
+        slots: &net.centity_slots,
+        posed_models: &hud.overhead_posed_models,
+        cg_clock: &net.frame_clock,
+        catalog: assets.frontend,
+        strings: assets.session,
+        collision: Some(&net.client_collision),
+        pass: &mut hud.pass,
+        names: &mut hud.overhead_names,
+        target_settings: &mut hud.overhead_target_settings,
+    };
+    display.update(
+        net.local_presentation(),
+        &hud.surface,
+        &scene.active_camera,
+        &frame.view_subject,
+        &frame.screen_effects_view,
+    );
 }
 
 pub(crate) fn rank_presentation(
@@ -575,8 +579,8 @@ fn thermal_target_quads(
     local: sim::ClientId,
     now: i32,
     surface: &crate::surface::Hud2dSurface,
-    view: (&Camera, &GlobalTransform),
-    players: &Query<(&CEntity, &CEntityRuntime)>,
+    view: (&Camera, &WorldPose),
+    slots: &net::CEntitySlots,
     settings: &TargetBoxSettings,
 ) -> Vec<crate::draw2d::Draw2dQuad> {
     let Some(local_meta) = snapshot.meta.for_client(local) else {
@@ -589,7 +593,9 @@ fn thermal_target_quads(
     let delay = (settings.delay_seconds * 1000.0) as i32;
     let fade = settings.fade_seconds * 1000.0;
     let mut quads = Vec::new();
-    for (identity, runtime) in players {
+    for entry in slots.iter_entries() {
+        let identity = &entry.identity;
+        let runtime = &entry.runtime;
         if !runtime.in_next_snap() || runtime.next_state.e_type != entity_iw4::ET_PLAYER {
             continue;
         }
@@ -674,8 +680,8 @@ fn vehicle_target_quads(
     snapshot: &sim::Snapshot,
     local: sim::ClientId,
     surface: &crate::surface::Hud2dSurface,
-    view: (&Camera, &GlobalTransform),
-    entities: &Query<(&CEntity, &CEntityRuntime)>,
+    view: (&Camera, &WorldPose),
+    slots: &net::CEntitySlots,
     posed: &OverheadPosedModelFrame,
     settings: &TargetBoxSettings,
 ) -> Vec<crate::draw2d::Draw2dQuad> {
@@ -697,12 +703,10 @@ fn vehicle_target_quads(
         if !posed.models.contains(&(target.model, target.entity)) {
             continue;
         }
-        let Some((_, runtime)) = entities
-            .iter()
-            .find(|(identity, _)| identity.number() == target.entity)
-        else {
+        let Some(entry) = slots.get_number(target.entity) else {
             continue;
         };
+        let runtime = &entry.runtime;
         if !runtime.in_next_snap()
             || runtime.next_state.e_type != entity_iw4::ET_SCRIPTMOVER
             || runtime.next_state.e_flags & entity_iw4::CG_SCRIPT_MOVER_NODRAW != 0
@@ -743,11 +747,4 @@ fn vehicle_target_quads(
         });
     }
     quads
-}
-
-fn install_entity_hud(event: On<Add<CEntity>>, mut commands: Commands) {
-    commands.entity(event.entity).insert((
-        OverheadNameState::default(),
-        crate::compass::CompassPing::default(),
-    ));
 }

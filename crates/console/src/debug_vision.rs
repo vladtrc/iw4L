@@ -1,8 +1,5 @@
-use bevy::prelude::*;
-use render_frontend::{
-    assemble::drawsurf::{dof::GlowDvars, film_vision_view::FilmVisionView},
-    prepare::scene::{view_parms::PreparedSceneView, world::WorldScene},
-};
+use render_frontend::RenderFrontendState;
+use render_scene::RenderSceneState;
 
 use crate::feature_dispatch::ConsoleEcho;
 use crate::{ConsoleCommand, ConsoleRegistry};
@@ -19,15 +16,20 @@ pub(crate) fn register(registry: &mut ConsoleRegistry) {
 }
 
 pub(crate) fn route(
-    mut commands: MessageReader<ConsoleCommand>,
-    scene: Res<WorldScene>,
-    view: Res<PreparedSceneView>,
-    clock: Res<net::FrameClock>,
-    glow: Res<GlowDvars>,
-    mut film: ResMut<FilmVisionView>,
-    mut echo: ConsoleEcho,
+    commands: &[ConsoleCommand],
+    scene_state: &RenderSceneState,
+    frontend: &mut RenderFrontendState,
+    net: &net::NetState,
+    echo: &mut ConsoleEcho<'_>,
 ) {
-    for cmd in commands.read() {
+    let Some(scene) = frontend.world_scene.as_ref() else {
+        return;
+    };
+    let view = &scene_state.prepared_scene_view;
+    let clock = &net.frame_clock;
+    let glow = &frontend.glow_dvars;
+    let film = &mut frontend.film_vision_view;
+    for cmd in commands {
         let reset = match cmd.name.as_str() {
             "visionSetNaked" => false,
             "visionReset" => true,

@@ -12,6 +12,7 @@ d3d9_sm3.workspace = true
 d3d9_state.workspace = true
 dpvs_iw4.workspace = true
 lighting_iw4.workspace = true
+rayon.workspace = true
 
 [lints]
 workspace = true

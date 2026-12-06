@@ -1,5 +1,5 @@
-use bevy::prelude::{Quat, Vec3};
 use ext_t6_fastfile::{Ptr, ZoneLoad};
+use glam::{Quat, Vec3};
 
 use super::packed_vertex::repack_vertex_t6;
 use asset_core::WalkLocalMaterialIndex;
