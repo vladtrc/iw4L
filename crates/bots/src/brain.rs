@@ -44,6 +44,14 @@ pub trait BotBrain: Send + std::fmt::Debug {
     /// the brain can cancel in-flight navigation or reset transient state.
     fn on_inactive(&mut self) {}
 
+    /// Optional free-form status string emitted as `debug.note` on Perfetto
+    /// `bot_tick` events when `IW4L_PERF=1` is active. Use this to tag your
+    /// brain's internal state (e.g. `"quickscope:charge"`, `"flank:tower"`) for
+    /// post-match PerfettoSQL analysis via `cargo xtask query`.
+    fn debug_note(&self) -> Option<&str> {
+        None
+    }
+
     /// Produce one [`UserCmd`] for the current authority tick.
     ///
     /// Note: the host stamps `cmd.server_time` after this call returns.

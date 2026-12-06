@@ -679,6 +679,7 @@ dependencies = [
  "math_iw4",
  "movement_iw4",
  "net",
+ "perf",
  "playerstate_iw4",
  "trace_iw4",
  "weapon_iw4",

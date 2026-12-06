@@ -82,6 +82,16 @@ impl BotBrain for HostController {
         self.cancel_navigation();
     }
 
+    fn debug_note(&self) -> Option<&str> {
+        Some(match self.task.kind {
+            TaskKind::Hunt => "Hunt",
+            TaskKind::Investigate => "Investigate",
+            TaskKind::Fight => "Fight",
+            TaskKind::Recover => "Recover",
+            TaskKind::TouchObj => "TouchObj",
+        })
+    }
+
     fn think(&mut self, ctx: &mut BrainContext<'_>) -> UserCmd {
         self.drive_nav(
             ctx.obs,

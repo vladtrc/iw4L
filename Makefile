@@ -106,7 +106,9 @@ CLASS ?= rust_sniper
 ARENA_ZONE ?= mp_rust
 
 arena: require-games
-	cd $(ROOT) && IW4L_FAST_TICK=1 IW4L_BOT_CLASS=$(CLASS) IW4L_BOT_SEED=$(SEED) IW4L_SCRIPT_DVARS="set scr_dm_scorelimit $(SCORE); set scr_dm_timelimit $(TIME_MIN)" $(CARGO) run $(PROFILE_ARG) -p launcher -- --gametype dm serve $(ARENA_ZONE) --cmds 'wait world; force_match_start; bot add 1 brain=$(A) name=$(NAME_A); bot add 1 brain=$(B) name=$(NAME_B); wait match_end; bot stats; quit'
+	cd $(ROOT) && IW4L_PERF=1 IW4L_FAST_TICK=1 IW4L_BOT_CLASS=$(CLASS) IW4L_BOT_SEED=$(SEED) IW4L_SCRIPT_DVARS="set scr_dm_scorelimit $(SCORE); set scr_dm_timelimit $(TIME_MIN)" $(CARGO) run $(PROFILE_ARG) -p launcher -- --gametype dm serve $(ARENA_ZONE) --cmds 'wait world; force_match_start; bot add 1 brain=$(A) name=$(NAME_A); bot add 1 brain=$(B) name=$(NAME_B); wait match_end; bot stats; quit'
+	cd $(ROOT) && cargo run -q -p xtask -- query arena_bots.sql
+	cd $(ROOT) && cargo run -q -p xtask -- query arena_notes.sql
 
 map: require-games
 	@test -n "$(or $(ZONE),$(ARGS))" || { echo "usage: make map <zone>   e.g. make map mp_boneyard"; echo "       make map ZONE=iw5:mp_overwatch   (colon is a make pattern)"; exit 1; }

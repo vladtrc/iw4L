@@ -128,7 +128,9 @@ pub(crate) fn route_debug_feature_commands(
                         "score_limit": snapshot.meta.score_limit,
                         "bots": entries,
                     });
-                    let line = format!("ARENA_STATS {summary}");
+                    let summary_str = summary.to_string();
+                    bots.telemetry.record_summary_json(&summary_str);
+                    let line = format!("ARENA_STATS {summary_str}");
                     println!("{line}");
                     diag::info!(Sim, "{line}");
                     console.echo_line(line);

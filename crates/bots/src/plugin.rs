@@ -12,6 +12,7 @@ use crate::roster::{
     default_class_index,
 };
 use crate::sensor;
+use crate::telemetry::ArenaTelemetry;
 
 const VIEW_PITCH_DOWN: f32 = 85.0;
 const TRACE_QUOTA: u32 = 96;
@@ -30,6 +31,7 @@ pub struct BotsState {
     pub hold: BotHold,
     pub tp_queue: BotTpQueue,
     pub fire_queue: BotFireQueue,
+    pub telemetry: ArenaTelemetry,
     nav: BotNav,
 }
 
@@ -37,6 +39,7 @@ impl BotsState {
     pub fn exit_match_scope(&mut self) {
         self.roster = BotRoster::default();
         self.nav = BotNav::default();
+        self.telemetry.reset();
     }
 }
 
@@ -356,12 +359,30 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
     let start = (net.authority_clock.tick as usize / 2) % count.max(1);
     let seed = bots.roster.seed;
     let locked_class = bots.roster.locked_class.clone();
+    let telemetry_active = bots.telemetry.is_active();
+    let scoreboard = telemetry_active
+        .then(|| world.0.clients_scoreboard())
+        .unwrap_or_default();
     for offset in 0..count {
         let bot = &mut bots.roster.bots[(start + offset) % count];
+        let score_row = scoreboard
+            .iter()
+            .find(|(id, _)| *id == bot.id)
+            .map(|(_, state)| state);
         let Some(meta) = snapshot.meta.for_client(bot.id) else {
             continue;
         };
         if meta.lifecycle != ClientLifecycle::Alive {
+            if let Some(row) = score_row {
+                bots.telemetry.record_scoreboard_delta(
+                    net.authority_clock.tick,
+                    net.authority_clock.time_ms,
+                    bot.id,
+                    &bot.name,
+                    &bot.brain_id,
+                    row,
+                );
+            }
             if let Some(brain) = bot.brain.as_mut() {
                 brain.on_inactive();
             }
@@ -402,6 +423,9 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
                 ..playerstate_iw4::UserCmd::default()
             }
         } else if let Some(brain) = bot.brain.as_mut() {
+            let traces_before = budget.remaining;
+            let astar_before = astar;
+            let started = std::time::Instant::now();
             let mut queried = Budgeted::new(&mut world.0, &mut budget);
             let Some(obs) =
                 sensor::observe_focused(&snapshot, bot.id, &mut queried, brain.focus_target())
@@ -417,6 +441,25 @@ fn think_bots(net: &mut NetState, bots: &mut BotsState) {
             };
             let mut cmd = brain.think(&mut ctx);
             cmd.server_time = net.authority_clock.time_ms;
+            if telemetry_active {
+                let think_us = started.elapsed().as_micros() as u64;
+                let traces_used = traces_before.saturating_sub(budget.remaining);
+                let astar_used = astar_before.saturating_sub(astar);
+                bots.telemetry.record_tick(
+                    net.authority_clock.tick,
+                    net.authority_clock.time_ms,
+                    bot.id,
+                    &bot.name,
+                    &bot.brain_id,
+                    &obs,
+                    &cmd,
+                    score_row,
+                    think_us,
+                    traces_used,
+                    astar_used,
+                    brain.debug_note(),
+                );
+            }
             cmd
         } else {
             continue;

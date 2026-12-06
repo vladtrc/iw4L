@@ -11,6 +11,7 @@ mod query;
 mod roster;
 mod sensor;
 mod task;
+pub mod telemetry;
 pub mod unique_loadout;
 mod weapon;
 
