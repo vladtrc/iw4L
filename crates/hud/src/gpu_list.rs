@@ -392,9 +392,14 @@ pub fn present_list(input: PresentInput<'_>) -> usize {
             let Some(clipped) = clip_aa_quad(&resolved) else {
                 continue;
             };
+            let state = if vg.glow_radius_px > 0 {
+                hud_images.material_state(clipped.material_namespace, &clipped.material)
+            } else {
+                None
+            };
             prepared.push(Prepared {
                 texture,
-                state: None,
+                state,
                 quad: clipped,
             });
             continue;

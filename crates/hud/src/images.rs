@@ -169,11 +169,13 @@ impl<'w> HudGpuAccess<'w> {
             && sampling == HudSampling::Color
             && (width > 1 || height > 1);
         let (up_w, up_h, mip_levels, upload_bytes) = if enhance {
+            let mut src = rgba;
+            crate::upscale2d::rgb_bleed_transparent(width, height, &mut src);
             let scale = crate::upscale2d::load_time_upscale_factor(width, height);
             let (w, h, mut pixels) = if scale > 1 {
-                crate::upscale2d::upscale_diag_ewa_catmull(width, height, &rgba, scale)
+                crate::upscale2d::upscale_diag_ewa_catmull(width, height, &src, scale)
             } else {
-                (width, height, rgba)
+                (width, height, src)
             };
             crate::upscale2d::rgb_bleed_transparent(w, h, &mut pixels);
             let (levels, chain) = crate::upscale2d::build_rgba_mip_chain(w, h, &pixels, true);

@@ -203,6 +203,7 @@ pub struct VectorGlyphQuad {
     pub cap_h_px: f32,
     pub aspect: f32,
     pub iw4_advance: f32,
+    pub glow_radius_px: u8,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -502,7 +503,8 @@ fn tessellate_fonts_in(
                                 &glow.material,
                                 parsed.render_flags & !hud_iw4::TEXT_RENDERFLAG_DROP_SHADOW,
                                 fx,
-                                false,
+                                true,
+                                true,
                             ));
                         }
                         out.extend(host.text_run_quads(
@@ -513,6 +515,7 @@ fn tessellate_fonts_in(
                             parsed.render_flags,
                             fx,
                             true,
+                            false,
                         ));
                     }
                     _ => census.skip_n += 1,
@@ -567,6 +570,7 @@ impl CmdHost {
         render_flags: u32,
         fx: Option<TextRunFx>,
         allow_vector: bool,
+        is_glow: bool,
     ) -> Vec<Draw2dQuad> {
         let text = parsed.text;
         let x = parsed.x;
@@ -740,6 +744,11 @@ impl CmdHost {
                 } else {
                     1.0
                 };
+                let glow_radius_px = if is_glow {
+                    (cap_h_px * 0.14).round().clamp(2.0, 10.0) as u8
+                } else {
+                    0
+                };
                 let vector_ch = (allow_vector && extra_index.is_none())
                     .then(|| char::from_u32(letter))
                     .flatten();
@@ -753,6 +762,7 @@ impl CmdHost {
                         cap_h_px,
                         aspect,
                         iw4_advance: f32::from(advance) * x_scale,
+                        glow_radius_px,
                     })
                 };
                 let (quad_material, s0, t0, s1, t1) = match extra_index {

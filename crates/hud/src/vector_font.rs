@@ -17,7 +17,7 @@ use crate::draw2d::VectorGlyphQuad;
 use crate::images::HudGpuAccess;
 
 const ATLAS_SIZE: u32 = 1024;
-const PADDING: u32 = 2;
+const PADDING: u32 = 4;
 const FALLBACK_FONT_BYTES: &[u8] = include_bytes!("../../ui/assets/OpenMono-Regular.ttf");
 
 const SYSTEM_SANS_CANDIDATES: &[&str] = &[
@@ -75,6 +75,7 @@ struct GlyphKey {
     ch: char,
     px_x_q: u16,
     px_y_q: u16,
+    glow_radius_px: u8,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -117,7 +118,13 @@ impl AtlasPage {
                     usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
                     view_formats: &[],
                 },
-                data: Some(vec![0u8; (ATLAS_SIZE * ATLAS_SIZE * 4) as usize]),
+                data: Some({
+                    let mut blank = vec![255u8; (ATLAS_SIZE * ATLAS_SIZE * 4) as usize];
+                    for px in blank.chunks_exact_mut(4) {
+                        px[3] = 0;
+                    }
+                    blank
+                }),
                 data_order: Default::default(),
                 view: None,
                 sampler: Some(SamplerDescriptor {
@@ -225,6 +232,7 @@ impl VectorFontAtlas {
             ch: vg.ch,
             px_x_q: (px_x * 2.0).round().clamp(16.0, 440.0) as u16,
             px_y_q: (px_y * 2.0).round().clamp(16.0, 440.0) as u16,
+            glow_radius_px: vg.glow_radius_px,
         };
 
         let cached = if let Some(entry) = self.glyphs.get(&key) {
@@ -255,26 +263,11 @@ impl VectorFontAtlas {
         };
         let (font, _) = self.font();
         let gid = font.glyph_id(key.ch);
-        let h_advance = font.as_scaled(scale).h_advance(gid);
-        let outlined = font.outline_glyph(gid.with_scale_and_position(scale, point(0.0, 0.0)))?;
-        let bb = outlined.px_bounds();
-        let gw = bb.width().ceil().max(1.0) as u32;
-        let gh = bb.height().ceil().max(1.0) as u32;
+        let (min_x, min_y, gw, gh, h_advance, rgba) =
+            rasterize_glyph_rgba(font, gid, scale, key.glow_radius_px)?;
         if gw > ATLAS_SIZE - PADDING * 2 || gh > ATLAS_SIZE - PADDING * 2 {
             return None;
         }
-
-        let mut rgba = vec![0u8; (gw * gh * 4) as usize];
-        outlined.draw(|x, y, cov| {
-            if x < gw && y < gh {
-                let p = ((y * gw + x) * 4) as usize;
-                let a = (cov.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
-                rgba[p] = 255;
-                rgba[p + 1] = 255;
-                rgba[p + 2] = 255;
-                rgba[p + 3] = a;
-            }
-        });
 
         let mut slot = None;
         for (idx, page) in self.pages.iter_mut().enumerate() {
@@ -323,11 +316,99 @@ impl VectorFontAtlas {
         Some(CachedGlyph {
             page: page_idx,
             uv: [[u0, v0], [u1, v0], [u1, v1], [u0, v1]],
-            min_x: bb.min.x,
-            min_y: bb.min.y,
+            min_x,
+            min_y,
             width: gw as f32,
             height: gh as f32,
             h_advance,
         })
     }
+}
+
+fn rasterize_glyph_rgba(
+    font: &FontArc,
+    gid: ab_glyph::GlyphId,
+    scale: PxScale,
+    glow_radius_px: u8,
+) -> Option<(f32, f32, u32, u32, f32, Vec<u8>)> {
+    let h_advance = font.as_scaled(scale).h_advance(gid);
+    let outlined = font.outline_glyph(gid.with_scale_and_position(scale, point(0.0, 0.0)))?;
+    let bb = outlined.px_bounds();
+    let base_w = bb.width().ceil().max(1.0) as u32;
+    let base_h = bb.height().ceil().max(1.0) as u32;
+    if glow_radius_px == 0 {
+        let mut rgba = vec![255u8; (base_w * base_h * 4) as usize];
+        for px in rgba.chunks_exact_mut(4) {
+            px[3] = 0;
+        }
+        outlined.draw(|x, y, cov| {
+            if x < base_w && y < base_h {
+                let p = ((y * base_w + x) * 4) as usize;
+                rgba[p + 3] = (cov.clamp(0.0, 1.0) * 255.0 + 0.5) as u8;
+            }
+        });
+        return Some((bb.min.x, bb.min.y, base_w, base_h, h_advance, rgba));
+    }
+
+    let r = i32::from(glow_radius_px);
+    let pad = u32::from(glow_radius_px);
+    let gw = base_w + pad * 2;
+    let gh = base_h + pad * 2;
+    let mut alpha = vec![0.0f32; (gw * gh) as usize];
+    outlined.draw(|x, y, cov| {
+        if x < base_w && y < base_h {
+            let idx = ((y + pad) * gw + (x + pad)) as usize;
+            alpha[idx] = cov.clamp(0.0, 1.0);
+        }
+    });
+
+    let sigma = (f32::from(glow_radius_px) * 0.45).max(0.8);
+    let inv_2s2 = 0.5 / (sigma * sigma);
+    let mut kernel = Vec::with_capacity((r * 2 + 1) as usize);
+    let mut ksum = 0.0f32;
+    for d in -r..=r {
+        let w = (-(d * d) as f32 * inv_2s2).exp();
+        kernel.push(w);
+        ksum += w;
+    }
+    for w in &mut kernel {
+        *w /= ksum;
+    }
+
+    let mut tmp = vec![0.0f32; (gw * gh) as usize];
+    for y in 0..gh as i32 {
+        let row = (y as u32 * gw) as usize;
+        for x in 0..gw as i32 {
+            let mut acc = 0.0f32;
+            for (ki, d) in (-r..=r).enumerate() {
+                let sx = (x + d).clamp(0, gw as i32 - 1) as usize;
+                acc += alpha[row + sx] * kernel[ki];
+            }
+            tmp[row + x as usize] = acc;
+        }
+    }
+
+    let mut rgba = vec![255u8; (gw * gh * 4) as usize];
+    for y in 0..gh as i32 {
+        for x in 0..gw as i32 {
+            let mut acc = 0.0f32;
+            for (ki, d) in (-r..=r).enumerate() {
+                let sy = (y + d).clamp(0, gh as i32 - 1) as u32;
+                acc += tmp[(sy * gw + x as u32) as usize] * kernel[ki];
+            }
+            // Gentle gain so blurred vector glow matches IW4's pre-baked *_glow visibility.
+            let a = (acc * 1.45).clamp(0.0, 1.0);
+            let p = ((y as u32 * gw + x as u32) * 4) as usize;
+            rgba[p + 3] = (a * 255.0 + 0.5) as u8;
+        }
+    }
+
+    Some((
+        bb.min.x - pad as f32,
+        bb.min.y - pad as f32,
+        gw,
+        gh,
+        h_advance,
+        rgba,
+    ))
 }

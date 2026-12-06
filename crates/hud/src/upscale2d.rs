@@ -194,6 +194,24 @@ pub(crate) fn upscale_diag_ewa_catmull(
     let sxy = blur_3x3(&jxy, w, h);
     let syy = blur_3x3(&jyy, w, h);
 
+    // Precompute premultiplied linear RGBA so cubic/EWA filtering does not suffer
+    // from sRGB gamma darkening at high-contrast borders.
+    let mut srgb_lut = [0.0f32; 256];
+    for (i, slot) in srgb_lut.iter_mut().enumerate() {
+        *slot = srgb_u8_to_linear(i as u8);
+    }
+    let mut premul = vec![[0.0f32; 4]; w * h];
+    for i in 0..w * h {
+        let p = i * 4;
+        let a = f32::from(rgba[p + 3]) * (1.0 / 255.0);
+        premul[i] = [
+            srgb_lut[usize::from(rgba[p])] * a,
+            srgb_lut[usize::from(rgba[p + 1])] * a,
+            srgb_lut[usize::from(rgba[p + 2])] * a,
+            a,
+        ];
+    }
+
     let ow = w * scale as usize;
     let oh = h * scale as usize;
     let mut out = vec![0u8; ow * oh * 4];
@@ -263,24 +281,41 @@ pub(crate) fn upscale_diag_ewa_catmull(
                 for dx in -1isize..=2 {
                     let xx = (ix0 + dx).clamp(0, w as isize - 1) as usize;
                     let wk = catmull_weight(dx as f32 - fx) * wy;
-                    let p = (yy * w + xx) * 4;
-                    let al = f32::from(rgba[p + 3]);
-                    let pa = al * (1.0 / 255.0);
-                    cr += f32::from(rgba[p]) * pa * wk;
-                    cg += f32::from(rgba[p + 1]) * pa * wk;
-                    cb += f32::from(rgba[p + 2]) * pa * wk;
-                    ca += al * wk;
+                    let px = premul[yy * w + xx];
+                    cr += px[0] * wk;
+                    cg += px[1] * wk;
+                    cb += px[2] * wk;
+                    ca += px[3] * wk;
                     cw += wk;
                 }
             }
 
+            // Anti-ringing clamp to the surrounding 2x2 neighborhood so negative
+            // Catmull-Rom lobes cannot produce dark or oversaturated edge halos.
+            let p00 = premul[i00];
+            let p10 = premul[i10];
+            let p01 = premul[i01];
+            let p11 = premul[i11];
+            let min_c = [
+                p00[0].min(p10[0]).min(p01[0]).min(p11[0]),
+                p00[1].min(p10[1]).min(p01[1]).min(p11[1]),
+                p00[2].min(p10[2]).min(p01[2]).min(p11[2]),
+                p00[3].min(p10[3]).min(p01[3]).min(p11[3]),
+            ];
+            let max_c = [
+                p00[0].max(p10[0]).max(p01[0]).max(p11[0]),
+                p00[1].max(p10[1]).max(p01[1]).max(p11[1]),
+                p00[2].max(p10[2]).max(p01[2]).max(p11[2]),
+                p00[3].max(p10[3]).max(p01[3]).max(p11[3]),
+            ];
+
             let (mut cr_f, mut cg_f, mut cb_f, mut ca_f) = if cw > 1e-6 {
                 let inv = 1.0 / cw;
                 (
-                    (cr * inv).clamp(0.0, 255.0),
-                    (cg * inv).clamp(0.0, 255.0),
-                    (cb * inv).clamp(0.0, 255.0),
-                    (ca * inv).clamp(0.0, 255.0),
+                    (cr * inv).clamp(min_c[0], max_c[0]),
+                    (cg * inv).clamp(min_c[1], max_c[1]),
+                    (cb * inv).clamp(min_c[2], max_c[2]),
+                    (ca * inv).clamp(min_c[3], max_c[3]),
                 )
             } else {
                 (0.0, 0.0, 0.0, 0.0)
@@ -312,42 +347,43 @@ pub(crate) fn upscale_diag_ewa_catmull(
                         let ut = rx * tx + ry * ty;
                         let un = rx * nx + ry * ny;
                         let w_k = (-(ut * ut * inv_2t + un * un * inv_2n)).exp();
-                        let p = (row + xx as usize) * 4;
-                        let al = f32::from(rgba[p + 3]);
-                        let pa = al * (1.0 / 255.0);
-                        ar += f32::from(rgba[p]) * pa * w_k;
-                        ag += f32::from(rgba[p + 1]) * pa * w_k;
-                        ab += f32::from(rgba[p + 2]) * pa * w_k;
-                        aa += al * w_k;
+                        let px = premul[row + xx as usize];
+                        ar += px[0] * w_k;
+                        ag += px[1] * w_k;
+                        ab += px[2] * w_k;
+                        aa += px[3] * w_k;
                         wsum += w_k;
                     }
                 }
                 if wsum > 1e-6 {
-                    let inv = (1.0 + (DIAG_BOOST - 1.0) * steer) / wsum;
+                    let inv_w = 1.0 / wsum;
+                    let ewa_a = aa * inv_w;
+                    // Only recover thin semi-transparent diagonal strokes (e.g. 1px
+                    // reticles); never over-brighten opaque colored icons.
+                    let thin_stroke = (1.0 - ewa_a).clamp(0.0, 1.0);
+                    let boost = 1.0 + (DIAG_BOOST - 1.0) * steer * thin_stroke;
+                    let inv = inv_w * boost;
                     let one_minus = 1.0 - steer;
-                    ca_f = ca_f * one_minus + (aa * inv).min(255.0) * steer;
-                    cr_f = cr_f * one_minus + (ar * inv).min(255.0) * steer;
-                    cg_f = cg_f * one_minus + (ag * inv).min(255.0) * steer;
-                    cb_f = cb_f * one_minus + (ab * inv).min(255.0) * steer;
+                    ca_f = ca_f * one_minus + (aa * inv).min(1.0) * steer;
+                    cr_f = cr_f * one_minus + (ar * inv).min(1.0) * steer;
+                    cg_f = cg_f * one_minus + (ag * inv).min(1.0) * steer;
+                    cb_f = cb_f * one_minus + (ab * inv).min(1.0) * steer;
                 }
             }
 
-            let pa_out = ca_f * (1.0 / 255.0);
-            let (rf, gf, bf) = if pa_out > 1e-4 {
-                let inv_a = 1.0 / pa_out;
-                (
-                    (cr_f * inv_a).min(255.0),
-                    (cg_f * inv_a).min(255.0),
-                    (cb_f * inv_a).min(255.0),
-                )
-            } else {
-                (0.0, 0.0, 0.0)
-            };
             let dst = (oy * ow + ox) * 4;
-            out[dst] = (rf + 0.5).clamp(0.0, 255.0) as u8;
-            out[dst + 1] = (gf + 0.5).clamp(0.0, 255.0) as u8;
-            out[dst + 2] = (bf + 0.5).clamp(0.0, 255.0) as u8;
-            out[dst + 3] = (ca_f + 0.5).clamp(0.0, 255.0) as u8;
+            if ca_f > 1e-4 {
+                let inv_a = 1.0 / ca_f;
+                out[dst] = linear_to_srgb_u8(cr_f * inv_a);
+                out[dst + 1] = linear_to_srgb_u8(cg_f * inv_a);
+                out[dst + 2] = linear_to_srgb_u8(cb_f * inv_a);
+                out[dst + 3] = (ca_f * 255.0 + 0.5).clamp(0.0, 255.0) as u8;
+            } else {
+                out[dst] = 0;
+                out[dst + 1] = 0;
+                out[dst + 2] = 0;
+                out[dst + 3] = 0;
+            }
         }
     }
 
