@@ -15,6 +15,7 @@ pub mod publish_check;
 pub mod release;
 pub mod server;
 pub mod shell;
+pub mod visual_golden;
 pub mod windows;
 
 use std::path::{Path, PathBuf};

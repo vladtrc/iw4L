@@ -1,13 +1,13 @@
 use fastfile_iw4::ZoneStream;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct IntermissionView {
     pub origin: [f32; 3],
 
     pub angles: [f32; 3],
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct SpawnPoint {
     pub classname: String,
 
@@ -21,12 +21,9 @@ pub struct SpawnPoint {
 }
 
 impl SpawnPoint {
-    pub fn is_initial(&self) -> bool {
-        self.classname.ends_with("_start")
-    }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ScriptModelId(pub(crate) u32);
 
 impl ScriptModelId {
@@ -39,7 +36,7 @@ impl ScriptModelId {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ScriptBrushModelPlacement {
     pub source_ordinal: u32,
 
@@ -61,7 +58,7 @@ pub struct ScriptBrushModelPlacement {
     pub script_fxid: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Default)]
+#[derive(Clone, Debug, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum ScriptBrushModelLink {
     #[default]
     None,
@@ -205,7 +202,7 @@ fn parse_i32(value: &str) -> Option<i32> {
     value.trim().parse().ok()
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FlagDescriptor {
     pub origin: [f32; 3],
     pub script_linkname: String,
@@ -234,7 +231,7 @@ pub fn flag_descriptors(s: &ZoneStream<'_>) -> Vec<FlagDescriptor> {
     parse_flag_descriptors(text)
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapScriptStruct {
     pub targetname: String,
     pub origin: [f32; 3],
@@ -287,7 +284,7 @@ pub fn intermission_view(s: &ZoneStream<'_>) -> Option<IntermissionView> {
     parse_intermission_view(text)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MinimapCorners {
     pub a: [f32; 2],
     pub b: [f32; 2],
@@ -762,7 +759,7 @@ fn parse_vec3(value: &str) -> Option<[f32; 3]> {
     (values.next().is_none() && result.iter().all(|value| value.is_finite())).then_some(result)
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapTriggerHull {
     pub mid: [f32; 3],
     pub half: [f32; 3],
@@ -777,7 +774,7 @@ pub fn trigger_models(s: &ZoneStream<'_>) -> Vec<Vec<MapTriggerHull>> {
         .collect()
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapSunStage {
     pub origin: [f32; 3],
     pub trigger: Vec<MapTriggerHull>,

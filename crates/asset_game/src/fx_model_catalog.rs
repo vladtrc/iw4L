@@ -7,12 +7,12 @@ use asset_material::MaterialDefinitions;
 use fastfile_iw4::{ScriptStrings, ZoneStream};
 
 use crate::{
-    AssetEdge, AssetEdgeCensus, MaterialCatalog, MaterialIndex, MaterialSpace, ModelSkel,
+    AssetEdge, MaterialCatalog, MaterialIndex, MaterialSpace, ModelSkel,
     ZoneOwner, capture_xmodel_skel,
 };
 use asset_model::link::{capture_xmodel_material_slots, stamp_xmodel_material_edges};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FxModelEntry {
     pub skel: Arc<ModelSkel>,
     material_keys: Vec<Option<asset_core::MaterialKey>>,
@@ -49,13 +49,14 @@ impl FxModelEntry {
 
 type FxModelKey = (crate::FamilyId, String);
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FxModelCatalog {
     entries: HashMap<FxModelKey, FxModelEntry>,
     order: Vec<FxModelKey>,
     zones: Vec<ZoneOwner>,
     capture_zone: ZoneOwner,
     capture_ns: Option<crate::FamilyId>,
+    #[serde(skip)]
     strings: ScriptStrings,
 }
 
@@ -137,15 +138,10 @@ impl FxModelCatalog {
         self.entries.retain(|key, _| hints.contains(key));
     }
 
-    pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
+    pub fn resolve_materials(&mut self, materials: &MaterialDefinitions) {
         for entry in self.entries.values_mut() {
             entry.resolve_materials(materials);
-            for edge in &entry.material_edges {
-                census.push(*edge);
-            }
         }
-        census
     }
 
     pub fn index_in(&self, ns: crate::FamilyId, name: &str) -> Option<usize> {

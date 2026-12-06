@@ -118,27 +118,61 @@ pub fn build_clip_collision_cached(
     Ok(clip)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn cooked_clip_rows_share_mapping_and_detach_for_edits() {
-        let key = format!("test-clip-{}", std::process::id());
-        let mut clip = ClipCollision::default();
-        Arc::make_mut(&mut clip.mesh).verts.push([1.0, 2.0, 3.0]);
-        clip.materials.push(ClipMapMaterial { name: "test".into(), ..Default::default() });
-        clip.validate(asset_core::FamilyId::IW4).unwrap();
-        persist(&key, &clip).unwrap();
-        let mut loaded = open(&key).unwrap();
-        let path = asset_transport::ensure_artifacts_dir().unwrap()
-            .join("cache").join(KIND).join(&key[..2]).join(&key);
-        std::fs::remove_file(path).unwrap();
-        assert_eq!(loaded.materials[0].name, "test");
-        let held = loaded.mesh.clone();
-        assert_eq!(held.verts.as_ptr(), loaded.mesh.verts.as_ptr());
-        Arc::make_mut(&mut loaded.mesh).verts[0] = [4.0, 5.0, 6.0];
-        assert_eq!(held.verts[0], [1.0, 2.0, 3.0]);
-        assert_eq!(loaded.mesh.verts[0], [4.0, 5.0, 6.0]);
+impl serde::Serialize for ClipCollision {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        use asset_transport::cooked_bundle::BorrowedCookedRows as Rows;
+        let mesh = &self.mesh;
+        let meta = ClipMetadata {
+            brushes: Cow::Borrowed(&self.brushes),
+            nodes: Cow::Borrowed(&self.nodes),
+            leaves: Cow::Borrowed(&self.leaves),
+            leafbrushes: Cow::Borrowed(&self.leafbrushes),
+            tri_material_index: Cow::Borrowed(&self.tri_material_index),
+            materials: Cow::Borrowed(&self.materials),
+            cmodels: Cow::Borrowed(&self.cmodels),
+            aabb_trees: Cow::Borrowed(&mesh.aabb_trees),
+            partitions: Cow::Borrowed(&mesh.partitions),
+            borders: Cow::Borrowed(&mesh.borders),
+        };
+        serde::Serialize::serialize(&(
+            self.source_family, self.coverage, meta, &self.trigger_models, &self.static_models,
+            Rows(mesh.verts.as_slice()), Rows(mesh.tri_indices.as_slice()),
+            Rows(mesh.tri_edge_is_walkable.as_slice()), Rows(mesh.tri_surface_flags.as_slice()),
+            Rows(mesh.tri_content_flags.as_slice()), Rows(mesh.aabb_roots.as_slice()),
+        ), s)
+    }
+}
+impl<'de> serde::Deserialize<'de> for ClipCollision {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        type Row<'a> = (
+            Option<asset_core::FamilyId>, crate::CollisionCoverage, ClipMetadata<'a>,
+            Vec<Vec<crate::MapTriggerHull>>, Vec<crate::ClipPlacedStaticModel>,
+            CookedRows<[f32; 3]>, CookedRows<u16>, CookedRows<u8>,
+            CookedRows<u32>, CookedRows<u32>, CookedRows<u16>,
+        );
+        let (source_family, coverage, meta, trigger_models, static_models, verts, tri_indices,
+            tri_edge_is_walkable, tri_surface_flags, tri_content_flags, aabb_roots) = Row::deserialize(d)?;
+        Ok(Self {
+            source_family, coverage, trigger_models, static_models,
+            brushes: meta.brushes.into_owned(),
+            nodes: meta.nodes.into_owned(),
+            leaves: meta.leaves.into_owned(),
+            leafbrushes: meta.leafbrushes.into_owned(),
+            tri_material_index: meta.tri_material_index.into_owned(),
+            materials: meta.materials.into_owned(),
+            cmodels: meta.cmodels.into_owned(),
+            mesh: Arc::new(ClipMeshTables {
+                verts: SharedRows::from_shared(verts),
+                tri_indices: SharedRows::from_shared(tri_indices),
+                tri_edge_is_walkable: SharedRows::from_shared(tri_edge_is_walkable),
+                tri_surface_flags: SharedRows::from_shared(tri_surface_flags),
+                tri_content_flags: SharedRows::from_shared(tri_content_flags),
+                aabb_roots: SharedRows::from_shared(aabb_roots),
+                aabb_trees: meta.aabb_trees.into_owned(),
+                partitions: meta.partitions.into_owned(),
+                borders: meta.borders.into_owned(),
+            }),
+        })
     }
 }

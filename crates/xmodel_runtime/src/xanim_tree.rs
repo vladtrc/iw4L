@@ -8,7 +8,7 @@ mod sync;
 use anim_iw4::{PartBits, advance_goal_weight, advance_leaf_time};
 pub use sync::XAnimSyncTree;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct XAnimNodeId(pub u16);
 
 #[derive(Clone, Debug)]
@@ -100,7 +100,7 @@ impl XAnimTreeDefinition {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct XAnimNodeState {
     pub time: f32,
     pub old_time: f32,

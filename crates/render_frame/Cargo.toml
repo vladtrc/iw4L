@@ -6,6 +6,7 @@ license.workspace = true
 description = "Retained render products and native camera, view, GPU and target contracts."
 
 [dependencies]
+serde.workspace = true
 ab_glyph = "0.2.32"
 gpu_core.workspace = true
 frame.workspace = true

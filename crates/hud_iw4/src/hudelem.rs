@@ -51,7 +51,7 @@ pub mod flags {
     pub const LOWRESBACKGROUND: i32 = 0x100;
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct HudElem {
     pub elem_type: i32,
     pub y: f32,

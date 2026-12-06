@@ -4,7 +4,7 @@ pub const FX_ELEM_DEF_STRIDE: usize = 0xFC;
 
 pub const FX_EFFECT_DEF_SIZE: usize = 0x20;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FxElemDefView {
     pub flags: i32,
 
@@ -56,7 +56,7 @@ pub struct FxElemDefView {
     pub emit_dist_variance: [f32; 2],
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FxEffectDefView {
     pub flags: i32,
 

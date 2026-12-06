@@ -1,7 +1,6 @@
 use frame::pose::LocalPose;
 use crate::scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
-use std::time::Instant;
 
 use entity_iw4::EntityEventKind;
 use glam::prelude::*;
@@ -44,13 +43,6 @@ pub struct DynEntWakeBroadphase {
     candidates: Vec<WorldDynEntId>,
     generation: u32,
     built: bool,
-    pub entry_n: u32,
-    pub cell_n: u32,
-    pub query_n: u32,
-    pub candidate_n: u32,
-    pub full_scan_n: u32,
-    pub fallback_n: u32,
-    pub query_ms: f32,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -94,11 +86,7 @@ impl DynEntWakeBroadphase {
         self.cells.clear();
         self.candidate_indices.clear();
         self.candidates.clear();
-        self.query_n = 0;
-        self.candidate_n = 0;
-        self.full_scan_n = 0;
-        self.fallback_n = 0;
-        self.query_ms = 0.0;
+
         self.built = true;
 
         for entry in entries {
@@ -121,19 +109,13 @@ impl DynEntWakeBroadphase {
         self.marks.resize(self.entries.len(), 0);
         self.marks.fill(0);
         self.generation = 0;
-        self.entry_n = self.entries.len() as u32;
-        self.cell_n = self.cells.len() as u32;
     }
 
     fn query_aabb(&mut self, mins: Vec3, maxs: Vec3) -> Option<&[WorldDynEntId]> {
-        self.query_n = self.query_n.saturating_add(1);
-        self.full_scan_n = self.full_scan_n.saturating_add(self.entries.len() as u32);
         let Some((lo, hi)) = wake_cell_bounds(mins, maxs) else {
-            self.fallback_n = self.fallback_n.saturating_add(1);
             return None;
         };
         if !self.built || wake_query_cell_n(lo, hi) > DYNENT_WAKE_MAX_QUERY_CELLS {
-            self.fallback_n = self.fallback_n.saturating_add(1);
             return None;
         }
 
@@ -166,9 +148,6 @@ impl DynEntWakeBroadphase {
                 .iter()
                 .map(|&index| self.entries[index].entity),
         );
-        self.candidate_n = self
-            .candidate_n
-            .saturating_add(self.candidates.len() as u32);
         Some(&self.candidates)
     }
 
@@ -538,7 +517,7 @@ pub fn on_entity_explosion(
     } else {
         Vec3::from_array(payload.direction)
     };
-    let started = Instant::now();
+
     if let Some(candidates) = broadphase.sphere_candidates(origin, outer) {
         for &entity in candidates {
             let Some(entry) = instances.get_mut(entity) else {
@@ -591,7 +570,6 @@ pub fn on_entity_explosion(
             }
         }
     }
-    broadphase.query_ms += started.elapsed().as_secs_f32() * 1000.0;
 }
 
 struct DynEntSegmentHit {
@@ -608,7 +586,7 @@ fn closest_segment_hit(
     instances: &WorldDynEntStore,
 ) -> Option<DynEntSegmentHit> {
     let mut best: Option<(f32, WorldDynEntId, Vec3, f32)> = None;
-    let started = Instant::now();
+
     if let Some(candidates) = broadphase.segment_candidates(start, end) {
         for &entity in candidates {
             let Some(entry) = instances.get(entity) else {
@@ -644,7 +622,7 @@ fn closest_segment_hit(
             }
         }
     }
-    broadphase.query_ms += started.elapsed().as_secs_f32() * 1000.0;
+
     best.map(|(_, entity, pose, bullet_scale)| DynEntSegmentHit {
         entity,
         pose,
@@ -735,7 +713,7 @@ pub(crate) fn hit_dyn_ents_from_pellets(
         let (inner_damage, outer_damage) =
             weapon_explosion_damage(weapons.as_ref(), hit.record.weapon);
         let origin = Vec3::from_array(hit.record.end);
-        let started = Instant::now();
+
         if let Some(candidates) = broadphase.sphere_candidates(origin, outer) {
             for &entity in candidates {
                 let Some(entry) = instances.get_mut(entity) else {
@@ -788,7 +766,6 @@ pub(crate) fn hit_dyn_ents_from_pellets(
                 }
             }
         }
-        broadphase.query_ms += started.elapsed().as_secs_f32() * 1000.0;
     }
 }
 

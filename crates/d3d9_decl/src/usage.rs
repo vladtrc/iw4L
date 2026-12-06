@@ -8,7 +8,7 @@ pub const D3DDECLUSAGE_COLOR: u8 = 10;
 
 pub const D3DDECLUSAGE_DEPTH: u8 = 12;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Semantic {
     pub usage: u8,
     pub usage_index: u8,

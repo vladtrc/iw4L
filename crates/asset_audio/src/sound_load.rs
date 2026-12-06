@@ -124,7 +124,7 @@ pub fn load_sound_catalog(path: &Path) -> Result<SoundCatalog, String> {
     Ok(sink.catalog)
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SoundZoneGap {
     pub namespace: FamilyId,
 
@@ -132,7 +132,7 @@ pub struct SoundZoneGap {
     pub reason: String,
 }
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct LoadedSoundBank {
     pub catalog: SoundCatalog,
     pub gaps: Vec<SoundZoneGap>,
@@ -225,7 +225,35 @@ fn sound_sources(
     (before_map, after_map)
 }
 
+fn sound_bank_key(map: &Path, profile: asset_core::RuntimeProfile, before: &[SoundSource], after: &[SoundSource]) -> String {
+    let mut hash = blake3::Hasher::new();
+    hash.update(b"iw4l-audio-catalog-v1");
+    hash.update(format!("{profile:?}").as_bytes());
+    fn path_key(hash: &mut blake3::Hasher, path: &Path) {
+        hash.update(path.as_os_str().as_encoded_bytes());
+        if let Ok(metadata) = path.metadata() {
+            hash.update(&metadata.len().to_le_bytes());
+            if let Ok(time) = metadata.modified()
+                && let Ok(duration) = time.duration_since(std::time::UNIX_EPOCH) {
+                hash.update(&duration.as_nanos().to_le_bytes());
+            }
+        }
+    }
+    path_key(&mut hash, map);
+    for (phase, sources) in [(0u8, before), (1, after)] {
+        hash.update(&[phase]);
+        for source in sources {
+            hash.update(source.namespace.as_str().as_bytes());
+            hash.update(source.name.as_bytes());
+            if let Ok(path) = &source.found { path_key(&mut hash, path); }
+        }
+    }
+    hash.finalize().to_hex().to_string()
+}
+
 pub struct SoundSources {
+    cooked: Option<LoadedSoundBank>,
+    cache_key: String,
     before_map: LoadedSoundBank,
     pending_before_map: Vec<PrefetchedSoundSource>,
     after_map: Vec<PrefetchedSoundSource>,
@@ -273,12 +301,25 @@ pub fn gather_sound_sources_for_profile(
     mut enabled: impl FnMut(FamilyId) -> bool,
 ) -> SoundSources {
     let (before, after) = sound_sources(games, map, profile);
+    let before: Vec<_> = before.into_iter().filter(|source| enabled(source.namespace)).collect();
+    let after: Vec<_> = after.into_iter().filter(|source| enabled(source.namespace)).collect();
+    let key = sound_bank_key(map, profile, &before, &after);
+    if let Some(bytes) = asset_transport::iwpack::selected_product("audio_catalog", &key)
+        && let Ok(mut bank) = bincode::deserialize::<LoadedSoundBank>(&bytes)
+        && bank.catalog.cooked_indices_valid()
+    {
+            bank.catalog.publish();
+            return SoundSources {
+                cooked: Some(bank),
+                cache_key: key,
+                before_map: LoadedSoundBank::default(),
+                pending_before_map: Vec::new(),
+                after_map: Vec::new(),
+            };
+    }
     let mut before_map = LoadedSoundBank::default();
     let mut pending_before_map = Vec::new();
-    for source in before
-        .into_iter()
-        .filter(|source| enabled(source.namespace))
-    {
+    for source in before {
         let source = PrefetchedSoundSource::new(source);
         // Merge the ready prefix on the worker; keep later sources in order
         // if a common capture is still pending.
@@ -292,11 +333,12 @@ pub fn gather_sound_sources_for_profile(
         }
     }
     SoundSources {
+        cooked: None,
+        cache_key: key,
         before_map,
         pending_before_map,
         after_map: after
             .into_iter()
-            .filter(|source| enabled(source.namespace))
             .map(PrefetchedSoundSource::new)
             .collect(),
     }
@@ -365,10 +407,12 @@ pub fn compose_sound_bank(
     map: Result<SoundCatalog, String>,
 ) -> LoadedSoundBank {
     let SoundSources {
+        cooked, cache_key,
         before_map: mut bank,
         pending_before_map,
         after_map,
     } = sources;
+    if let Some(bank) = cooked { return bank; }
     // Resolve in the original merge order. Sources owned by the common walk
     // (or already being captured) are resolved here, after that walk finishes,
     // never in a gameplay frame.
@@ -405,6 +449,16 @@ pub fn compose_sound_bank(
         }
     }
     bank.catalog.finalize();
+    if asset_transport::iwpack::recording() {
+        match bincode::serialize(&bank) {
+            Ok(bytes) => {
+                if let Err(error) = asset_transport::cache_put("audio_catalog", &cache_key, &bytes) {
+                    diag::warn!(Zone, "cooked sound catalog: {error}");
+                }
+            }
+            Err(error) => diag::warn!(Zone, "cooked sound catalog: {error}"),
+        }
+    }
     for gap in &bank.gaps {
         diag::warn!(
             Zone,
@@ -419,7 +473,10 @@ pub fn compose_sound_bank(
 
 pub fn load_mp_sound_bank(games: &GamesRoot, zone: &str) -> Result<LoadedSoundBank, String> {
     let zone_ff = find_zone_file(games, zone)?;
-    let sources = gather_sound_sources(games, &zone_ff.path);
+    let mut sources = gather_sound_sources(games, &zone_ff.path);
+    if let Some(bank) = sources.cooked.take() {
+        return Ok(bank);
+    }
     let namespace =
         crate::zone_game_for_path(&zone_ff.path).map_or(FamilyId::IW4, namespace_of_game);
     let (map, _) = ensure_zone_sound(&zone_ff.path);

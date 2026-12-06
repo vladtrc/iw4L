@@ -85,6 +85,70 @@ pub struct TextureData {
     pub high_mip_cache_key: Option<Arc<str>>,
 }
 
+impl serde::Serialize for SharedTexels {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        let bytes: &[u8] = self;
+        let key = blake3::hash(bytes).to_hex().to_string();
+        if !bytes.is_empty() && asset_transport::cooked_bundle::MappedCache::open("texel_payload", &key).is_none() {
+            asset_transport::cache_put("texel_payload", &key, bytes).map_err(serde::ser::Error::custom)?;
+        }
+        serde::Serialize::serialize(&(key, bytes.len() as u64), s)
+    }
+}
+impl<'de> serde::Deserialize<'de> for SharedTexels {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (key, len) = <(String, u64) as serde::Deserialize>::deserialize(d)?;
+        if len == 0 { return Ok(Self::default()); }
+        let mapped = asset_transport::cooked_bundle::MappedCache::open("texel_payload", &key)
+            .ok_or_else(|| serde::de::Error::custom("missing cooked texels"))?;
+        if mapped.len() as u64 != len || blake3::hash(&mapped).to_hex().as_str() != key {
+            return Err(serde::de::Error::custom("cooked texel checksum"));
+        }
+        Ok(Self { backing: TexelBacking::Mapped(mapped), offset: 0 })
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct TextureMetadata {
+    order: TextureDataOrder,
+    descriptor: TextureDescriptor<(), ()>,
+    sampler: Option<SamplerDescriptor<()>>,
+    view: Option<TextureViewDescriptor<()>>,
+    retain_cpu: bool,
+    high_mip_cache_key: Option<Arc<str>>,
+}
+
+impl serde::Serialize for TextureData {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        if !self.texture_descriptor.view_formats.is_empty() {
+            return Err(serde::ser::Error::custom("texture has unsupported additional view formats"));
+        }
+        let metadata = TextureMetadata {
+            order: self.data_order,
+            descriptor: self.texture_descriptor.map_label_and_view_formats(|_| (), |_| ()),
+            sampler: self.sampler.as_ref().map(|row| row.map_label(|_| ())),
+            view: self.texture_view_descriptor.as_ref().map(|row| row.map_label(|_| ())),
+            retain_cpu: self.retain_cpu,
+            high_mip_cache_key: self.high_mip_cache_key.clone(),
+        };
+        serde::Serialize::serialize(&(metadata, &self.data), s)
+    }
+}
+impl<'de> serde::Deserialize<'de> for TextureData {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let (metadata, data) = <(TextureMetadata, Option<SharedTexels>) as serde::Deserialize>::deserialize(d)?;
+        Ok(Self {
+            data,
+            data_order: metadata.order,
+            texture_descriptor: metadata.descriptor.map_label_and_view_formats(|_| None, |_| &[] as &'static [TextureFormat]),
+            sampler: metadata.sampler.map(|row| row.map_label(|_| None)),
+            texture_view_descriptor: metadata.view.map(|row| row.map_label(|_| None)),
+            retain_cpu: metadata.retain_cpu,
+            high_mip_cache_key: metadata.high_mip_cache_key,
+        })
+    }
+}
+
 impl TextureData {
     pub fn new(
         size: Extent3d,

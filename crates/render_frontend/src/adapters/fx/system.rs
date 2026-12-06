@@ -26,7 +26,6 @@ use crate::presentation_fx::combat::{
     missile_bolt_target, present_weapon_fx_bolted, sync_combat_dump, try_play_weapon_fx_at_origin,
     try_play_weapon_fx_bolted,
 };
-use crate::presentation_fx::fire_weapon_fx_should_client_trace;
 
 use crate::{
     adapters::fx::{
@@ -1525,7 +1524,6 @@ pub fn on_weapon_fire(
     assets: crate::RenderFrontendAssets<'_>,
 ) {
     let cursor = &mut fx.journal_cursor;
-    let combat = &mut fx.combat_fx_dump;
     let sound_bank = audio.sound_bank.as_ref();
     let slots = &net.centity_slots;
     let local = &net.local_present_client;
@@ -1634,7 +1632,6 @@ pub fn on_weapon_fire(
                 },
             );
         });
-        combat.last_fire_alias = Some(alias.to_owned());
 
         let sound_origin = fire.event.payload.origin;
         let Some(sound_namespace) = weapons.as_ref().and_then(|w| {
@@ -1653,7 +1650,6 @@ pub fn on_weapon_fire(
             snd_ent: audio::ent_from_number(fire.event.payload.number),
         });
     } else {
-        combat.last_fire_alias = None;
         cursor.fire_sound_gap = cursor.fire_sound_gap.saturating_add(1);
     }
 }
@@ -1714,7 +1710,7 @@ fn drain_weapon_fire_fx(
         let player_view = slots
             .get_id(fire.entity)
             .is_some_and(|entry| gate.skip_self_fpv(entry.identity.number()));
-        combat.last_fire_player_view = Some(i64::from(player_view));
+
         if let Some(stream) = weapons.as_ref().and_then(|weapons| {
             weapons
                 .registry()
@@ -1729,13 +1725,10 @@ fn drain_weapon_fire_fx(
             );
         }
         let last_shot = is_weapon_fire_last_shot_event(fire.event.event);
-        combat.last_fire_lastshot = Some(i64::from(last_shot));
+
         combat.last_tracer_name = combat_fx.and_then(|fx| fx.tracer_hint.clone());
-        combat.last_weapon_tracer_edge = combat_fx.map(|fx| fx.tracer.edge_kind().to_owned());
-        combat.last_weapon_flash_edge =
-            combat_fx.map(|fx| fx.flash_edge(player_view).edge_kind().to_owned());
+
         let muzzle_name = combat_fx.and_then(|fx| fx.flash_present(player_view));
-        combat.last_muzzle_name = muzzle_name.map(|n| n.name.to_owned());
 
         let hand = usize::from(is_left_hand_fire_event(fire.event.event));
         let in_next_snap = slots
@@ -1795,9 +1788,6 @@ fn drain_weapon_fire_fx(
                     outcome
                 },
             );
-            if muzzle_played > cursor.muzzle_played {
-                combat.muzzle_msec = Some(msec);
-            }
             cursor.muzzle_played = muzzle_played;
             cursor.muzzle_gap = muzzle_gap;
             let delayed_brass = weapons
@@ -1823,7 +1813,6 @@ fn drain_weapon_fire_fx(
                             &catalog.0,
                             &mut elem_infos.0,
                             cursor,
-                            combat,
                             fx_world.as_ref().map(|s| s as &dyn FxScene),
                         )
                     },
@@ -1838,15 +1827,6 @@ fn drain_weapon_fire_fx(
             cursor.muzzle_gap = cursor.muzzle_gap.saturating_add(1);
             cursor.brass_gap = cursor.brass_gap.saturating_add(1);
         }
-        if let Some(facts) = weapons.as_ref().and_then(|weapons| {
-            weapons
-                .row(fire.event.payload.weapon)
-                .and_then(|weapon| weapon.event_facts())
-        }) && fire_weapon_fx_should_client_trace(facts.impact_type)
-        {
-            combat.last_impact_miss_why = Some("authority_segments".into());
-        }
-
         let local_number = i32::try_from(local.0.0).unwrap_or(-1);
         let hide_fire_ping = weapons.as_ref().is_some_and(|weapons| {
             weapons
@@ -1928,7 +1908,6 @@ pub fn on_eject_brass(
                     &catalog.0,
                     &mut elem_infos.0,
                     cursor,
-                    combat,
                     fx_world.as_ref().map(|s| s as &dyn FxScene),
                 )
             } else {
@@ -2067,7 +2046,6 @@ pub fn on_explosion(
     let impact_fx = fx.prepared_impact_fx.as_ref();
 
     let weapons = assets.weapons.map(|weapons| weapons.bound());
-    let msec = host.0.msec_now;
     let payload = explosion.event.payload;
     let impact_type = weapons
         .as_ref()
@@ -2080,7 +2058,7 @@ pub fn on_explosion(
     let combat_fx = weapons
         .as_ref()
         .and_then(|weapons| weapons.registry().combat_fx_of(payload.weapon));
-    combat.last_weapon_explosion_edge = combat_fx.map(|fx| fx.explosion.edge_kind().to_owned());
+
     let slot = combat_fx.and_then(|fx| fx.explosion_present());
     let weapon_namespace = weapons
         .as_ref()
@@ -2091,14 +2069,7 @@ pub fn on_explosion(
         impact_fx.and_then(|fx| fx.explosion_table(weapon_namespace)),
         slot,
     );
-    combat.last_explosion_table = names.table.map(|n| n.name.to_owned());
-    combat.last_explosion_slot = names.slot.map(|n| n.name.to_owned());
-    combat.last_explosion_name = names.table.or(names.slot).map(|n| n.name.to_owned());
-    if let Some(row) = names.row {
-        combat.last_row = Some(row as i64);
-        combat.last_surf = Some(i64::from(payload.surf_type));
-        combat.last_impact_def = names.table.map(|n| n.name.to_owned());
-    }
+
     let axis = if payload.direction == [0.0, 0.0, 0.0] {
         IDENTITY_AXIS
     } else {
@@ -2130,9 +2101,6 @@ pub fn on_explosion(
             fx_world.as_ref().map(|s| s as &dyn FxScene),
         );
         cursor.boom_played = boom_played;
-        if table_ok || slot_ok {
-            combat.explosion_msec = Some(msec);
-        }
         if !table_ok && !slot_ok {
             cursor.explosion_gap = cursor.explosion_gap.saturating_add(1);
         }

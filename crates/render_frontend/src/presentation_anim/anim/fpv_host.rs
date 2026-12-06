@@ -7,7 +7,7 @@ use crate::presentation_anim::anim::fpv::{
 };
 use crate::presentation_anim::anim::fpv_pose::{FpvBoltFrame, PosedClip};
 use crate::presentation_anim::anim::fpv_prepared::FpvRigSet;
-use crate::presentation_anim::anim::fpv_rig::{BorrowedAnimation, FpvHandPose, PreparedFpvRig};
+use crate::presentation_anim::anim::fpv_rig::{FpvHandPose, PreparedFpvRig};
 use assets::FpvMeshIndex;
 
 #[derive(Default)]
@@ -114,14 +114,7 @@ pub struct FpvPoseGenerator<'a> {
 }
 
 impl FpvPoseGenerator<'_> {
-    pub fn generate(self) -> (FpvPoseKind, crate::presentation_anim::anim::fpv::FpvNotetracks) {
-        self.generate_with_animation(&mut None)
-    }
-
-    pub(crate) fn generate_with_animation(
-        mut self,
-        playback: &mut Option<BorrowedAnimation>,
-    ) -> (FpvPoseKind, crate::presentation_anim::anim::fpv::FpvNotetracks) {
+    pub fn generate(mut self) -> (FpvPoseKind, crate::presentation_anim::anim::fpv::FpvNotetracks) {
         let (_pose, notifies) = tick_equipped_fpv_with_predicted_fire(
             self.equipped,
             self.cursor,
@@ -129,11 +122,11 @@ impl FpvPoseGenerator<'_> {
             self.predicted_fire,
             self.dt,
         );
-        let kind = self.pose_equipped(playback);
+        let kind = self.pose_equipped();
         (kind, notifies)
     }
 
-    fn pose_equipped(&mut self, playback: &mut Option<BorrowedAnimation>) -> FpvPoseKind {
+    fn pose_equipped(&mut self) -> FpvPoseKind {
         let right: Vec<PosedClip<'_>> = self
             .equipped
             .controller
@@ -145,7 +138,7 @@ impl FpvPoseGenerator<'_> {
                 weight: a.weight,
             })
             .collect();
-        if right.is_empty() && playback.is_none() {
+        if right.is_empty() {
             return FpvPoseKind::Refuse(std::borrow::Cow::Borrowed(
                 "FPV no active clips this frame",
             ));
@@ -183,20 +176,11 @@ impl FpvPoseGenerator<'_> {
         }
 
         let combined = prepared.combines_hands();
-        let pose = BorrowedAnimation::advance(
-            playback,
-            prepared,
-            self.dt,
-            &right,
-            if combined { &left } else { &[] },
-        )
-        .unwrap_or_else(|| {
-            if combined {
-                prepared.pose_combined(&right, &left)
-            } else {
-                prepared.pose_hand(0, &right, Vec3::ZERO)
-            }
-        });
+        let pose = if combined {
+            prepared.pose_combined(&right, &left)
+        } else {
+            prepared.pose_hand(0, &right, Vec3::ZERO)
+        };
         let right_pose = match pose {
             Ok(pose) => pose,
             Err(cause) => {

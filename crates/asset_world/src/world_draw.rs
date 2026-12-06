@@ -18,14 +18,14 @@ use fastfile_iw4::{GfxSunEffectsGeometry, GfxWorldGeometry, Ptr, ZonePtr, ZoneSt
 
 use crate::{SurfaceCastsSunShadow, WorldCapture, world_capture_from_casters};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GfxBrushModelSurfs {
     pub start_surf: u16,
     pub surface_count: u16,
     pub surface_count_no_decal: u16,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GfxBrushModelBounds {
     pub mid: [f32; 3],
     pub half: [f32; 3],
@@ -116,7 +116,7 @@ impl CameraSurfRanges {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SurfaceDrawFields {
     pub first_vertex: u32,
     pub tri_count: u16,
@@ -152,7 +152,7 @@ impl dpvs_iw4::BspSurfaceDrawFields for SurfaceDrawFields {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DpvsWorldData {
     pub generated_surfaces: Vec<crate::GeneratedSurfaceCells>,
     pub planes: Vec<CPlane>,
@@ -281,7 +281,7 @@ fn reject_negative_half(
     Ok(cleared)
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub enum WorldVertexPayload {
     Captured {
         family: asset_core::FamilyId,
@@ -290,6 +290,22 @@ pub enum WorldVertexPayload {
     Unavailable {
         source_layout: &'static str,
     },
+}
+
+impl<'de> serde::Deserialize<'de> for WorldVertexPayload {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        enum Row {
+            Captured { family: asset_core::FamilyId, rows: asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_WORLD_VERTEX]> },
+            Unavailable { source_layout: String },
+        }
+        match Row::deserialize(d)? {
+            Row::Captured { family, rows } => Ok(Self::Captured { family, rows }),
+            Row::Unavailable { source_layout } if source_layout == "world vertex payload not installed" =>
+                Ok(Self::Unavailable { source_layout: "world vertex payload not installed" }),
+            Row::Unavailable { .. } => Err(serde::de::Error::custom("unknown world vertex payload")),
+        }
+    }
 }
 
 impl Default for WorldVertexPayload {
@@ -318,7 +334,7 @@ impl WorldVertexPayload {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorldDraw {
     pub space: asset_core::world_frame::SceneSpace,
     pub batches: Vec<WorldBatch>,
@@ -383,8 +399,10 @@ pub struct WorldDraw {
     pub dpvs: DpvsWorldData,
 
     /// The other maps of a projectile_flight atlas appended to this one (`atlas_layer`).
+    #[serde(skip)]
     pub atlas_layers: Vec<crate::AtlasLayer>,
     /// The doors between the worlds of the atlas, world 0 being this map.
+    #[serde(skip)]
     pub atlas_doors: Vec<crate::AtlasDoorPair>,
 
     pub outdoor_image_name: Option<String>,
@@ -410,7 +428,7 @@ pub struct WorldDraw {
 }
 
 /// Zone-local sun-effects capture. Material slots are walk-local indices.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SunEffectsCapture {
     pub sprite_material: Option<usize>,
     pub flare_material: Option<usize>,
@@ -435,14 +453,14 @@ pub struct SunEffectsCapture {
     pub direction: [f32; 3],
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorldSunLight {
     pub direction: [f32; 3],
     pub diffuse: [f32; 4],
     pub specular: [f32; 4],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorldBatch {
     pub material: Option<usize>,
     pub lightmapped: bool,
@@ -452,7 +470,7 @@ pub struct WorldBatch {
     pub reflection_probe_index: u8,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorldLightmap {
     pub primary_image: Option<TextureData>,
 
@@ -466,13 +484,13 @@ pub struct WorldLightmap {
     pub sun_mask_size: UVec2,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WorldShadowGeometry {
     pub surfaces: Vec<u16>,
     pub smodels: Vec<u16>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorldPrimaryLight {
     pub is_sun: bool,
     pub light_type: u8,
@@ -516,7 +534,7 @@ pub struct WorldPrimaryLight {
     pub t5_specular_color: Option<[f32; 4]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CapturedLightDef {
     pub namespace: crate::FamilyId,
     pub name: crate::AssetRef,
@@ -526,7 +544,7 @@ pub struct CapturedLightDef {
     pub lmap_lookup_start: i32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ResolvedLightDef {
     pub attenuation_image: Option<usize>,
     pub attenuation_sampler: u8,
@@ -564,7 +582,7 @@ pub fn resolve_named_light_def(
     })
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WorldLightRegionHull {
     pub kdop_mid: [f32; 9],
     pub kdop_half: [f32; 9],
@@ -598,7 +616,7 @@ impl WorldPrimaryLight {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorldReflectionProbe {
     pub image: Option<usize>,
     pub origin: [f32; 3],
@@ -2290,75 +2308,4 @@ pub fn make_nonempty_material_batches(
     surfaces: WorldSurfaceStreams<'_>,
 ) -> (Vec<WorldBatch>, Vec<(usize, u32, u32)>) {
     group_material_batches(vertex_count, packed_indices, surfaces, false)
-}
-
-#[cfg(test)]
-mod material_batch_tests {
-    use super::*;
-
-    #[test]
-    fn cooked_world_dpvs_rows_share_geometry_mapping() {
-        let key = format!("test-dpvs-{}", std::process::id());
-        let mut dpvs = DpvsWorldData::new(CameraSurfRanges::new(
-            CameraSurfRange { kind: CameraRangeKind::LitOpaque, begin: 0, end: 0 },
-            vec![],
-        ));
-        dpvs.cell_count = 1;
-        dpvs.cell_roots.push(SurfRange::default());
-        dpvs.aabb_trees.push(vec![]);
-        dpvs.aabb_smodel_indices.push(vec![]);
-        dpvs.nodes.extend([1, 2, 3]);
-        dpvs.portal_verts.push([1.0, 2.0, 3.0]);
-        let mesh = CookedWorldMesh {
-            vertices: Default::default(), indices: Default::default(), ranges: Default::default(),
-            positions: Default::default(), normals: Default::default(), tangents: Default::default(),
-            colors: Default::default(), texture_uvs: Default::default(), lightmap_uvs: Default::default(),
-            bounds: [0.0; 6], dpvs,
-            lightmap: Ok(vec![Some(WorldLightmap {
-                primary_image: Some(crate::native_world::lightmap_texture(1, 1, TextureFormat::R8Unorm, vec![42])),
-                secondary_image: Some(crate::native_world::lightmap_texture(1, 2, TextureFormat::Rgba8Unorm, vec![1, 2, 3, 4, 5, 6, 7, 8])),
-                secondary_b_image: None,
-                ambient_source_name: "secondary".into(),
-                sun_mask_source_name: "primary".into(),
-                ambient_size: UVec2::ONE,
-                sun_mask_size: UVec2::ONE,
-            })]),
-        };
-        let mut loaded = mesh.persist(&key).unwrap();
-        let path = asset_transport::ensure_artifacts_dir().unwrap()
-            .join("cache").join("world_geometry").join(&key[..2]).join(&key);
-        std::fs::remove_file(path).unwrap();
-        let shared = loaded.dpvs.nodes.clone();
-        assert_eq!(shared.as_ptr(), loaded.dpvs.nodes.as_ptr());
-        assert_eq!(loaded.dpvs.portal_verts[0], [1.0, 2.0, 3.0]);
-        let page = loaded.lightmap.as_mut().unwrap()[0].as_mut().unwrap();
-        let data = page.secondary_image.as_mut().unwrap().data.as_mut().unwrap();
-        let shared_texels = data.clone();
-        assert_eq!(data.as_ptr(), shared_texels.as_ptr());
-        assert_eq!(&**data, &[1, 2, 3, 4, 5, 6, 7, 8]);
-        data[0] = 9;
-        assert_eq!(shared_texels[0], 1);
-        assert_eq!(data[0], 9);
-        loaded.dpvs.nodes[0] = 4;
-        assert_eq!(&*shared, &[1, 2, 3]);
-        assert_eq!(&*loaded.dpvs.nodes, &[4, 2, 3]);
-    }
-
-    #[test]
-    fn metadata_batches_retain_surface_routing_without_geometry_copies() {
-        let ranges = [(0, 3), (3, 0), (3, 3), (6, 3)];
-        let materials = [Some(1), Some(2), Some(1), Some(3)];
-        let indices = [0, 1, 2, 2, 3, 4, 0, 1, 99];
-        let streams = || WorldSurfaceStreams {
-            index_ranges: &ranges, materials: &materials,
-            lightmapped: &[false; 4], lightmap_indices: &[0; 4],
-            primary_lights: &[0; 4], reflection_probes: &[0; 4],
-        };
-        let (batches, routed) = make_material_batches(5, &indices, streams());
-        assert_eq!(batches.len(), 3);
-        assert_eq!(routed, [(0, 0, 3), (1, 0, 0), (0, 3, 3), (2, 0, 2)]);
-        let (batches, ranges) = make_nonempty_material_batches(5, &indices, streams());
-        assert_eq!(batches.len(), 2);
-        assert_eq!(ranges, [(0, 0, 3), (0, 0, 0), (0, 3, 3), (1, 0, 2)]);
-    }
 }

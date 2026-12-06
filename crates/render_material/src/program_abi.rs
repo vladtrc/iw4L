@@ -43,27 +43,77 @@ pub trait PreparedShaderProgram: Send + Sync {
     }
 }
 
-/// Retain the admitted program's IR so GPU variants are lowered lazily rather
-/// than reconstructed by editing WGSL. Identity is the content-addressed port;
-/// its ABI is retained and compared separately by the port owner.
+#[derive(Clone)]
+struct ShaderRecipe {
+    id: crate::RuntimeShaderProgramId,
+    stage: RuntimeShaderStage,
+    name: String,
+    bytes: std::sync::Arc<Vec<u8>>,
+}
+
+impl ShaderRecipe {
+    fn capture(program: &RuntimeShaderProgram) -> Self {
+        Self {
+            id: program.id,
+            stage: program.stage,
+            name: program.name.clone(),
+            bytes: program.program.clone(),
+        }
+    }
+
+    fn source(&self) -> RuntimeShaderProgram {
+        RuntimeShaderProgram::new(self.id, self.stage, self.name.clone(), self.bytes.clone())
+    }
+}
+
 #[derive(Clone)]
 pub struct ProgramLoweringRecipe {
     id: PortId,
-    program: std::sync::Arc<dyn PreparedShaderProgram>,
+    pass: RuntimePass,
+    declaration: RuntimeVertexDecl,
+    vertex: ShaderRecipe,
+    pixel: ShaderRecipe,
 }
+
 impl ProgramLoweringRecipe {
-    pub fn new(id: PortId, program: Box<dyn PreparedShaderProgram>) -> Self {
-        Self {
+    pub fn new(id: PortId, catalog: &RuntimeMaterialCatalog, pass: RuntimePass) -> Option<Self> {
+        let pair = pass.shader_pair?;
+        Some(Self {
             id,
-            program: program.into(),
-        }
+            declaration: catalog.vertex_decl(pair.vertex_decl_slot)?.clone(),
+            vertex: ShaderRecipe::capture(exact_stage_source(catalog, pair, RuntimeShaderStage::Vertex).ok()?),
+            pixel: ShaderRecipe::capture(exact_stage_source(catalog, pair, RuntimeShaderStage::Pixel).ok()?),
+            pass,
+        })
     }
+
     pub fn lower_exit_clip(
         &self,
         abi: &PassProgramAbi,
         mode: d3d9_sm3::ExitClipMode,
     ) -> Result<d3d9_sm3::PassWgsl, ProgramLoweringError> {
-        self.program.lower_exit_clip(abi, mode)
+        let family = abi.vertex_layout.owner;
+        let adapter = ADAPTERS.get().and_then(|adapters| adapters.0.get(&family))
+            .ok_or_else(|| ProgramLoweringError {
+                family, reason: "material adapter is unavailable".into(), census_key: "Wgsl/ExitClipPreparation".into(),
+            })?;
+        let vertex = self.vertex.source();
+        let pixel = self.pixel.source();
+        let prepared = adapter.prepare(ProgramPreparation {
+            pass: &self.pass,
+            declaration: &self.declaration,
+            vertex_type: abi.vertex_type,
+            vertex: &vertex,
+            pixel: &pixel,
+        }).map_err(|error| ProgramLoweringError {
+            family, reason: format!("{error:?}"), census_key: "Wgsl/ExitClipPreparation".into(),
+        })?;
+        if prepared.abi != *abi {
+            return Err(ProgramLoweringError {
+                family, reason: "exit clip ABI differs from admitted port".into(), census_key: "Wgsl/ExitClipAbi".into(),
+            });
+        }
+        prepared.program.lower_exit_clip(abi, mode)
     }
 }
 impl std::fmt::Debug for ProgramLoweringRecipe {

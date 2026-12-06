@@ -3,7 +3,7 @@
 extern crate alloc;
 use alloc::{string::String, vec, vec::Vec};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DataType {
     Int,
     Byte,
@@ -16,41 +16,41 @@ pub enum DataType {
     Float,
     Short,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EnumEntry {
     pub name: String,
     pub index: u16,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Enum {
     pub reserved: usize,
     pub entries: Vec<EnumEntry>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Property {
     pub name: String,
     pub ty: DataType,
     pub offset: usize,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Struct {
     pub properties: Vec<Property>,
     pub size: usize,
     pub bit_offset: usize,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IndexedArray {
     pub count: usize,
     pub element: DataType,
     pub stride: usize,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct EnumArray {
     pub enumeration: usize,
     pub element: DataType,
     pub stride: usize,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Definition {
     pub version: i32,
     pub checksum: u32,
@@ -61,7 +61,7 @@ pub struct Definition {
     pub indexed_arrays: Vec<IndexedArray>,
     pub enum_arrays: Vec<EnumArray>,
 }
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct DefinitionSet {
     pub definitions: Vec<Definition>,
 }

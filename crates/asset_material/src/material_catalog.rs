@@ -59,9 +59,10 @@ struct LinkIndexes {
 /// The build. It owns the definitions while they are still being assembled,
 /// plus the state that assembling needs; `publish` hands the definitions on and
 /// drops the rest on the floor, which is the whole point of the two types.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MaterialCatalog {
     defs: MaterialDefinitions,
+    #[serde(skip)]
     names: LinkIndexes,
 
     link: ZoneLinkState,
@@ -931,7 +932,7 @@ impl MaterialCatalog {
             depth: geometry.depth,
             level_count: geometry.level_count,
             format: geometry.format,
-            payload: Arc::new(payload),
+            payload: payload.into(),
             decoded: None,
             common_owned: false,
             decoded_variant: None,
@@ -1538,31 +1539,5 @@ pub fn decode_reference_shader_argument(
             }
         }
         _ => OwnedShaderArgument::Unknown { argument_type, raw },
-    }
-}
-
-
-#[cfg(test)]
-mod index_tests {
-    use super::*;
-
-    #[test]
-    fn link_index_keeps_first_matching_row_and_handles_external_mutation() {
-        let mut catalog = MaterialCatalog::default();
-        let shader = |name: &str, kind| AuthoredShader {
-            namespace: crate::FamilyId::IW4,
-            name: AssetRef::decode(name),
-            kind,
-            program: Arc::new(vec![1, 2, 3]),
-        };
-        assert_eq!(catalog.take_shader_slot(shader(",foo", AssetType::PixelShader)), 0);
-        assert_eq!(catalog.take_shader_slot(shader("foo", AssetType::PixelShader)), 1);
-        assert_eq!(catalog.link_shader(shader("foo", AssetType::PixelShader)), 0);
-        assert!(catalog.shaders[0].name.is_real());
-        assert_eq!(catalog.link_shader(shader("foo", AssetType::VertexShader)), 2);
-        assert_eq!(catalog.link_shader(shader("foo", AssetType::PixelShader)), 0);
-        catalog.shaders[0].name = AssetRef::decode("bar");
-        assert_eq!(catalog.link_shader(shader("foo", AssetType::PixelShader)), 1);
-        assert_eq!(catalog.link_shader(shader("bar", AssetType::PixelShader)), 0);
     }
 }

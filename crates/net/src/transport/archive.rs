@@ -51,10 +51,6 @@ pub struct ArchivedFrame {
 }
 
 impl ArchivedFrame {
-    pub fn records(&self) -> usize {
-        self.snapshot.players.len()
-    }
-
     pub fn player_state_exists(&self, client: ClientId) -> bool {
         !self.no_player_state.contains(&client)
             && self.snapshot.players.iter().any(|(id, _)| *id == client)
@@ -95,27 +91,12 @@ impl ArchiveLookup {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct ArchiveMetrics {
-    pub archived: u64,
-
-    pub evicted: u64,
-
-    pub peak_ticks: usize,
-
-    pub peak_records: usize,
-
-    pub peak_bytes: usize,
-}
-
 #[derive(Clone, Debug, Default)]
 pub struct FrameArchive {
     /// `ArchiveBudget`'s bytes; none is `ARCHIVE_BYTE_BUDGET`.
     budget: Option<usize>,
     frames: VecDeque<ArchivedFrame>,
-    records: usize,
     bytes: usize,
-    metrics: ArchiveMetrics,
 }
 
 impl FrameArchive {
@@ -141,14 +122,9 @@ impl FrameArchive {
         {
             return false;
         }
-        self.records += frame.records();
         self.bytes += frame.bytes();
         self.frames.push_back(frame);
-        self.metrics.archived = self.metrics.archived.saturating_add(1);
         self.evict();
-        self.metrics.peak_ticks = self.metrics.peak_ticks.max(self.frames.len());
-        self.metrics.peak_records = self.metrics.peak_records.max(self.records);
-        self.metrics.peak_bytes = self.metrics.peak_bytes.max(self.bytes);
         true
     }
 
@@ -182,14 +158,8 @@ impl FrameArchive {
             let Some(oldest) = self.frames.pop_front() else {
                 break;
             };
-            self.records -= oldest.records();
             self.bytes -= oldest.bytes();
-            self.metrics.evicted = self.metrics.evicted.saturating_add(1);
         }
-    }
-
-    pub fn records(&self) -> usize {
-        self.records
     }
 
     pub fn bytes(&self) -> usize {
@@ -198,10 +168,6 @@ impl FrameArchive {
 
     pub fn is_empty(&self) -> bool {
         self.frames.is_empty()
-    }
-
-    pub fn metrics(&self) -> ArchiveMetrics {
-        self.metrics
     }
 
     pub fn oldest(&self) -> Option<&ArchivedFrame> {
@@ -258,7 +224,6 @@ impl FrameArchive {
 
     pub fn clear(&mut self) {
         self.frames.clear();
-        self.records = 0;
         self.bytes = 0;
     }
 }

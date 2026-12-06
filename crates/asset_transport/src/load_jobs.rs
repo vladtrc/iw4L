@@ -283,13 +283,6 @@ impl Job {
         }
     }
 
-    pub fn depends_on(self, other: Job) -> Self {
-        if let Some(id) = other.id() {
-            self.edit(|row| row.deps.push(id));
-        }
-        self
-    }
-
     pub fn namespace(self, namespace: &'static str) -> Self {
         self.edit(|row| row.namespace = Some(namespace));
         self

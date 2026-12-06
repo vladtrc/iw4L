@@ -36,12 +36,6 @@ pub struct WorldSmodelLighting {
     lighting_bits: Vec<u32>,
     warned_too_much: bool,
 
-    last_assigned: u32,
-    last_reused: u32,
-    last_evicted: u32,
-    last_failed: u32,
-
-    last_dirty: u32,
 
     pub spawn_lit_n: u32,
 
@@ -78,11 +72,7 @@ impl WorldSmodelLighting {
             used_frame_count: vec![0; entry_limit],
             lighting_bits: vec![0; smodel_lighting_bits_words(slot_count as u32)],
             warned_too_much: false,
-            last_assigned: 0,
-            last_reused: 0,
-            last_evicted: 0,
-            last_failed: 0,
-            last_dirty: 0,
+
             spawn_lit_n: 0,
             spawn_sample_without_technique: 0,
         }
@@ -106,29 +96,6 @@ impl WorldSmodelLighting {
     #[inline]
     pub fn frame_count(&self) -> i32 {
         self.counters.frame_count
-    }
-
-    #[inline]
-    pub fn last_census(&self) -> (u32, u32, u32, u32) {
-        (
-            self.last_assigned,
-            self.last_reused,
-            self.last_evicted,
-            self.last_failed,
-        )
-    }
-
-    #[inline]
-    pub fn last_dirty(&self) -> u32 {
-        self.last_dirty
-    }
-
-    pub fn last_assigned(&self) -> u32 {
-        self.last_assigned
-    }
-
-    pub fn last_failed(&self) -> u32 {
-        self.last_failed
     }
 
     #[inline]
@@ -178,7 +145,7 @@ pub fn update_smodel_lighting(
     let Some(lighting) = frontend.world_smodel_lighting.as_mut() else {
         return;
     };
-    lighting.last_dirty = 0;
+
     let Some(atlas) = scene_state.model_lighting_atlas.as_ref() else {
         return;
     };
@@ -233,9 +200,7 @@ pub fn update_smodel_lighting(
                 })
         });
     }
-    let mut assigned = 0u32;
-    let mut reused = 0u32;
-    let mut evicted = 0u32;
+
     let mut failed = 0u32;
     {
         let Ok((mut glob, handles)) = lighting.glob() else {
@@ -255,18 +220,18 @@ pub fn update_smodel_lighting(
             let outcome = glob.alloc_static_model_lighting(slot as u32, handles[slot]);
             match outcome {
                 SModelLightingAlloc::Reused { handle } => {
-                    reused += 1;
+
                     handles[slot] = handle;
                 }
                 SModelLightingAlloc::Assigned { handle } => {
-                    assigned += 1;
+
                     handles[slot] = handle;
                 }
                 SModelLightingAlloc::Evicted {
                     handle,
                     evicted_smodel_index,
                 } => {
-                    evicted += 1;
+
                     let displaced = usize::from(evicted_smodel_index);
                     handles[displaced] = 0;
                     handles[slot] = handle;
@@ -280,10 +245,6 @@ pub fn update_smodel_lighting(
         }
     }
 
-    lighting.last_assigned = assigned;
-    lighting.last_reused = reused;
-    lighting.last_evicted = evicted;
-    lighting.last_failed = failed;
 
     if failed > 0 && !lighting.warned_too_much {
         lighting.warned_too_much = true;
@@ -353,5 +314,4 @@ pub fn update_smodel_lighting(
         }
     }
 
-    lighting.last_dirty = dirty_slots.len() as u32;
 }

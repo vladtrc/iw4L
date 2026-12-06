@@ -31,7 +31,7 @@ fn technique_compile_vertex_types(
     (types, used)
 }
 
-fn compile_one_job(catalog: &RuntimeMaterialCatalog, job: CompileJob) -> PassOutcome {
+fn compile_one_job(catalog: &Arc<RuntimeMaterialCatalog>, job: CompileJob) -> PassOutcome {
     let Some(pass) =
         RuntimeProgramRegistry::catalog_pass(catalog, TechType(job.tech), job.set_i, job.pass_i)
     else {
@@ -50,6 +50,67 @@ fn compile_one_job(catalog: &RuntimeMaterialCatalog, job: CompileJob) -> PassOut
     }
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+enum CookedPortOutcome {
+    Missing,
+    Port(super::material_runtime::CookedProgramPort),
+    Refused(String),
+}
+
+fn cooked_ports_key(catalog: &RuntimeMaterialCatalog, unique: &[(CompileJob, u32)]) -> Option<String> {
+    let source = catalog.parts().source_key.as_ref()?;
+    let jobs = bincode::serialize(unique).ok()?;
+    let shader_schema = super::wgsl_disk_cache::WGSL_CACHE_FORMAT.to_le_bytes();
+    let uber = [u8::from(render_material::uber::uber_shaders_enabled())];
+    Some(asset_transport::cooked_vault::cooked_cas_key("compiled_ports_v1", &[source.as_bytes(), &shader_schema, &uber, &jobs]))
+}
+
+fn restore_cooked_ports(
+    key: &str,
+    catalog: &Arc<RuntimeMaterialCatalog>,
+    unique: &[(CompileJob, u32)],
+) -> Option<Vec<PassOutcome>> {
+    if asset_transport::iwpack::selected_pack_active() && !asset_transport::iwpack::selected_contains("compiled_ports", key) {
+        return None;
+    }
+    let bytes = asset_transport::cooked_bundle::MappedCache::open("compiled_ports", key)?;
+    let rows: Vec<CookedPortOutcome> = bincode::deserialize(&bytes).ok()?;
+    if rows.len() != unique.len() {
+        return None;
+    }
+    rows.into_iter().zip(unique).map(|(row, &(job, _))| {
+        Some(match row {
+            CookedPortOutcome::Missing => PassOutcome::Missing,
+            CookedPortOutcome::Refused(key) => PassOutcome::Refused {
+                tech: job.tech, vertex_type: job.vertex_type, key,
+            },
+            CookedPortOutcome::Port(row) => {
+                let pass = RuntimeProgramRegistry::catalog_pass(catalog, TechType(job.tech), job.set_i, job.pass_i)?;
+                PassOutcome::Port { tech: job.tech, port: Arc::new(row.restore(catalog, pass, job.vertex_type)?) }
+            }
+        })
+    }).collect()
+}
+
+fn record_cooked_ports(key: &str, outcomes: &[PassOutcome]) {
+    if !asset_transport::iwpack::recording() {
+        return;
+    }
+    let rows: Vec<_> = outcomes.iter().map(|outcome| match outcome {
+        PassOutcome::Missing => CookedPortOutcome::Missing,
+        PassOutcome::Port { port, .. } => CookedPortOutcome::Port(super::material_runtime::CookedProgramPort::capture(port)),
+        PassOutcome::Refused { key, .. } => CookedPortOutcome::Refused(key.clone()),
+    }).collect();
+    match bincode::serialize(&rows) {
+        Ok(bytes) => {
+            if let Err(error) = asset_transport::cache_put("compiled_ports", key, &bytes) {
+                diag::warn!(World, "compiled port cache store: {error}");
+            }
+        },
+        Err(error) => diag::warn!(World, "compiled port cache encode: {error}"),
+    }
+}
+
 /// Compile every job, in chunks, on the load pool.
 ///
 /// The pool's workers already exist and hold the process affinity; a thread
@@ -58,128 +119,6 @@ fn compile_one_job(catalog: &RuntimeMaterialCatalog, job: CompileJob) -> PassOut
 /// Indexed Rayon chunks preserve order even if work finishes out of order.
 /// The shared pool owns the workers, including when the coordinator is
 /// already running inside that pool.
-fn classify_shader_family(vname: &str, pname: &str) -> &'static str {
-    let v = vname.to_ascii_lowercase();
-    let p = pname.to_ascii_lowercase();
-    if v.contains("shadowmap") || p.contains("shadowmap") || v.contains("shadow_") {
-        "shadow_caster"
-    } else if v.contains("zprepass")
-        || v.contains("depth_prepass")
-        || p.contains("zprepass")
-        || p.contains("depth_prepass")
-        || v.contains("build_floatz")
-    {
-        "depth_prepass"
-    } else if p.starts_with("lm_") || v.starts_with("lm_") {
-        "lit_world_lm"
-    } else if p.starts_with("l_sm_")
-        || p.starts_with("l_hsm_")
-        || p.starts_with("l_r0")
-        || p.starts_with("l_b0")
-        || p.starts_with("l_t0")
-        || p.starts_with("l_spot")
-        || p.starts_with("l_point")
-        || p.starts_with("l_omni")
-    {
-        "lit_dynamic_l"
-    } else if p.starts_with("lp_") || v.starts_with("lp_") {
-        "lit_probe_lp"
-    } else if v.contains("effect") || p.contains("effect") || v.contains("particle") {
-        "fx_particle"
-    } else if v.contains("postfx") || p.contains("postfx") || v.contains("filter_") {
-        "postfx"
-    } else if v.contains("2d") || p.contains("2d") || v.contains("ui") {
-        "ui_2d"
-    } else if v.contains("sky") || p.contains("sky") {
-        "sky"
-    } else if v.contains("water") || p.contains("water") {
-        "water"
-    } else if v.contains("vertcol") || p.contains("vertcol") || v.contains("unlit") {
-        "unlit_vertcol"
-    } else {
-        "other"
-    }
-}
-
-fn log_shader_census(
-    catalog: &RuntimeMaterialCatalog,
-    unique: &[(CompileJob, u32)],
-    total_jobs: usize,
-) {
-    let mut by_pair: HashMap<(String, String), (u32, u32)> = HashMap::new();
-    let mut by_pair_vt: HashMap<(String, String, u8), (u32, u32)> = HashMap::new();
-    let mut by_family: BTreeMap<&'static str, (u32, u32)> = BTreeMap::new();
-    let mut by_vtype: BTreeMap<u8, (u32, u32)> = BTreeMap::new();
-    for &(job, count) in unique {
-        let Some(pass) = RuntimeProgramRegistry::catalog_pass(
-            catalog,
-            TechType(job.tech),
-            job.set_i,
-            job.pass_i,
-        ) else {
-            continue;
-        };
-        let Some(pair) = pass.shader_pair else {
-            continue;
-        };
-        let vname = catalog
-            .shader_program(pair.vertex)
-            .map(|p| p.name.as_str())
-            .unwrap_or("?");
-        let pname = catalog
-            .shader_program(pair.pixel)
-            .map(|p| p.name.as_str())
-            .unwrap_or("?");
-        let fam = classify_shader_family(vname, pname);
-        let e = by_family.entry(fam).or_default();
-        e.0 += 1;
-        e.1 += count;
-        let vt = by_vtype.entry(job.vertex_type).or_default();
-        vt.0 += 1;
-        vt.1 += count;
-        let ep = by_pair
-            .entry((vname.to_string(), pname.to_string()))
-            .or_default();
-        ep.0 += 1;
-        ep.1 += count;
-        let epv = by_pair_vt
-            .entry((vname.to_string(), pname.to_string(), job.vertex_type))
-            .or_default();
-        epv.0 += 1;
-        epv.1 += count;
-    }
-    diag::info!(
-        World,
-        "SHADER_CENSUS total_jobs={} unique_ports={} unique_vp_pairs={} unique_vp_vtype={}",
-        total_jobs,
-        unique.len(),
-        by_pair.len(),
-        by_pair_vt.len()
-    );
-    for (fam, (ports, jobs)) in &by_family {
-        diag::info!(
-            World,
-            "SHADER_CENSUS family={fam:<15} ports={ports:<5} ({:5.1}%) jobs={jobs:<6} ({:5.1}%)",
-            *ports as f64 * 100.0 / unique.len().max(1) as f64,
-            *jobs as f64 * 100.0 / total_jobs.max(1) as f64,
-        );
-    }
-    for (vt, (ports, jobs)) in &by_vtype {
-        diag::info!(
-            World,
-            "SHADER_CENSUS vtype={vt:<3} ports={ports:<5} jobs={jobs}"
-        );
-    }
-    let mut top: Vec<_> = by_pair.into_iter().collect();
-    top.sort_by(|a, b| b.1.0.cmp(&a.1.0).then_with(|| b.1.1.cmp(&a.1.1)));
-    for ((v, p), (ports, jobs)) in top.into_iter().take(25) {
-        diag::info!(
-            World,
-            "SHADER_CENSUS top_vp ports={ports:<4} jobs={jobs:<5} vs={v} ps={p}"
-        );
-    }
-}
-
 fn compile_jobs_parallel(
     catalog: Arc<RuntimeMaterialCatalog>,
     jobs: Vec<CompileJob>,
@@ -220,31 +159,40 @@ fn compile_jobs_parallel(
     let nthreads = assets::load_workers().clamp(1, unique.len());
     let chunk_len = unique.len().div_ceil(nthreads * 16);
 
-    if std::env::var_os("IW4L_SHADER_CENSUS").is_some() {
-        log_shader_census(&catalog, &unique, jobs.len());
-    }
-
-    use rayon::prelude::*;
-    let outcomes: Vec<_> = assets::load_pool()
-        .install(|| {
-            unique
-                .par_chunks(chunk_len)
-                .map(|chunk| {
-                    let mut out = Vec::with_capacity(chunk.len());
-                    for &(job, count) in chunk {
-                        out.push(compile_one_job(&catalog, job));
-                        progress.fetch_add(count, Ordering::Relaxed);
-                        if let Some(stage) = stage {
-                            stage.advance(u64::from(count));
+    let cache_key = cooked_ports_key(&catalog, &unique);
+    let outcomes = if let Some(outcomes) = cache_key.as_deref().and_then(|key| restore_cooked_ports(key, &catalog, &unique)) {
+        let count = jobs.len() as u32;
+        progress.fetch_add(count, Ordering::Relaxed);
+        if let Some(stage) = stage { stage.advance(u64::from(count)); }
+        diag::info!(World, "compiled ports: restored {} resident ABI/source rows", outcomes.len());
+        outcomes
+    } else {
+        use rayon::prelude::*;
+        let outcomes: Vec<_> = assets::load_pool()
+            .install(|| {
+                unique
+                    .par_chunks(chunk_len)
+                    .map(|chunk| {
+                        let mut out = Vec::with_capacity(chunk.len());
+                        for &(job, count) in chunk {
+                            out.push(compile_one_job(&catalog, job));
+                            progress.fetch_add(count, Ordering::Relaxed);
+                            if let Some(stage) = stage {
+                                stage.advance(u64::from(count));
+                            }
                         }
-                    }
-                    out
-                })
-                .collect::<Vec<_>>()
-        })
-        .into_iter()
-        .flatten()
-        .collect();
+                        out
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .into_iter()
+            .flatten()
+            .collect();
+        if let Some(key) = cache_key.as_deref() {
+            record_cooked_ports(key, &outcomes);
+        }
+        outcomes
+    };
     jobs.iter()
         .zip(indices)
         .map(|(job, index)| match outcomes[index].clone() {
@@ -315,7 +263,7 @@ fn log_catalog_generation(catalog: &RuntimeMaterialCatalog) {
     }
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
 struct CompileJob {
     tech: u8,
     vertex_type: u8,

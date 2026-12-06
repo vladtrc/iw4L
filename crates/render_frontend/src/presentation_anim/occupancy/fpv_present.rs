@@ -14,7 +14,7 @@ use crate::presentation_anim::anim::fpv::{
 };
 use crate::presentation_anim::anim::fpv_host::{FpvPoseGenerator, FpvPoseKind};
 use crate::presentation_anim::anim::fpv_prepared::{FpvOwnerInputs, FpvWeaponSlot, FpvWeaponTable, FpvWeaponView};
-use crate::presentation_anim::anim::fpv_rig::{BorrowedAnimation, PreparedFpvRig};
+use crate::presentation_anim::anim::fpv_rig::PreparedFpvRig;
 use crate::presentation_anim::anim::scene_submission::AnimDObjSceneSubmission;
 use crate::presentation_anim::anim::viewmodel_controller::ViewmodelController;
 use crate::presentation_anim::occupancy::third_person::presented_is_third_person;
@@ -54,21 +54,6 @@ pub use crate::presentation_anim::anim::fpv_host::{
 #[derive(Default)]
 pub struct SessionViewmodel(pub Option<SessionFpvMeshesHandles>);
 
-impl SessionViewmodel {
-    pub fn play_animation(
-        &mut self,
-        slot: usize,
-        clip: Arc<asset_anim::AnimClip>,
-    ) -> Result<(), &'static str> {
-        let session = self.0.as_mut().ok_or("no held viewmodel")?;
-        let rig = session
-            .active_rig
-            .as_ref()
-            .ok_or("held viewmodel is not ready")?;
-        BorrowedAnimation::start(&mut session.borrowed_animation, rig, slot, clip)
-    }
-}
-
 pub struct SessionFpvMeshesHandles {
     pub weapon_id: u32,
     pub parent_weapon: u32,
@@ -78,7 +63,6 @@ pub struct SessionFpvMeshesHandles {
     pub view: Arc<FpvWeaponView>,
     pub(crate) table: Arc<FpvWeaponTable>,
     pub fpv: EquippedFpv,
-    borrowed_animation: Option<BorrowedAnimation>,
     pub(crate) active_rig: Option<Arc<PreparedFpvRig>>,
     pub(crate) material_catalog: Arc<RuntimeMaterialCatalog>,
 }
@@ -344,7 +328,6 @@ pub fn spawn_pending_fpv(
         ),
         view,
         active_rig: None,
-        borrowed_animation: None,
         material_catalog: Arc::clone(table.material_catalog()),
     });
 
@@ -557,11 +540,6 @@ pub fn tick_fpv_viewmodel(
     // are the player's reload and handling sounds.
     let hidden =
         presented_is_third_person(presented, local.0, view.in_killcam(), settings.third_person);
-    if session.borrowed_animation.is_some()
-        && (view.in_killcam() || presented.alive_player(local.0).is_none())
-    {
-        session.borrowed_animation = None;
-    }
     if hidden && view.in_killcam() {
         product.kind = FpvPoseKind::Hide;
         return;
@@ -584,7 +562,6 @@ pub fn tick_fpv_viewmodel(
                 || ps.weapon_primary != session.parent_weapon
                 || script_viewmodel != session.script_viewmodel.as_deref())
         {
-            session.borrowed_animation = None;
             if let Some(table) = table {
                 match table.gun_index(weapon) {
                     Some(gun_index) if gun_index == session.fpv.gun_index => {
@@ -770,7 +747,6 @@ pub fn tick_fpv_viewmodel(
     let SessionFpvMeshesHandles {
         fpv: equipped,
         active_rig,
-        borrowed_animation,
         view: equipped_view,
         ..
     } = session;
@@ -798,7 +774,7 @@ pub fn tick_fpv_viewmodel(
         dual,
         dual_offset,
     }
-    .generate_with_animation(borrowed_animation);
+    .generate();
     if weapon_id != 0
         && (!notetracks.records.is_empty() || notetracks.discarded != 0)
         && let Some(snapshot) = presented.snapshot()

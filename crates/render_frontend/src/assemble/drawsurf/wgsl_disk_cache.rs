@@ -10,7 +10,7 @@ use d3d9_sm3::PassWgsl;
 use super::material_runtime::RuntimeShaderPair;
 
 // Bump when emitted WGSL changes as well as when the binary format changes.
-pub const WGSL_CACHE_FORMAT: u32 = 9;
+pub const WGSL_CACHE_FORMAT: u32 = 10;
 
 const MAGIC: &[u8; 8] = b"IWLWGSL\n";
 const HEADER_LEN: usize = MAGIC.len() + 7 * size_of::<u32>();
@@ -20,7 +20,6 @@ static MISS: AtomicU64 = AtomicU64::new(0);
 static IO_NS: AtomicU64 = AtomicU64::new(0);
 
 static PACK_LOADED: AtomicBool = AtomicBool::new(false);
-static PACK_DIRTY: AtomicBool = AtomicBool::new(false);
 struct PackContents {
     mapped: Option<Arc<CookedBundle>>,
     additions: HashMap<u64, CookedRows<u8>>,
@@ -63,25 +62,7 @@ fn ensure_pack_loaded() {
     }
     let started = std::time::Instant::now();
     let mapped = CookedBundle::open_cached("wgsl_bundle", "all", WGSL_CACHE_FORMAT).map(Arc::new);
-    let mut contents = PackContents { mapped, additions: HashMap::new() };
-    // One-time migration from the older single-blob pack.
-    if contents.mapped.is_none()
-        && let Some(blob) = asset_transport::cooked_vault::cooked_cas_get("wgsl_pack", WGSL_CACHE_FORMAT, "all")
-    {
-        if let Some((cnt_bytes, mut rest)) = blob.split_at_checked(4) {
-            let count = u32::from_le_bytes(cnt_bytes.try_into().unwrap()) as usize;
-            for _ in 0..count {
-                let Some((k_bytes, r1)) = rest.split_at_checked(8) else { break };
-                let Some((l_bytes, r2)) = r1.split_at_checked(4) else { break };
-                let len = u32::from_le_bytes(l_bytes.try_into().unwrap()) as usize;
-                let Some((v_bytes, r3)) = r2.split_at_checked(len) else { break };
-                let key = u64::from_le_bytes(k_bytes.try_into().unwrap());
-                contents.additions.insert(key, v_bytes.to_vec().into());
-                rest = r3;
-            }
-            PACK_DIRTY.store(true, Ordering::Release);
-        }
-    }
+    let contents = PackContents { mapped, additions: HashMap::new() };
     IO_NS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
     *guard = Some(contents);
     PACK_LOADED.store(true, Ordering::Release);
@@ -97,7 +78,7 @@ pub fn flush_and_release_pack() {
     };
     let mut guard = PACK_MAP.write().unwrap_or_else(|p| p.into_inner());
     if let Some(mut contents) = guard.take() {
-        let dirty = PACK_DIRTY.swap(false, Ordering::AcqRel) || !additions.is_empty();
+        let dirty = !additions.is_empty();
         contents.additions.extend(additions);
         if dirty {
             // No consolidated payload allocation: write borrowed mapped rows and
@@ -129,7 +110,6 @@ pub fn load(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8]) -> Option<
     let module = decode(bytes.clone())?;
     if let Ok(mut add) = PACK_ADDITIONS.lock() {
         add.push((hash, bytes));
-        PACK_DIRTY.store(true, Ordering::Release);
     }
     HIT.fetch_add(1, Ordering::Relaxed);
     Some(module)
@@ -142,7 +122,6 @@ pub fn store(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8], module: &
     let bytes: CookedRows<u8> = encode(module).into();
     if let Ok(mut add) = PACK_ADDITIONS.lock() {
         add.push((hash, bytes.clone()));
-        PACK_DIRTY.store(true, Ordering::Release);
     }
     let started = std::time::Instant::now();
     if let Err(error) = assets::cache_put("wgsl", &key, &bytes) {

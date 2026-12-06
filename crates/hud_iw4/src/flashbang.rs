@@ -90,7 +90,7 @@ pub fn shellshock_screen_alpha(now_ms: i32, saved_ms: i32, blend_ms: i32) -> Opt
     Some(libm::floorf(libm::fmaf(alpha, 255.0, 0.5)) as u8)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShellshockLookParms {
     pub affect: bool,
 
@@ -169,7 +169,7 @@ pub fn update_shellshock_look_control(
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShellshockSoundParms {
     pub affect: bool,
 
@@ -182,7 +182,7 @@ pub struct ShellshockSoundParms {
     pub abort_alias: String,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ShockParams {
     pub screen_type: i32,
 

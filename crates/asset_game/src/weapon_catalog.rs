@@ -52,7 +52,7 @@ fn mint_weapon_revision() -> u64 {
 }
 
 use asset_core::{
-    AssetEdge, AssetEdgeCensus, AssetEdgeReason, FpvMeshSpace, FxSpace, MaterialSpace,
+    AssetEdge, AssetEdgeReason, FpvMeshSpace, FxSpace, MaterialSpace,
     ProjectileModelSpace, TracerSpace, WorldWeaponSpace, XAnimSpace, ZoneOwner,
 };
 use asset_iw4::size::{WEAPON_ANIM_COUNT, weap_anim};
@@ -63,7 +63,7 @@ use fastfile_iw4::{
 use weapon_iw4::WEAPON_ANIM_SLOTS;
 use weapon_iw4::{WeaponIdleInputs, WeaponMovementOfsInputs};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponCamoModels {
     pub view: Vec<(u8, String)>,
     pub world: Vec<(u8, String)>,
@@ -180,7 +180,7 @@ struct CatalogWeapon {
     pub facts: WeaponBodyFacts,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponHudMaterialEdges {
     pub overlay: AssetEdge<MaterialSpace>,
     pub hud_icon: AssetEdge<MaterialSpace>,
@@ -188,7 +188,7 @@ pub struct WeaponHudMaterialEdges {
     pub kill_icon: AssetEdge<MaterialSpace>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponProjectileFx {
     pub trail: AssetEdge<FxSpace>,
     pub beacon: AssetEdge<FxSpace>,
@@ -218,7 +218,7 @@ pub struct WeaponDependencyGap {
     pub name: String,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub(crate) struct CombatFxSlots {
     closed: bool,
     view_flash: Option<Ptr>,
@@ -290,7 +290,7 @@ fn sound_alias_in_bank<'a>(
     (bound.policy().namespace == ns).then_some((ns, catalog.name_at(order)?))
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 struct WeaponRow {
     preparation: WeaponPreparationRecipe,
     name: String,
@@ -302,13 +302,21 @@ struct WeaponRow {
     namespace: crate::FamilyId,
 
     facts: WeaponBodyFacts,
+    #[serde(skip)]
     semantics: Option<crate::WeaponSemanticPolicy>,
+    #[serde(skip)]
     combat: Option<combat::WeaponCombatProjection>,
+    #[serde(skip)]
     fpv: Option<WeaponFpvFacts>,
+    #[serde(skip)]
     hud: Option<WeaponHudFacts>,
+    #[serde(skip)]
     events: Option<WeaponEventFacts>,
+    #[serde(skip)]
     world: Option<WeaponWorldFacts>,
+    #[serde(skip)]
     equipment: Option<weapon_iw4::EquipmentRuntimeFacts>,
+    #[serde(skip)]
     penetration: Option<weapon_iw4::BulletPenFacts>,
 
     gun_xmodel: Option<String>,
@@ -325,10 +333,13 @@ struct WeaponRow {
 
     attachment_view_model_edges: Vec<AssetEdge<FpvMeshSpace>>,
 
+    #[serde(skip)]
     fpv_soldiers: [Option<Result<crate::FpvHandsPresentation, String>>; 2],
 
+    #[serde(skip)]
     fpv_mount_plan: Option<Result<asset_model::FpvMountPlan, asset_model::FpvMountError>>,
 
+    #[serde(skip)]
     fpv_assemblies: [Option<Result<crate::FpvSideAssemblies, String>>; 2],
 
     clip_model: Option<String>,
@@ -340,6 +351,7 @@ struct WeaponRow {
     camo_models: WeaponCamoModels,
     skin_parent: Option<String>,
     material_camos: Arc<[crate::WeaponCamouflage]>,
+    #[serde(skip)]
     appearances: Arc<[appearance::PreparedWeaponAppearance]>,
 
     camo_view_edges: Vec<(u8, AssetEdge<FpvMeshSpace>)>,
@@ -361,18 +373,25 @@ struct WeaponRow {
     knife_xmodel: Option<String>,
     world_knife_xmodel: Option<String>,
 
+    #[serde(with = "fixed_anim_slots")]
     sz_xanims: [Option<String>; WEAPON_ANIM_SLOTS],
 
+    #[serde(with = "fixed_anim_slots")]
     sz_xanim_edges: [AssetEdge<XAnimSpace>; WEAPON_ANIM_SLOTS],
 
+    #[serde(with = "fixed_anim_slots")]
     sz_xanim_right_edges: [AssetEdge<XAnimSpace>; WEAPON_ANIM_SLOTS],
 
+    #[serde(with = "fixed_anim_slots")]
     sz_xanim_left_edges: [AssetEdge<XAnimSpace>; WEAPON_ANIM_SLOTS],
 
+    #[serde(skip)]
     notetrack_actions: HashMap<String, LinkedNotetrackAction>,
 
+    #[serde(with = "fixed_anim_slots")]
     sz_xanims_right: [Option<String>; WEAPON_ANIM_SLOTS],
 
+    #[serde(with = "fixed_anim_slots")]
     sz_xanims_left: [Option<String>; WEAPON_ANIM_SLOTS],
 
     hide_tags: Vec<String>,
@@ -539,15 +558,18 @@ struct ScriptViewmodel {
     tracks: Arc<crate::FpvClipTracks>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WeaponRegistry {
+    #[serde(skip)]
     script_viewmodels: Option<std::collections::BTreeMap<String, ScriptViewmodel>>,
     rows: Vec<WeaponRow>,
 
     world_catalog_identity: u64,
     fpv_catalog_identity: u64,
     family_tables: Arc<[(crate::FamilyId, crate::CapturedStringTable)]>,
+    #[serde(skip)]
     shared_ranks: std::sync::OnceLock<Result<crate::CapturedStringTable, &'static str>>,
+    #[serde(skip)]
     shared_icons: std::sync::OnceLock<Result<crate::CapturedStringTable, &'static str>>,
 
     attachments: WeaponAttachments,
@@ -563,7 +585,9 @@ pub struct WeaponRegistry {
     families: crate::WeaponFamilies,
     completion_names: Vec<String>,
 
+    #[serde(skip)]
     alternate_fpv: AlternateFpvCache,
+    #[serde(skip)]
     fpv_clip_tracks: Arc<crate::FpvClipTracks>,
 
     vehicle_turrets: HashMap<String, String>,
@@ -587,14 +611,7 @@ impl core::fmt::Display for UnknownWeaponName {
 
 impl std::error::Error for UnknownWeaponName {}
 
-#[derive(Clone, Debug)]
-pub struct T6Melee {
-    pub knife: String,
-    pub melee: String,
-    pub charge: Option<String>,
-}
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct WeaponBuild {
     registry: WeaponRegistry,
     combat_slots: Vec<CombatFxSlots>,
@@ -1391,5 +1408,15 @@ impl WeaponBuild {
         }
         self.registry.revision = mint_weapon_revision();
         refusals
+    }
+}
+
+
+mod fixed_anim_slots {
+    pub fn serialize<T: serde::Serialize, S: serde::Serializer, const N: usize>(value: &[T; N], s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(value.as_slice(), s)
+    }
+    pub fn deserialize<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>, const N: usize>(d: D) -> Result<[T; N], D::Error> {
+        <Vec<T> as serde::Deserialize>::deserialize(d)?.try_into().map_err(|_| serde::de::Error::custom("invalid animation slots"))
     }
 }

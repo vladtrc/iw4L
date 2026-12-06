@@ -8,6 +8,7 @@ mod load;
 mod stream;
 pub mod wire;
 pub mod zone;
+mod zone_struct;
 
 pub use wire::{Iw4WireFormat, WireAssetTable, WirePointer, WireTableError, read_wire_asset_table};
 

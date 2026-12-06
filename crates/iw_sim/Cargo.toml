@@ -3,14 +3,31 @@ name = "iw_sim"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "Boundary crate for the deterministic Simulation, GSC VM, and Gameplay layer (zero gpu/render dependencies)."
+description = "The funnel: UserCmd in, Snapshot out. The single simulation path shared by live play, prediction and replay."
 
 [dependencies]
-bots.workspace = true
-fx.workspace = true
-net.workspace = true
-replay.workspace = true
-sim.workspace = true
+serde.workspace = true
+bincode = "1.3.3"
+input_iw4.workspace = true
+indexmap = "2.14.0"
+asset_core.workspace = true
+structured_data_iw4.workspace = true
+sha2.workspace = true
+diag.workspace = true
+playerstate_iw4.workspace = true
+movement_iw4.workspace = true
+math_iw4.workspace = true
+trace_iw4.workspace = true
+clipmap_iw4.workspace = true
+gamemode_iw4.workspace = true
+hud_iw4.workspace = true
+weapon_iw4.workspace = true
+entity_iw4.workspace = true
+anim_iw4.workspace = true
+fx_iw4.workspace = true
+xmodel_runtime.workspace = true
+glam.workspace = true
+perf.workspace = true
 
 [lints]
 workspace = true

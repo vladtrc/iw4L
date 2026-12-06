@@ -13,16 +13,17 @@ cargo build --locked -p launcher --no-default-features --features iw5
 cargo xtask check-workspace --structure-only
 ```
 
-`extensions/{t5,t6,iw5}` contain small registration facades (`ext_<game>`).
-Their fastfile, zone, material, world, audio, gameplay and load subpackages
-are named `ext_<game>_<capability>`. T5 also has script. World owns model
-and animation conversion; load composes the family-specific loading path.
-`dxbc_sm5` is a shared shader-format package under `crates/`.
+`extensions/{t5,t6,iw5}` contain the registration facades and family-specific
+`fastfile`, `content`, `load` and `gameplay` packages. Each content crate
+combines native zone, materials, world, models, animation and audio conversion.
+T5 also owns its script adapter. Shared cooking facilities live in `iw_cook`;
+extensions depend on the core, not the other way around.
 
-Core packages cannot depend on extensions, and extensions cannot depend on
-other games' extensions. Lower capability packages cannot depend on their
-registration facade or load package. The workspace checker enforces these
-boundaries and refuses dependency paths outside the checkout.
+The main runtime packages are `iw_cook`, `iw_sim` and `iw_gpu`;
+the workspace retains the existing dependency aliases for consumers.
+Core packages cannot depend on family extensions. A family capability
+cannot depend on another family's extension or its own registration
+facade. `check-workspace` enforces the dependency and checkout boundaries.
 
 For a fork, select only the games needed at the launcher. A new game provides
 existing `game_family::GameFamily` contracts through its registration facade;

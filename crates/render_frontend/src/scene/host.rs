@@ -11,8 +11,6 @@ use crate::scene::{AddBModelArgs, AddBModelPose, AddDObjArgs, AddDObjPose, GfxSc
 #[derive(Default)]
 pub struct HostGfxScene {
     pub scene: GfxScene,
-
-    pub census_valid: bool,
 }
 
 #[derive(Default)]
@@ -100,7 +98,6 @@ pub fn clear_host_gfx_scene(
     spot: &mut SpotShadowSceneOccupancy,
 ) {
     scene.scene.clear();
-    scene.census_valid = true;
     skin_inputs.by_ent.clear();
     skin_inputs.pending.clear();
     skin_inputs.frame_bytes_used = 0;

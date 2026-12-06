@@ -909,6 +909,13 @@ fn prepare_streamed(
 ) -> Result<PcmBuffer, ClipError> {
     let iwd = iwd.ok_or(ClipError::Read)?;
     let rel = format!("{dir}/{name}");
+    let key = iwd.index(ns).and_then(|index| index.cooked_pcm_key(&rel, ns, PCM_CONVERSION_REVISION));
+    if let Some(key) = key.as_deref()
+        && let Some(pcm) = asset_transport::iwpack::selected_product("audio_stream", key)
+            .and_then(PcmBuffer::from_packed_pcm)
+    {
+        return Ok(pcm);
+    }
     let bytes: Vec<u8> = match iwd.read_sound(ns, &rel) {
         Some(Ok(bytes)) => bytes,
         Some(Err(e)) => {
@@ -924,5 +931,11 @@ fn prepare_streamed(
             return Err(ClipError::Read);
         }
     };
-    crate::pcm::native_decode::prepare_streamed(ns, &bytes).map_err(ClipError::from)
+    let pcm = crate::pcm::native_decode::prepare_streamed(ns, &bytes).map_err(ClipError::from)?;
+    if asset_transport::iwpack::recording() && let Some(key) = key.as_deref() {
+        if let Err(e) = asset_transport::cache_put_with("audio_stream", key, |out| pcm.write_packed_pcm(out)) {
+            diag::warn!(Audio, "iwpack stream {rel}: {e}");
+        }
+    }
+    Ok(pcm)
 }

@@ -54,7 +54,7 @@ pub const KILLCAM_EXIT_STEPS: [KillcamExitStep; 6] = [
     KillcamExitStep::FreeActiveFx,
 ];
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum KillCamMode {
     Mode0 = 0,

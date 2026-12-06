@@ -6,6 +6,7 @@ pub const POLICY: WeaponFamilyPolicy = WeaponFamilyPolicy {
     runtime: super::weapon_runtime::POLICY,
     tables: super::weapon_tables::POLICY,
     preparation: None,
+    capture_decode: None,
     attachment_hide_tags: None,
     configuration: super::weapon_catalog::configuration::compile,
     attachments: None,

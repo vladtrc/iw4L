@@ -39,52 +39,17 @@ impl SvcSound {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-struct PendingAlias {
-    client: ClientId,
-    stop: bool,
-    alias: String,
-}
-
 #[derive(Debug, Default)]
 pub struct PendingSvcSounds {
-    queued: Vec<PendingAlias>,
     indexed: Vec<(ClientId, SvcSound)>,
 
-    pub dropped_index_zero: u64,
-
     pub stranded: u64,
-
-    pub last_queued_alias: Option<String>,
-
-    pub last_index: u8,
-
-    pub last_dropped_alias: Option<String>,
 }
 
 impl PendingSvcSounds {
-    pub fn occupy_cs(&mut self, world: &mut sim::SimWorld) {
-        for cmd in self.queued.drain(..) {
-            let index = world.sound_alias_index(&cmd.alias);
-            if index == 0 {
-                self.dropped_index_zero = self.dropped_index_zero.saturating_add(1);
-                self.last_dropped_alias = Some(cmd.alias);
-                continue;
-            }
-            self.last_index = index;
-            let svc = if cmd.stop {
-                SvcSound::stop(index)
-            } else {
-                SvcSound::play(index)
-            };
-            self.indexed.push((cmd.client, svc));
-        }
-    }
-
     pub fn adopt_sounds(&mut self, effects: &[sim::PendingLocalSound]) {
         for sound in effects.iter().cloned() {
             if sound.alias_index == 0 {
-                self.dropped_index_zero = self.dropped_index_zero.saturating_add(1);
                 continue;
             }
             let svc = if sound.stop {
@@ -116,7 +81,7 @@ impl PendingSvcSounds {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.queued.is_empty() && self.indexed.is_empty()
+        self.indexed.is_empty()
     }
 }
 

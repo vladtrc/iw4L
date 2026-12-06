@@ -1,4 +1,4 @@
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PathNode {
     pub kind: u32,
     pub spawnflags: u16,
@@ -16,7 +16,7 @@ pub struct PathNode {
     pub links: Vec<PathLink>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PathLink {
     pub distance: f32,
     pub node: u16,

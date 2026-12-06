@@ -9,12 +9,14 @@ use crate::material_images::{ZoneUiImage, ZoneUiRgba};
 static NEXT_PUBLICATION: AtomicU64 = AtomicU64::new(1);
 type UiKey = (FamilyId, String);
 
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct UiImageBuild {
     images: HashMap<UiKey, String>,
     fallbacks: HashMap<UiKey, String>,
     zone: HashMap<UiKey, ZoneUiImage>,
+    #[serde(skip)]
     archives: HashMap<FamilyId, Arc<asset_transport::IwdIndex>>,
+    #[serde(skip)]
     archive_paths: HashMap<std::path::PathBuf, Arc<asset_transport::IwdIndex>>,
 }
 
@@ -182,5 +184,20 @@ impl UiImagePublication {
                 None
             }
         }
+    }
+}
+
+
+impl serde::Serialize for UiImagePublication {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&self.0.build, s)
+    }
+}
+impl<'de> serde::Deserialize<'de> for UiImagePublication {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let mut build = <UiImageBuild as serde::Deserialize>::deserialize(d)?;
+        let games = asset_transport::games_root().map_err(serde::de::Error::custom)?;
+        build.retain_archives(&games).map_err(serde::de::Error::custom)?;
+        Ok(build.publish())
     }
 }

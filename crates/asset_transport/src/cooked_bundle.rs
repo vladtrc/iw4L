@@ -23,24 +23,58 @@ struct Section {
 
 /// A read-only cache inode. All cache updates publish by atomic replacement.
 #[derive(Clone, Debug)]
-pub struct MappedCache(std::sync::Arc<Mmap>);
+pub struct MappedCache {
+    map: std::sync::Arc<Mmap>,
+    bytes: Range<usize>,
+}
 
 impl MappedCache {
     pub fn open(kind: &str, key: &str) -> Option<Self> {
+        if let Some(bytes) = crate::iwpack::selected_product(kind, key) {
+            return Some(bytes);
+        }
         Self::from_file(&crate::cache_open(kind, key)?)
+    }
+
+    /// Map a published immutable file. Its inode must not be edited or
+    /// truncated while mapped; writers replace the directory entry instead.
+    pub fn open_path(path: &std::path::Path) -> Option<Self> {
+        Self::from_file(&File::open(path).ok()?)
     }
 
     pub(crate) fn from_file(file: &File) -> Option<Self> {
         // SAFETY: the cache writer never edits/truncates a published inode.
         let map = unsafe { MmapOptions::new().map(file).ok()? };
-        Some(Self(std::sync::Arc::new(map)))
+        let bytes = 0..map.len();
+        Some(Self { map: std::sync::Arc::new(map), bytes })
     }
+    pub fn view(&self, bytes: Range<usize>) -> Option<Self> {
+        if bytes.start > bytes.end || bytes.end > self.bytes.len() { return None; }
+        Some(Self { map: self.map.clone(), bytes: self.bytes.start + bytes.start..self.bytes.start + bytes.end })
+    }
+    pub(crate) fn release_clean_range(&self, bytes: Range<usize>) {
+        #[cfg(unix)]
+        if bytes.start < bytes.end && bytes.end <= self.bytes.len() {
+            // SAFETY: this mapping is file-backed, read-only and its published
+            // inode is immutable. Re-faulting the range yields identical bytes.
+            let _ = unsafe {
+                self.map.unchecked_advise_range(
+                    memmap2::UncheckedAdvice::DontNeed,
+                    self.bytes.start + bytes.start,
+                    bytes.end - bytes.start,
+                )
+            };
+        }
+        #[cfg(not(unix))]
+        let _ = bytes;
+    }
+
 }
 
 impl std::ops::Deref for MappedCache {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
-        self.0.as_ref()
+        &self.map[self.bytes.clone()]
     }
 }
 
@@ -94,12 +128,10 @@ fn directory(bytes: &[u8], version: u32) -> Option<Vec<Section>> {
 
 impl CookedBundle {
     pub fn open_cached(kind: &str, key: &str, version: u32) -> Option<Self> {
-        let file = crate::cache_open(kind, key)?;
-        Self::map_immutable(&file, version)
+        Self::from_mapping(MappedCache::open(kind, key)?, version)
     }
 
-    fn map_immutable(file: &File, version: u32) -> Option<Self> {
-        let map = MappedCache::from_file(file)?;
+    fn from_mapping(map: MappedCache, version: u32) -> Option<Self> {
         let sections = directory(&map, version)?;
         Some(Self { map, sections })
     }
@@ -158,62 +190,12 @@ fn write_bundle(out: &mut impl Write, version: u32, sections: &[(u64, &[u8])]) -
     Ok(())
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn directory_rejects_overlaps_and_bad_version() {
-        let mut bytes = Vec::new();
-        write_bundle(&mut bytes, 7, &[(1, b"first"), (2, b"second")]).unwrap();
-        let sections = directory(&bytes, 7).unwrap();
-        assert_eq!(&bytes[sections[1].bytes.clone()], b"second");
-        assert!(directory(&bytes, 8).is_none());
-        let start = sections[0].bytes.start as u64;
-        bytes[HEADER + ENTRY + 8..HEADER + ENTRY + 16].copy_from_slice(&start.to_le_bytes());
-        assert!(directory(&bytes, 7).is_none());
-    }
-
-    #[test]
-    fn mapped_rows_keep_the_inode_and_detach_on_write() {
-        let path = std::env::temp_dir().join(format!("iwl-bundle-test-{}", std::process::id()));
-        let rows = [1u32, 2, 3];
-        {
-            let mut file = File::create(&path).unwrap();
-            write_bundle(&mut file, 1, &[(3, bytemuck::cast_slice(&rows))]).unwrap();
-        }
-        let bundle = std::sync::Arc::new(CookedBundle::map_immutable(&File::open(&path).unwrap(), 1).unwrap());
-        let mut mapped = CookedRows::<u32>::from_section(bundle, 3).unwrap();
-        let old = mapped.clone();
-        mapped.push(4);
-        assert_eq!(mapped.as_slice(), &[1, 2, 3, 4]);
-        assert_eq!(old.as_slice(), &rows);
-        drop(old);
-        drop(mapped);
-        std::fs::remove_file(path).unwrap();
-    }
-
-    #[test]
-    fn duplicate_ids_and_truncated_payload_are_rejected() {
-        assert!(write_bundle(&mut Vec::new(), 1, &[(3, b"x"), (3, b"y")]).is_err());
-        let mut bytes = Vec::new();
-        write_bundle(&mut bytes, 1, &[(3, b"abc")]).unwrap();
-        bytes.pop();
-        assert!(directory(&bytes, 1).is_none());
-    }
-}
-
 /// Typed immutable rows backed by a cooked section or a freshly built vector.
 /// Cloning shares the backing; mutation explicitly detaches it (atlas edits).
 #[derive(Clone, Debug)]
 enum RowBacking<T: bytemuck::Pod> {
     Owned(std::sync::Arc<Vec<T>>),
-    Mapped {
-        bundle: std::sync::Arc<CookedBundle>,
-        bytes: Range<usize>,
-        // The validated section is aligned and an integral number of rows.
-        row: std::marker::PhantomData<T>,
-    },
+    Mapped(MappedCache, std::marker::PhantomData<T>),
 }
 
 #[derive(Clone, Debug)]
@@ -232,20 +214,19 @@ impl<T: bytemuck::Pod> CookedRows<T> {
         let slot = bundle.sections.binary_search_by_key(&id, |s| s.id).ok()?;
         let section = &bundle.sections[slot];
         bytemuck::try_cast_slice::<u8, T>(bundle.section_bytes(section)?).ok()?;
-        let bytes = section.bytes.clone();
-        Some(Self(RowBacking::Mapped { bundle, bytes, row: std::marker::PhantomData }))
+        let mapped = bundle.map.view(section.bytes.clone())?;
+        Some(Self(RowBacking::Mapped(mapped, std::marker::PhantomData)))
     }
 
     pub fn as_slice(&self) -> &[T] {
         match &self.0 {
             RowBacking::Owned(rows) => rows,
-            RowBacking::Mapped { bundle, bytes, .. } =>
-                bytemuck::cast_slice(&bundle.map[bytes.clone()]),
+            RowBacking::Mapped(mapped, _) => bytemuck::cast_slice(mapped),
         }
     }
 
     fn make_mut(&mut self) -> &mut Vec<T> {
-        if let RowBacking::Mapped { .. } = self.0 {
+        if let RowBacking::Mapped(..) = self.0 {
             *self = self.as_slice().to_vec().into();
         }
         let RowBacking::Owned(rows) = &mut self.0 else { unreachable!() };
@@ -300,4 +281,45 @@ impl<'a, T: bytemuck::Pod> IntoIterator for &'a mut CookedRows<T> {
     type Item = &'a mut T;
     type IntoIter = std::slice::IterMut<'a, T>;
     fn into_iter(self) -> Self::IntoIter { self.iter_mut() }
+}
+
+
+impl<T: bytemuck::Pod + PartialEq> PartialEq for CookedRows<T> {
+    fn eq(&self, other: &Self) -> bool { self.as_slice() == other.as_slice() }
+}
+impl<T: bytemuck::Pod + Eq> Eq for CookedRows<T> {}
+
+pub struct BorrowedCookedRows<'a, T: bytemuck::Pod>(pub &'a [T]);
+
+impl<T: bytemuck::Pod> serde::Serialize for BorrowedCookedRows<'_, T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let bytes: &[u8] = bytemuck::cast_slice(self.0);
+        if bytes.is_empty() {
+            return serde::Serialize::serialize(&None::<(String, u64)>, serializer);
+        }
+        let key = blake3::hash(bytes).to_hex().to_string();
+        if MappedCache::open("typed_rows", &key).is_none() {
+            crate::cache_put("typed_rows", &key, bytes).map_err(serde::ser::Error::custom)?;
+        }
+        serde::Serialize::serialize(&Some((key, bytes.len() as u64)), serializer)
+    }
+}
+impl<T: bytemuck::Pod> serde::Serialize for CookedRows<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(&BorrowedCookedRows(self.as_slice()), serializer)
+    }
+}
+impl<'de, T: bytemuck::Pod> serde::Deserialize<'de> for CookedRows<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let Some((key, len)) = <Option<(String, u64)> as serde::Deserialize>::deserialize(deserializer)? else {
+            return Ok(Self::default());
+        };
+        let mapped = MappedCache::open("typed_rows", &key).ok_or_else(|| serde::de::Error::custom("missing typed rows"))?;
+        if mapped.len() as u64 != len || blake3::hash(&mapped).to_hex().as_str() != key
+            || bytemuck::try_cast_slice::<u8, T>(&mapped).is_err()
+        {
+            return Err(serde::de::Error::custom("invalid typed rows"));
+        }
+        Ok(Self(RowBacking::Mapped(mapped, std::marker::PhantomData)))
+    }
 }

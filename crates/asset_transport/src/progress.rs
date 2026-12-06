@@ -368,20 +368,6 @@ impl LoadLaneTiming {
             Some(StageOutcome::Failed) => " (failed)",
         }
     }
-
-    pub fn mem_suffix(&self) -> String {
-        fn one(name: &str, delta: Option<i64>) -> String {
-            match delta {
-                Some(delta) => format!(" {name}={:+.0}MiB", delta as f64 / (1024.0 * 1024.0)),
-                None => String::new(),
-            }
-        }
-        format!(
-            "{}{}",
-            one("rss", self.rss_delta),
-            one("heap", self.heap_delta)
-        )
-    }
 }
 
 /// The slot a handle writes into. Registered once at `begin`, so publishing
@@ -729,40 +715,6 @@ impl LoadProgress {
             .collect()
     }
 
-    pub fn timing_report(&self) -> Vec<String> {
-        let lanes = self.lane_timings();
-        let mut total = Duration::ZERO;
-        let mut rows = Vec::with_capacity(lanes.len() + 1);
-        for lane in &lanes {
-            total += lane.elapsed;
-            let items = match lane.total {
-                0 if lane.done == 0 => String::new(),
-                0 => format!(" items={}", lane.done),
-                whole => format!(" items={}/{whole}", lane.done),
-            };
-            let outcome = match lane.outcome {
-                Some(StageOutcome::Done) | None => String::new(),
-                Some(outcome) => format!(" {}", outcome.as_str()),
-            };
-            rows.push(format!(
-                "load stage: {} at=+{:.0}ms {:.1}ms{items}{}{outcome}{}",
-                lane.label,
-                lane.at.as_secs_f32() * 1000.0,
-                lane.elapsed.as_secs_f32() * 1000.0,
-                lane.mem_suffix(),
-                if lane.running { " (still running)" } else { "" },
-            ));
-        }
-        rows.push(format!(
-            "load stages: {} stages, {:.1}ms of stage wall time (parallel stages overlap){}",
-            rows.len(),
-            total.as_secs_f32() * 1000.0,
-            peak_resident_bytes().map_or(String::new(), |peak| {
-                format!(" rss_peak={:.0}MiB", mib(peak))
-            }),
-        ));
-        rows
-    }
 }
 
 /// A producer's write end of one stage.

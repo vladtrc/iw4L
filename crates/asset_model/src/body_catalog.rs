@@ -3,13 +3,13 @@ use std::collections::HashMap;
 use fastfile_iw4::{ScriptStrings, ZoneStream};
 
 use crate::asset_graph::{
-    AssetEdge, AssetEdgeCensus, capture_xmodel_material_slots, stamp_xmodel_material_edges,
+    AssetEdge, capture_xmodel_material_slots, stamp_xmodel_material_edges,
 };
 use crate::model_skel::{ModelSkel, capture_body_skel};
 use crate::soldiers::{SoldierKits, body_has_tp_attach_bones, is_body_model, soldier_kits};
 use asset_material::{MaterialCatalog, MaterialDefinitions};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BodyMeshEntry {
     pub skel: ModelSkel,
     pub namespace: asset_core::FamilyId,
@@ -61,16 +61,18 @@ impl BodyMeshEntry {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct BodyMeshCatalog {
     identity: u64,
     entries: HashMap<String, BodyMeshEntry>,
+    #[serde(skip)]
     kits_cache: std::sync::OnceLock<SoldierKits>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct BodyMeshBuild {
     catalog: BodyMeshCatalog,
+    #[serde(skip)]
     strings: ScriptStrings,
 }
 
@@ -199,67 +201,6 @@ impl BodyMeshCatalog {
                 .collect();
             soldier_kits(&names)
         })
-    }
-
-    pub fn report_lines(&self) -> Vec<String> {
-        let kits = self.kits();
-        let census = self.material_edge_census();
-        let mut lines = vec![format!(
-            "bodies: {} captured; materialHandles bound={} unresolved={} absent={}",
-            self.entries.len(),
-            census.bound,
-            census.unresolved,
-            census.absent,
-        )];
-        for (side, kit) in [
-            ("allies", kits.allies.as_ref()),
-            ("axis", kits.axis.as_ref()),
-        ] {
-            let Some(kit) = kit else {
-                continue;
-            };
-            if let Some(body) = self.entries.get(&kit.body) {
-                lines.push(format!(
-                    "bodies: {} bones={} verts={} (rigid={}, blend={}) [{side}]",
-                    kit.body,
-                    body.bone_count(),
-                    body.skel.positions.len(),
-                    body.skel.rigid_verts,
-                    body.skel.blend_verts,
-                ));
-            } else {
-                lines.push(format!("bodies: {} missing skel [{side}]", kit.body));
-            }
-            match &kit.head {
-                Some(head) => match self.entries.get(head) {
-                    Some(h) => lines.push(format!(
-                        "  head={} bones={} verts={}",
-                        head,
-                        h.bone_count(),
-                        h.skel.positions.len()
-                    )),
-                    None => lines.push(format!("  head={head} missing skel")),
-                },
-                None => lines.push("  head=(none)".into()),
-            }
-        }
-        if kits.allies.is_none() && kits.axis.is_none() && !self.entries.is_empty() {
-            lines.push(format!(
-                "bodies: {} captured models, no kit resolved",
-                self.entries.len()
-            ));
-        }
-        lines
-    }
-
-    pub fn material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for entry in self.entries.values() {
-            for edge in &entry.material_edges {
-                census.push(*edge);
-            }
-        }
-        census
     }
 
     pub fn material_unresolved_hints(&self) -> Vec<&str> {

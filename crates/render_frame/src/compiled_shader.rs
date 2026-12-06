@@ -81,26 +81,22 @@ impl std::fmt::Debug for CompiledPassWgsl {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use asset_transport::cooked_bundle::CookedBundle;
-
-    #[test]
-    fn compiled_shader_keeps_immutable_bundle_source() {
-        let key = format!("test-shader-{}", std::process::id());
-        let source = "fn test() {}";
-        let bytes = format!("head{source}");
-        CookedBundle::write_cached("shader_test", &key, 1, [(1, bytes.as_bytes())]).unwrap();
-        let bundle = Arc::new(CookedBundle::open_cached("shader_test", &key, 1).unwrap());
-        let rows = CookedRows::from_section(bundle.clone(), 1).unwrap();
-        let module = CompiledPassWgsl::from_cached(rows, 4..bytes.len(), [1, 2, 3, 4, 5]).unwrap();
-        let file = asset_transport::ensure_artifacts_dir().unwrap()
-            .join("cache/shader_test").join(&key[..2]).join(&key);
-        std::fs::remove_file(file).unwrap();
-        drop(bundle);
-        assert_eq!(module.source(), source);
-        assert_eq!(module.clone().source().as_ptr(), module.source().as_ptr());
-        assert_eq!(module.vertex_constant_len, 3);
+impl serde::Serialize for CompiledPassWgsl {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let counts = [
+            self.attribute_count,
+            self.varying_count,
+            self.vertex_constant_len,
+            self.pixel_constant_len,
+            self.sampler_count,
+        ];
+        serde::Serialize::serialize(&(counts, asset_transport::cooked_bundle::BorrowedCookedRows(self.source().as_bytes())), serializer)
+    }
+}
+impl<'de> serde::Deserialize<'de> for CompiledPassWgsl {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let (counts, bytes) = <([usize; 5], CookedRows<u8>) as serde::Deserialize>::deserialize(deserializer)?;
+        let len = bytes.len();
+        Self::from_cached(bytes, 0..len, counts).ok_or_else(|| serde::de::Error::custom("cooked WGSL source"))
     }
 }

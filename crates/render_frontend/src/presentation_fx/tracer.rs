@@ -152,15 +152,14 @@ impl TracerWorld {
             return Err(TracerSpawnSkip::NoDef);
         };
         combat.last_tracer_name = Some(def.name.clone());
-        combat.last_tracer_mat_edge = Some(def.material.edge_kind().to_owned());
-        combat.last_tracer_mat_index = def.material.bound_index().map(|i| i as i64);
+
         combat.last_tracer_material = def.present_name().map(str::to_owned);
         combat.last_tracer_bind = def
             .present_name()
             .map(|name| asset_game::material_bind_name(name).to_owned());
         combat.last_tracer_speed = Some(def.speed);
         combat.last_tracer_beam_length = Some(def.beam_length);
-        combat.last_tracer_draw_interval = Some(i64::from(def.draw_interval));
+
         match gate.should_spawn_pellet(segment.pellet, def.draw_interval) {
             Some(true) => {}
             Some(false) => return Err(TracerSpawnSkip::Interval),

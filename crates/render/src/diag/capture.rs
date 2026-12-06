@@ -48,7 +48,7 @@ impl CaptureRequest {
         let path = std::env::var_os("IW4L_SCREENSHOT")?;
         Some(CaptureRequest {
             path: PathBuf::from(path),
-            exit_after_capture: false,
+            exit_after_capture: frame::visual_golden::tick_limit().is_some(),
             any_screen: false,
         })
     }
@@ -65,6 +65,8 @@ pub struct CaptureFrameFacts {
     pub submitted_batches: u32,
 
     pub g0_world: u32,
+    pub pipeline_not_ready: u32,
+    pub shader_decode_errors: Option<u32>,
 }
 
 impl CaptureFrameFacts {
@@ -230,7 +232,8 @@ impl CaptureQueue {
 
     fn publish(&mut self, state: &CaptureState) {
         self.pending_paths.clear();
-        self.pending_paths.extend(state.pending.iter().map(|p| p.request.path.clone()));
+        self.pending_paths
+            .extend(state.pending.iter().map(|p| p.request.path.clone()));
         self.settled = state.settled_frames >= CAPTURE_SETTLE_FRAMES;
         self.writing = state.writing;
     }
@@ -304,15 +307,50 @@ fn capture_readiness(
         has_world: frame.in_match(),
         submitted_batches,
         g0_world,
+        pipeline_not_ready: working.pipeline_not_ready,
+        shader_decode_errors: frontend.material_generation.shader_decode_errors,
     };
-    let pipelines_ready =
-        !facts.has_world || (working.hits > 0 && working.pipeline_not_ready == 0);
+    let pipelines_ready = !facts.has_world || (working.hits > 0 && working.pipeline_not_ready == 0);
     (facts, pipelines_ready)
+}
+
+#[derive(Default)]
+struct GoldenHealth {
+    visible_frames: u64,
+    pipeline_not_ready: u32,
+    decode_errors: Option<u32>,
+    unknown_decode: bool,
+}
+impl GoldenHealth {
+    fn observe(&mut self, facts: CaptureFrameFacts) {
+        if !facts.has_world || !facts.content_up() {
+            return;
+        }
+        self.visible_frames += 1;
+        self.pipeline_not_ready = self.pipeline_not_ready.max(facts.pipeline_not_ready);
+        match facts.shader_decode_errors {
+            Some(errors) => self.decode_errors = Some(self.decode_errors.unwrap_or(0).max(errors)),
+            None => self.unknown_decode = true,
+        }
+    }
+    fn report(&self) {
+        let decode = self
+            .decode_errors
+            .filter(|_| !self.unknown_decode)
+            .map_or_else(|| "unknown".into(), |n| n.to_string());
+        diag::info!(
+            Launch,
+            "visual-golden summary: visible_frames={} pipeline_not_ready={} decode_errors={decode}",
+            self.visible_frames,
+            self.pipeline_not_ready
+        );
+    }
 }
 
 #[derive(Default)]
 pub struct CaptureRuntime {
     enabled: bool,
+    golden: Option<GoldenHealth>,
     state: CaptureState,
 }
 
@@ -320,6 +358,9 @@ impl CaptureRuntime {
     pub fn new(enabled: bool) -> Self {
         Self {
             enabled,
+            golden: std::env::var_os("IW4L_VISUAL_GOLDEN")
+                .is_some_and(|v| v == "1")
+                .then(GoldenHealth::default),
             ..Default::default()
         }
     }
@@ -330,15 +371,21 @@ impl CaptureRuntime {
         frontend: &RenderFrontendState,
         render: &mut RenderState,
         loading_overlay: bool,
+        authority_tick: u32,
     ) {
         if !self.enabled {
             return;
         }
         let requests = render.capture_requests.clone();
         let (facts, pipelines_ready) = capture_readiness(frame, frontend, render, loading_overlay);
+        if let Some(golden) = &mut self.golden {
+            golden.observe(facts);
+        }
         let state = &mut self.state;
         state.accept(&mut render.capture_queue);
-        state.settled_frames = if facts.content_up() && pipelines_ready {
+        let tick_ready =
+            frame::visual_golden::tick_limit().is_none_or(|tick| authority_tick == tick);
+        state.settled_frames = if facts.content_up() && pipelines_ready && tick_ready {
             state.settled_frames.saturating_add(1)
         } else {
             0
@@ -363,6 +410,9 @@ impl CaptureRuntime {
         if !self.enabled {
             return;
         }
+        if let Some(golden) = self.golden.take() {
+            golden.report();
+        }
         self.state.accept(&mut render.capture_queue);
         self.state.collect_writes();
         report_unwritten_captures(&mut self.state);
@@ -370,7 +420,11 @@ impl CaptureRuntime {
     }
 }
 
-fn take_ready_capture(requests: &NativeCaptureRequests, queue: &mut CaptureState, facts: CaptureFrameFacts) {
+fn take_ready_capture(
+    requests: &NativeCaptureRequests,
+    queue: &mut CaptureState,
+    facts: CaptureFrameFacts,
+) {
     let settled_frames = queue.settled_frames;
     let Some(front) = queue.pending.front_mut() else {
         return;
@@ -418,6 +472,17 @@ fn take_ready_capture(requests: &NativeCaptureRequests, queue: &mut CaptureState
                 settled_frames,
                 waited
             );
+            if facts.has_world && !ready.request.any_screen {
+                diag::info!(
+                    Launch,
+                    "visual-golden: path={} pipeline_not_ready={} decode_errors={}",
+                    path.display(),
+                    facts.pipeline_not_ready,
+                    facts
+                        .shader_decode_errors
+                        .map_or_else(|| "unknown".into(), |n| n.to_string())
+                );
+            }
             queue.writing += 1;
             arm_write_drain_at_exit();
             let writes = queue.writes.clone();

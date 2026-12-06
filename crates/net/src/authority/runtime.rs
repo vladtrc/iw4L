@@ -113,6 +113,7 @@ impl AuthorityLoadHold {
 
 pub fn authority_should_tick(frame: &FrameState, net: &NetState) -> bool {
     frame.role.runs_authority()
+        && frame::visual_golden::tick_limit().is_none_or(|limit| net.authority_clock.tick < limit)
         && net
             .authority_world
             .as_ref()
@@ -261,7 +262,6 @@ pub(crate) fn step_authority(frame: &mut FrameState, net: &mut NetState) {
     let Some(world) = net.authority_world.as_mut() else {
         return;
     };
-    net.pending_svc_sounds.occupy_cs(&mut world.0);
     let Some(input) = net.pending_authority_input.0.take() else {
         return;
     };

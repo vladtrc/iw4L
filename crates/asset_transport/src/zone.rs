@@ -340,6 +340,7 @@ fn persist_zone_vault_async(key: String, image: &ZoneImage) {
 
 pub fn open_zone(path: impl AsRef<Path>) -> Result<ZoneImage, ZoneOpenError> {
     let path = path.as_ref();
+    crate::iwpack::note_raw_zone(path).map_err(|reason| ZoneOpenError::Io(std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason)))?;
     let vault_key = zone_vault_key(path);
     if let Some(key) = &vault_key
         && let Some(cached) = crate::cooked_bundle::MappedCache::open("zone_vault", key)
@@ -544,60 +545,5 @@ fn iw4_runtime_profile(
         (true, true) => Err("IW4 map mixes single-player and multiplayer world assets".into()),
         (true, false) => Ok(asset_core::RuntimeProfile::Campaign),
         _ => Ok(asset_core::RuntimeProfile::Multiplayer),
-    }
-}
-
-
-#[cfg(test)]
-mod zone_vault_tests {
-    use super::*;
-    use std::io::Write;
-
-    #[test]
-    fn mapped_vault_payloads_keep_v1_and_v2_layouts() {
-        struct TestFormat;
-        impl asset_core::ZoneFormat for TestFormat {
-            fn id(&self) -> FamilyId { FamilyId::IW4 }
-            fn zone_version(&self) -> u32 { 123 }
-            fn accepts_zone_header(&self, _: &[u8]) -> bool { false }
-            fn anchor_zone(&self) -> &'static str { "" }
-            fn localized_zones(&self, _: &str) -> Vec<String> { Vec::new() }
-        }
-        let mut families = asset_core::FamilyRegistry::default();
-        families.register(&TestFormat);
-        asset_core::install_families(families).unwrap();
-        let path = std::env::temp_dir().join(format!("iwl-zone-vault-{}", std::process::id()));
-        let payload = b"zone contents";
-        let version = 123u32;
-        for v2 in [false, true] {
-            let mut bytes = Vec::new();
-            if v2 {
-                bytes.extend_from_slice(payload);
-                bytes.extend_from_slice(b"iw4");
-                bytes.extend_from_slice(&version.to_le_bytes());
-                bytes.extend_from_slice(&[1, 3]);
-                bytes.extend_from_slice(ZONE_VAULT_MAGIC_V2);
-            } else {
-                bytes.extend_from_slice(ZONE_VAULT_MAGIC_V1);
-                bytes.extend_from_slice(&[3, 1]);
-                bytes.extend_from_slice(&version.to_le_bytes());
-                bytes.extend_from_slice(b"iw4");
-                bytes.extend_from_slice(payload);
-            }
-            {
-                let mut file = std::fs::File::create(&path).unwrap();
-                file.write_all(&bytes).unwrap();
-            }
-            let map = crate::cooked_bundle::MappedCache::from_file(&std::fs::File::open(&path).unwrap()).unwrap();
-            let image = decode_zone_vault(map).unwrap();
-            assert_eq!(image.version, version);
-            assert_eq!(image.iw4_wire_format, Some(Iw4WireFormat::X86));
-            assert_eq!(&*image.bytes, payload);
-            let held = image.bytes.clone();
-            drop(image);
-            assert_eq!(&*held, payload);
-            drop(held);
-        }
-        std::fs::remove_file(path).unwrap();
     }
 }

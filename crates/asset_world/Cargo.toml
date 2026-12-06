@@ -22,7 +22,8 @@ weapon_iw4.workspace = true
 bcdec_rs.workspace = true
 xmodel_runtime.workspace = true
 glam = { workspace = true, features = ["serde"] }
-bytemuck = "1"
+bytemuck = { version = "1", features = ["derive"] }
+blake3 = "=1.8.5"
 wgpu-types.workspace = true
 
 [lints]

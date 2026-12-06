@@ -531,7 +531,7 @@ pub fn lower_pass_to_wgsl_with_exit_clip(
             .push_str("@group(2) @binding(0) var<uniform> sm3_clip_planes: array<vec4<f32>, 7>;\n");
     }
     source.push_str("struct Sm3ConstantArena { c: array<vec4<f32>> }\n");
-    source.push_str("@group(0) @binding(0) var<storage, read> sm3_constants: Sm3ConstantArena;\n");
+    source.push_str("@group(0) @binding(0) var<storage, read> sm3_constants: Sm3ConstantArena;\n@group(0) @binding(1) var<storage, read> sm3_material_slots: array<u32>;\n");
     if vertex_plan.uses_relative_float {
         emit_vs_relative_const_loader(&mut source, vertex_constant_len);
     }
@@ -1058,9 +1058,7 @@ fn emit_texture_slot_prologue(
             })?;
         writeln!(
             wgsl,
-            "    let sm3_slot_s{register} = bitcast<vec4<u32>>(sm3_constants.c[{arena_base} + {}u]).{};",
-            slot_row_base + slot / 4,
-            component_name((slot % 4) as u8)
+            "    let sm3_slot_s{register} = sm3_material_slots[bitcast<u32>(sm3_constants.c[{arena_base} + {slot_row_base}u].x) + {slot}u];"
         )
         .unwrap();
     }

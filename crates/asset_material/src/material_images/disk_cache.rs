@@ -87,10 +87,38 @@ fn decode_mapped_mips(bytes: MappedCache, max_dim: u32, key: &str) -> Option<Dec
     Some(mips)
 }
 
+const COOKED_TAIL_DIM: u32 = 128;
+
+fn record_cooked_tail(key: &str, full: &MappedCache) {
+    if !asset_transport::iwpack::recording() {
+        return;
+    }
+    let Some(tail) = decode_mapped_mips(full.clone(), COOKED_TAIL_DIM, key) else {
+        return;
+    };
+    if tail.high_mip_cache_key().is_none() {
+        return;
+    }
+    if MappedCache::open("mip_tail", key).is_some() {
+        return;
+    }
+    let _flight = crate::cache_flight("mip_tail", key);
+    if MappedCache::open("mip_tail", key).is_none()
+        && let Err(error) = asset_transport::cache_put_with("mip_tail", key, |file| encode_cache(&tail, file))
+    {
+        diag::warn!(Zone, "mip tail store {key}: {error}");
+    }
+}
+
 fn read_cached_mips_tail(key: &str, max_dim: u32) -> Option<DecodedMips> {
+    if max_dim == COOKED_TAIL_DIM && asset_transport::iwpack::selected_contains("mip_tail", key) {
+        let mut mips = decode_mapped_mips(MappedCache::open("mip_tail", key)?, 0, key)?;
+        mips.set_high_mip_cache_key(Arc::from(key));
+        return Some(mips);
+    }
     let bytes = MappedCache::open("mips", key)?;
-    let mips = decode_mapped_mips(bytes, max_dim, key)?;
-    Some(mips)
+    record_cooked_tail(key, &bytes);
+    decode_mapped_mips(bytes, max_dim, key)
 }
 
 pub(crate) fn load_full_mips_by_key(key: &str) -> Option<DecodedMips> {
@@ -132,8 +160,7 @@ pub(super) fn load_or_decode_mips(
         }
     };
     if stored_ok && max_dim > 0 {
-        Ok(MappedCache::open("mips", &key)
-            .and_then(|bytes| decode_mapped_mips(bytes, max_dim, &key))
+        Ok(read_cached_mips_tail(&key, max_dim)
             .unwrap_or_else(|| mips.slice_tail(max_dim, Arc::from(key))))
     } else {
         Ok(mips)

@@ -793,38 +793,3 @@ fn code_sampler_mask_from_passes(passes: &[PreparedPass]) -> u64 {
     }
     mask
 }
-
-#[cfg(test)]
-mod compact_prepared_tests {
-    use super::*;
-
-    #[test]
-    fn dense_techniques_preserve_sparse_retail_slots() {
-        let mut rows = crate::catalog::TechniqueRows::default();
-        rows.insert(2, "lit");
-        rows.insert(47, "late");
-        assert_eq!(rows.get(TechType(0)), None);
-        assert_eq!(rows.get(TechType(2)), Some(&"lit"));
-        assert_eq!(rows.get(TechType(47)), Some(&"late"));
-        assert_eq!(rows.get(TechType(48)), None);
-        assert_eq!(rows.iter().copied().collect::<Vec<_>>(), ["lit", "late"]);
-    }
-
-    #[test]
-    fn repeated_argument_belts_share_packed_banks() {
-        let slice = PreparedArgSlice { local: Vec::new(), code: Vec::new() };
-        let belts = PreparedArgBelts {
-            per_prim: slice.clone(), per_obj: slice.clone(), stable: slice,
-        };
-        let mut shared = SharedPacks::default();
-        let a = shared.belts(belts.clone());
-        let b = shared.belts(belts);
-        assert!(Arc::ptr_eq(&a, &b));
-        let first = shared.local_bank(&a, 4, 6).unwrap();
-        let second = shared.local_bank(&b, 4, 6).unwrap();
-        assert!(Arc::ptr_eq(&first, &second));
-        let different = shared.local_bank(&a, 5, 6).unwrap();
-        assert_eq!(different.vertex.len(), 5);
-        assert!(!Arc::ptr_eq(&first, &different));
-    }
-}

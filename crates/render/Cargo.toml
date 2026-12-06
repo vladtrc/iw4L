@@ -6,6 +6,7 @@ license.workspace = true
 description = "Snapshot to pixels: scene, viewmodel, effects. No game logic."
 
 [dependencies]
+asset_core.workspace = true
 glam.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 diag.workspace = true

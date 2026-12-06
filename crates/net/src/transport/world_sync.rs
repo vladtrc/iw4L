@@ -1,4 +1,3 @@
-use super::wire::WireError;
 use super::world_object_wire::{self, PairDelta, WorldObjectChange, WorldObjectUpdate};
 use sim::{Tick, WorldObjectSnapshot};
 use std::collections::btree_map::Entry;
@@ -61,10 +60,6 @@ impl WorldObjectSyncDecoder {
         self.state.clone()
     }
 
-    pub fn apply_wire(&mut self, wire: &[u8]) -> Result<WorldObjectSnapshot, WireError> {
-        let update = world_object_wire::decode_sync(wire)?;
-        Ok(self.apply(update))
-    }
 }
 
 fn apply_pair_delta<K: Copy + Ord, V: Copy>(table: &mut Vec<(K, V)>, delta: &PairDelta<K, V>) {

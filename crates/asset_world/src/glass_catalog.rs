@@ -11,14 +11,20 @@ use fx_iw4::{
 use crate::ClipCollision;
 
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FxGlassReset {
+    #[serde(with = "glass_rows")]
     pub init_piece_states: Vec<[u8; FX_GLASS_INIT_PIECE_STATE]>,
+    #[serde(with = "glass_rows")]
     pub init_geo_data: Vec<[u8; FX_GLASS_GEOMETRY_DATA]>,
+    #[serde(with = "glass_rows")]
     pub piece_places: Vec<[u8; FX_GLASS_PIECE_PLACE]>,
+    #[serde(with = "glass_rows")]
     pub piece_states: Vec<[u8; FX_GLASS_PIECE_STATE]>,
+    #[serde(with = "glass_rows")]
     pub geo_data: Vec<[u8; FX_GLASS_GEOMETRY_DATA]>,
 
+    #[serde(with = "glass_rows")]
     pub defs: Vec<[u8; FX_GLASS_DEF]>,
 
     pub namespace: asset_material::FamilyId,
@@ -79,15 +85,6 @@ impl FxGlassReset {
         self.def_material_edges
             .get(def_index)
             .map(|(intact, broken)| if shattered { *broken } else { *intact })
-    }
-
-    pub fn material_edge_census(&self) -> crate::AssetEdgeCensus {
-        let mut census = crate::AssetEdgeCensus::default();
-        for (intact, shattered) in &self.def_material_edges {
-            census.push(*intact);
-            census.push(*shattered);
-        }
-        census
     }
 
     pub fn geo_start(&self, piece: usize) -> Option<u16> {
@@ -322,5 +319,18 @@ fn cstr_field(s: &ZoneStream<'_>, parent: Ptr, field: usize) -> Option<String> {
             .filter(|n| !n.is_empty())
             .map(str::to_owned),
         _ => None,
+    }
+}
+
+
+mod glass_rows {
+    use asset_transport::cooked_bundle::{BorrowedCookedRows, CookedRows};
+    pub fn serialize<S: serde::Serializer, const N: usize>(rows: &Vec<[u8; N]>, s: S) -> Result<S::Ok, S::Error>
+    where [u8; N]: bytemuck::Pod {
+        serde::Serialize::serialize(&BorrowedCookedRows(rows), s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>, const N: usize>(d: D) -> Result<Vec<[u8; N]>, D::Error>
+    where [u8; N]: bytemuck::Pod {
+        Ok(<CookedRows<[u8; N]> as serde::Deserialize>::deserialize(d)?.to_vec())
     }
 }

@@ -7,7 +7,7 @@ pub const DYNENT_DRAW_MODEL: usize = 0;
 
 pub const DYNENT_DRAW_BRUSH: usize = 1;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DynEntType {
     Invalid,
     Clutter,
@@ -36,7 +36,7 @@ impl DynEntType {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum DynEntDrawType {
     Model,
     Brush,
@@ -75,7 +75,7 @@ pub fn dyn_ent_props(ty: DynEntType) -> Option<DynEntProps> {
     RETAIL_DYN_ENT_PROPS.get(ty.as_u8() as usize).copied()
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OwnedPhysPreset {
     pub name: String,
 
@@ -136,7 +136,7 @@ impl PhysPresetCatalog {
     }
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DynEntDef {
     pub world: asset_core::atlas::WorldId,
     pub draw_type: DynEntDrawType,
@@ -159,7 +159,7 @@ pub struct DynEntDef {
     pub contents: i32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct DynEntCatalog {
     pub models: Vec<DynEntDef>,
     pub brushes: Vec<DynEntDef>,

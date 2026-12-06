@@ -6,6 +6,8 @@ license.workspace = true
 description = "XModel, skeleton, mesh, lighting, FPV, body, and projectile products."
 
 [dependencies]
+bytemuck = { version = "1", features = ["derive"] }
+serde.workspace = true
 asset_core.workspace = true
 asset_transport.workspace = true
 asset_material.workspace = true

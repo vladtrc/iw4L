@@ -30,46 +30,6 @@ fn hist_u8(values: impl IntoIterator<Item = u8>) -> String {
     format!("n={n} zero={zero} {{{body}}}")
 }
 
-fn top_census_cause(causes: &std::collections::BTreeMap<String, u32>) -> Option<String> {
-    ranked_census_cause(causes, 0)
-}
-
-fn ranked_census_cause(
-    causes: &std::collections::BTreeMap<String, u32>,
-    index: usize,
-) -> Option<String> {
-    let mut ranked: Vec<(&String, &u32)> = causes.iter().collect();
-    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-    ranked
-        .get(index)
-        .map(|(cause, count)| format!("{cause}:{count}"))
-}
-
-fn census_key_is_ifc(key: &str) -> bool {
-    key.contains("UnknownOpcode(0x29)")
-        || key.contains("UnbalancedControlFlow")
-        || key.contains("Ifc")
-}
-
-fn census_ifc_n(causes: &std::collections::BTreeMap<String, u32>) -> u32 {
-    causes
-        .iter()
-        .filter(|(key, _)| census_key_is_ifc(key))
-        .map(|(_, count)| *count)
-        .sum()
-}
-
-fn top_unknown_opcode(causes: &std::collections::BTreeMap<String, u32>) -> Option<String> {
-    let mut ranked: Vec<(&String, &u32)> = causes
-        .iter()
-        .filter(|(key, _)| key.starts_with("UnknownOpcode"))
-        .collect();
-    ranked.sort_by(|a, b| b.1.cmp(a.1).then(a.0.cmp(b.0)));
-    ranked
-        .first()
-        .map(|(cause, count)| format!("{cause}:{count}"))
-}
-
 const SPAWN_FRAME_BUDGET: std::time::Duration = std::time::Duration::from_millis(40);
 
 pub const LENS_VIEW_SIGNATURE: (TextureFormat, u32) = (TextureFormat::Rgba8Unorm, 1);
@@ -392,16 +352,6 @@ pub fn spawn_world(
         let job = &mut *job;
         if !job.admit.armed() {
             job.admit.arm(&mut job.compile, progress.as_ref());
-            scene.exact_world_refuse = top_census_cause(&job.compile.world_causes);
-            scene.exact_world_cause2 = ranked_census_cause(&job.compile.world_causes, 1);
-            scene.exact_packed_refuse = top_census_cause(&job.compile.packed_causes);
-            scene.exact_pos_tex_refuse = top_census_cause(&job.compile.pos_tex_causes);
-            scene.exact_ifc_n = Some(i64::from(
-                census_ifc_n(&job.compile.world_causes)
-                    .saturating_add(census_ifc_n(&job.compile.packed_causes)),
-            ));
-            scene.exact_opcode = top_unknown_opcode(&job.compile.world_causes)
-                .or_else(|| top_unknown_opcode(&job.compile.packed_causes));
             job.last_work_ms = frame_started.elapsed().as_secs_f32() * 1000.0;
             diag::info!(
                 World,
@@ -418,13 +368,21 @@ pub fn spawn_world(
             .release_compiled_shader_sources();
         diag::info!(
             World,
-            "material admission: released shader bytecode capacity={released} bytes"
+            "material admission: detached shader bytecode capacity={released} bytes"
         );
+        let shader_decode_errors = [
+            &job.compile.world_causes, &job.compile.packed_causes,
+            &job.compile.pos_tex_causes, &job.compile.postfx_causes,
+        ].into_iter().map(|causes| {
+            causes.get("Decode").copied().unwrap_or(0)
+                .saturating_add(causes.get("Abi/InvalidProgram").copied().unwrap_or(0))
+        }).fold(0u32, u32::saturating_add);
         job.compile = Default::default();
         let generation = crate::assemble::drawsurf::admit_material_generation(
             scene.runtime_material_catalog.clone(),
             programs,
             profile.map_or(Default::default(), |profile| profile.0),
+            shader_decode_errors,
         );
         let tess_value = crate::scene::TessMaterials::new(
             std::sync::Arc::clone(&generation.catalog),

@@ -16,9 +16,6 @@ iw5 = ["dep:ext_iw5"]
 glam.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 gilrs = "0.11.2"
-iw_cook.workspace = true
-iw_sim.workspace = true
-iw_gpu.workspace = true
 render_frame.workspace = true
 async-task.workspace = true
 futures-lite.workspace = true

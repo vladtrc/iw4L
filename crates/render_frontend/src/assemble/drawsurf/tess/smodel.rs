@@ -60,17 +60,11 @@ pub struct SmodelPlacement {
 #[derive(Clone, Debug, Default)]
 pub struct SmodelGpuPlan {
     pub packed_vertices: asset_world::PackedVertexPayload,
-
-    pub packed_match_surfaces: u32,
-
     pub packed_skip_surfaces: u32,
-
-    pub packed_skip_first: Option<String>,
 
     pub materials: Vec<SmodelPassMaterial>,
     pub meshes: Vec<SmodelMeshSurfaces>,
 
-    pub material_state_flags: std::collections::HashMap<assets::MaterialIndex, u8>,
     pub placements: Vec<SmodelPlacement>,
     pub lighting_sh: Arc<Vec<Option<[[f32; 4]; 3]>>>,
 
@@ -390,9 +384,7 @@ pub fn pack_smodel_meshes(
         mesh_collision.push(collision_row);
     }
     packed_ok = packed_ok && packed.len() == vertices.len() && !packed.is_empty();
-    plan.packed_match_surfaces = match_surfaces;
     plan.packed_skip_surfaces = skip_surfaces;
-    plan.packed_skip_first = skip_first.clone();
     plan.packed_vertices = if packed_ok {
         asset_world::PackedVertexPayload::Iw4(packed)
     } else if vertices.is_empty() {
@@ -532,18 +524,6 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
         copy_slots.len(),
         copy_meshes.iter().flatten().count(),
     );
-
-    for material in plan
-        .meshes
-        .iter()
-        .flat_map(|mesh| mesh.surfaces_by_lod.iter().flatten())
-        .filter_map(|(_, material)| *material)
-    {
-        if let Some(derived) = scene.runtime_material_catalog.derived(material) {
-            plan.material_state_flags
-                .insert(material, derived.state_flags);
-        }
-    }
 
     plan.authored_placement_indices.resize(slot_count, None);
     let (exact, _, probes) = job.tess_image_handles();

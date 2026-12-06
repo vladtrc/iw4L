@@ -181,8 +181,7 @@ impl SoldierHead {
             .pose
             .as_ref()
             .ok_or("soldier head pose missing")?;
-        let tag = if family == FamilyId::new("t5") {
-            // T5 MP heads share named bones with the body and its headgear.
+        let tag = if asset_model::model_family(family).is_some_and(|policy| policy.head_shared_bones) {
             ""
         } else {
             xmodel_runtime::tp_head_attach_tag(&body.skel.bone_names)

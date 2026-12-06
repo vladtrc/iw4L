@@ -3,6 +3,7 @@ pub mod cooked_vault;
 pub mod cooked_bundle;
 pub mod discover;
 pub mod iwd;
+pub mod iwpack;
 pub mod load_jobs;
 pub mod namespace_trees;
 pub mod progress;

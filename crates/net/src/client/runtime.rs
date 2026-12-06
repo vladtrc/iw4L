@@ -522,6 +522,10 @@ pub fn advance_cg_frame_clock(frame: &FrameState, net: &mut NetState) {
     } else if frame.role == RuntimeRole::Client {
         net.frame_clock
             .advance_remote(frame.time.delta_secs(), net.game_active.0, server_time);
+    } else if frame::visual_golden::tick_limit().is_some() && net.game_active.0 {
+        if let Some(server) = server_time {
+            net.frame_clock.assign_server_time(server.ms());
+        }
     } else {
         net.frame_clock
             .advance_listen(frame.time.delta_secs(), net.game_active.0, server_time);
@@ -1883,11 +1887,6 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
         net.present_local_census = PresentLocalCensus {
             choice: Some("no_next"),
             snapshot_delta_time: None,
-            predicted_delta_time: net
-                .client_prediction
-                .0
-                .predicted_local()
-                .map(|ps| ps.delta_time),
         };
         return;
     }
@@ -1895,11 +1894,6 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
         net.present_local_census = PresentLocalCensus {
             choice: Some("no_next"),
             snapshot_delta_time: None,
-            predicted_delta_time: net
-                .client_prediction
-                .0
-                .predicted_local()
-                .map(|ps| ps.delta_time),
         };
         return;
     };
@@ -2015,7 +2009,6 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
             PresentedSnapshot::presentation_local_choice_unarmed(snapshot_local)
         }),
         snapshot_delta_time: snapshot_local.map(|ps| ps.delta_time),
-        predicted_delta_time: predicted_ps.as_ref().map(|ps| ps.delta_time),
     };
     let mut predicted = match interpolated {
         Some(interpolated) if role != RuntimeRole::Replay => {

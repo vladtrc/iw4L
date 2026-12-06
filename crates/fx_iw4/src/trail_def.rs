@@ -11,7 +11,7 @@ pub struct FxTrailDef {
     pub inds: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FxTrailVertex {
     pub pos: [f32; 2],
     pub normal: [f32; 2],

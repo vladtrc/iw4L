@@ -344,7 +344,7 @@ pub(crate) fn meshes_from_blended(
 pub struct SkinLayout {
     pub surfaces: Vec<SkinSurfaceLayout>,
     pub dest_vertex_n: usize,
-    pub indices: std::sync::Arc<[u32]>,
+    pub indices: asset_transport::cooked_bundle::CookedRows<u32>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -368,7 +368,7 @@ pub fn build_skin_layout(
         return Some(SkinLayout {
             surfaces: Vec::new(),
             dest_vertex_n: skel.packed_vertices.len(),
-            indices: std::sync::Arc::clone(&skel.indices),
+            indices: skel.indices.clone(),
         });
     }
     if skel.surface_index_ranges.len() != surface_count {

@@ -1,6 +1,6 @@
 use asset_core::{AssetEdge, FxSpace, TracerSpace};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponCombatFx {
     pub view_flash: AssetEdge<FxSpace>,
     pub view_flash_hint: Option<String>,

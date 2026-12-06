@@ -8,24 +8,15 @@ quinn-proto = { git = "https://github.com/quinn-rs/quinn", rev = "f650e0f213b01e
 resolver = "3"
 members = [
     "extensions/iw5/load",
+    "extensions/iw5/content",
     "extensions/iw5/gameplay",
-    "extensions/iw5/audio",
-    "extensions/iw5/world",
-    "extensions/iw5/material",
-    "extensions/iw5/zone",
     "extensions/t6/load",
+    "extensions/t6/content",
     "extensions/t6/gameplay",
-    "extensions/t6/audio",
-    "extensions/t6/world",
-    "extensions/t6/material",
-    "extensions/t6/zone",
     "extensions/t5/load",
-    "extensions/t5/script",
+    "extensions/t5/content",
     "extensions/t5/gameplay",
-    "extensions/t5/audio",
-    "extensions/t5/world",
-    "extensions/t5/material",
-    "extensions/t5/zone",
+    "extensions/t5/script",
     "crates/anim_iw4",
     "crates/asset_anim",
     "crates/asset_audio",
@@ -36,7 +27,6 @@ members = [
     "crates/asset_model",
     "crates/asset_transport",
     "crates/asset_world",
-    "crates/assets",
     "crates/bink",
     "crates/audio",
     "crates/bots",
@@ -72,12 +62,10 @@ members = [
     "crates/render",
     "crates/render_frame",
     "crates/render_frontend",
-    "crates/render_gpu",
     "crates/gpu_core",
     "crates/render_material",
     "crates/replay",
     "crates/session",
-    "crates/sim",
     "crates/structured_data_iw4",
     "crates/theater",
     "crates/trace_iw4",
@@ -113,25 +101,16 @@ dbg_macro = "warn"
 todo = "warn"
 
 [workspace.dependencies]
+ext_iw5_content = { path = "extensions/iw5/content" }
 ext_iw5_load = { path = "extensions/iw5/load" }
 ext_iw5_gameplay = { path = "extensions/iw5/gameplay" }
-ext_iw5_audio = { path = "extensions/iw5/audio" }
-ext_iw5_world = { path = "extensions/iw5/world" }
-ext_iw5_material = { path = "extensions/iw5/material" }
-ext_iw5_zone = { path = "extensions/iw5/zone" }
+ext_t6_content = { path = "extensions/t6/content" }
 ext_t6_load = { path = "extensions/t6/load" }
 ext_t6_gameplay = { path = "extensions/t6/gameplay" }
-ext_t6_audio = { path = "extensions/t6/audio" }
-ext_t6_world = { path = "extensions/t6/world" }
-ext_t6_material = { path = "extensions/t6/material" }
-ext_t6_zone = { path = "extensions/t6/zone" }
+ext_t5_content = { path = "extensions/t5/content" }
 ext_t5_load = { path = "extensions/t5/load" }
-ext_t5_script = { path = "extensions/t5/script" }
 ext_t5_gameplay = { path = "extensions/t5/gameplay" }
-ext_t5_audio = { path = "extensions/t5/audio" }
-ext_t5_world = { path = "extensions/t5/world" }
-ext_t5_material = { path = "extensions/t5/material" }
-ext_t5_zone = { path = "extensions/t5/zone" }
+ext_t5_script = { path = "extensions/t5/script" }
 anim_iw4 = { path = "crates/anim_iw4" }
 asset_anim = { path = "crates/asset_anim" }
 asset_audio = { path = "crates/asset_audio" }
@@ -142,7 +121,7 @@ asset_material = { path = "crates/asset_material" }
 asset_model = { path = "crates/asset_model" }
 asset_transport = { path = "crates/asset_transport" }
 asset_world = { path = "crates/asset_world" }
-assets = { path = "crates/assets" }
+assets = { package = "iw_cook", path = "crates/iw_cook" }
 async-lock = "3"
 audio = { path = "crates/audio" }
 bink = { path = "crates/bink" }
@@ -182,9 +161,6 @@ hud = { path = "crates/hud" }
 hud_iw4 = { path = "crates/hud_iw4" }
 input_iw4 = { path = "crates/input_iw4" }
 ext_iw5 = { path = "extensions/iw5" }
-iw_cook = { path = "crates/iw_cook" }
-iw_gpu = { path = "crates/iw_gpu" }
-iw_sim = { path = "crates/iw_sim" }
 lighting_iw4 = { path = "crates/lighting_iw4" }
 lzokay-native = "0.1"
 master_protocol = { path = "crates/master_protocol" }
@@ -197,14 +173,14 @@ png = "0.18"
 render = { path = "crates/render" }
 render_frame = { path = "crates/render_frame" }
 render_frontend = { path = "crates/render_frontend" }
-render_gpu = { path = "crates/render_gpu" }
+render_gpu = { package = "iw_gpu", path = "crates/iw_gpu" }
 render_material = { path = "crates/render_material" }
 replay = { path = "crates/replay" }
-serde = { features = ["derive"], version = "1" }
+serde = { features = ["derive", "rc"], version = "1" }
 serde_json = "1"
 session = { path = "crates/session" }
 sha2 = "0.10"
-sim = { path = "crates/sim" }
+sim = { package = "iw_sim", path = "crates/iw_sim" }
 structured_data_iw4 = { path = "crates/structured_data_iw4" }
 ext_t5 = { path = "extensions/t5" }
 ext_t6 = { path = "extensions/t6" }

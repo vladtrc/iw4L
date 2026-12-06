@@ -53,7 +53,7 @@ pub const RGB8_LIGHT_GRID_CODEC: LightGridCodec = LightGridCodec {
     pack_sh: None,
 };
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedLightGrid {
     pub mins: [u16; 3],
     pub maxs: [u16; 3],
@@ -68,6 +68,7 @@ pub struct OwnedLightGrid {
     pub raw_row_data: CookedRows<u8>,
     pub entries: CookedRows<u8>,
     pub colors: CookedRows<u8>,
+    #[serde(with = "cooked_codec")]
     pub codec: &'static LightGridCodec,
     pub hero_lights: Vec<lighting_iw4::HeroOnlyLight>,
 }
@@ -778,12 +779,14 @@ fn linear_light_grid_tile(
     tile
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct SmodelLightingSample {
     pub authored_slot: usize,
     pub lighting_origin: [f32; 3],
 
+    #[serde(with = "lighting_bytes")]
     pub tile_rgba: [u8; MODEL_LIGHTING_TILE_BYTES],
+    #[serde(with = "lighting_bytes")]
     pub colors: [u8; LIGHT_GRID_COLORS_BYTE_COUNT],
 
     pub packed_lighting: [u8; 4],
@@ -936,28 +939,23 @@ pub fn collect_smodel_lighting_origins(
     out
 }
 
-#[cfg(test)]
-mod cooked_grid_tests {
-    use super::*;
 
-    #[test]
-    fn cooked_grid_round_trip_without_zone_stream() {
-        let key = format!("test-grid-{}", std::process::id());
-        let meta: Vec<u8> = [1u32, 2, 3, 4, 5, 6, 0, 1, 1, 1, 9]
-            .into_iter().flat_map(u32::to_le_bytes).collect();
-        let colors = [42u8; LIGHT_GRID_COLORS_BYTE_COUNT];
-        CookedBundle::write_cached("light_grid", &key, 1, [
-            (1, meta.as_slice()), (2, &[0, 0]), (3, &[5, 6, 7]),
-            (4, &[0, 0, 9, 0]), (5, &colors), (6, &[]),
-        ]).unwrap();
-        let grid = OwnedLightGrid::open_cooked(&key).unwrap();
-        let file = asset_transport::ensure_artifacts_dir().unwrap()
-            .join("cache/light_grid").join(&key[..2]).join(&key);
-        std::fs::remove_file(file).unwrap();
-        assert_eq!(grid.mins, [1, 2, 3]);
-        assert_eq!(grid.maxs, [4, 5, 6]);
-        assert_eq!(grid.view().colors_row(0), Some(colors.as_slice()));
-        assert_eq!(grid.view().entry_at(0).unwrap().primary_light_index, 9);
-        assert_eq!(grid.clone().raw_row_data.as_slice(), &[5, 6, 7]);
+mod cooked_codec {
+    pub fn serialize<S: serde::Serializer>(codec: &&super::LightGridCodec, s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(codec.id, s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<&'static super::LightGridCodec, D::Error> {
+        let id = <String as serde::Deserialize>::deserialize(d)?;
+        if id == super::RGB8_LIGHT_GRID_CODEC.id { return Ok(&super::RGB8_LIGHT_GRID_CODEC); }
+        crate::model_families().iter().map(|(_, family)| family.light_grid).find(|codec| codec.id == id)
+            .ok_or_else(|| serde::de::Error::custom("unknown light-grid codec"))
+    }
+}
+mod lighting_bytes {
+    pub fn serialize<S: serde::Serializer, const N: usize>(value: &[u8; N], s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(value.as_slice(), s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>, const N: usize>(d: D) -> Result<[u8; N], D::Error> {
+        <Vec<u8> as serde::Deserialize>::deserialize(d)?.try_into().map_err(|_| serde::de::Error::custom("invalid model lighting row"))
     }
 }

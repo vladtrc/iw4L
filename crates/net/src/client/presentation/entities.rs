@@ -72,38 +72,6 @@ pub struct PredictedProjectileEntry {
     pub motion: ProjectileMotion,
 }
 
-#[derive(Debug, Default, Clone)]
-pub struct CEntityBirthCensus {
-    pub authority_births: u32,
-    pub client_births: u32,
-    pub client_applies: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum CEntitySyncArm {
-    Authority,
-    Client,
-}
-
-impl CEntityBirthCensus {
-    fn note_birth(&mut self, arm: CEntitySyncArm) {
-        match arm {
-            CEntitySyncArm::Authority => {
-                self.authority_births = self.authority_births.saturating_add(1);
-            }
-            CEntitySyncArm::Client => {
-                self.client_births = self.client_births.saturating_add(1);
-            }
-        }
-    }
-
-    fn note_apply(&mut self, arm: CEntitySyncArm) {
-        if arm == CEntitySyncArm::Client {
-            self.client_applies = self.client_applies.saturating_add(1);
-        }
-    }
-}
-
 #[derive(Debug)]
 pub struct CEntitySlots {
     slots: Vec<Option<CEntityEntry>>,
@@ -274,13 +242,11 @@ pub fn sync_client_entities(net: &mut NetState) {
     let next_owned = selected.or_else(|| net.last_adopted.next_snap.clone());
     sync_snapshot(
         &mut net.centity_slots,
-        &mut net.centity_birth_census,
         &mut net.dispatched_events,
         is_atlas,
         next_owned.as_deref(),
         pair_ready,
         archived.then_some(local),
-        CEntitySyncArm::Client,
         true,
     );
 }
@@ -289,13 +255,11 @@ pub(crate) fn sync_authority_entities(net: &mut NetState) {
     let is_atlas = net.client_level.content.atlas().is_some();
     sync_snapshot(
         &mut net.centity_slots,
-        &mut net.centity_birth_census,
         &mut net.dispatched_events,
         is_atlas,
         net.server_tick.0.as_ref().map(|tick| &tick.snapshot),
         false,
         None,
-        CEntitySyncArm::Authority,
         false,
     );
 }
@@ -341,16 +305,13 @@ fn replicated_entity_occupies(es: &entity_iw4::EntityState) -> bool {
         || es.e_type == entity_iw4::ET_PLAYER
 }
 
-#[allow(clippy::too_many_arguments)]
 fn sync_snapshot(
     slots: &mut CEntitySlots,
-    census: &mut CEntityBirthCensus,
     dispatched: &mut DispatchedEntityEvents,
     is_atlas: bool,
     snapshot: Option<&sim::Snapshot>,
     pair_ready: bool,
     seated_viewer: Option<ClientId>,
-    arm: CEntitySyncArm,
     match_predicted: bool,
 ) {
     let players = snapshot
@@ -452,7 +413,6 @@ fn sync_snapshot(
             apply_existing(&mut entry.runtime, next_state, at_time_ms, is_atlas);
             entry.predicted_item = predicted_item_for_state(next_state, snapshot);
             entry.projectile_motion = projectile_motion_for_state(next_state, snapshot);
-            census.note_apply(arm);
             continue;
         }
         if let Some(mut stale) = slots.slots[index].take() {
@@ -520,7 +480,6 @@ fn sync_snapshot(
             predicted_item,
             projectile_motion,
         });
-        census.note_birth(arm);
     }
 
     for index in 0..slots.slots.len() {

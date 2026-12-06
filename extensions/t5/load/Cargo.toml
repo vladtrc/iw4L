@@ -15,12 +15,9 @@ asset_transport.workspace = true
 asset_world.workspace = true
 assets.workspace = true
 clipmap_iw4.workspace = true
-ext_t5_audio.workspace = true
+ext_t5_content.workspace = true
 ext_t5_fastfile.workspace = true
 ext_t5_gameplay.workspace = true
-ext_t5_material.workspace = true
-ext_t5_world.workspace = true
-ext_t5_zone.workspace = true
 weapon_iw4.workspace = true
 xmodel_runtime.workspace = true
 

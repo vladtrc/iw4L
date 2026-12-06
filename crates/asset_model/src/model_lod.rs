@@ -1,5 +1,5 @@
 /// Authored LOD data. Selection semantics belong to the owning family.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelLodSelector {
     pub family: asset_core::FamilyId,
     pub lod_start: u8,

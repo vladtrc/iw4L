@@ -9,6 +9,9 @@ pub struct MaterialDrawInputs {
 }
 
 pub trait MaterialCompiler: Send + Sync {
+    fn vertex_layout(&self) -> render_material::VertexLayout {
+        render_material::IW4_VERTEX_LAYOUT
+    }
     fn alternate_techset_name(&self, name: &str) -> String {
         name.to_owned()
     }

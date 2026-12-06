@@ -52,6 +52,7 @@ pub use ui::{UiLayer, UiLayers};
 pub mod clock;
 
 pub mod clock_bridge;
+pub mod visual_golden;
 
 pub mod collections;
 

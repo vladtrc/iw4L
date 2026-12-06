@@ -1,0 +1,31 @@
+[package]
+name = "ext_t6_content"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anim_iw4.workspace = true
+asset_anim.workspace = true
+asset_audio.workspace = true
+asset_core.workspace = true
+asset_iw4.workspace = true
+asset_material.workspace = true
+asset_model.workspace = true
+asset_transport.workspace = true
+asset_world.workspace = true
+clipmap_iw4.workspace = true
+d3d9_sm3.workspace = true
+dpvs_iw4.workspace = true
+dxbc_sm5.workspace = true
+ext_t6_fastfile.workspace = true
+fastfile_iw4.workspace = true
+flate2.workspace = true
+glam.workspace = true
+lighting_iw4.workspace = true
+lzokay-native.workspace = true
+render_material.workspace = true
+xmodel_runtime.workspace = true
+
+[lints]
+workspace = true

@@ -7,7 +7,7 @@ pub const EVENT_RING_LEN: i32 = 4;
 
 pub const LOCAL_SOUND_ENTITY: i32 = 0x7ff;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(transparent)]
 pub struct EntityEventKind(pub i32);
 

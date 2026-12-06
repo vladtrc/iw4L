@@ -516,7 +516,7 @@ fn invoke_processor(
     sql_text: Option<&str>,
 ) -> Result<Table, String> {
     let mut command = Command::new(processor);
-    command.arg("query").arg("-f");
+    command.arg("query").args(["--format", "csv", "-f"]);
     if let Some(path) = sql_file {
         command.arg(path).arg(trace);
         command.stdout(Stdio::piped()).stderr(Stdio::piped());

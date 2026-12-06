@@ -6,6 +6,8 @@ license.workspace = true
 description = "Retained draw construction, visibility, and scene occupancy."
 
 [dependencies]
+serde.workspace = true
+bincode = "1.3.3"
 wgpu = { version = "30", default-features = false, features = ["std"] }
 asset_anim.workspace = true
 serde_json.workspace = true

@@ -179,19 +179,6 @@ impl WeaponCatalog {
         }
     }
 
-    pub fn hud_material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for entry in &self.entries {
-            census.push(entry.reticle.center_edge);
-            census.push(entry.reticle.side_edge);
-            census.push(entry.hud_material_edges.overlay);
-            census.push(entry.hud_material_edges.hud_icon);
-            census.push(entry.hud_material_edges.pickup_icon);
-            census.push(entry.hud_material_edges.kill_icon);
-        }
-        census
-    }
-
     pub fn resolve_projectile_fx_edges(&mut self, fx: &crate::FxCatalog) {
         let ns = self
             .capture_ns
@@ -219,16 +206,6 @@ impl WeaponCatalog {
                 &mut entry.proj_ignition,
             );
         }
-    }
-
-    pub fn projectile_fx_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for entry in &self.entries {
-            for edge in entry.projectile_fx.edges() {
-                census.push(edge);
-            }
-        }
-        census
     }
 
     pub fn resolve_projectile_impact_fx(&mut self, table: &crate::OwnedFxImpactTable) {
@@ -260,24 +237,6 @@ impl WeaponCatalog {
 
     pub fn is_empty(&self) -> bool {
         self.entries.is_empty()
-    }
-
-    pub fn tracer_type_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for entry in &self.entries {
-            census.push(entry.combat_fx.tracer);
-        }
-        census
-    }
-
-    pub fn combat_fx_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for entry in &self.entries {
-            for edge in entry.combat_fx.edges() {
-                census.push(edge);
-            }
-        }
-        census
     }
 
     pub fn projectile_model_hints(&self) -> HashSet<asset_model::ProjectileMeshKey> {

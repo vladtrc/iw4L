@@ -7,7 +7,7 @@ use fx_iw4::{
     FX_PARTICLE_CLOUD_VERTS_PER_CELL, FX_PARTICLE_SPARK_INDICES_PER_CELL,
     FX_PARTICLE_SPARK_VERTS_PER_CELL, GFX_POS_TEX_VERTEX_STRIDE, GfxParticleCloud, GfxPosTexVertex,
     MSVCRT_HOLDRAND_DEFAULT, add_particle_cloud_custom_allows, gfx_pos_tex_vertex_bytes,
-    msvcrt_rand01, particle_cloud_cell_indices, particle_cloud_cell_radius_sq,
+    msvcrt_rand01, particle_cloud_cell_indices,
     particle_cloud_cell_verts, particle_cloud_cell_xyz, particle_cloud_compare_cell_radius,
     particle_cloud_draw_counts, particle_cloud_particle_id, particle_spark_cell_indices,
     particle_spark_cell_verts, spark_fountain_cell_indices, spark_fountain_index_count,
@@ -37,11 +37,8 @@ pub struct FxParticleCloudPlan {
     template_index_count: u32,
     custom_live: u32,
 
-    pub tmpl_first_xyz: [f32; 3],
 
-    pub tmpl_first_r2: f32,
 
-    pub tmpl_holdrand: u32,
 
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
 }
@@ -62,9 +59,6 @@ impl Default for FxParticleCloudPlan {
             template_vert_count,
             template_index_count,
             custom_live: 0,
-            tmpl_first_xyz: built.first_xyz,
-            tmpl_first_r2: built.first_r2,
-            tmpl_holdrand: built.holdrand,
             range_share: None,
         }
     }
@@ -188,9 +182,6 @@ struct SparkTemplate {
     vertices: Vec<[u8; GFX_POS_TEX_VERTEX_STRIDE]>,
     indices: Vec<u32>,
     spark_index_count: u32,
-    first_xyz: [f32; 3],
-    first_r2: f32,
-    holdrand: u32,
 }
 
 fn spark_template_crt_rand() -> SparkTemplate {
@@ -244,8 +235,6 @@ fn spark_template_crt_rand() -> SparkTemplate {
             _ => core::cmp::Ordering::Equal,
         }
     });
-    let first_xyz = spark_cells[0][0].xyz;
-    let first_r2 = particle_cloud_cell_radius_sq(first_xyz);
     let mut vertices = Vec::with_capacity(spark_vert_count + cloud_vert_count);
     for cell in &spark_cells {
         for vert in cell {
@@ -270,8 +259,5 @@ fn spark_template_crt_rand() -> SparkTemplate {
         vertices,
         indices,
         spark_index_count: spark_index_count as u32,
-        first_xyz,
-        first_r2,
-        holdrand,
     }
 }

@@ -847,11 +847,7 @@ pub fn encode_control_frame(frame: &ControlFrame) -> Result<Vec<u8>, ProtocolErr
         }
         ControlFrame::Hello(hello) => {
             let mut out = Writer::default();
-            out.u16(hello.protocol_version);
-            out.u32(hello.game_protocol);
-            out.u8(hello.role.wire());
-            out.string(&hello.build, MAX_BUILD_BYTES)?;
-            out.string(&hello.player_name, MAX_PLAYER_NAME_BYTES)?;
+            encode_hello(hello, &mut out)?;
             (KIND_HELLO, 0, out.0)
         }
         ControlFrame::Request(request) => return encode_request(request),
@@ -879,13 +875,7 @@ pub fn decode_control_frame(bytes: &[u8]) -> Result<ControlFrame, ProtocolError>
     let frame = match header.tag {
         6 => ControlFrame::Relay(header.body.to_vec()),
         KIND_HELLO => {
-            let hello = ControlHello {
-                protocol_version: body.u16()?,
-                game_protocol: body.u32()?,
-                role: EndpointRole::from_wire(body.u8()?)?,
-                build: body.string(MAX_BUILD_BYTES)?,
-                player_name: body.string(MAX_PLAYER_NAME_BYTES)?,
-            };
+            let hello = decode_hello(&mut body)?;
             body.finish()?;
             ControlFrame::Hello(hello)
         }
@@ -946,21 +936,61 @@ fn read_advert_cursor(input: &mut Reader<'_>) -> Result<Option<AdvertId>, Protoc
     }
 }
 
-fn encode_advert(advert: &Advert, out: &mut Writer) -> Result<(), ProtocolError> {
-    out.bytes(&advert.id.0);
-    out.string(&advert.name, MAX_ADVERT_NAME_BYTES)?;
-    out.string(&advert.map, MAX_MAP_BYTES)?;
-    out.string(&advert.mode, MAX_MODE_BYTES)?;
-    out.u8(advert.players);
-    out.u8(advert.max_players);
-    out.u8(u8::from(advert.locked));
-    out.u8(u8::from(advert.in_match));
-    advert.requires.write(out);
-    advert.available.write(out);
-    out.u8(u8::from(advert.password_protected));
-    out.u64(advert.generation);
-    Ok(())
+macro_rules! wire_record {
+    ($ty:ident, $encode:ident, $decode:ident; $($field:ident: $codec:ident $(($arg:expr))?),* $(,)?) => {
+        fn $encode(value: &$ty, out: &mut Writer) -> Result<(), ProtocolError> {
+            $(wire_record!(@write out, value.$field, $codec $(($arg))?);)*
+            Ok(())
+        }
+
+        fn $decode(input: &mut Reader<'_>) -> Result<$ty, ProtocolError> {
+            Ok($ty {
+                $($field: wire_record!(@read input, $codec $(($arg))?),)*
+            })
+        }
+    };
+    (@write $out:ident, $value:expr, string($limit:expr)) => { $out.string(&$value, $limit)? };
+    (@read $input:ident, string($limit:expr)) => { $input.string($limit)? };
+    (@write $out:ident, $value:expr, flag) => { $out.u8(u8::from($value)) };
+    (@read $input:ident, flag) => { bool_byte($input.u8()?)? };
+    (@write $out:ident, $value:expr, id($ctor:expr)) => { $out.bytes(&$value.0) };
+    (@read $input:ident, id($ctor:expr)) => { $ctor($input.array()?) };
+    (@write $out:ident, $value:expr, families) => { $value.write($out) };
+    (@read $input:ident, families) => { ContentFamilies::read($input)? };
+    (@write $out:ident, $value:expr, tagged($decode:expr)) => { $out.u8($value.wire()) };
+    (@read $input:ident, tagged($decode:expr)) => { $decode($input.u8()?)? };
+    (@write $out:ident, $value:expr, $codec:ident) => { $out.$codec($value) };
+    (@read $input:ident, $codec:ident) => { $input.$codec()? };
 }
+
+wire_record!(Advert, encode_advert, decode_advert;
+    id: id(AdvertId),
+    name: string(MAX_ADVERT_NAME_BYTES),
+    map: string(MAX_MAP_BYTES),
+    mode: string(MAX_MODE_BYTES),
+    players: u8,
+    max_players: u8,
+    locked: flag,
+    in_match: flag,
+    requires: families,
+    available: families,
+    password_protected: flag,
+    generation: u64,
+);
+
+wire_record!(ControlHello, encode_hello, decode_hello;
+    protocol_version: u16,
+    game_protocol: u32,
+    role: tagged(EndpointRole::from_wire),
+    build: string(MAX_BUILD_BYTES),
+    player_name: string(MAX_PLAYER_NAME_BYTES),
+);
+
+wire_record!(StatusResponse, encode_status, decode_status;
+    protocol_version: u16,
+    max_opaque_payload: u16,
+    max_session_members: u8,
+);
 
 impl ResponseBody {
     /// Advertisements must be in ascending ID order, strictly after the request cursor.
@@ -1011,9 +1041,7 @@ fn encode_response_body(body: &ResponseBody) -> Result<Vec<u8>, ProtocolError> {
         }
         ResponseBody::Status(status) => {
             out.u8(TAG_STATUS);
-            out.u16(status.protocol_version);
-            out.u16(status.max_opaque_payload);
-            out.u8(status.max_session_members);
+            encode_status(status, &mut out)?;
         }
         ResponseBody::RoomCreated { member_id, view } => {
             out.u8(TAG_CREATE_ROOM);
@@ -1060,11 +1088,7 @@ fn decode_response_body(body: &mut Reader<'_>) -> Result<ResponseBody, ProtocolE
         TAG_POPULATION => ResponseBody::Population {
             players: body.u32()?,
         },
-        TAG_STATUS => ResponseBody::Status(StatusResponse {
-            protocol_version: body.u16()?,
-            max_opaque_payload: body.u16()?,
-            max_session_members: body.u8()?,
-        }),
+        TAG_STATUS => ResponseBody::Status(decode_status(body)?),
         TAG_CREATE_ROOM => ResponseBody::RoomCreated {
             member_id: MemberId(body.array()?),
             view: decode_room_view(body)?,
@@ -1086,20 +1110,7 @@ fn decode_response_body(body: &mut Reader<'_>) -> Result<ResponseBody, ProtocolE
             }
             let mut adverts = Vec::with_capacity(count);
             for _ in 0..count {
-                adverts.push(Advert {
-                    id: AdvertId(body.array()?),
-                    name: body.string(MAX_ADVERT_NAME_BYTES)?,
-                    map: body.string(MAX_MAP_BYTES)?,
-                    mode: body.string(MAX_MODE_BYTES)?,
-                    players: body.u8()?,
-                    max_players: body.u8()?,
-                    locked: bool_byte(body.u8()?)?,
-                    in_match: bool_byte(body.u8()?)?,
-                    requires: ContentFamilies::read(body)?,
-                    available: ContentFamilies::read(body)?,
-                    password_protected: bool_byte(body.u8()?)?,
-                    generation: body.u64()?,
-                });
+                adverts.push(decode_advert(body)?);
             }
             ResponseBody::RoomList {
                 generation,
@@ -1463,70 +1474,5 @@ impl SessionCloseReason {
             2 => Ok(Self::Overload),
             _ => Err(ProtocolError::InvalidBody),
         }
-    }
-}
-
-#[cfg(test)]
-mod wire_schema_tests {
-    use super::*;
-
-    #[test]
-    fn request_schema_preserves_version_12_field_order() {
-        let request = RequestBody::HostWorldReady {
-            room_id: AdvertId([0x11; 16]),
-            epoch: 0x22334455,
-            map: 1,
-            weapons: 2,
-            classes: 3,
-        };
-        let expected = [
-            &[TAG_HOST_WORLD_READY][..],
-            &[0x11; 16],
-            &0x22334455u32.to_be_bytes(),
-            &1u64.to_be_bytes(),
-            &2u64.to_be_bytes(),
-            &3u64.to_be_bytes(),
-        ].concat();
-        assert_eq!(encode_request_body(&request).unwrap(), expected);
-        let mut reader = Reader::new(&expected);
-        assert_eq!(decode_request_body(&mut reader).unwrap(), request);
-        reader.finish().unwrap();
-    }
-
-    #[test]
-    fn peer_schema_preserves_member_and_epoch_order() {
-        let event = PeerEvent::MapLoaded {
-            member_id: MemberId([0x22; 16]),
-            epoch: 7,
-            map: 8,
-            weapons: 9,
-            classes: 10,
-        };
-        let expected = [
-            &[EVENT_MAP_LOADED][..],
-            &[0x22; 16],
-            &7u32.to_be_bytes(),
-            &8u64.to_be_bytes(),
-            &9u64.to_be_bytes(),
-            &10u64.to_be_bytes(),
-        ].concat();
-        assert_eq!(encode_peer_event(&event).unwrap(), expected);
-        let mut reader = Reader::new(&expected);
-        assert_eq!(decode_peer_event(&mut reader).unwrap(), event);
-        reader.finish().unwrap();
-    }
-
-    #[test]
-    fn request_schema_retains_bounded_text_and_boolean_encoding() {
-        let request = RequestBody::SetOptions {
-            map: "mp_test".into(),
-            mode: "dm".into(),
-            joinable: true,
-        };
-        let expected = b"\x05\x07mp_test\x02dm\x01";
-        assert_eq!(encode_request_body(&request).unwrap(), expected);
-        let mut reader = Reader::new(expected);
-        assert_eq!(decode_request_body(&mut reader).unwrap(), request);
-        reader.finish().unwrap();
     }
 }

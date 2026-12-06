@@ -108,10 +108,6 @@ impl SndAliasFlags {
         (self.raw >> SND_ALIAS_FLAG_CHANNEL_SHIFT) & SND_ALIAS_FLAG_CHANNEL_MASK
     }
 
-    pub const fn sample_kind(self) -> SndAliasSampleKind {
-        SndAliasSampleKind::from_field(self.raw >> SND_ALIAS_FLAG_TYPE_SHIFT)
-    }
-
     pub const fn looping(self) -> bool {
         self.raw & SND_ALIAS_FLAG_LOOPING != 0
     }
@@ -124,13 +120,6 @@ impl SndAliasFlags {
         self.raw & SND_ALIAS_FLAG_SLAVE != 0
     }
 
-    pub const fn full_reverb(self) -> bool {
-        self.raw & SND_ALIAS_FLAG_FULL_REVERB != 0
-    }
-
-    pub const fn random_start(self) -> bool {
-        self.raw & SND_ALIAS_FLAG_RANDOM_START != 0
-    }
 }
 
 pub const SND_CURVE_EVAL_OUT_OF_RANGE: f32 = -1.0;

@@ -275,7 +275,7 @@ impl ext_iw5_fastfile::AssetLinkSink for CommonWalkSink {
                 }
             })
             .unwrap_or(asset_world::MapXModelSceneAsset::Unavailable {
-                reason: "IW5 common XModel skeleton capture failed",
+                reason: "IW5 common XModel skeleton capture failed".to_owned(),
             });
             if !self.shell_only {
                 self.scene_models
@@ -572,7 +572,10 @@ impl ext_iw5_fastfile::AssetLinkSink for ZoneWalkSink {
         bytecode: &[u8],
     ) -> ext_iw5_fastfile::Result<()> {
         self.script_sound.capture_iw5(name, stack, bytecode);
-        self.compass.capture_iw5(name, stack);
+        self.compass.capture_material(name, || {
+            let stack = asset_transport::inflate_zlib(stack).ok()?;
+            iw5_minimap_literal(&stack).map(str::to_owned)
+        });
         self.iw5_map.capture(name, stack);
         Ok(())
     }
@@ -602,4 +605,14 @@ impl ext_iw5_fastfile::AssetLinkSink for ZoneWalkSink {
     }
 
     crate::sound::forward_iw5_sound!();
+}
+
+// Compiled IW5 map scripts keep the minimap name only as a stack
+// literal; the call itself is a token id, so the literal's prefix is the
+// anchor. `resolve` rejects a name that is not a material in the zone.
+fn iw5_minimap_literal(stack: &[u8]) -> Option<&str> {
+    const PREFIX: &[u8] = b"compass_map_";
+    let start = stack.windows(PREFIX.len()).position(|w| w == PREFIX)?;
+    let len = stack[start..].iter().position(|&b| b == 0)?;
+    std::str::from_utf8(&stack[start..start + len]).ok()
 }

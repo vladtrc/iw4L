@@ -574,6 +574,7 @@ pub struct NativeMaterialDiagnostics {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RuntimeMaterialBuild {
+    pub source_key: Option<String>,
     pub materials: Vec<RuntimeMaterial>,
 
     pub material_indices_by_name: Vec<(String, usize)>,
@@ -701,9 +702,8 @@ impl RuntimeMaterialCatalog {
             .map(|index| &self.parts.vertex_decls[index].1)
     }
 
-    /// Compilation is complete. Keep shader identities and names for diagnostics,
-    /// but release bytecode and the loader's decoded-IR cache. Admitted recipes
-    /// own the shared IR needed by subsequent pipeline variants.
+    /// Disconnect source and decoded IR from the published material table.
+    /// Exit-clip recipes retain only their shared authored source bytes.
     pub fn release_compiled_shader_sources(&mut self) -> usize {
         let mut released = 0;
         for program in self.parts.shader_programs.iter_mut().flatten() {

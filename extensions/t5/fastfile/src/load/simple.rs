@@ -60,30 +60,48 @@ pub(super) fn load_localize(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSin
     s.pop()
 }
 
-pub(super) fn load_raw_file(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
-    let p = s.alloc_load(4, sz::RAW_FILE)?;
-    let len = s.i32_at(p, 4)?.max(0) as usize;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    let bytes = len.saturating_add(1);
-    let data_ptr = if s.begin_body(p.at(8))? {
-        let body = s.alloc_load(1, bytes)?;
-        s.fixup_slot(p.at(8), body)?;
-        Some(body)
-    } else {
-        match s.ptr_at(p, 8)? {
-            ZonePtr::Offset(q) => Some(q),
-            _ => None,
+fastfile_iw4::zone_struct! {
+    #[family(t5)]
+    struct RawFileFields {
+        stream: ZoneStream<'_>,
+        result: Result,
+        pointer: crate::zone::Ptr,
+        header(s, p, 4, sz::RAW_FILE);
+        bytes: usize = (s.i32_at(p, 4)?.max(0) as usize).saturating_add(1);
+        #[block(XFILE_BLOCK_VIRTUAL)]
+        {
+            #[string(0)] _name: Option<crate::zone::Ptr>;
+            #[custom({
+                if s.begin_body(p.at(8))? {
+                    let body = s.alloc_load(1, bytes)?;
+                    s.fixup_slot(p.at(8), body)?;
+                    Some(body)
+                } else {
+                    match s.ptr_at(p, 8)? {
+                        ZonePtr::Offset(q) => Some(q),
+                        _ => None,
+                    }
+                }
+            })] data: Option<crate::zone::Ptr>;
         }
-    };
-    if let Some(px) = data_ptr {
+    }
+}
+
+pub(super) fn load_raw_file(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
+    let RawFileFields {
+        parent: p,
+        bytes,
+        data,
+        ..
+    } = RawFileFields::read(s)?;
+    if let Some(px) = data {
         let raw = s.slice_at(px, 0, bytes).unwrap_or(&[]);
         let name = linked_name(s, p);
         if !name.is_empty() {
             links.capture_raw_file(name, raw, false)?;
         }
     }
-    s.pop()
+    Ok(())
 }
 
 pub(super) fn load_phys_preset(s: &mut ZoneStream<'_>) -> Result<()> {

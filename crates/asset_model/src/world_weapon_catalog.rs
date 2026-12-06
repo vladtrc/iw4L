@@ -3,13 +3,13 @@ use std::collections::HashMap;
 use fastfile_iw4::{ScriptStrings, ZoneStream};
 
 use crate::asset_graph::{
-    AssetEdge, AssetEdgeCensus, capture_xmodel_material_slots, stamp_xmodel_material_edges,
+    AssetEdge, capture_xmodel_material_slots, stamp_xmodel_material_edges,
 };
 use crate::model_skel::{ModelSkel, capture_world_weapon_skel};
 use asset_core::FamilyId;
 use asset_material::{MaterialCatalog, MaterialDefinitions};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct WorldWeaponKey {
     pub namespace: FamilyId,
     pub name: String,
@@ -28,7 +28,7 @@ impl WorldWeaponKey {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WorldWeaponEntry {
     pub namespace: FamilyId,
     pub skel: std::sync::Arc<ModelSkel>,
@@ -74,13 +74,9 @@ impl WorldWeaponEntry {
             .then(|| Some(self.material_keys.get(surface)?.as_ref()?.name.as_str()))
             .flatten()
     }
-
-    pub fn has_tag_flash(&self) -> bool {
-        self.skel.bone_names.iter().any(|n| n == "tag_flash")
-    }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorldWeaponCatalog {
     identity: u64,
     entries: Vec<WorldWeaponEntry>,
@@ -89,11 +85,12 @@ pub struct WorldWeaponCatalog {
     zones: Vec<crate::ZoneOwner>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorldWeaponBuild {
     catalog: WorldWeaponCatalog,
     capture_zone: crate::ZoneOwner,
     capture_ns: Option<FamilyId>,
+    #[serde(skip)]
     strings: ScriptStrings,
 }
 
@@ -313,16 +310,6 @@ impl WorldWeaponCatalog {
         seen.values().filter(|families| families.len() >= 2).count()
     }
 
-    pub fn material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for entry in &self.entries {
-            for edge in &entry.material_edges {
-                census.push(*edge);
-            }
-        }
-        census
-    }
-
     pub fn material_unresolved_hints(&self) -> Vec<&str> {
         let mut names = Vec::new();
         for entry in &self.entries {
@@ -348,25 +335,4 @@ impl WorldWeaponCatalog {
         )
     }
 
-    pub fn report_lines(&self) -> Vec<String> {
-        let flash = self.entries.iter().filter(|e| e.has_tag_flash()).count();
-        let census = self.material_edge_census();
-        let names = self
-            .order
-            .iter()
-            .map(|k| k.display())
-            .collect::<Vec<_>>()
-            .join(",");
-        vec![
-            format!(
-                "world weapons: {} captured ({} with tag_flash); materialHandles bound={} unresolved={} absent={}",
-                self.order.len(),
-                flash,
-                census.bound,
-                census.unresolved,
-                census.absent,
-            ),
-            format!("world weapon names: {names}"),
-        ]
-    }
 }

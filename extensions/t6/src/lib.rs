@@ -1,11 +1,11 @@
 mod family;
-use ext_t6_audio::sound;
+use ext_t6_content::sound;
 use ext_t6_gameplay::presentation;
 use ext_t6_gameplay::weapons;
 use ext_t6_load::lane;
-use ext_t6_material::material;
-use ext_t6_world::anim;
-use ext_t6_world::model;
-use ext_t6_world::world;
-use ext_t6_zone::zone;
+use ext_t6_content::material;
+use ext_t6_content::anim;
+use ext_t6_content::model;
+use ext_t6_content::world;
+use ext_t6_content::zone;
 pub use family::{Family, ID};

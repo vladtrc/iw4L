@@ -18,7 +18,7 @@ pub const TECHNIQUE_LIT_MASK: u64 = (1 << 37) | (1 << 38) | (1 << 39);
 
 pub const TECHNIQUE_UNIVERSAL_MASK: u64 = (1 << 4) | (1 << 44);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum MaterialPass {
     ShadowOnly,
 
@@ -29,7 +29,7 @@ pub enum MaterialPass {
     Unlit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct MaterialDrawRoute {
     pub primary_sort_key: u8,
 
@@ -82,11 +82,6 @@ impl MaterialDrawRoute {
         self.has_technique(TECHNIQUE_MODEL_LIGHTING) && self.uses_model_lighting_const
     }
 
-    #[inline]
-    pub const fn lit_band_is_partial(&self) -> bool {
-        let band = self.technique_slots & TECHNIQUE_LIT_MASK;
-        band != 0 && band != TECHNIQUE_LIT_MASK
-    }
 }
 
 pub const MATERIAL_SURFACE_TYPE_BITS: usize = 0x10;
@@ -110,7 +105,7 @@ pub const CAMERA_REGION_NONE: u8 = 4;
 
 pub const MATERIAL_STATE_BITS_TABLE: usize = 0x5c;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum ColorPassAgreement<T> {
     Agreed(T),
 

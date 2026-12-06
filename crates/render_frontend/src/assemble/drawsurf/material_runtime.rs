@@ -55,9 +55,59 @@ pub struct RuntimeProgramPort {
     uber_class: Option<render_material::uber::UberClass>,
 }
 
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub(crate) struct CookedProgramPort {
+    abi: render_material::sm3_abi::CookedPassAbi,
+    module: std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl>,
+    uber_class: Option<render_material::uber::UberClass>,
+}
+
+impl CookedProgramPort {
+    pub(crate) fn capture(port: &RuntimeProgramPort) -> Self {
+        Self {
+            abi: render_material::sm3_abi::CookedPassAbi::capture(&port.abi),
+            module: port.module.clone(),
+            uber_class: port.uber_class,
+        }
+    }
+
+    pub(crate) fn restore(
+        self,
+        catalog: &std::sync::Arc<RuntimeMaterialCatalog>,
+        pass: &RuntimePass,
+        vertex_type: u8,
+    ) -> Option<RuntimeProgramPort> {
+        if self.abi.vertex_type != vertex_type {
+            return None;
+        }
+        let id = PortId::from_pass(pass, vertex_type)?;
+        let pair = pass.shader_pair?;
+        let layout = catalog.vertex_decl(pair.vertex_decl_slot)?.layout;
+        let abi = self.abi.restore(layout);
+        let wgpu_layout = if let Some(class) = self.uber_class {
+            render_frame::uber_wgpu_pass_layout(class)
+        } else {
+            super::derive_wgpu_pass_layout(&abi).ok()?
+        };
+        Some(RuntimeProgramPort {
+            id, pair,
+            custom_sampler_flags: pass.custom_sampler_flags,
+            t5_custom_sampler_flags: pass.t5_custom_sampler_flags,
+            arguments: pass.arguments.clone(),
+            color_space: pass.color_space,
+            hardware_shadow_compare: pass.hardware_shadow_compare,
+            abi: std::sync::Arc::new(abi),
+            module: self.module,
+            lowering: render_material::ProgramLoweringRecipe::new(id, catalog, pass.clone())?,
+            wgpu_layout: std::sync::Arc::new(wgpu_layout),
+            uber_class: self.uber_class,
+        })
+    }
+}
+
 impl RuntimeProgramPort {
     pub fn compile(
-        catalog: &RuntimeMaterialCatalog,
+        catalog: &std::sync::Arc<RuntimeMaterialCatalog>,
         pass: &RuntimePass,
         vertex_type: u8,
     ) -> Result<Self, ProgramRegistryError> {
@@ -110,7 +160,7 @@ impl RuntimeProgramPort {
             hardware_shadow_compare: pass.hardware_shadow_compare,
             abi: std::sync::Arc::new(abi),
             module,
-            lowering: render_material::ProgramLoweringRecipe::new(id, programs),
+            lowering: render_material::ProgramLoweringRecipe::new(id, catalog, pass.clone()).expect("prepared port has exact source"),
             wgpu_layout: std::sync::Arc::new(wgpu_layout),
             uber_class,
         })

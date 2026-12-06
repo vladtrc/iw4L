@@ -1,5 +1,3 @@
-use std::time::Instant;
-
 pub(crate) fn stamp_client_edge<const EDGE: u8>() {
     if EDGE > 2 {
         client_toc_span(EDGE as usize - 1).end();
@@ -50,8 +48,6 @@ pub const HUD_STAGE_N: usize = 9;
 
 #[derive(Debug, Default, Clone)]
 pub struct UpdatePhaseCensus {
-    pub present_started: Option<Instant>,
-
     pub hud_root_setup_ms: Option<f32>,
 
     pub present_apply_deferred_ms: Option<f32>,
@@ -78,10 +74,6 @@ pub struct UpdatePhaseCensus {
 
 pub(crate) fn begin_update_census(census: &mut UpdatePhaseCensus) {
     *census = UpdatePhaseCensus::default();
-}
-
-pub(crate) fn begin_present_census(census: &mut UpdatePhaseCensus) {
-    census.present_started = Some(Instant::now());
 }
 
 /// The `Present` and `Ui` phases, broken into the systems that actually run in

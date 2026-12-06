@@ -4,7 +4,7 @@ pub const STATS_REF_COL: i32 = 4;
 
 pub const STATS_GROUP_COL: i32 = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub enum CacAuthoredCategory {
     Assault,
     Smg,

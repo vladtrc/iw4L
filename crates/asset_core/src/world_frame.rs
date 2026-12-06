@@ -1,7 +1,7 @@
 //! Rigid native-to-scene placements. Overlapping scene placements require an
 //! owning WorldId; a scene-space point cannot recover it.
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WorldFrame {
     origin: [f32; 3],
     /// Native X, Y and Z axes expressed in scene coordinates (columns).
@@ -190,7 +190,7 @@ impl ScenePoint {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub enum SceneSpace {
     #[default]
     PortalAtlas,

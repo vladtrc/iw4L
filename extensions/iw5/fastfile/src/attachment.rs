@@ -29,7 +29,7 @@ pub struct AttachmentFacts {
     pub share_ammo_with_alt: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentSight {
     pub aim_down_sight: bool,
     pub ads_fire: bool,
@@ -40,7 +40,7 @@ pub struct AttachmentSight {
     pub hide_rail: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentAmmoGeneral {
     pub penetrate_type: i32,
     pub penetrate_multiplier: f32,
@@ -50,19 +50,19 @@ pub struct AttachmentAmmoGeneral {
     pub armor_piercing: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentReload {
     pub no_partial_reload: bool,
     pub segmented_reload: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentAddOns {
     pub motion_tracker: bool,
     pub silenced: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentGeneral {
     pub body: Option<Ptr>,
     pub bolt_action: bool,
@@ -72,7 +72,7 @@ pub struct AttachmentGeneral {
     pub ads_move_speed_scale: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentAmmunition {
     pub max_ammo: i32,
     pub start_ammo: i32,
@@ -89,7 +89,7 @@ pub struct AttachmentAimAssist {
     pub aim_assist_range_ads: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentDamage {
     pub damage: i32,
     pub min_damage: i32,
@@ -100,7 +100,7 @@ pub struct AttachmentDamage {
     pub min_player_damage: i32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentProjectile {
     pub body: Ptr,
     pub explosion_radius: i32,
@@ -114,7 +114,7 @@ pub struct AttachmentProjectile {
     pub model: Option<Ptr>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentIdleSettings {
     pub hip_idle_amount: f32,
     pub hip_idle_speed: f32,
@@ -124,12 +124,12 @@ pub struct AttachmentIdleSettings {
     pub ads_idle_lerp_time: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentHipSpread {
     pub values: [f32; 12],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentGunKick {
     pub hip_reduced_kick_bullets: i32,
     pub hip: [f32; 9],
@@ -137,7 +137,7 @@ pub struct AttachmentGunKick {
     pub ads: [f32; 9],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentAdsSettings {
     pub ads_spread: f32,
     pub ads_aim_pitch: f32,
@@ -155,7 +155,7 @@ pub struct AttachmentAdsSettings {
     pub ads_view_error_max: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentScales {
     pub ammunition: f32,
     pub damage: f32,

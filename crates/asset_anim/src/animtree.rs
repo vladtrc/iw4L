@@ -12,20 +12,23 @@ pub const PLAYERANIM_SCRIPT_PATH: &str = "mp/playeranim.script";
 
 pub const PLAYERANIM_TYPES_PATH: &str = "mp/playeranimtypes.txt";
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct PlayerAnimSources {
     family: Option<asset_core::FamilyId>,
     multiplayer_atr: Option<Vec<u8>>,
     playeranim_script: Option<Vec<u8>>,
     playeranim_types: Option<Vec<u8>>,
-    decode_errors: Vec<&'static str>,
+    decode_errors: Vec<String>,
+    #[serde(skip)]
     compiled: Option<Result<Arc<CompiledAnimTreeDefinition>, AtrCompileError>>,
+    #[serde(skip)]
     parsed_script: Option<
         Result<
             Arc<crate::playeranim_parse::ParsedPlayerAnimScript>,
             crate::playeranim_parse::PlayerAnimParseError,
         >,
     >,
+    #[serde(skip)]
     leaf_binds: Option<PlayerAnimLeafBinds>,
 }
 
@@ -51,12 +54,12 @@ impl PlayerAnimSources {
         }
         if self.family.is_some_and(|owner| owner != family) {
             self.decode_errors
-                .push("character animation source family mismatch");
+                .push("character animation source family mismatch".to_owned());
             return;
         }
         let Some(policy) = crate::animation_family(family) else {
             self.decode_errors
-                .push("character animation family is not registered");
+                .push("character animation family is not registered".to_owned());
             return;
         };
         self.family = Some(family);
@@ -69,7 +72,7 @@ impl PlayerAnimSources {
         let mut bytes = match (policy.decode_source)(path, data, zlib_compressed) {
             Ok(bytes) => bytes,
             Err(_) => {
-                self.decode_errors.push(path);
+                self.decode_errors.push(path.to_owned());
                 return;
             }
         };
@@ -91,7 +94,7 @@ impl PlayerAnimSources {
         self.playeranim_types.as_deref()
     }
 
-    pub fn decode_errors(&self) -> &[&'static str] {
+    pub fn decode_errors(&self) -> &[String] {
         &self.decode_errors
     }
 
@@ -226,12 +229,6 @@ impl PlayerAnimSources {
         self.leaf_binds.as_ref()
     }
 
-    pub fn bind_report_line(&self) -> String {
-        match self.leaf_binds() {
-            Some(binds) => binds.report_line(),
-            None => "XAnim leaf bind not run".into(),
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

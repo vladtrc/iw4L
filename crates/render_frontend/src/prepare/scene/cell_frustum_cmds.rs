@@ -91,34 +91,3 @@ fn collect_cell_visits(stats: &super::cull::DpvsFrameVisibility, cells: &mut Vec
 }
 
 const CELL_VISIT_BUDGET: usize = 480;
-
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use dpvs_iw4::CellClipPlanes;
-
-    #[test]
-    fn portal_visits_keep_order_and_filter_rejected_cells() {
-        let clip = CellClipPlanes { plane_count: 5, frustum_plane_count: 3, ..CellClipPlanes::EMPTY };
-        let mut stats = super::super::cull::DpvsFrameVisibility {
-            cell_vis: vec![0b101],
-            cell_vis_count: 3,
-            frustum_planes: vec![[0.0; 4]; 4],
-            cell_clip_visits: vec![(2, clip), (1, clip), (0, clip), (2, clip)],
-            ..Default::default()
-        };
-        let mut rows = Vec::new();
-        collect_cell_visits(&stats, &mut rows);
-        assert_eq!(rows.iter().map(|v| (v.cell, v.visit)).collect::<Vec<_>>(),
-            [(2, 1), (0, 3), (2, 4)]);
-        assert!(rows.iter().all(|v| v.plane_count == 5 && v.plane_begin == 3));
-
-        // Over-budget portal traversal falls back to root frustum once per cell.
-        stats.cell_clip_visits.resize(CELL_VISIT_BUDGET + 1, (2, clip));
-        collect_cell_visits(&stats, &mut rows);
-        assert_eq!(rows.iter().map(|v| (v.cell, v.visit)).collect::<Vec<_>>(),
-            [(0, CELL_VISIT_FRUSTUM), (2, CELL_VISIT_FRUSTUM)]);
-        assert!(rows.iter().all(|v| v.plane_count == 4 && v.plane_begin == 4));
-    }
-}

@@ -10,7 +10,7 @@ use crate::client::frame_census::UpdatePhaseCensus;
 use crate::client::frame_clock::{FrameClock, GameActive};
 use crate::client::input::{ClientActionInput, LookState};
 use crate::client::presentation::entities::{
-    CEntityBirthCensus, CEntityRetired, CEntitySlots, SelectedEntityTick,
+    CEntityRetired, CEntitySlots, SelectedEntityTick,
 };
 use crate::client::presentation::entity_event_dispatch::{
     AppliedEntityEventWalk, EntityBulletHit, EntityEjectBrass, EntityEventCursor, EntityEventSound,
@@ -167,7 +167,6 @@ pub struct NetState {
     pub viewweapon_aim: ViewweaponAim,
     pub selected_entity_tick: SelectedEntityTick,
     pub centity_slots: CEntitySlots,
-    pub centity_birth_census: CEntityBirthCensus,
     pub entity_event_cursor: EntityEventCursor,
     pub applied_entity_event_walk: AppliedEntityEventWalk,
     pub unsupported_entity_events: UnsupportedEntityEvents,
@@ -291,7 +290,6 @@ impl NetState {
             viewweapon_aim: ViewweaponAim::default(),
             selected_entity_tick: SelectedEntityTick::default(),
             centity_slots: CEntitySlots::default(),
-            centity_birth_census: CEntityBirthCensus::default(),
             entity_event_cursor: EntityEventCursor::default(),
             applied_entity_event_walk: AppliedEntityEventWalk::default(),
             unsupported_entity_events: UnsupportedEntityEvents::default(),
@@ -374,7 +372,6 @@ impl NetState {
         self.scoreboard = Scoreboard::default();
         self.selected_entity_tick = SelectedEntityTick::default();
         self.centity_slots = CEntitySlots::default();
-        self.centity_birth_census = CEntityBirthCensus::default();
         self.entity_event_cursor = EntityEventCursor::default();
         self.dispatched_events.clear();
         self.accepted_impacts.clear();

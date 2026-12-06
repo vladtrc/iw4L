@@ -86,6 +86,7 @@ pub struct WorldCull {
 
     pub draws: WorldDrawItems,
     pub(crate) static_visibility_hold: Option<super::cull::StaticVisibilityHold>,
+    pub(crate) gpu_cell_candidates: Option<super::cull::GpuCellCandidates>,
 
     pub static_model_present: Vec<bool>,
     pub static_model_cull_dists: Vec<u16>,
@@ -251,8 +252,8 @@ pub struct WorldScene {
     pub retained_lightmap_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
 
     pub exp_fog: Option<asset_world::ExpFog>,
-    pub t6_vision: Option<asset_world::T6Vision>,
-    pub t6_visions: asset_world::T6VisionCatalog,
+    pub native_vision: Option<asset_world::NativeVision>,
+    pub native_visions: asset_world::NativeVisionCatalog,
 
     pub film_vision: Option<asset_world::FilmVision>,
     pub film_visions: std::collections::BTreeMap<
@@ -309,17 +310,11 @@ pub struct WorldScene {
 
     pub sun_effects: Option<render_frame::SunEffectsDef>,
 
-    pub exact_world_refuse: Option<String>,
 
-    pub exact_world_cause2: Option<String>,
 
-    pub exact_packed_refuse: Option<String>,
 
-    pub exact_pos_tex_refuse: Option<String>,
 
-    pub exact_ifc_n: Option<i64>,
 
-    pub exact_opcode: Option<String>,
 
     pub spawned: bool,
 
@@ -699,6 +694,7 @@ impl WorldScene {
             surface_vis: Vec::new(),
             draws: WorldDrawItems::default(),
             static_visibility_hold: None,
+            gpu_cell_candidates: None,
             static_model_present: Vec::new(),
             static_model_cull_dists: Vec::new(),
             smodel_vis: Vec::new(),
@@ -1393,8 +1389,8 @@ pub fn world_scene_from_draw(
     scene.sky_models = sky_models;
     scene.sky_worlds = sky_worlds;
     scene.exp_fog = world.exp_fog;
-    scene.t6_vision = world.t6_vision;
-    scene.t6_visions = world.t6_visions;
+    scene.native_vision = world.native_vision;
+    scene.native_visions = world.native_visions;
     scene.film_vision = world.film_vision;
     scene.film_visions = world.film_visions;
     scene.createart_name = world.createart_name;

@@ -4,7 +4,7 @@ use fastfile_iw4::{ScriptStrings, ZoneStream};
 
 use crate::{
     asset_graph::{
-        AssetEdge, AssetEdgeCensus, capture_xmodel_material_slots, stamp_xmodel_material_edges,
+        AssetEdge, capture_xmodel_material_slots, stamp_xmodel_material_edges,
     },
     model_kind,
     model_skel::{ModelSkel, capture_untyped_skel},
@@ -12,7 +12,7 @@ use crate::{
 use asset_core::FamilyId;
 use asset_material::{MaterialCatalog, MaterialDefinitions};
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct ProjectileMeshKey {
     pub namespace: FamilyId,
     pub name: String,
@@ -31,7 +31,7 @@ impl ProjectileMeshKey {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ProjectileMeshEntry {
     pub namespace: FamilyId,
     pub skel: std::sync::Arc<ModelSkel>,
@@ -81,16 +81,17 @@ impl ProjectileMeshEntry {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ProjectileMeshCatalog {
     entries: HashMap<ProjectileMeshKey, ProjectileMeshEntry>,
     order: Vec<ProjectileMeshKey>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ProjectileMeshBuild {
     catalog: ProjectileMeshCatalog,
     capture_ns: Option<FamilyId>,
+    #[serde(skip)]
     strings: ScriptStrings,
 }
 
@@ -280,18 +281,6 @@ impl ProjectileMeshCatalog {
 
     pub fn namespace_count(&self, ns: FamilyId) -> usize {
         self.order.iter().filter(|k| k.namespace == ns).count()
-    }
-
-    pub fn material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for key in &self.order {
-            if let Some(entry) = self.entries.get(key) {
-                for edge in &entry.material_edges {
-                    census.push(*edge);
-                }
-            }
-        }
-        census
     }
 
     pub fn report_line(&self) -> String {

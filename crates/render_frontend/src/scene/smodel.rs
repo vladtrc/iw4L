@@ -62,16 +62,6 @@ impl LodViewProfiles {
             (view.policy.update_view)(&mut view.projection, tan_half_fov_y, view.controls);
         }
     }
-    pub fn set_scale(&mut self, scale: f32) {
-        for view in Arc::make_mut(&mut self.0).values_mut() {
-            view.controls.scale = scale;
-        }
-    }
-    pub fn set_bias(&mut self, bias: f32) {
-        for view in Arc::make_mut(&mut self.0).values_mut() {
-            view.controls.bias = bias;
-        }
-    }
     pub fn snapshot(&self) -> Arc<BTreeMap<asset_core::FamilyId, FamilyLodView>> {
         self.0.clone()
     }

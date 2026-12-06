@@ -14,7 +14,7 @@ pub struct PrimaryLightCull {
     pub cos_half_fov_expanded: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct LightRegionAxis {
     pub dir: [f32; 3],
     pub mid: f32,

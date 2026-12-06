@@ -207,7 +207,7 @@ impl ext_t5_fastfile::AssetLinkSink for CommonWalkSink {
                 }
             })
             .unwrap_or(asset_world::MapXModelSceneAsset::Unavailable {
-                reason: "T5 common XModel skeleton capture failed",
+                reason: "T5 common XModel skeleton capture failed".to_owned(),
             });
             if !self.shell_only {
                 self.scene_models

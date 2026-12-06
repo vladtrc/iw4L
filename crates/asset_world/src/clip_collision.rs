@@ -35,7 +35,7 @@ pub struct ClipMapMaterial {
 
 pub const COLLISION_ADAPTER_VERSION: u32 = 3;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CollisionCoverage {
     #[default]
     Unvalidated,
@@ -67,7 +67,7 @@ pub struct ClipCollision {
     pub static_models: Vec<ClipPlacedStaticModel>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipPlacedStaticModel {
     pub index: u32,
     pub name: String,

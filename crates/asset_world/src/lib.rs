@@ -55,3 +55,6 @@ pub use path_nodes::{capture_path_nodes, capture_path_visibility};
 
 mod model_transform;
 pub use model_transform::ModelTransform;
+
+mod static_draws;
+pub use static_draws::{StaticDrawRow, NO_MATERIAL, static_draw_rows};

@@ -14,7 +14,7 @@ use asset_core::ZoneOwner;
 use asset_material::MaterialCatalog;
 use asset_model::ModelSkel;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModelSurfaceDraw {
     pub mesh: TriangleMesh,
 
@@ -31,20 +31,36 @@ pub struct ModelSurfaceDraw {
     pub collision: XSurfaceCollisionPayload,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub enum XSurfaceCollisionPayload {
     Iw4(Vec<OwnedXRigidVertListCollision>),
     Unavailable { source_layout: &'static str },
 }
 
-#[derive(Clone, Debug)]
+impl<'de> serde::Deserialize<'de> for XSurfaceCollisionPayload {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        #[derive(serde::Deserialize)]
+        enum Row {
+            Iw4(Vec<OwnedXRigidVertListCollision>),
+            Unavailable { source_layout: String },
+        }
+        match Row::deserialize(d)? {
+            Row::Iw4(rows) => Ok(Self::Iw4(rows)),
+            Row::Unavailable { source_layout } if source_layout == "IW5 XSurface collision layout not retained" =>
+                Ok(Self::Unavailable { source_layout: "IW5 XSurface collision layout not retained" }),
+            Row::Unavailable { .. } => Err(serde::de::Error::custom("unknown surface collision payload")),
+        }
+    }
+}
+
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedXRigidVertListCollision {
     pub tri_offset: u16,
     pub tri_count: u16,
     pub tree: Option<OwnedXSurfaceCollisionTree>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedXSurfaceCollisionTree {
     pub trans: [f32; 3],
     pub scale: [f32; 3],
@@ -66,7 +82,7 @@ impl Default for PackedVertexPayload {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModelMesh {
     pub name: String,
 
@@ -105,7 +121,7 @@ pub struct StaticModelInstance {
     pub flags: u8,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StaticModelPlacement {
     pub mesh: usize,
     pub transform: crate::ModelTransform,
@@ -122,7 +138,7 @@ pub struct StaticModelPlacement {
     pub flags: u8,
 }
 
-#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, serde::Serialize, serde::Deserialize)]
 pub struct MapXModelAssetKey(pub String);
 impl MapXModelAssetKey {
     pub fn atlas(world: usize, native_name: &str) -> Self {
@@ -136,18 +152,18 @@ impl Borrow<str> for MapXModelAssetKey {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum MapXModelSceneAsset {
     Captured {
         family: asset_core::FamilyId,
         skel: Arc<ModelSkel>,
     },
     Unavailable {
-        reason: &'static str,
+        reason: String,
     },
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct MapXModelSceneCatalog {
     assets: BTreeMap<MapXModelAssetKey, MapXModelSceneAsset>,
 
@@ -220,10 +236,6 @@ impl MapXModelSceneCatalog {
         }
         self.resolved = true;
         census
-    }
-
-    pub fn materials_resolved(&self) -> bool {
-        self.resolved
     }
 
     pub fn surface_material(
@@ -416,7 +428,7 @@ impl MapXModelSceneCatalog {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ScriptModelMetadata {
     pub gameobject: String,
     pub targetname: String,
@@ -424,7 +436,8 @@ pub struct ScriptModelMetadata {
     pub destructible_type: String,
 
     pub destructible_def: String,
-    pub t5_destructible: Option<std::sync::Arc<xmodel_runtime::T5DestructibleDef>>,
+    #[serde(rename = "t5_destructible")]
+    pub destructible: Option<std::sync::Arc<xmodel_runtime::DestructibleDef>>,
     pub target: String,
 
     pub script_exploder: String,
@@ -439,7 +452,7 @@ pub struct ScriptModelMetadata {
     pub script_fxid: String,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ScriptModelSceneInstance {
     pub world: asset_core::atlas::WorldId,
     pub id: crate::ScriptModelId,

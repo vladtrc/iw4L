@@ -180,7 +180,6 @@ pub fn update_send(frame: &FrameState, net: &mut NetState) {
         return;
     }
     census::stamp_client_edge::<5>();
-    census::begin_present_census(&mut net.update_phase_census);
     if frame.in_match() {
         client::send_pending_commands(net);
     }

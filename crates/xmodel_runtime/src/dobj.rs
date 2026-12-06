@@ -6,7 +6,7 @@ use glam::{Mat4, Quat, Vec3};
 
 use crate::AnimClip;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct HidePartBits([u32; PartBits::WORDS]);
 
 impl HidePartBits {
@@ -143,7 +143,7 @@ impl core::fmt::Display for DObjError {
 
 impl std::error::Error for DObjError {}
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct ModelPoseSrc {
     pub name: String,
     pub num_bones: usize,
@@ -597,7 +597,7 @@ pub fn set_local_tag(
     local.control = false;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct PlayerControllerInput {
     pub view_pitch_deg: f32,
     pub prone: bool,

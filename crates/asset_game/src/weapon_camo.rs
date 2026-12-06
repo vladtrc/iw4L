@@ -1,7 +1,7 @@
 use crate::CapturedStringTable;
 use asset_core::MaterialKey;
 use asset_material::MaterialCatalog;
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct WeaponCamouflage {
     pub slot: u8,
     pub name: String,
@@ -10,7 +10,7 @@ pub struct WeaponCamouflage {
     pub materials: Vec<(MaterialKey, MaterialKey)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponCamouflageChoice {
     pub slot: u8,
     pub name: String,

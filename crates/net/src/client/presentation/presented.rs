@@ -13,33 +13,10 @@ pub struct FpvEventCues {
     pub spawned: bool,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct FpvHandRecord {
-    pub weap_anim: i32,
-    pub weapon_time: i32,
-    pub weapon_delay: i32,
-    pub weapon_restrict_kick_time: i32,
-    pub weaponstate: i32,
-    pub weap_hand_flags: i32,
-    pub weapon_shot_count: i32,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FpvRawHandSample {
-    pub hands: [FpvHandRecord; 2],
-    pub f_weapon_pos_frac: f32,
-    pub ads_delay_time: i32,
-    pub last_weapon_hand: i32,
-    pub weapon: u32,
-    pub off_hand_index: i32,
-    pub weap_flags: u32,
-}
-
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PresentLocalCensus {
     pub choice: Option<&'static str>,
     pub snapshot_delta_time: Option<i32>,
-    pub predicted_delta_time: Option<i32>,
 }
 
 #[derive(Clone, Debug, Default)]

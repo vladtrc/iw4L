@@ -817,7 +817,8 @@ fn preflight_match_install(
     }
     let capabilities = assets::PreparedCapabilities::prepare(&prepared);
     let profile = prepared.profile;
-    let sources = Sources(std::mem::take(&mut prepared.scripts));
+    let mut sources = Sources(std::mem::take(&mut prepared.scripts));
+    let entities = sources.0.take_entities();
     let mut campaign_anim_trees = Arc::new(BTreeMap::new());
     let campaign_scripts = if profile == asset_core::RuntimeProfile::Campaign {
         if role != frame::RuntimeRole::Listen && !headless_campaign {
@@ -825,7 +826,6 @@ fn preflight_match_install(
                 "Campaign currently requires a local listen authority",
             ));
         }
-        let entities = sim::script::parse_entity_string(sources.0.entities().unwrap_or(""));
         let mut startup =
             sim::script::Iw4Startup::campaign(zone, &entities, &sources.0.path_nodes());
         for (_, script) in prepared.weapons.turret_ai_scripts() {
@@ -1067,7 +1067,7 @@ fn preflight_match_install(
         absent_effects,
         player_data_defaults: account_defaults.clone(),
         schemas: sources.0.schemas().clone(),
-        entities: sim::script::parse_entity_string(sources.0.entities().unwrap_or("")),
+        entities,
         keys,
         tables: sources
             .0
@@ -1626,7 +1626,13 @@ fn authority_entity_model_install(world: &assets::PreparedWorld) -> AuthorityEnt
                 _ => world.source_namespace,
             };
             if let Some(family) = family {
-                sim::model_behaviors::initialize(family, &mut dobj, &instance.metadata);
+                sim::model_behaviors::initialize(
+                    family,
+                    &mut dobj,
+                    &sim::model_behaviors::ModelBehaviorSeed {
+                        destructible: instance.metadata.destructible.clone(),
+                    },
+                );
             }
             sim::EntityCollisionCapabilities::current_tick(owner, Some(dobj), Vec::new())
         })

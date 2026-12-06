@@ -87,13 +87,9 @@ pub fn play_script_seats(
             focus_client,
             focus_life,
             focus,
-            ends_at_ms: i32::MAX,
             final_kill: seat.final_kill && seat.archive_ms > 0,
             started_at_ms,
             killcamoffset_ms: seat.archive_ms,
-            predelay_ms: 0,
-            postdelay_ms: 0,
-            recalc_pending: false,
             entity_focus: None,
         };
         if seat.archive_ms > 0 {

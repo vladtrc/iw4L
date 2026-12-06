@@ -11,7 +11,7 @@ use crate::asset_graph::ZoneOwner;
 use crate::xanim_clip::{AnimClip, ClipNotify, RawDeltaQuat, RawDeltaTrans, RawXAnimParts};
 use asset_core::FamilyId;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct XAnimKey {
     pub namespace: FamilyId,
     pub name: String,
@@ -30,7 +30,7 @@ impl XAnimKey {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CapturedXAnim {
     pub namespace: FamilyId,
     pub parts: Arc<RawXAnimParts>,
@@ -42,7 +42,7 @@ impl CapturedXAnim {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct XAnimCatalog {
     entries: Vec<CapturedXAnim>,
 
@@ -52,15 +52,17 @@ pub struct XAnimCatalog {
 
     zones: Vec<ZoneOwner>,
 
+    #[serde(skip)]
     decoded: Mutex<Vec<Option<Arc<AnimClip>>>>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct XAnimBuild {
     catalog: XAnimCatalog,
     capture_zone: ZoneOwner,
     capture_ns: Option<FamilyId>,
     pub capture_gaps: usize,
+    #[serde(skip)]
     strings: ScriptStrings,
 }
 
@@ -86,6 +88,13 @@ impl Deref for XAnimBuild {
 
     fn deref(&self) -> &Self::Target {
         &self.catalog
+    }
+}
+
+impl XAnimBuild {
+    pub fn restore_cooked_decode_slots(&mut self) {
+        let decoded = self.catalog.decoded.get_mut().unwrap_or_else(|e| e.into_inner());
+        decoded.resize(self.catalog.entries.len(), None);
     }
 }
 

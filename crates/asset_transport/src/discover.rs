@@ -71,6 +71,41 @@ pub fn peek_zone_version(path: &Path) -> Option<u32> {
 }
 
 fn read_zone_version(path: &Path) -> Result<u32, String> {
+    use std::sync::{Mutex, OnceLock};
+    type VersionKey = (PathBuf, u64);
+    static VERSIONS: OnceLock<Mutex<std::collections::HashMap<VersionKey, Result<u32, String>>>> = OnceLock::new();
+    let revision = crate::iwd::file_revision(path);
+    let version_key = (path.to_owned(), revision);
+    let mut versions = VERSIONS.get_or_init(Default::default).lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(version) = versions.get(&version_key) {
+        return version.clone();
+    }
+    let key = crate::cooked_vault::cooked_cas_key("zone_envelope_v1", &[
+        path.to_string_lossy().as_bytes(), &revision.to_le_bytes(),
+    ]);
+    let version = if let Some(product) = crate::iwpack::selected_product("zone_envelope", &key) {
+        match product.first() {
+            Some(1) if product.len() == 5 => Ok(u32::from_le_bytes(product[1..5].try_into().unwrap())),
+            Some(0) => Err(String::from_utf8_lossy(&product[1..]).into_owned()),
+            _ => read_zone_version_native(path),
+        }
+    } else {
+        let result = read_zone_version_native(path);
+        if crate::iwpack::recording() {
+            let bytes = match &result {
+                Ok(version) => [vec![1], version.to_le_bytes().to_vec()].concat(),
+                Err(error) => [vec![0], error.as_bytes().to_vec()].concat(),
+            };
+            let _ = crate::cache_put("zone_envelope", &key, &bytes);
+        }
+        result
+    };
+    versions.insert(version_key, version.clone());
+    version
+}
+
+fn read_zone_version_native(path: &Path) -> Result<u32, String> {
+    crate::iwpack::note_raw_zone_header(path)?;
     let mut file = std::fs::File::open(path).map_err(|error| error.to_string())?;
     let mut header = [0u8; 12];
     use std::io::Read;

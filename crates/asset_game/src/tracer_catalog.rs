@@ -1,12 +1,12 @@
 use std::collections::HashMap;
 
 use crate::asset_graph::AssetEdgeFromPtrs;
-use asset_core::{AssetEdge, AssetEdgeCensus, MaterialSpace, ZoneOwner};
+use asset_core::{AssetEdge, MaterialSpace, ZoneOwner};
 use fastfile_iw4::{Ptr, Result, TracerDefGeometry, ZoneStream};
 
 pub type TracerMaterial = AssetEdge<MaterialSpace>;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct OwnedTracerDef {
     pub namespace: crate::FamilyId,
     pub name: String,
@@ -28,13 +28,6 @@ pub struct OwnedTracerDef {
 }
 
 impl OwnedTracerDef {
-    pub fn material_report(&self) -> &str {
-        match self.material {
-            TracerMaterial::Bound(_) => self.material_hint.as_deref().unwrap_or("bound"),
-            TracerMaterial::Unresolved(_) | TracerMaterial::Absent => self.material.report(),
-        }
-    }
-
     pub fn present_name(&self) -> Option<&str> {
         self.material
             .is_bound()
@@ -49,7 +42,7 @@ impl OwnedTracerDef {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 enum TracerLink {
     Direct(usize),
     Alias(Ptr),
@@ -57,7 +50,7 @@ enum TracerLink {
 
 /// The tracers a build finished with: named, material-bound, and with no zone
 /// link map to resolve one more pointer against.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct TracerDefinitions {
     by_key: HashMap<(crate::FamilyId, String), usize>,
     defs: Vec<OwnedTracerDef>,
@@ -67,7 +60,7 @@ pub struct TracerDefinitions {
 }
 
 /// The build, holding the definitions plus what the walk needs to add to them.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct TracerCatalog {
     published: TracerDefinitions,
     links: HashMap<Ptr, TracerLink>,
@@ -277,21 +270,6 @@ impl TracerDefinitions {
         self.defs.get(index)
     }
 
-    pub fn material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for def in self.defs.iter() {
-            census.push(def.material);
-        }
-        census
-    }
-
-    pub fn bound_count(&self) -> usize {
-        self.defs
-            .iter()
-            .filter(|def| def.material.is_bound())
-            .count()
-    }
-
     pub fn named_materials(&self) -> impl Iterator<Item = &str> {
         self.defs.iter().filter_map(OwnedTracerDef::decode_hint)
     }
@@ -305,10 +283,4 @@ impl TracerDefinitions {
         })
     }
 
-    pub fn unresolved_count(&self) -> usize {
-        self.defs
-            .iter()
-            .filter(|def| def.material.is_unresolved())
-            .count()
-    }
 }

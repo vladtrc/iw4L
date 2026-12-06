@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use fastfile_iw4::{ScriptStrings, ZoneStream};
 
 use crate::asset_graph::{
-    AssetEdge, AssetEdgeCensus, capture_xmodel_material_slots, stamp_xmodel_material_edges,
+    AssetEdge, capture_xmodel_material_slots, stamp_xmodel_material_edges,
 };
 use crate::model_skel::{FpvSkel, capture_fpv_skel};
 use crate::{ModelKind, model_kind};
@@ -13,7 +13,7 @@ use asset_material::{MaterialCatalog, MaterialDefinitions};
 
 pub const VIEWHANDS_NAME: &str = "viewmodel_base_viewhands";
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct FpvMeshKey {
     pub namespace: FamilyId,
     pub name: String,
@@ -120,7 +120,7 @@ pub struct TagViewBind {
     pub trans: [f32; 3],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct FpvMeshEntry {
     pub namespace: FamilyId,
     pub skel: std::sync::Arc<FpvSkel>,
@@ -190,7 +190,7 @@ impl FpvMeshEntry {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FpvMeshCatalog {
     identity: u64,
     entries: Vec<FpvMeshEntry>,
@@ -202,10 +202,11 @@ pub struct FpvMeshCatalog {
     pub map_namespace: Option<FamilyId>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct FpvMeshBuild {
     catalog: FpvMeshCatalog,
     capture_zone: crate::ZoneOwner,
+    #[serde(skip)]
     strings: ScriptStrings,
     capture_ns: Option<FamilyId>,
 }
@@ -369,16 +370,6 @@ impl FpvMeshCatalog {
         self.order.get(index).map(|k| k.name.as_str())
     }
 
-    pub fn material_edge_census(&self) -> AssetEdgeCensus {
-        let mut census = AssetEdgeCensus::default();
-        for entry in &self.entries {
-            for edge in &entry.material_edges {
-                census.push(*edge);
-            }
-        }
-        census
-    }
-
     pub fn material_unresolved_hints(&self) -> Vec<&str> {
         let mut names = Vec::new();
         for entry in &self.entries {
@@ -407,15 +398,6 @@ impl FpvMeshCatalog {
     pub fn get(&self, ns: FamilyId, name: &str) -> Option<&FpvMeshEntry> {
         self.index_by_name(ns, name)
             .and_then(|index| self.get_at(index))
-    }
-
-    pub fn bound_material_indices(&self) -> impl Iterator<Item = usize> + '_ {
-        self.entries.iter().flat_map(|entry| {
-            entry
-                .material_edges
-                .iter()
-                .filter_map(|edge| edge.bound_index())
-        })
     }
 
     pub fn hands(&self) -> Option<&FpvMeshEntry> {
@@ -494,7 +476,7 @@ pub struct FpvMount {
     pub tag: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AmmunitionVisualMode {
     Absent,
     Embedded { bone: u16 },

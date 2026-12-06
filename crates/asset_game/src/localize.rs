@@ -5,7 +5,7 @@ use fastfile_iw4::{AssetLinkSink, AssetType, Ptr, Result as ZoneResult, ZoneStre
 
 use crate::{FamilyId, ZoneMemory, open_zone};
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct LocalizeCatalog {
     entries: HashMap<String, String>,
     raw_entries: HashMap<String, Vec<u8>>,

@@ -1,3 +1,4 @@
+mod cooked;
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -10,7 +11,8 @@ pub struct IwdFile {
     entry: String,
     crc32: u32,
     size: u64,
-    reader: Arc<Mutex<OpenArchive>>,
+    archive_revision: u64,
+    reader: Option<Arc<Mutex<OpenArchive>>>,
 }
 
 impl IwdFile {
@@ -27,8 +29,17 @@ impl IwdFile {
     }
 
     pub fn read(&self) -> Result<Vec<u8>, String> {
-
-        read_indexed_entry(self, None)
+        let key = raw_entry_key(&self.archive, &self.entry, self.archive_revision, None);
+        if let Some(bytes) = crate::iwpack::selected_product("iwd_entries", &key)
+            && bytes.len() as u64 == self.size
+        {
+            return Ok(bytes.to_vec());
+        }
+        let bytes = read_indexed_entry(self, None)?;
+        if crate::iwpack::recording() {
+            crate::cache_put("iwd_entries", &key, &bytes)?;
+        }
+        Ok(bytes)
     }
 
     /// Inflate at most `limit` bytes of the entry.
@@ -37,8 +48,32 @@ impl IwdFile {
     /// asking whether an image is a cubemap costs the first block of it, not
     /// the megabyte behind it.
     pub fn read_header(&self, limit: usize) -> Result<Vec<u8>, String> {
-
-        read_indexed_entry(self, Some(limit))
+        let key = crate::cooked_vault::cooked_cas_key(
+            "iwd_headers",
+            &[
+                self.archive.to_string_lossy().as_bytes(),
+                self.entry.as_bytes(),
+                &self.archive_revision.to_le_bytes(),
+                &self.crc32.to_le_bytes(),
+                &self.size.to_le_bytes(),
+                &(limit as u64).to_le_bytes(),
+            ],
+        );
+        let expected = usize::try_from(self.size.min(limit as u64))
+            .map_err(|_| "IWD header length overflow")?;
+        if expected == 0 {
+            return Ok(Vec::new());
+        }
+        if let Some(bytes) = crate::cache_get("iwd_headers", &key)
+            && bytes.len() == expected
+        {
+            return Ok(bytes);
+        }
+        let bytes = read_indexed_entry(self, Some(limit))?;
+        if bytes.len() == expected {
+            let _ = crate::cache_put("iwd_headers", &key, &bytes);
+        }
+        Ok(bytes)
     }
 }
 
@@ -88,7 +123,14 @@ impl IwdIndex {
         };
 
         let built = slot
-            .get_or_init(|| Self::open_uncached(directory).map(Arc::new))
+            .get_or_init(|| {
+                if let Some(index) = cooked::open_images(directory, key.1) {
+                    return Ok(Arc::new(index));
+                }
+                let index = Self::open_uncached(directory)?;
+                let _ = cooked::store_images(directory, key.1, &index);
+                Ok(Arc::new(index))
+            })
             .clone();
         // Publish the index before removing its in-flight slot so concurrent
         // namespace opens can keep sharing the completed build.
@@ -193,6 +235,7 @@ fn is_iwd_archive(path: &Path) -> bool {
 }
 
 fn index_image_entries(path: &Path) -> Result<Vec<(String, IwdFile)>, String> {
+    crate::iwpack::note_raw_archive()?;
     let file = std::fs::File::open(path)
         .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
     let archive = zip::ZipArchive::new(std::io::BufReader::new(file))
@@ -202,6 +245,7 @@ fn index_image_entries(path: &Path) -> Result<Vec<(String, IwdFile)>, String> {
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut entries = Vec::new();
+    let archive_revision = file_revision(path);
     for entry_index in 0..archive.len() {
         let entry = archive
             .by_index(entry_index)
@@ -224,7 +268,8 @@ fn index_image_entries(path: &Path) -> Result<Vec<(String, IwdFile)>, String> {
                 entry: exact,
                 crc32: entry.crc32(),
                 size: entry.size(),
-                reader: reader.clone(),
+                archive_revision,
+                reader: Some(reader.clone()),
             },
         ));
     }
@@ -273,11 +318,11 @@ impl ArchiveLease {
                 archive: Some(archive),
             });
         }
+        crate::iwpack::note_raw_archive()?;
         let disk = std::fs::File::open(path)
             .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
         let archive = zip::ZipArchive::new(std::io::BufReader::new(disk))
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-
 
         Ok(Self {
             path: path.to_path_buf(),
@@ -305,26 +350,50 @@ impl Drop for ArchiveLease {
     }
 }
 
-
-
 fn read_indexed_entry(file: &IwdFile, limit: Option<usize>) -> Result<Vec<u8>, String> {
-    let mut archive = file
-        .reader
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let mut entry = archive.by_name(&file.entry).map_err(|error| {
-        format!(
-            "cannot read {} in {}: {error}",
-            file.entry,
-            file.archive.display()
-        )
-    })?;
-    if entry.crc32() != file.crc32 || entry.size() != file.size {
-        return Err("archive changed during its publication lifetime".into());
+    fn read(
+        archive: &mut OpenArchive,
+        file: &IwdFile,
+        limit: Option<usize>,
+    ) -> Result<Vec<u8>, String> {
+        let mut entry = archive.by_name(&file.entry).map_err(|error| {
+            format!(
+                "cannot read {} in {}: {error}",
+                file.entry,
+                file.archive.display()
+            )
+        })?;
+        if entry.crc32() != file.crc32 || entry.size() != file.size {
+            return Err("archive changed during its publication lifetime".into());
+        }
+        read_entry_bytes(&mut entry, limit)
     }
-    let bytes = read_entry_bytes(&mut entry, limit)?;
+    if let Some(reader) = &file.reader {
+        return read(
+            &mut reader
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
+            file,
+            limit,
+        );
+    }
+    let mut lease = ArchiveLease::take(&file.archive)?;
+    read(
+        lease
+            .archive
+            .as_mut()
+            .expect("lease holds its reader until drop"),
+        file,
+        limit,
+    )
+}
 
-    Ok(bytes)
+fn raw_entry_key(archive: &Path, entry: &str, revision: u64, limit: Option<usize>) -> String {
+    crate::cooked_vault::cooked_cas_key(
+        "iwd_entries",
+        &[archive.to_string_lossy().as_bytes(), entry.as_bytes(), &revision.to_le_bytes(),
+          &(limit.map_or(u64::MAX, |limit| limit as u64)).to_le_bytes()],
+    )
 }
 
 fn read_pooled_entry(
@@ -332,6 +401,10 @@ fn read_pooled_entry(
     entry_name: &str,
     limit: Option<usize>,
 ) -> Result<Vec<u8>, String> {
+    let key = raw_entry_key(archive_path, entry_name, file_revision(archive_path), limit);
+    if let Some(bytes) = crate::iwpack::selected_product("iwd_entries", &key) {
+        return Ok(bytes.to_vec());
+    }
     let mut lease = ArchiveLease::take(archive_path)?;
     let archive = lease
         .archive
@@ -344,6 +417,9 @@ fn read_pooled_entry(
         format!("cannot read IWD entry {entry_name} in {archive_path:?}: {error}")
     })?;
 
+    if crate::iwpack::recording() {
+        crate::cache_put("iwd_entries", &key, &bytes)?;
+    }
     Ok(bytes)
 }
 
@@ -351,6 +427,7 @@ fn read_entry_bytes<R: Read>(
     entry: &mut zip::read::ZipFile<'_, R>,
     limit: Option<usize>,
 ) -> Result<Vec<u8>, String> {
+    crate::iwpack::note_raw_entry()?;
     let size = entry.size();
     // Bound a prefix before converting the archive's u64 size to usize.
     let want = limit.map_or(size, |limit| size.min(limit as u64));
@@ -432,6 +509,37 @@ pub fn game_mains_by_root(games_root: &Path) -> Vec<Vec<PathBuf>> {
 }
 
 pub fn read_iwd_named(games_root: &Path, want: &str) -> Option<Vec<u8>> {
+    let name = want.replace('\\', "/").to_ascii_lowercase();
+    let revision = installation_revision(games_root);
+    let key = crate::cooked_vault::cooked_cas_key(
+        "iwd_named",
+        &[
+            games_root.to_string_lossy().as_bytes(),
+            &revision.to_le_bytes(),
+            name.as_bytes(),
+        ],
+    );
+    if let Some(mut cached) = crate::cache_get("iwd_named", &key) {
+        match cached.first().copied() {
+            Some(0) if cached.len() == 1 => return None,
+            Some(1) => {
+                cached.remove(0);
+                return Some(cached);
+            }
+            _ => {}
+        }
+    }
+    let value = read_iwd_named_uncached(games_root, want);
+    let mut bytes = Vec::with_capacity(1 + value.as_ref().map_or(0, Vec::len));
+    bytes.push(u8::from(value.is_some()));
+    if let Some(value) = value.as_ref() {
+        bytes.extend_from_slice(value);
+    }
+    let _ = crate::cache_put("iwd_named", &key, &bytes);
+    value
+}
+
+fn read_iwd_named_uncached(games_root: &Path, want: &str) -> Option<Vec<u8>> {
     let want = want.replace('\\', "/");
     let mut stack: Vec<_> = crate::discover::search_roots(games_root)
         .into_iter()
@@ -454,6 +562,7 @@ pub fn read_iwd_named(games_root: &Path, want: &str) -> Option<Vec<u8>> {
             if !is_iwd_archive(&path) {
                 continue;
             }
+            crate::iwpack::note_raw_archive().ok()?;
             let Ok(file) = std::fs::File::open(&path) else {
                 continue;
             };
@@ -528,6 +637,10 @@ fn archive_language(path: &Path) -> Option<String> {
 impl IwdSoundIndex {
     pub fn open(directory: impl AsRef<Path>) -> Result<Self, String> {
         let directory = directory.as_ref();
+        let revision = installation_revision(directory);
+        if let Some(index) = cooked::open_sounds(directory, revision) {
+            return Ok(index);
+        }
         let mut archives = std::fs::read_dir(directory)
             .map_err(|e| format!("cannot read {}: {e}", directory.display()))?
             .filter_map(std::result::Result::ok)
@@ -538,9 +651,9 @@ impl IwdSoundIndex {
 
         let mut sounds = HashMap::new();
         for path in archives {
+            crate::iwpack::note_raw_archive()?;
             let file = std::fs::File::open(&path)
                 .map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-
             let archive = zip::ZipArchive::new(std::io::BufReader::new(file))
                 .map_err(|e| format!("zip {}: {e}", path.display()))?;
             let language = archive_language(&path);
@@ -553,10 +666,12 @@ impl IwdSoundIndex {
                     .or_insert_with(|| (path.clone(), name.to_owned()));
             }
         }
-        Ok(Self {
+        let index = Self {
             dir: directory.to_path_buf(),
             sounds,
-        })
+        };
+        let _ = cooked::store_sounds(directory, revision, &index);
+        Ok(index)
     }
 
     pub fn indexed_dir(&self) -> &Path {
@@ -565,6 +680,27 @@ impl IwdSoundIndex {
 
     pub fn sound_count(&self) -> usize {
         self.sounds.len()
+    }
+
+    /// Stable cooked media identity, without inflating the archive entry.
+    pub fn cooked_pcm_key(
+        &self,
+        relative: &str,
+        family: crate::FamilyId,
+        revision: u32,
+    ) -> Option<String> {
+        let (archive, entry) = self.sounds.get(&sound_key(relative))?;
+        let source_revision = file_revision(archive);
+        Some(crate::cooked_vault::cooked_cas_key(
+            "audio_stream",
+            &[
+                family.as_str().as_bytes(),
+                archive.to_string_lossy().as_bytes(),
+                entry.as_bytes(),
+                &source_revision.to_le_bytes(),
+                &revision.to_le_bytes(),
+            ],
+        ))
     }
 
     pub fn read_sound(&self, relative: &str) -> Option<Result<Vec<u8>, String>> {

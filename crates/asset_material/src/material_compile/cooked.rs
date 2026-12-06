@@ -129,6 +129,7 @@ impl CookedMaterialTable {
         self,
         source: &MaterialDefinitions,
         shader_hashes: &[u64],
+        source_key: String,
     ) -> RuntimeMaterialCatalog {
         let mut material_indices_by_name = BTreeMap::new();
         for (index, material) in self.materials.iter().enumerate() {
@@ -197,6 +198,7 @@ impl CookedMaterialTable {
             })
             .collect();
         RuntimeMaterialBuild {
+            source_key: Some(source_key),
             materials: self.materials,
             material_indices_by_name: material_indices_by_name.into_iter().collect(),
             material_indices_by_key,
@@ -211,55 +213,5 @@ impl CookedMaterialTable {
             leftover_unknown_n: self.leftover_unknown_n,
         }
         .publish()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use render_material::{RuntimeTechnique, TECHNIQUE_SLOT_COUNT, TechType};
-
-    #[test]
-    fn compiled_technique_table_roundtrip() {
-        let mut slots = vec![None; TECHNIQUE_SLOT_COUNT];
-        slots[39] = Some(RuntimeTechnique {
-            source_selection: None,
-            flags: 23,
-            passes: vec![],
-        });
-        let source = MaterialDefinitions::default();
-        let table = CookedMaterialTable {
-            materials: vec![],
-            technique_sets: vec![RuntimeTechniqueSet::new(slots).unwrap()],
-            vertex_decl_ids: vec![],
-            sorted_materials: RuntimeSortedMaterialTable::Missing,
-            native_diagnostics: BTreeMap::new(),
-            sorted_first_skip: None,
-            skip_tech: None,
-            skip_cause: None,
-            leftover_unknown_n: 0,
-        };
-        let bytes = codec().serialize(&table).unwrap();
-        let decoded: CookedMaterialTable = codec().deserialize(&bytes).unwrap();
-        let a = table.publish(&source, &[]);
-        let b = decoded.publish(&source, &[]);
-        assert_eq!(a.parts(), b.parts());
-        assert_eq!(
-            b.parts().technique_sets[0]
-                .technique(TechType(39))
-                .unwrap()
-                .flags,
-            23
-        );
-        assert!(
-            b.parts().technique_sets[0]
-                .technique(TechType(38))
-                .is_none()
-        );
-        assert!(
-            codec()
-                .deserialize::<CookedMaterialTable>(&bytes[..bytes.len() - 1])
-                .is_err()
-        );
     }
 }

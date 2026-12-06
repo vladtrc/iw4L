@@ -114,6 +114,29 @@ pub fn check_workspace(root: &Path, args: &[String]) -> Res<()> {
                 if !resolved.starts_with(root) {
                     return Err(format!("{name} dependency leaves checkout: {path}"));
                 }
+                // Enforce the physical boundary as well as the ext_* naming
+                // convention: renaming a package must not bypass isolation.
+                if manifest.starts_with(root.join("crates"))
+                    && name != "approved_tests"
+                    && !resolved.starts_with(root.join("crates"))
+                {
+                    return Err(format!(
+                        "core dependency leaves crates/: {name} -> {}",
+                        resolved.display()
+                    ));
+                }
+                let extensions = root.join("extensions");
+                if let (Ok(owner), Ok(target)) = (
+                    manifest.strip_prefix(&extensions),
+                    resolved.strip_prefix(&extensions),
+                ) {
+                    if owner.components().next() != target.components().next() {
+                        return Err(format!(
+                            "cross-family extension dependency: {name} -> {}",
+                            resolved.display()
+                        ));
+                    }
+                }
             }
             let dependency = dep["name"].as_str().unwrap_or("");
             if dependency.starts_with("ext_") {

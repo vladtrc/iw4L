@@ -37,6 +37,7 @@ pub(crate) struct StaticVisibilityKey {
     bevels: Option<([[f32; 4]; 4], [[f32; 4]; 4])>,
     physical_world: usize,
     single_cell: bool,
+    gpu_static: bool,
 }
 
 #[derive(Debug)]
@@ -44,6 +45,23 @@ pub(crate) struct StaticVisibilityHold {
     key: StaticVisibilityKey,
     draw_len: usize,
     draw_id: u64,
+}
+
+#[derive(Debug)]
+pub(crate) struct GpuCellCandidates {
+    words: Vec<u32>,
+    draw_len: usize,
+    draw_id: u64,
+    submitted_batches: u32,
+    g0_world_n: u32,
+}
+
+fn gpu_static_world_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os("IW4L_GPU_STATIC_WORLD").is_some_and(|value| value == "1")
+            && std::env::var("IW4L_GPU_CULL").map_or(true, |value| !matches!(value.as_str(), "0" | "false" | "off"))
+    })
 }
 
 const DRAW_DECALS: bool = true;
@@ -376,6 +394,7 @@ pub fn apply_dpvs_cull(
     let lock_pvs = &scene_state.r_lock_pvs;
     let _cull = perf::span!("cull", "iw4l.render");
     let single_cell = single_cell_from_env();
+    let gpu_static_requested = gpu_static_world_enabled() && !lock_pvs.enabled && scene.portal_pairs.is_empty() && !matches!(scene.space, asset_core::world_frame::SceneSpace::Shared(_));
     let view_key = (prepared.ready && scene.portal_pairs.is_empty()).then(|| {
         let bevels = lock_pvs.dpvs_portal_bevels(prepared);
         StaticVisibilityKey {
@@ -385,6 +404,7 @@ pub fn apply_dpvs_cull(
             bevels: bevels.map(|b| (b.view_proj, b.inv_view_proj)),
             physical_world: prepared.physical_world,
             single_cell,
+            gpu_static: gpu_static_requested,
         }
     });
     if let Some(cull) = scene.cull.as_mut() {
@@ -607,6 +627,61 @@ pub fn apply_dpvs_cull(
         }
     }
 
+    let gpu_static = gpu_static_requested && !portaled && !shared;
+    if gpu_static {
+        if let Some(held) = cull.gpu_cell_candidates.as_ref()
+            && held.words == vis.as_words()
+        {
+            cull.draws.items.truncate(held.draw_len);
+            cull.draws.content_id = held.draw_id;
+            cull.draws.static_id = held.draw_id;
+            cull.draws.static_len = held.draw_len;
+            stats.g0_world_n = held.g0_world_n;
+            stats.submitted_batches = held.submitted_batches;
+            cull.smodel_vis.fill(0);
+            admit_visible_cells(
+                dpvs, |cell| vis.get(cell), &pvs.frustum_planes,
+                &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis },
+                &mut AabbCullStats::default(),
+            );
+            stats.smodel_vis.clone_from(&cull.smodel_vis);
+            let mut smodel_vis_id = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
+            crate::assemble::drawsurf::list::mix_content_bytes(&mut smodel_vis_id, &cull.smodel_vis);
+            stats.smodel_vis_id = smodel_vis_id;
+            stats.cell_vis.clone_from(&words);
+            stats.cell_vis_count = cell_count;
+            cull.cell_vis_world = camera_world;
+            cull.cell_vis.clone_from(&words);
+            cull.cell_vis_all = eye_cell.is_none();
+            *published_vis = crate::scene::PublishedCellVis {
+                revision: visibility_revision,
+                world: camera_world,
+                views: vec![crate::scene::PublishedCellView {
+                    view: 0,
+                    world: camera_world,
+                    shared,
+                    eye,
+                    words: words.clone(),
+                    cell_count,
+                    planes: pvs.frustum_planes.clone(),
+                    vis_all: cull.cell_vis_all,
+                }],
+                words,
+                cell_count,
+                vis_all: cull.cell_vis_all,
+            };
+            cull.static_visibility_hold = view_key.map(|key| StaticVisibilityHold {
+                key,
+                draw_len: held.draw_len,
+                draw_id: held.draw_id,
+            });
+            perf::counter!("batches", "iw4l.render", f64::from(held.submitted_batches));
+            return;
+        }
+    } else {
+        cull.gpu_cell_candidates = None;
+    }
+
     let surf_count = cull.surface_batch_ranges.len();
     cull.surface_vis.clear();
     cull.surface_vis.resize(surf_count, 0);
@@ -621,13 +696,20 @@ pub fn apply_dpvs_cull(
         admit_visible_cells(
             dpvs,
             |cell| vis.get(cell),
-            &pvs.frustum_planes,
+            if gpu_static { &[] } else { &pvs.frustum_planes },
             &mut DpvsVisData {
                 surface_vis: &mut cull.surface_vis,
-                smodel_vis: &mut cull.smodel_vis,
+                smodel_vis: if gpu_static { &mut [] } else { &mut cull.smodel_vis },
             },
             &mut aabb_stats,
         );
+        if gpu_static {
+            admit_visible_cells(
+                dpvs, |cell| vis.get(cell), &pvs.frustum_planes,
+                &mut DpvsVisData { surface_vis: &mut [], smodel_vis: &mut cull.smodel_vis },
+                &mut aabb_stats,
+            );
+        }
     }
 
     if shared {
@@ -662,7 +744,7 @@ pub fn apply_dpvs_cull(
         add_sky_surfaces_dpvs(
             &dpvs.sky_start_surfs,
             &dpvs.surface_bounds,
-            &planes_without_far,
+            if gpu_static { &[] } else { &planes_without_far },
             &mut cull.surface_vis,
         );
     }
@@ -824,6 +906,17 @@ pub fn apply_dpvs_cull(
     let mut smodel_vis_id = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
     crate::assemble::drawsurf::list::mix_content_bytes(&mut smodel_vis_id, &cull.smodel_vis);
     stats.smodel_vis_id = smodel_vis_id;
+    if gpu_static {
+        let first = cull.gpu_cell_candidates.is_none();
+        cull.gpu_cell_candidates = Some(GpuCellCandidates {
+            words: words.clone(),
+            draw_len: cull.draws.items.len(),
+            draw_id: cull.draws.content_id,
+            submitted_batches,
+            g0_world_n: stats.g0_world_n,
+        });
+        if first { diag::info!(World, "GPU static cell candidates: {} world runs, {} model candidates", cull.draws.items.len(), cull.smodel_vis.iter().filter(|&&value| value != 0).count()); }
+    }
     cull.static_visibility_hold = view_key.map(|key| StaticVisibilityHold {
         key,
         draw_len: cull.draws.items.len(),

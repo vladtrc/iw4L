@@ -6,7 +6,7 @@ mod destructible;
 
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use asset_material::TextureData;
 
@@ -22,7 +22,7 @@ struct T6ModelCapture {
     pub view: bool,
 }
 
-use ext_t6_material::capture::{T6MaterialCapture, T6NativeMaterial, native_material_definition};
+use ext_t6_content::capture::{T6MaterialCapture, T6NativeMaterial, native_material_definition};
 
 #[derive(Default)]
 struct T6Content {
@@ -34,7 +34,6 @@ struct T6Content {
     pub note_sounds: std::collections::BTreeSet<String>,
     pub hands: Option<String>,
     pub techsets: BTreeMap<String, crate::material::t6_techset::T6TechniqueSet>,
-    pub melee: Option<asset_game::T6Melee>,
     pub fx: Vec<crate::presentation::fx_catalog::T6FxCapture>,
     pub fx_materials: BTreeMap<String, T6MaterialCapture>,
     pub camouflages: BTreeMap<String, Vec<asset_game::WeaponCamouflage>>,
@@ -67,7 +66,7 @@ fn surface_cull_safe(
 fn t6_script_model_instance(
     placement: &asset_world::ScriptModelPlacement,
     scene_assets: &mut asset_world::MapXModelSceneCatalog,
-    definitions: &BTreeMap<String, Arc<xmodel_runtime::T5DestructibleDef>>,
+    definitions: &BTreeMap<String, Arc<xmodel_runtime::DestructibleDef>>,
 ) -> asset_world::ScriptModelSceneInstance {
     use glam::{EulerRot, Quat, Vec3};
     let current_model = asset_world::MapXModelAssetKey(placement.model.clone());
@@ -75,7 +74,7 @@ fn t6_script_model_instance(
         scene_assets.insert(
             current_model.clone(),
             asset_world::MapXModelSceneAsset::Unavailable {
-                reason: "T6 script model XModel is not in the map zone",
+                reason: "T6 script model XModel is not in the map zone".to_owned(),
             },
         );
     }
@@ -112,7 +111,7 @@ fn t6_script_model_instance(
             script_noteworthy: placement.script_noteworthy.clone(),
             destructible_type: placement.destructible_type.clone(),
             destructible_def: placement.destructible_def.clone(),
-            t5_destructible: definition,
+            destructible: definition,
             target: placement.target.clone(),
             script_exploder: placement.script_exploder.clone(),
             brush_link: placement.brush_link.clone(),
@@ -124,32 +123,19 @@ fn t6_script_model_instance(
     }
 }
 
-fn melee_weapon(load: &ext_t6_fastfile::ZoneLoad) -> Option<asset_game::T6Melee> {
+fn melee_model(load: &ext_t6_fastfile::ZoneLoad) -> Option<String> {
     use ext_t6_fastfile::weapon::{WeaponView, def, weap_anim};
     let weapon = load
         .assets
         .iter()
         .filter_map(|asset| WeaponView::new(load, asset))
         .find(|weapon| weapon.name() == Some(crate::weapons::weapon_t6::MELEE_WEAPON))?;
-    let clip = |slot: usize| {
-        weapon
-            .xanim(slot as u32)
-            .filter(|name| !name.is_empty())
-            .map(|name| {
-                format!(
-                    "{}{}",
-                    crate::weapons::weapon_catalog::captured::XANIM_PREFIX,
-                    name.to_ascii_lowercase()
-                )
-            })
-    };
-    Some(asset_game::T6Melee {
-        knife: crate::weapons::weapon_catalog::captured::t6_model_name(
-            weapon.def_asset_array_name(def::GUN_XMODEL, 0)?,
-        ),
-        melee: clip(weap_anim::MELEE)?,
-        charge: clip(weap_anim::MELEE_CHARGE),
-    })
+    weapon
+        .xanim(weap_anim::MELEE as u32)
+        .filter(|name| !name.is_empty())?;
+    Some(crate::weapons::weapon_catalog::captured::t6_model_name(
+        weapon.def_asset_array_name(def::GUN_XMODEL, 0)?,
+    ))
 }
 
 const COLOR_MAP_SAMPLER_HASH: u32 = 0xa0ab_1041;
@@ -460,13 +446,7 @@ impl T6Lane {
 }
 
 fn schema() -> Result<&'static ext_t6_fastfile::schema::Schema, String> {
-    static SCHEMA: OnceLock<Result<ext_t6_fastfile::schema::Schema, String>> = OnceLock::new();
-    SCHEMA
-        .get_or_init(|| {
-            ext_t6_fastfile::schema::parse().map_err(|e| format!("T6 load plan: {e:?}"))
-        })
-        .as_ref()
-        .map_err(Clone::clone)
+    Ok(ext_t6_fastfile::schema::compiled())
 }
 
 const COLOR_MAP_HASH: u32 = 0xa0ab_1041;
@@ -998,7 +978,7 @@ fn decode_map_image(
             depth,
             level_count: source.level_count,
             format,
-            payload: Arc::new(source.payload.clone()),
+            payload: source.payload.clone().into(),
             decoded: None,
             common_owned: false,
             decoded_variant: None,
@@ -1361,12 +1341,9 @@ fn capture_content(
     }
     if !wanted.is_empty() {
         wanted.insert(HANDS_MODEL.to_owned(), (true, true));
-        if !shell_only && let Some(knife) = melee_weapon(load).map(|melee| melee.knife) {
+        if !shell_only && let Some(knife) = melee_model(load) {
             wanted.entry(knife).or_insert((true, false));
         }
-    }
-    if !shell_only {
-        content.melee = melee_weapon(load);
     }
     let (mut failed, mut decoded, mut missing) = (0usize, 0usize, 0usize);
     let mut native_textures = DecodedTextures {
@@ -2366,7 +2343,7 @@ impl ZoneLane for T6Lane {
                         depth: 1,
                         level_count: decoded.texture_descriptor.mip_level_count as u8,
                         format: 0,
-                        payload: Arc::new(Vec::new()),
+                        payload: Default::default(),
                         decoded: Some(decoded),
                         common_owned: false,
                         decoded_variant: None,
@@ -2408,7 +2385,7 @@ impl ZoneLane for T6Lane {
                         depth: 1,
                         level_count: decoded.texture_descriptor.mip_level_count as u8,
                         format: u32::from_le_bytes(*b"DXT5"),
-                        payload: Arc::new(Vec::new()),
+                        payload: Default::default(),
                         decoded: Some(decoded),
                         common_owned: false,
                         decoded_variant: None,
@@ -2581,7 +2558,7 @@ impl ZoneLane for T6Lane {
                             header_u32(&a.header, 4)? as usize,
                         )
                         .ok()?;
-                    asset_world::t6_createart_fog(data)
+                    ext_t6_content::createart::t6_createart_fog(data)
                 });
             let vision_name = path.file_stem().map(|stem| {
                 format!(
@@ -2589,7 +2566,7 @@ impl ZoneLane for T6Lane {
                     stem.to_string_lossy().to_ascii_lowercase()
                 )
             });
-            let t6_visions: std::collections::BTreeMap<_, _> = shared_loads
+            let native_visions: std::collections::BTreeMap<_, _> = shared_loads
                 .iter()
                 .chain(std::iter::once(&load))
                 .flat_map(|zone| zone.assets.iter().map(move |asset| (zone, asset)))
@@ -2603,23 +2580,23 @@ impl ZoneLane for T6Lane {
                     }
                     let grade = (|| {
                         let length = header_u32(&a.header, 4)
-                            .ok_or(asset_world::T6FilmGradeParseError::InvalidSpan)?
+                            .ok_or(asset_world::NativeVisionParseError::InvalidSpan)?
                             as usize;
                         let pointer = header_u32(&a.header, 8)
                             .and_then(decode_ptr)
-                            .ok_or(asset_world::T6FilmGradeParseError::InvalidSpan)?;
+                            .ok_or(asset_world::NativeVisionParseError::InvalidSpan)?;
                         let data = zone
                             .blocks
                             .bytes(pointer, length)
-                            .map_err(|_| asset_world::T6FilmGradeParseError::InvalidSpan)?;
+                            .map_err(|_| asset_world::NativeVisionParseError::InvalidSpan)?;
                         let text = std::str::from_utf8(data)
-                            .map_err(|_| asset_world::T6FilmGradeParseError::InvalidText)?;
-                        asset_world::parse_t6_vision(text)
+                            .map_err(|_| asset_world::NativeVisionParseError::InvalidText)?;
+                        ext_t6_content::vision::parse_t6_vision(text)
                     })();
                     Some((name, grade))
                 })
                 .collect();
-            let t6_vision = match vision_name.as_ref().and_then(|name| t6_visions.get(name)) {
+            let native_vision = match vision_name.as_ref().and_then(|name| native_visions.get(name)) {
                 Some(Ok(vision)) => {
                     Some(*vision)
                 }
@@ -2660,8 +2637,8 @@ impl ZoneLane for T6Lane {
                 policy: crate::world::policy::POLICY.draw,
                 intermission_view: asset_world::parse_intermission_view(&entities),
                 exp_fog,
-                t6_vision,
-                t6_visions,
+                native_vision,
+                native_visions,
                 film_visions: common_film_visions.clone(),
                 ..assets::PreparedWorld::empty(crate::world::policy::POLICY.draw)
             };

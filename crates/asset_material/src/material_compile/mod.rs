@@ -58,7 +58,7 @@ pub fn compile_material_catalog(
     let shader_hashes: Vec<_> = source.shaders.iter().map(|shader| program_hash(&shader.program)).collect();
     let cache_key = cooked::key(source, &shader_hashes);
     if let Some(table) = cooked::CookedMaterialTable::load(&cache_key, source) {
-        return Ok(table.publish(source, &shader_hashes));
+        return Ok(table.publish(source, &shader_hashes, cache_key));
     }
     let mut technique_sets = Vec::new();
     let mut vertex_decls = std::collections::BTreeSet::new();
@@ -304,7 +304,7 @@ pub fn compile_material_catalog(
         leftover_unknown_n: remaining_unknown_arg_n(source),
     };
     table.store(&cache_key);
-    Ok(table.publish(source, &shader_hashes))
+    Ok(table.publish(source, &shader_hashes, cache_key))
 }
 
 fn remaining_unknown_arg_n(source: &crate::MaterialDefinitions) -> u32 {

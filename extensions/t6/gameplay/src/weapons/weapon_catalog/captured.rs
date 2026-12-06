@@ -5,7 +5,7 @@ pub const XANIM_PREFIX: &str = "t6_";
 
 const CLIP_SLOT: u32 = 6;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct Attachment {
     pub kind: u32,
     pub mask: u32,
@@ -14,6 +14,7 @@ pub struct Attachment {
     pub view_ads_model: Option<(String, String)>,
     pub overlay: Option<String>,
     pub hide_tags: Vec<String>,
+    #[serde(with = "cooked_anim_slots")]
     pub xanims: [Option<String>; WEAPON_ANIM_SLOTS],
     pub fire_sound: Option<String>,
     pub fire_sound_player: Option<String>,
@@ -21,7 +22,7 @@ pub struct Attachment {
     pub disable_base_clip: bool,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AttachmentStats {
     pub kind: u32,
     pub clip_size_scale: f32,
@@ -54,13 +55,16 @@ pub struct AttachmentModel {
     pub angles: [f32; 3],
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CapturedWeapon {
     pub clip_models: [Option<String>; 2],
     pub attachments: Vec<Attachment>,
     pub stats: Vec<AttachmentStats>,
 }
 impl WeaponCaptureData for CapturedWeapon {
+    fn encode_cooked(&self) -> Result<(asset_core::FamilyId, Vec<u8>), String> {
+        bincode::serialize(self).map(|bytes| (crate::ID, bytes)).map_err(|e| e.to_string())
+    }
     fn clone_box(&self) -> Box<dyn WeaponCaptureData> {
         Box::new(self.clone())
     }
@@ -687,5 +691,21 @@ fn remap_offhand_class(raw: i32) -> i32 {
     match raw {
         4 => 5,
         other => other,
+    }
+}
+
+
+pub fn decode_cooked(bytes: &[u8]) -> Result<Box<dyn WeaponCaptureData>, String> {
+    bincode::deserialize::<CapturedWeapon>(bytes).map(|row| Box::new(row) as Box<dyn WeaponCaptureData>).map_err(|e| e.to_string())
+}
+
+
+mod cooked_anim_slots {
+    use super::WEAPON_ANIM_SLOTS;
+    pub fn serialize<S: serde::Serializer>(rows: &[Option<String>; WEAPON_ANIM_SLOTS], s: S) -> Result<S::Ok, S::Error> {
+        serde::Serialize::serialize(rows.as_slice(), s)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(d: D) -> Result<[Option<String>; WEAPON_ANIM_SLOTS], D::Error> {
+        <Vec<Option<String>> as serde::Deserialize>::deserialize(d)?.try_into().map_err(|_| serde::de::Error::custom("invalid animation slots"))
     }
 }

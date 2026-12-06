@@ -12,6 +12,7 @@ mod showcase;
 pub use args::{LaunchMode, parse_cli};
 pub use engine_state::EngineState;
 pub use launch::launch;
+pub use assets::pack::configure_map_pack;
 
 /// Assemble the selected families and platform services once per process.
 pub fn initialize_runtime() {

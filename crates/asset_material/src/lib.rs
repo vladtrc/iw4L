@@ -43,3 +43,6 @@ pub use texture_data::{SharedTexels, TextureData, linear_sampler};
 
 mod native_capture;
 pub use native_capture::*;
+
+mod gpu_materials;
+pub use gpu_materials::{GpuMaterial,GpuMaterialConstant,GpuMaterialTable,GpuTextureRef};

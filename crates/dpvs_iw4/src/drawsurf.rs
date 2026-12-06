@@ -10,7 +10,7 @@ pub const SF_MARK_MESH: u8 = 0xc;
 
 pub const SF_GLASS_MESH: u8 = 0xb;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
 pub struct GfxDrawSurf {
     pub packed: u64,
 }

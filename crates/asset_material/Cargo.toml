@@ -6,6 +6,7 @@ license.workspace = true
 description = "Authored materials, techniques, images, and cross-game remaps."
 
 [dependencies]
+bytemuck = { version = "1", features = ["derive"] }
 serde.workspace = true
 bincode = "1.3.3"
 blake3 = "1.8"
@@ -20,7 +21,7 @@ render_material.workspace = true
 diag.workspace = true
 rayon.workspace = true
 glam.workspace = true
-wgpu-types.workspace = true
+wgpu-types = { workspace = true, features = ["serde"] }
 bcdec_rs.workspace = true
 
 [lints]

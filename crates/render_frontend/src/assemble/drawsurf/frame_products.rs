@@ -159,7 +159,10 @@ impl Default for ExtractedRenderFrameProducts {
 #[derive(Clone, Debug, Default)]
 pub struct MaterialGeneration {
     pub catalog: Arc<RuntimeMaterialCatalog>,
+    pub gpu_materials: Arc<asset_material::GpuMaterialTable>,
     pub programs: RuntimeProgramRegistry,
+    /// Shader decode refusals from this generation, consumed by the visual golden gate.
+    pub shader_decode_errors: Option<u32>,
 
     pub prepared: Arc<PreparedMaterialTable>,
 
@@ -202,6 +205,7 @@ pub(crate) fn admit_material_generation(
     catalog: Arc<RuntimeMaterialCatalog>,
     programs: RuntimeProgramRegistry,
     profile: asset_core::RuntimeProfile,
+    shader_decode_errors: u32,
 ) -> MaterialGeneration {
     let prepared = PreparedMaterialTable::from_catalog(&catalog, |pass, vertex_type| {
         programs
@@ -212,10 +216,13 @@ pub(crate) fn admit_material_generation(
     let blood = super::build_runtime_blood(&catalog, &prepared, &programs, profile)
         .inspect_err(|cause| diag::warn!(World, "blood material admission: RED cause={cause:?}"))
         .ok();
+    let gpu_materials = Arc::new(asset_material::GpuMaterialTable::from_catalog(&catalog));
     MaterialGeneration {
         catalog,
+        gpu_materials,
         prepared: Arc::new(prepared),
         programs,
+        shader_decode_errors: Some(shader_decode_errors),
         postfx,
         blood,
     }

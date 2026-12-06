@@ -13,7 +13,7 @@ pub mod ident;
 
 pub use asset_key::{AssetKey, AssetKeyError, AssetKind, MaterialKey};
 pub use ident::{
-    AssetEdge, AssetEdgeCensus, AssetEdgeReason, AssetRef, AssetRefCensus, BoundTarget,
+    AssetEdge, AssetEdgeReason, AssetRef, BoundTarget,
     CatalogIndex, FpvMeshIndex, FpvMeshSpace, FxIndex, FxModelIndex, FxModelSpace, FxSpace,
     IndexSpace, LoadedSoundIndex, LoadedSoundSpace, MapXModelIndex, MapXModelSpace, MaterialIndex,
     MaterialSpace, ProjectileModelIndex, ProjectileModelSpace, SoundAliasIndex, SoundAliasSpace,
@@ -29,3 +29,6 @@ pub use path_node::{PathLink, PathNode};
 
 mod triangle_mesh;
 pub use triangle_mesh::TriangleMesh;
+
+mod entity_text;
+pub use entity_text::parse_entity_string;

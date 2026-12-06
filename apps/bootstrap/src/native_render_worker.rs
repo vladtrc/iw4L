@@ -258,6 +258,7 @@ impl NativeFrameLoop {
             &main.frontend,
             &mut main.render,
             main.session.loading_screen.is_some(),
+            main.net.authority_clock.tick,
         );
         self.retirement.update(&mut main.frame);
         self.resolution

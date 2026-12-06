@@ -21,19 +21,11 @@ pub struct KillcamSession {
 
     pub focus: SeatFocus,
 
-    pub ends_at_ms: i32,
-
     pub final_kill: bool,
 
     pub started_at_ms: i32,
 
     pub killcamoffset_ms: i32,
-
-    pub predelay_ms: i32,
-
-    pub postdelay_ms: i32,
-
-    pub recalc_pending: bool,
 
     pub entity_focus: Option<KillcamEntityFocus>,
 }

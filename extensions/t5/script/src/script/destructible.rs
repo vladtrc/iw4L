@@ -1,11 +1,11 @@
 use sim::SimWorld;
 use sim::{AuthorityDObjState, AuthorityModelOwner, EventAudience, Tick};
 use std::sync::Arc;
-use xmodel_runtime::T5DestructibleDef;
+use xmodel_runtime::DestructibleDef;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct State {
-    definition: Arc<T5DestructibleDef>,
+    definition: Arc<DestructibleDef>,
     health: Vec<i16>,
     timers: Vec<(usize, usize, f32, i32)>,
     effects: Vec<(usize, u64)>,
@@ -13,7 +13,7 @@ pub struct State {
     initial_hide_parts: xmodel_runtime::HidePartBits,
 }
 
-pub fn install(dobj: &mut AuthorityDObjState, definition: Arc<T5DestructibleDef>) {
+pub fn install(dobj: &mut AuthorityDObjState, definition: Arc<DestructibleDef>) {
     dobj.extensions.insert(State {
         health: definition.pieces.iter().map(|p| p.health as i16).collect(),
         definition,
@@ -556,11 +556,8 @@ pub fn restart(world: &mut SimWorld) {
 
 pub struct DestructibleBehavior;
 impl sim::model_behaviors::ModelBehavior for DestructibleBehavior {
-    fn initialize(&self, dobj: &mut AuthorityDObjState, metadata: &dyn std::any::Any) {
-        let metadata = metadata
-            .downcast_ref::<asset_world::ScriptModelMetadata>()
-            .expect("T5 model behavior requires script model metadata");
-        if let Some(definition) = &metadata.t5_destructible {
+    fn initialize(&self, dobj: &mut AuthorityDObjState, metadata: &sim::model_behaviors::ModelBehaviorSeed) {
+        if let Some(definition) = &metadata.destructible {
             install(dobj, definition.clone());
         }
     }

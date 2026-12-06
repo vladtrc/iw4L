@@ -39,6 +39,7 @@ game. Keep them this short: nobody opens a long file twice.
 | [`BOTS.md`](BOTS.md) | host AI: the per-tick pipeline, what a probe that never ran may not claim, the shared query budget, resumable routes, fighting from a position | bot decisions, bot movement, "why is it standing there" |
 | [`SP.md`](SP.md) | campaign: what parses, where MP is hardwired, the slice plan, and how the `mw2-recompiled` reference is used | starting or continuing singleplayer work |
 
+Cooked map products: [COOKED-PACKS.md](COOKED-PACKS.md).
 Build composition: [EXTENSIONS.md](EXTENSIONS.md). Scene authoring: [CONTENT.md](CONTENT.md).
 
 [Scene and simulation contracts](SCENE-CONTRACT.md): recipe ownership, coordinate

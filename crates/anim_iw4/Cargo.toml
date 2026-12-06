@@ -6,6 +6,7 @@ license.workspace = true
 description = "Retail IW4 animation data: XAnimParts curve decoding, notetracks, DObj skeleton composition."
 
 [dependencies]
+serde = { version = "1", default-features = false, features = ["derive"] }
 libm = { version = "0.2.16", default-features = false }
 
 [lints]

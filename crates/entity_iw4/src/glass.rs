@@ -74,7 +74,7 @@ impl GlassPieceState {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[repr(u8)]
 pub enum GlassCause {
     #[default]
@@ -173,7 +173,7 @@ pub use asset_core::GlassPaneBasis;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(C)]
-#[derive(Default)]
+#[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct ServerGlassPiece {
     pub damage: u16,
 

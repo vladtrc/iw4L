@@ -4,13 +4,13 @@ use fx_iw4::{
     FX_SURF_TYPE_FLESH,
 };
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxImpactEntry {
     pub nonflesh: [String; FX_IMPACT_NONFLESH_COUNT],
     pub flesh: [String; FX_IMPACT_FLESH_COUNT],
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedFxImpactTable {
     pub namespace: crate::FamilyId,
     pub name: String,

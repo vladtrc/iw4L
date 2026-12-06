@@ -73,7 +73,6 @@ pub fn update_admission(
             RuntimeRole::Replay => !net.signon.phase.is_failed(),
         };
     session.readiness_policy = crate::SessionReadinessPolicy {
-        advancement_allowed: decision.advancement,
         presentation_allowed: decision.presentation,
         admission_allowed: admitted,
         input_allowed: admitted && matches!(role, RuntimeRole::Listen | RuntimeRole::Client),

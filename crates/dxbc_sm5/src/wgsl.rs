@@ -942,9 +942,7 @@ fn stage_body(
     for slot in shader.texture_slots()? {
         let (index, _) = lowering.texture_slot(slot.texture, slot.sampler)?;
         lowering.line(&format!(
-            "let dx_slot_{index} = bitcast<vec4<u32>>(sm3_constants.c[sm3_constant_base + {}u]).{};",
-            slot_base + index / 4,
-            XYZW[index % 4]
+            "let dx_slot_{index} = sm3_material_slots[bitcast<u32>(sm3_constants.c[sm3_constant_base + {slot_base}u].x) + {index}u];"
         ));
     }
     for t in 0..lowering.shader.temps {
@@ -1022,7 +1020,7 @@ pub fn lower_pass_with_exit_clip(
         out.push_str("@group(2) @binding(0) var<uniform> sm3_clip_planes: array<vec4<f32>, 7>;\n");
     }
     out.push_str("struct Sm3ConstantArena { c: array<vec4<f32>> }\n");
-    out.push_str("@group(0) @binding(0) var<storage, read> sm3_constants: Sm3ConstantArena;\n");
+    out.push_str("@group(0) @binding(0) var<storage, read> sm3_constants: Sm3ConstantArena;\n@group(0) @binding(1) var<storage, read> sm3_material_slots: array<u32>;\n");
     texture_tables(&mut out, &abi.textures);
     if !abi.sample_adapters.is_empty() {
         out.push_str(

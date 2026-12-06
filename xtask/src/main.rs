@@ -8,6 +8,8 @@ const TRACE_TOOLS: &[&str] = &[
     "bench [trace.pftrace]",
     "perf-compare HASH... [--rounds N] [--warmup N] [--replay run.json]",
     "query [trace] <sql>",
+    "visual-golden <record|verify> [--dir PATH] [--bin PATH] [--packs DIR] [--require-zero-parse]",
+    "cook-pack MAP [--out PATH] [--bin PATH]",
     "bundle-zip ARCHIVE FILE...",
 ];
 
@@ -73,6 +75,8 @@ fn main() -> ExitCode {
         "bench" => xtask::perfetto_query::bench_gate(rest.first().map(std::path::PathBuf::from)),
         "perf-compare" => xtask::perf_compare::run(&repo_root(), rest.to_vec()),
         "query" => xtask::perfetto_query::query_gate(rest.to_vec()),
+        "visual-golden" => xtask::visual_golden::run(&repo_root(), rest),
+        "cook-pack" => xtask::visual_golden::cook_pack(&repo_root(), rest),
         other => {
             println!("unknown command: {other}");
             print_tools();

@@ -111,12 +111,6 @@ pub struct EntityMovementSound {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct EntityResetAds {
-    pub entity: crate::CEntityId,
-    pub event: DispatchedEntityEvent,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct EntityMeleeBlood {
     pub entity: crate::CEntityId,
     pub event: DispatchedEntityEvent,

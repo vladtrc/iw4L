@@ -3,7 +3,7 @@ use asset_game::{WeaponCaptureData, WeaponSoundAliases};
 use asset_iw4::size::weap_anim;
 use weapon_iw4::WEAPON_ANIM_SLOTS;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct AnimOverride {
     pub attachment1: u16,
     pub attachment2: u16,
@@ -14,7 +14,7 @@ pub struct AnimOverride {
     pub alt_time_ms: i32,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct SoundOverride {
     pub attachment1: u16,
     pub attachment2: u16,
@@ -23,7 +23,7 @@ pub struct SoundOverride {
     pub altmode_sound: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FxOverride {
     pub attachment1: u16,
     pub attachment2: u16,
@@ -32,13 +32,13 @@ pub struct FxOverride {
     pub altmode_fx: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NotetrackOverride {
     pub attachment: u16,
     pub sound_map: Vec<(String, String)>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CapturedWeapon {
     pub configuration: Option<(u32, AttachmentSelection)>,
     pub reload_overrides: Vec<ext_iw5_fastfile::ReloadOverride>,
@@ -48,6 +48,9 @@ pub struct CapturedWeapon {
     pub sound_overrides: Vec<SoundOverride>,
 }
 impl WeaponCaptureData for CapturedWeapon {
+    fn encode_cooked(&self) -> Result<(asset_core::FamilyId, Vec<u8>), String> {
+        bincode::serialize(self).map(|bytes| (crate::ID, bytes)).map_err(|e| e.to_string())
+    }
     fn clone_box(&self) -> Box<dyn WeaponCaptureData> {
         Box::new(self.clone())
     }
@@ -337,4 +340,9 @@ pub(super) fn remap_iw5_sz_xanims(iw5: &[Option<String>]) -> [Option<String>; WE
         out[slot] = name.clone();
     }
     out
+}
+
+
+pub fn decode_cooked(bytes: &[u8]) -> Result<Box<dyn WeaponCaptureData>, String> {
+    bincode::deserialize::<CapturedWeapon>(bytes).map(|row| Box::new(row) as Box<dyn WeaponCaptureData>).map_err(|e| e.to_string())
 }

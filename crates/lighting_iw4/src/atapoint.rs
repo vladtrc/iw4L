@@ -46,7 +46,7 @@ pub fn light_grid_fixed_point_blend_weights(
     Some(())
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum LightGridAtPointPath {
     SetFromIndex,
 

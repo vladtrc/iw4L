@@ -1,12 +1,214 @@
-//! `iw_sim` — Pure deterministic simulation, GSC VM, physics, weapons, bots, and netcode.
-//!
-//! Architectural boundary: depends on zero GPU or rendering crates (`iw_gpu`,
-//! `render_*`, `gpu_core`). All game-family differences enter through data-driven
-//! policies (`ScriptPolicy`) rather than hardcoded `FamilyId` branches.
+pub mod door_exit;
+pub use weapon_iw4::WeaponCarry;
+pub mod bg;
+mod collision_scene;
+pub mod projectile_flight;
+mod vec3;
+pub mod world_graph;
+pub use clipmap_iw4::TraceExtents;
+pub use collision_scene::CollisionScene;
+pub mod bullet;
+mod shield;
+pub use shield::{ShieldAttachment, ShieldCarrierCollision};
+pub mod bullet_collision;
+mod campaign_checkpoint;
+mod campaign_reload;
+pub use campaign_reload::{CampaignReloadCause, CampaignReloadRequest};
+mod carrier;
+pub use campaign_checkpoint::{CampaignCheckpoint, CampaignCheckpointLoad, CampaignSaveInfo};
+pub mod chat;
+pub mod combat;
+pub mod content;
+mod corpse;
+mod damage;
+mod entity_run;
+mod equipment;
+mod flat_codec;
+pub mod frame;
+pub use frame::FlatPayloadRows;
+mod gentity;
+pub mod hudelem;
+pub mod identities;
+pub mod input;
+pub mod input_program;
+mod item;
+mod local_input;
+mod local_profile;
+pub use item::{DroppedItem, ITEM_USE_HOLD_MS, ItemWeaponAmmo, advance_item};
+pub use local_input::LocalKeyBindings;
+pub use local_profile::LocalPlayerProfile;
+mod mantle_xanim;
+pub mod match_state;
+mod missile;
+mod missile_drift;
+mod missile_guidance;
+pub use missile_guidance::{MissileGuide, MissileTarget};
+mod penetration;
+mod progression;
+pub use progression::LocalPlayerData;
+mod persistent_data;
+mod persistent_defaults;
+pub use persistent_data::{
+    AccountId, AccountSnapshot, PLAYER_DATA_BUFFER_BYTES, PersistentDataError, PersistentDataStore,
+};
+pub use persistent_defaults::PlayerDataDefaults;
+mod presence;
+mod remote_missile;
+pub mod script;
+mod weapon_lock;
+pub use weapon_lock::WeaponLock;
+pub mod player_anim_script;
+pub mod rules;
+mod score;
+mod skill_rating;
+pub use skill_rating::{SKILL_RATING_BYTES, SkillRating, SkillRatingError, SkillRatings};
+pub mod extensions;
+pub mod model_behaviors;
+pub mod script_player;
+mod smodel_grid;
+mod snapshot;
+mod sound_alias_cs;
+pub mod spawn;
+mod step;
+mod world;
+pub mod world_objects;
 
-pub use bots;
-pub use fx;
-pub use net;
-pub use replay;
-pub use sim;
-pub use sim::script::families::ScriptPolicy;
+pub use bullet_collision::{
+    AuthorityDObjCollision, AuthorityDObjCollisionBone, AuthorityDObjState, AuthorityModelOwner,
+    BulletPath, BulletTraceQuery, BulletTraceSegment,
+    COLLISION_HISTORY_TICKS, CONTENTS_SOLID, ColliderId, CollisionHistory,
+    CurrentAuthorityReason, EntityCollisionCapabilities, EntityCollisionEpoch,
+    EntityCollisionFrame, EntityCollisionHistory, EntityCollisionSample, EntityCollisionTraceGeom,
+    HistoryClampReason, HistoryFrame, HistoryPhase, HistorySample, HistorySampleVerdict,
+    HitVolumeKind, LAGCOMP_MAX_REWIND_TICKS, LagcompQuery, LinkedBrushCollisionBrush,
+    MASK_BULLET_WORLD, MASK_PLAYER_SOLID, MASK_SHOT, PLAYER_MAXS, PLAYER_MINS, PlayerCollisionPose,
+    ScriptModelPlayAnim, ShotSampleProvenance, ShotSampleQuality, TraceInvalidReason, TraceOutcome,
+    bullet_trace, bullet_trace_with_entity_models, contents_match_mask, glass_piece_from_hit,
+    };
+pub use carrier::{SimWorld, step, try_step};
+pub use combat::{
+    AcceptedShot, Emission, EntityClipKind, OwnerShotEffects, PlayerCollisionRepresentation,
+    ShotCollisionGeometry, ShotCollisionVerdict, TracePhaseOutput, owner_shot_effects,
+    spread_direction_on_plane, spread_pellet_direction,
+};
+pub use content::{CONTENT_DIGEST_SCHEME, ContentComponents, content_components, content_digest};
+pub use corpse::{PlayerCorpsePool, PlayerCorpseSlot, level_time_ms};
+pub use damage::{DamageAttempt, DamageOutcome, DeathCommit};
+pub use equipment::{
+    EquipmentRuntimeFacts, GrenadeLaunchKind, LaunchMotion, ProjectileHitGeometry,
+    ProjectileImpact, ProjectileLaunch, ProjectileOwner, ProjectileState, projectile_birth_ms,
+};
+pub use gentity::{
+    EntityAllocError, EntityKernel, EntityKernelOccupiedSnapshot, EntityKernelSlotSnapshot,
+    EntityKernelSnapshot, EntityKernelSnapshotError, EntityRef, EntityRefError, EntityRelations,
+    EntityRunKind, EntitySlotView, GENTITY_RESERVED_COUNT, GENTITY_REUSE_QUARANTINE_MS,
+    GENTITY_TEMP_EVENT_LIFETIME_MS, KERNEL_PHASE_ORDER, KernelPhase, ScriptMoverGentity,
+    ThinkEnter, UsePress, apos_from_entity_state, begin_script_mover_rotate_velocity,
+    collect_use_presses, gentity_spawn_base, init_item_state, init_missile_state,
+    init_script_mover_state, pos_from_entity_state, rotate_velocity_apos,
+};
+pub use hudelem::{
+    GameHudElemSlot, HUDELEM_UPDATE_ARCHIVAL, HUDELEM_UPDATE_BOTH, HUDELEM_UPDATE_CURRENT,
+    hud_elem_update_client, rebase_hud_archival,
+};
+pub use identities::{
+    DamageSource, EventSequence, FireCause, LifeSequence, MatchPhase, MatchRng,
+    PelletId, PendingBrass, ProjectileId, RNG_DOMAIN_SCHEME, RngDomain, ScriptModelId, ShotId,
+};
+pub use input::{
+    ClassId, ClientAction, CommandSequence, MENU_RESPONSE_BYTES, PlayerCommand, SpawnPick,
+    TickInput, menu_response_field, menu_response_text,
+};
+pub use mantle_xanim::MantleXAnimBind;
+pub use missile::shot_launch_motion;
+
+pub const CONSTANT_RADAR_DVAR: &str = "scr_game_constantradar";
+pub const ENEMY_BOTS_DVAR: &str = "scr_game_enemybots";
+pub const FRIENDLY_BOTS_DVAR: &str = "scr_game_friendlybots";
+
+pub const TEAM_MENU: &str = "team_marinesopfor";
+pub use match_state::{
+    ActorGaze, ActorOverlay, ClassDef, ClassRejectReason, ClientLifecycle, ClientSnapshotMeta,
+    DroppedItemAmmo, EntityEventPayload, EntityEventRecord, EventAudience, EventRecord,
+    InputReceipt, ItemPickupRecord, KillcamHud, LinkedWeaponView, LoadoutSpec, LocationSelection,
+    MENU_COMMAND_TAIL, MatchEndReason, MenuCommand, MenuCommandKind, PelletFxRecord, PersonalClass,
+    PlayerDObjSnapshot, RadarMode, RemoteMissile, SIM_EVENT_ROSTER, ScriptBlur, ScriptControls,
+    ScriptDepthOfField, ScriptDvars, ScriptSeat, ScriptWaterSheeting, SimEvent, SimEventRow,
+    SnapshotMeta, TargetBoxDvar, ViewEffects, VisionChange,
+    is_postfx_dvar, sim_event_is_reliable,
+};
+pub use player_anim_script::{
+    AnimConditions, AnimScriptCommand, AnimScriptCondition, AnimScriptItem, PlayerAnimScript,
+    anim_conditions_from_pmove, pmove_anim_weapon_ids,
+};
+pub use rules::{FFA, FreeForAllRules};
+pub use score::{MATCH_TICK_MS, bootstrap_score_defaults};
+pub use snapshot::{
+    AreaEntityLinkSnapshot, AreaEntityWorldSnapshot, AreaEntityWorldSnapshotError,
+    AreaSectorSnapshot, Snapshot,
+};
+pub use sound_alias_cs::{
+    CS_LOCALIZED_STRINGS_SLOTS, CS_SOUNDALIASES_SLOTS, EffectNameCs, EffectNameCsOccupied,
+    HUD_PRINT_ARG_SEPARATOR, HUD_STRING_PLAIN, HudMaterialCs, HudMaterialCsOccupied, HudStringCs,
+    HudStringCsOccupied, REQUIRED_HUD_MATERIALS, SoundAliasCs, SoundAliasCsOccupied,
+    hud_string_in_occupied, name_in_occupied,
+};
+pub use spawn::{
+    AuthoredSpawnPoint, HostCheats, HostGameModeSelection, MatchBootstrap, SpawnAttemptReport, SpawnDecision, host_game_mode_kind, set_host_game_mode_kind, spawn_candidate_indices_for,
+};
+pub use step::phase_materialize_entity_dobjs;
+
+pub use snapshot::set_weapon_visuals;
+
+pub const WEAPON_MODEL_PREFIX: &str = "#weapon:";
+
+pub fn weapon_model_attachment(model: &str) -> Option<u32> {
+    model.strip_prefix(WEAPON_MODEL_PREFIX)?.parse().ok()
+}
+pub use world::{
+    ClientId, FlatSimRows, HitvolDumpRow, PendingLocalSound, PendingPlayerCardEvent, PendingPlayerCardKind,
+    PendingPrint, PlayerKitCollision, SimBrush, SimClipBsp, SimClipCmodels, SimClipMesh,
+    SimStaticModel, SimTimeline, SimTriggerHull, Tick, blank_player_state,
+};
+pub use world_objects::{
+    DestructibleLoopSound, GLASS_BLAST_DAMAGE_SCALE, GLASS_BLAST_RADIUS_CAP,
+    GLASS_DAMAGE_TO_DESTROY, GLASS_DAMAGE_TO_WEAKEN, GLASS_FRACTURE_PROFILE_VERSION,
+    GLASS_MELEE_DAMAGE, GLASS_PROJECTILE_PANE_HOPS, GlassBlastCone, GlassBlastFalloff,
+    GlassBreakRecord, GlassCause, GlassHit, GlassPaneBasis, GlassPieceId, GlassPieceSnapshot,
+    GlassPieceState, GlassShatterSeed, MISSILE_GLASS_SHATTER_VEL, WorldObjectSnapshot,
+    WorldObjectState, glass_blast_integer_damage,
+};
+
+mod scene_effects;
+mod time_scale;
+pub use scene_effects::{
+    MAX_SCRIPT_EARTHQUAKES, ScriptEarthquake, ScriptFog, ScriptFogParams, ScriptSunFog,
+};
+pub use time_scale::ScriptSlowMotion;
+mod objectives;
+pub use objectives::{
+    CampaignObjective, CompassObjective, CompassVehicle, ObjectiveMatch, ObjectiveState,
+    ObjectiveUpdate, ScriptEffect, VehicleHudTarget,
+};
+
+pub use world::{SimContent, SimContentBuilder, trace_world_clip};
+mod weapon_content;
+pub use weapon_content::{
+    SimWeaponContent, SimWeaponRow, WeaponItemFacts, WeaponScriptSounds, WeaponSetup,
+};
+
+mod script_audio;
+pub use script_audio::{ScriptAmbient, ScriptAudioCommand, ScriptEqBand};
+
+pub use input::PlayerProfile;
+
+mod tick_result;
+pub use tick_result::{TickEffects, TickResult};
+
+mod entity_body;
+pub use entity_body::{EntityBodyBounds, EntityBodyCollision};
+
+mod cinematic;
+pub use cinematic::ScriptCinematic;
+
+pub use script::families::ScriptPolicy;

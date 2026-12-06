@@ -6,6 +6,7 @@ license.workspace = true
 description = "Authored XAnim, ATR, playeranim, and weapon animation products."
 
 [dependencies]
+serde.workspace = true
 asset_core.workspace = true
 asset_transport.workspace = true
 asset_iw4.workspace = true

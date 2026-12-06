@@ -252,7 +252,11 @@ pub(crate) const CHUNK_SAMPLES: usize = 1 << 16;
 #[derive(Debug)]
 enum Samples {
     Chunked(Box<[Box<[i16]>]>),
-    Zone { bytes: Arc<[u8]>, wide: bool },
+    Zone {
+        bytes: asset_audio::EncodedAudio,
+        wide: bool,
+    },
+    Packed(asset_transport::cooked_bundle::MappedCache),
 }
 
 #[derive(Debug)]
@@ -319,7 +323,7 @@ impl PcmBuffer {
     }
 
     pub(crate) fn from_zone(
-        bytes: Arc<[u8]>,
+        bytes: asset_audio::EncodedAudio,
         bits: i32,
         channels: u16,
         rate: u32,
@@ -349,6 +353,53 @@ impl PcmBuffer {
         ))
     }
 
+    /// A cooked stream is signed little-endian PCM16, with a fixed header.
+    /// Playback borrows the same map pages instead of allocating a clip-sized
+    /// heap buffer. Pages are backed by the immutable map pack on disk.
+    pub(crate) fn from_packed_pcm(
+        map: asset_transport::cooked_bundle::MappedCache,
+    ) -> Option<Self> {
+        if map.get(..8)? != b"IWLPCM01" {
+            return None;
+        }
+        let rate = u32::from_le_bytes(map.get(8..12)?.try_into().ok()?);
+        let channels = u16::from_le_bytes(map.get(12..14)?.try_into().ok()?);
+        if map.get(14..16)? != [16, 0] {
+            return None;
+        }
+        let len = usize::try_from(u64::from_le_bytes(map.get(16..24)?.try_into().ok()?)).ok()?;
+        if len.checked_mul(2)?.checked_add(24)? != map.len() {
+            return None;
+        }
+        Self::validate_size(len, channels, rate).ok()?;
+        let samples = map.view(24..map.len())?;
+        let reservation = crate::pcm_budget::PcmReservation::reserve(0).ok()?;
+        Some(Self::with_reservation(
+            Samples::Packed(samples),
+            len,
+            channels,
+            rate,
+            reservation,
+        ))
+    }
+
+    pub(crate) fn write_packed_pcm(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
+        out.write_all(b"IWLPCM01")?;
+        out.write_all(&self.rate.to_le_bytes())?;
+        out.write_all(&self.channels.to_le_bytes())?;
+        out.write_all(&16u16.to_le_bytes())?;
+        out.write_all(&(self.len as u64).to_le_bytes())?;
+        let mut bytes = Vec::with_capacity(CHUNK_SAMPLES * 2);
+        for start in (0..self.len).step_by(CHUNK_SAMPLES) {
+            bytes.clear();
+            for at in start..(start + CHUNK_SAMPLES).min(self.len) {
+                bytes.extend_from_slice(&((self.sample(at) * 32768.0) as i16).to_le_bytes());
+            }
+            out.write_all(&bytes)?;
+        }
+        Ok(())
+    }
+
     pub(crate) fn prefix_frames(&self, frames: usize) -> Result<Self, PcmError> {
         let samples = frames
             .checked_mul(usize::from(self.channels))
@@ -374,6 +425,9 @@ impl PcmBuffer {
                 f32::from(i16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]])) / 32768.0
             }
             Samples::Zone { bytes, wide: false } => (f32::from(bytes[index]) - 128.0) / 128.0,
+            Samples::Packed(bytes) => {
+                f32::from(i16::from_le_bytes([bytes[index * 2], bytes[index * 2 + 1]])) / 32768.0
+            }
         }
     }
 
@@ -385,7 +439,7 @@ impl PcmBuffer {
             Samples::Chunked(chunks) => {
                 chunks.iter().map(|chunk| chunk.len()).sum::<usize>() * size_of::<i16>()
             }
-            Samples::Zone { .. } => 0,
+            Samples::Zone { .. } | Samples::Packed(_) => 0,
         }
     }
     pub(crate) fn shared(&self) -> bool {

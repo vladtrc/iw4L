@@ -23,6 +23,7 @@ xmodel_runtime.workspace = true
 fx_iw4.workspace = true
 diag.workspace = true
 serde.workspace = true
+bincode = "1.3.3"
 serde_json.workspace = true
 encoding_rs = "0.8"
 

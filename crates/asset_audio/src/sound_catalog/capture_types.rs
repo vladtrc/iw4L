@@ -2,7 +2,7 @@ use super::*;
 
 pub const MSS_PCM: i32 = 1;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct LoadedSoundPcm {
     pub name: String,
 
@@ -59,8 +59,8 @@ impl LoadedSoundPcm {
         self.pcm.bytes()
     }
 
-    pub fn encoded_shared(&self) -> std::sync::Arc<[u8]> {
-        self.pcm.shared()
+    pub fn encoded_shared(&self) -> crate::EncodedAudio {
+        self.pcm.clone()
     }
 
     pub fn encoded_content_id(&self) -> [u8; 32] {
@@ -76,13 +76,13 @@ impl LoadedSoundPcm {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CapturedSndCurve {
     pub name: String,
     pub knots: Vec<(f32, f32)>,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct CapturedAlias {
     pub secondary: Option<String>,
 
@@ -220,7 +220,7 @@ pub(super) fn capture_loaded_edge(
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct VoicePriority {
     pub thresholds: [u8; 2],
     pub values: [u8; 2],
@@ -248,7 +248,7 @@ impl VoicePriority {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CapturedSound {
     pub name: String,
     pub aliases: Vec<CapturedAlias>,

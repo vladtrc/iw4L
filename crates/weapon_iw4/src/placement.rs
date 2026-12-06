@@ -52,7 +52,7 @@ pub struct WeaponStanceStaticOfsInputs {
     pub night_vision_wear_time: i32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponMovementOfsInputs {
     pub stand_move: [f32; 3],
 
@@ -109,7 +109,7 @@ pub struct WeaponBobInputs {
     pub ads_bob_factor: f32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct WeaponIdleInputs {
     pub ads_idle_amount: f32,
 

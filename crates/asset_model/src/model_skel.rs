@@ -13,6 +13,7 @@ use crate::{
     unpack_color, unpack_packed_tex_coords, unpack_unit_vec,
 };
 use asset_material::MaterialCatalog;
+use asset_transport::cooked_bundle::CookedRows;
 pub use xmodel_runtime::BoneCollision;
 
 const BONE_STRIDE: u16 = 64;
@@ -28,7 +29,7 @@ pub fn lod_surface_range(span: [(u16, u16); 4], total: usize, lod: u8) -> core::
     start..end
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ModelSkel {
     pub name: String,
     pub bones: Vec<BoneBind>,
@@ -41,8 +42,8 @@ pub struct ModelSkel {
     pub tag_weapon: Option<usize>,
 
     pub pose: Option<ModelPoseSrc>,
-    pub positions: Arc<[[f32; 3]]>,
-    pub indices: Arc<[u32]>,
+    pub positions: CookedRows<[f32; 3]>,
+    pub indices: CookedRows<u32>,
 
     pub surface_materials: Vec<Option<crate::WalkLocalMaterialIndex>>,
 
@@ -56,11 +57,11 @@ pub struct ModelSkel {
 
     pub surface_vert_list_count: Vec<Option<u32>>,
 
-    pub vert_skin: Arc<[VertSkin]>,
+    pub vert_skin: CookedRows<VertSkin>,
     pub rigid_verts: usize,
     pub blend_verts: usize,
 
-    pub packed_vertices: Arc<[[u8; sz::GFX_PACKED_VERTEX]]>,
+    pub packed_vertices: CookedRows<[u8; sz::GFX_PACKED_VERTEX]>,
 
     pub radius: Option<f32>,
 
@@ -176,11 +177,13 @@ impl ModelSkel {
 
 pub type FpvSkel = ModelSkel;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, bytemuck::Pod, bytemuck::Zeroable)]
+#[repr(C)]
 pub struct VertSkin {
     pub bones: [u8; 4],
     extra_weights: [u16; 3],
     weight_flags: u8,
+    padding: u8,
 }
 
 impl Default for VertSkin {
@@ -189,6 +192,7 @@ impl Default for VertSkin {
             bones: [0; 4],
             extra_weights: [0; 3],
             weight_flags: 1 << 4,
+            padding: 0,
         }
     }
 }
@@ -246,7 +250,7 @@ impl VertSkin {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct BoneBind {
     pub quat: [f32; 4],
     pub trans: [f32; 3],
@@ -261,13 +265,23 @@ impl From<BoneBind> for TagViewBind {
     }
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct SharedXModelSurfaces(
     pub std::collections::BTreeMap<String, (std::sync::Arc<ModelSkel>, usize)>,
+    #[serde(skip)]
     HashMap<u64, Vec<Weak<ModelSkel>>>,
 );
 
 impl SharedXModelSurfaces {
+    pub fn rebuild_shared_geometry_index(&mut self) {
+        self.1.clear();
+        for (skel, _) in self.0.values() {
+            let mut hash = DefaultHasher::new();
+            skel.packed_vertices.as_ref().as_flattened().hash(&mut hash);
+            self.1.entry(hash.finish()).or_default().push(Arc::downgrade(skel));
+        }
+    }
+
     pub fn share_geometry(&mut self, mut skel: ModelSkel) -> Arc<ModelSkel> {
         let mut hash = DefaultHasher::new();
         skel.packed_vertices.as_ref().as_flattened().hash(&mut hash);

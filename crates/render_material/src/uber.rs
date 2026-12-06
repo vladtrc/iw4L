@@ -18,7 +18,7 @@ pub enum UberVertexKind {
     Cached,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum UberClass {
     LitWorldLightmap,
     LitWorldLightmapNormal,
@@ -82,7 +82,10 @@ impl UberClass {
     }
 
     pub const fn is_unlit(self) -> bool {
-        matches!(self, Self::UnlitWorld | Self::UnlitPacked | Self::UnlitCached)
+        matches!(
+            self,
+            Self::UnlitWorld | Self::UnlitPacked | Self::UnlitCached
+        )
     }
 
     pub const fn is_emissive(self) -> bool {
@@ -127,11 +130,9 @@ impl UberClass {
 pub fn uber_shaders_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
     *ENABLED.get_or_init(|| {
-        std::env::var("IW4L_UBER_SHADERS")
-            .ok()
-            .map_or(true, |v| {
-                !matches!(v.as_str(), "0" | "false" | "FALSE" | "no" | "off")
-            })
+        std::env::var("IW4L_UBER_SHADERS").ok().map_or(true, |v| {
+            !matches!(v.as_str(), "0" | "false" | "FALSE" | "no" | "off")
+        })
     })
 }
 
@@ -221,7 +222,8 @@ pub fn classify_uber_class(
                 && matches!(s.source, SamplerSource::MaterialTexture { .. })
         })
         .count();
-    let has_normal_hint = p.contains("n0") || p.contains("_b0") || p.contains("bump") || mat_2d_count >= 2;
+    let has_normal_hint =
+        p.contains("n0") || p.contains("_b0") || p.contains("bump") || mat_2d_count >= 2;
     let has_spec_hint = p.contains("s0") || p.contains("spec") || mat_2d_count >= 3;
 
     match vertex_type {
@@ -285,6 +287,7 @@ pub fn classify_uber_class(
 const UBER_HEADER: &str = r#"enable wgpu_binding_array;
 struct Sm3ConstantArena { c: array<vec4<f32>> }
 @group(0) @binding(0) var<storage, read> sm3_constants: Sm3ConstantArena;
+@group(0) @binding(1) var<storage, read> sm3_material_slots: array<u32>;
 @group(1) @binding(0) var sm3_textures_2d: binding_array<texture_2d<f32>>;
 @group(1) @binding(1) var sm3_textures_cube: binding_array<texture_cube<f32>>;
 @group(1) @binding(2) var sm3_textures_3d: binding_array<texture_3d<f32>>;
@@ -340,12 +343,7 @@ fn transform_world_dir(base: u32, d: vec3<f32>) -> vec3<f32> {
 }
 
 fn uber_slot_word(base: u32, idx: u32) -> u32 {
-    let row = sm3_constants.c[base + 16u + (idx >> 2u)];
-    let lane = idx & 3u;
-    if (lane == 0u) { return bitcast<u32>(row.x); }
-    if (lane == 1u) { return bitcast<u32>(row.y); }
-    if (lane == 2u) { return bitcast<u32>(row.z); }
-    return bitcast<u32>(row.w);
+    return sm3_material_slots[bitcast<u32>(sm3_constants.c[base + 16u].x) + idx];
 }
 
 fn uber_sample_2d(base: u32, slot_idx: u32, uv: vec2<f32>) -> vec4<f32> {
@@ -432,7 +430,8 @@ fn sm3_fragment_main_atest3_effect_depth(in: Sm3Varyings) -> @location(0) vec4<f
 
 fn build_uber_wgsl(class: UberClass) -> String {
     let vs = match class.vertex_kind() {
-        UberVertexKind::Packed => r#"
+        UberVertexKind::Packed => {
+            r#"
 @vertex
 fn sm3_vertex_main(
     @location(0) pos: vec4<f32>,
@@ -454,8 +453,10 @@ fn sm3_vertex_main(
     out.sm3_constant_base = sm3_constant_base;
     return out;
 }
-"#,
-        UberVertexKind::World => r#"
+"#
+        }
+        UberVertexKind::World => {
+            r#"
 @vertex
 fn sm3_vertex_main(
     @location(0) pos: vec4<f32>,
@@ -477,8 +478,10 @@ fn sm3_vertex_main(
     out.sm3_constant_base = sm3_constant_base;
     return out;
 }
-"#,
-        UberVertexKind::Cached => r#"
+"#
+        }
+        UberVertexKind::Cached => {
+            r#"
 @vertex
 fn sm3_vertex_main(
     @location(0) pos: vec3<f32>,
@@ -500,7 +503,8 @@ fn sm3_vertex_main(
     out.sm3_constant_base = sm3_constant_base;
     return out;
 }
-"#,
+"#
+        }
     };
 
     let fs_body = if class.is_emissive() {

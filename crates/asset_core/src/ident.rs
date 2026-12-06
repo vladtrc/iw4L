@@ -103,7 +103,8 @@ pub type FpvMeshIndex = CatalogIndex<FpvMeshSpace>;
 
 pub type WorldWeaponIndex = CatalogIndex<WorldWeaponSpace>;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub struct CatalogIndex<S: IndexSpace> {
     order: usize,
     _space: PhantomData<S>,
@@ -126,7 +127,7 @@ impl<S: IndexSpace> CatalogIndex<S> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct WalkLocalMaterialIndex(usize);
 
 impl WalkLocalMaterialIndex {
@@ -143,7 +144,7 @@ impl WalkLocalMaterialIndex {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum AssetRef {
     Real(String),
 
@@ -237,28 +238,22 @@ impl PartialEq<String> for AssetRef {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AssetRefCensus {
-    pub n: usize,
-    pub real: usize,
-    pub reference: usize,
-}
-
-impl AssetRefCensus {
-    pub fn push(&mut self, name: &AssetRef) {
-        self.n += 1;
-        if name.is_real() {
-            self.real += 1;
-        } else {
-            self.reference += 1;
-        }
-    }
-}
-
 static ZONE_INTERN: Mutex<Vec<&'static str>> = Mutex::new(Vec::new());
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ZoneOwner(&'static str);
+
+impl serde::Serialize for ZoneOwner {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.0)
+    }
+}
+impl<'de> serde::Deserialize<'de> for ZoneOwner {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let name = <String as serde::Deserialize>::deserialize(deserializer)?;
+        Ok(Self::intern(&name))
+    }
+}
 
 impl ZoneOwner {
     pub const UNKNOWN: Self = Self("");
@@ -304,14 +299,15 @@ impl Default for ZoneOwner {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AssetEdgeReason {
     TempFieldNotAliasable,
 
     CatalogMiss,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub struct BoundTarget<S: IndexSpace> {
     index: CatalogIndex<S>,
     zone: ZoneOwner,
@@ -327,38 +323,13 @@ impl<S: IndexSpace> BoundTarget<S> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[serde(bound = "")]
 pub enum AssetEdge<S: IndexSpace> {
     Bound(BoundTarget<S>),
     Unresolved(AssetEdgeReason),
     #[default]
     Absent,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AssetEdgeCensus {
-    pub n: usize,
-    pub bound: usize,
-    pub unresolved: usize,
-    pub absent: usize,
-}
-
-impl AssetEdgeCensus {
-    pub fn push<S: IndexSpace>(&mut self, edge: AssetEdge<S>) {
-        self.n += 1;
-        match edge {
-            AssetEdge::Bound(_) => self.bound += 1,
-            AssetEdge::Unresolved(_) => self.unresolved += 1,
-            AssetEdge::Absent => self.absent += 1,
-        }
-    }
-
-    pub fn add_from(&mut self, other: Self) {
-        self.n += other.n;
-        self.bound += other.bound;
-        self.unresolved += other.unresolved;
-        self.absent += other.absent;
-    }
 }
 
 impl<S: IndexSpace> AssetEdge<S> {
@@ -417,10 +388,6 @@ impl<S: IndexSpace> AssetEdge<S> {
             Self::Unresolved(AssetEdgeReason::CatalogMiss) => "unresolved:catalog_miss",
             Self::Absent => "absent",
         }
-    }
-
-    pub fn report(&self) -> &'static str {
-        self.edge_kind()
     }
 
     pub fn unresolved_presence(has_slot: bool, has_alias: bool) -> Self {

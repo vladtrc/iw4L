@@ -769,6 +769,7 @@ pub fn decode_zone_image_rgba(
 
 pub type ZoneUiRgba = (u32, u32, Arc<Vec<u8>>);
 
+#[derive(serde::Serialize, serde::Deserialize)]
 pub struct ZoneUiImage {
     pub iwi: Arc<[u8]>,
     pub state: Option<render_material::CompiledPassState>,
@@ -1004,7 +1005,7 @@ pub fn decode_iwi_cubemap_native(bytes: &[u8], srgb: bool) -> Result<TextureData
 pub const NORMAL_DECODE_SCALE: [f32; 2] = [4.08, 4.06452];
 pub const NORMAL_DECODE_BIAS: [f32; 2] = [-2.08, -2.06452];
 
-#[derive(Clone)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub struct ImageDemandPlan {
     id: u64,
     zone_ff: PathBuf,
@@ -1036,9 +1037,6 @@ struct PreparedImage {
     payload: Arc<PreparedPayload>,
     wrap: WrapRecipe,
     variant: Option<ImageVariantId>,
-    /// Another asker had prepared these texels first; no decode was repeated
-    /// for this one.
-    shared: bool,
 }
 
 #[derive(Default)]
@@ -1109,66 +1107,16 @@ pub struct ImageMergeCensus {
     pub newly_prepared_bytes: u64,
     pub reused_bytes: u64,
     pub reused_variants: usize,
-    /// Of the discarded variants, how many the winning row had prepared from
-    /// the identical variant — the same bytes twice — against how many were
-    /// genuinely answered by a different source, and how many the merge
-    /// answered from an inline body.
-    pub discarded_same_variant: usize,
-    pub discarded_overridden: usize,
-    pub discarded_inline: usize,
-    /// Of the discards the census would otherwise call overridden, how many
-    /// hold the *same payload* as the winner and differ only in the colour
-    /// space or the sampler wrapped around it. Sharing keys on the payload, so
-    /// these cost one copy of the chain rather than a second decode.
-    pub discarded_same_payload: usize,
-    /// A discarded name whose winner holds the same payload under a different
-    /// wrapping.
-    pub first_same_payload: Option<String>,
-    /// Of the same-variant discards, how many were served out of another
-    /// asker's decode rather than read and decoded a second time.
-    pub discarded_shared: usize,
-    /// Every discarded variant grouped by why the merge had no use for it.
-    pub discard_reasons: Vec<(&'static str, usize)>,
-    pub first_discarded: Option<String>,
-    /// A discarded name whose winner came from a different source, as evidence
-    /// that the two are not the same image.
-    pub first_override: Option<String>,
-    /// Every discarded claim grouped by who answered for it and what kind of
-    /// source they were, largest group first.
-    pub disputed_winners: Vec<DisputedWinner>,
 }
 
 impl ImageMergeCensus {
-    /// The reasons as one line, or `None` when nothing was discarded.
     pub fn discard_line(&self) -> Option<String> {
-        if self.discarded_variants == 0 {
-            return None;
-        }
-        let reasons = self
-            .discard_reasons
-            .iter()
-            .map(|(reason, n)| format!("{reason}={n}"))
-            .collect::<Vec<_>>()
-            .join(" ");
-        Some(format!(
-            "{} variants, {} bytes ({} same variant of which {} cost nothing by sharing, {} same payload under another wrapping, {} overridden by another source, {} by an inline body): {reasons}{}{}{}",
-            self.discarded_variants,
-            self.discarded_decoded_bytes,
-            self.discarded_same_variant,
-            self.discarded_shared,
-            self.discarded_same_payload,
-            self.discarded_overridden,
-            self.discarded_inline,
-            self.first_discarded
-                .as_ref()
-                .map_or_else(String::new, |name| format!(" first={name}")),
-            self.first_same_payload
-                .as_ref()
-                .map_or_else(String::new, |name| format!(" first_same_payload={name}")),
-            self.first_override
-                .as_ref()
-                .map_or_else(String::new, |name| format!(" first_override={name}")),
-        ))
+        (self.discarded_variants != 0).then(|| {
+            format!(
+                "{} variants, {} bytes",
+                self.discarded_variants, self.discarded_decoded_bytes
+            )
+        })
     }
 }
 
@@ -1260,11 +1208,21 @@ fn wait_for_decode_budget() -> (u64, bool) {
     (resident_payload_bytes(), waited)
 }
 
+static NEXT_IMAGE_PLAN: AtomicU64 = AtomicU64::new(1);
 impl ImageDemandPlan {
+    pub fn remint_cooked_id(&mut self) -> (u64, u64) {
+        let old = self.id;
+        self.id = NEXT_IMAGE_PLAN.fetch_add(1, Ordering::Relaxed);
+        for image in &mut self.demands {
+            if image.pending_decode == Some(old) { image.pending_decode = Some(self.id); }
+            if image.decoded_by == Some(old) { image.decoded_by = Some(self.id); }
+        }
+        (old, self.id)
+    }
+
     fn new(zone_ff: &Path) -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(1);
         Self {
-            id: NEXT.fetch_add(1, Ordering::Relaxed),
+            id: NEXT_IMAGE_PLAN.fetch_add(1, Ordering::Relaxed),
             zone_ff: zone_ff.to_owned(),
             demands: Vec::new(),
             requests: Vec::new(),
@@ -1361,9 +1319,7 @@ impl ImageDemandPlan {
         self.claimed_rows
     }
 
-    /// This plan's id, which is what the merge census names as the winner of a
-    /// disputed claim. Reported beside the plan's label so a census line can
-    /// be read without knowing the numbering.
+    /// Identifies pending catalog rows owned by this plan.
     pub fn id(&self) -> u64 {
         self.id
     }
@@ -1463,7 +1419,6 @@ impl ImageDemandPlan {
                         payload,
                         wrap,
                         variant,
-                        shared,
                     });
                     stats.decoded += 1;
                 }
@@ -1505,8 +1460,7 @@ impl DecodedImageBatch {
     /// supply the same name with an inline payload, or have decoded it first,
     /// and `link_image` then keeps that row and drops this plan's. The decode
     /// behind the dropped claim is work the run paid for and threw away, so it
-    /// is counted here by reason rather than left as a difference between two
-    /// other numbers.
+    /// is counted here as discarded work.
     pub fn apply(mut self, catalog: &mut MaterialDefinitions) -> ImageMergeCensus {
         let mut census = ImageMergeCensus {
             claimed_rows: self.claimed_rows,
@@ -1569,156 +1523,11 @@ impl DecodedImageBatch {
             }
         }
 
-        let mut reasons: HashMap<&'static str, usize> = HashMap::new();
-        let mut disputed: HashMap<(&'static str, Option<u64>), (usize, String)> = HashMap::new();
-        for (name, prepared) in decoded {
+        for prepared in decoded.into_values() {
             census.discarded_variants += 1;
             census.discarded_decoded_bytes += prepared.payload.bytes();
-            census.first_discarded.get_or_insert_with(|| name.clone());
-            *reasons.entry(discard_reason(catalog, &name)).or_default() += 1;
-            let (winner, by) = winner_of(catalog, &name, prepared.variant);
-            // Who answered for this name, not only that somebody did: a plan
-            // id and a source kind are what decides whether the claim could
-            // have been resolved before it was prepared.
-            let disputed = disputed
-                .entry((winner.kind(), by))
-                .or_insert((0usize, name.clone()));
-            disputed.0 += 1;
-            match winner {
-                Winner::SameVariant => {
-                    census.discarded_same_variant += 1;
-                    if prepared.shared {
-                        census.discarded_shared += 1;
-                    }
-                }
-                Winner::SamePayload => {
-                    census.discarded_same_payload += 1;
-                    census
-                        .first_same_payload
-                        .get_or_insert_with(|| name.clone());
-                }
-                Winner::OtherSource => {
-                    census.discarded_overridden += 1;
-                    census.first_override.get_or_insert(name);
-                }
-                Winner::InlineBody => census.discarded_inline += 1,
-                Winner::Unknown => {}
-            }
         }
-        census.discard_reasons = reasons.into_iter().collect();
         census
-            .discard_reasons
-            .sort_by_key(|(reason, n)| (std::cmp::Reverse(*n), *reason));
-        census.disputed_winners = disputed
-            .into_iter()
-            .map(|((kind, by), (n, first))| DisputedWinner {
-                kind,
-                plan: by,
-                claims: n,
-                first,
-            })
-            .collect();
-        census
-            .disputed_winners
-            .sort_by(|a, b| b.claims.cmp(&a.claims).then(a.kind.cmp(b.kind)));
-        census
-    }
-}
-
-/// Who answered for the claims one plan prepared and the merge dropped.
-///
-/// A count by reason says how much work was thrown away; this says who threw
-/// it away and what kind of source they were, which is what decides whether
-/// the claim could have been resolved before it was prepared at all. A claim
-/// the winner answered from the same payload was never a second decode; one a
-/// genuinely different source answered was.
-#[derive(Clone, Debug)]
-pub struct DisputedWinner {
-    pub kind: &'static str,
-    /// The decode plan whose result the merged catalog kept, where one did.
-    /// `None` is an inline body, or a row nothing had answered.
-    pub plan: Option<u64>,
-    pub claims: usize,
-    /// One of the names, so the line can be chased in a log.
-    pub first: String,
-}
-
-/// Where the merged catalog's answer for a dropped claim came from.
-///
-/// The reason-string alone cannot make this difference: "another source
-/// decoded it first" covers both a plan that prepared the very same archive
-/// entry a second time — avoidable work — and two games that ship different
-/// images under one name, where preparing both and keeping one is a
-/// *scheduling* question and not a duplicate at all.
-enum Winner {
-    /// The kept row holds the identical variant this plan prepared.
-    SameVariant,
-    /// The kept row holds the same payload under a different wrapping: the
-    /// colour space or the sampler told the two claims apart, and nothing
-    /// else did. Both were served from one decode; what the merge threw away
-    /// is the copy, not the read.
-    SamePayload,
-    /// The kept row holds a different payload: another source answered.
-    OtherSource,
-    /// The kept row carries its own inline body.
-    InlineBody,
-    /// The name is not in the merged catalog, or the winner records no variant.
-    Unknown,
-}
-
-fn winner_of(
-    catalog: &MaterialDefinitions,
-    name: &str,
-    ours: Option<ImageVariantId>,
-) -> (Winner, Option<u64>) {
-    let Some(kept) = catalog
-        .images
-        .iter()
-        .find(|image| image.name.as_str() == name)
-    else {
-        return (Winner::Unknown, None);
-    };
-    if !kept.payload.is_empty() {
-        return (Winner::InlineBody, kept.decoded_by);
-    }
-    let winner = match (kept.decoded_variant, ours) {
-        (Some(theirs), Some(ours)) if theirs == ours => Winner::SameVariant,
-        (Some(theirs), Some(ours)) if theirs.payload == ours.payload => Winner::SamePayload,
-        (Some(_), Some(_)) => Winner::OtherSource,
-        _ => Winner::Unknown,
-    };
-    (winner, kept.decoded_by)
-}
-
-impl Winner {
-    /// What kind of source answered for the name, in the census's words.
-    const fn kind(&self) -> &'static str {
-        match self {
-            Self::SameVariant => "same variant",
-            Self::SamePayload => "same payload, other wrapping",
-            Self::OtherSource => "another source",
-            Self::InlineBody => "inline body",
-            Self::Unknown => "no winner recorded",
-        }
-    }
-}
-
-/// Why the merged catalog had no row waiting for a decoded image.
-///
-/// Each answer is checked against the catalog as it stands now, not inferred:
-/// a name the merge kept under another source's row reads differently from a
-/// name that left the catalog entirely, and only the first one says the decode
-/// was avoidable by asking the merge first.
-fn discard_reason(catalog: &MaterialDefinitions, name: &str) -> &'static str {
-    match catalog
-        .images
-        .iter()
-        .find(|image| image.name.as_str() == name)
-    {
-        Some(image) if !image.payload.is_empty() => "merged onto an inline payload",
-        Some(image) if image.decoded.is_some() => "another source decoded it first",
-        Some(_) => "claim dropped, row kept undecoded",
-        None => "name is not in the merged catalog",
     }
 }
 

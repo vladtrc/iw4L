@@ -17,7 +17,7 @@ const TRAJECTORY_GRAVITY: f32 = GRAVITY_ACCELERATION * 0.5;
 
 const TRAJECTORY_GRAVITY_DELTA: f32 = GRAVITY_ACCELERATION;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Trajectory {
     pub tr_time: i32,
     pub tr_type: i32,

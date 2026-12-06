@@ -5,7 +5,7 @@ use crate::ir::Sm3Register;
 pub use d3d9_decl::{DeclType, Semantic};
 pub use d3d9_state::{ALPHA_REF_SCALE, AlphaTest, CompareFunc};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum SamplerTextureDimension {
     D2,
     Cube,

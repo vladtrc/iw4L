@@ -496,7 +496,7 @@ fn occupy_script_model_scene_ents(
             for descriptor in &owner.dobj_state.composition.models {
                 let why = match scene_models.0.get_name(&descriptor.model) {
                     None => "not in the scene catalog",
-                    Some(asset_world::MapXModelSceneAsset::Unavailable { reason }) => reason,
+                    Some(asset_world::MapXModelSceneAsset::Unavailable { reason }) => reason.as_str(),
                     Some(asset_world::MapXModelSceneAsset::Captured { skel, .. })
                         if skel.pose.is_none() =>
                     {

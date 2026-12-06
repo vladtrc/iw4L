@@ -497,7 +497,7 @@ fn scoped_contracts(root: &Path, paths: &[PathBuf]) -> Res<Vec<String>> {
             ]
             .iter()
             .any(|name| compact.contains(name));
-            let render_scope = path == Path::new("crates/render_gpu/src/drawsurf/scope.rs");
+            let render_scope = path == Path::new("crates/iw_gpu/src/drawsurf/scope.rs");
             let initializes_scoped = !render_scope
                 && compact.split(".init_resource::<").skip(1).any(|tail| {
                     tail.split_once('>')

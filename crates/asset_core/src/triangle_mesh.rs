@@ -1,5 +1,5 @@
 /// CPU-side indexed triangle geometry. No window, graphics API, or ECS types.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct TriangleMesh {
     pub positions: Vec<[f32; 3]>,
     pub normals: Option<Vec<[f32; 3]>>,

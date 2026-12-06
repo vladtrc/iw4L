@@ -21,7 +21,7 @@ pub struct SoundOverride {
     pub altmode_sound: Option<Ptr>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReloadOverride {
     pub attachment: u16,
     pub reload_add_time_ms: i32,

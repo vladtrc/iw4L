@@ -38,7 +38,7 @@ pub use xanim_tree::{
     XAnimTreeDefinition, XAnimTreeError, XAnimTreeRuntime,
 };
 
-pub use destructible::{T5DestructibleDef, T5DestructiblePiece, T5DestructibleStage};
+pub use destructible::{DestructibleDef, DestructiblePiece, DestructibleStage};
 
 pub use player_body::{
     ClientAnimSample, PlayerAnimProperties, PlayerAnimTransition, PlayerBodyBranches,

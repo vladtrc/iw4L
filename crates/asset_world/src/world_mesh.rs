@@ -1,7 +1,7 @@
 pub use asset_model::{half_to_f32, unpack_packed_tex_coords};
 pub(crate) use asset_model::{normalize_or_up, unpack_color, unpack_unit_vec};
 
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct WorldMeshStats {
     pub vertices: usize,
     pub triangles: usize,

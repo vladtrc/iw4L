@@ -606,7 +606,6 @@ enum MasterBridgeCommand {
         map: u64,
         weapons: u64,
         classes: u64,
-        #[allow(dead_code)]
         match_key: frame::MatchKey,
     },
     AuthorityProgress {

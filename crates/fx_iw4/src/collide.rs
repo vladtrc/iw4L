@@ -122,7 +122,7 @@ pub fn collision_reflect_base_vel_delta(
 
 pub const FX_PHYS_PIECE_HALF: f32 = 1.0;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct FxPhysPiece {
     flat_axis: usize,
     flat_mid: f32,

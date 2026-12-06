@@ -1,6 +1,7 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+mod fixed_bytes;
 mod command_identity;
 pub use command_identity::{
     ClientId, CommandSequence, FireCause, LifeSequence, MatchRng, PendingBrass, RNG_DOMAIN_SCHEME,

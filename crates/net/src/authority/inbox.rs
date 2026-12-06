@@ -90,8 +90,6 @@ pub struct GatheredCommands {
 
     pub acks: Vec<(ClientId, CmdSeq)>,
 
-    pub proxied: Vec<ClientId>,
-
     pub samples: Vec<(ClientId, i32, sim::ShotSampleProvenance)>,
 
     pub backlog_faults: Vec<(ClientId, InputBacklogFault)>,
@@ -332,7 +330,6 @@ impl ClientCommandInbox {
                 if let Some(mut cmd) = self.last_consumed.get(&id).copied() {
                     cmd.server_time = time_ms;
                     self.last_consumed.insert(id, cmd);
-                    out.proxied.push(id);
                     out.cmds.push(sim::PlayerCommand::unsequenced(id, cmd));
                 }
                 continue;

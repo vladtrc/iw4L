@@ -44,27 +44,27 @@ pub use client::predict::{
 };
 pub use client::predicted_error::PredictedError;
 pub use client::presentation::centity_runtime::{
-    CEntityDobjHandle, CEntityFxHandle, CEntityRuntime, CurrentLerpState, EFLAGS_DEAD,
+    CEntityRuntime, CurrentLerpState, EFLAGS_DEAD,
     EFLAGS_TELEPORT, PlayerDrawGate, RemoteBodySubmitKind, RemotePoseSample,
     corpse_slot_to_entity_state, player_state_to_entity_state, remote_body_submit_kind,
     remote_body_submits, remote_pose_sample,
 };
 pub use client::presentation::entities::{
-    CEntity, CEntityBirthCensus, CEntityEntry, CEntityId, CEntityRetired, CEntitySlots,
+    CEntity, CEntityEntry, CEntityId, CEntityRetired, CEntitySlots,
     CLIENT_ENTITY_SLOT_COUNT, PredictedProjectileEntry, sync_client_entities,
 };
 pub use client::presentation::entity_event_dispatch::{
     AppliedEntityEventWalk, DispatchedEntityEvent, EntityBulletHit, EntityEjectBrass,
     EntityEventCursor, EntityEventDomain, EntityEventSound, EntityExplosion, EntityGrenadeContact,
     EntityMeleeBlood, EntityMovementSound, EntityObituary, EntityPhysicsSphere, EntityPlayFx,
-    EntityResetAds, EntityRumble, EntityWeaponFire, UnsupportedEntityEvents, WeaponFirePing,
+    EntityRumble, EntityWeaponFire, UnsupportedEntityEvents, WeaponFirePing,
     WeaponFirePingBus,
 };
 pub use client::presentation::entity_event_registry::{
     EV_DISPATCH_REGISTRY, EntityEventDispatch, EntityEventRow, ev_dispatch_row,
 };
 pub use client::presentation::presented::{
-    FpvEventCues, FpvHandRecord, FpvRawHandSample, LocalPresentClient, LocalPresentation,
+    FpvEventCues, LocalPresentClient, LocalPresentation,
     PresentLocalCensus, PresentedSnapshot, ViewweaponAim,
 };
 pub use client::presentation::projectiles::{ClientPredictedProjectile, ProjectileMotion};
@@ -114,7 +114,8 @@ pub use svc_sound::{PendingSvcSounds, SVC_PLAY_LOCAL, SVC_STOP_LOCAL, SvcLocalSo
 pub use transport::acked_baseline::AckedBaselineTable;
 pub use transport::archive::{
     ARCHIVE_BYTE_BUDGET, ARCHIVE_MAX_TICKS, ARCHIVE_MB_DVAR, ARCHIVE_TICK_MS, ArchiveBudget, ArchiveLookup,
-    ArchiveMetrics, ArchivedFrame, FrameArchive, };
+    ArchivedFrame, FrameArchive,
+};
 pub use transport::bootstrap::BootstrapAck;
 pub use transport::delta::{
     ProjectileEntityDelta, SnapshotDecoder, SnapshotDelta, SnapshotEncoder,

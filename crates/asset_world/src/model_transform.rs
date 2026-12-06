@@ -1,7 +1,7 @@
 use glam::{Mat4, Quat, Vec3};
 
 /// Local model placement, independent of the presentation system.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ModelTransform {
     pub translation: Vec3,
     pub rotation: Quat,

@@ -114,6 +114,7 @@ name = "anim_iw4"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "serde",
 ]
 
 [[package]]
@@ -122,10 +123,10 @@ version = "0.1.0"
 dependencies = [
  "asset_core",
  "asset_transport",
- "assets",
  "bootstrap",
  "community",
  "desktop",
+ "iw_cook",
  "master_protocol",
  "quinn",
  "rustls",
@@ -211,6 +212,7 @@ dependencies = [
  "asset_iw4",
  "asset_transport",
  "fastfile_iw4",
+ "serde",
  "xmodel_runtime",
 ]
 
@@ -221,10 +223,12 @@ dependencies = [
  "asset_core",
  "asset_iw4",
  "asset_transport",
+ "bincode",
  "blake3",
  "diag",
  "fastfile_iw4",
  "movement_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -247,6 +251,7 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
+ "bincode",
  "diag",
  "encoding_rs",
  "fastfile_iw4",
@@ -265,6 +270,7 @@ version = "0.1.0"
 dependencies = [
  "d3d9_decl",
  "d3d9_state",
+ "serde",
 ]
 
 [[package]]
@@ -277,6 +283,7 @@ dependencies = [
  "bcdec_rs",
  "bincode",
  "blake3",
+ "bytemuck",
  "d3d9_state",
  "diag",
  "dpvs_iw4",
@@ -297,12 +304,14 @@ dependencies = [
  "asset_iw4",
  "asset_material",
  "asset_transport",
+ "bytemuck",
  "diag",
  "dpvs_iw4",
  "fastfile_iw4",
  "glam",
  "lighting_iw4",
  "rayon",
+ "serde",
  "xmodel_runtime",
 ]
 
@@ -311,11 +320,13 @@ name = "asset_transport"
 version = "0.1.0"
 dependencies = [
  "asset_core",
+ "blake3",
  "bytemuck",
  "diag",
  "fastfile_iw4",
  "flate2",
  "memmap2",
+ "serde",
  "zip",
 ]
 
@@ -330,6 +341,7 @@ dependencies = [
  "asset_transport",
  "bcdec_rs",
  "bincode",
+ "blake3",
  "bytemuck",
  "clipmap_iw4",
  "dpvs_iw4",
@@ -340,39 +352,6 @@ dependencies = [
  "serde",
  "weapon_iw4",
  "wgpu-types",
- "xmodel_runtime",
-]
-
-[[package]]
-name = "assets"
-version = "0.1.0"
-dependencies = [
- "asset_anim",
- "asset_audio",
- "asset_core",
- "asset_game",
- "asset_iw4",
- "asset_material",
- "asset_model",
- "asset_transport",
- "asset_world",
- "async-lock",
- "async-task",
- "clipmap_iw4",
- "diag",
- "dpvs_iw4",
- "fastfile_iw4",
- "frame",
- "futures-lite",
- "glam",
- "lighting_iw4",
- "mwmatching",
- "png",
- "rayon",
- "serde",
- "serde_json",
- "structured_data_iw4",
- "weapon_iw4",
  "xmodel_runtime",
 ]
 
@@ -420,7 +399,6 @@ dependencies = [
  "asset_game",
  "asset_iw4",
  "asset_transport",
- "assets",
  "async-task",
  "cpal",
  "diag",
@@ -430,11 +408,12 @@ dependencies = [
  "gamemode_iw4",
  "glam",
  "hud_iw4",
+ "iw_cook",
+ "iw_sim",
  "movement_iw4",
  "net",
  "perf",
  "playerstate_iw4",
- "sim",
  "symphonia",
 ]
 
@@ -647,7 +626,6 @@ dependencies = [
  "asset_game",
  "asset_material",
  "asset_transport",
- "assets",
  "async-task",
  "audio",
  "bots",
@@ -675,12 +653,10 @@ dependencies = [
  "render",
  "render_frame",
  "render_frontend",
- "render_gpu",
  "replay",
  "serde_json",
  "session",
  "sha2",
- "sim",
  "theater",
  "tracing-subscriber",
  "ui",
@@ -693,7 +669,6 @@ version = "0.1.0"
 dependencies = [
  "asset_core",
  "asset_transport",
- "assets",
  "async-task",
  "diag",
  "entity_iw4",
@@ -701,11 +676,12 @@ dependencies = [
  "futures-lite",
  "gamemode_iw4",
  "getrandom 0.3.4",
+ "iw_cook",
+ "iw_sim",
  "math_iw4",
  "movement_iw4",
  "net",
  "playerstate_iw4",
- "sim",
  "trace_iw4",
  "weapon_iw4",
 ]
@@ -895,7 +871,6 @@ dependencies = [
  "asset_game",
  "asset_transport",
  "asset_world",
- "assets",
  "audio",
  "bink",
  "bots",
@@ -908,6 +883,8 @@ dependencies = [
  "hud",
  "image",
  "input_iw4",
+ "iw_cook",
+ "iw_sim",
  "master_protocol",
  "net",
  "perf",
@@ -918,7 +895,6 @@ dependencies = [
  "rfd",
  "serde_json",
  "session",
- "sim",
  "tracing",
  "ui",
 ]
@@ -1111,6 +1087,9 @@ checksum = "f27ae1dd37df86211c42e150270f82743308803d90a6f6e6651cd730d5e1732f"
 [[package]]
 name = "d3d9_decl"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "d3d9_sm3"
@@ -1119,6 +1098,7 @@ dependencies = [
  "d3d9_decl",
  "d3d9_state",
  "naga",
+ "serde",
 ]
 
 [[package]]
@@ -1290,6 +1270,7 @@ dependencies = [
  "asset_core",
  "libm",
  "math_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -1355,31 +1336,41 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
  "bots",
- "ext_iw5_audio",
+ "ext_iw5_content",
  "ext_iw5_fastfile",
  "ext_iw5_gameplay",
  "ext_iw5_load",
- "ext_iw5_material",
- "ext_iw5_world",
- "ext_iw5_zone",
  "game_family",
+ "iw_cook",
+ "iw_sim",
  "render_material",
- "sim",
 ]
 
 [[package]]
-name = "ext_iw5_audio"
+name = "ext_iw5_content"
 version = "0.1.0"
 dependencies = [
+ "asset_anim",
  "asset_audio",
  "asset_core",
+ "asset_game",
  "asset_iw4",
+ "asset_material",
+ "asset_model",
  "asset_transport",
+ "asset_world",
+ "clipmap_iw4",
  "diag",
+ "dpvs_iw4",
  "ext_iw5_fastfile",
- "ext_iw5_zone",
+ "fastfile_iw4",
+ "glam",
+ "iw_cook",
+ "lighting_iw4",
+ "render_material",
+ "wgpu-types",
+ "xmodel_runtime",
 ]
 
 [[package]]
@@ -1387,6 +1378,7 @@ name = "ext_iw5_fastfile"
 version = "0.1.0"
 dependencies = [
  "fastfile_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -1400,12 +1392,13 @@ dependencies = [
  "asset_material",
  "asset_transport",
  "asset_world",
+ "bincode",
  "bots",
  "diag",
- "ext_iw5_audio",
+ "ext_iw5_content",
  "ext_iw5_fastfile",
- "ext_iw5_zone",
  "fx_iw4",
+ "serde",
  "weapon_iw4",
 ]
 
@@ -1421,59 +1414,11 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
- "ext_iw5_audio",
+ "ext_iw5_content",
  "ext_iw5_fastfile",
  "ext_iw5_gameplay",
- "ext_iw5_material",
- "ext_iw5_world",
- "ext_iw5_zone",
+ "iw_cook",
  "weapon_iw4",
-]
-
-[[package]]
-name = "ext_iw5_material"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "asset_iw4",
- "asset_material",
- "diag",
- "ext_iw5_fastfile",
- "fastfile_iw4",
- "render_material",
-]
-
-[[package]]
-name = "ext_iw5_world"
-version = "0.1.0"
-dependencies = [
- "asset_anim",
- "asset_core",
- "asset_game",
- "asset_iw4",
- "asset_material",
- "asset_model",
- "asset_world",
- "assets",
- "clipmap_iw4",
- "diag",
- "dpvs_iw4",
- "ext_iw5_fastfile",
- "fastfile_iw4",
- "glam",
- "lighting_iw4",
- "wgpu-types",
- "xmodel_runtime",
-]
-
-[[package]]
-name = "ext_iw5_zone"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "asset_transport",
- "ext_iw5_fastfile",
 ]
 
 [[package]]
@@ -1488,31 +1433,45 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
  "bots",
- "ext_t5_audio",
+ "ext_t5_content",
  "ext_t5_fastfile",
  "ext_t5_gameplay",
  "ext_t5_load",
- "ext_t5_material",
  "ext_t5_script",
- "ext_t5_world",
- "ext_t5_zone",
  "game_family",
+ "iw_cook",
+ "iw_sim",
  "render_material",
- "sim",
 ]
 
 [[package]]
-name = "ext_t5_audio"
+name = "ext_t5_content"
 version = "0.1.0"
 dependencies = [
+ "anim_iw4",
+ "asset_anim",
  "asset_audio",
  "asset_core",
+ "asset_game",
+ "asset_iw4",
+ "asset_material",
+ "asset_model",
  "asset_transport",
+ "asset_world",
+ "bcdec_rs",
+ "clipmap_iw4",
+ "d3d9_state",
  "diag",
+ "dpvs_iw4",
  "ext_t5_fastfile",
- "ext_t5_zone",
+ "fastfile_iw4",
+ "glam",
+ "iw_cook",
+ "lighting_iw4",
+ "render_material",
+ "wgpu-types",
+ "xmodel_runtime",
 ]
 
 [[package]]
@@ -1535,9 +1494,8 @@ dependencies = [
  "asset_world",
  "bots",
  "diag",
- "ext_t5_audio",
+ "ext_t5_content",
  "ext_t5_fastfile",
- "ext_t5_zone",
  "fx_iw4",
  "gamemode_iw4",
  "weapon_iw4",
@@ -1555,33 +1513,13 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
  "clipmap_iw4",
- "ext_t5_audio",
+ "ext_t5_content",
  "ext_t5_fastfile",
  "ext_t5_gameplay",
- "ext_t5_material",
- "ext_t5_world",
- "ext_t5_zone",
+ "iw_cook",
  "weapon_iw4",
  "xmodel_runtime",
-]
-
-[[package]]
-name = "ext_t5_material"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "asset_iw4",
- "asset_material",
- "asset_transport",
- "d3d9_state",
- "diag",
- "ext_t5_fastfile",
- "fastfile_iw4",
- "glam",
- "lighting_iw4",
- "render_material",
 ]
 
 [[package]]
@@ -1593,46 +1531,11 @@ dependencies = [
  "diag",
  "entity_iw4",
  "glam",
+ "iw_sim",
  "math_iw4",
- "sim",
  "trace_iw4",
  "weapon_iw4",
  "xmodel_runtime",
-]
-
-[[package]]
-name = "ext_t5_world"
-version = "0.1.0"
-dependencies = [
- "anim_iw4",
- "asset_anim",
- "asset_core",
- "asset_game",
- "asset_iw4",
- "asset_material",
- "asset_model",
- "asset_world",
- "assets",
- "bcdec_rs",
- "clipmap_iw4",
- "diag",
- "dpvs_iw4",
- "ext_t5_fastfile",
- "ext_t5_material",
- "fastfile_iw4",
- "glam",
- "lighting_iw4",
- "wgpu-types",
- "xmodel_runtime",
-]
-
-[[package]]
-name = "ext_t5_zone"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "asset_transport",
- "ext_t5_fastfile",
 ]
 
 [[package]]
@@ -1647,28 +1550,42 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
  "bots",
- "ext_t6_audio",
+ "ext_t6_content",
  "ext_t6_fastfile",
  "ext_t6_gameplay",
  "ext_t6_load",
- "ext_t6_material",
- "ext_t6_world",
- "ext_t6_zone",
  "game_family",
+ "iw_cook",
+ "iw_sim",
  "render_material",
- "sim",
 ]
 
 [[package]]
-name = "ext_t6_audio"
+name = "ext_t6_content"
 version = "0.1.0"
 dependencies = [
+ "anim_iw4",
+ "asset_anim",
  "asset_audio",
  "asset_core",
+ "asset_iw4",
+ "asset_material",
+ "asset_model",
+ "asset_transport",
+ "asset_world",
+ "clipmap_iw4",
+ "d3d9_sm3",
+ "dpvs_iw4",
+ "dxbc_sm5",
  "ext_t6_fastfile",
- "ext_t6_zone",
+ "fastfile_iw4",
+ "flate2",
+ "glam",
+ "lighting_iw4",
+ "lzokay-native",
+ "render_material",
+ "xmodel_runtime",
 ]
 
 [[package]]
@@ -1687,11 +1604,13 @@ dependencies = [
  "asset_game",
  "asset_iw4",
  "asset_transport",
+ "bincode",
  "diag",
+ "ext_t6_content",
  "ext_t6_fastfile",
- "ext_t6_zone",
  "fx_iw4",
  "gamemode_iw4",
+ "serde",
  "weapon_iw4",
 ]
 
@@ -1709,63 +1628,15 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
- "ext_t6_audio",
+ "ext_t6_content",
  "ext_t6_fastfile",
  "ext_t6_gameplay",
- "ext_t6_material",
- "ext_t6_world",
- "ext_t6_zone",
  "glam",
+ "iw_cook",
  "rayon",
  "render_material",
  "wgpu-types",
  "xmodel_runtime",
-]
-
-[[package]]
-name = "ext_t6_material"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "asset_iw4",
- "asset_material",
- "d3d9_sm3",
- "dxbc_sm5",
- "fastfile_iw4",
- "lighting_iw4",
- "render_material",
-]
-
-[[package]]
-name = "ext_t6_world"
-version = "0.1.0"
-dependencies = [
- "anim_iw4",
- "asset_anim",
- "asset_core",
- "asset_iw4",
- "asset_material",
- "asset_model",
- "asset_transport",
- "asset_world",
- "clipmap_iw4",
- "dpvs_iw4",
- "ext_t6_fastfile",
- "glam",
- "lighting_iw4",
- "xmodel_runtime",
-]
-
-[[package]]
-name = "ext_t6_zone"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "asset_transport",
- "ext_t6_fastfile",
- "flate2",
- "lzokay-native",
 ]
 
 [[package]]
@@ -1779,6 +1650,7 @@ name = "fastfile_iw4"
 version = "0.1.0"
 dependencies = [
  "asset_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -1992,6 +1864,7 @@ version = "0.1.0"
 dependencies = [
  "blake3",
  "libm",
+ "serde",
 ]
 
 [[package]]
@@ -2006,10 +1879,10 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
  "bots",
+ "iw_cook",
+ "iw_sim",
  "render_material",
- "sim",
 ]
 
 [[package]]
@@ -2018,6 +1891,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "math_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -2276,7 +2150,6 @@ dependencies = [
  "asset_game",
  "asset_material",
  "asset_transport",
- "assets",
  "diag",
  "entity_iw4",
  "fastfile_iw4",
@@ -2285,6 +2158,8 @@ dependencies = [
  "glam",
  "gpu_core",
  "hud_iw4",
+ "iw_cook",
+ "iw_sim",
  "math_iw4",
  "movement_iw4",
  "net",
@@ -2294,7 +2169,6 @@ dependencies = [
  "render_frontend",
  "render_material",
  "resvg",
- "sim",
  "structured_data_iw4",
  "weapon_iw4",
 ]
@@ -2305,6 +2179,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "math_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -2522,6 +2397,8 @@ checksum = "d466e9454f08e4a911e14806c24e16fba1b4c121d1ea474396f396069cf949d9"
 dependencies = [
  "equivalent",
  "hashbrown 0.17.1",
+ "serde",
+ "serde_core",
 ]
 
 [[package]]
@@ -2594,30 +2471,80 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
+ "async-lock",
+ "async-task",
+ "bincode",
+ "bytemuck",
+ "clipmap_iw4",
+ "diag",
+ "dpvs_iw4",
+ "fastfile_iw4",
+ "frame",
+ "futures-lite",
+ "glam",
+ "lighting_iw4",
+ "mwmatching",
+ "png",
+ "rayon",
+ "serde",
+ "serde_json",
+ "structured_data_iw4",
+ "weapon_iw4",
+ "xmodel_runtime",
 ]
 
 [[package]]
 name = "iw_gpu"
 version = "0.1.0"
 dependencies = [
+ "asset_iw4",
+ "asset_transport",
+ "asset_world",
+ "async-task",
+ "bytemuck",
+ "d3d9_sm3",
+ "d3d9_state",
+ "diag",
+ "dpvs_iw4",
+ "frame",
+ "futures-lite",
+ "fx_iw4",
+ "glam",
  "gpu_core",
- "render",
+ "hud_iw4",
+ "lighting_iw4",
+ "perf",
  "render_frame",
- "render_frontend",
- "render_gpu",
  "render_material",
+ "wgpu",
 ]
 
 [[package]]
 name = "iw_sim"
 version = "0.1.0"
 dependencies = [
- "bots",
- "fx",
- "net",
- "replay",
- "sim",
+ "anim_iw4",
+ "asset_core",
+ "bincode",
+ "clipmap_iw4",
+ "diag",
+ "entity_iw4",
+ "fx_iw4",
+ "gamemode_iw4",
+ "glam",
+ "hud_iw4",
+ "indexmap",
+ "input_iw4",
+ "math_iw4",
+ "movement_iw4",
+ "perf",
+ "playerstate_iw4",
+ "serde",
+ "sha2",
+ "structured_data_iw4",
+ "trace_iw4",
+ "weapon_iw4",
+ "xmodel_runtime",
 ]
 
 [[package]]
@@ -2788,6 +2715,7 @@ dependencies = [
  "hud_iw4",
  "libm",
  "math_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -3025,6 +2953,7 @@ dependencies = [
  "hashbrown 0.17.1",
  "indexmap",
  "rustc-hash 1.1.0",
+ "serde",
  "thiserror 2.0.19",
 ]
 
@@ -3071,6 +3000,7 @@ dependencies = [
  "glam",
  "hud_iw4",
  "input_iw4",
+ "iw_sim",
  "master_protocol",
  "math_iw4",
  "movement_iw4",
@@ -3079,7 +3009,6 @@ dependencies = [
  "quinn",
  "ring",
  "rustls",
- "sim",
  "structured_data_iw4",
  "tokio",
  "tokio-util",
@@ -3693,6 +3622,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "math_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -4001,6 +3931,7 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 name = "render"
 version = "0.1.0"
 dependencies = [
+ "asset_core",
  "diag",
  "frame",
  "fx",
@@ -4008,11 +3939,11 @@ dependencies = [
  "gpu_core",
  "hud",
  "image",
+ "iw_gpu",
  "net",
  "perf",
  "render_frame",
  "render_frontend",
- "render_gpu",
  "serde",
  "serde_json",
 ]
@@ -4037,6 +3968,7 @@ dependencies = [
  "hud_iw4",
  "lighting_iw4",
  "render_material",
+ "serde",
 ]
 
 [[package]]
@@ -4053,9 +3985,9 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
  "async-task",
  "audio",
+ "bincode",
  "bytemuck",
  "d3d9_sm3",
  "diag",
@@ -4068,6 +4000,8 @@ dependencies = [
  "glam",
  "gpu_core",
  "hud_iw4",
+ "iw_cook",
+ "iw_sim",
  "lighting_iw4",
  "master_protocol",
  "math_iw4",
@@ -4078,37 +4012,11 @@ dependencies = [
  "rayon",
  "render_frame",
  "render_material",
+ "serde",
  "serde_json",
- "sim",
  "weapon_iw4",
  "wgpu",
  "xmodel_runtime",
-]
-
-[[package]]
-name = "render_gpu"
-version = "0.1.0"
-dependencies = [
- "asset_iw4",
- "asset_transport",
- "asset_world",
- "async-task",
- "bytemuck",
- "d3d9_sm3",
- "d3d9_state",
- "diag",
- "dpvs_iw4",
- "frame",
- "futures-lite",
- "fx_iw4",
- "glam",
- "gpu_core",
- "hud_iw4",
- "lighting_iw4",
- "perf",
- "render_frame",
- "render_material",
- "wgpu",
 ]
 
 [[package]]
@@ -4138,11 +4046,11 @@ dependencies = [
  "diag",
  "frame",
  "getrandom 0.3.4",
+ "iw_sim",
  "net",
  "perf",
  "playerstate_iw4",
  "session",
- "sim",
  "zstd",
 ]
 
@@ -4536,7 +4444,6 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "asset_world",
- "assets",
  "async-task",
  "audio",
  "clipmap_iw4",
@@ -4546,12 +4453,13 @@ dependencies = [
  "gamemode_iw4",
  "glam",
  "hud_iw4",
+ "iw_cook",
+ "iw_sim",
  "net",
  "perf",
  "render_frame",
  "render_frontend",
  "serde_json",
- "sim",
  "weapon_iw4",
  "xmodel_runtime",
 ]
@@ -4592,32 +4500,6 @@ name = "shlex"
 version = "2.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f8fadd59c855ef2080decdef8ff161eb6661b86933c9d82e5ba29dc602a55aba"
-
-[[package]]
-name = "sim"
-version = "0.1.0"
-dependencies = [
- "anim_iw4",
- "asset_core",
- "clipmap_iw4",
- "diag",
- "entity_iw4",
- "fx_iw4",
- "gamemode_iw4",
- "glam",
- "hud_iw4",
- "indexmap",
- "input_iw4",
- "math_iw4",
- "movement_iw4",
- "perf",
- "playerstate_iw4",
- "sha2",
- "structured_data_iw4",
- "trace_iw4",
- "weapon_iw4",
- "xmodel_runtime",
-]
 
 [[package]]
 name = "simd-adler32"
@@ -4745,6 +4627,9 @@ dependencies = [
 [[package]]
 name = "structured_data_iw4"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "substring"
@@ -4935,7 +4820,6 @@ dependencies = [
 name = "theater"
 version = "0.1.0"
 dependencies = [
- "assets",
  "async-task",
  "console",
  "frame",
@@ -4943,6 +4827,8 @@ dependencies = [
  "glam",
  "gpu_core",
  "image",
+ "iw_cook",
+ "iw_sim",
  "net",
  "render",
  "render_frontend",
@@ -4951,7 +4837,6 @@ dependencies = [
  "serde_json",
  "session",
  "sha2",
- "sim",
  "tracing",
  "ui",
 ]
@@ -5313,18 +5198,18 @@ dependencies = [
  "asset_game",
  "asset_material",
  "asset_transport",
- "assets",
  "async-task",
  "community",
  "diag",
  "frame",
  "futures-lite",
  "gpu_core",
+ "iw_cook",
+ "iw_sim",
  "net",
  "render_frame",
  "render_frontend",
  "session",
- "sim",
 ]
 
 [[package]]
@@ -5650,6 +5535,7 @@ dependencies = [
  "libm",
  "math_iw4",
  "playerstate_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -5829,6 +5715,7 @@ dependencies = [
  "log",
  "naga-types",
  "raw-window-handle",
+ "serde",
  "static_assertions",
  "web-sys",
 ]
@@ -6224,6 +6111,7 @@ dependencies = [
  "anim_iw4",
  "glam",
  "math_iw4",
+ "serde",
 ]
 
 [[package]]
@@ -6232,6 +6120,7 @@ version = "0.1.0"
 dependencies = [
  "community",
  "master_protocol",
+ "png",
  "proc-macro2",
  "serde",
  "serde_json",

@@ -61,7 +61,7 @@ pub use d3d9_decl::{
     D3DDECLUSAGE_TEXCOORD, DeclType as D3dDeclType, Semantic,
 };
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct StreamSourceLayout {
     pub stream: u8,
 

@@ -192,6 +192,13 @@ pub fn derive_wgpu_pass_layout(abi: &PassProgramAbi) -> Result<WgpuPassLayout, W
         register_packed: None,
     });
 
+    bind_entries.push(WgpuBindLayoutEntry {
+        group: 0,
+        binding: 1,
+        visibility: WgpuShaderVisibility::VertexFragment,
+        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
+        register_packed: None,
+    });
     bind_entries.extend(texture_table_bind_entries());
 
     Ok(WgpuPassLayout {
@@ -297,6 +304,13 @@ pub fn uber_wgpu_pass_layout(class: render_material::uber::UberClass) -> WgpuPas
     bind_entries.push(WgpuBindLayoutEntry {
         group: 0,
         binding: 0,
+        visibility: WgpuShaderVisibility::VertexFragment,
+        kind: WgpuBindingKind::ReadOnlyStorageBuffer,
+        register_packed: None,
+    });
+    bind_entries.push(WgpuBindLayoutEntry {
+        group: 0,
+        binding: 1,
         visibility: WgpuShaderVisibility::VertexFragment,
         kind: WgpuBindingKind::ReadOnlyStorageBuffer,
         register_packed: None,

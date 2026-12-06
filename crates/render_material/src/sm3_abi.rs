@@ -20,7 +20,7 @@ const DCL_TEXTURE_TYPE_VOLUME: u32 = 4;
 
 pub use d3d9_sm3::{SamplerTextureDimension, Semantic};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VertexAttribute {
     pub source: u8,
 
@@ -31,14 +31,14 @@ pub struct VertexAttribute {
     pub location: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VertexInputBinding {
     pub register: Sm3Register,
     pub attribute: Option<VertexAttribute>,
     pub semantic: Semantic,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct VaryingBinding {
     pub semantic: Semantic,
     pub vertex_register: Sm3Register,
@@ -47,7 +47,7 @@ pub struct VaryingBinding {
     pub location: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ConstantSource {
     Literal { words: Option<[u32; 4]> },
 
@@ -58,13 +58,13 @@ pub enum ConstantSource {
     ProgramDefined,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ConstantBinding {
     pub register: u16,
     pub source: ConstantSource,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SamplerSource {
     MaterialTexture { name_hash: u32 },
 
@@ -78,7 +78,7 @@ pub enum SamplerSource {
     SurfaceSecondaryBLightmap,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub struct SamplerBinding {
     pub register: u16,
     pub source: SamplerSource,
@@ -105,6 +105,50 @@ pub struct PassProgramAbi {
     pub samplers: Vec<SamplerBinding>,
 
     pub depth_to_colour: bool,
+}
+
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
+pub struct CookedPassAbi {
+    pub vertex_type: u8,
+    attributes: Vec<VertexAttribute>,
+    vertex_inputs: Vec<VertexInputBinding>,
+    position: VaryingBinding,
+    varyings: Vec<VaryingBinding>,
+    vertex_constants: Vec<ConstantBinding>,
+    pixel_constants: Vec<ConstantBinding>,
+    samplers: Vec<SamplerBinding>,
+    depth_to_colour: bool,
+}
+
+impl CookedPassAbi {
+    pub fn capture(abi: &PassProgramAbi) -> Self {
+        Self {
+            vertex_type: abi.vertex_type,
+            attributes: abi.attributes.clone(),
+            vertex_inputs: abi.vertex_inputs.clone(),
+            position: abi.position,
+            varyings: abi.varyings.clone(),
+            vertex_constants: abi.vertex_constants.clone(),
+            pixel_constants: abi.pixel_constants.clone(),
+            samplers: abi.samplers.clone(),
+            depth_to_colour: abi.depth_to_colour,
+        }
+    }
+
+    pub fn restore(self, vertex_layout: crate::VertexLayout) -> PassProgramAbi {
+        PassProgramAbi {
+            vertex_layout,
+            vertex_type: self.vertex_type,
+            attributes: self.attributes,
+            vertex_inputs: self.vertex_inputs,
+            position: self.position,
+            varyings: self.varyings,
+            vertex_constants: self.vertex_constants,
+            pixel_constants: self.pixel_constants,
+            samplers: self.samplers,
+            depth_to_colour: self.depth_to_colour,
+        }
+    }
 }
 
 pub fn format_vertex_semantic(semantic: Semantic) -> String {

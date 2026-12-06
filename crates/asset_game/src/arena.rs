@@ -13,7 +13,7 @@ pub struct ArenaCharsets {
     pub axischar: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct MapTeamSettings {
     pub allies_color: Option<[f32; 3]>,
     pub axis_color: Option<[f32; 3]>,
@@ -33,7 +33,7 @@ pub struct MapTeamSettings {
     pub axis_music: TeamMusic,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TeamMusic {
     pub spawn: Option<String>,
     pub victory: Option<String>,
@@ -55,14 +55,14 @@ impl TeamMusic {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FactionStrings {
     pub name: Option<String>,
     pub eliminated: Option<String>,
     pub forfeited: Option<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ObjectiveVisuals {
     pub neutral_flag: Option<String>,
     pub bomb: Option<String>,

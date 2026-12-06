@@ -6,11 +6,11 @@ use render_frontend::RenderFrontendState;
 use render_frontend::assemble::drawsurf::tess::smodel::SmodelGpuPlan;
 use render_frontend::assemble::drawsurf::tess::world::WorldDrawGpuPlan;
 use render_frontend::presentation_fx::RenderFxState;
+use render_frontend::scene::RenderSceneState;
 use render_gpu::{
     ExtractedRenderFrameProducts, ExtractedRuntimeImageHandles, InstalledRenderWorld,
     PublishedRenderFrame, SamplerTable,
 };
-use render_frontend::scene::RenderSceneState;
 
 use crate::RenderState;
 
@@ -165,16 +165,17 @@ fn seal_render_frame(
 
     let skip_world_smodel = {
         let world = existing_world;
-        world
-            .static_geometry_identity()
-            .matches(render_gpu::StaticGeometryIdentity {
-                world_products,
-                world_vertex_count: world_v,
-                world_index_count: world_i,
-                world_layer_count: world_layer_n,
-                smodel_vertex_count: smodel_v,
-                smodel_index_count: smodel_i,
-            })
+        world.generation == generation
+            && world
+                .static_geometry_identity()
+                .matches(render_gpu::StaticGeometryIdentity {
+                    world_products,
+                    world_vertex_count: world_v,
+                    world_index_count: world_i,
+                    world_layer_count: world_layer_n,
+                    smodel_vertex_count: smodel_v,
+                    smodel_index_count: smodel_i,
+                })
     };
     let static_geometry = if skip_world_smodel {
         existing_world.static_geometry.clone()
@@ -247,21 +248,54 @@ fn seal_render_frame(
             }
             _ => Arc::new(Vec::new()),
         };
-        let (world_bounds, world_aabbs) = render_gpu::surface_bounds_and_aabbs(
+        let material_ids = |material: Option<asset_core::MaterialIndex>| {
+            material
+                .and_then(|id| runtime.gpu_materials.materials.get(id.order()))
+                .map_or([render_gpu::NO_MATERIAL; 2], |row| {
+                    [row.material_id, row.technique_set_id]
+                })
+        };
+        let world_ids: Vec<_> = frontend
+            .world_scene
+            .as_ref()
+            .or(frontend.staged_world_scene.as_ref())
+            .and_then(|scene| scene.cull.as_ref())
+            .map(|cull| {
+                cull.surface_materials
+                    .iter()
+                    .copied()
+                    .map(material_ids)
+                    .collect()
+            })
+            .unwrap_or_default();
+        let mut smodel_ids = vec![[render_gpu::NO_MATERIAL; 2]; smodel_surface_ranges.len()];
+        if let Some(plan) = smodel.as_ref() {
+            for &(surface, material) in plan
+                .meshes
+                .iter()
+                .flat_map(|mesh| mesh.surfaces_by_lod.iter())
+                .flatten()
+            {
+                if let Some(slot) = smodel_ids.get_mut(surface as usize) {
+                    *slot = material_ids(material);
+                }
+            }
+        }
+        let world_draw_rows = render_gpu::static_draw_rows(
             &world_vertices,
             &world_indices,
             &world_surface_ranges,
+            &world_ids,
         );
-        let (smodel_bounds, smodel_aabbs) = render_gpu::surface_bounds_and_aabbs(
+        let smodel_draw_rows = render_gpu::static_draw_rows(
             &smodel_vertices,
             &smodel_indices,
             &smodel_surface_ranges,
+            &smodel_ids,
         );
         Arc::new(render_gpu::ExtractedStaticGeometry {
-            world_bounds,
-            world_aabbs,
-            smodel_bounds,
-            smodel_aabbs,
+            world_draw_rows,
+            smodel_draw_rows,
             world_vertices,
             world_layer,
             world_indices,
@@ -510,7 +544,7 @@ pub fn extract_postfx(
     }
     extracted.water = water.current;
     extracted.vision = film.current;
-    extracted.t6_vision = film.native_vision;
+    extracted.native_vision = film.native_vision;
     extracted.frame = render_gpu::DofFrame {
         dof: render_gpu::DepthOfField {
             view_model_start: frame.dof.view_model_start,

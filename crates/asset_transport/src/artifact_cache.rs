@@ -19,12 +19,19 @@ fn cache_budget_bytes() -> u64 {
 }
 
 pub fn cache_get(kind: &str, key: &str) -> Option<Vec<u8>> {
+    if let Some(bytes) = crate::iwpack::selected_product(kind, key) {
+        return Some(bytes.to_vec());
+    }
     let path = cache_path(kind, key).ok()?;
-    fs::read(path).ok()
+    let bytes = fs::read(path).ok()?;
+    crate::iwpack::record_product(kind, key);
+    Some(bytes)
 }
 
 pub fn cache_open(kind: &str, key: &str) -> Option<fs::File> {
-    fs::File::open(cache_path(kind, key).ok()?).ok()
+    let file = fs::File::open(cache_path(kind, key).ok()?).ok()?;
+    crate::iwpack::record_product(kind, key);
+    Some(file)
 }
 
 pub fn cache_put(kind: &str, key: &str, bytes: &[u8]) -> Result<(), String> {
@@ -71,7 +78,8 @@ pub fn cache_put_with(
             ));
         }
     }
-    request_sweep();
+    crate::iwpack::record_product(kind, key);
+    if !crate::iwpack::recording() { request_sweep(); }
     Ok(())
 }
 
@@ -116,7 +124,7 @@ impl Drop for CacheFlight {
     }
 }
 
-fn cache_path(kind: &str, key: &str) -> Result<PathBuf, String> {
+pub(crate) fn cache_path(kind: &str, key: &str) -> Result<PathBuf, String> {
     if !kind_ok(kind) || !key_ok(key) {
         return Err("cache kind/key must be ascii [0-9a-z._-]".into());
     }
@@ -128,12 +136,13 @@ fn cache_path(kind: &str, key: &str) -> Result<PathBuf, String> {
         .join(key))
 }
 
-fn kind_ok(kind: &str) -> bool {
+pub(crate) fn kind_ok(kind: &str) -> bool {
     !kind.is_empty() && kind.bytes().all(|b| b.is_ascii_lowercase() || b == b'_')
 }
 
-fn key_ok(key: &str) -> bool {
+pub(crate) fn key_ok(key: &str) -> bool {
     !key.is_empty()
+        && key != "." && key != ".."
         && key.len() < 200
         && key
             .bytes()

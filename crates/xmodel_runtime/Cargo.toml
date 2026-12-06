@@ -6,8 +6,9 @@ license.workspace = true
 description = "Pure retained XModel DObj pose and collision runtime shared by authority and presentation."
 
 [dependencies]
+serde.workspace = true
 anim_iw4.workspace = true
-glam.workspace = true
+glam = { workspace = true, features = ["serde"] }
 math_iw4.workspace = true
 
 [lints]

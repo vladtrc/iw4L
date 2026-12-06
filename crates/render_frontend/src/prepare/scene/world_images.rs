@@ -124,7 +124,6 @@ pub struct WorldImageUpload {
     /// A slot that takes another slot's handle hands nothing over and is not
     /// in here; its bytes are `reused_handle_bytes`.
     pub handed_bytes: u64,
-    pub bytes_total: u64,
     /// The longest single handoff, and how big it was. A frame budget can only
     /// be kept to the granularity of the largest thing that cannot be split —
     /// so when a 40 ms slice runs to 227 ms, this is the number that says
@@ -299,19 +298,6 @@ impl WorldImageUpload {
         self.reused_common_handles = 0;
         self.reused_common_bytes = 0;
         self.handed_bytes = 0;
-        self.bytes_total = self
-            .exact_images
-            .iter()
-            .flatten()
-            .map(|image| image_bytes(image))
-            .sum::<u64>()
-            + self.probes.iter().flatten().map(image_bytes).sum::<u64>()
-            + self
-                .lightmaps
-                .iter()
-                .flatten()
-                .map(lightmap_page_bytes)
-                .sum::<u64>();
         self.bg_task = None;
         // A rearm after a load that never got here leaves the old handle
         // behind; it was interrupted, not finished.

@@ -6,13 +6,15 @@ license.workspace = true
 description = "Filesystem transport: discover games, inflate FastFiles, index IWDs, cache blobs."
 
 [dependencies]
+serde.workspace = true
+blake3 = "1.8"
 asset_core.workspace = true
 diag.workspace = true
 fastfile_iw4.workspace = true
 zip.workspace = true
 flate2.workspace = true
 memmap2 = "0.9"
-bytemuck = { version = "1", features = ["min_const_generics"] }
+bytemuck = { version = "1", features = ["min_const_generics", "derive"] }
 
 [lints]
 workspace = true

@@ -28,6 +28,7 @@ fn main() {
     });
     let artifacts = ensure_artifacts_dir().unwrap_or_else(|e| diag::exit_launch_error(&e));
     announce_log(diag::init_log(&artifacts));
+    bootstrap::configure_map_pack().unwrap_or_else(|e| diag::exit_launch_error(&e));
     let games = games_root().unwrap_or_else(|e| diag::exit_launch_error(&e));
     let mut args = match updater::startup(&games.0, &artifacts)
         .unwrap_or_else(|e| diag::exit_launch_error(&e))

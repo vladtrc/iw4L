@@ -9,30 +9,31 @@ fn linked_name<'a>(s: &'a ZoneStream<'_>, p: crate::zone::Ptr) -> &'a str {
     }
 }
 
+fastfile_iw4::raw_file_layout!(
+    ZoneStream<'_>,
+    Result,
+    crate::zone::Ptr,
+    sz::RAW_FILE,
+    XFILE_BLOCK_VIRTUAL
+);
+
 pub(super) fn load_raw_file(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
     s.walk_stage = "raw_file";
-    let p = s.alloc_load(4, s.layout(sz::RAW_FILE, 24))?;
-    let compressed_len = s.i32_at(p, s.layout(4, 8))?;
-    let len = s.i32_at(p, s.layout(8, 12))?;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-    follow_name(s, p, 0)?;
-    let zlib_compressed = compressed_len > 0;
-    let bytes = if zlib_compressed {
-        compressed_len as usize
-    } else if len >= 0 {
-        (len as usize).saturating_add(1)
-    } else {
-        0
-    };
-    let data_ptr = s.plain_array(p, s.layout(12, 16), 1, 1, bytes)?;
-    if let Some(px) = data_ptr {
+    let RawFileFields {
+        parent: p,
+        compressed,
+        bytes,
+        data,
+        ..
+    } = RawFileFields::read(s)?;
+    if let Some(px) = data {
         let raw = s.slice_at(px, 0, bytes).unwrap_or(&[]);
         let name = linked_name(s, p);
         if !name.is_empty() {
-            links.capture_raw_file(name, raw, zlib_compressed)?;
+            links.capture_raw_file(name, raw, compressed)?;
         }
     }
-    s.pop()
+    Ok(())
 }
 
 pub(super) fn load_string_table(
