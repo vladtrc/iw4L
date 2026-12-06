@@ -21,8 +21,7 @@ pub(in crate::script::host) fn toggle(
     let distance = turret.player_position_dist;
     let base = field_vector(world, object, "angles");
     let pivot = field_vector(world, object, "origin");
-    let mut frame = FrameWorld::from_world(world);
-    let Some(ps) = frame.player_mut(client) else {
+    let Some(ps) = world.player_mut(client) else {
         return;
     };
     if mounted {
@@ -41,11 +40,7 @@ pub(in crate::script::host) fn toggle(
         ps.viewlocked_ent_num = number;
         ps.velocity = [0.; 3];
     }
-    let turret = world
-        .round_script.engine
-        .turrets
-        .get_mut(&object)
-        .unwrap();
+    let turret = world.round_script.engine.turrets.get_mut(&object).unwrap();
     turret.active_user = (!mounted).then_some(player);
     turret.manual_firing = false;
     turret.firing = false;
@@ -65,29 +60,26 @@ pub(super) fn advance(world: &mut World, object: u64, turret: &mut Turret, now: 
     let Some(player) = turret.active_user else {
         return false;
     };
-    let Some(client) = world
-        .round_script.player_client(player)
-        .map(ClientId)
-    else {
+    let Some(client) = world.round_script.player_client(player).map(ClientId) else {
         return false;
     };
-    let frame = FrameWorld::from_world(world);
-    if !frame
+    if !world
         .client_meta(client)
         .is_some_and(|m| m.lifecycle == crate::ClientLifecycle::Alive)
     {
         toggle(world, object, client, player);
         return true;
     }
-    let Some(ps) = frame.player(client) else {
+    let Some(ps) = world.player(client) else {
         return false;
     };
     let mut angles = ps.viewangles;
     let view = angles;
     let origin = ps.origin;
-    let controls = frame.client_meta(client).unwrap().controls;
+    let controls = world.client_meta(client).unwrap().controls;
     let demand = world
-        .round_script.players
+        .round_script
+        .players
         .get(&client.0)
         .is_some_and(|p| p.turret_attack_held)
         && turret.fire_enabled
@@ -108,11 +100,10 @@ pub(super) fn advance(world: &mut World, object: u64, turret: &mut Turret, now: 
         pivot[1] - turret.player_position_dist * forward[1],
         origin[2],
     ];
-    let mut frame = FrameWorld::from_world(world);
     let position = if origin == desired {
         origin
     } else {
-        let trace = frame.trace_world(
+        let trace = world.trace_world(
             origin,
             desired,
             crate::bullet_collision::PLAYER_MINS,
@@ -125,7 +116,7 @@ pub(super) fn advance(world: &mut World, object: u64, turret: &mut Turret, now: 
             std::array::from_fn(|i| origin[i] + (desired[i] - origin[i]) * trace.fraction)
         }
     };
-    if let Some(ps) = frame.player_mut(client) {
+    if let Some(ps) = world.player_mut(client) {
         ps.origin = position;
         for axis in 0..2 {
             ps.delta_angles[axis] += math_iw4::angle_subtract(angles[axis], view[axis]);
@@ -139,7 +130,8 @@ pub(super) fn advance(world: &mut World, object: u64, turret: &mut Turret, now: 
     turret.firing = demand && turret.spin.at_speed();
     let firing = turret.firing;
     world
-        .round_script.engine
+        .round_script
+        .engine
         .turrets
         .insert(object, turret.clone());
     if firing && let Err(error) = shoot(world, object) {

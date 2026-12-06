@@ -76,7 +76,7 @@ pub(crate) fn publish_accepted_impacts(net: &mut NetState) {
         if gap.is_some() {
             net.impact_cursor.seen.clear();
             net.impact_cursor.order.clear();
-            net.impact_reconstruction.write(ImpactReconstruction);
+            net.impact_reconstruction.push(ImpactReconstruction);
         }
         if records.is_empty() && net.impact_cursor.replay_tick != Some(snapshot.tick) {
             accepted.extend(
@@ -121,7 +121,7 @@ pub(crate) fn publish_accepted_impacts(net: &mut NetState) {
             net.pending_pellet_fx.0.push(record);
         }
         net.accepted_impacts
-            .write(AcceptedImpact { occurrence, record });
+            .push(AcceptedImpact { occurrence, record });
     }
     let excess = net.pending_pellet_fx.0.len().saturating_sub(8192);
     net.pending_pellet_fx.0.drain(..excess);
@@ -469,7 +469,10 @@ pub fn arm_listen_prediction(frame: &FrameState, net: &mut NetState) {
     let Some(authority) = net.authority_world.as_ref() else {
         return;
     };
-    if authority.0.input_program_owns(net.client_prediction.0.local()) {
+    if authority
+        .0
+        .input_program_owns(net.client_prediction.0.local())
+    {
         if net.client_prediction.0.is_armed() {
             net.client_prediction.get_mut().0.disarm();
         }
@@ -496,17 +499,15 @@ pub fn advance_cg_frame_clock(frame: &FrameState, net: &mut NetState) {
     let was_started = net.frame_clock.started();
     let adopted_tick = net.last_adopted.next().map(|s| s.tick);
 
-    let local_authority = frame
-        .role
-        .runs_authority()
-        .then_some(&net.authority_clock);
+    let local_authority = frame.role.runs_authority().then_some(&net.authority_clock);
     let server_time = local_authority
         .map(|clock| ServerTime::from_ms(clock.time_ms))
         .or_else(|| adopted_tick.map(ServerTime::from_tick));
     if frame.role == RuntimeRole::Listen && net.game_active.0 && was_started {
         let server = net.authority_clock.time_ms;
-        net.frame_clock
-            .assign_server_time(server.wrapping_add(frame.time_fixed.overstep().as_millis() as i32));
+        net.frame_clock.assign_server_time(
+            server.wrapping_add(frame.time_fixed.overstep().as_millis() as i32),
+        );
     } else if frame.role == RuntimeRole::Replay {
         if net.game_active.0
             && let Some(server) = server_time
@@ -657,8 +658,11 @@ pub struct RemoteProxyState(pub RemoteProxy);
 pub fn reconcile_prediction(frame: &FrameState, net: &mut NetState) {
     let role = frame.role;
     let local = net.local_present_client.0;
-    let render_time_ms = (role != RuntimeRole::Replay && net.frame_clock.started())
-        .then(|| net.frame_clock.time().saturating_add(net.frame_clock.frametime()));
+    let render_time_ms = (role != RuntimeRole::Replay && net.frame_clock.started()).then(|| {
+        net.frame_clock
+            .time()
+            .saturating_add(net.frame_clock.frametime())
+    });
     net.last_adopted.applied_this_frame = false;
     while let Some(mut tick) = net.received_ticks.0.pop_front() {
         if !collect_received_entity_events(
@@ -717,10 +721,15 @@ pub fn reconcile_prediction(frame: &FrameState, net: &mut NetState) {
             net.last_adopted.snap = Some(old_next);
         }
         let snap = Arc::new(tick.snapshot);
-        net.remote_proxy.0.push_arc(Arc::clone(&snap), render_time_ms);
+        net.remote_proxy
+            .0
+            .push_arc(Arc::clone(&snap), render_time_ms);
         perf::instant!("net_leg", "iw4l.sim", |ctx| {
-            let (leg, key, bytes): (&str, u32, u32) =
-                ("proxy_delay", snap.tick.0, net.remote_proxy.0.delay_ms() as u32);
+            let (leg, key, bytes): (&str, u32, u32) = (
+                "proxy_delay",
+                snap.tick.0,
+                net.remote_proxy.0.delay_ms() as u32,
+            );
             ctx.arg("leg", leg);
             ctx.arg("key", i64::from(key));
             ctx.arg("bytes", i64::from(bytes));
@@ -738,13 +747,13 @@ pub fn reconcile_prediction(frame: &FrameState, net: &mut NetState) {
             net.client_prediction.get_mut().0.retire_acks(ack);
         }
         for cmd in tick.frame.svc_sounds {
-            net.svc_local_sounds.write(crate::SvcLocalSound {
+            net.svc_local_sounds.push(crate::SvcLocalSound {
                 stop: cmd.stop,
                 index: cmd.index,
             });
         }
         for cmd in tick.frame.svc_card_slots {
-            net.svc_card_slots.write(crate::SvcCardSlotCmd {
+            net.svc_card_slots.push(crate::SvcCardSlotCmd {
                 client: cmd.client,
                 slot: cmd.slot,
             });
@@ -753,10 +762,10 @@ pub fn reconcile_prediction(frame: &FrameState, net: &mut NetState) {
             net.svc_hud_splashes.write(cmd);
         }
         for cmd in tick.frame.svc_game_notifies {
-            net.svc_game_notifies.write(cmd);
+            net.push_game_notify(cmd);
         }
         for cmd in tick.frame.svc_open_menus {
-            net.svc_open_menus.write(crate::SvcOpenMenuCmd {
+            net.svc_open_menus.push(crate::SvcOpenMenuCmd {
                 cs_index: cmd.cs_index,
             });
         }
@@ -814,28 +823,29 @@ fn apply_reliable_inbound(
         match row {
             crate::ReliableRow::Failure(_) => unreachable!("terminal handled before sequence"),
             crate::ReliableRow::ScriptAudio(cmd) => {
-                net.svc_script_audio.write(crate::SvcScriptAudio(cmd.clone()));
+                net.svc_script_audio
+                    .write(crate::SvcScriptAudio(cmd.clone()));
             }
             crate::ReliableRow::Objective(cmd) => {
-                net.svc_objectives.write(crate::SvcObjective(cmd.clone()));
+                net.svc_objectives.push(crate::SvcObjective(cmd.clone()));
             }
             crate::ReliableRow::Sound(cmd) => {
                 if !sound_ready(&net.last_adopted, cmd.index) {
                     break;
                 }
-                net.svc_local_sounds.write(crate::SvcLocalSound {
+                net.svc_local_sounds.push(crate::SvcLocalSound {
                     stop: cmd.stop,
                     index: cmd.index,
                 });
             }
             crate::ReliableRow::Card(cmd) => {
-                net.svc_card_slots.write(crate::SvcCardSlotCmd {
+                net.svc_card_slots.push(crate::SvcCardSlotCmd {
                     client: cmd.client,
                     slot: cmd.slot,
                 });
             }
             crate::ReliableRow::Menu(cmd) => {
-                net.svc_open_menus.write(crate::SvcOpenMenuCmd {
+                net.svc_open_menus.push(crate::SvcOpenMenuCmd {
                     cs_index: cmd.cs_index,
                 });
             }
@@ -843,7 +853,7 @@ fn apply_reliable_inbound(
                 net.svc_hud_splashes.write(cmd.clone());
             }
             crate::ReliableRow::Notify(cmd) => {
-                net.svc_game_notifies.write(cmd.clone());
+                net.push_game_notify(cmd.clone());
             }
             crate::ReliableRow::Scores(cmd) => {
                 net.scoreboard.parsed = crate::parse_scoreboard_cmd(cmd);
@@ -1139,9 +1149,7 @@ pub fn sample_client_input(frame: &FrameState, net: &mut NetState) {
             for age in (0..pending.min(4)).rev() {
                 let seq = ps.event_sequence.wrapping_sub(1 + age);
                 match EntityEventKind(events[(seq & 3) as usize]) {
-                    EntityEventKind::STANCE_FORCE_STAND => {
-                        net.action_input.client.stance_latch = 0
-                    }
+                    EntityEventKind::STANCE_FORCE_STAND => net.action_input.client.stance_latch = 0,
                     EntityEventKind::STANCE_FORCE_CROUCH => {
                         net.action_input.client.stance_latch =
                             playerstate_iw4::buttons::CROUCH as i32;
@@ -1605,9 +1613,9 @@ pub fn enforce_client_work_limits(net: &mut NetState) {
             .iter()
             .map(|row| row.cmd.server_time),
     );
-    let stalled = oldest.is_some_and(|oldest| {
-        net.frame_clock.time().saturating_sub(oldest) > BACKLOG_STALL_MS
-    }) || duration > BACKLOG_STALL_MS;
+    let stalled = oldest
+        .is_some_and(|oldest| net.frame_clock.time().saturating_sub(oldest) > BACKLOG_STALL_MS)
+        || duration > BACKLOG_STALL_MS;
     let stall = if stalled {
         net.backlog_stalls.note(
             net.client_realtime.realtime(),
@@ -1749,9 +1757,10 @@ pub fn send_pending_commands(net: &mut NetState) {
         let ack_due = reliable_ack.0 != net.gameplay_send_pacer.last_sent_ack;
         let control_due = ack_due
             || (!actions.is_empty()
-                && net.gameplay_send_pacer.last_control_ms.is_none_or(|last| {
-                    now_ms.saturating_sub(last) >= GAMEPLAY_SEND_INTERVAL_MS
-                }));
+                && net
+                    .gameplay_send_pacer
+                    .last_control_ms
+                    .is_none_or(|last| now_ms.saturating_sub(last) >= GAMEPLAY_SEND_INTERVAL_MS));
         if !gameplay_due && !control_due {
             return;
         }
@@ -2114,13 +2123,8 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
             .predicted_error()
             .offset_for_pm_type(predicted.pm_type)
     };
-    net.presented.publish_proxied(
-        snap_arc,
-        local,
-        predicted,
-        remote_poses,
-        remote_provenance,
-    );
+    net.presented
+        .publish_proxied(snap_arc, local, predicted, remote_poses, remote_provenance);
     net.presented.set_view_offset(view_offset);
     net.presented.set_snapshot_interpolation(
         interpolation_previous,
@@ -2130,7 +2134,11 @@ fn publish_presented_inner(frame: &FrameState, net: &mut NetState) {
     net.presented.set_trajectory_sample(
         archived.then_some(body_time_ms),
         archived
-            .then(|| net.remote_proxy.0.snapshot_after(local, net.frame_clock.time()))
+            .then(|| {
+                net.remote_proxy
+                    .0
+                    .snapshot_after(local, net.frame_clock.time())
+            })
             .flatten(),
     );
 }

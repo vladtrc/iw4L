@@ -335,18 +335,18 @@ pub(crate) fn item_requirement(
 }
 
 pub(crate) fn validate_class(
-    world: &crate::frame::FrameWorld,
+    world: &crate::SimWorld,
     client: crate::ClientId,
     def: &crate::ClassDef,
 ) -> Result<(), crate::ClassRejectReason> {
     let reject = crate::ClassRejectReason::LockedContent;
-    let store = &world.world_ref().persistent_data;
+    let store = &world.persistent_data;
     let prestige = match store.read(client, &[Key::Name("prestige")]) {
         Ok(Value::Int(n)) => n,
         _ => return Err(reject),
     };
-    let feature = item_requirement(world.world_ref(), "cac").map_err(|_| reject)?;
-    if !unlocked(world.world_ref(), client, &feature).map_err(|_| reject)? {
+    let feature = item_requirement(world, "cac").map_err(|_| reject)?;
+    if !unlocked(world, client, &feature).map_err(|_| reject)? {
         return Err(reject);
     }
     let index = def.id.0 as usize;
@@ -363,7 +363,7 @@ pub(crate) fn validate_class(
             .ok_or(reject)?
             .as_ref()
             .map_err(|_| reject)?;
-        if !unlocked(world.world_ref(), client, requirement).map_err(|_| reject)? {
+        if !unlocked(world, client, requirement).map_err(|_| reject)? {
             return Err(reject);
         }
     }
@@ -376,8 +376,8 @@ pub(crate) fn validate_class(
                 .then_some(def.deathstreak.as_str()),
         )
     {
-        let requirement = item_requirement(world.world_ref(), name).map_err(|_| reject)?;
-        if !unlocked(world.world_ref(), client, &requirement).map_err(|_| reject)? {
+        let requirement = item_requirement(world, name).map_err(|_| reject)?;
+        if !unlocked(world, client, &requirement).map_err(|_| reject)? {
             return Err(reject);
         }
     }
@@ -387,8 +387,8 @@ pub(crate) fn validate_class(
             .is_some_and(|setup| setup.attachments.len() > 1)
     {
         let requirement =
-            item_requirement(world.world_ref(), "specialty_secondarybling").map_err(|_| reject)?;
-        if !unlocked(world.world_ref(), client, &requirement).map_err(|_| reject)? {
+            item_requirement(world, "specialty_secondarybling").map_err(|_| reject)?;
+        if !unlocked(world, client, &requirement).map_err(|_| reject)? {
             return Err(reject);
         }
     }

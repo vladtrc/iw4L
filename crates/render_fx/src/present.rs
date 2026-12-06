@@ -11,7 +11,7 @@ use fx::{
     FxModelInstance, FxPackedLightingSrc, FxPlayPose, FxPlayRequest, FxSparkDrawQuery,
     FxSparkFillQuery, FxSparkFillVisual, FxSpriteInstance, FxSystemHost, FxTrailCollideHit,
     FxTrailDrawDef, FxTrailSampleVisual, PendingCollide, PlayResult, axis_from_hit_normal,
-    evaluate_elem_physics_motion, generate_verts_with_trails, play_bolted, play_oriented,
+    evaluate_elem_physics_motion, generate_verts_with_trails_into, play_bolted, play_oriented,
     spawn_impact_or_death_effect, spawn_looping_partial, spawn_oriented, update as fx_update,
 };
 use fx_iw4::{
@@ -24,7 +24,7 @@ use fx_iw4::{
 use math_iw4::angle_vectors;
 use sim::CollisionScene;
 
-type VisibilityBlockerAdds = RefCell<Vec<(i32, [f32; 3], f32, u8, fx_iw4::FxDistanceFade)>>;
+pub type VisibilityBlockerAdds = Vec<(i32, [f32; 3], f32, u8, fx_iw4::FxDistanceFade)>;
 
 pub trait FxScene {
     fn sample_atpoint_rgb(&self, origin: [f32; 3]) -> Option<[u8; 3]>;
@@ -176,16 +176,10 @@ pub fn restamp_missing_packed_lighting(host: &mut FxSystemHost, world: Option<&d
     let Some(world) = world else {
         return;
     };
-    let pending: Vec<(u16, [f32; 3])> = host
-        .live_effects()
-        .filter(|e| e.packed_lighting_src == FxPackedLightingSrc::Missing)
-        .map(|e| (e.own_handle, e.origin))
-        .collect();
-    for (handle, origin) in pending {
-        let Some(rgb) = world.sample_atpoint_rgb(origin) else {
-            continue;
-        };
-        if let Some(slot) = host.slot_for_handle_mut(handle) {
+    for slot in host.live_effects_mut() {
+        if slot.packed_lighting_src == FxPackedLightingSrc::Missing
+            && let Some(rgb) = world.sample_atpoint_rgb(slot.origin)
+        {
             slot.packed_lighting = rgb;
             slot.packed_lighting_src = FxPackedLightingSrc::AtPointRgb;
         }
@@ -1174,7 +1168,7 @@ struct CatalogDrawResolver<'a> {
     gaps: FxVertsGaps,
     catalog_index_n: Cell<u32>,
     catalog_name_n: Cell<u32>,
-    vis_blocker_adds: VisibilityBlockerAdds,
+    vis_blocker_adds: RefCell<VisibilityBlockerAdds>,
     sprite_names: Option<(Arc<str>, Arc<str>)>,
 }
 
@@ -1622,24 +1616,27 @@ pub fn build_fx_verts(
     catalog: &FxDefinitions,
     cull: FxDrawCull<'_>,
     camera: [f32; 3],
-) -> (FxGenerateVertsOut, FxVertsGaps) {
+    out: &mut FxGenerateVertsOut,
+    visibility_blockers: &mut VisibilityBlockerAdds,
+) -> FxVertsGaps {
     let mut resolver = CatalogDrawResolver {
         catalog,
         cull,
         gaps: FxVertsGaps::default(),
         catalog_index_n: Cell::new(0u32),
         catalog_name_n: Cell::new(0u32),
-        vis_blocker_adds: RefCell::new(Vec::new()),
+        vis_blocker_adds: RefCell::new(std::mem::take(visibility_blockers)),
         sprite_names: None,
     };
-    let out = generate_verts_with_trails(host, &mut resolver, camera);
-    for (flags, origin, size0, alpha, fade) in resolver.vis_blocker_adds.into_inner() {
+    generate_verts_with_trails_into(host, &mut resolver, camera, out);
+    for (flags, origin, size0, alpha, fade) in resolver.vis_blocker_adds.get_mut().drain(..) {
         host.vis_blocker_read
             .add_prepared(flags, origin, size0, alpha, fade, camera);
     }
+    *visibility_blockers = resolver.vis_blocker_adds.into_inner();
     resolver.gaps.catalog_index_n = resolver.catalog_index_n.get();
     resolver.gaps.catalog_name_n = resolver.catalog_name_n.get();
-    (out, resolver.gaps)
+    resolver.gaps
 }
 
 fn evaluate_fx_model_instance(

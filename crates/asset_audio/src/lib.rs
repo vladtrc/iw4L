@@ -40,3 +40,6 @@ pub mod zone {
 
 mod surface_aliases;
 pub use surface_aliases::reference_explosion_surface_aliases;
+
+mod native_capture;
+pub use native_capture::*;

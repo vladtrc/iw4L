@@ -1,4 +1,4 @@
-use sim::frame::FrameWorld;
+use sim::SimWorld;
 use sim::{AuthorityDObjState, AuthorityModelOwner, EventAudience, Tick};
 use std::sync::Arc;
 use xmodel_runtime::T5DestructibleDef;
@@ -139,7 +139,7 @@ fn update_hide_parts(dobj: &mut AuthorityDObjState) {
 }
 
 fn publish(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     owner: AuthorityModelOwner,
     breaks: Vec<Break>,
@@ -298,16 +298,16 @@ fn publish(
     }
     update_hide_parts(dobj);
     for id in stopped {
-        sim::script::stop_destructible_effect(world.world(), id);
+        sim::script::stop_destructible_effect(world, id);
     }
     for (part, offset, half, velocity) in debris {
-        sim::script::destructible_debris(world.world(), part, offset, half, velocity);
+        sim::script::destructible_debris(world, part, offset, half, velocity);
     }
-    sim::script::set_destructible_model(world.world(), owner, base.as_deref(), loop_sound.as_deref());
-    let attacker_value = sim::script::destructible_attacker(world.world(), attacker);
+    sim::script::set_destructible_model(world, owner, base.as_deref(), loop_sound.as_deref());
+    let attacker_value = sim::script::destructible_attacker(world, attacker);
     for notify in callbacks {
         sim::script::destructible_callback(
-            world.world(),
+            world,
             owner,
             "iw4l_maps/destructibles::broken",
             vec![sim::script::Value::string(&notify), attacker_value.clone()],
@@ -315,7 +315,7 @@ fn publish(
     }
     for (piece, stage, duration, amount) in timers {
         sim::script::destructible_callback(
-            world.world(),
+            world,
             owner,
             "iw4l_maps/destructibles::break_after",
             vec![
@@ -328,7 +328,7 @@ fn publish(
         );
     }
     for (piece, looping, name, origin, direction, up) in effects {
-        if let Some(id) = sim::script::destructible_effect(world.world(), name, origin, direction, up)
+        if let Some(id) = sim::script::destructible_effect(world, name, origin, direction, up)
             && looping
             && let Some(state) = world
                 .entity_collision_capabilities_mut()
@@ -358,7 +358,7 @@ fn publish(
 }
 
 pub fn apply_hit(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     owner: AuthorityModelOwner,
     bone: u16,
@@ -399,7 +399,7 @@ pub fn apply_hit(
 }
 
 pub fn apply_piece_hit(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     owner: AuthorityModelOwner,
     piece: i32,
@@ -429,7 +429,7 @@ pub fn apply_piece_hit(
 
 use sim::model_behaviors::RadiusDamage;
 
-pub fn apply_radius(world: &mut FrameWorld, tick: Tick, damage: &RadiusDamage) {
+pub fn apply_radius(world: &mut SimWorld, tick: Tick, damage: &RadiusDamage) {
     let RadiusDamage {
         origin,
         radius,
@@ -497,7 +497,7 @@ pub fn apply_radius(world: &mut FrameWorld, tick: Tick, damage: &RadiusDamage) {
 }
 
 pub fn stage_matches(
-    world: &FrameWorld,
+    world: &SimWorld,
     owner: AuthorityModelOwner,
     piece: usize,
     stage: usize,
@@ -516,7 +516,7 @@ pub fn stage_matches(
         })
 }
 
-pub fn restart(world: &mut FrameWorld) {
+pub fn restart(world: &mut SimWorld) {
     let models: Vec<_> = world
         .entity_collision_capabilities()
         .iter()
@@ -566,7 +566,7 @@ impl sim::model_behaviors::ModelBehavior for DestructibleBehavior {
     }
     fn apply_hit(
         &self,
-        w: &mut FrameWorld,
+        w: &mut SimWorld,
         t: Tick,
         o: AuthorityModelOwner,
         b: u16,
@@ -577,7 +577,7 @@ impl sim::model_behaviors::ModelBehavior for DestructibleBehavior {
     }
     fn apply_piece_hit(
         &self,
-        w: &mut FrameWorld,
+        w: &mut SimWorld,
         t: Tick,
         o: AuthorityModelOwner,
         p: i32,
@@ -586,13 +586,13 @@ impl sim::model_behaviors::ModelBehavior for DestructibleBehavior {
     ) -> bool {
         apply_piece_hit(w, t, o, p, a, c)
     }
-    fn apply_radius(&self, w: &mut FrameWorld, t: Tick, d: &RadiusDamage) {
+    fn apply_radius(&self, w: &mut SimWorld, t: Tick, d: &RadiusDamage) {
         apply_radius(w, t, d)
     }
-    fn stage_matches(&self, w: &FrameWorld, o: AuthorityModelOwner, p: usize, s: usize) -> bool {
+    fn stage_matches(&self, w: &SimWorld, o: AuthorityModelOwner, p: usize, s: usize) -> bool {
         stage_matches(w, o, p, s)
     }
-    fn restart(&self, w: &mut FrameWorld) {
+    fn restart(&self, w: &mut SimWorld) {
         restart(w)
     }
 }

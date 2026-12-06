@@ -15,6 +15,7 @@ type PackSmodelMeshesOutput = (
     Vec<Vec<Option<assets::MaterialIndex>>>,
     Vec<Vec<asset_world::XSurfaceCollisionPayload>>,
     Vec<Option<usize>>,
+    SmodelMarkVertices,
 );
 
 #[derive(Clone, Debug, Default)]
@@ -108,6 +109,7 @@ pub struct SmodelGpuPlan {
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
     pub vert_range_share: Option<Arc<Vec<(u32, u32)>>>,
     pub cached_share: Option<Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>>,
+    pub smodel_vertex_count: u32,
     pub decoded_share: Option<Arc<Vec<SmodelVertex>>>,
     pub vertex_lighting_share: Option<Arc<Vec<[u8; 4]>>>,
 }
@@ -131,10 +133,10 @@ impl SmodelGpuPlan {
                 }
             }
         };
-        if vertices.len() != self.decoded_vertices().len() {
+        if vertices.len() != self.smodel_vertex_count as usize {
             return Err(PackedVertexRefusal::VertexCountMismatch {
                 packed: vertices.len(),
-                decoded: self.decoded_vertices().len(),
+                decoded: self.smodel_vertex_count as usize,
             });
         }
         Ok(vertices)
@@ -211,9 +213,40 @@ impl SmodelDrawImmediate {
     }
 }
 
+#[derive(Default)]
+pub struct SmodelMarkVertices {
+    positions: Vec<[f32; 3]>,
+    normals: Vec<[f32; 3]>,
+}
+
+struct SmodelCpuRows {
+    count: usize,
+    marks: Option<SmodelMarkVertices>,
+    decoded: Option<Vec<SmodelVertex>>,
+}
+
+impl SmodelCpuRows {
+    fn len(&self) -> usize {
+        self.count
+    }
+    fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+    fn truncate(&mut self, count: usize) {
+        self.count = count;
+        if let Some(marks) = &mut self.marks {
+            marks.positions.truncate(count);
+            marks.normals.truncate(count);
+        }
+        if let Some(decoded) = &mut self.decoded {
+            decoded.truncate(count);
+        }
+    }
+}
+
 fn append_mesh_surface(
     mesh: &asset_core::TriangleMesh,
-    vertices: &mut Vec<SmodelVertex>,
+    vertices: &mut SmodelCpuRows,
     indices: &mut Vec<u32>,
     surface_ranges: &mut Vec<(u32, u32)>,
 ) -> Option<u32> {
@@ -231,17 +264,28 @@ fn append_mesh_surface(
         return None;
     }
     let base = vertices.len() as u32;
-    vertices.reserve(n);
-    for (i, positions_entry) in positions[..n].iter().enumerate() {
-        vertices.push(SmodelVertex {
-            position: (*positions_entry),
-            normal: normals
+    if let Some(marks) = &mut vertices.marks {
+        marks.positions.extend_from_slice(positions);
+        marks.normals.extend((0..n).map(|i| {
+            normals
                 .and_then(|a| a.get(i).copied())
-                .unwrap_or([0.0, 0.0, 1.0]),
-            color: colors.and_then(|a| a.get(i).copied()).unwrap_or([1.0; 4]),
-            uv0: uvs.and_then(|a| a.get(i).copied()).unwrap_or([0.0; 2]),
-        });
+                .unwrap_or([0.0, 0.0, 1.0])
+        }));
     }
+    if let Some(decoded) = &mut vertices.decoded {
+        decoded.reserve(n);
+        for (i, position) in positions.iter().enumerate() {
+            decoded.push(SmodelVertex {
+                position: *position,
+                normal: normals
+                    .and_then(|a| a.get(i).copied())
+                    .unwrap_or([0.0, 0.0, 1.0]),
+                color: colors.and_then(|a| a.get(i).copied()).unwrap_or([1.0; 4]),
+                uv0: uvs.and_then(|a| a.get(i).copied()).unwrap_or([0.0; 2]),
+            });
+        }
+    }
+    vertices.count += n;
     let index_start = indices.len() as u32;
     indices.extend(mesh_indices.iter().map(|&i| base.saturating_add(i)));
     let range_idx = surface_ranges.len() as u32;
@@ -259,9 +303,28 @@ pub struct SmodelVertexLitCopy<'a> {
 pub fn pack_smodel_meshes(
     meshes: &[WorldStaticModelMesh],
     copies: &[SmodelVertexLitCopy<'_>],
+    mark_geometry: bool,
+) -> PackSmodelMeshesOutput {
+    pack_smodel_meshes_with_mode(
+        meshes,
+        copies,
+        mark_geometry,
+        render_frame::geometry_diagnostic_enabled(),
+    )
+}
+
+fn pack_smodel_meshes_with_mode(
+    meshes: &[WorldStaticModelMesh],
+    copies: &[SmodelVertexLitCopy<'_>],
+    mark_geometry: bool,
+    diagnostic: bool,
 ) -> PackSmodelMeshesOutput {
     let mut plan = SmodelGpuPlan::default();
-    let mut vertices = Vec::new();
+    let mut vertices = SmodelCpuRows {
+        count: 0,
+        marks: mark_geometry.then(SmodelMarkVertices::default),
+        decoded: diagnostic.then(Vec::new),
+    };
     let mut indices = Vec::new();
     let mut surface_ranges = Vec::new();
 
@@ -434,7 +497,7 @@ pub fn pack_smodel_meshes(
         mark_collision_missing,
         mark_collision_unavailable,
     );
-    plan.decoded_share = Some(Arc::new(vertices));
+    plan.smodel_vertex_count = vertices.len() as u32;
     plan.index_share = Some(Arc::new(indices));
     plan.range_share = Some(Arc::new(surface_ranges));
     let mut vert_ranges =
@@ -450,7 +513,14 @@ pub fn pack_smodel_meshes(
     }
     plan.vert_range_share = Some(Arc::new(vert_ranges));
     plan.vertex_lighting_share = Some(Arc::new(vertex_lighting));
-    (plan, mesh_authored, mesh_collision, copy_meshes)
+    plan.decoded_share = vertices.decoded.map(Arc::new);
+    (
+        plan,
+        mesh_authored,
+        mesh_collision,
+        copy_meshes,
+        vertices.marks.unwrap_or_default(),
+    )
 }
 
 pub fn reset_smodel_cached_geometry(plan: &mut SmodelGpuPlan) {
@@ -544,8 +614,8 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
             })
         })
         .collect();
-    let (mut plan, mesh_authored, mesh_collision, copy_meshes) =
-        pack_smodel_meshes(&meshes, &copies);
+    let (mut plan, mesh_authored, mesh_collision, copy_meshes, vertices) =
+        pack_smodel_meshes(&meshes, &copies, true);
     drop(meshes);
     let mut slot_mesh = vec![None; slot_count];
     for (&slot, mesh) in copy_slots.iter().zip(&copy_meshes) {
@@ -764,8 +834,8 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
 
     reset_smodel_cached_geometry(&mut plan);
     scene.smodel_mark_cpu = Some(crate::prepare::scene::world::SmodelMarkCpu {
-        positions: plan.decoded_vertices().iter().map(|v| v.position).collect(),
-        normals: plan.decoded_vertices().iter().map(|v| v.normal).collect(),
+        positions: vertices.positions,
+        normals: vertices.normals,
         indices: plan.indices().to_vec(),
         meshes: plan
             .meshes
@@ -793,7 +863,7 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
         World,
         "static models: {} authored slots; retained verts={} indices={} mats={}",
         slot_count,
-        plan.decoded_vertices().len(),
+        plan.smodel_vertex_count,
         plan.indices().len(),
         plan.materials.len(),
     );

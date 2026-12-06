@@ -165,6 +165,7 @@ impl Iw4Lane {
         let mut materials = std::mem::take(&mut sink.materials);
 
         let absorbed = materials.absorb_technique_set_tables(&seeded_techsets);
+        drop(seeded_techsets);
         let stub_routed = materials.reroute_stub_materials();
         report.push(format!(
             "material route (pre-decode): absorbed_techsets={absorbed} stub_routed={stub_routed} \
@@ -475,6 +476,8 @@ impl Iw4Lane {
             dyn_ents.models.retain(|row| region.contains(row.origin));
             dyn_ents.brushes.retain(|row| region.contains(row.origin));
         }
+        // Capture-only pointer maps and deferred walk records are no longer needed.
+        drop(sink);
         report.extend(image_report);
         report.extend(clip_report);
         let map_content = std::sync::Arc::new(asset_world::build_map_content(
@@ -803,6 +806,7 @@ impl Iw4Lane {
                     sound: map_sound,
                     materials: map_materials,
                     world: PreparedWorld {
+                        early_programs: None,
                         source_namespace: Some(asset_core::FamilyId::IW4),
                         draw: Some(draw),
                         dynamic_light: None,
@@ -821,7 +825,7 @@ impl Iw4Lane {
                         fx_glass,
                         map_content,
                         impact_fx,
-                        family_impact_fx: Vec::new(),
+                        family_impact_fx: Default::default(),
                         reflection_probe_images,
                         intermission_view,
                         exp_fog,
@@ -970,6 +974,71 @@ impl ZoneLane for Iw4Lane {
             common_film_visions,
             Some(region),
         )
+    }
+
+    fn load_shell_zone(
+        &self,
+        path: &Path,
+        image: &ZoneImage,
+        progress: &LoadProgress,
+        startup: bool,
+        mut material_seed: asset_material::MaterialCatalog,
+    ) -> crate::ShellZoneCapture {
+        let mut capture = || {
+            let header = image.header().map_err(|e| e.to_string())?;
+            let mut memory = ZoneMemory::for_header(&header);
+            let mut stream = memory.stream(&image.bytes).map_err(|e| e.to_string())?;
+            let mut sink = CommonWalkSink::default();
+            sink.stage = Some(progress.begin_scoped(StageId::CommonAssets, "shell CAC", None));
+            material_seed.set_shell_metadata();
+            sink.seed_materials(std::mem::take(&mut material_seed));
+            sink.set_capture_zone(asset_core::ZoneOwner::intern(
+                &path.file_stem().unwrap_or_default().to_string_lossy(),
+            ));
+            sink.set_capture_ns(asset_core::FamilyId::IW4);
+            sink.shell_only = true;
+            sink.shell_startup = startup;
+            let walk = load_zone(&mut stream, &mut sink);
+            if let Some(stage) = sink.stage.take() {
+                stage.finish_from(&walk);
+            }
+            let mut report = vec![format!(
+                "shell CAC: {} walked {} assets",
+                path.display(),
+                sink.walked
+            )];
+            if let Err(error) = walk {
+                report.push(format!("shell CAC: walk stopped: {error}"));
+            }
+            sink.weapons.resolve_reticles(&sink.materials);
+            sink.weapons.resolve_reticle_images(&sink.materials);
+            sink.fpv_meshes.resolve_materials(&sink.materials);
+            sink.world_weapons.resolve_materials(&sink.materials);
+            sink.materials.resolve_technique_set_edges();
+            let mut weapons = sink.weapons.into_build();
+
+            weapons.apply_stats_tables(sink.stats_tables.values());
+            sink.shell_anims
+                .resolve(&mut weapons, sink.materials.capture_zone());
+            weapons.resolve_fpv_mesh_edges(&sink.fpv_meshes);
+            weapons.resolve_world_model_edges(&sink.world_weapons);
+            Ok::<_, String>(crate::ShellZoneCapture {
+                weapons,
+                material_population: sink.materials,
+                cac_tables: sink.stats_tables.into_values().collect(),
+                fpv: sink.fpv_meshes,
+                world_weapons: sink.world_weapons,
+                scripts: sink.scripts,
+
+                report,
+                ..Default::default()
+            })
+        };
+        capture().unwrap_or_else(|error| crate::ShellZoneCapture {
+            material_population: material_seed,
+            report: vec![format!("shell CAC: {}: {error}", path.display())],
+            ..Default::default()
+        })
     }
 
     fn load_common(

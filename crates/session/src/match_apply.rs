@@ -5,11 +5,8 @@ use assets::{
     MatchType10SoundHints, PreparedDestructibleDeath, PreparedFpvMeshes, PreparedWeapons,
     PreparedXAnims,
 };
+use frame::{CacWeaponOffer, FrameState, HostClassLoadouts, LaunchIdentity, WorldProducts};
 use glam::prelude::*;
-use frame::{
-    CacWeaponOffer, ClassSelectHandoff, FrameState, HostClassLoadouts, LaunchIdentity,
-    WorldProducts,
-};
 use net::{AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, NetState};
 
 use crate::SessionContentManifest;
@@ -122,13 +119,11 @@ pub fn apply_prepared_match(
         }
         audio::LoadingAudioStatus::Failed(error) => {
             let ready = session.prepared_match_ready.take().expect("ready");
-            frame
-                .map_load_failed
-                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
-                    match_key: ready.match_key,
-                    zone: ready.zone.clone(),
-                    error: error.clone(),
-                }));
+            frame.map_load_failed.push(frame::MapLoadFailed {
+                match_key: ready.match_key,
+                zone: ready.zone.clone(),
+                error: error.clone(),
+            });
             frame.retiring.hand_over(ready);
             return;
         }
@@ -185,13 +180,11 @@ pub fn apply_prepared_match(
             if let Some(loading) = session.loading_screen.as_mut() {
                 loading.fail(refusal.error.clone());
             }
-            frame
-                .map_load_failed
-                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
-                    match_key,
-                    zone,
-                    error: refusal.error,
-                }));
+            frame.map_load_failed.push(frame::MapLoadFailed {
+                match_key,
+                zone,
+                error: refusal.error,
+            });
             release_startup(session);
             return;
         }
@@ -314,23 +307,22 @@ pub fn apply_prepared_match(
         scene.readiness = frame::WorldReadiness::new(frame::ReadinessState::Pending);
         let mut sim_cam = *sim_cam;
         let mut input_gate = net.authority_input_gate;
-        let (mut content, sim_weapons) =
-            prepare_simulation_content(SimulationContentSources {
-                profile: runtime_profile,
-                weapons: &weapons,
-                world_weapons: &world_weapons,
-                lochit_table,
-                objective_weapons,
-                pen_table,
-                pen_table_loaded,
-                prepared_map: &prepared_map,
-                script_sound_aliases,
-                script_sound_channels,
-                script_fx: capabilities.script_fx.clone(),
-                soldiers: xanims.soldiers(),
-                player_anim_sources: xanims.sources(),
-                xanims: &xanims,
-            })?;
+        let (mut content, sim_weapons) = prepare_simulation_content(SimulationContentSources {
+            profile: runtime_profile,
+            weapons: &weapons,
+            world_weapons: &world_weapons,
+            lochit_table,
+            objective_weapons,
+            pen_table,
+            pen_table_loaded,
+            prepared_map: &prepared_map,
+            script_sound_aliases,
+            script_sound_channels,
+            script_fx: capabilities.script_fx.clone(),
+            soldiers: xanims.soldiers(),
+            player_anim_sources: xanims.sources(),
+            xanims: &xanims,
+        })?;
         let mut sim = sim::SimWorld::new();
         if frame.role.runs_authority()
             && let Some(previous) = net.authority_world.as_ref()
@@ -445,8 +437,7 @@ pub fn apply_prepared_match(
         if runtime_profile == asset_core::RuntimeProfile::Campaign {
             script_level.campaign_player = Some(local_seat);
         }
-        let script_facts =
-            script_install_facts(&zone, gametype, &scripts, script_entries.len());
+        let script_facts = script_install_facts(&zone, gametype, &scripts, script_entries.len());
         if frame.role == frame::RuntimeRole::Listen {
             sim.register_local_presentation_dvars(Some(local_seat));
         }
@@ -487,27 +478,24 @@ pub fn apply_prepared_match(
         for (id, cmodel, origin, angles) in brush_movers {
             sim.spawn_brush_mover(id, cmodel, origin, angles)
                 .map_err(|error| {
-                    InstallRefusal::new(format!(
-                        "brush model entity allocation refused: {error:?}"
-                    ))
+                    InstallRefusal::new(format!("brush model entity allocation refused: {error:?}"))
                 })?;
         }
-        let checkpoint_clock = if let Some(checkpoint) =
-            session.session_swap_request.campaign_checkpoint()
-        {
-            let tick = sim
-                .install_campaign_checkpoint_load(checkpoint)
-                .map_err(|error| {
-                    InstallRefusal::new(format!("Campaign checkpoint load: {error}"))
-                })?;
-            diag::info!(Sim, "campaign checkpoint: installing saved tick {}", tick.0);
-            Some(net::AuthorityClock {
-                tick: tick.0,
-                time_ms: net::ServerTime::from_tick(tick).ms(),
-            })
-        } else {
-            None
-        };
+        let checkpoint_clock =
+            if let Some(checkpoint) = session.session_swap_request.campaign_checkpoint() {
+                let tick = sim
+                    .install_campaign_checkpoint_load(checkpoint)
+                    .map_err(|error| {
+                        InstallRefusal::new(format!("Campaign checkpoint load: {error}"))
+                    })?;
+                diag::info!(Sim, "campaign checkpoint: installing saved tick {}", tick.0);
+                Some(net::AuthorityClock {
+                    tick: tick.0,
+                    time_ms: net::ServerTime::from_tick(tick).ms(),
+                })
+            } else {
+                None
+            };
         stamp_script_mover_numbers(&mut scene, &sim);
         if !model_spawns.is_empty() {
             diag::info!(
@@ -518,7 +506,7 @@ pub fn apply_prepared_match(
             );
         }
 
-        let class_handoff = ClassSelectHandoff::wrap(frame::ClassSelectHandoffValue {
+        let class_handoff = frame::ClassSelectHandoff {
             pending: !scene.batches.is_empty(),
             primary,
             secondary,
@@ -526,7 +514,7 @@ pub fn apply_prepared_match(
             tactical,
             excluded,
             lock_reasons,
-        });
+        };
 
         let manifest = SessionContentManifest::build(
             &prepared_map,
@@ -633,9 +621,7 @@ pub fn apply_prepared_match(
     match prepared_install {
         Ok(install) => {
             if crate::scope_control::accepts_install(session, net, match_key) {
-                session
-                    .scope_control
-                    .install(match_key, Box::new(install));
+                session.scope_control.install(match_key, Box::new(install));
             } else {
                 frame.retiring.hand_over(install);
             }
@@ -651,13 +637,11 @@ pub fn apply_prepared_match(
             if let Some(loading) = session.loading_screen.as_mut() {
                 loading.fail(refusal.error.clone());
             }
-            frame
-                .map_load_failed
-                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
-                    match_key,
-                    zone,
-                    error: refusal.error,
-                }));
+            frame.map_load_failed.push(frame::MapLoadFailed {
+                match_key,
+                zone,
+                error: refusal.error,
+            });
         }
     }
     release_startup(session);
@@ -901,7 +885,7 @@ fn preflight_match_install(
     } else {
         None
     };
-    capabilities.validate(role.value).map_err(InstallRefusal::new)?;
+    capabilities.validate(role).map_err(InstallRefusal::new)?;
     let killstreaks = assets::prepared::PreparedKillstreaks(
         sources
             .0
@@ -2333,12 +2317,12 @@ fn prepare_headless(
         let rules = scene
             .map(|scene| merged_rules(Some(&rules), scene))
             .unwrap_or(rules);
-        let identity = LaunchIdentity::wrap(frame::LaunchIdentityValue {
+        let identity = frame::LaunchIdentity {
             role_label: "headless".into(),
             games_root: games_root.to_owned(),
             artifacts: std::path::PathBuf::new(),
             zone: zone.clone(),
-        });
+        };
         let mut plan = preflight_match_install(
             prepared,
             MatchPreflight {

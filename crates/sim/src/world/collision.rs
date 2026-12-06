@@ -18,27 +18,12 @@ pub(super) enum LagcompPlan {
     },
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct CollisionRuntime {
     pub(super) players: CollisionHistory,
     pub(super) entities: EntityCollisionHistory,
     samples: HashMap<ClientId, ShotSampleProvenance>,
     commands: HashMap<(ClientId, i32), ShotSampleProvenance>,
-}
-
-impl Default for CollisionRuntime {
-    fn default() -> Self {
-        Self {
-            players: CollisionHistory::with_capacity(
-                crate::bullet_collision::COLLISION_HISTORY_TICKS,
-            ),
-            entities: EntityCollisionHistory::with_capacity(
-                crate::bullet_collision::COLLISION_HISTORY_TICKS,
-            ),
-            samples: HashMap::new(),
-            commands: HashMap::new(),
-        }
-    }
 }
 
 impl CollisionRuntime {

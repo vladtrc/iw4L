@@ -29,6 +29,11 @@ pub fn update_surfaces_and_primary(
     assets: HudAssets<'_>,
 ) {
     let live = frame.in_match();
+    if !live {
+        net.svc_card_slots.clear();
+        net.svc_open_menus.clear();
+        net.svc_objectives.clear();
+    }
     hud_surfaces_open(hud);
     crate::surface::update_hud_surface(frame.window.as_ref(), &mut hud.surface);
     if live {
@@ -74,6 +79,8 @@ pub fn update_secondary(
         update_scorebar(frame, scene, net, hud, assets);
         update_splash(frame, scene, net, hud, assets);
         update_killfeed(frame, scene, net, hud, assets);
+    } else {
+        net.svc_game_notifies.clear();
     }
     update_scoreboard(frame, scene, net, hud, assets);
     update_killcam_skip(frame, scene, net, hud, assets);
@@ -114,6 +121,7 @@ pub fn update_overhead_and_flush(
     hud: &mut HudState,
     assets: HudAssets<'_>,
 ) {
+    let _body = perf::span!("hud_overhead_and_flush_body", "iw4l.frame");
     if frame.in_match() {
         crate::overhead_names::update_overhead_names(frame, scene, net, hud, assets);
     }
@@ -123,11 +131,7 @@ pub fn update_overhead_and_flush(
     hide_tess_when_hud_hidden(frame, hud);
 }
 
-pub fn update_ui_open(
-    frame: &frame::FrameState,
-    hud: &mut HudState,
-    assets: HudAssets<'_>,
-) {
+pub fn update_ui_open(frame: &frame::FrameState, hud: &mut HudState, assets: HudAssets<'_>) {
     hud_stamp_open(hud);
     sync_games_root(frame, hud, assets);
     sync_map_zone_tree(frame, hud);
@@ -318,10 +322,7 @@ fn warm_hud_images(
     hud.images.warm_present_stems(&gpu, catalog, assets.compass);
 }
 
-fn sync_frontend_camera(
-    frame: &frame::FrameState,
-    scene: &mut render_scene::RenderSceneState,
-) {
+fn sync_frontend_camera(frame: &frame::FrameState, scene: &mut render_scene::RenderSceneState) {
     if frame.screen == AppScreen::MainMenu && frame.lifecycle.scope == frame::MatchScope::Absent {
         if scene.cameras.frontend.is_none() {
             scene.cameras.frontend = Some(render_scene::OverlayCameraSlot::scene_3d(

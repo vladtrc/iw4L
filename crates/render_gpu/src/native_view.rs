@@ -1,12 +1,10 @@
 use crate::native_surface::NativePresentedFrames;
 use crate::{NativeRenderShared, NativeScenePasses};
 use gpu_core::wgpu;
-use render_contracts::camera_state::{
-    CameraOutputMode, NormalizedRenderTarget, gpu_clear_color,
-};
+use render_contracts::ViewKind;
+use render_contracts::camera_state::{CameraOutputMode, NormalizedRenderTarget, gpu_clear_color};
 use render_contracts::device::NativeGpuHandles;
 use render_contracts::layers::{NativeFrameLayers, NativeLayerFrame};
-use render_contracts::native_camera::NativeViewId;
 use render_contracts::native_camera::order_frame_cameras;
 use render_contracts::native_outputs::prepare_native_outputs;
 use render_contracts::native_view_alloc::prepare_native_view_targets;
@@ -14,9 +12,8 @@ use render_contracts::presentation::{clear_native_view_into, present_native_view
 use render_contracts::surface::prepare_native_surface;
 use render_contracts::{NativeCommands, NativeTimingRecorder, NativeTimingResults};
 use render_contracts::{NativeDevice, NativeQueue};
-use render_contracts::ViewKind;
 
-pub type NativeFrameState = render_contracts::NativeFrameState<NativeViewId, Option<u64>>;
+pub use render_contracts::NativeFrameState;
 
 #[derive(Default)]
 pub struct NativeRenderer {
@@ -41,7 +38,10 @@ impl NativeRenderer {
         renderer
     }
     pub fn enable_drawsurf(&mut self, skin: crate::SkinSupport) {
-        assert!(self.gpu.is_none(), "drawsurf configuration must precede GPU initialization");
+        assert!(
+            self.gpu.is_none(),
+            "drawsurf configuration must precede GPU initialization"
+        );
         self.drawsurf = true;
         self.passes = crate::drawsurf::new_drawsurf_passes();
         self.shared.skin_support = skin;
@@ -70,15 +70,13 @@ impl NativeRenderer {
     pub fn capture_requests(&self) -> crate::native_capture::NativeCaptureRequests {
         self.capture_requests.clone()
     }
-    pub fn capture_completions(
-        &self,
-    ) -> render_contracts::capture::CaptureCompletions<Option<u64>> {
+    pub fn capture_completions(&self) -> render_contracts::capture::CaptureCompletions {
         self.state.capture_completions.clone()
     }
     pub fn transfer_pending_captures(&mut self) {
         self.capture_requests.transfer(&mut self.state);
     }
-    pub fn apply_scope_boundaries(&mut self, boundaries: runtime_contracts::scope::ScopeBoundaries) {
+    pub fn apply_scope_boundaries(&mut self, boundaries: frame::scope::ScopeBoundaries) {
         if boundaries.live_scope {
             self.shared.reset_live_scope();
             if let Some(scene) = self.passes.scene.as_mut() {
@@ -152,33 +150,20 @@ fn execute_owned_frame(
     }
     metrics.prepare_assets = stage.elapsed().as_secs_f32() * 1000.0;
     let stage = std::time::Instant::now();
-    order_frame_cameras(&mut state.views, &mut state.camera_order, |id| id.0);
+    order_frame_cameras(&mut state.views, &mut state.camera_order);
     metrics.create_views = stage.elapsed().as_secs_f32() * 1000.0;
     let stage = std::time::Instant::now();
     state.outputs.clear();
-    let targeted = state.window.0.as_ref().is_some_and(|window| {
-        state.camera_order.iter().any(|camera| {
-            matches!(camera.target, Some(NormalizedRenderTarget::Window(id)) if id == window.id)
-                && matches!(camera.output_mode, CameraOutputMode::Write { .. })
-        })
+    let targeted_window = state.window.0.as_ref().and_then(|window| {
+        state
+            .camera_order
+            .iter()
+            .any(|camera| {
+                matches!(camera.target, Some(NormalizedRenderTarget::Window(id)) if id == window.id)
+                    && matches!(camera.output_mode, CameraOutputMode::Write { .. })
+            })
+            .then_some(window.id)
     });
-    if let Err(error) = prepare_native_surface(
-        state.source.as_ref(),
-        &mut state.surface,
-        &state.window,
-        &gpu.adapter,
-        gpu.device.wgpu_device(),
-        targeted,
-    ) {
-        diag::error!(World, "{error}");
-    }
-    prepare_native_outputs(
-        state.views.values().map(|view| &view.camera),
-        state.surface.frame.as_ref().map(|(id, frame)| (*id, frame)),
-        &state.manual_views,
-        &mut state.outputs,
-    );
-    crate::native_capture::prepare_frame(&gpu.device, state);
     let updates = prepare_native_view_targets(
         &state.clear,
         gpu.device.wgpu_device(),
@@ -187,7 +172,11 @@ fn execute_owned_frame(
             .views
             .iter()
             .map(|(&id, view)| (id, &view.camera, &view.view, &view.msaa)),
-        &state.outputs,
+        |target| match target {
+            NormalizedRenderTarget::Window(id) => targeted_window == Some(*id),
+            NormalizedRenderTarget::TextureView(id) => state.manual_views.contains_key(id),
+            NormalizedRenderTarget::None { .. } => false,
+        },
     );
     for (id, target) in updates {
         state.views.get_mut(&id).expect("native camera").target = target;
@@ -218,6 +207,26 @@ fn execute_owned_frame(
     let stage = std::time::Instant::now();
     {
         let _span = perf::span!("render_render", "iw4l.render");
+        {
+            let _acquire = perf::span!("render_acquire_surface", "iw4l.render");
+            if let Err(error) = prepare_native_surface(
+                state.source.as_ref(),
+                &mut state.surface,
+                &state.window,
+                &gpu.adapter,
+                gpu.device.wgpu_device(),
+                targeted_window.is_some(),
+            ) {
+                diag::error!(World, "{error}");
+            }
+            prepare_native_outputs(
+                state.views.values().map(|view| &view.camera),
+                state.surface.frame.as_ref().map(|(id, frame)| (*id, frame)),
+                &state.manual_views,
+                &mut state.outputs,
+            );
+            crate::native_capture::prepare_frame(&gpu.device, state);
+        }
         crate::native_surface::render_native_frame(shared, gpu, state, passes, layers, presented);
     }
     metrics.render = stage.elapsed().as_secs_f32() * 1000.0;
@@ -248,19 +257,28 @@ pub(crate) fn render_native_graph(
         .0
         .begin_frame(state.frame_number);
     let started = std::time::Instant::now();
-    let shared_encoder = drive_native_views(shared, gpu, state, passes, layers);
+    let mut shared_encoder = {
+        let _span = perf::span!("render_drive_views", "iw4l.render");
+        drive_native_views(shared, gpu, state, passes, layers)
+    };
+    if let Some(encoder) = shared_encoder.take() {
+        state.commands.0.push_encoder(encoder);
+    }
     crate::native_capture::record(&gpu.device, state);
     let render_ms = started.elapsed().as_secs_f32() * 1000.0;
     let pending = state.commands.0.len() as u32 + u32::from(shared_encoder.is_some());
     let submit = std::time::Instant::now();
-    submit_native_views(
-        &mut state.commands,
-        shared_encoder,
-        state.timing.as_ref().expect("timing recorder"),
-        &state.timing_results,
-        &gpu.device,
-        &gpu.queue,
-    );
+    {
+        let _span = perf::span!("render_submit", "iw4l.render");
+        submit_native_views(
+            &mut state.commands,
+            shared_encoder,
+            state.timing.as_ref().expect("timing recorder"),
+            &state.timing_results,
+            &gpu.device,
+            &gpu.queue,
+        );
+    }
     crate::native_capture::resolve(state);
     crate::diag::render_frame_diag::native_graph_submitted(
         shared,
@@ -277,7 +295,8 @@ fn drive_native_views(
     passes: &mut NativeScenePasses,
     layers: &mut NativeFrameLayers,
 ) -> Option<wgpu::CommandEncoder> {
-    let mut covered = std::collections::HashSet::new();
+    let mut covered = [None; 4];
+    let mut covered_len = 0usize;
     let mut shared_encoder: Option<wgpu::CommandEncoder> = None;
     for entry in &state.camera_order {
         let entity = entry.id;
@@ -385,7 +404,10 @@ fn drive_native_views(
                 .and_then(|target| state.outputs.get(target))
                 .is_some_and(|output| output.needs_present())
         {
-            covered.insert(window);
+            if !covered[..covered_len].contains(&Some(window)) && covered_len < covered.len() {
+                covered[covered_len] = Some(window);
+                covered_len += 1;
+            }
         }
     }
     let Some((entity, view)) = state
@@ -396,7 +418,7 @@ fn drive_native_views(
     else {
         return shared_encoder;
     };
-    if covered.contains(&entity) {
+    if covered[..covered_len].contains(&Some(entity)) {
         state.surface.ready_to_present = true;
         return shared_encoder;
     }

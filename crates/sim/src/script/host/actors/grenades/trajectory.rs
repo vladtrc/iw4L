@@ -20,7 +20,6 @@ fn preview(
 ) -> Option<[f32; 3]> {
     let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
     let motion = motion(origin, velocity, now);
-    let frame = FrameWorld::from_world(world);
     // A read-only hypothetical flight. No ID/entity is allocated or inserted.
     let projectile = crate::ProjectileState {
         id: crate::ProjectileId(0),
@@ -44,7 +43,7 @@ fn preview(
         attached_to: None,
         cause: None,
     };
-    crate::equipment::predict_trajectory(&frame, projectile, now, duration, bounce)
+    crate::equipment::predict_trajectory(&world, projectile, now, duration, bounce)
 }
 
 pub(super) struct Options<'a> {
@@ -61,7 +60,7 @@ pub(super) fn solve(
     options: Options<'_>,
 ) -> Result<Option<[f32; 3]>, String> {
     let Options { methods, bounce } = options;
-    let content = FrameWorld::from_world(world).content();
+    let content = world.content();
     let Some(pose) = content.simulation_pose_in(target.position, origin) else {
         return Ok(None);
     };
@@ -73,12 +72,13 @@ pub(super) fn solve(
         return Ok(None);
     }
     let equipment = facts(world, weapon)?;
-    if !FrameWorld::from_world(world).collision_complete() {
+    if !world.collision_complete() {
         return Err("grenade collision data is unavailable".into());
     }
     super::super::super::presence::settle_collision(world);
     let maximum_speed = world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get("ai_maxgrenadethrowspeed")
         .and_then(|value| value.parse::<f64>().ok())
         .unwrap_or_else(|| {

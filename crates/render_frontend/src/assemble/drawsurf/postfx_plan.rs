@@ -1,11 +1,11 @@
 use glam::prelude::*;
 
-use super::sm3_abi::{SamplerSource, SamplerTextureDimension};
 use super::{
     MaterialGenerationId, MaterialRefusal, PortId, PreparedMaterialTable, RemapResolution,
     RuntimeCodeSources, RuntimeMaterial, RuntimeMaterialCatalog, RuntimeProgramPort,
     RuntimeProgramRegistry, RuntimeTechnique, RuntimeTechniqueSetId, StableMaterialShell, TechType,
 };
+use super::{SamplerSource, SamplerTextureDimension};
 
 pub const ALTERNATE_FILM_MATERIAL: &str = "postfx_color2";
 

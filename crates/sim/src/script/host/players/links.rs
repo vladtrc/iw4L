@@ -131,13 +131,14 @@ pub(crate) fn validate_parent(world: &World, child: u64, parent: u64) -> Result<
 }
 
 fn clock(world: &World) -> i64 {
-    world.step_request.as_ref()
+    world
+        .step_request
+        .as_ref()
         .map_or(0, |request| i64::from(crate::level_time_ms(request.tick)))
 }
 
 pub(crate) fn write_view(world: &mut World, client: u32, view: [f32; 3]) {
-    let mut frame = FrameWorld::from_world(world);
-    if let Some(ps) = frame.player_mut(ClientId(client)) {
+    if let Some(ps) = world.player_mut(ClientId(client)) {
         for (i, angle) in view.into_iter().enumerate() {
             ps.delta_angles[i] += super::angle_delta(angle, ps.viewangles[i]);
         }
@@ -147,15 +148,13 @@ pub(crate) fn write_view(world: &mut World, client: u32, view: [f32; 3]) {
 
 pub(crate) fn refresh_references(world: &mut World) {
     let references: Vec<_> = world
-        .round_script.players
+        .round_script
+        .players
         .iter()
         .map(|(&client, slot)| (client, slot.ground_reference.clone()))
         .collect();
     for (client, reference) in references {
-        let Some(entity) = reference
-            .entity
-            .filter(|id| world.round_script.live(id))
-        else {
+        let Some(entity) = reference.entity.filter(|id| world.round_script.live(id)) else {
             continue;
         };
         let Value::Vector(angles) = entity_field(world, entity, "angles") else {
@@ -166,10 +165,7 @@ pub(crate) fn refresh_references(world: &mut World) {
             continue;
         }
         let delta = math_iw4::matrix_multiply(super::transpose(reference.axis), axis);
-        if let Some(view) = FrameWorld::from_world(world)
-            .player(ClientId(client))
-            .map(|ps| ps.viewangles)
-        {
+        if let Some(view) = world.player(ClientId(client)).map(|ps| ps.viewangles) {
             let view = math_iw4::axis_to_angles(math_iw4::matrix_multiply(
                 math_iw4::angles_to_axis(view),
                 delta,
@@ -221,7 +217,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let client = super::super::natives::player::player(world, receiver)?;
             let child = world
-                .round_script.players
+                .round_script
+                .players
                 .get(&client)
                 .ok_or("player has disconnected")?
                 .object;
@@ -240,7 +237,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             super::link_parent_pose(world, parent, tag.as_deref())?;
             super::apply_player_links(world);
             let (_, axis) = super::link_parent_pose(world, parent, tag.as_deref())?;
-            let ps = FrameWorld::from_world(world)
+            let ps = world
                 .player(ClientId(client))
                 .copied()
                 .ok_or("player has no physical state")?;
@@ -249,9 +246,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             if ps.pm_flags & stance_mask == stance_mask {
                 return Err("cannot link a player with standing and crouching disabled".into());
             }
-            let frame = world.round_script.players[&client]
-                .ground_reference
-                .axis;
+            let frame = world.round_script.players[&client].ground_reference.axis;
             let from_view = relative(math_iw4::angles_to_axis(ps.viewangles), frame);
             super::link_player(
                 world,
@@ -357,9 +352,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 slot.ground_reference = GroundReference { entity, axis };
             }
             if entity.is_none()
-                && let Some(mut view) = FrameWorld::from_world(world)
-                    .player(ClientId(client))
-                    .map(|ps| ps.viewangles)
+                && let Some(mut view) = world.player(ClientId(client)).map(|ps| ps.viewangles)
             {
                 view[2] = 0.0;
                 write_view(world, client, view);

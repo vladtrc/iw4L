@@ -163,14 +163,6 @@ impl CapturedAlias {
             || is_null_sound_name(self.loaded_name.as_deref())
     }
 
-    pub fn loaded_present_name(&self) -> Option<&str> {
-        self.loaded
-            .is_bound()
-            .then_some(self.loaded_name.as_deref())
-            .flatten()
-            .filter(|name| !name.is_empty())
-    }
-
     pub fn is_looping(&self) -> Option<bool> {
         self.looping
     }

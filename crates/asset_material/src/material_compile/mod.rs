@@ -283,15 +283,15 @@ pub fn compile_material_catalog(
             if shader.program.is_empty() {
                 return None;
             }
-            Some(RuntimeShaderProgram {
-                id: RuntimeShaderProgramId {
+            Some(RuntimeShaderProgram::new(
+                RuntimeShaderProgramId {
                     asset_slot,
                     program_hash: program_hash(&shader.program),
                 },
                 stage,
-                name: shader.name.to_string(),
-                program: shader.program.clone(),
-            })
+                shader.name.to_string(),
+                shader.program.clone(),
+            ))
         })
         .collect();
 

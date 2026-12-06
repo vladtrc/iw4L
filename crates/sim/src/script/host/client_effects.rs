@@ -1,10 +1,9 @@
 use super::args::{float, optional, string};
 use super::natives::player::player;
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::Namespace::{Function, Method};
 use crate::script::{NativeRegistry, Value};
 use crate::world::ClientId;
-use crate::SimWorld as World;
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "playlocalsound", |world, receiver, args| {
@@ -25,9 +24,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         ($global:literal, $player:literal, $field:ident) => {
             registry.register(Function, $global, |world, _, args| {
                 let vision = vision_change(world, args)?;
-                let mut frame = FrameWorld::from_world(world);
-                for client in frame.client_ids_sorted() {
-                    frame.client_meta_mut(client).view_effects.$field = None;
+                for client in world.client_ids_sorted() {
+                    world.client_meta_mut(client).view_effects.$field = None;
                 }
                 world.round_script.engine.$field = Some(vision);
                 Ok(Value::Undefined)
@@ -59,10 +57,9 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let (to, duration_ms) = campaign_blur(args)?;
         let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
-        let mut frame = FrameWorld::from_world(world);
-        for client in frame.client_ids_sorted() {
+        for client in world.client_ids_sorted() {
             change_blur(
-                &mut frame.client_meta_mut(client).view_effects,
+                &mut world.client_meta_mut(client).view_effects,
                 now,
                 to,
                 duration_ms,
@@ -153,9 +150,8 @@ fn local_sound(
 ) -> Result<Value, String> {
     let client = player(world, receiver)?;
     let alias = string(args, 0)?;
-    let mut frame = FrameWorld::from_world(world);
-    let alias_index = frame.sound_alias_index(&alias);
-    frame.push_local_sound(crate::PendingLocalSound {
+    let alias_index = world.sound_alias_index(&alias);
+    world.push_local_sound(crate::PendingLocalSound {
         recipient: ClientId(client),
         stop,
         alias_index,
@@ -227,8 +223,7 @@ fn depth_of_field(args: &[Value]) -> Result<crate::ScriptDepthOfField, String> {
 }
 
 fn edit_view(world: &mut World, client: u32, edit: impl FnOnce(&mut crate::ViewEffects)) {
-    let mut frame = FrameWorld::from_world(world);
-    if frame.client_meta(ClientId(client)).is_some() {
-        edit(&mut frame.client_meta_mut(ClientId(client)).view_effects);
+    if world.client_meta(ClientId(client)).is_some() {
+        edit(&mut world.client_meta_mut(ClientId(client)).view_effects);
     }
 }

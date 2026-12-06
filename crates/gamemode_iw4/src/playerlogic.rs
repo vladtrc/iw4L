@@ -94,5 +94,3 @@ pub fn is_last_round(
     }
     false
 }
-
-pub const KILLEDBY_CARD_HIDE: &str = "killedby_card_hide";

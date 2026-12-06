@@ -39,7 +39,8 @@ pub(crate) fn facing(actor: &Actor) -> Option<f32> {
 
 pub(crate) fn cancel(world: &mut World, actor: u64) -> Result<(), String> {
     let response = world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&actor)
         .and_then(|actor| actor.grenade_response.take());
     let Some(response) = response else {
@@ -86,7 +87,8 @@ fn return_time(world: &World, actor: u64) -> Option<i32> {
 
 fn script_available(world: &World, name: &str) -> bool {
     world
-        .round_script.program
+        .round_script
+        .program
         .as_ref()
         .is_some_and(|program| program.names.contains_key(name))
 }
@@ -173,7 +175,8 @@ fn throwing(world: &mut World, actor: u64, response: &Response) -> Result<bool, 
             cancel(world, actor)?;
         } else {
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&actor)
                 .unwrap()
                 .grenade_response
@@ -189,11 +192,7 @@ fn throwing(world: &mut World, actor: u64, response: &Response) -> Result<bool, 
 
 pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_grenades", "iw4l.sim").enter();
-    let ids: Vec<_> = world
-        .round_script.actors
-        .keys()
-        .copied()
-        .collect();
+    let ids: Vec<_> = world.round_script.actors.keys().copied().collect();
     for actor in ids {
         let (eligible, contact, response) = {
             let runtime = &world.round_script;
@@ -229,17 +228,13 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
         let duration = projectile
             .detonate_at_ms
             .map_or(0, |end| end.saturating_sub(now).max(0));
-        let Some(landing) = crate::equipment::predict_projectile(
-            &FrameWorld::from_world(world),
-            projectile,
-            now,
-            duration,
-        ) else {
+        let Some(landing) = crate::equipment::predict_projectile(&world, projectile, now, duration)
+        else {
             cancel(world, actor)?;
             continue;
         };
         let at = position(world, actor)?;
-        let content = FrameWorld::from_world(world).content();
+        let content = world.content();
         let Some(landing) = content.simulation_pose_in(landing, at) else {
             cancel(world, actor)?;
             continue;
@@ -253,16 +248,13 @@ pub(crate) fn think(world: &mut World, now: i32) -> Result<(), String> {
             cancel(world, actor)?;
             continue;
         }
-        let already_reserved = world
-            .round_script.actors
-            .iter()
-            .any(|(&id, state)| {
-                id != actor
-                    && state.grenade_response.as_ref().is_some_and(|state| {
-                        state.grenade == projectile.id
-                            && matches!(state.phase, Phase::Acquire | Phase::Throw { .. })
-                    })
-            });
+        let already_reserved = world.round_script.actors.iter().any(|(&id, state)| {
+            id != actor
+                && state.grenade_response.as_ref().is_some_and(|state| {
+                    state.grenade == projectile.id
+                        && matches!(state.phase, Phase::Acquire | Phase::Throw { .. })
+                })
+        });
         let animation_ms = return_time(world, actor);
         let can_return = local_projectile.is_some()
             && !already_reserved

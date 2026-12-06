@@ -1,6 +1,7 @@
+use crate::vec3::dot;
 pub(crate) mod model;
 
-use crate::frame::FrameWorld;
+use crate::SimWorld;
 use anim_iw4::random;
 use entity_iw4::{
     TR_GRAVITY, TR_STATIONARY, Trajectory, evaluate_trajectory, evaluate_trajectory_delta,
@@ -87,7 +88,7 @@ pub fn drop_item_velocity(yaw_deg: f32, seed: &mut u32) -> [f32; 3] {
     velocity
 }
 
-fn may_drop_weapon(world: &FrameWorld, ps: &PlayerState, weapon: u32) -> bool {
+fn may_drop_weapon(world: &SimWorld, ps: &PlayerState, weapon: u32) -> bool {
     if weapon == 0 {
         return false;
     }
@@ -140,7 +141,7 @@ struct WeaponAmmo {
     stock: i32,
 }
 impl WeaponAmmo {
-    fn from_player(world: &FrameWorld, ps: &PlayerState, weapon: u32) -> Self {
+    fn from_player(world: &SimWorld, ps: &PlayerState, weapon: u32) -> Self {
         let Some(facts) = world.combat_facts_for(weapon) else {
             return Self {
                 clip_r: 0,
@@ -156,7 +157,7 @@ impl WeaponAmmo {
             stock: get_ammo_not_in_clip(&ps.ammo, ammo_key),
         }
     }
-    fn pickup_new_to_player(self, world: &FrameWorld, ps: &mut PlayerState, weapon: u32) {
+    fn pickup_new_to_player(self, world: &SimWorld, ps: &mut PlayerState, weapon: u32) {
         let Some(facts) = world.combat_facts_for(weapon) else {
             return;
         };
@@ -172,7 +173,7 @@ impl WeaponAmmo {
         .apply_to_player(world, ps, weapon);
     }
 
-    fn apply_to_player(self, world: &FrameWorld, ps: &mut PlayerState, weapon: u32) {
+    fn apply_to_player(self, world: &SimWorld, ps: &mut PlayerState, weapon: u32) {
         let Self {
             clip_r,
             clip_l,
@@ -193,7 +194,7 @@ impl WeaponAmmo {
     }
 }
 
-fn current_primary_weapon(world: &FrameWorld, ps: &PlayerState) -> u32 {
+fn current_primary_weapon(world: &SimWorld, ps: &PlayerState) -> u32 {
     let weapon = if world
         .combat_facts_for(ps.weapon)
         .is_some_and(|f| f.inventory_type == 3)
@@ -234,7 +235,7 @@ fn aabb_overlap(
     true
 }
 
-fn walker_can_touch(world: &FrameWorld, id: ClientId, ps: &PlayerState) -> bool {
+fn walker_can_touch(world: &SimWorld, id: ClientId, ps: &PlayerState) -> bool {
     if !world
         .client_meta(id)
         .is_some_and(|m| m.lifecycle == ClientLifecycle::Alive)
@@ -285,7 +286,7 @@ impl DropPlacement {
 }
 
 fn push_dropped_item(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     weapon: u32,
     placement: DropPlacement,
     owner: i32,
@@ -354,7 +355,7 @@ pub(crate) struct WeaponDropMotion {
 }
 
 pub(crate) fn launch_script_weapon(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     owner: i32,
     primary: ItemWeaponAmmo,
@@ -404,7 +405,7 @@ fn oldest_dropped_number(live: &[(i32, u32)]) -> Option<i32> {
 }
 
 fn launch_dropped_from_ps(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     ps: &PlayerState,
     owner: i32,
@@ -444,7 +445,7 @@ fn launch_dropped_from_ps(
     number
 }
 
-fn preserve_dropped_model(world: &mut FrameWorld, number: i32, ps: &PlayerState, weapon: u32) {
+fn preserve_dropped_model(world: &mut SimWorld, number: i32, ps: &PlayerState, weapon: u32) {
     let variant = weapon_iw4::weapon_model_for_held(&ps.weapons, &ps.weapon_data, weapon);
     let changed = world
         .dropped_item_by_number(number)
@@ -459,7 +460,7 @@ fn preserve_dropped_model(world: &mut FrameWorld, number: i32, ps: &PlayerState,
     }
 }
 
-fn dropped_angles(world: &FrameWorld, weapon: u32, yaw: f32) -> [f32; 3] {
+fn dropped_angles(world: &SimWorld, weapon: u32, yaw: f32) -> [f32; 3] {
     let shield = world
         .combat_facts_for(weapon)
         .is_some_and(|facts| facts.weap_type == weapon_iw4::WEAPTYPE_SHIELD);
@@ -468,7 +469,7 @@ fn dropped_angles(world: &FrameWorld, weapon: u32, yaw: f32) -> [f32; 3] {
 }
 
 pub(crate) fn drop_weapon(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     player: ClientId,
     weapon: u32,
@@ -489,7 +490,7 @@ pub(crate) fn drop_weapon(
 }
 
 pub(crate) fn drop_scavenger_item(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     player: ClientId,
     weapon: u32,
@@ -514,10 +515,6 @@ pub(crate) fn drop_scavenger_item(
 enum BlockedFall {
     Rest([f32; 3]),
     Deflect(Trajectory),
-}
-
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
 }
 
 fn slide_along(vel: &mut [f32; 3], normal: [f32; 3]) {
@@ -553,7 +550,7 @@ fn blocked_fall(
     })
 }
 
-pub(crate) fn think_item_move(world: &mut FrameWorld, time_ms: i32, number: i32) {
+pub(crate) fn think_item_move(world: &mut SimWorld, time_ms: i32, number: i32) {
     if let Ok(entity) = world.entity_kernel().current_ref(number)
         && world
             .entity_kernel()
@@ -651,7 +648,7 @@ pub fn advance_item(
     }
 }
 
-pub(crate) fn phase_touch_items(world: &mut FrameWorld, _tick: Tick) {
+pub(crate) fn phase_touch_items(world: &mut SimWorld, _tick: Tick) {
     let mut walkers = world.client_ids_sorted();
     walkers.sort_unstable_by_key(|id| id.0);
     for walker in walkers {
@@ -659,7 +656,7 @@ pub(crate) fn phase_touch_items(world: &mut FrameWorld, _tick: Tick) {
     }
 }
 
-fn try_touch_one(world: &mut FrameWorld, walker: ClientId) {
+fn try_touch_one(world: &mut SimWorld, walker: ClientId) {
     let Some(ps) = world.player(walker).copied() else {
         return;
     };
@@ -715,7 +712,7 @@ fn try_touch_one(world: &mut FrameWorld, walker: ClientId) {
     grab_number(world, walker, number);
 }
 
-fn record_rejected_touches(world: &FrameWorld, walker: ClientId, ps: &PlayerState) {
+fn record_rejected_touches(world: &SimWorld, walker: ClientId, ps: &PlayerState) {
     for number in world.dropped_item_numbers_sorted() {
         if let Some(item) = world.dropped_item_by_number(number)
             && aabb_overlap(
@@ -750,7 +747,7 @@ fn split_item_ammo(room: i32, clip_r: i32, clip_l: i32, stock: i32) -> (i32, [i3
     (from_stock + from_r + from_l, [clip_r, clip_l, stock])
 }
 
-fn grab_number(world: &mut FrameWorld, walker: ClientId, number: i32) {
+fn grab_number(world: &mut SimWorld, walker: ClientId, number: i32) {
     let Some(item) = world.dropped_item_by_number(number) else {
         return;
     };
@@ -913,7 +910,7 @@ fn grab_number(world: &mut FrameWorld, walker: ClientId, number: i32) {
     });
 }
 
-fn grab_scavenger(world: &mut FrameWorld, walker: ClientId, number: i32) {
+fn grab_scavenger(world: &mut SimWorld, walker: ClientId, number: i32) {
     let Some(item) = world.dropped_item_by_number(number) else {
         return;
     };
@@ -943,7 +940,7 @@ fn grab_scavenger(world: &mut FrameWorld, walker: ClientId, number: i32) {
 }
 
 fn drop_current_primary_at(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     walker: ClientId,
     weapon: u32,
     origin: [f32; 3],
@@ -972,7 +969,7 @@ fn drop_current_primary_at(
     entnum
 }
 
-fn primary_count(world: &FrameWorld, ps: &PlayerState) -> usize {
+fn primary_count(world: &SimWorld, ps: &PlayerState) -> usize {
     ps.weapons
         .iter()
         .filter(|&&w| {
@@ -992,7 +989,7 @@ struct UseItem {
 }
 
 fn projectile_pickup_ammo(
-    world: &FrameWorld,
+    world: &SimWorld,
     walker: ClientId,
     ps: &PlayerState,
     projectile: &crate::ProjectileState,
@@ -1045,7 +1042,7 @@ fn projectile_pickup_ammo(
     }
 }
 
-fn grab_projectile(world: &mut FrameWorld, walker: ClientId, number: i32, tick: Tick) {
+fn grab_projectile(world: &mut SimWorld, walker: ClientId, number: i32, tick: Tick) {
     let Some(projectile) = world.projectile_by_number(number) else {
         return;
     };
@@ -1112,7 +1109,7 @@ fn grab_projectile(world: &mut FrameWorld, walker: ClientId, number: i32, tick: 
     });
 }
 
-fn selected_item(world: &FrameWorld, walker: ClientId, ps: &PlayerState) -> Option<UseItem> {
+fn selected_item(world: &SimWorld, walker: ClientId, ps: &PlayerState) -> Option<UseItem> {
     if !walker_can_touch(world, walker, ps)
         || ps.pm_flags & (4 | 0x4000) != 0
         || (16..=20).contains(&ps.weaponstate_primary)
@@ -1210,7 +1207,7 @@ fn selected_item(world: &FrameWorld, walker: ClientId, ps: &PlayerState) -> Opti
 }
 
 pub(crate) fn phase_use_items(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     presses: &[crate::UsePress],
     cmds: &[(u32, u32)],

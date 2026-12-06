@@ -41,11 +41,7 @@ pub fn place(
     let dyn_ent_brush_n = scene.dyn_ent_brush_n;
     let model_lighting_atlas = if scene.light_grid.is_some() {
         lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS).map(|dims| {
-            crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas::new(
-                device.wgpu_device(),
-                queue,
-                dims,
-            )
+            crate::prepare::scene::WorldModelLightingAtlas::new(device.wgpu_device(), queue, dims)
         })
     } else {
         None
@@ -163,9 +159,8 @@ pub fn place(
             );
         }
 
-        frontend.world_static_model_cache = Some(
-            crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache::new(slot_count),
-        );
+        frontend.world_static_model_cache =
+            Some(crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache::new(slot_count));
 
         diag::info!(
             World,
@@ -240,14 +235,15 @@ pub fn place(
 
         scene.model_lighting_image = Some(atlas.image.clone());
         scene.model_lighting_dims = Some(atlas.dims);
-        frontend.runtime_image_handles = Some(crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
-            scene.runtime_material_catalog.generation_id(),
-            exact_material_handles,
-            scene.exact_material_names.clone(),
-            reflection_probe_handles,
-            lightmap_handles,
-            Some(atlas.image.clone()),
-        ));
+        frontend.runtime_image_handles =
+            Some(crate::assemble::drawsurf::RuntimeImageHandles::from_pools(
+                scene.runtime_material_catalog.generation_id(),
+                exact_material_handles,
+                scene.exact_material_names.clone(),
+                reflection_probe_handles,
+                lightmap_handles,
+                Some(atlas.image.clone()),
+            ));
         diag::info!(
             World,
             "drawsurf typed image registry: model_lighting=READY code_texture=3 sampler=0xe2 volume=D3"

@@ -1,5 +1,5 @@
 use frame::FrameState;
-use frame::pose::WorldPoseValue;
+use frame::pose::WorldPose;
 use render_contracts::native_camera::{FrameCamera, NativeFrameViews};
 use render_contracts::{NativeSceneCamera, ViewKind};
 use render_scene::{RenderSceneState, VIEW_ID_SCENE};
@@ -14,7 +14,7 @@ pub fn extract_native_cameras(
     if let Some(cam) = scene.active_camera.get()
         && let Some((native_camera, native_view)) = render_contracts::prepare_camera_submission(
             &cam.camera,
-            cam.lens_world_pose.0,
+            cam.lens_world_pose,
             ViewKind::Scene,
             primary,
             cam.display_encoded,
@@ -45,7 +45,7 @@ pub fn extract_native_cameras(
         };
         let Some((native_camera, native_view)) = render_contracts::prepare_camera_submission(
             &slot.camera,
-            WorldPoseValue::IDENTITY,
+            WorldPose::IDENTITY,
             kind,
             primary,
             slot.display_encoded,

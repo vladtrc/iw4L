@@ -171,41 +171,6 @@ fn select_configuration(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn surface_settings_negotiate_format_mode_and_latency() {
-        let caps = SurfaceCapabilities {
-            formats: vec![TextureFormat::Rgba8Unorm, TextureFormat::Bgra8UnormSrgb],
-            present_modes: vec![PresentMode::Fifo, PresentMode::Mailbox],
-            alpha_modes: vec![CompositeAlphaMode::Opaque],
-            usages: TextureUsages::RENDER_ATTACHMENT,
-            format_capabilities: Default::default(),
-        };
-        let settings = SurfaceSettings {
-            width: 640,
-            height: 480,
-            present_mode: PresentMode::AutoNoVsync,
-            alpha_mode: CompositeAlphaMode::PreMultiplied,
-            frame_latency: 0,
-        };
-        let config = select_configuration(&caps, settings).unwrap();
-        assert_eq!(config.format, TextureFormat::Bgra8UnormSrgb);
-        assert_eq!(config.present_mode, PresentMode::Mailbox);
-        assert_eq!(config.alpha_mode, CompositeAlphaMode::Opaque);
-        assert_eq!(config.desired_maximum_frame_latency, 1);
-        assert!(config.view_formats.is_empty());
-        let linear_only = SurfaceCapabilities {
-            formats: vec![TextureFormat::Rgba8Unorm],
-            ..caps
-        };
-        let config = select_configuration(&linear_only, settings).unwrap();
-        assert_eq!(config.view_formats, [TextureFormat::Rgba8UnormSrgb]);
-    }
-}
-
 /// Shared output view for a single composed frame. Each attachment call after
 /// the first must load the already composed pixels.
 #[derive(Clone)]

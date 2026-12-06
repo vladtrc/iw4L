@@ -13,7 +13,9 @@ mod draw2d;
 mod emp_static;
 mod expr_cache;
 mod flash;
-mod font_overlay;
+mod font_overlay {
+    pub(crate) const HUD_SMALL_FONT: &str = "fonts/hudsmallfont";
+}
 mod gpu_list;
 mod hud_elems;
 mod hudelem;
@@ -35,6 +37,8 @@ mod splash;
 mod state;
 mod surface;
 mod targetmap;
+mod upscale2d;
+mod vector_font;
 mod weapon_name;
 mod weaponbar;
 
@@ -46,11 +50,11 @@ pub use gpu_list::{
     HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex, ShellshockScreen,
 };
 pub use hudelem::HudElemSoundLatch;
+pub use killfeed::on_entity_obituary;
 pub use menus::{MenuState, ScriptMenus};
 pub use overhead_names::{
     OverheadNameState, OverheadNameStates, OverheadPosedHead, OverheadPosedModelFrame,
 };
-pub use killfeed::on_entity_obituary;
 pub use plugin::{
     update_connection_notice, update_overhead_and_flush, update_secondary,
     update_surfaces_and_primary, update_ui_open, update_ui_setup, update_ui_visibility,

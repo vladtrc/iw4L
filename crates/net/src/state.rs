@@ -177,16 +177,17 @@ pub struct NetState {
     pub dispatched_events: DispatchedEntityEvents,
 
     // Journals
-    pub accepted_impacts: EventJournal<AcceptedImpact>,
-    pub impact_reconstruction: EventJournal<ImpactReconstruction>,
+    pub accepted_impacts: Vec<AcceptedImpact>,
+    pub impact_reconstruction: Vec<ImpactReconstruction>,
     pub reliable_control_events: EventJournal<ReliableControlEvent>,
-    pub svc_local_sounds: EventJournal<SvcLocalSound>,
+    pub svc_local_sounds: Vec<SvcLocalSound>,
     pub svc_script_audio: EventJournal<SvcScriptAudio>,
-    pub svc_objectives: EventJournal<SvcObjective>,
-    pub svc_card_slots: EventJournal<SvcCardSlotCmd>,
-    pub svc_open_menus: EventJournal<SvcOpenMenuCmd>,
+    pub svc_objectives: Vec<SvcObjective>,
+    pub svc_card_slots: Vec<SvcCardSlotCmd>,
+    pub svc_open_menus: Vec<SvcOpenMenuCmd>,
     pub svc_hud_splashes: EventJournal<SvcHudSplash>,
-    pub svc_game_notifies: EventJournal<SvcGameNotify>,
+    pub svc_game_notifies: Vec<SvcGameNotify>,
+    pub svc_chat_notifies: Vec<SvcGameNotify>,
     pub(crate) weapon_switch_cursor: JournalCursor,
 
     // Master & optional dynamic state
@@ -300,16 +301,17 @@ impl NetState {
             unsupported_entity_events: UnsupportedEntityEvents::default(),
             weapon_fire_ping_bus: WeaponFirePingBus::default(),
             dispatched_events: DispatchedEntityEvents::default(),
-            accepted_impacts: EventJournal::default(),
-            impact_reconstruction: EventJournal::default(),
+            accepted_impacts: Vec::new(),
+            impact_reconstruction: Vec::new(),
             reliable_control_events: EventJournal::default(),
-            svc_local_sounds: EventJournal::default(),
+            svc_local_sounds: Vec::new(),
             svc_script_audio: EventJournal::default(),
-            svc_objectives: EventJournal::default(),
-            svc_card_slots: EventJournal::default(),
-            svc_open_menus: EventJournal::default(),
+            svc_objectives: Vec::new(),
+            svc_card_slots: Vec::new(),
+            svc_open_menus: Vec::new(),
             svc_hud_splashes: EventJournal::default(),
-            svc_game_notifies: EventJournal::default(),
+            svc_game_notifies: Vec::new(),
+            svc_chat_notifies: Vec::new(),
             weapon_switch_cursor: JournalCursor::default(),
             master_launch_intent,
             pending_master_menu_action: PendingMasterMenuAction::default(),
@@ -345,17 +347,18 @@ impl NetState {
         }
     }
 
+    pub(crate) fn push_game_notify(&mut self, cmd: SvcGameNotify) {
+        if cmd.tag == crate::SVC_CHAT {
+            self.svc_chat_notifies.push(cmd);
+        } else {
+            self.svc_game_notifies.push(cmd);
+        }
+    }
+
     pub fn advance_journals(&mut self) {
-        self.accepted_impacts.advance();
-        self.impact_reconstruction.advance();
         self.reliable_control_events.advance();
-        self.svc_local_sounds.advance();
         self.svc_script_audio.advance();
-        self.svc_objectives.advance();
-        self.svc_card_slots.advance();
-        self.svc_open_menus.advance();
         self.svc_hud_splashes.advance();
-        self.svc_game_notifies.advance();
     }
 
     pub fn exit_timeline_scope(&mut self, role: RuntimeRole) {
@@ -388,11 +391,12 @@ impl NetState {
         self.svc_open_menus.clear();
         self.svc_hud_splashes.clear();
         self.svc_game_notifies.clear();
+        self.svc_chat_notifies.clear();
     }
 
     pub fn enter_timeline_scope(&mut self, role: RuntimeRole) {
         if role.runs_client() {
-            self.impact_reconstruction.write(ImpactReconstruction);
+            self.impact_reconstruction.push(ImpactReconstruction);
         }
     }
 

@@ -25,9 +25,8 @@ fn set(world: &mut World, receiver: &Value, args: &[Value], hidden: bool) -> Res
         ..
     } = world.round_script.entities[&object].kind
     {
-        let frame = FrameWorld::from_world(world);
-        if frame.entity_kernel().reserved_generation(entnum) != Some(generation)
-            || !frame
+        if world.entity_kernel().reserved_generation(entnum) != Some(generation)
+            || !world
                 .corpses()
                 .slots
                 .get(usize::from(slot))

@@ -113,13 +113,8 @@ pub struct RenderFrontendState {
     pub(crate) drain_dpvs_last_atlas_world: Option<usize>,
     pub dyn_ent_wake_broadphase: DynEntWakeBroadphase,
     pub(crate) dyn_ent_presentation_checkpoint: DynEntPresentationCheckpoint,
-    pub(crate) dyn_ent_impacts_cursor: frame::JournalCursor,
-    pub(crate) dyn_ent_reconstruct_cursor: frame::JournalCursor,
-    pub(crate) anim_dobj_scene_submissions_cursor: frame::JournalCursor,
-    pub(crate) weapon_fire_fx: frame::EventJournal<WeaponFireFx>,
-    pub(crate) weapon_fire_fx_cursor: frame::JournalCursor,
-    pub(crate) bullet_hit_fx: frame::EventJournal<BulletHitFx>,
-    pub(crate) bullet_hit_fx_cursor: frame::JournalCursor,
+    pub(crate) weapon_fire_fx: Vec<WeaponFireFx>,
+    pub(crate) bullet_hit_fx: Vec<BulletHitFx>,
 
     pub drawsurf_list: DrawSurfList,
     pub static_draw_lane: StaticDrawLane,
@@ -163,11 +158,6 @@ pub struct RenderFrontendState {
 impl RenderFrontendState {
     pub fn stage_world_scene(&mut self, scene: WorldScene) {
         self.staged_world_scene = Some(scene);
-    }
-
-    pub fn advance_journals(&mut self) {
-        self.weapon_fire_fx.advance();
-        self.bullet_hit_fx.advance();
     }
 
     pub fn enter_match_scope(&mut self, scene_state: &mut render_scene::RenderSceneState) {
@@ -260,13 +250,8 @@ impl RenderFrontendState {
         self.drain_dpvs_last_atlas_world = None;
         self.dyn_ent_wake_broadphase = DynEntWakeBroadphase::default();
         self.dyn_ent_presentation_checkpoint = DynEntPresentationCheckpoint::default();
-        self.dyn_ent_impacts_cursor = frame::JournalCursor::default();
-        self.dyn_ent_reconstruct_cursor = frame::JournalCursor::default();
-        self.anim_dobj_scene_submissions_cursor = frame::JournalCursor::default();
         self.weapon_fire_fx.clear();
-        self.weapon_fire_fx_cursor = frame::JournalCursor::default();
         self.bullet_hit_fx.clear();
-        self.bullet_hit_fx_cursor = frame::JournalCursor::default();
         self.drawsurf_list = DrawSurfList::default();
         self.distortion_settings = DistortionSettings::default();
         self.static_sun_casters = StaticSunCasters::default();

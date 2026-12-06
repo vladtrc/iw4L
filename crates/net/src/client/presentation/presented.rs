@@ -87,17 +87,6 @@ impl PresentedSnapshot {
         self.remote_provenance.clear();
     }
 
-    pub fn publish_decoded(&mut self, snapshot: Snapshot) {
-        self.trajectory_time_ms = None;
-        self.trajectory_next = None;
-        self.pose.clear();
-        self.inner = Some(Arc::new(snapshot));
-        self.previous_inner = None;
-        self.frame_interpolation = 0.0;
-        self.entity_pose_time_ms = None;
-        self.remote_provenance.clear();
-    }
-
     pub fn presentation_local_player_state(
         snapshot_local: Option<&PlayerState>,
         predicted: Option<PlayerState>,
@@ -295,38 +284,6 @@ impl PresentedSnapshot {
             .map(|(_, ps)| ps)
     }
 
-    pub fn raw_hand_sample(&self, id: ClientId) -> Option<FpvRawHandSample> {
-        let ps = self.player(id)?;
-        Some(FpvRawHandSample {
-            hands: [
-                FpvHandRecord {
-                    weap_anim: ps.weap_anim,
-                    weapon_time: ps.weapon_time,
-                    weapon_delay: ps.weapon_delay,
-                    weapon_restrict_kick_time: ps.weapon_restrict_kick_time,
-                    weaponstate: ps.weaponstate_primary,
-                    weap_hand_flags: ps.weap_hand_flags,
-                    weapon_shot_count: ps.weapon_shot_count,
-                },
-                FpvHandRecord {
-                    weap_anim: ps.weap_anim_secondary,
-                    weapon_time: ps.weapon_time_secondary,
-                    weapon_delay: ps.weapon_delay_secondary,
-                    weapon_restrict_kick_time: ps.weapon_restrict_kick_time_secondary,
-                    weaponstate: ps.weaponstate_secondary,
-                    weap_hand_flags: ps.weap_hand_flags_secondary,
-                    weapon_shot_count: ps.weapon_shot_count_secondary,
-                },
-            ],
-            f_weapon_pos_frac: ps.f_weapon_pos_frac,
-            ads_delay_time: ps.ads_delay_time,
-            last_weapon_hand: ps.last_weapon_hand,
-            weapon: ps.weapon,
-            off_hand_index: ps.off_hand_index,
-            weap_flags: ps.weap_flags,
-        })
-    }
-
     pub fn shellshock(&self, id: ClientId) -> Option<&hud_iw4::ShockParams> {
         self.inner
             .as_ref()?
@@ -516,11 +473,5 @@ impl LocalPresentation<'_> {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct LocalPresentClient(pub ClientId);
-
-impl Default for LocalPresentClient {
-    fn default() -> Self {
-        Self(ClientId(0))
-    }
-}

@@ -1,5 +1,6 @@
 //! Capture requests and asynchronous readback independent of a component store.
 use crate::{camera_state::NormalizedRenderTarget, native_outputs::FrameOutputs};
+use frame::window::NativeWindowId;
 use gpu_core::{
     commands::CommandBatch,
     present::{PresentBlitter, PresentKey, SourceColour},
@@ -7,55 +8,46 @@ use gpu_core::{
     surface::OutputAttachment,
     wgpu,
 };
-use runtime_contracts::window::NativeWindowId;
 use std::sync::{Arc, Mutex};
 
 pub type CaptureResult = Result<RgbaFrame, String>;
 pub type CaptureCallback = Box<dyn FnOnce(CaptureResult) + Send + Sync + 'static>;
 
-struct Request<Id> {
-    id: Id,
+struct Request {
+    id: Option<u64>,
     callback: CaptureCallback,
 }
 
-pub struct CaptureRequests<Id>(Arc<Mutex<Vec<Request<Id>>>>);
-impl<Id> Clone for CaptureRequests<Id> {
+#[derive(Default)]
+pub struct CaptureRequests(Arc<Mutex<Vec<Request>>>);
+impl Clone for CaptureRequests {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
-impl<Id> Default for CaptureRequests<Id> {
-    fn default() -> Self {
-        Self(Default::default())
-    }
-}
-impl<Id> CaptureRequests<Id> {
-    pub fn enqueue(&self, id: Id, callback: CaptureCallback) {
+impl CaptureRequests {
+    pub fn enqueue(&self, id: Option<u64>, callback: CaptureCallback) {
         self.0
             .lock()
             .expect("capture requests")
             .push(Request { id, callback });
     }
-    pub fn transfer(&self, state: &mut CaptureState<Id>) {
+    pub fn transfer(&self, state: &mut CaptureState) {
         state
             .waiting
             .append(&mut self.0.lock().expect("capture requests"));
     }
 }
 
-pub struct CaptureCompletions<Id>(Arc<Mutex<Vec<(Request<Id>, CaptureResult)>>>);
-impl<Id> Clone for CaptureCompletions<Id> {
+#[derive(Default)]
+pub struct CaptureCompletions(Arc<Mutex<Vec<(Request, CaptureResult)>>>);
+impl Clone for CaptureCompletions {
     fn clone(&self) -> Self {
         Self(self.0.clone())
     }
 }
-impl<Id> Default for CaptureCompletions<Id> {
-    fn default() -> Self {
-        Self(Default::default())
-    }
-}
-impl<Id> CaptureCompletions<Id> {
-    pub fn deliver(&self) -> Vec<Id> {
+impl CaptureCompletions {
+    pub fn deliver(&self) -> Vec<Option<u64>> {
         let completed = std::mem::take(&mut *self.0.lock().expect("capture completion queue"));
         completed
             .into_iter()
@@ -74,34 +66,25 @@ struct CaptureTarget {
     view: wgpu::TextureView,
 }
 
-pub struct CaptureState<Id> {
-    waiting: Vec<Request<Id>>,
+#[derive(Default)]
+pub struct CaptureState {
+    waiting: Vec<Request>,
     target: Option<CaptureTarget>,
-    readback: Option<(RgbaReadback, Vec<Request<Id>>)>,
+    readback: Option<(RgbaReadback, Vec<Request>)>,
     blitter: Option<PresentBlitter>,
 }
 
-impl<Id> Default for CaptureState<Id> {
-    fn default() -> Self {
-        Self {
-            waiting: Vec::new(),
-            target: None,
-            readback: None,
-            blitter: None,
-        }
-    }
-}
-impl<Id> CaptureState<Id> {
-    pub fn enqueue(&mut self, id: Id, callback: CaptureCallback) {
+impl CaptureState {
+    pub fn enqueue(&mut self, id: Option<u64>, callback: CaptureCallback) {
         self.waiting.push(Request { id, callback });
     }
 }
 
-pub fn prepare_capture<Id>(
+pub fn prepare_capture(
     outputs: &mut FrameOutputs,
     window: Option<(NativeWindowId, [u32; 2])>,
     device: &wgpu::Device,
-    state: &mut CaptureState<Id>,
+    state: &mut CaptureState,
 ) {
     if state.waiting.is_empty() {
         return;
@@ -146,12 +129,12 @@ pub fn prepare_capture<Id>(
     });
 }
 
-pub fn finish_capture<Id>(
-    state: &mut CaptureState<Id>,
+pub fn finish_capture(
+    state: &mut CaptureState,
     outputs: &FrameOutputs,
     device: &wgpu::Device,
     pending: &mut CommandBatch,
-    completed: &CaptureCompletions<Id>,
+    completed: &CaptureCompletions,
 ) {
     let Some(target) = state.target.take() else {
         return;
@@ -199,10 +182,7 @@ pub fn finish_capture<Id>(
     pending.push_encoder(encoder);
 }
 
-pub fn resolve_capture<Id: Send + 'static>(
-    state: &mut CaptureState<Id>,
-    completed: &CaptureCompletions<Id>,
-) {
+pub fn resolve_capture(state: &mut CaptureState, completed: &CaptureCompletions) {
     let Some((readback, requests)) = state.readback.take() else {
         return;
     };

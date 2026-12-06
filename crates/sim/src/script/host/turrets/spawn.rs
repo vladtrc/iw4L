@@ -2,7 +2,8 @@ use super::*;
 
 pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
     let objects: Vec<_> = world
-        .round_script.entities
+        .round_script
+        .entities
         .iter()
         .filter(|(_, entity)| {
             entity.kind == EntityKind::Map
@@ -61,20 +62,19 @@ fn install(world: &mut World, object: u64) -> Result<(), String> {
         return Err("turret pose must be finite".into());
     }
     let (weapon, settings, model) = {
-        let frame = FrameWorld::from_world(world);
-        let weapon = crate::script_player::weapon_named(&frame, &name)?;
-        if frame
+        let weapon = crate::script_player::weapon_named(&world, &name)?;
+        if world
             .combat_facts_for(weapon)
             .is_none_or(|facts| facts.weap_class != weapon_iw4::WEAPCLASS_TURRET)
         {
             return Err(format!("turret weapon is not a turret: {name}"));
         }
-        let settings = frame
+        let settings = world
             .content()
             .turret_settings(weapon)
             .ok_or_else(|| format!("turret weapon has no authored aiming defaults: {name}"))?;
         let model = model.or_else(|| {
-            frame
+            world
                 .weapon_world_model(weapon)
                 .map(|(model, _)| model.to_owned())
                 .filter(|model| !model.is_empty())
@@ -120,16 +120,15 @@ fn install(world: &mut World, object: u64) -> Result<(), String> {
         turret.player_spread_degrees = value.max(0.);
     }
     let presence = super::super::presence::spawn_presence(world, origin)?;
-    let number = FrameWorld::from_world(world)
+    let number = world
         .gentity_number(presence)
         .ok_or("turret presence is missing")?;
-    let mut frame = FrameWorld::from_world(world);
-    let hints = frame
+    let hints = world
         .content()
         .turret_hints(weapon)
         .cloned()
         .unwrap_or([None, None]);
-    if let Some(mover) = frame.script_mover_mut_by_number(number) {
+    if let Some(mover) = world.script_mover_mut_by_number(number) {
         mover.state.index = weapon as i32;
     }
     let [use_hint, drop_hint] = hints.map(|key| {
@@ -138,18 +137,20 @@ fn install(world: &mut World, object: u64) -> Result<(), String> {
             if name == "turret_minigun_mp"
                 && matches!(key, "PLATFORM_HOLD_TO_USE" | "PLATFORM_HOLD_TO_DROP")
             {
-                frame.hud_string_index(&format!(
+                world.hud_string_index(&format!(
                     "{key}{}MP_MINIGUN",
                     crate::HUD_PRINT_ARG_SEPARATOR
                 ))
             } else {
-                frame.hud_string_index(key)
+                world.hud_string_index(key)
             }
         })
         .unwrap_or(-1)
     });
     turret.drop_hint = drop_hint;
-    let birthtime = world.step_request.as_ref()
+    let birthtime = world
+        .step_request
+        .as_ref()
         .map_or(0, |request| crate::level_time_ms(request.tick));
     let runtime = &mut world.round_script;
     runtime.set_object_field(object, "birthtime", Value::Int(birthtime));
@@ -216,14 +217,13 @@ pub(super) fn set_body(
         entity.contents = bounds.contents as i32;
         (presence, entity.number, origin)
     };
-    let mut frame = FrameWorld::from_world(world);
-    let mover = frame
+    let mover = world
         .script_mover_mut_by_number(number)
         .ok_or("turret mover is missing")?;
     mover.body = Some(bounds);
     mover.box_mid = bounds.midpoint;
     mover.box_half = bounds.half_size;
-    let row = frame
+    let row = world
         .collision_owner_mut(presence)
         .ok_or("turret collision row is missing")?;
     row.body = Some(crate::entity_body::EntityBodyPose {

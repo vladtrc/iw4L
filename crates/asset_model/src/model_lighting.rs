@@ -1,10 +1,10 @@
 use fastfile_iw4::{GfxLightGridGeometry, GfxWorldGeometry, ZoneStream};
 use lighting_iw4::{
     GFX_STATIC_MODEL_INST_SIZE, GfxLightGridEntry, LIGHT_GRID_ATPOINT_EMPTY_PRIMARY,
-    LIGHT_GRID_COLORS_BYTE_COUNT, LIGHT_GRID_COMPRESS_DIRS, LIGHT_GRID_ROW_ABSENT,
-    LIGHT_GRID_ROW_HEADER_SIZE, LightGridAtPointEmptyGate, LightGridAtPointPath,
-    LightGridEntryQuad, LightGridLookupCorner, LightGridPickCorner, LightGridRowHeader,
-    MODEL_LIGHTING_TILE_BYTES, decode_model_lighting_sample, light_grid_at_row_last_column,
+    LIGHT_GRID_COLORS_BYTE_COUNT, LIGHT_GRID_ROW_ABSENT, LIGHT_GRID_ROW_HEADER_SIZE,
+    LightGridAtPointEmptyGate, LightGridAtPointPath, LightGridEntryQuad, LightGridLookupCorner,
+    LightGridPickCorner, LightGridRowHeader, MODEL_LIGHTING_TILE_BYTES,
+    decode_model_lighting_sample, light_grid_at_row_last_column,
     light_grid_atapoint_return_primary, light_grid_atapoint_select_path, light_grid_axis_lerps,
     light_grid_column_before_row_start_quad, light_grid_compress_colors,
     light_grid_corner_needs_trace, light_grid_corner_weight_keeps_entry, light_grid_corner_weights,
@@ -16,7 +16,7 @@ use lighting_iw4::{
     light_grid_pick_row_rle_cells, light_grid_primary_light_sun_band,
     light_grid_rle_advance_to_column, light_grid_row_contains_cell, light_grid_sample_cell,
     light_grid_solid_run_entry_quad, light_grid_solid_run_z_base, lighting_origin_from_inst_bytes,
-    lit_albedo, lit_fragment_color, lit_sun_lighting, model_lighting_local_tile_nearest_index,
+    lit_albedo, lit_fragment_color,
 };
 
 type ShPacker = Option<fn(&[[f32; 3]; 9]) -> [[f32; 4]; 3]>;
@@ -186,43 +186,6 @@ impl GridView<'_> {
         let start = (index as usize).checked_mul(stride)?;
         self.colors.get(start..start.checked_add(stride)?)
     }
-}
-
-pub fn grid_view_from_geometry<'a>(
-    stream: &'a ZoneStream<'_>,
-    grid: GfxLightGridGeometry,
-) -> Option<GridView<'a>> {
-    if grid.row_axis > 2 || grid.col_axis > 2 {
-        return None;
-    }
-    let (Some(row_data_start), Some(raw_row_data), Some(entries), Some(colors)) = (
-        grid.row_data_start,
-        grid.raw_row_data,
-        grid.entries,
-        grid.colors,
-    ) else {
-        return None;
-    };
-    Some(GridView {
-        mins: grid.mins,
-        maxs: grid.maxs,
-        row_axis: grid.row_axis as usize,
-        col_axis: grid.col_axis as usize,
-        has_light_regions: grid.has_light_regions,
-        sun_primary_light_index: grid.sun_primary_light_index,
-        row_data_start: stream
-            .slice_at(row_data_start, 0, grid.row_count * 2)
-            .ok()?,
-        raw_row_data: stream
-            .slice_at(raw_row_data, 0, grid.raw_row_data_size)
-            .ok()?,
-        entries: stream.slice_at(entries, 0, grid.entry_count * 4).ok()?,
-        codec: &RGB8_LIGHT_GRID_CODEC,
-        colors: stream
-            .slice_at(colors, 0, grid.color_count * LIGHT_GRID_COLORS_BYTE_COUNT)
-            .ok()?,
-        color_count: grid.color_count as u32,
-    })
 }
 
 enum RowRleOutcome {
@@ -395,23 +358,6 @@ pub fn sample_light_grid_with_sight(
         None,
         &[],
     )
-}
-
-pub fn sample_light_grid_with_lookup_fallback(
-    grid: &GridView<'_>,
-    pos: [f32; 3],
-    lookup_fallback: u8,
-) -> Result<SampledLighting, BlockedReason> {
-    sample_light_grid_at(grid, pos, None, lookup_fallback, None, &[])
-}
-
-pub fn sample_light_grid_with_tweaks(
-    grid: &GridView<'_>,
-    pos: [f32; 3],
-    lookup_fallback: u8,
-    tweaks: Option<lighting_iw4::LightGridTweaks>,
-) -> Result<SampledLighting, BlockedReason> {
-    sample_light_grid_at(grid, pos, None, lookup_fallback, tweaks, &[])
 }
 
 pub fn sample_light_grid_with_hero_lights(
@@ -760,14 +706,6 @@ fn linear_light_grid_tile(
     tile
 }
 
-pub fn tile_corners_match_compress(tile: &[u8; MODEL_LIGHTING_TILE_BYTES], colors: &[u8]) -> bool {
-    const CORNER_TEXELS: [usize; 8] = [0, 3, 12, 15, 48, 51, 60, 63];
-    CORNER_TEXELS.iter().enumerate().all(|(i, &texel)| {
-        let source = LIGHT_GRID_COMPRESS_DIRS[i] * 3;
-        tile[texel * 4..texel * 4 + 3] == colors[source..source + 3]
-    })
-}
-
 #[derive(Clone, Debug)]
 pub struct SmodelLightingSample {
     pub authored_slot: usize,
@@ -852,91 +790,6 @@ pub fn lit_fragment_mid_grey_from_tile(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -
     lit_fragment_color(albedo, light, [0.0, 0.0, 0.0])
 }
 
-pub fn lit_fragment_white_from_tile(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -> [f32; 3] {
-    let sample = mean_tile_rgba01(tile);
-    let light = decode_model_lighting_sample(sample);
-    let albedo = lit_albedo([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]);
-    lit_fragment_color(albedo, light, [0.0, 0.0, 0.0])
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct TileChromaSpan {
-    pub texels: usize,
-    pub red_dominant: usize,
-    pub blue_dominant: usize,
-    pub min_r_minus_b: i16,
-    pub max_r_minus_b: i16,
-    pub alpha: u8,
-}
-
-pub fn tile_chroma_span(tile: &[u8; MODEL_LIGHTING_TILE_BYTES]) -> TileChromaSpan {
-    let texels = MODEL_LIGHTING_TILE_BYTES / 4;
-    let mut red_dominant = 0usize;
-    let mut blue_dominant = 0usize;
-    let mut min_r_minus_b = i16::MAX;
-    let mut max_r_minus_b = i16::MIN;
-    for i in 0..texels {
-        let o = i * 4;
-        let r = i16::from(tile[o]);
-        let b = i16::from(tile[o + 2]);
-        let d = r - b;
-        min_r_minus_b = min_r_minus_b.min(d);
-        max_r_minus_b = max_r_minus_b.max(d);
-        if r > b {
-            red_dominant += 1;
-        } else if b > r {
-            blue_dominant += 1;
-        }
-    }
-    TileChromaSpan {
-        texels,
-        red_dominant,
-        blue_dominant,
-        min_r_minus_b,
-        max_r_minus_b,
-        alpha: tile[3],
-    }
-}
-
-pub fn lit_fragment_white_from_tile_texel(
-    tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-    texel: usize,
-) -> Option<[f32; 3]> {
-    let o = texel.checked_mul(4)?;
-    if o + 3 >= tile.len() {
-        return None;
-    }
-    let sample = [
-        f32::from(tile[o]) / 255.0,
-        f32::from(tile[o + 1]) / 255.0,
-        f32::from(tile[o + 2]) / 255.0,
-    ];
-    let light = decode_model_lighting_sample(sample);
-    let albedo = lit_albedo([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]);
-    Some(lit_fragment_color(albedo, light, [0.0, 0.0, 0.0]))
-}
-
-pub fn lit_fragment_white_from_tile_normal(
-    tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-    normal: [f32; 3],
-) -> Option<[f32; 3]> {
-    let index = model_lighting_local_tile_nearest_index(normal)?;
-    lit_fragment_white_from_tile_texel(tile, index)
-}
-
-pub fn lit_fragment_white_sun_add(
-    tile: &[u8; MODEL_LIGHTING_TILE_BYTES],
-    light_diffuse_rgb: [f32; 3],
-    n_dot_l_sat: f32,
-) -> [f32; 3] {
-    let sample = mean_tile_rgba01(tile);
-    let ambient = decode_model_lighting_sample(sample);
-    let alpha = f32::from(tile[3]) / 255.0;
-    let lighting = lit_sun_lighting(ambient, alpha, n_dot_l_sat, light_diffuse_rgb);
-    let albedo = lit_albedo([1.0, 1.0, 1.0], [1.0, 1.0, 1.0]);
-    lit_fragment_color(albedo, lighting, [0.0, 0.0, 0.0])
-}
-
 pub fn census_lit_fragment_tiles(
     samples: &[SmodelLightingSample],
 ) -> Option<LitFragmentTileCensus> {
@@ -981,13 +834,6 @@ impl SmodelLightingCensus {
     }
 }
 
-pub fn build_smodel_lighting_samples(
-    grid: &GridView<'_>,
-    origins: &[(usize, [f32; 3])],
-) -> (Vec<SmodelLightingSample>, SmodelLightingCensus) {
-    build_smodel_lighting_samples_with_sight(grid, origins, None)
-}
-
 pub fn build_smodel_lighting_samples_with_sight(
     grid: &GridView<'_>,
     origins: &[(usize, [f32; 3])],
@@ -1017,8 +863,7 @@ pub fn build_smodel_lighting_samples_with_sight(
                 match sample_light_grid_with_sight(grid, lighting_origin, sight_clear) {
                     Ok(sample) => {
                         census.lit += 1;
-                        census.corners_needing_sight +=
-                            usize::from(sample.corners_needing_sight);
+                        census.corners_needing_sight += usize::from(sample.corners_needing_sight);
                         census.corners_sight_suppressed +=
                             usize::from(sample.corners_sight_suppressed);
                         tiles.push(SmodelLightingSample {
@@ -1051,22 +896,6 @@ pub fn build_smodel_lighting_samples_with_sight(
     (tiles, census)
 }
 
-pub fn packed_lighting_for_origins(
-    grid: &GridView<'_>,
-    origins: &[[f32; 3]],
-    sight_clear: Option<&(dyn Fn([f32; 3], [f32; 3]) -> bool + Sync)>,
-) -> (Vec<Option<[u8; 4]>>, SmodelLightingCensus) {
-    let indexed: Vec<(usize, [f32; 3])> = origins.iter().copied().enumerate().collect();
-    let (tiles, census) = build_smodel_lighting_samples_with_sight(grid, &indexed, sight_clear);
-    let mut packed = vec![None; origins.len()];
-    for tile in tiles {
-        if let Some(slot) = packed.get_mut(tile.authored_slot) {
-            *slot = Some(tile.packed_lighting);
-        }
-    }
-    (packed, census)
-}
-
 pub fn collect_smodel_lighting_origins(
     stream: &ZoneStream<'_>,
     world: GfxWorldGeometry,
@@ -1086,22 +915,4 @@ pub fn collect_smodel_lighting_origins(
         out.push((i, origin));
     }
     out
-}
-
-pub fn build_smodel_lighting_samples_from_world(
-    stream: &ZoneStream<'_>,
-    world: GfxWorldGeometry,
-) -> Option<(Vec<SmodelLightingSample>, SmodelLightingCensus)> {
-    let owned = OwnedLightGrid::from_stream(stream, world.light_grid)?;
-    let origins = collect_smodel_lighting_origins(stream, world);
-    if origins.is_empty() {
-        return Some((
-            Vec::new(),
-            SmodelLightingCensus {
-                candidates: 0,
-                ..SmodelLightingCensus::default()
-            },
-        ));
-    }
-    Some(build_smodel_lighting_samples(&owned.view(), &origins))
 }

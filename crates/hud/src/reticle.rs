@@ -306,7 +306,8 @@ pub(crate) fn update_reticle(
     };
 
     let mantle_inactive = is_weapon_inactive(ps, true);
-    let rendering_third_person = renderer.rendering_third_person(&presentation, &frame.settings, ps);
+    let rendering_third_person =
+        renderer.rendering_third_person(&presentation, &frame.settings, ps);
     let gate = HipCrosshairGate {
         rendering_third_person,
         e_flags: ps.e_flags,

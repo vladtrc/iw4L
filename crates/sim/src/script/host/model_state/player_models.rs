@@ -1,6 +1,5 @@
-use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, Value};
 use crate::SimWorld as World;
+use crate::script::{Namespace, NativeRegistry, Value};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -13,8 +12,7 @@ pub(crate) struct PlayerWeaponModels {
 /// selected authored appearance and the actual torso animation determine the
 /// pair; a melee capability alone does not mean a knife is currently attached.
 pub(crate) fn current(world: &mut World, client: u32) -> Result<PlayerWeaponModels, String> {
-    let frame = FrameWorld::from_world(world);
-    let ps = frame
+    let ps = world
         .player(crate::ClientId(client))
         .ok_or("player is disconnected")?;
     let turret =
@@ -22,7 +20,7 @@ pub(crate) fn current(world: &mut World, client: u32) -> Result<PlayerWeaponMode
     if ps.weapon == 0 || ps.e_flags & turret != 0 {
         return Ok(PlayerWeaponModels::default());
     }
-    let library = frame.content();
+    let library = world.content();
     let content = library.weapons();
     let index = ps.weapon as usize;
     let (base, _) = content
@@ -39,7 +37,7 @@ pub(crate) fn current(world: &mut World, client: u32) -> Result<PlayerWeaponMode
             .and_then(|variants| variants.iter().find(|(slot, _)| *slot == variant))
             .map(|(_, name)| name.as_str())
     };
-    let knife = frame
+    let knife = world
         .player_knife_melee_animation(ps.torso_anim)
         .then(|| {
             content
@@ -85,7 +83,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 
 pub(crate) fn sync(world: &mut World) {
     let players: Vec<_> = world
-        .round_script.players
+        .round_script
+        .players
         .iter()
         .map(|(&client, slot)| (client, slot.object))
         .collect();

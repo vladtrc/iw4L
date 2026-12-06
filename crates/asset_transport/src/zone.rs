@@ -212,8 +212,81 @@ fn flight_for(key: &ZoneSourceKey) -> Arc<Mutex<()>> {
     Arc::clone(flights.entry(key.clone()).or_default())
 }
 
+const ZONE_VAULT_MAGIC: &[u8; 8] = b"IWLZV1\0\0";
+
+fn zone_vault_key(path: &Path) -> Option<String> {
+    let rev = crate::iwd::file_revision(path);
+    if rev == 0 {
+        return None;
+    }
+    let path_str = path.to_string_lossy();
+    let mut hash = crate::fnv1a64(ZONE_VAULT_MAGIC);
+    hash = crate::fnv1a64_more(hash, path_str.as_bytes());
+    hash = crate::fnv1a64_more(hash, &rev.to_le_bytes());
+    Some(format!("{hash:016x}"))
+}
+
+fn decode_zone_vault(data: Vec<u8>) -> Option<ZoneImage> {
+    if data.len() < 14 || &data[..8] != ZONE_VAULT_MAGIC {
+        return None;
+    }
+    let family_len = usize::from(data[8]);
+    let header_len = 14 + family_len;
+    if data.len() < header_len {
+        return None;
+    }
+    let iw4_wire_format = match data[9] {
+        0 => None,
+        1 => Some(Iw4WireFormat::X86),
+        2 => Some(Iw4WireFormat::X64),
+        _ => return None,
+    };
+    let version = u32::from_le_bytes(data[10..14].try_into().ok()?);
+    let family_str = std::str::from_utf8(&data[14..header_len]).ok()?;
+    let game = FamilyId::parse(family_str)?;
+    let mut bytes = data;
+    bytes.drain(..header_len);
+    Some(ZoneImage {
+        game,
+        version,
+        bytes,
+        iw4_wire_format,
+    })
+}
+
+fn persist_zone_vault_async(key: String, image: &ZoneImage) {
+    let family_bytes = image.game.as_str().as_bytes();
+    let Ok(family_len) = u8::try_from(family_bytes.len()) else {
+        return;
+    };
+    let wire_tag = match image.iw4_wire_format {
+        None => 0u8,
+        Some(Iw4WireFormat::X86) => 1u8,
+        Some(Iw4WireFormat::X64) => 2u8,
+    };
+    let mut payload = Vec::with_capacity(14 + family_bytes.len() + image.bytes.len());
+    payload.extend_from_slice(ZONE_VAULT_MAGIC);
+    payload.push(family_len);
+    payload.push(wire_tag);
+    payload.extend_from_slice(&image.version.to_le_bytes());
+    payload.extend_from_slice(family_bytes);
+    payload.extend_from_slice(&image.bytes);
+    let _ = std::thread::Builder::new()
+        .name("zone-vault-put".into())
+        .spawn(move || {
+            let _ = crate::cache_put("zone_vault", &key, &payload);
+        });
+}
+
 pub fn open_zone(path: impl AsRef<Path>) -> Result<ZoneImage, ZoneOpenError> {
     let path = path.as_ref();
+    let vault_key = zone_vault_key(path);
+    if let Some(key) = &vault_key
+        && let Some(cached) = crate::cache_get("zone_vault", key)
+        && let Some(image) = decode_zone_vault(cached)
+    {
+        return Ok(image);
+    }
     let result = std::fs::read(path)
         .map_err(ZoneOpenError::Io)
         .and_then(|bytes| parse_zone_image(&bytes));
@@ -221,6 +294,9 @@ pub fn open_zone(path: impl AsRef<Path>) -> Result<ZoneImage, ZoneOpenError> {
         path: path.to_owned(),
         source: Box::new(source),
     })?;
+    if let Some(key) = vault_key {
+        persist_zone_vault_async(key, &image);
+    }
     Ok(image)
 }
 

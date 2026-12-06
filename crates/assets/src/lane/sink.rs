@@ -58,7 +58,6 @@ fn iw4_string_table(s: &ZoneStream<'_>, header: Ptr) -> Option<asset_game::Captu
 }
 use crate::PreparedXModelWalkCensus;
 use asset_anim::XAnimBuild;
-use asset_core::ZoneOwner;
 use asset_game::{FxCatalog, ImpactFxCatalog, WeaponCatalog};
 use asset_material::MaterialCatalog;
 use asset_model::{BodyMeshBuild, FpvMeshBuild, SoldierKit, WorldWeaponBuild, soldier_kits};
@@ -149,6 +148,9 @@ pub(crate) struct ZoneWalkSink {
 
 #[derive(Default)]
 pub(crate) struct CommonWalkSink {
+    pub shell_only: bool,
+    pub shell_startup: bool,
+    pub shell_anims: crate::ShellAnimationNames,
     pub runtime_profile: asset_core::RuntimeProfile,
     pub scripts: crate::ScriptSources,
     pub scene_models: asset_world::MapXModelSceneCatalog,
@@ -191,40 +193,12 @@ impl ZoneWalkSink {
         }
     }
 
-    pub(crate) fn seed_materials(&mut self, mut materials: MaterialCatalog) {
-        materials.prepare_for_next_zone();
-        self.materials = materials;
-    }
+    crate::lane_sink_progress!();
 
-    fn asset_walked(&mut self) {
-        self.walked += 1;
-        if let Some(stage) = self.stage.as_ref() {
-            stage.set_completed(self.walked as u64);
-        }
-    }
-
-    pub(crate) fn set_capture_zone(&mut self, zone: ZoneOwner) {
-        self.materials.set_capture_zone(zone);
-        self.fx.set_capture_zone(zone);
-        self.fx_models.set_capture_zone(zone);
-        self.tracers.set_capture_zone(zone);
-        self.xanims.set_capture_zone(zone);
-        self.map_xmodels.set_capture_zone(zone);
-        self.fpv_meshes.set_capture_zone(zone);
-        self.world_weapons.set_capture_zone(zone);
-    }
-
-    pub(crate) fn set_capture_ns(&mut self, ns: asset_core::FamilyId) {
-        self.materials.set_capture_ns(ns);
-        self.xanims.set_capture_ns(ns);
-        self.fpv_meshes.set_capture_ns(ns);
-        self.weapons.set_capture_ns(ns);
-        self.world_weapons.set_capture_ns(ns);
-        self.projectile_meshes.set_capture_ns(ns);
-        self.tracers.set_capture_ns(ns);
-        self.fx.set_capture_ns(ns);
-        self.fx_models.set_capture_ns(ns);
-    }
+    crate::lane_capture_scope!(
+        zone: [materials, fx, fx_models, tracers, xanims, map_xmodels, fpv_meshes, world_weapons],
+        ns: [materials, xanims, fpv_meshes, weapons, world_weapons, projectile_meshes, tracers, fx, fx_models]
+    );
 }
 
 impl CommonWalkSink {
@@ -235,44 +209,13 @@ impl CommonWalkSink {
         }
     }
 
-    pub(crate) fn seed_materials(&mut self, mut materials: MaterialCatalog) {
-        materials.prepare_for_next_zone();
-        self.materials = materials;
-    }
+    crate::lane_sink_progress!();
 
-    fn asset_walked(&mut self) {
-        self.walked += 1;
-        if let Some(stage) = self.stage.as_ref() {
-            stage.set_completed(self.walked as u64);
-        }
-    }
-
-    pub(crate) fn set_capture_zone(&mut self, zone: ZoneOwner) {
-        self.scene_models.set_capture_zone(zone);
-        self.materials.set_capture_zone(zone);
-        self.xanims.set_capture_zone(zone);
-        self.fx.set_capture_zone(zone);
-        self.fx_models.set_capture_zone(zone);
-        self.tracers.set_capture_zone(zone);
-        self.fpv_meshes.set_capture_zone(zone);
-        self.world_weapons.set_capture_zone(zone);
-    }
-
-    pub(crate) fn set_capture_ns(&mut self, ns: asset_core::FamilyId) {
-        self.materials.set_capture_ns(ns);
-        self.xanims.set_capture_ns(ns);
-        self.fpv_meshes.set_capture_ns(ns);
-        self.world_weapons.set_capture_ns(ns);
-        self.projectile_meshes.set_capture_ns(ns);
-        self.tracers.set_capture_ns(ns);
-        self.weapons.set_capture_ns(ns);
-        self.fx.set_capture_ns(ns);
-        self.fx_models.set_capture_ns(ns);
-    }
+    crate::lane_capture_scope!(common);
 
     fn keep_stats_table(&mut self, table: asset_game::CapturedStringTable) {
         if is_cac_table(&table.name) {
-            self.stats_tables.insert(table.name.clone(), table);
+            crate::shared_sink::keep_stats_table(&mut self.stats_tables, Some(table));
         }
     }
 }
@@ -304,14 +247,52 @@ impl AssetSink for ZoneWalkSink {
     ) -> fastfile_iw4::Result<()> {
         let loaded = load_asset_at_observed(s, ty, slot, self)?;
         if ty == AssetType::LightDef {
-            self.light_def_table += 1;
-            if loaded {
-                self.light_def_bodies += 1;
-            }
+            crate::lane_count_light_def!(self, loaded);
         }
         self.asset_walked();
         Ok(())
     }
+}
+
+fn capture_loaded_dependencies(
+    sound: &mut Option<asset_audio::ZoneSoundCapture>,
+    scripts: &mut crate::ScriptSources,
+    stream: &ZoneStream<'_>,
+    ty: AssetType,
+    slot: Ptr,
+    insert_slot: Option<Ptr>,
+) {
+    if let Some(sound) = sound.as_mut() {
+        sound.iw4_loaded(stream, ty, slot, insert_slot);
+    }
+    if ty == AssetType::StructuredDataDef
+        && let Some(header) = stream.structured_data_def_set()
+    {
+        match asset_game::structured_data::capture_iw4_structured_data_def_set(stream, header) {
+            Ok((name, schema)) => scripts.capture_schema(name, schema),
+            Err(error) => diag::warn!(World, "structured-data capture: {error}"),
+        }
+    }
+}
+
+macro_rules! iw4_model_links {
+    () => {
+        fn remember_xmodel_surface_name(&mut self, slot: Ptr, name: Ptr) {
+            self.xmodel_surface_names.insert(slot, name);
+        }
+        fn xmodel_surface_name(&self, slot: Ptr) -> Option<Ptr> {
+            self.xmodel_surface_names.get(&slot).copied()
+        }
+        fn remember_xmodel_surfaces(&mut self, slot: Ptr, surfaces: Ptr) {
+            self.xmodel_surfaces.insert(slot, surfaces);
+        }
+
+        fn xmodel_surfaces(&self, slot: Ptr) -> Option<Ptr> {
+            self.xmodel_surfaces.get(&slot).copied()
+        }
+
+        crate::lane_name_callbacks!(Ptr, xmodel_names, remember_xmodel_name, xmodel_name_ptr);
+    };
 }
 
 impl AssetLinkSink for ZoneWalkSink {
@@ -329,17 +310,14 @@ impl AssetLinkSink for ZoneWalkSink {
         if ty == AssetType::PhysCollmap {
             self.phys_collmaps.capture(stream, slot, insert_slot);
         }
-        if let Some(sound) = self.sound.as_mut() {
-            sound.iw4_loaded(stream, ty, slot, insert_slot);
-        }
-        if ty == AssetType::StructuredDataDef
-            && let Some(header) = stream.structured_data_def_set()
-        {
-            match asset_game::structured_data::capture_iw4_structured_data_def_set(stream, header) {
-                Ok((name, schema)) => self.scripts.capture_schema(name, schema),
-                Err(error) => diag::warn!(World, "structured-data capture: {error}"),
-            }
-        }
+        capture_loaded_dependencies(
+            &mut self.sound,
+            &mut self.scripts,
+            stream,
+            ty,
+            slot,
+            insert_slot,
+        );
         self.materials.loaded(stream, ty, slot, insert_slot)?;
         if let Some(names) = &self.character_models {
             if ty == AssetType::XModel
@@ -425,9 +403,7 @@ impl AssetLinkSink for ZoneWalkSink {
             }
             self.map_xmodels.alias(slot, target);
             self.xmodel_coll.alias(slot, target);
-            if let Some(&name) = self.xmodel_names.get(&target) {
-                self.xmodel_names.insert(slot, name);
-            }
+            crate::shared_sink::alias_name(&mut self.xmodel_names, slot, target, false);
         }
         if ty == AssetType::PhysPreset {
             self.phys_presets.alias(slot, target);
@@ -460,9 +436,7 @@ impl AssetLinkSink for ZoneWalkSink {
         zlib_compressed: bool,
     ) -> fastfile_iw4::Result<()> {
         self.scripts.capture(name, data, zlib_compressed);
-        if let Some(sound) = self.sound.as_mut() {
-            sound.raw_file(name, data, zlib_compressed);
-        }
+        crate::shared_sink::capture_sound_raw_file(&mut self.sound, name, data, zlib_compressed);
         self.compass.capture(name, data, zlib_compressed);
         self.script_sound.capture(name, data, zlib_compressed);
         if asset_world::is_createart_source(name) {
@@ -472,17 +446,12 @@ impl AssetLinkSink for ZoneWalkSink {
             self.exp_fog = Some(fog);
             self.createart_name = Some(name.to_owned());
         }
-        match asset_world::parse_film_vision_rawfile(name, data, zlib_compressed) {
-            Ok(Some(vision)) => {
-                self.film_visions
-                    .insert(name.replace('\\', "/").to_ascii_lowercase(), Ok(vision));
-            }
-            Ok(None) => {}
-            Err(error) => {
-                self.film_visions
-                    .insert(name.replace('\\', "/").to_ascii_lowercase(), Err(error));
-            }
-        }
+        crate::shared_sink::capture_film_vision(
+            &mut self.film_visions,
+            name,
+            data,
+            zlib_compressed,
+        );
         Ok(())
     }
 
@@ -534,30 +503,7 @@ impl AssetLinkSink for ZoneWalkSink {
         self.xanims.capture_xanim(s, geometry)
     }
 
-    fn remember_xmodel_surface_name(&mut self, slot: Ptr, name: Ptr) {
-        self.xmodel_surface_names.insert(slot, name);
-    }
-    fn xmodel_surface_name(&self, slot: Ptr) -> Option<Ptr> {
-        self.xmodel_surface_names.get(&slot).copied()
-    }
-    fn remember_xmodel_surfaces(&mut self, slot: Ptr, surfaces: Ptr) {
-        self.xmodel_surfaces.insert(slot, surfaces);
-    }
-
-    fn xmodel_surfaces(&self, slot: Ptr) -> Option<Ptr> {
-        self.xmodel_surfaces.get(&slot).copied()
-    }
-
-    fn remember_xmodel_name(&mut self, slot: Ptr, insert_slot: Option<Ptr>, name: Ptr) {
-        self.xmodel_names.insert(slot, name);
-        if let Some(insert_slot) = insert_slot {
-            self.xmodel_names.insert(insert_slot, name);
-        }
-    }
-
-    fn xmodel_name_ptr(&self, slot: Ptr) -> Option<Ptr> {
-        self.xmodel_names.get(&slot).copied()
-    }
+    iw4_model_links!();
 
     asset_audio::forward_iw4_sound!();
 }
@@ -588,10 +534,7 @@ impl AssetSink for CommonWalkSink {
     ) -> fastfile_iw4::Result<()> {
         let loaded = load_asset_at_observed(s, ty, slot, self)?;
         if ty == AssetType::LightDef {
-            self.light_def_table += 1;
-            if loaded {
-                self.light_def_bodies += 1;
-            }
+            crate::lane_count_light_def!(self, loaded);
         }
         self.asset_walked();
         Ok(())
@@ -610,55 +553,76 @@ impl AssetLinkSink for CommonWalkSink {
         slot: Ptr,
         insert_slot: Option<Ptr>,
     ) -> fastfile_iw4::Result<()> {
-        if ty == AssetType::PhysPreset {
+        if !self.shell_only && ty == AssetType::PhysPreset {
             self.phys_presets.capture(stream, slot, insert_slot);
         }
         if ty == AssetType::PhysCollmap {
             self.phys_collmaps.capture(stream, slot, insert_slot);
         }
-        if let Some(sound) = self.sound.as_mut() {
-            sound.iw4_loaded(stream, ty, slot, insert_slot);
-        }
-        if ty == AssetType::StructuredDataDef
-            && let Some(header) = stream.structured_data_def_set()
-        {
-            match asset_game::structured_data::capture_iw4_structured_data_def_set(stream, header) {
-                Ok((name, schema)) => self.scripts.capture_schema(name, schema),
-                Err(error) => diag::warn!(World, "structured-data capture: {error}"),
-            }
-        }
+        capture_loaded_dependencies(
+            &mut self.sound,
+            &mut self.scripts,
+            stream,
+            ty,
+            slot,
+            insert_slot,
+        );
         self.materials.loaded(stream, ty, slot, insert_slot)?;
+        if self.shell_startup {
+            return Ok(());
+        }
         if ty == AssetType::Weapon {
             self.weapons.capture(stream);
         }
-        if ty == AssetType::Vehicle {
+        if !self.shell_only && ty == AssetType::Vehicle {
             self.weapons.capture_vehicle(stream, &self.phys_presets);
         }
-        if ty == AssetType::Fx {
+        if !self.shell_only && ty == AssetType::Fx {
             self.fx.note_loaded(slot, insert_slot.map(Into::into));
         }
-        if ty == AssetType::Tracer {
+        if !self.shell_only && ty == AssetType::Tracer {
             self.tracers.note_loaded(slot, insert_slot);
         }
         if ty == AssetType::XModel {
             if let Some(geometry) = stream.xmodel()
                 && let Some(name) = geometry.name.and_then(|p| stream.cstr(p).ok())
             {
+                if self.shell_only
+                    && !matches!(
+                        asset_model::classify_model(asset_core::FamilyId::IW4, name),
+                        Some(asset_model::ModelKind::Fpv | asset_model::ModelKind::WorldWeapon)
+                    )
+                {
+                    return Ok(());
+                }
                 let skel = asset_model::capture_xmodel_skel(
                     stream,
                     &self.script_strings,
                     geometry,
                     Some(&self.materials),
                 )
-                .map(|skel| self.shared_surfaces.share_geometry(skel));
+                .map(|skel| {
+                    if self.shell_only {
+                        std::sync::Arc::new(skel)
+                    } else {
+                        self.shared_surfaces.share_geometry(skel)
+                    }
+                });
                 if let Some(skel) = &skel {
-                    self.shared_surfaces.retain(stream, geometry, skel.clone());
-                    self.fx_models.capture_shared(skel.clone(), &self.materials);
+                    if !self.shell_only {
+                        self.shared_surfaces.retain(stream, geometry, skel.clone());
+                        self.fx_models.capture_shared(skel.clone(), &self.materials);
+                    }
                     self.fpv_meshes.capture_shared(None, skel, &self.materials);
                     self.world_weapons
                         .capture_shared(None, skel, &self.materials);
-                    self.projectile_meshes
-                        .capture_shared_unclassified(skel, &self.materials);
+                    if !self.shell_only {
+                        self.projectile_meshes
+                            .capture_shared_unclassified(skel, &self.materials);
+                    }
+                }
+                if self.shell_only {
+                    return Ok(());
                 }
                 let asset = skel
                     .map(|skel| asset_world::MapXModelSceneAsset::Captured {
@@ -671,13 +635,15 @@ impl AssetLinkSink for CommonWalkSink {
                 self.scene_models
                     .insert(asset_world::MapXModelAssetKey(name.to_owned()), asset);
             }
-            self.models.capture(stream);
+            if !self.shell_only {
+                self.models.capture(stream);
+            }
         }
         Ok(())
     }
 
     fn alias(&mut self, ty: AssetType, slot: Ptr, target: Ptr) -> fastfile_iw4::Result<()> {
-        if ty == AssetType::PhysPreset {
+        if !self.shell_only && ty == AssetType::PhysPreset {
             self.phys_presets.alias(slot, target);
         }
         if ty == AssetType::PhysCollmap {
@@ -687,16 +653,14 @@ impl AssetLinkSink for CommonWalkSink {
             sound.iw4_alias(ty, slot, target);
         }
         self.materials.alias(ty, slot, target)?;
-        if ty == AssetType::Fx {
+        if !self.shell_only && ty == AssetType::Fx {
             self.fx.note_alias(slot, target);
         }
-        if ty == AssetType::Tracer {
+        if !self.shell_only && ty == AssetType::Tracer {
             self.tracers.note_alias(slot, target);
         }
-        if ty == AssetType::XModel
-            && let Some(&name) = self.xmodel_names.get(&target)
-        {
-            self.xmodel_names.insert(slot, name);
+        if ty == AssetType::XModel {
+            crate::shared_sink::alias_name(&mut self.xmodel_names, slot, target, false);
         }
         Ok(())
     }
@@ -710,6 +674,16 @@ impl AssetLinkSink for CommonWalkSink {
         s: &ZoneStream<'_>,
         geometry: XAnimPartsGeometry,
     ) -> fastfile_iw4::Result<()> {
+        if self.shell_only {
+            if !self.shell_startup {
+                self.shell_anims.capture(
+                    asset_core::FamilyId::IW4,
+                    geometry.name.and_then(|name| s.cstr(name).ok()),
+                    geometry.names.is_some() || geometry.bone_count[9] == 0,
+                );
+            }
+            return Ok(());
+        }
         self.xanims.capture_xanim(s, geometry)
     }
 
@@ -719,10 +693,17 @@ impl AssetLinkSink for CommonWalkSink {
         data: &[u8],
         zlib_compressed: bool,
     ) -> fastfile_iw4::Result<()> {
-        self.scripts.capture(name, data, zlib_compressed);
-        if let Some(sound) = self.sound.as_mut() {
-            sound.raw_file(name, data, zlib_compressed);
+        if self.shell_only {
+            if name
+                .replace('\\', "/")
+                .eq_ignore_ascii_case("mp/stats_init.cfg")
+            {
+                self.scripts.capture(name, data, zlib_compressed);
+            }
+            return Ok(());
         }
+        self.scripts.capture(name, data, zlib_compressed);
+        crate::shared_sink::capture_sound_raw_file(&mut self.sound, name, data, zlib_compressed);
         self.player_anim_sources
             .capture(self.materials.capture_ns(), name, data, zlib_compressed);
         if let Some(table) =
@@ -733,17 +714,12 @@ impl AssetLinkSink for CommonWalkSink {
         if let Some(table) = asset_game::capture_lochit_table(name, data, zlib_compressed) {
             self.lochit_table = Some(table);
         }
-        match asset_world::parse_film_vision_rawfile(name, data, zlib_compressed) {
-            Ok(Some(vision)) => {
-                self.film_visions
-                    .insert(name.replace('\\', "/").to_ascii_lowercase(), Ok(vision));
-            }
-            Ok(None) => {}
-            Err(error) => {
-                self.film_visions
-                    .insert(name.replace('\\', "/").to_ascii_lowercase(), Err(error));
-            }
-        }
+        crate::shared_sink::capture_film_vision(
+            &mut self.film_visions,
+            name,
+            data,
+            zlib_compressed,
+        );
         Ok(())
     }
 
@@ -753,7 +729,14 @@ impl AssetLinkSink for CommonWalkSink {
         header: Ptr,
     ) -> fastfile_iw4::Result<()> {
         if let Some(table) = iw4_string_table(s, header) {
-            self.scripts.capture_table(&table);
+            if !self.shell_only
+                || table
+                    .name
+                    .replace('\\', "/")
+                    .eq_ignore_ascii_case("mp/allchallengestable.csv")
+            {
+                self.scripts.capture_table(&table);
+            }
             if is_cac_table(&table.name) {
                 self.keep_stats_table(table);
             }
@@ -766,6 +749,9 @@ impl AssetLinkSink for CommonWalkSink {
         s: &ZoneStream<'_>,
         geometry: FxEffectDefGeometry,
     ) -> fastfile_iw4::Result<()> {
+        if self.shell_only {
+            return Ok(());
+        }
         self.fx
             .capture(s, geometry, &self.materials, &self.xmodel_names)
     }
@@ -775,6 +761,9 @@ impl AssetLinkSink for CommonWalkSink {
         s: &ZoneStream<'_>,
         geometry: fastfile_iw4::FxImpactTableGeometry,
     ) -> fastfile_iw4::Result<()> {
+        if self.shell_only {
+            return Ok(());
+        }
         self.impact_fx.capture(s, geometry, &self.fx)
     }
 
@@ -783,33 +772,13 @@ impl AssetLinkSink for CommonWalkSink {
         s: &ZoneStream<'_>,
         geometry: fastfile_iw4::TracerDefGeometry,
     ) -> fastfile_iw4::Result<()> {
+        if self.shell_only {
+            return Ok(());
+        }
         capture_tracer_named(&mut self.tracers, &self.materials, s, geometry)
     }
 
-    fn remember_xmodel_surface_name(&mut self, slot: Ptr, name: Ptr) {
-        self.xmodel_surface_names.insert(slot, name);
-    }
-    fn xmodel_surface_name(&self, slot: Ptr) -> Option<Ptr> {
-        self.xmodel_surface_names.get(&slot).copied()
-    }
-    fn remember_xmodel_surfaces(&mut self, slot: Ptr, surfaces: Ptr) {
-        self.xmodel_surfaces.insert(slot, surfaces);
-    }
-
-    fn xmodel_surfaces(&self, slot: Ptr) -> Option<Ptr> {
-        self.xmodel_surfaces.get(&slot).copied()
-    }
-
-    fn remember_xmodel_name(&mut self, slot: Ptr, insert_slot: Option<Ptr>, name: Ptr) {
-        self.xmodel_names.insert(slot, name);
-        if let Some(insert_slot) = insert_slot {
-            self.xmodel_names.insert(insert_slot, name);
-        }
-    }
-
-    fn xmodel_name_ptr(&self, slot: Ptr) -> Option<Ptr> {
-        self.xmodel_names.get(&slot).copied()
-    }
+    iw4_model_links!();
 
     asset_audio::forward_iw4_sound!();
 }
@@ -835,27 +804,9 @@ impl MaterialPopulationSink {
         }
     }
 
-    pub(crate) fn seed_materials(&mut self, mut materials: MaterialCatalog) {
-        materials.prepare_for_next_zone();
-        self.materials = materials;
-    }
+    crate::lane_sink_progress!();
 
-    fn asset_walked(&mut self) {
-        self.walked += 1;
-        if let Some(stage) = self.stage.as_ref() {
-            stage.set_completed(self.walked as u64);
-        }
-    }
-
-    pub(crate) fn set_capture_zone(&mut self, zone: ZoneOwner) {
-        self.materials.set_capture_zone(zone);
-        self.xanims.set_capture_zone(zone);
-    }
-
-    pub(crate) fn set_capture_ns(&mut self, ns: asset_core::FamilyId) {
-        self.materials.set_capture_ns(ns);
-        self.xanims.set_capture_ns(ns);
-    }
+    crate::lane_capture_scope!(zone: [materials, xanims], ns: [materials, xanims]);
 
     fn keep_stats_table(&mut self, table: Option<asset_game::CapturedStringTable>) {
         if let Some(table) = table {
@@ -875,17 +826,7 @@ impl AssetSink for MaterialPopulationSink {
         self.xanims.set_strings(strings);
     }
 
-    fn load_asset(
-        &mut self,
-        s: &mut ZoneStream<'_>,
-        _index: usize,
-        ty: AssetType,
-        slot: Ptr,
-    ) -> fastfile_iw4::Result<()> {
-        load_asset_at_observed(s, ty, slot, self)?;
-        self.asset_walked();
-        Ok(())
-    }
+    crate::lane_load_asset!(fastfile_iw4);
 }
 
 impl AssetLinkSink for MaterialPopulationSink {
@@ -896,17 +837,14 @@ impl AssetLinkSink for MaterialPopulationSink {
         slot: Ptr,
         insert_slot: Option<Ptr>,
     ) -> fastfile_iw4::Result<()> {
-        if let Some(sound) = self.sound.as_mut() {
-            sound.iw4_loaded(stream, ty, slot, insert_slot);
-        }
-        if ty == AssetType::StructuredDataDef
-            && let Some(header) = stream.structured_data_def_set()
-        {
-            match asset_game::structured_data::capture_iw4_structured_data_def_set(stream, header) {
-                Ok((name, schema)) => self.scripts.capture_schema(name, schema),
-                Err(error) => diag::warn!(World, "structured-data capture: {error}"),
-            }
-        }
+        capture_loaded_dependencies(
+            &mut self.sound,
+            &mut self.scripts,
+            stream,
+            ty,
+            slot,
+            insert_slot,
+        );
         self.materials.loaded(stream, ty, slot, insert_slot)
     }
 
@@ -935,9 +873,7 @@ impl AssetLinkSink for MaterialPopulationSink {
         data: &[u8],
         zlib_compressed: bool,
     ) -> fastfile_iw4::Result<()> {
-        if let Some(sound) = self.sound.as_mut() {
-            sound.raw_file(name, data, zlib_compressed);
-        }
+        crate::shared_sink::capture_sound_raw_file(&mut self.sound, name, data, zlib_compressed);
         self.scripts.capture(name, data, zlib_compressed);
         Ok(())
     }

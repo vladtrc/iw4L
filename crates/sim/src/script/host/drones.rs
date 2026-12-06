@@ -37,15 +37,17 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         copied.push((field, crate::script::runtime::copy_value(world, value)?));
     }
     let child = world
-        .round_script.create_entity(EntityKind::Drone, &classname)?;
+        .round_script
+        .create_entity(EntityKind::Drone, &classname)?;
     let result = (|| -> Result<(), String> {
         let presence = super::presence::spawn_presence(world, origin)?;
         world
-            .round_script.entities
+            .round_script
+            .entities
             .get_mut(&child)
             .unwrap()
             .presence = Some(presence);
-        let number = crate::frame::FrameWorld::from_world(world)
+        let number = world
             .gentity_number(presence)
             .ok_or("new drone has no entity number")?;
         let errors = {
@@ -64,7 +66,9 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             initialize(runtime, child);
             runtime.errors.clone()
         };
-        let now = world.step_request.as_ref()
+        let now = world
+            .step_request
+            .as_ref()
             .map_or(0, |request| i64::from(crate::level_time_ms(request.tick)));
         crate::script::runtime::run_now(
             world,
@@ -98,11 +102,9 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             }
         };
         if let Some(at) = super::actors::spatial::floor_position(world, origin, None)? {
-            world.round_script.set_object_field(
-                child,
-                "origin",
-                Value::Vector(at),
-            );
+            world
+                .round_script
+                .set_object_field(child, "origin", Value::Vector(at));
         }
         Ok(())
     })();
@@ -110,12 +112,11 @@ fn spawn(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         world.round_script.delete_entity(child);
         return Err(error);
     }
-    let now = world.step_request.as_ref()
+    let now = world
+        .step_request
+        .as_ref()
         .map_or(0, |request| crate::level_time_ms(request.tick));
-    if let Some(spawner) = world
-        .round_script.spawners
-        .get_mut(&parent)
-    {
+    if let Some(spawner) = world.round_script.spawners.get_mut(&parent) {
         spawner.last_spawn_time = now;
     }
     Ok(Value::Object(child))

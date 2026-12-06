@@ -1,4 +1,4 @@
-use crate::frame::FrameWorld;
+use crate::SimWorld;
 use entity_iw4::{TEAM_ALLIES, TEAM_AXIS, TEAM_FREE};
 use gamemode_iw4::GameModeKind;
 use gamemode_iw4::ffa::{SPAWN_CLASSNAME, START_SPAWN_CLASSNAME};
@@ -209,7 +209,7 @@ fn lerp3(a: [f32; 3], b: [f32; 3], f: f32) -> [f32; 3] {
     ]
 }
 
-struct SpawnClip<'a>(&'a FrameWorld<'a>);
+struct SpawnClip<'a>(&'a SimWorld);
 
 impl CollisionBackend for SpawnClip<'_> {
     fn penetrations(
@@ -231,7 +231,7 @@ impl CollisionBackend for SpawnClip<'_> {
     }
 }
 
-pub(crate) fn ground_spawn(world: &FrameWorld, feet: [f32; 3]) -> Result<[f32; 3], &'static str> {
+pub(crate) fn ground_spawn(world: &SimWorld, feet: [f32; 3]) -> Result<[f32; 3], &'static str> {
     if !feet.into_iter().all(f32::is_finite) {
         return Err("non_finite_origin");
     }
@@ -268,7 +268,7 @@ pub(crate) fn ground_spawn(world: &FrameWorld, feet: [f32; 3]) -> Result<[f32; 3
     Ok(landed)
 }
 
-fn recover_spawn(world: &FrameWorld, origin: [f32; 3]) -> Result<[f32; 3], &'static str> {
+fn recover_spawn(world: &SimWorld, origin: [f32; 3]) -> Result<[f32; 3], &'static str> {
     let fixed = SpawnClip(world)
         .correct_solid(origin, PLAYER_MINS, PLAYER_MAXS, MASK_PLAYER_SOLID)
         .ok_or("start_solid")?;
@@ -282,7 +282,7 @@ fn recover_spawn(world: &FrameWorld, origin: [f32; 3]) -> Result<[f32; 3], &'sta
 }
 
 fn try_spawn_order(
-    world: &FrameWorld,
+    world: &SimWorld,
     spawns: &[AuthoredSpawnPoint],
     order: &[usize],
     avoid: &[[f32; 3]],
@@ -326,7 +326,7 @@ fn occupied(avoid: &[[f32; 3]], origin: [f32; 3]) -> bool {
 pub const FORCED_SPAWN_SOURCE: usize = usize::MAX;
 
 pub(crate) fn decide_forced_spawn(
-    world: &FrameWorld,
+    world: &SimWorld,
     pick: crate::SpawnPick,
     avoid: &[[f32; 3]],
     client_state_team: i32,

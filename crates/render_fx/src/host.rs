@@ -19,7 +19,7 @@ pub struct PreparedFxElemInfos(pub FxElemInfoCache);
 #[derive(Default)]
 pub struct PreparedImpactFx {
     pub map: Option<asset_game::OwnedFxImpactTable>,
-    pub families: Vec<asset_game::OwnedFxImpactTable>,
+    pub families: std::sync::Arc<Vec<asset_game::OwnedFxImpactTable>>,
 }
 
 impl PreparedImpactFx {
@@ -140,13 +140,8 @@ pub struct PresentedVehicleFx {
     pub by_id: HashMap<u32, PresentedVehicleFxRow>,
 }
 
+#[derive(Default)]
 pub struct HostFxSystem(pub FxSystemHost);
-
-impl Default for HostFxSystem {
-    fn default() -> Self {
-        Self(FxSystemHost::new())
-    }
-}
 
 #[derive(Default)]
 pub struct FxJournalCursor {

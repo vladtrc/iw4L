@@ -1,12 +1,11 @@
 mod geometry;
 
 use super::natives::engine::TraceIgnore;
+use crate::SimWorld as World;
 use crate::bullet_collision::{
     CONTENTS_BODY, MASK_PLAYER_SOLID, PLAYER_MAXS, PLAYER_MINS, TraceOutcome,
 };
-use crate::frame::FrameWorld;
 use crate::{AuthorityModelOwner, ClientId, ClientLifecycle};
-use crate::SimWorld as World;
 use geometry::{Backend, Config, Request, Support};
 
 const CONFIG: Config = Config {
@@ -24,7 +23,7 @@ const CONFIG: Config = Config {
 };
 
 struct Queries<'w> {
-    frame: FrameWorld<'w>,
+    frame: &'w mut World,
     ignore: TraceIgnore,
     players: Vec<[f32; 3]>,
 }

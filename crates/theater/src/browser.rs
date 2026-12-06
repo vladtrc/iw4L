@@ -211,7 +211,7 @@ fn scan_library(identity: Option<&frame::LaunchIdentity>, browser: &mut Browser)
 fn browser_actions(
     browser: &mut Browser,
     editor: &mut EditorState,
-    menus: &mut frame::UiQueue<frame::UiMenuRequest>,
+    menus: &mut Vec<frame::UiMenuRequest>,
 ) {
     if !browser.open {
         return;
@@ -221,10 +221,10 @@ fn browser_actions(
         match action {
             BrowserButton::Back => {
                 browser.open = false;
-                menus.write(frame::UiMenuRequest::Close(
+                menus.push(frame::UiMenuRequest::Close(
                     "iw4l_theater_background".into(),
                 ));
-                menus.write(frame::UiMenuRequest::Open("iw4l_main".into()));
+                menus.push(frame::UiMenuRequest::Open("iw4l_main".into()));
             }
             BrowserButton::Refresh => {
                 browser.entries.clear();
@@ -331,7 +331,7 @@ fn draw_browser(
     queue: Option<&NativeQueue>,
     windows: Option<&frame::window::WindowRuntime>,
     screen: AppScreen,
-    menus: &mut frame::UiQueue<frame::UiMenuRequest>,
+    menus: &mut Vec<frame::UiMenuRequest>,
     ui: &mut NativeUi,
 ) {
     if !browser.open || screen != AppScreen::MainMenu {
@@ -363,14 +363,16 @@ fn draw_browser(
     if !redraw
         && !preview_changed
         && browser.presented == Some(signature)
-        && ui.get(ui::native_ui::UiCanvasSlot::TheaterBrowser).is_some()
+        && ui
+            .get(ui::native_ui::UiCanvasSlot::TheaterBrowser)
+            .is_some()
     {
         return;
     }
     browser.redraw = false;
     if redraw {
-        menus.write(frame::UiMenuRequest::Close("iw4l_main".into()));
-        menus.write(frame::UiMenuRequest::Open("iw4l_theater_background".into()));
+        menus.push(frame::UiMenuRequest::Close("iw4l_main".into()));
+        menus.push(frame::UiMenuRequest::Open("iw4l_theater_background".into()));
     }
     if (redraw || preview_changed)
         && let (Some(device), Some(queue)) = (device, queue)
@@ -532,7 +534,10 @@ fn draw_browser(
     browser.controls = controls;
     browser.selected = selected;
     browser.presented = Some((width, height, selected));
-    ui.set(ui::native_ui::UiCanvasSlot::TheaterBrowser, Some(Arc::new(canvas)));
+    ui.set(
+        ui::native_ui::UiCanvasSlot::TheaterBrowser,
+        Some(Arc::new(canvas)),
+    );
 }
 
 impl Browser {

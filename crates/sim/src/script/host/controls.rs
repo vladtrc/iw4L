@@ -1,10 +1,10 @@
 use super::args::{float, int, optional, string, vector};
 use super::natives::player::player;
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::Namespace::{Function, Method};
+use crate::script::host::registry::entity_methods;
 use crate::script::{Arc, NativeRegistry, Value};
 use crate::world::ClientId;
-use crate::SimWorld as World;
 use playerstate_iw4::{PlayerState, buttons, weap_flags};
 
 mod pof {
@@ -37,8 +37,7 @@ fn with_player<T>(
     edit: impl FnOnce(&mut PlayerState) -> Result<T, String>,
 ) -> Result<T, String> {
     let client = player(world, receiver)?;
-    let mut frame = FrameWorld::from_world(world);
-    let ps = frame
+    let ps = world
         .player_mut(ClientId(client))
         .ok_or("player has disconnected")?;
     edit(ps)
@@ -65,10 +64,9 @@ fn edit_lock(
     edit: impl FnOnce(&mut crate::WeaponLock, &PlayerState, u32),
 ) -> Result<u32, String> {
     let client = player(world, receiver)?;
-    let mut frame = FrameWorld::from_world(world);
     let id = ClientId(client);
-    let ps = *frame.player(id).ok_or("player has disconnected")?;
-    let meta = frame.client_meta_mut(id);
+    let ps = *world.player(id).ok_or("player has disconnected")?;
+    let meta = world.client_meta_mut(id);
     let life = meta.life_sequence.0;
     if meta.weapon_lock.weapon != ps.weapon || meta.weapon_lock.life != life {
         meta.weapon_lock = crate::WeaponLock {
@@ -159,44 +157,24 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         })
     });
 
-    registry.register(Method, "thermalvisionon", |world, receiver, _| {
-        other_flag(world, receiver, pof::THERMAL_VISION, true)
-    });
-    registry.register(Method, "thermalvisionoff", |world, receiver, _| {
-        other_flag(world, receiver, pof::THERMAL_VISION, false)
-    });
-    registry.register(Method, "thermalvisionfofoverlayon", |world, receiver, _| {
-        other_flag(world, receiver, pof::THERMAL_VISION_OVERLAY_FOF, true)
-    });
-    registry.register(
-        Method,
-        "thermalvisionfofoverlayoff",
-        |world, receiver, _| other_flag(world, receiver, pof::THERMAL_VISION_OVERLAY_FOF, false),
-    );
-    registry.register(Method, "remotecamerasoundscapeon", |world, receiver, _| {
-        other_flag(world, receiver, pof::REMOTE_CAMERA_SOUNDS, true)
-    });
-    registry.register(Method, "remotecamerasoundscapeoff", |world, receiver, _| {
-        other_flag(world, receiver, pof::REMOTE_CAMERA_SOUNDS, false)
-    });
-    registry.register(Method, "setempjammed", |world, receiver, args| {
-        let on = truthy(args, 0)?;
-        other_flag(world, receiver, pof::EMP_JAMMED, on)
-    });
-    registry.register(
-        Method,
-        "setrearviewrenderenabled",
-        |world, receiver, args| {
+    entity_methods!(registry, result;
+        "thermalvisionon" => |world, receiver, _| other_flag(world, receiver, pof::THERMAL_VISION, true),
+        "thermalvisionoff" => |world, receiver, _| other_flag(world, receiver, pof::THERMAL_VISION, false),
+        "thermalvisionfofoverlayon" => |world, receiver, _| other_flag(world, receiver, pof::THERMAL_VISION_OVERLAY_FOF, true),
+        "thermalvisionfofoverlayoff" => |world, receiver, _| other_flag(world, receiver, pof::THERMAL_VISION_OVERLAY_FOF, false),
+        "remotecamerasoundscapeon" => |world, receiver, _| other_flag(world, receiver, pof::REMOTE_CAMERA_SOUNDS, true),
+        "remotecamerasoundscapeoff" => |world, receiver, _| other_flag(world, receiver, pof::REMOTE_CAMERA_SOUNDS, false),
+        "setempjammed" => |world, receiver, args| {
+            let on = truthy(args, 0)?;
+            other_flag(world, receiver, pof::EMP_JAMMED, on)
+        },
+        "setrearviewrenderenabled" => |world, receiver, args| {
             let on = truthy(args, 0)?;
             other_flag(world, receiver, pof::ALT_SCENE_REAR_VIEW, on)
         },
+        "startac130" => |world, receiver, _| other_flag(world, receiver, pof::AC130, true),
+        "stopac130" => |world, receiver, _| other_flag(world, receiver, pof::AC130, false),
     );
-    registry.register(Method, "startac130", |world, receiver, _| {
-        other_flag(world, receiver, pof::AC130, true)
-    });
-    registry.register(Method, "stopac130", |world, receiver, _| {
-        other_flag(world, receiver, pof::AC130, false)
-    });
     registry.register(Method, "stunplayer", |world, receiver, args| {
         let client = player(world, receiver)?;
         let seconds = float(args, 0)?;
@@ -205,7 +183,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             return Err(format!("invalid stun duration {seconds}"));
         }
         let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(ClientId(client)) {
+        if let Some(ps) = world.player_mut(ClientId(client)) {
             ps.stun_time = now.wrapping_add(duration as i32);
         }
         Ok(Value::Undefined)
@@ -237,48 +215,47 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             })
         },
     );
-    registry.register(Method, "weaponlockstart", |world, receiver, args| {
-        let aim = super::guidance::target(world, super::args::arg(args, 0)?, [0.0; 3])?;
-        let now = now_ms(world);
-        edit_lock(world, receiver, |lock, ps, life| {
-            *lock = crate::WeaponLock {
-                weapon: ps.weapon,
-                life,
-                flags: (lock.flags & (TOO_CLOSE | NO_CLEARANCE))
+    entity_methods!(registry, set;
+        "weaponlockstart" => |world, receiver, args| {
+            let aim = super::guidance::target(world, super::args::arg(args, 0)?, [0.0; 3])?;
+            let now = now_ms(world);
+            edit_lock(world, receiver, |lock, ps, life| {
+                *lock = crate::WeaponLock {
+                    weapon: ps.weapon,
+                    life,
+                    flags: (lock.flags & (TOO_CLOSE | NO_CLEARANCE))
+                        | LOCKING
+                        | if aim.is_point() { POINT_LOCK } else { 0 },
+                    aim: Some(aim),
+                    acquire_started_at: now,
+                    ..Default::default()
+                };
+            })?;
+            sync_script_locks(world);
+        },
+        "weaponlockfinalize" => |world, receiver, args| {
+            let offset = optional(args, 1, vector)?.unwrap_or([0.0; 3]);
+            let aim = super::guidance::target(world, super::args::arg(args, 0)?, offset)?;
+            let top = optional(args, 2, int)?.unwrap_or(0) != 0;
+            edit_lock(world, receiver, |lock, ps, life| {
+                lock.weapon = ps.weapon;
+                lock.life = life;
+                lock.aim = Some(aim);
+                lock.flags = (lock.flags & (TOO_CLOSE | NO_CLEARANCE))
                     | LOCKING
-                    | if aim.is_point() { POINT_LOCK } else { 0 },
-                aim: Some(aim),
-                acquire_started_at: now,
-                ..Default::default()
-            };
-        })?;
-        sync_script_locks(world);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "weaponlockfinalize", |world, receiver, args| {
-        let offset = optional(args, 1, vector)?.unwrap_or([0.0; 3]);
-        let aim = super::guidance::target(world, super::args::arg(args, 0)?, offset)?;
-        let top = optional(args, 2, int)?.unwrap_or(0) != 0;
-        edit_lock(world, receiver, |lock, ps, life| {
-            lock.weapon = ps.weapon;
-            lock.life = life;
-            lock.aim = Some(aim);
-            lock.flags = (lock.flags & (TOO_CLOSE | NO_CLEARANCE))
-                | LOCKING
-                | LOCKED
-                | if aim.is_point() { POINT_LOCK } else { 0 }
-                | if top { TOP } else { DIRECT };
-        })?;
-        sync_script_locks(world);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "weaponlockfree", |world, receiver, _| {
-        edit_lock(world, receiver, |lock, _, _| {
-            lock.flags &= !(POINT_LOCK | LOCKING | LOCKED | TOP | DIRECT);
-            lock.aim = None;
-        })?;
-        Ok(Value::Undefined)
-    });
+                    | LOCKED
+                    | if aim.is_point() { POINT_LOCK } else { 0 }
+                    | if top { TOP } else { DIRECT };
+            })?;
+            sync_script_locks(world);
+        },
+        "weaponlockfree" => |world, receiver, _| {
+            edit_lock(world, receiver, |lock, _, _| {
+                lock.flags &= !(POINT_LOCK | LOCKING | LOCKED | TOP | DIRECT);
+                lock.aim = None;
+            })?;
+        },
+    );
     fn lock_bit(
         world: &mut World,
         receiver: &Value,
@@ -295,21 +272,18 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         })?;
         Ok(Value::Undefined)
     }
-    registry.register(
-        Method,
-        "weaponlocktargettooclose",
-        |world, receiver, args| lock_bit(world, receiver, args, TOO_CLOSE),
+    entity_methods!(registry, result;
+        "weaponlocktargettooclose" => |world, receiver, args| lock_bit(world, receiver, args, TOO_CLOSE),
+        "weaponlocknoclearance" => |world, receiver, args| lock_bit(world, receiver, args, NO_CLEARANCE),
     );
-    registry.register(Method, "weaponlocknoclearance", |world, receiver, args| {
-        lock_bit(world, receiver, args, NO_CLEARANCE)
-    });
 
     registry.register(Function, "setminimap", |world, _, args| {
         string(args, 0)?;
         let upper_left = [float(args, 1)?, float(args, 2)?];
         let lower_right = [float(args, 3)?, float(args, 4)?];
         let north_yaw = world
-            .round_script.engine
+            .round_script
+            .engine
             .worldspawn
             .get("northyaw")
             .and_then(|yaw| yaw.trim().parse::<f32>().ok())
@@ -330,9 +304,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let material = string(args, 0)?;
         let choose_direction = optional(args, 1, int)?.unwrap_or(0) != 0;
         let radius = optional(args, 2, float)?.unwrap_or(0.0);
-        let mut frame = FrameWorld::from_world(world);
-        if frame.client_meta(ClientId(client)).is_some() {
-            frame.client_meta_mut(ClientId(client)).location_selection =
+        if world.client_meta(ClientId(client)).is_some() {
+            world.client_meta_mut(ClientId(client)).location_selection =
                 Some(crate::LocationSelection {
                     material,
                     choose_direction,
@@ -343,9 +316,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "endlocationselection", |world, receiver, _| {
         let client = player(world, receiver)?;
-        let mut frame = FrameWorld::from_world(world);
-        if frame.client_meta(ClientId(client)).is_some() {
-            frame.client_meta_mut(ClientId(client)).location_selection = None;
+        if world.client_meta(ClientId(client)).is_some() {
+            world.client_meta_mut(ClientId(client)).location_selection = None;
         }
         Ok(Value::Undefined)
     });
@@ -356,12 +328,11 @@ fn now_ms(world: &World) -> i32 {
 }
 
 pub(crate) fn sync_script_locks(world: &mut World) {
-    let mut frame = FrameWorld::from_world(world);
-    for id in frame.client_ids_sorted() {
-        let Some(ps) = frame.player(id).copied() else {
+    for id in world.client_ids_sorted() {
+        let Some(ps) = world.player(id).copied() else {
             continue;
         };
-        let Some(meta) = frame.client_meta(id) else {
+        let Some(meta) = world.client_meta(id) else {
             continue;
         };
         let lock = meta.weapon_lock;
@@ -371,11 +342,11 @@ pub(crate) fn sync_script_locks(world: &mut World) {
         let point = lock
             .aim
             .filter(|_| valid)
-            .and_then(|aim| aim.resolve(&frame));
+            .and_then(|aim| aim.resolve(&world));
         if let Some(point) = point {
-            frame.client_meta_mut(id).weapon_lock.target = point;
+            world.client_meta_mut(id).weapon_lock.target = point;
         } else if lock.aim.is_some() {
-            frame.client_meta_mut(id).weapon_lock = crate::WeaponLock::default();
+            world.client_meta_mut(id).weapon_lock = crate::WeaponLock::default();
         }
     }
 }
@@ -386,7 +357,7 @@ pub(crate) fn select_location(
     cmd: &mut playerstate_iw4::UserCmd,
     old_buttons: u32,
 ) {
-    let selecting = FrameWorld::from_world(world)
+    let selecting = world
         .client_meta(ClientId(client))
         .is_some_and(|m| m.location_selection.is_some());
     if !selecting {
@@ -394,7 +365,8 @@ pub(crate) fn select_location(
     }
     let pressed = cmd.buttons & !old_buttons;
     let receiver = world
-        .round_script.players
+        .round_script
+        .players
         .get(&client)
         .map(|slot| Value::Object(slot.object));
     if let Some(receiver) = receiver {
@@ -451,20 +423,15 @@ pub(crate) fn command_buttons(command: &str) -> u32 {
 }
 
 fn raise_commands(world: &mut World, client: u32, fired: impl Fn(&str) -> bool) {
-    let Some((receiver, notifies)) =
-        world
-            .round_script.players
-            .get(&client)
-            .map(|slot| {
-                let notifies: Vec<Arc<str>> = slot
-                    .commands
-                    .iter()
-                    .filter(|(command, _)| fired(command))
-                    .map(|(_, notify)| notify.clone())
-                    .collect();
-                (Value::Object(slot.object), notifies)
-            })
-    else {
+    let Some((receiver, notifies)) = world.round_script.players.get(&client).map(|slot| {
+        let notifies: Vec<Arc<str>> = slot
+            .commands
+            .iter()
+            .filter(|(command, _)| fired(command))
+            .map(|(_, notify)| notify.clone())
+            .collect();
+        (Value::Object(slot.object), notifies)
+    }) else {
         return;
     };
     for notify in notifies {

@@ -7,7 +7,9 @@ use sim::{ClientAction, ClientLifecycle, MatchPhase, SpawnPick};
 use ui::UiState;
 use ui::native_ui::canvas::{Canvas, text_width};
 
-use crate::{ConsoleCommand, ConsoleDispatch, ConsoleDomain, ConsoleRegistry, plugin::WaitMovePose};
+use crate::{
+    ConsoleCommand, ConsoleDispatch, ConsoleDomain, ConsoleRegistry, plugin::WaitMovePose,
+};
 
 pub(crate) fn register_debug_move_commands(registry: &mut ConsoleRegistry) {
     if registry.resolve("showpos").is_none() {
@@ -105,108 +107,67 @@ pub(crate) fn route_debug_move_commands(
                     console.debug_pos_overlay.0 = false;
                     console.echo_line("showpos off");
                 }
-                Some(other) => console.echo_line(format!("usage: showpos [on|off] (got `{other}`)")),
-            },
-            "move" | "tp" => match parse_move(&cmd.args, &net.presented, client_id) {
-                Err(msg) => console.echo_line(msg),
-                Ok((origin, angles)) => {
-                    if !alive(&net.presented, client_id) {
-                        console.echo_line("move: not Alive — spawn a class first");
-                        continue;
-                    }
-                    if net
-                        .authority_world
-                        .as_ref()
-                        .is_some_and(|a| !a.0.cheats_enabled())
-                    {
-                        console.echo_line("move: cheats are off");
-                        continue;
-                    }
-                    if let Err(error) =
-                        push_client_action(net, client_id, ClientAction::Move { origin, angles })
-                    {
-                        console.echo_line(format!("move: {error}"));
-                        continue;
-                    }
-                    arm_wait_move(
-                        &mut console.dispatch,
-                        cmd.background,
-                        client_id,
-                        origin,
-                        angles,
-                        "move",
-                    );
-                    console.echo_line(format!(
-                        "move: queued ({:.1} {:.1} {:.1}) yaw={:.0} pitch={:.0}{}",
-                        origin[0],
-                        origin[1],
-                        origin[2],
-                        angles[1],
-                        angles[0],
-                        if cmd.background {
-                            " (async)"
-                        } else {
-                            " (sync until presented pose)"
-                        }
-                    ));
+                Some(other) => {
+                    console.echo_line(format!("usage: showpos [on|off] (got `{other}`)"))
                 }
             },
-            "look" => match parse_look(&cmd.args, &net.presented, client_id) {
-                Err(msg) => console.echo_line(msg),
-                Ok((origin, angles)) => {
-                    if !alive(&net.presented, client_id) {
-                        console.echo_line("look: not Alive — spawn a class first");
+            "move" | "tp" | "look" => {
+                let is_look = cmd.name == "look";
+                let (verb, pose) = if is_look {
+                    ("look", parse_look(&cmd.args, &net.presented, client_id))
+                } else {
+                    ("move", parse_move(&cmd.args, &net.presented, client_id))
+                };
+                let (origin, angles) = match pose {
+                    Ok(pose) => pose,
+                    Err(msg) => {
+                        console.echo_line(msg);
                         continue;
                     }
-                    if net
-                        .authority_world
-                        .as_ref()
-                        .is_some_and(|a| !a.0.cheats_enabled())
-                    {
-                        console.echo_line("look: cheats are off");
-                        continue;
-                    }
-                    if let Err(error) =
-                        push_client_action(net, client_id, ClientAction::Move { origin, angles })
-                    {
-                        console.echo_line(format!("look: {error}"));
-                        continue;
-                    }
-                    arm_wait_move(
-                        &mut console.dispatch,
-                        cmd.background,
+                };
+                if !require_alive(net, console, client_id, verb)
+                    || !queue_cheat_action(
+                        net,
+                        console,
                         client_id,
-                        origin,
-                        angles,
-                        "look",
-                    );
-                    console.echo_line(format!(
-                        "look: queued yaw={:.0} pitch={:.0}{}",
-                        angles[1],
-                        angles[0],
-                        if cmd.background {
-                            " (async)"
-                        } else {
-                            " (sync until presented pose)"
-                        }
-                    ));
+                        verb,
+                        ClientAction::Move { origin, angles },
+                    )
+                {
+                    continue;
                 }
-            },
+                arm_wait_move(
+                    &mut console.dispatch,
+                    cmd.background,
+                    client_id,
+                    origin,
+                    angles,
+                    verb,
+                );
+                let position = if is_look {
+                    String::new()
+                } else {
+                    format!(" ({:.1} {:.1} {:.1})", origin[0], origin[1], origin[2])
+                };
+                let suffix = if cmd.background {
+                    " (async)"
+                } else {
+                    " (sync until presented pose)"
+                };
+                console.echo_line(format!(
+                    "{verb}: queued{position} yaw={:.0} pitch={:.0}{suffix}",
+                    angles[1], angles[0]
+                ));
+            }
             "god" | "noclip" => {
                 if !cmd.args.is_empty() {
                     console.echo_line(format!("usage: {}", cmd.name));
                     continue;
                 }
-                if net
-                    .authority_world
-                    .as_ref()
-                    .is_some_and(|a| !a.0.cheats_enabled())
-                {
-                    console.echo_line(format!("{}: cheats are off", cmd.name));
+                if !require_cheats(net, console, &cmd.name) {
                     continue;
                 }
-                if !alive(&net.presented, client_id) {
-                    console.echo_line(format!("{}: not Alive — spawn a class first", cmd.name));
+                if !require_alive(net, console, client_id, &cmd.name) {
                     continue;
                 }
                 if let Err(error) = push_client_action(
@@ -224,53 +185,34 @@ pub(crate) fn route_debug_move_commands(
                 console.echo_line(format!("{}: queued toggle", cmd.name));
             }
             "end_grace_period" => {
-                if net
-                    .authority_world
-                    .as_ref()
-                    .is_some_and(|a| !a.0.cheats_enabled())
-                {
-                    console.echo_line("end_grace_period: cheats are off");
-                    continue;
-                }
-                if let Err(error) = push_client_action(net, client_id, ClientAction::EndGracePeriod)
-                {
-                    console.echo_line(format!("end_grace_period: {error}"));
+                if !queue_cheat_action(
+                    net,
+                    console,
+                    client_id,
+                    "end_grace_period",
+                    ClientAction::EndGracePeriod,
+                ) {
                     continue;
                 }
                 console.echo_line("end_grace_period: queued");
             }
             "projectile_flight" => {
-                if net
-                    .authority_world
-                    .as_ref()
-                    .is_some_and(|a| !a.0.cheats_enabled())
-                {
-                    console.echo_line("projectile_flight: cheats are off");
-                    continue;
-                }
-                if let Err(error) =
-                    push_client_action(net, client_id, ClientAction::ToggleProjectileFlight)
-                {
-                    console.echo_line(format!("projectile_flight: {error}"));
+                if !queue_cheat_action(
+                    net,
+                    console,
+                    client_id,
+                    "projectile_flight",
+                    ClientAction::ToggleProjectileFlight,
+                ) {
                     continue;
                 }
                 console.echo_line("projectile_flight: queued toggle");
             }
             "kill" => {
-                if !alive(&net.presented, client_id) {
-                    console.echo_line("kill: not Alive — spawn a class first");
+                if !require_alive(net, console, client_id, "kill") {
                     continue;
                 }
-                if net
-                    .authority_world
-                    .as_ref()
-                    .is_some_and(|a| !a.0.cheats_enabled())
-                {
-                    console.echo_line("kill: cheats are off");
-                    continue;
-                }
-                if let Err(error) = push_client_action(net, client_id, ClientAction::ForceDeath) {
-                    console.echo_line(format!("kill: {error}"));
+                if !queue_cheat_action(net, console, client_id, "kill", ClientAction::ForceDeath) {
                     continue;
                 }
                 console.echo_line("kill: queued ForceDeath");
@@ -283,18 +225,13 @@ pub(crate) fn route_debug_move_commands(
                         continue;
                     }
                 };
-                if net
-                    .authority_world
-                    .as_ref()
-                    .is_some_and(|a| !a.0.cheats_enabled())
-                {
-                    console.echo_line("force_spawn: cheats are off");
-                    continue;
-                }
-                if let Err(error) =
-                    push_client_action(net, client_id, ClientAction::ForceSpawn { pick })
-                {
-                    console.echo_line(format!("force_spawn: {error}"));
+                if !queue_cheat_action(
+                    net,
+                    console,
+                    client_id,
+                    "force_spawn",
+                    ClientAction::ForceSpawn { pick },
+                ) {
                     continue;
                 }
                 if !cmd.background {
@@ -326,22 +263,16 @@ pub(crate) fn route_debug_move_commands(
                         continue;
                     }
                 };
-                if !alive(&net.presented, client_id) {
-                    console.echo_line("damage: not Alive — spawn a class first");
+                if !require_alive(net, console, client_id, "damage") {
                     continue;
                 }
-                if net
-                    .authority_world
-                    .as_ref()
-                    .is_some_and(|a| !a.0.cheats_enabled())
-                {
-                    console.echo_line("damage: cheats are off");
-                    continue;
-                }
-                if let Err(error) =
-                    push_client_action(net, client_id, ClientAction::DebugDamage { amount })
-                {
-                    console.echo_line(format!("damage: {error}"));
+                if !queue_cheat_action(
+                    net,
+                    console,
+                    client_id,
+                    "damage",
+                    ClientAction::DebugDamage { amount },
+                ) {
                     continue;
                 }
                 console.echo_line(format!("damage: queued {amount}"));
@@ -351,23 +282,14 @@ pub(crate) fn route_debug_move_commands(
                     console.echo_line("usage: nudge <dx> <dy> <dz>");
                     continue;
                 }
-                if !alive(&net.presented, client_id) {
-                    console.echo_line("nudge: not Alive — spawn a class first");
+                if !require_alive(net, console, client_id, "nudge") {
                     continue;
                 }
-                if net
-                    .authority_world
-                    .as_ref()
-                    .is_some_and(|a| !a.0.cheats_enabled())
-                {
-                    console.echo_line("nudge: cheats are off");
+                if !require_cheats(net, console, "nudge") {
                     continue;
                 }
                 let parse = |s: &str| {
-                    s.parse::<f32>()
-                        .ok()
-                        .filter(|v| v.is_finite())
-                        .ok_or_else(|| format!("nudge: not a finite number `{s}`"))
+                    finite_number(s).ok_or_else(|| format!("nudge: not a finite number `{s}`"))
                 };
                 let delta = match (
                     parse(&cmd.args[0]),
@@ -415,12 +337,7 @@ pub(crate) fn route_debug_move_commands(
                 _ => console.echo_line("usage: name [string]"),
             },
             "force_match_start" => {
-                if net
-                    .authority_world
-                    .as_ref()
-                    .is_some_and(|a| !a.0.cheats_enabled())
-                {
-                    console.echo_line("force_match_start: cheats are off");
+                if !require_cheats(net, console, "force_match_start") {
                     continue;
                 }
                 let Some(world) = net.authority_world.as_ref() else {
@@ -456,8 +373,7 @@ pub(crate) fn route_debug_move_commands(
                         "force_match_start: queued SetMatchPhase Playing (sync until Playing)",
                     );
                 } else {
-                    console
-                        .echo_line("force_match_start &: queued SetMatchPhase Playing (async)");
+                    console.echo_line("force_match_start &: queued SetMatchPhase Playing (async)");
                 }
             }
             _ => {}
@@ -502,6 +418,54 @@ pub(crate) fn update_showpos_overlay(
 pub(crate) fn clear_showpos_overlay(ui: &mut UiState) {
     ui.native_ui
         .set(ui::native_ui::UiCanvasSlot::Diagnostics, None);
+}
+
+fn finite_number(raw: &str) -> Option<f32> {
+    raw.parse::<f32>().ok().filter(|value| value.is_finite())
+}
+
+fn require_alive(
+    net: &NetState,
+    console: &mut ConsoleDomain,
+    client_id: sim::ClientId,
+    verb: &str,
+) -> bool {
+    if alive(&net.presented, client_id) {
+        true
+    } else {
+        console.echo_line(format!("{verb}: not Alive — spawn a class first"));
+        false
+    }
+}
+
+fn require_cheats(net: &NetState, console: &mut ConsoleDomain, verb: &str) -> bool {
+    if net
+        .authority_world
+        .as_ref()
+        .is_some_and(|a| !a.0.cheats_enabled())
+    {
+        console.echo_line(format!("{verb}: cheats are off"));
+        false
+    } else {
+        true
+    }
+}
+
+fn queue_cheat_action(
+    net: &mut NetState,
+    console: &mut ConsoleDomain,
+    client_id: sim::ClientId,
+    verb: &str,
+    action: ClientAction,
+) -> bool {
+    if !require_cheats(net, console, verb) {
+        return false;
+    }
+    if let Err(error) = push_client_action(net, client_id, action) {
+        console.echo_line(format!("{verb}: {error}"));
+        return false;
+    }
+    true
 }
 
 fn alive(presented: &PresentedSnapshot, id: sim::ClientId) -> bool {
@@ -585,12 +549,8 @@ fn parse_move(
     if args.len() < 3 || args.len() > 5 {
         return Err("usage: move <x> <y> <z> [yaw] [pitch]".into());
     }
-    let parse = |s: &str| {
-        s.parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| format!("move: not a finite number `{s}`"))
-    };
+    let parse =
+        |s: &str| finite_number(s).ok_or_else(|| format!("move: not a finite number `{s}`"));
     let origin = [parse(&args[0])?, parse(&args[1])?, parse(&args[2])?];
     let current = presented
         .alive_player(id)
@@ -614,12 +574,8 @@ fn parse_look(
     if args.len() != 2 {
         return Err("usage: look <yaw> <pitch>".into());
     }
-    let parse = |s: &str| {
-        s.parse::<f32>()
-            .ok()
-            .filter(|v| v.is_finite())
-            .ok_or_else(|| format!("look: not a finite number `{s}`"))
-    };
+    let parse =
+        |s: &str| finite_number(s).ok_or_else(|| format!("look: not a finite number `{s}`"));
     let Some(ps) = presented.alive_player(id) else {
         return Err("look: not Alive — spawn a class first".into());
     };
@@ -680,10 +636,7 @@ fn angle_abs_delta(a: f32, b: f32) -> f32 {
 fn parse_force_spawn(args: &[String]) -> Result<SpawnPick, String> {
     const USAGE: &str = "usage: force_spawn [random <seed> | at <x> <y> <z> [yaw]]";
     let num = |raw: &str| {
-        raw.parse::<f32>()
-            .ok()
-            .filter(|value| value.is_finite())
-            .ok_or_else(|| format!("{USAGE} (expected a finite number, got `{raw}`)"))
+        finite_number(raw).ok_or_else(|| format!("{USAGE} (expected a finite number, got `{raw}`)"))
     };
     match args.first().map(String::as_str) {
         None => Ok(SpawnPick::Seeded(0)),

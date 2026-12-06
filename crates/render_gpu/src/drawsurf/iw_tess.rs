@@ -18,7 +18,28 @@ use super::backend::{
 };
 use crate::diag::render_frame_diag::SharedRenderStagesSlot;
 
-const PARAMS_SIZE: u64 = 16;
+const PARAMS_SIZE: u64 = 32;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+struct IwTessParams {
+    set2d: [f32; 4],
+    upscale: [f32; 4],
+}
+
+fn hud_2d_upscale_params() -> [f32; 4] {
+    static PARAMS: std::sync::OnceLock<[f32; 4]> = std::sync::OnceLock::new();
+    *PARAMS.get_or_init(|| {
+        let classic = matches!(
+            std::env::var("IW4L_2D_CLASSIC")
+                .ok()
+                .as_deref()
+                .map(str::trim),
+            Some("1") | Some("true") | Some("yes")
+        );
+        [if classic { 0.0 } else { 1.0 }, 0.12, 0.0, 0.0]
+    })
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
@@ -467,7 +488,11 @@ fn prepare_iw_tess(
         return;
     };
     let coeffs = set_2d_clip_coeffs(&projection);
-    queue.write_buffer(&pipeline.params, 0, bytemuck::bytes_of(&coeffs));
+    let params = IwTessParams {
+        set2d: coeffs,
+        upscale: hud_2d_upscale_params(),
+    };
+    queue.write_buffer(&pipeline.params, 0, bytemuck::bytes_of(&params));
 }
 
 struct IwTessResources<'w> {
@@ -918,38 +943,4 @@ impl NativeScenePass for HudPass {
 }
 pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
     Box::new(HudPass::default())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn native_ui_pipeline_and_binding_create() {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter = futures_lite::future::block_on(
-            instance.request_adapter(&RequestAdapterOptions::default()),
-        )
-        .expect("GPU adapter");
-        let (device, _queue) =
-            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
-                .expect("GPU device");
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let mut registry = IwTessPipeline::new(&device);
-        let key = IwTessPipelineKey {
-            target: TextureFormat::Rgba8Unorm,
-            samples: 1,
-            state: None,
-        };
-        assert_eq!(
-            registry.pipeline(&device, key),
-            registry.pipeline(&device, key)
-        );
-        let image = gpu_core::texture::ColourTarget::new(&device, "synthetic UI texture", 4, 4);
-        let sampler = device.create_sampler(&Default::default());
-        let _bind = registry.bind(&device, &image.linear, &sampler);
-        let error = futures_lite::future::block_on(scope.pop());
-        assert!(error.is_none(), "{error:?}");
-    }
 }

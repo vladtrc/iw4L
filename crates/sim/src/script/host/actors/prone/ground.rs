@@ -1,3 +1,4 @@
+use crate::vec3::{add, lerp, scale, sub};
 use trace_iw4::Trace;
 
 type V3 = [f32; 3];
@@ -8,18 +9,6 @@ pub(super) struct Ground {
     pub pitch: Option<[f32; 2]>,
 }
 
-fn add(a: V3, b: V3) -> V3 {
-    std::array::from_fn(|i| a[i] + b[i])
-}
-fn sub(a: V3, b: V3) -> V3 {
-    std::array::from_fn(|i| a[i] - b[i])
-}
-fn scale(v: V3, s: f32) -> V3 {
-    v.map(|v| v * s)
-}
-fn lerp(a: V3, b: V3, f: f32) -> V3 {
-    add(a, scale(sub(b, a), f))
-}
 fn normalized(v: V3) -> (V3, f32) {
     let length = v.iter().map(|v| v * v).sum::<f32>().sqrt();
     (

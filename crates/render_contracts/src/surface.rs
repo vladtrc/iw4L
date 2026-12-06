@@ -1,10 +1,10 @@
 //! Native window surface provisioning and presentation ownership.
 use crate::window_frame::NativeWindowFrame;
+use frame::window::NativeWindowId;
 use gpu_core::{
     surface::{AcquireFailure, SurfaceFrame, SurfaceSession},
     wgpu,
 };
-use runtime_contracts::window::NativeWindowId;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},

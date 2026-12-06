@@ -71,7 +71,7 @@ pub struct SpotShadowableLight {
     pub cos_half_fov_expanded: f32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct SpotShadowHistoryEntry {
     pub light_index: u8,
     pub fading_out: bool,
@@ -79,28 +79,12 @@ pub struct SpotShadowHistoryEntry {
     pub fade: f32,
 }
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq, Default)]
 pub struct SpotShadowHistory {
     pub was_used: [u32; 8],
     pub entries: [SpotShadowHistoryEntry; SPOT_SHADOW_SM_LIGHT_CAP],
     pub entry_count: u32,
     pub last_update_time: u32,
-}
-
-impl Default for SpotShadowHistory {
-    fn default() -> Self {
-        Self {
-            was_used: [0; 8],
-            entries: [SpotShadowHistoryEntry {
-                light_index: 0,
-                fading_out: false,
-                score: 0.0,
-                fade: 0.0,
-            }; SPOT_SHADOW_SM_LIGHT_CAP],
-            entry_count: 0,
-            last_update_time: 0,
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

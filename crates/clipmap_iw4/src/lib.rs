@@ -222,19 +222,6 @@ pub fn trace_linear_with_glass<B: BrushView>(
     )
 }
 
-pub fn collect_leaf_hits<B: BrushView>(map: &ClipMapRef<'_, B>, ext: &TraceExtents) -> LeafHits {
-    let mut hits = LeafHits::default();
-    if map.nodes.is_empty() || map.leaves.is_empty() {
-        return hits;
-    }
-    let always_one = || 1.0_f32;
-    walk_clip_tree(map, ext, &always_one, &mut |leaf| {
-        hits.visit_leaf(leaf, map.leafbrushes);
-    });
-    hits.finish();
-    hits
-}
-
 pub fn position_leaf_hits<B: BrushView>(
     map: &ClipMapRef<'_, B>,
     ext: &TraceExtents,
@@ -279,53 +266,6 @@ pub fn position_leaf_hits<B: BrushView>(
     }
     hits.finish();
     Some(hits)
-}
-
-pub fn trace_selected_brushes_with_glass<B: BrushView>(
-    map: &ClipMapRef<'_, B>,
-    brush_ids: &[u16],
-    ext: &TraceExtents,
-    glass_is_solid: &dyn Fn(u16) -> bool,
-) -> Trace {
-    let mut selected: Vec<BrushRef<'_>> = Vec::with_capacity(brush_ids.len());
-    for &id in brush_ids {
-        if let Some(b) = map.brushes.get(id as usize) {
-            if !brush_glass_allowed(b, glass_is_solid) {
-                continue;
-            }
-            selected.push(brush_ref(b));
-        }
-    }
-    trace_shape(
-        selected.iter().copied(),
-        ext.start,
-        ext.end,
-        ext.mins,
-        ext.maxs,
-        ext.mask,
-        ext.shape,
-    )
-}
-
-pub fn trace_through_tree_with_glass<B: BrushView>(
-    map: &ClipMapRef<'_, B>,
-    ext: &TraceExtents,
-    glass_is_solid: &dyn Fn(u16) -> bool,
-) -> Trace {
-    if map.nodes.is_empty() || map.leaves.is_empty() {
-        return trace_linear_with_glass(map, ext, glass_is_solid);
-    }
-    let mut best = Trace {
-        fraction: 1.0,
-        endpos: ext.end,
-        ..Trace::default()
-    };
-    let frac = core::cell::Cell::new(1.0_f32);
-    walk_clip_tree(map, ext, &|| frac.get(), &mut |leaf| {
-        trace_leaf_brushes_into(map, leaf, ext, glass_is_solid, &mut best);
-        frac.set(best.fraction);
-    });
-    best
 }
 
 pub fn walk_clip_tree<B: BrushView>(

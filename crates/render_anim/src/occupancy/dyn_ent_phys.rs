@@ -91,12 +91,9 @@ pub fn step_phys_world0(
     let clip = &anim.dyn_ent_phys_clip;
     let atlas = anim.atlas_clips.as_ref();
     let clock = Some(&net.frame_clock);
-    let catalog = assets.scene_models.map(|prepared| &prepared.0);
+    let catalog = assets.scene_models.map(|prepared| prepared.0.as_ref());
     let instances = &mut scene.dyn_ents;
-    for impulse in anim
-        .dyn_ent_phys_impulses
-        .read(&mut anim.dyn_ent_impulses_cursor)
-    {
+    for impulse in anim.dyn_ent_phys_impulses.drain(..) {
         let Some(entry) = instances.get(impulse.entity) else {
             continue;
         };
@@ -169,9 +166,7 @@ pub fn step_phys_world0(
         );
     }
 
-    let now = clock
-        .filter(|clock| clock.started())
-        .map(FrameClock::time);
+    let now = clock.filter(|clock| clock.started()).map(FrameClock::time);
     let mut advanced_ms = 0;
     if let Some(now) = now {
         match world.last_time {

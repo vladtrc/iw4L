@@ -15,7 +15,7 @@ pub struct RenderState {
     pub surface_source: Option<NativeSurfaceSource>,
     pub timing_results: NativeTimingResults,
     pub capture_requests: NativeCaptureRequests,
-    pub capture_completions: CaptureCompletions<Option<u64>>,
+    pub capture_completions: CaptureCompletions,
     pub presented_frames: NativePresentedFrames,
     pub colour_working_set: ColourWorkingSet,
     pub sampler_table: Option<SamplerTable>,
@@ -31,7 +31,7 @@ pub struct RenderState {
 impl RenderState {
     pub fn new(scene: &mut RenderSceneState) -> (Self, RenderTransfer) {
         let skin = render_gpu::SkinSupport::default();
-        scene.skin_support = Some(render_scene::SkinSupport::wrap(skin.clone()));
+        scene.skin_support = Some(skin.clone());
         let sampler_table = match SamplerTable::captured_2026_08_11() {
             Ok(table) => {
                 let adapted = table.host_adapted_rows();

@@ -7,7 +7,7 @@ use super::as_u32;
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
 use crate::drawsurf::gpu_resources::padded_upload_len;
-use runtime_contracts::collections::HashMap;
+use frame::collections::HashMap;
 use render_material::{
     ExecutablePassView, PackedCodeConstantLane, PackedCodeConstants, PortId, RuntimeShaderStage,
 };
@@ -48,9 +48,22 @@ fn write_arena_span(
     start: usize,
     end: usize,
 ) {
-    let Some(size) = NonZeroU64::new(end.saturating_sub(start) as u64) else {
+    if start >= end {
         return;
-    };
+    }
+    if end <= identity.len() {
+        queue.write_buffer(buffer, start as u64, &identity[start..end]);
+        return;
+    }
+    if start >= reserved && end <= reserved + placed.len() {
+        queue.write_buffer(
+            buffer,
+            start as u64,
+            &placed[start - reserved..end - reserved],
+        );
+        return;
+    }
+    let size = NonZeroU64::new((end - start) as u64).expect("nonempty arena span");
     let mut view = queue
         .write_buffer_with(buffer, start as u64, size)
         .expect("constant arena upload fits its buffer");
@@ -79,7 +92,7 @@ fn grow_identity_reserved(current: usize, needed: usize) -> usize {
     if needed <= current {
         current
     } else {
-        needed.next_power_of_two().max(needed)
+        needed.max(4096).next_power_of_two()
     }
 }
 
@@ -216,9 +229,14 @@ impl PlacedConstants<'_> {
     }
 }
 
-fn take_exact_free(free: &mut Vec<(u32, usize)>, need: usize) -> Option<u32> {
-    let i = free.iter().position(|(_, len)| *len == need)?;
-    Some(free.swap_remove(i).0)
+type FreeSpans = HashMap<usize, Vec<u32>>;
+
+fn take_exact_free(free: &mut FreeSpans, need: usize) -> Option<u32> {
+    free.get_mut(&need)?.pop()
+}
+
+fn recycle_span(free: &mut FreeSpans, base: u32, len: usize) {
+    free.entry(len).or_default().push(base);
 }
 
 struct SpanSource<'a, F> {
@@ -302,7 +320,7 @@ impl<F> SpanSource<'_, F> {
     }
 }
 
-fn place_span(placed: &mut Vec<u8>, free: &mut Vec<(u32, usize)>, packed: &[u8]) -> (u32, usize) {
+fn place_span(placed: &mut Vec<u8>, free: &mut FreeSpans, packed: &[u8]) -> (u32, usize) {
     if let Some(base) = take_exact_free(free, packed.len()) {
         let start = base as usize * 16;
         placed[start..start + packed.len()].copy_from_slice(packed);
@@ -327,8 +345,8 @@ pub(super) struct ArenaPack {
     placed: Vec<u8>,
 
     placed_seen: HashMap<PlacedPackKey, PlacedSpan>,
-    identity_free: Vec<(u32, usize)>,
-    placed_free: Vec<(u32, usize)>,
+    identity_free: FreeSpans,
+    placed_free: FreeSpans,
     share_n: u32,
     stamp: u32,
     dirty: Vec<ArenaDirty>,
@@ -380,24 +398,29 @@ impl ArenaPack {
                 return Ok((mark_placed_base(entry.base), true));
             }
             scratch.clear();
-            let sites = source.sites();
             let packed = scratch;
             (source.pack)(packed)?;
             if packed.len() == entry.len && start.saturating_add(entry.len) <= placed.len() {
                 placed[start..start + entry.len].copy_from_slice(packed);
                 entry.version = version;
-                entry.lanes = sites;
+                entry.lanes.clear();
+                entry
+                    .lanes
+                    .extend(source.lanes.iter().chain(source.overlay).map(SpanLane::of));
                 entry.vertex_len = as_u32(source.vertex_len);
                 entry.pixel_len = as_u32(source.pixel_len);
                 dirty.push((start, start + entry.len));
                 return Ok((mark_placed_base(entry.base), true));
             }
-            free.push((entry.base, entry.len));
+            recycle_span(free, entry.base, entry.len);
             let (base, start) = place_span(placed, free, packed);
             entry.base = base;
             entry.len = packed.len();
             entry.version = version;
-            entry.lanes = sites;
+            entry.lanes.clear();
+            entry
+                .lanes
+                .extend(source.lanes.iter().chain(source.overlay).map(SpanLane::of));
             entry.vertex_len = as_u32(source.vertex_len);
             entry.pixel_len = as_u32(source.pixel_len);
             dirty.push((start, start + packed.len()));
@@ -469,41 +492,27 @@ impl ArenaPack {
 
     pub(super) fn begin_list(&mut self) {
         let live = self.stamp;
-        if self.seen.values().any(|(_, _, _, stamp)| *stamp != live) {
-            let dead: Vec<_> = self
-                .seen
-                .iter()
-                .filter(|(_, (_, _, _, stamp))| *stamp != live)
-                .map(|(key, (base, constants, slots, _))| {
-                    (
-                        *key,
-                        *base,
-                        std::mem::size_of_val(constants.vertex.as_slice())
-                            + std::mem::size_of_val(constants.pixel.as_slice())
-                            + d3d9_sm3::texture_slot_rows(slots.len()) * 16,
-                    )
-                })
-                .collect();
-            for (key, base, len) in dead {
-                self.seen.remove(&key);
-                self.identity_free.push((base, len));
+        let identity_free = &mut self.identity_free;
+        self.seen.retain(|_, (base, constants, slots, stamp)| {
+            if *stamp == live {
+                return true;
             }
-        }
-        if self.placed_seen.values().any(|span| span.stamp != live) {
-            let dead: Vec<_> = self
-                .placed_seen
-                .iter()
-                .filter(|(_, span)| span.stamp != live)
-                .map(|(key, span)| (*key, span.base, span.len))
-                .collect();
-            for (key, base, len) in dead {
-                self.placed_seen.remove(&key);
-                self.placed_free.push((base, len));
+            let len = std::mem::size_of_val(constants.vertex.as_slice())
+                + std::mem::size_of_val(constants.pixel.as_slice())
+                + d3d9_sm3::texture_slot_rows(slots.len()) * 16;
+            recycle_span(identity_free, *base, len);
+            false
+        });
+        let placed_free = &mut self.placed_free;
+        self.placed_seen.retain(|_, span| {
+            if span.stamp == live {
+                return true;
             }
-        }
+            recycle_span(placed_free, span.base, span.len);
+            false
+        });
         self.stamp = self.stamp.wrapping_add(1);
         self.share_n = 0;
-        self.dirty.clear();
     }
 
     fn reserved_rows(&self) -> u32 {
@@ -525,17 +534,18 @@ impl ArenaPack {
             self.share_n = self.share_n.saturating_add(1);
             return *base;
         }
-        let mut span = Vec::new();
-        append_constant_span(&mut span, constants, slots);
+        self.pack_scratch.clear();
+        append_constant_span(&mut self.pack_scratch, constants, slots);
+        let span = &self.pack_scratch;
         let (base, start) = if let Some(base) = take_exact_free(&mut self.identity_free, span.len())
         {
             let start = base as usize * 16;
-            self.identity[start..start + span.len()].copy_from_slice(&span);
+            self.identity[start..start + span.len()].copy_from_slice(span);
             (base, start)
         } else {
             let start = self.identity.len();
             let base = u32::try_from(start / 16).expect("exact constant arena row fits u32");
-            self.identity.extend_from_slice(&span);
+            self.identity.extend_from_slice(span);
             (base, start)
         };
         self.seen.insert(
@@ -605,8 +615,10 @@ fn append_slot_rows(bytes: &mut Vec<u8>, slots: &[u32]) {
     bytes.extend(std::iter::repeat_n(0u8, padding * 4));
 }
 
+// A camera lane typically uses tens of KiB. Allocate headroom on its first
+// publication and retain the high-water mark thereafter.
 fn arena_capacity(required: usize) -> u64 {
-    u64::try_from(required.max(256))
+    u64::try_from(required.max(128 * 1024))
         .expect("exact constant arena size fits u64")
         .next_power_of_two()
 }
@@ -709,7 +721,7 @@ impl GpuConstantArena {
                         placed,
                         reserved,
                         0,
-                        padded_upload_len(total_len),
+                        total_len,
                     );
                     arena.uploaded_len = total_len;
                     uploaded_bytes = total_len;

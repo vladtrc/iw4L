@@ -1,5 +1,5 @@
-use render_contracts::native_camera::NativeFrameViews;
 use crate::WorldPipelineWarmup;
+use render_contracts::native_camera::NativeFrameViews;
 
 use super::*;
 
@@ -23,12 +23,14 @@ pub fn cached_lighting_port_variant(
 fn adapt_admitted_port(port: &crate::AdmittedExactPort) -> ExactColourPortGpu {
     let (constants, textures) = split_bind_layout(port.wgpu_layout());
     let vertex_buffers = crate::vertex_layouts_from_contract(port.wgpu_layout());
-    let (cached_source, cached_vertex_buffers) =
-        cached_lighting_port_variant(port, &vertex_buffers);
-
-    let cached_source = cached_source
-        .filter(|_| !cached_vertex_buffers.is_empty())
-        .map(Arc::<str>::from);
+    let cached_vertex_buffers =
+        if port.abi().vertex_type == asset_iw4::vertex_decl::PACKED_VERTEX_TYPE {
+            cached_lighting_location(port.abi())
+                .map(|location| cached_lighting_vertex_buffers(&vertex_buffers, location))
+                .unwrap_or_default()
+        } else {
+            Vec::new()
+        };
     ExactColourPortGpu {
         constants_layout: super::bind_group_layout_from_entries(
             "iw4_exact_colour_constants",
@@ -41,7 +43,7 @@ fn adapt_admitted_port(port: &crate::AdmittedExactPort) -> ExactColourPortGpu {
             true,
         ),
         vertex_buffers,
-        cached_source,
+        cached_source: std::sync::OnceLock::new(),
         clipped_sources: std::array::from_fn(|_| std::sync::OnceLock::new()),
         cached_vertex_buffers,
         port: port.clone(),
@@ -92,15 +94,12 @@ pub(super) fn kick_extracted_colour_pipelines(
         }
     }
     kick_admitted_pipelines(
-        extracted,
-        views,
-        &device,
-        registry,
-        pipeline,
-        kicked,
-        warmup,
+        extracted, views, &device, registry, pipeline, kicked, warmup,
     );
     registry.flush(&device);
+    if warmup.initialized && warmup.ready == warmup.total && registry.building_n() == 0 {
+        registry.persist_pipeline_cache();
+    }
 }
 
 #[expect(
@@ -124,14 +123,24 @@ pub(super) fn kick_admitted_pipelines(
         return;
     };
 
-    let mut view_sig: Vec<(TextureFormat, u32)> = views.values().filter_map(|view| {
-        view.scene.as_ref()?;
-        Some((view.target.as_ref()?.main_texture_format(), view.msaa.samples()))
-    }).fold(Vec::new(), |mut signatures, signature| {
-        if !signatures.contains(&signature) { signatures.push(signature); }
-        signatures
-    });
-    if view_sig.is_empty() { view_sig.push(crate::LENS_VIEW_SIGNATURE); }
+    let mut view_sig: Vec<(TextureFormat, u32)> = views
+        .values()
+        .filter_map(|view| {
+            view.scene.as_ref()?;
+            Some((
+                view.target.as_ref()?.main_texture_format(),
+                view.msaa.samples(),
+            ))
+        })
+        .fold(Vec::new(), |mut signatures, signature| {
+            if !signatures.contains(&signature) {
+                signatures.push(signature);
+            }
+            signatures
+        });
+    if view_sig.is_empty() {
+        view_sig.push(crate::LENS_VIEW_SIGNATURE);
+    }
     let generation_changed = kicked.generation != Some(extracted.world.generation);
     let views_changed = kicked.views != view_sig;
     let portal_mode = extracted

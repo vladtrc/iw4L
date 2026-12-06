@@ -151,7 +151,15 @@ pub fn update_camera_step(
     console: &console::ConsoleDomain,
 ) {
     if frame.in_match() && replay.playback.is_some() {
-        update_camera(&mut theater.editor, frame, net, scene, anim, replay, console);
+        update_camera(
+            &mut theater.editor,
+            frame,
+            net,
+            scene,
+            anim,
+            replay,
+            console,
+        );
     }
 }
 
@@ -214,12 +222,12 @@ pub(crate) fn release_editor(
     frame.ui_pointer_free.0 = false;
     frame.hud_draw.0 = true;
     scene.sim_camera.view_override = None;
-    frame.ui_menu_request.write(frame::UiMenuRequest::Close(
+    frame.ui_menu_request.push(frame::UiMenuRequest::Close(
         "iw4l_theater_background".into(),
     ));
     frame
         .ui_menu_request
-        .write(frame::UiMenuRequest::Open("iw4l_main".into()));
+        .push(frame::UiMenuRequest::Open("iw4l_main".into()));
 }
 
 fn attach_editor(state: &mut EditorState, replay: &mut ReplayState) {
@@ -286,10 +294,7 @@ fn route_commands(
     console: &console::ConsoleDomain,
 ) {
     let identity = frame.launch_identity.as_ref().map(|id| id.get());
-    for command in console
-        .command_journal
-        .read(&mut theater.command_cursor)
-    {
+    for command in console.command_journal.read(&mut theater.command_cursor) {
         if command.name == "ui_theater"
             || (command.name == "theater"
                 && command.args.is_empty()
@@ -301,7 +306,7 @@ fn route_commands(
             theater.browser.show();
             frame
                 .ui_menu_request
-                .write(frame::UiMenuRequest::Close("iw4l_main".into()));
+                .push(frame::UiMenuRequest::Close("iw4l_main".into()));
             continue;
         }
         if command.name != "theater" {
@@ -359,11 +364,7 @@ fn route_commands(
     }
 }
 
-fn hotkeys(
-    state: &mut EditorState,
-    frame: &FrameState,
-    console: &console::ConsoleDomain,
-) {
+fn hotkeys(state: &mut EditorState, frame: &FrameState, console: &console::ConsoleDomain) {
     if !state.active || console.state.open || frame.screen != AppScreen::InGame {
         return;
     }
@@ -539,14 +540,14 @@ fn apply_actions(
                     seek(state, target, playback.control)?;
                 }
                 EditorAction::CameraMode(mode) => {
-                    state.fov = view
-                        .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
+                    state.fov =
+                        view.map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.camera_mode = mode;
                     state.free = camera.and_then(ActiveSceneCamera::host_pose);
                 }
                 EditorAction::Perspective => {
-                    state.fov = view
-                        .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
+                    state.fov =
+                        view.map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.camera_mode = state.project.camera_mode.next();
                     state.free = camera.and_then(ActiveSceneCamera::host_pose);
                 }
@@ -604,8 +605,7 @@ fn apply_actions(
                         .and_then(ActiveSceneCamera::get)
                         .ok_or("camera unavailable")?;
                     let (transform, world) = (&cam.host_pose, &cam.world);
-                    let fov = view
-                        .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
+                    let fov = view.map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     state.project.add_camera(CameraKey {
                         frame,
                         origin: transform.translation.to_array(),
@@ -766,8 +766,7 @@ fn apply_actions(
                         .and_then(ActiveSceneCamera::get)
                         .ok_or("camera unavailable")?;
                     let (pose, world) = (&cam.host_pose, &cam.world);
-                    let fov = view
-                        .map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
+                    let fov = view.map_or(state.fov, |view| view.horiz_fov_deg.clamp(10.0, 150.0));
                     let key = state
                         .project
                         .cameras
@@ -1153,7 +1152,10 @@ fn seek_cover(
         [1.; 4],
         label,
     );
-    ui.set(ui::native_ui::UiCanvasSlot::TheaterSeek, Some(Arc::new(canvas)));
+    ui.set(
+        ui::native_ui::UiCanvasSlot::TheaterSeek,
+        Some(Arc::new(canvas)),
+    );
 }
 
 fn editor_clock_text(seconds: f64) -> String {
@@ -1356,8 +1358,10 @@ fn draw_editor(
 ) {
     let playback = replay.playback.as_ref();
     let ui: &mut NativeUi = &mut ui_state.native_ui;
-    let show =
-        state.active && state.show_controls && playback.is_some() && frame.screen == AppScreen::InGame;
+    let show = state.active
+        && state.show_controls
+        && playback.is_some()
+        && frame.screen == AppScreen::InGame;
     if !show {
         view.controls.clear();
         ui.set(ui::native_ui::UiCanvasSlot::Theater, None);

@@ -1,13 +1,15 @@
 pub fn update_dyn_ent_wake_and_gpu(
     frame: &frame::FrameState,
     scene: &mut render_scene::RenderSceneState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     anim: &mut render_anim::RenderAnimState,
     fx: &mut render_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
     if !frame.in_match() {
+        net.accepted_impacts.clear();
+        net.impact_reconstruction.clear();
         return;
     }
     crate::adapters::anim::dyn_ent_wake::run_wake_player_overlap(scene, net, anim, frontend);
@@ -125,14 +127,14 @@ pub fn update_log_dpvs_stats_once(
 pub fn update_gfx_scene_and_brushes(
     frame: &frame::FrameState,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
+    anim: &mut render_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
     scene: &mut render_scene::RenderSceneState,
 ) {
     if !frame.in_match() {
         return;
     }
-    crate::prepare::scene::gfx_scene::apply_anim_dobj_scene_submissions(anim, frontend, scene);
+    crate::prepare::scene::gfx_scene::apply_anim_dobj_scene_submissions(anim, scene);
     crate::prepare::scene::gfx_scene::occupy_script_brush_scene(frontend, net, scene);
     crate::adapters::anim::dyn_ent_brush::run_exec_cell_dyn_brush_cmds(scene, frontend);
 }
@@ -260,17 +262,7 @@ pub fn update_assemble_and_publish(
         let _s = perf::span!("assemble_rebuild_lanes", "iw4l.render");
         crate::assemble::rebuild_draw_lanes(frame, net, anim, fx, frontend, scene);
     }
-    {
-        let _s = perf::span!("assemble_spot_shadow", "iw4l.render");
-        crate::assemble::drawsurf::bake_spot_shadow_casters(frontend, scene);
-        crate::assemble::drawsurf::execute_spot_product(frontend);
-    }
-    {
-        let _s = perf::span!("assemble_sun_shadow", "iw4l.render");
-        crate::assemble::drawsurf::bake_sun_shadow_casters(frontend);
-        crate::assemble::drawsurf::execute_sun_product(frontend);
-    }
-    crate::assemble::drawsurf::execute_camera_products(frontend, scene);
+    crate::assemble::drawsurf::execute_frame_products(frontend, scene);
     {
         let _s = perf::span!("assemble_publish", "iw4l.render");
         crate::assemble::drawsurf::publish_frame_products(anim, frontend, scene);

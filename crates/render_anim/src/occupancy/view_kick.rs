@@ -1,5 +1,5 @@
-use frame::pose::LocalPose;
 use asset_game::{WeaponFpvFacts, WeaponKickFacts};
+use frame::pose::LocalPose;
 use glam::prelude::*;
 use hud_iw4::{
     CG_FOV_MIN_DEFAULT, CG_FOV_SCALE_DEFAULT, FovInputs, WeaponAdsOverlayFacts, calc_fov_from_ads,
@@ -21,8 +21,8 @@ use crate::anim::view_sway::ViewSwayState;
 use crate::occupancy::third_person::{
     linked_weapon_camera, presented_is_third_person, third_person_camera,
 };
-use render_scene::{ActiveSceneCamera, transform_from_iw_view};
 use render_scene::WorldCameraPose;
+use render_scene::{ActiveSceneCamera, transform_from_iw_view};
 
 const MISSILE_CAM_FOV: f32 = 15.0;
 const MAX_VIEW_STEP: f32 = 18.0;
@@ -286,11 +286,7 @@ pub fn sync_camera_from_presented(
     anim: &mut crate::RenderAnimState,
     assets: crate::RenderAnimAssets<'_>,
 ) {
-    let space = net
-        .client_level
-        .content
-        .atlas()
-        .map(|atlas| &atlas.space);
+    let space = net.client_level.content.atlas().map(|atlas| &atlas.space);
     let presentation = net::LocalPresentation {
         presented: &net.presented,
         local: &net.local_present_client,
@@ -320,8 +316,9 @@ pub fn sync_camera_from_presented(
                     .world_at(view.transform.translation.to_array())
                     .index()
             });
-            if let Projection(render_scene::camera_state::ProjectionState::Perspective(perspective)) =
-                &mut cam.projection
+            if let Projection(render_scene::camera_state::ProjectionState::Perspective(
+                perspective,
+            )) = &mut cam.projection
             {
                 perspective.fov = horizontal_to_vertical_fov_deg(view.horizontal_fov).to_radians();
             }
@@ -776,11 +773,11 @@ pub(crate) fn iw_view_placement_to_bevy_camera_local(
 ) -> LocalPose {
     let [fwd, right, up] = origin;
     let translation = Vec3::new(right, up, -fwd);
-    LocalPose(frame::pose::LocalPoseValue {
+    frame::pose::LocalPose {
         translation,
         rotation: crate::anim::fpv_pose::placement_angles_to_bevy_camera_quat(angles_deg),
         ..Default::default()
-    })
+    }
 }
 
 fn earthquake_pose(

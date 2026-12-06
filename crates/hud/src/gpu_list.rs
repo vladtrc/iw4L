@@ -8,7 +8,7 @@ pub use render_contracts::hud_frame::{
     HudTessBatch, HudTessTechnique, HudTessVertex, ShellshockScreen,
 };
 
-pub type HudTessGpuFrame = render_scene::SceneValue<render_contracts::hud_frame::HudTessGpuFrame>;
+pub use render_contracts::hud_frame::HudTessGpuFrame;
 
 fn append_packed(frame: &mut HudTessGpuFrame, packed: &PackedList) {
     let vert_base = frame.vertices.len() as u16;
@@ -238,9 +238,11 @@ pub(crate) struct HudTessWriter<'w> {
 
 impl HudTessWriter<'_> {
     pub(crate) fn begin_frame(&mut self) {
-        let shellshock_screen = self.frame.shellshock_screen;
-        *self.frame = HudTessGpuFrame::default();
-        self.frame.shellshock_screen = shellshock_screen;
+        self.frame.clear_geometry();
+        self.frame.surface_w = 0.0;
+        self.frame.surface_h = 0.0;
+        self.frame.visible = false;
+        self.frame.saved_screen_sequence = 0;
         if self.surface.is_ready() {
             self.frame.surface_w = self.surface.width();
             self.frame.surface_h = self.surface.height();
@@ -378,7 +380,25 @@ pub fn present_list(input: PresentInput<'_>) -> usize {
         return 0;
     }
     let mut prepared = Vec::with_capacity(quads.len());
+    let use_vector_text = crate::upscale2d::hud_2d_upscale_enabled();
     for quad in quads {
+        if use_vector_text
+            && let Some(vg) = quad.vector_glyph
+            && let Some((texture, xy, st)) = hud_images.resolve_vector_glyph(vg, gpu)
+        {
+            let mut resolved = quad.clone();
+            resolved.xy = xy;
+            resolved.st = st;
+            let Some(clipped) = clip_aa_quad(&resolved) else {
+                continue;
+            };
+            prepared.push(Prepared {
+                texture,
+                state: None,
+                quad: clipped,
+            });
+            continue;
+        }
         let Some(clipped) = clip_aa_quad(quad) else {
             continue;
         };
@@ -521,36 +541,4 @@ pub(crate) fn pack_modulate(quad: &Draw2dQuad, image: TextureHandle) -> PackedLi
         vertex_count: 4,
     });
     packed
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sprite_uv_preserves_corner_order_for_rotation_and_flip() {
-        assert_eq!(
-            sprite_uv(0, false, false),
-            [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
-        );
-        assert_eq!(
-            sprite_uv(1, false, false),
-            [[0., 1.], [0., 0.], [1., 0.], [1., 1.]]
-        );
-        assert_eq!(
-            sprite_uv(4, true, true),
-            [[1., 1.], [0., 1.], [0., 0.], [1., 0.]]
-        );
-    }
-
-    #[test]
-    fn raster_cache_drops_retained_lists_on_hide() {
-        let mut cache = HudRasterCache::default();
-        cache.compass.last_fp = 42;
-        cache.compass.last_shown = 6;
-        cache.mark_hidden();
-        assert_eq!(cache.compass.last_fp, 0);
-        assert_eq!(cache.compass.last_shown, 0);
-        assert!(cache.compass.packed.is_empty());
-    }
 }

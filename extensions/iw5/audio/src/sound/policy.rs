@@ -43,6 +43,7 @@ pub const POLICY: AudioFamily = AudioFamily {
     decoder: &PcmAudioDecoder,
     capture: |path, _| Box::new(super::Iw5SoundCapture::for_zone(path)),
     walk: super::load_sound_catalog_iw5,
+    common_walk_only: false,
     common_zones: &["code_post_gfx_mp", "common_mp", "localized_common_mp"],
     accept_partial_walk: true,
     finalize_catalog,

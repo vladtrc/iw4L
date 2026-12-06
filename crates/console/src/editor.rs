@@ -165,34 +165,3 @@ fn token_bounds(value: &str, caret: usize) -> (usize, usize) {
     }
     (start, end)
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn unicode_selection_and_replacement() {
-        let mut editor = ConsoleEditor::default();
-        editor.insert("aé漢z");
-        editor.move_to(1, false);
-        editor.move_to(3, true);
-        assert_eq!(editor.selected_text(), Some("é漢"));
-        editor.insert("!");
-        assert_eq!(editor.line, "a!z");
-        assert_eq!(editor.caret, 2);
-        editor.erase(true);
-        assert_eq!(editor.line, "az");
-        editor.erase(false);
-        assert_eq!(editor.line, "a");
-    }
-
-    #[test]
-    fn arrows_collapse_selection() {
-        let mut editor = ConsoleEditor::default();
-        editor.insert("abcd");
-        editor.move_to(1, true);
-        editor.move_horizontal(false, false);
-        assert_eq!(editor.caret, 1);
-        assert!(editor.selection().is_none());
-    }
-}

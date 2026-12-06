@@ -130,8 +130,12 @@ fn queue_match_clips(
     let identity = frame.launch_identity.as_deref();
     let mut set = MatchRequests::default();
     let mut aliases = 0usize;
-    for weapon in 1..=weapons.registry().len() as u32 {
-        aliases += request_weapon_aliases(clips, &bank.0, weapons.registry(), weapon, &mut set);
+    let prefetch_all_weapons = std::env::var_os("IW4L_PREFETCH_ALL_WEAPON_AUDIO")
+        .is_some_and(|v| v != "0" && v != "false");
+    if prefetch_all_weapons {
+        for weapon in 1..=weapons.registry().len() as u32 {
+            aliases += request_weapon_aliases(clips, &bank.0, weapons.registry(), weapon, &mut set);
+        }
     }
     for alias in movement_prepare_names() {
         aliases += 1;
@@ -154,11 +158,8 @@ fn queue_match_clips(
             Some(bank),
             identity,
         );
-        let voices = crate::match_voices::team_voice_aliases(
-            &bank.0,
-            allies.as_deref(),
-            axis.as_deref(),
-        );
+        let voices =
+            crate::match_voices::team_voice_aliases(&bank.0, allies.as_deref(), axis.as_deref());
         let native = teams.map(|state| &state.teams.0);
         audio.announcer_routes = crate::match_voices::AnnouncerRoutes::build(
             &bank.0,
@@ -313,7 +314,8 @@ fn poll_match_audio_ready(audio: &mut AudioState) {
         .match_clip_prep
         .total
         .saturating_sub(audio.match_clip_prep.required.len());
-    let decoded = prepared_sample_bytes().saturating_sub(audio.match_clip_prep.sample_bytes_at_queue);
+    let decoded =
+        prepared_sample_bytes().saturating_sub(audio.match_clip_prep.sample_bytes_at_queue);
     if let Some(stage) = audio.match_clip_prep.stage.as_ref() {
         stage.set_completed(done as u64);
         stage.set_bytes(decoded);

@@ -1,4 +1,7 @@
-use crate::anim::fpv_rig::PreparedFpvRig;
+use crate::anim::fpv_rig::{
+    FpvMaterialAdmission, FpvPlanKey, PreparedFpvComposition, PreparedFpvPlan, PreparedFpvRig,
+    compose_clip_tracks,
+};
 use asset_anim::XAnimCatalog;
 use asset_core::FamilyId;
 use asset_game::{FpvSideAssemblies, WeaponAnimations, WeaponFpvFacts, WeaponRegistry};
@@ -9,20 +12,160 @@ use render_scene::SmodelPassMaterial;
 use render_scene::TextureHandle;
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock, RwLock};
 
 type CamoMaterialSwaps = Vec<(u8, Result<Arc<HashMap<usize, SmodelPassMaterial>>, String>)>;
+type LazyRigKey = (usize, bool, Vec<Option<usize>>, Vec<Option<usize>>);
+
+struct LazyBuildCache<K, V>(RwLock<HashMap<K, Arc<OnceLock<V>>>>);
+
+impl<K: Eq + std::hash::Hash, V: Clone> LazyBuildCache<K, V> {
+    fn new() -> Self {
+        Self(RwLock::new(HashMap::new()))
+    }
+
+    fn get_or_build(&self, key: K, build: impl FnOnce() -> V) -> V {
+        let existing = self.0.read().unwrap().get(&key).cloned();
+        let cell =
+            existing.unwrap_or_else(|| self.0.write().unwrap().entry(key).or_default().clone());
+        cell.get_or_init(build).clone()
+    }
+}
+
+pub(super) struct FpvLazyRigBuilder {
+    pub(super) owner: FpvPreparationOwner,
+    pub(super) admission: FpvMaterialAdmission,
+    tracks: LazyBuildCache<(usize, usize), Option<Arc<[u16]>>>,
+    plans: LazyBuildCache<FpvPlanKey, Arc<PreparedFpvPlan>>,
+    rigs: LazyBuildCache<LazyRigKey, Arc<PreparedFpvRig>>,
+}
+
+impl FpvLazyRigBuilder {
+    pub(super) fn new(owner: FpvPreparationOwner, admission: FpvMaterialAdmission) -> Self {
+        Self {
+            owner,
+            admission,
+            tracks: LazyBuildCache::new(),
+            plans: LazyBuildCache::new(),
+            rigs: LazyBuildCache::new(),
+        }
+    }
+
+    fn clip_tracks(
+        &self,
+        composition: &PreparedFpvComposition,
+        orders: &[Option<usize>],
+        viewmodel: Option<&str>,
+    ) -> Vec<Option<Arc<[u16]>>> {
+        let registry = Arc::clone(&self.owner.weapons);
+        let assembly = composition.assembly();
+        let key = Arc::as_ptr(assembly) as usize;
+        orders
+            .iter()
+            .map(|order| {
+                let order = (*order)?;
+                self.tracks.get_or_build((key, order), || {
+                    let clip = self.owner.clips.clip_at(order)?;
+                    compose_clip_tracks(
+                        assembly,
+                        order,
+                        &clip,
+                        registry.fpv_tracks_for_viewmodel(viewmodel)?,
+                    )
+                })
+            })
+            .collect()
+    }
+
+    fn build_rig(
+        &self,
+        composition: &Arc<PreparedFpvComposition>,
+        dual: bool,
+        right: &[Option<usize>],
+        left: &[Option<usize>],
+        viewmodel: Option<&str>,
+    ) -> Arc<PreparedFpvRig> {
+        let key: LazyRigKey = (
+            Arc::as_ptr(composition) as usize,
+            dual,
+            right.to_vec(),
+            left.to_vec(),
+        );
+        self.rigs.get_or_build(key, || {
+            let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
+            let tracks = [
+                self.clip_tracks(composition, right, viewmodel),
+                self.clip_tracks(composition, left, viewmodel),
+            ];
+            let plan = self
+                .plans
+                .get_or_build(PreparedFpvRig::plan_key(composition, dual), || {
+                    Arc::new(PreparedFpvRig::build_plan(
+                        composition,
+                        dual,
+                        &self.admission,
+                    ))
+                });
+            Arc::new(PreparedFpvRig::build(
+                Arc::clone(composition),
+                plan,
+                tracks,
+                Arc::clone(&self.owner.meshes),
+                [right, left].map(|orders| {
+                    orders
+                        .iter()
+                        .map(|order| order.and_then(|order| self.owner.clips.clip_at(order)))
+                        .collect()
+                }),
+            ))
+        })
+    }
+}
 
 #[derive(Default)]
 pub struct FpvRigSet {
-    pub(super) bare: [Option<Arc<PreparedFpvRig>>; 2],
-    pub(super) rocket: [Option<Arc<PreparedFpvRig>>; 2],
-    pub(super) melee: [Option<Arc<PreparedFpvRig>>; 2],
-    pub(super) ads: [Option<Arc<PreparedFpvRig>>; 2],
-    pub(super) jammed: [Option<Arc<PreparedFpvRig>>; 2],
+    pub(super) builder: Option<Arc<FpvLazyRigBuilder>>,
+    pub(super) right_orders: Arc<[Option<usize>]>,
+    pub(super) left_orders: Arc<[Option<usize>]>,
+    pub(super) has_left: bool,
+    pub(super) viewmodel: Option<Arc<str>>,
+    pub(super) bare_comp: Option<Arc<PreparedFpvComposition>>,
+    pub(super) rocket_comp: Option<Arc<PreparedFpvComposition>>,
+    pub(super) melee_comp: Option<Arc<PreparedFpvComposition>>,
+    pub(super) ads_comp: Option<Arc<PreparedFpvComposition>>,
+    pub(super) jammed_comp: Option<Arc<PreparedFpvComposition>>,
+    pub(super) bare: [OnceLock<Arc<PreparedFpvRig>>; 2],
+    pub(super) rocket: [OnceLock<Arc<PreparedFpvRig>>; 2],
+    pub(super) melee: [OnceLock<Arc<PreparedFpvRig>>; 2],
+    pub(super) ads: [OnceLock<Arc<PreparedFpvRig>>; 2],
+    pub(super) jammed: [OnceLock<Arc<PreparedFpvRig>>; 2],
 }
 
 impl FpvRigSet {
+    fn resolve<'a>(
+        &self,
+        comp: Option<&Arc<PreparedFpvComposition>>,
+        cells: &'a [OnceLock<Arc<PreparedFpvRig>>; 2],
+        dual: bool,
+    ) -> Option<&'a Arc<PreparedFpvRig>> {
+        if dual && !self.has_left {
+            return None;
+        }
+        let comp = comp?;
+        let builder = self.builder.as_ref()?;
+        let hand = usize::from(dual);
+        Some(cells[hand].get_or_init(|| {
+            let left: &[Option<usize>] = if dual { &self.left_orders } else { &[] };
+            builder.build_rig(
+                comp,
+                dual,
+                &self.right_orders,
+                left,
+                self.viewmodel.as_deref(),
+            )
+        }))
+    }
+
     pub fn pick(
         &self,
         rocket: bool,
@@ -31,18 +174,19 @@ impl FpvRigSet {
         ads: bool,
         jammed: bool,
     ) -> Option<&Arc<PreparedFpvRig>> {
-        let hand = usize::from(dual);
-        if melee && let Some(rig) = &self.melee[hand] {
+        if melee && let Some(rig) = self.resolve(self.melee_comp.as_ref(), &self.melee, dual) {
             return Some(rig);
         }
-        if ads && let Some(rig) = &self.ads[hand] {
+        if ads && let Some(rig) = self.resolve(self.ads_comp.as_ref(), &self.ads, dual) {
             return Some(rig);
         }
-        match (rocket, &self.rocket[hand]) {
-            (true, Some(rig)) => Some(rig),
-            _ if jammed && let Some(rig) = &self.jammed[hand] => Some(rig),
-            _ => self.bare[hand].as_ref(),
+        if rocket && let Some(rig) = self.resolve(self.rocket_comp.as_ref(), &self.rocket, dual) {
+            return Some(rig);
         }
+        if jammed && let Some(rig) = self.resolve(self.jammed_comp.as_ref(), &self.jammed, dual) {
+            return Some(rig);
+        }
+        self.resolve(self.bare_comp.as_ref(), &self.bare, dual)
     }
 }
 

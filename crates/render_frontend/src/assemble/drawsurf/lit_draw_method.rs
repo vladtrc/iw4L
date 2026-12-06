@@ -1,4 +1,4 @@
-use super::setup::TechType;
+use super::TechType;
 
 #[derive(Clone, Debug, Default)]
 pub struct MapPrimaryLightTypes {

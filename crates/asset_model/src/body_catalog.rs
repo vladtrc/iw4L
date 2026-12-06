@@ -9,15 +9,6 @@ use crate::model_skel::{ModelSkel, capture_body_skel};
 use crate::soldiers::{SoldierKits, body_has_tp_attach_bones, is_body_model, soldier_kits};
 use asset_material::{MaterialCatalog, MaterialDefinitions};
 
-pub const BODY_SPINE_BONES: &[&str] = &[
-    "torso_stabilizer",
-    "pelvis",
-    "j_spinelower",
-    "j_spineupper",
-    "j_spine4",
-    "j_head",
-];
-
 #[derive(Clone, Debug)]
 pub struct BodyMeshEntry {
     pub skel: ModelSkel,
@@ -63,12 +54,6 @@ impl BodyMeshEntry {
 
     pub fn bone_count(&self) -> usize {
         self.skel.bones.len()
-    }
-
-    pub fn has_spine_chain(&self) -> bool {
-        BODY_SPINE_BONES
-            .iter()
-            .all(|want| self.skel.bone_names.iter().any(|n| n == want))
     }
 
     pub fn bone_names(&self) -> &[String] {
@@ -265,22 +250,6 @@ impl BodyMeshCatalog {
             ));
         }
         lines
-    }
-
-    pub fn kits_have_spine(&self) -> bool {
-        let kits = self.kits();
-        for kit in [kits.allies.as_ref(), kits.axis.as_ref()]
-            .into_iter()
-            .flatten()
-        {
-            let Some(body) = self.entries.get(&kit.body) else {
-                return false;
-            };
-            if !body.has_spine_chain() {
-                return false;
-            }
-        }
-        kits.allies.is_some() || kits.axis.is_some()
     }
 
     pub fn material_edge_census(&self) -> AssetEdgeCensus {

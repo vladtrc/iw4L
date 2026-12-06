@@ -53,18 +53,10 @@ impl UiLocalVars {
     }
 }
 
+#[derive(Default)]
 pub(crate) struct PlayerCardCache {
     slots: [PlayerCardData; PLAYER_CARD_SCRIPT_SLOT_COUNT],
     broadcast: Option<(hud_iw4::SplashSlot, String)>,
-}
-
-impl Default for PlayerCardCache {
-    fn default() -> Self {
-        Self {
-            broadcast: None,
-            slots: core::array::from_fn(|_| PlayerCardData::default()),
-        }
-    }
 }
 
 impl PlayerCardCache {
@@ -261,13 +253,12 @@ impl ExprHost for OpenMenuHost {
 }
 
 fn apply_card_slots(
-    slots: &frame::EventJournal<net::SvcCardSlotCmd>,
-    cursor: &mut frame::JournalCursor,
+    slots: &mut Vec<net::SvcCardSlotCmd>,
     cache: &mut PlayerCardCache,
     presented: &PresentedSnapshot,
     cg_time: i32,
 ) {
-    for cmd in slots.read(cursor) {
+    for cmd in slots.drain(..) {
         let data = presented
             .snapshot()
             .and_then(|s| s.meta.for_client(sim::ClientId(cmd.client)))
@@ -291,15 +282,14 @@ fn apply_card_slots(
 }
 
 fn apply_open_menus(
-    menus: &frame::EventJournal<net::SvcOpenMenuCmd>,
-    cursor: &mut frame::JournalCursor,
+    menus: &mut Vec<net::SvcOpenMenuCmd>,
     local_vars: &mut UiLocalVars,
     catalog: Option<&MenuCatalog>,
     exprs: &mut crate::expr_cache::MenuExprCache,
     ms: i32,
 ) {
     let host = OpenMenuHost { ms };
-    for cmd in menus.read(cursor) {
+    for cmd in menus.drain(..) {
         let Some(name) = script_menu_name(cmd.cs_index) else {
             continue;
         };
@@ -338,13 +328,11 @@ fn operand_int(value: &Operand) -> i32 {
 }
 
 pub(crate) struct PlayerCardMessages<'w> {
-    card_slots: &'w frame::EventJournal<net::SvcCardSlotCmd>,
-    card_slots_cursor: &'w mut frame::JournalCursor,
+    card_slots: &'w mut Vec<net::SvcCardSlotCmd>,
     splashes: &'w frame::EventJournal<net::SvcHudSplash>,
     splashes_cursor: &'w mut frame::JournalCursor,
-    open_menus: &'w frame::EventJournal<net::SvcOpenMenuCmd>,
-    open_menus_cursor: &'w mut frame::JournalCursor,
-    sound: &'w mut frame::UiQueue<frame::UiPlaySound>,
+    open_menus: &'w mut Vec<net::SvcOpenMenuCmd>,
+    sound: &'w mut Vec<frame::UiPlaySound>,
 }
 
 pub(crate) struct PlayerCardDisplay<'w> {
@@ -371,25 +359,23 @@ impl PlayerCardDisplay<'_> {
         presentation: net::LocalPresentation<'_>,
         view: Option<&frame::ViewSubject>,
     ) {
-        if !surface.is_ready() {
-            return;
-        }
         let now_ms = milliseconds() as i32;
         apply_card_slots(
             messages.card_slots,
-            messages.card_slots_cursor,
             cache,
             presentation.presented,
             self.cg_clock.time(),
         );
         apply_open_menus(
             messages.open_menus,
-            messages.open_menus_cursor,
             local_vars,
             self.catalog.map(|content| &content.menus),
             self.exprs,
             now_ms,
         );
+        if !surface.is_ready() {
+            return;
+        }
 
         for cmd in messages
             .splashes
@@ -434,7 +420,7 @@ impl PlayerCardDisplay<'_> {
                 hud_iw4::splash_replace_optional(description, cmd.optional),
             ));
             local_vars.set_int("callout_update_time", now_ms + 1500);
-            messages.sound.write(frame::UiPlaySoundValue {
+            messages.sound.push(frame::UiPlaySound {
                 alias: "mp_card_slide".into(),
             });
         }
@@ -624,7 +610,7 @@ impl PlayerCardDisplay<'_> {
 pub(crate) fn update_playercard(
     frame: &mut frame::FrameState,
     scene: &render_scene::RenderSceneState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
 ) {
@@ -633,12 +619,10 @@ pub(crate) fn update_playercard(
         .as_mut()
         .unwrap_or(&mut hud.frontend_local_vars.0);
     let messages = PlayerCardMessages {
-        card_slots: &net.svc_card_slots,
-        card_slots_cursor: &mut hud.playercard_slot_cursor,
+        card_slots: &mut net.svc_card_slots,
         splashes: &net.svc_hud_splashes,
         splashes_cursor: &mut hud.playercard_splash_cursor,
-        open_menus: &net.svc_open_menus,
-        open_menus_cursor: &mut hud.playercard_open_menu_cursor,
+        open_menus: &mut net.svc_open_menus,
         sound: &mut frame.ui_play_sound,
     };
     let mut display = PlayerCardDisplay {
@@ -655,7 +639,10 @@ pub(crate) fn update_playercard(
         &mut hud.player_card_cache,
         local_vars,
         messages,
-        net.local_presentation(),
+        net::LocalPresentation {
+            presented: &net.presented,
+            local: &net.local_present_client,
+        },
         Some(&frame.view_subject),
     );
 }

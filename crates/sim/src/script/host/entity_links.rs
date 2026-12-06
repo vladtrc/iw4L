@@ -1,9 +1,8 @@
 use super::args::{arg, int, optional, string};
 use super::entities::{EntityKind, Link};
 use super::natives::engine::entity_id;
-use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, Value};
 use crate::SimWorld as World;
+use crate::script::{Namespace, NativeRegistry, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -22,7 +21,9 @@ pub struct BlendToTag {
 }
 
 fn now(world: &World) -> i64 {
-    world.step_request.as_ref()
+    world
+        .step_request
+        .as_ref()
         .map_or(0, |r| i64::from(crate::level_time_ms(r.tick)))
 }
 
@@ -54,8 +55,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             return Err("entity already has linkTo enabled".into());
         }
         if !matches!(entity.kind, EntityKind::Map | EntityKind::Spawned)
-            || world
-                .mechanics.has_physics_body(id)
+            || world.mechanics.has_physics_body(id)
         {
             return Err(format!(
                 "entity '{}' does not support enableLinkTo",
@@ -63,7 +63,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             ));
         }
         world
-            .round_script.entities
+            .round_script
+            .entities
             .get_mut(&id)
             .unwrap()
             .link_enabled = true;
@@ -184,7 +185,8 @@ fn ordered(links: BTreeMap<u64, Link>) -> Vec<(u64, Link)> {
 
 pub(crate) fn advance(world: &mut World) {
     let links = world
-        .round_script.entities
+        .round_script
+        .entities
         .iter()
         .filter_map(|(&id, e)| Some((id, e.linked_to.clone()?)))
         .collect();
@@ -192,22 +194,14 @@ pub(crate) fn advance(world: &mut World) {
     let mut updated = BTreeSet::new();
     for (id, link) in ordered(links) {
         if !world.round_script.live(&link.parent) {
-            world
-                .round_script.entities
-                .get_mut(&id)
-                .unwrap()
-                .linked_to = None;
+            world.round_script.entities.get_mut(&id).unwrap().linked_to = None;
             continue;
         }
         if link.tag.is_some() && updated.contains(&link.parent) {
             super::presence::settle_collision(world);
         }
         let Some((base, parent_axis)) = super::presence::link_parent_pose(world, &link) else {
-            world
-                .round_script.entities
-                .get_mut(&id)
-                .unwrap()
-                .linked_to = None;
+            world.round_script.entities.get_mut(&id).unwrap().linked_to = None;
             continue;
         };
         let (local_axis, local_origin) = link.blend.as_ref().map_or_else(
@@ -223,8 +217,7 @@ pub(crate) fn advance(world: &mut World) {
         };
         let mut angles = math_iw4::axis_to_angles(axis);
         if link.blend.as_ref().is_some_and(|blend| blend.yaw_only)
-            && let Value::Vector(current) = world
-                .round_script.object_field(id, "angles")
+            && let Value::Vector(current) = world.round_script.object_field(id, "angles")
         {
             angles[0] = current[0];
             angles[2] = current[2];
@@ -263,7 +256,6 @@ fn constrained_origin(world: &mut World, id: u64, target: [f32; 3], slide: bool)
     let bounds = super::actors::spatial::ACTOR_BOUNDS;
     let (mins, maxs) = bounds.abs_bounds([0.; 3]);
     let mut trace = |start, end, mask, _| {
-        let frame = FrameWorld::from_world(world);
         let input = movement_iw4::GroundTraceInput {
             start,
             end,
@@ -271,9 +263,9 @@ fn constrained_origin(world: &mut World, id: u64, target: [f32; 3], slide: bool)
             maxs,
             tracemask: mask,
         };
-        let mut hit = frame.trace_world_hull_except(input, owner);
-        let content = frame.content();
-        frame.visit_players(|client, ps| {
+        let mut hit = world.trace_world_hull_except(input, owner);
+        let content = world.content();
+        world.visit_players(|client, ps| {
             let body = crate::entity_body::EntityBodyPose {
                 bounds: crate::EntityBodyBounds {
                     midpoint: [0., 0., 35.],

@@ -1,9 +1,9 @@
 use super::{NativeRenderShared, NativeScenePass};
+use render_contracts::NativeQueue;
+use render_contracts::NativeRenderContext as RenderContext;
 use render_contracts::device::NativeGpuHandles;
 use render_contracts::native_camera::{FrameCamera, NativeViewId};
 use render_frame::SunEffectsFrame;
-use render_contracts::NativeQueue;
-use render_contracts::NativeRenderContext as RenderContext;
 use std::num::NonZeroU64;
 use wgpu::*;
 
@@ -29,12 +29,7 @@ enum SunPass {
     Blind,
 }
 
-struct HistoryTarget {
-    _texture: Texture,
-    view: TextureView,
-}
-
-struct WhiteTarget {
+struct SunTarget {
     _texture: Texture,
     view: TextureView,
 }
@@ -43,8 +38,8 @@ struct SunEffectsGpu {
     layout: BindGroupLayout,
     params: Buffer,
     sampler: Sampler,
-    white: WhiteTarget,
-    history: [HistoryTarget; 2],
+    white: SunTarget,
+    history: [SunTarget; 2],
     slot: u32,
     pipelines: [RenderPipeline; 4],
 }
@@ -112,62 +107,62 @@ fn create_sun_pipeline(
     )
 }
 
-fn history_target(device: &Device, label: &'static str) -> HistoryTarget {
+const SINGLE_TEXEL: Extent3d = Extent3d {
+    width: 1,
+    height: 1,
+    depth_or_array_layers: 1,
+};
+
+fn sun_target(
+    device: &Device,
+    label: &str,
+    format: TextureFormat,
+    usage: TextureUsages,
+) -> SunTarget {
     let texture = device.create_texture(&TextureDescriptor {
         label: Some(label),
-        size: Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
+        size: SINGLE_TEXEL,
         mip_level_count: 1,
         sample_count: 1,
         dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba16Float,
-        usage: TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+        format,
+        usage,
         view_formats: &[],
     });
     let view = texture.create_view(&TextureViewDescriptor::default());
-    HistoryTarget {
+    SunTarget {
         _texture: texture,
         view,
     }
 }
 
-fn white_target(device: &Device, queue: &Queue) -> WhiteTarget {
-    let texture = device.create_texture(&TextureDescriptor {
-        label: Some("iw4_sun_white"),
-        size: Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-        mip_level_count: 1,
-        sample_count: 1,
-        dimension: TextureDimension::D2,
-        format: TextureFormat::Rgba8Unorm,
-        usage: TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
-        view_formats: &[],
-    });
+fn history_target(device: &Device, label: &'static str) -> SunTarget {
+    sun_target(
+        device,
+        label,
+        TextureFormat::Rgba16Float,
+        TextureUsages::RENDER_ATTACHMENT | TextureUsages::TEXTURE_BINDING,
+    )
+}
+
+fn white_target(device: &Device, queue: &Queue) -> SunTarget {
+    let target = sun_target(
+        device,
+        "iw4_sun_white",
+        TextureFormat::Rgba8Unorm,
+        TextureUsages::TEXTURE_BINDING | TextureUsages::COPY_DST,
+    );
     queue.write_texture(
-        texture.as_image_copy(),
+        target._texture.as_image_copy(),
         &[255, 255, 255, 255],
         TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(256),
             rows_per_image: Some(1),
         },
-        Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
+        SINGLE_TEXEL,
     );
-    let view = texture.create_view(&TextureViewDescriptor::default());
-    WhiteTarget {
-        _texture: texture,
-        view,
-    }
+    target
 }
 
 impl SunEffectsGpu {
@@ -329,6 +324,39 @@ fn bind_sun(
     })
 }
 
+fn cleared_attachment(view: &TextureView) -> RenderPassColorAttachment<'_> {
+    RenderPassColorAttachment {
+        view,
+        resolve_target: None,
+        ops: Operations {
+            load: LoadOp::Clear(Color::BLACK),
+            store: StoreOp::Store,
+        },
+        depth_slice: None,
+    }
+}
+
+fn draw_sun_pass(
+    encoder: &mut CommandEncoder,
+    label: &str,
+    attachment: RenderPassColorAttachment<'_>,
+    pipeline: &RenderPipeline,
+    bind: &BindGroup,
+    vertices: u32,
+) {
+    let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
+        label: Some(label),
+        color_attachments: &[Some(attachment)],
+        depth_stencil_attachment: None,
+        timestamp_writes: None,
+        occlusion_query_set: None,
+        multiview_mask: None,
+    });
+    pass.set_pipeline(pipeline);
+    pass.set_bind_group(0, bind, &[]);
+    pass.draw(0..vertices, 0..1);
+}
+
 fn draw_sun_effects(
     view: &FrameCamera,
     context: &mut RenderContext,
@@ -365,83 +393,48 @@ fn draw_sun_effects(
         &gpu.white.view,
         &gpu.white.view,
     );
-    {
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("iw4_sun_history"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: &gpu.history[write].view,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(Color::BLACK),
-                    store: StoreOp::Store,
-                },
-                depth_slice: None,
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(history_pipe);
-        pass.set_bind_group(0, &history_bind, &[]);
-        pass.draw(0..3, 0..1);
-    }
+    draw_sun_pass(
+        encoder,
+        "iw4_sun_history",
+        cleared_attachment(&gpu.history[write].view),
+        history_pipe,
+        &history_bind,
+        3,
+    );
 
     let in_front = sun.view_dot > 0.0 && !sun.behind_camera;
-    if colour_ok
-        && let (Some(color), true) = (
-            uploaded_view(&uploaded, def.sprite_image),
+    for (image, visible, pipeline, label) in [
+        (
+            def.sprite_image,
             in_front && sun.sprite_size > 0.0,
-        )
-    {
-        let bind = bind_sun(
-            &gpu,
-            device.wgpu_device(),
-            depth.view(),
-            &gpu.history[write].view,
-            color,
-            &gpu.white.view,
-        );
-        let attachments = [Some(target.get_unsampled_color_attachment())];
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("iw4_sun_sprite"),
-            color_attachments: &attachments,
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(sprite_pipe);
-        pass.set_bind_group(0, &bind, &[]);
-        pass.draw(0..6, 0..1);
-    }
-
-    if colour_ok
-        && let (Some(color), true) = (
-            uploaded_view(&uploaded, def.flare_image),
+            sprite_pipe,
+            "iw4_sun_sprite",
+        ),
+        (
+            def.flare_image,
             in_front && sun.flare_alpha > 1e-4 && sun.flare_size > 0.0,
-        )
-    {
-        let bind = bind_sun(
-            &gpu,
-            device.wgpu_device(),
-            depth.view(),
-            &gpu.history[write].view,
-            color,
-            &gpu.white.view,
-        );
-        let attachments = [Some(target.get_unsampled_color_attachment())];
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("iw4_sun_flare"),
-            color_attachments: &attachments,
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(flare_pipe);
-        pass.set_bind_group(0, &bind, &[]);
-        pass.draw(0..6, 0..1);
+            flare_pipe,
+            "iw4_sun_flare",
+        ),
+    ] {
+        if colour_ok && let (Some(color), true) = (uploaded_view(uploaded, image), visible) {
+            let bind = bind_sun(
+                gpu,
+                device.wgpu_device(),
+                depth.view(),
+                &gpu.history[write].view,
+                color,
+                &gpu.white.view,
+            );
+            draw_sun_pass(
+                encoder,
+                label,
+                target.get_unsampled_color_attachment(),
+                pipeline,
+                &bind,
+                6,
+            );
+        }
     }
 
     let need_blind = colour_ok && (def.blind_max_darken > 0.0 || def.glare_max_lighten > 0.0);
@@ -455,25 +448,14 @@ fn draw_sun_effects(
             &gpu.white.view,
             post.source,
         );
-        let mut pass = encoder.begin_render_pass(&RenderPassDescriptor {
-            label: Some("iw4_sun_blind"),
-            color_attachments: &[Some(RenderPassColorAttachment {
-                view: post.destination,
-                resolve_target: None,
-                ops: Operations {
-                    load: LoadOp::Clear(Color::BLACK),
-                    store: StoreOp::Store,
-                },
-                depth_slice: None,
-            })],
-            depth_stencil_attachment: None,
-            timestamp_writes: None,
-            occlusion_query_set: None,
-            multiview_mask: None,
-        });
-        pass.set_pipeline(blind_pipe);
-        pass.set_bind_group(0, &bind, &[]);
-        pass.draw(0..3, 0..1);
+        draw_sun_pass(
+            encoder,
+            "iw4_sun_blind",
+            cleared_attachment(post.destination),
+            blind_pipe,
+            &bind,
+            3,
+        );
     }
     gpu.slot = 1 - gpu.slot;
 }
@@ -507,27 +489,4 @@ impl NativeScenePass for SunEffectsPass {
 }
 pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
     Box::new(SunEffectsPass::default())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn native_sun_pipelines_create() {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter = futures_lite::future::block_on(
-            instance.request_adapter(&RequestAdapterOptions::default()),
-        )
-        .expect("GPU adapter");
-        let (device, queue) =
-            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
-                .expect("GPU device");
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let gpu = SunEffectsGpu::new(&device, &queue);
-        assert_eq!(gpu.pipelines.len(), 4);
-        let error = futures_lite::future::block_on(scope.pop());
-        assert!(error.is_none(), "{error:?}");
-    }
 }

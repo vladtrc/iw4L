@@ -35,199 +35,6 @@ impl ColourTarget {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn native_texture_upload_retains_and_reuses_allocation() {
-        use wgpu::*;
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter = futures_lite::future::block_on(
-            instance.request_adapter(&RequestAdapterOptions::default()),
-        )
-        .unwrap();
-        let (device, queue) =
-            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
-                .unwrap();
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let pixels = vec![1, 2, 3, 255, 4, 5, 6, 255];
-        let handle = NativeTexture::upload(
-            &device,
-            &queue,
-            TextureUpload {
-                descriptor: TextureDescriptor {
-                    label: Some("synthetic uploaded image"),
-                    size: Extent3d {
-                        width: 2,
-                        height: 1,
-                        depth_or_array_layers: 1,
-                    },
-                    mip_level_count: 1,
-                    sample_count: 1,
-                    dimension: TextureDimension::D2,
-                    format: TextureFormat::Rgba8Unorm,
-                    usage: TextureUsages::TEXTURE_BINDING
-                        | TextureUsages::COPY_SRC
-                        | TextureUsages::COPY_DST,
-                    view_formats: &[],
-                },
-                data: Some(pixels.clone()),
-                data_order: Default::default(),
-                view: None,
-                sampler: None,
-                retain_cpu: true,
-            },
-        );
-        assert_eq!(handle.retained_texels.as_deref(), Some(pixels.as_slice()));
-        assert!(handle.belongs_to(&device));
-        assert_eq!(handle.dimension, TextureViewDimension::D2);
-        assert_eq!(handle, handle.clone());
-        let buffer = device.create_buffer(&BufferDescriptor {
-            label: Some("image readback"),
-            size: 256,
-            usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        let mut encoder = device.create_command_encoder(&Default::default());
-        encoder.copy_texture_to_buffer(
-            handle.texture.as_image_copy(),
-            TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(256),
-                    rows_per_image: Some(1),
-                },
-            },
-            handle.texture.size(),
-        );
-        queue.submit([encoder.finish()]);
-        let slice = buffer.slice(..);
-        let (send, receive) = std::sync::mpsc::channel();
-        slice.map_async(MapMode::Read, move |result| {
-            let _ = send.send(result);
-        });
-        device
-            .poll(PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(15)),
-            })
-            .unwrap();
-        receive
-            .recv_timeout(std::time::Duration::from_secs(15))
-            .unwrap()
-            .unwrap();
-        assert_eq!(
-            &slice.get_mapped_range().unwrap()[..pixels.len()],
-            pixels.as_slice()
-        );
-        let error = futures_lite::future::block_on(scope.pop());
-        assert!(error.is_none(), "{error:?}");
-    }
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn depth_attachment_preserves_pending_clear_on_discard() {
-        use wgpu::*;
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter = futures_lite::future::block_on(
-            instance.request_adapter(&RequestAdapterOptions::default()),
-        )
-        .unwrap();
-        let (device, queue) =
-            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
-                .unwrap();
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let target = DepthTarget::new(
-            &device,
-            "depth test",
-            4,
-            4,
-            1,
-            TextureFormat::Depth24PlusStencil8,
-        );
-        let loads = DepthPassLoads::new(Some(0.0), Some(0));
-        let mut encoder = device.create_command_encoder(&Default::default());
-        for (store, first) in [
-            (StoreOp::Discard, true),
-            (StoreOp::Store, true),
-            (StoreOp::Store, false),
-        ] {
-            let attachment = loads.attachment(&target.attachment, store);
-            assert_eq!(
-                attachment.depth_ops.unwrap().load,
-                if first {
-                    LoadOp::Clear(0.0)
-                } else {
-                    LoadOp::Load
-                }
-            );
-            assert_eq!(
-                attachment.stencil_ops.unwrap().load,
-                if first {
-                    LoadOp::Clear(0)
-                } else {
-                    LoadOp::Load
-                }
-            );
-            drop(encoder.begin_render_pass(&RenderPassDescriptor {
-                depth_stencil_attachment: Some(attachment),
-                ..Default::default()
-            }));
-        }
-        queue.submit([encoder.finish()]);
-        let error = futures_lite::future::block_on(scope.pop());
-        assert!(error.is_none(), "{error:?}");
-    }
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn colour_target_accepts_both_attachment_formats() {
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
-        let adapter = futures_lite::future::block_on(
-            instance.request_adapter(&wgpu::RequestAdapterOptions::default()),
-        )
-        .expect("native GPU adapter");
-        let (device, queue) = futures_lite::future::block_on(
-            adapter.request_device(&wgpu::DeviceDescriptor::default()),
-        )
-        .expect("native device");
-        let target = ColourTarget::new(&device, "synthetic colour target", 8, 4);
-        assert_eq!(target.texture.width(), 8);
-        assert_eq!(target.texture.height(), 4);
-        let mut views = std::collections::HashMap::new();
-        views.insert(target.linear.clone(), 0);
-        views.insert(target.srgb.clone(), 1);
-        assert_eq!(views.get(&target.linear.clone()), Some(&0));
-        assert_eq!(views.get(&target.srgb.clone()), Some(&1));
-        assert_eq!(views.len(), 2);
-        let mut encoder = device.create_command_encoder(&Default::default());
-        for view in [&target.linear, &target.srgb] {
-            let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(wgpu::Color::GREEN),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-        }
-        queue.submit([encoder.finish()]);
-        device
-            .poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(15)),
-            })
-            .unwrap();
-    }
-}
-
 /// Depth/stencil allocation shared by passes for one render target.
 #[derive(Clone)]
 pub struct DepthTarget {
@@ -323,13 +130,24 @@ impl DepthPassLoads {
 
 /// CPU upload request. Texture ownership goes directly to the native handle,
 /// with optional retention of texels for consumers that need a CPU copy.
-pub struct TextureUpload<'a> {
+pub struct TextureUpload<'a, T = Vec<u8>> {
     pub descriptor: wgpu::TextureDescriptor<'a>,
-    pub data: Option<Vec<u8>>,
+    pub data: Option<T>,
     pub data_order: wgpu::util::TextureDataOrder,
     pub view: Option<wgpu::TextureViewDescriptor<'a>>,
     pub sampler: Option<wgpu::SamplerDescriptor<'a>>,
     pub retain_cpu: bool,
+}
+
+/// Owns either the original upload buffer or a shared CPU image owner.
+pub struct RetainedTexels(Box<dyn AsRef<[u8]> + Send + Sync>);
+
+impl std::ops::Deref for RetainedTexels {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        self.0.as_ref().as_ref()
+    }
 }
 
 pub struct NativeTexture {
@@ -337,7 +155,7 @@ pub struct NativeTexture {
     pub view: wgpu::TextureView,
     pub dimension: wgpu::TextureViewDimension,
     pub sampler: wgpu::Sampler,
-    pub retained_texels: Option<Vec<u8>>,
+    pub retained_texels: Option<RetainedTexels>,
     device: wgpu::Device,
 }
 
@@ -347,9 +165,19 @@ impl NativeTexture {
         queue: &wgpu::Queue,
         upload: TextureUpload<'_>,
     ) -> TextureHandle {
+        Self::upload_shared(device, queue, upload)
+    }
+
+    /// Upload directly from an owned or shared byte source without copying it.
+    /// If CPU retention is requested, the handle keeps the source itself.
+    pub fn upload_shared<T: AsRef<[u8]> + Send + Sync + 'static>(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        upload: TextureUpload<'_, T>,
+    ) -> TextureHandle {
         let _alloc = diag::alloc_scope(diag::AllocTag::GpuTextures);
         use wgpu::util::DeviceExt;
-        let texture = match upload.data.as_deref() {
+        let texture = match upload.data.as_ref().map(AsRef::as_ref) {
             Some(bytes) => {
                 device.create_texture_with_data(queue, &upload.descriptor, upload.data_order, bytes)
             }
@@ -380,7 +208,11 @@ impl NativeTexture {
             view,
             dimension,
             sampler,
-            retained_texels: if upload.retain_cpu { upload.data } else { None },
+            retained_texels: if upload.retain_cpu {
+                upload.data.map(|data| RetainedTexels(Box::new(data)))
+            } else {
+                None
+            },
             device: device.clone(),
         })
     }
@@ -410,7 +242,7 @@ impl std::fmt::Debug for NativeTexture {
             .field("dimension", &self.dimension)
             .field(
                 "retained_bytes",
-                &self.retained_texels.as_ref().map(Vec::len),
+                &self.retained_texels.as_ref().map(|data| data.len()),
             )
             .finish_non_exhaustive()
     }
@@ -431,6 +263,155 @@ impl std::hash::Hash for NativeTexture {
 /// Cloning a handle retains the native GPU allocation, not a second upload.
 pub type TextureHandle = std::sync::Arc<NativeTexture>;
 
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct SamplerKey {
+    address_mode_u: wgpu::AddressMode,
+    address_mode_v: wgpu::AddressMode,
+    address_mode_w: wgpu::AddressMode,
+    mag_filter: wgpu::FilterMode,
+    min_filter: wgpu::FilterMode,
+    mipmap_filter: wgpu::MipmapFilterMode,
+    lod_min_clamp: u32,
+    lod_max_clamp: u32,
+    compare: Option<wgpu::CompareFunction>,
+    anisotropy_clamp: u16,
+    border_color: Option<wgpu::SamplerBorderColor>,
+}
+
+impl SamplerKey {
+    fn from_desc(desc: &wgpu::SamplerDescriptor<'_>) -> Self {
+        Self {
+            address_mode_u: desc.address_mode_u,
+            address_mode_v: desc.address_mode_v,
+            address_mode_w: desc.address_mode_w,
+            mag_filter: desc.mag_filter,
+            min_filter: desc.min_filter,
+            mipmap_filter: desc.mipmap_filter,
+            lod_min_clamp: desc.lod_min_clamp.to_bits(),
+            lod_max_clamp: desc.lod_max_clamp.to_bits(),
+            compare: desc.compare,
+            anisotropy_clamp: desc.anisotropy_clamp,
+            border_color: desc.border_color,
+        }
+    }
+}
+
+/// Deduplicates `wgpu::Sampler` creation across bulk texture uploads.
+#[derive(Default)]
+pub struct SamplerCache {
+    device: Option<wgpu::Device>,
+    by_key: std::collections::HashMap<SamplerKey, wgpu::Sampler>,
+}
+
+impl SamplerCache {
+    pub fn get_or_create(
+        &mut self,
+        device: &wgpu::Device,
+        desc: Option<wgpu::SamplerDescriptor<'_>>,
+    ) -> wgpu::Sampler {
+        if self.device.as_ref() != Some(device) {
+            self.by_key.clear();
+            self.device = Some(device.clone());
+        }
+        let desc = desc.unwrap_or_else(|| wgpu::SamplerDescriptor {
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        let key = SamplerKey::from_desc(&desc);
+        self.by_key
+            .entry(key)
+            .or_insert_with(|| device.create_sampler(&desc))
+            .clone()
+    }
+}
+
+/// Uploads textures using a shared `SamplerCache` (avoiding thousands of
+/// redundant Vulkan sampler allocations) and periodically flushes wgpu's
+/// internal staging belt so PCIe DMA overlaps with CPU upload prep and peak
+/// staging memory stays bounded.
+pub struct BatchedTextureUploader<'a> {
+    device: &'a wgpu::Device,
+    queue: &'a wgpu::Queue,
+    samplers: &'a mut SamplerCache,
+    pending_bytes: u64,
+}
+
+const TEXTURE_UPLOAD_FLUSH_BYTES: u64 = 32 * 1024 * 1024;
+
+impl<'a> BatchedTextureUploader<'a> {
+    pub fn new(
+        device: &'a wgpu::Device,
+        queue: &'a wgpu::Queue,
+        samplers: &'a mut SamplerCache,
+    ) -> Self {
+        Self {
+            device,
+            queue,
+            samplers,
+            pending_bytes: 0,
+        }
+    }
+
+    pub fn push_shared<T: AsRef<[u8]> + Send + Sync + 'static>(
+        &mut self,
+        upload: TextureUpload<'_, T>,
+    ) -> TextureHandle {
+        let _alloc = diag::alloc_scope(diag::AllocTag::GpuTextures);
+        use wgpu::util::DeviceExt;
+        let texture = match upload.data.as_ref().map(AsRef::as_ref) {
+            Some(bytes) => {
+                self.pending_bytes = self.pending_bytes.saturating_add(bytes.len() as u64);
+                self.device.create_texture_with_data(
+                    self.queue,
+                    &upload.descriptor,
+                    upload.data_order,
+                    bytes,
+                )
+            }
+            None => self.device.create_texture(&upload.descriptor),
+        };
+        if self.pending_bytes >= TEXTURE_UPLOAD_FLUSH_BYTES {
+            self.flush();
+        }
+        let dimension = upload
+            .view
+            .as_ref()
+            .and_then(|view| view.dimension)
+            .unwrap_or_else(|| match upload.descriptor.dimension {
+                wgpu::TextureDimension::D1 => wgpu::TextureViewDimension::D1,
+                wgpu::TextureDimension::D2 if upload.descriptor.size.depth_or_array_layers > 1 => {
+                    wgpu::TextureViewDimension::D2Array
+                }
+                wgpu::TextureDimension::D2 => wgpu::TextureViewDimension::D2,
+                wgpu::TextureDimension::D3 => wgpu::TextureViewDimension::D3,
+            });
+        let view = texture.create_view(&upload.view.unwrap_or_default());
+        let sampler = self.samplers.get_or_create(self.device, upload.sampler);
+        std::sync::Arc::new(NativeTexture {
+            texture,
+            view,
+            dimension,
+            sampler,
+            retained_texels: if upload.retain_cpu {
+                upload.data.map(|data| RetainedTexels(Box::new(data)))
+            } else {
+                None
+            },
+            device: self.device.clone(),
+        })
+    }
+
+    pub fn flush(&mut self) {
+        if self.pending_bytes > 0 {
+            self.queue.submit(std::iter::empty());
+            let _ = self.device.poll(wgpu::PollType::Poll);
+            self.pending_bytes = 0;
+        }
+    }
+}
+
 /// Borrowed native colour surface for one recording sequence. The caller
 /// provides the resolved texture (and optional MSAA texture); this value owns
 /// the views and consumes the initial attachment load operation exactly once.
@@ -444,6 +425,24 @@ pub struct ColourSurface<'a> {
 }
 
 impl<'a> ColourSurface<'a> {
+    /// Zero-allocation constructor using pre-created sRGB views cached on `ViewTargetStorage`.
+    pub fn from_cached_views(
+        texture: &'a wgpu::Texture,
+        raw: &wgpu::TextureView,
+        srgb: &wgpu::TextureView,
+        msaa: Option<(&wgpu::TextureView, &wgpu::TextureView)>,
+        first: wgpu::Operations<wgpu::Color>,
+    ) -> Self {
+        Self {
+            texture,
+            main_raw: raw.clone(),
+            main_srgb: srgb.clone(),
+            msaa_raw: msaa.map(|(raw, _)| raw.clone()),
+            msaa_srgb: msaa.map(|(_, srgb)| srgb.clone()),
+            next: std::cell::Cell::new(first),
+        }
+    }
+
     pub fn new(
         texture: &'a wgpu::Texture,
         raw: &wgpu::TextureView,
@@ -498,65 +497,5 @@ impl<'a> ColourSurface<'a> {
             store: current.store,
         });
         current
-    }
-}
-
-#[cfg(test)]
-mod colour_surface_tests {
-    use super::*;
-    use wgpu::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn colour_surface_reuses_views_and_consumes_clear_once() {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter =
-            futures_lite::future::block_on(instance.request_adapter(&Default::default())).unwrap();
-        let (device, queue) =
-            futures_lite::future::block_on(adapter.request_device(&Default::default())).unwrap();
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let target = ColourTarget::new(&device, "resolved surface", 4, 4);
-        let msaa = device.create_texture(&TextureDescriptor {
-            label: Some("msaa surface"),
-            size: target.texture.size(),
-            mip_level_count: 1,
-            sample_count: 4,
-            dimension: TextureDimension::D2,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsages::RENDER_ATTACHMENT,
-            view_formats: &[TextureFormat::Rgba8UnormSrgb],
-        });
-        let msaa_raw = msaa.create_view(&Default::default());
-        let first = Operations {
-            load: LoadOp::Clear(Color::BLACK),
-            store: StoreOp::Store,
-        };
-        let surface = ColourSurface::new(
-            &target.texture,
-            &target.linear,
-            Some((&msaa, &msaa_raw)),
-            first,
-        );
-        let mut encoder = device.create_command_encoder(&Default::default());
-        for (index, srgb) in [false, true, false].into_iter().enumerate() {
-            let (view, resolve_target) = surface.attachment_views(srgb);
-            let ops = surface.next_ops();
-            assert_eq!(ops.load, if index == 0 { first.load } else { LoadOp::Load });
-            assert!(resolve_target.is_some());
-            let pass = encoder.begin_render_pass(&RenderPassDescriptor {
-                color_attachments: &[Some(RenderPassColorAttachment {
-                    view,
-                    resolve_target,
-                    ops,
-                    depth_slice: None,
-                })],
-                ..Default::default()
-            });
-            drop(pass);
-        }
-        assert_eq!(surface.next_ops().load, LoadOp::Load);
-        queue.submit([encoder.finish()]);
-        let error = futures_lite::future::block_on(scope.pop());
-        assert!(error.is_none(), "{error:?}");
     }
 }

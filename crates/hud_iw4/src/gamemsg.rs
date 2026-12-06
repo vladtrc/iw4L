@@ -25,12 +25,6 @@ pub const GAME_MSG_WIN0_TEXT_SCALE: f32 = 0.375;
 
 pub const GAME_MSG_WIN0_TEXT_STYLE: i32 = 3;
 
-#[allow(dead_code)]
-pub const GAME_MSG_WIN0_FONT_ENUM: i32 = 0;
-
-#[allow(dead_code)]
-pub const GAME_MSG_WIN0_TEXT_ALIGN: i32 = 0;
-
 pub const GAME_MSG_WIN0_MODE: i32 = 1;
 
 pub const KILLICON_BASE_SIZE: f32 = f32::from_bits(0x3fb33333);

@@ -1,7 +1,7 @@
-use frame::pose::WorldPose;
 use crate::draw2d::{Draw2dCmd, Draw2dList, Draw2dOp, Draw2dProvenance, tessellate_fonts};
 use crate::gpu_list::{HudTessPass, TessJob};
 use asset_game::MenuCatalog;
+use frame::pose::WorldPose;
 use glam::prelude::*;
 use hud_iw4::*;
 use net::FrameClock;
@@ -671,6 +671,7 @@ fn thermal_target_quads(
             },
             layer: 1,
             clip: None,
+            vector_glyph: None,
         });
     }
     quads
@@ -744,6 +745,7 @@ fn vehicle_target_quads(
             },
             layer: 1,
             clip: None,
+            vector_glyph: None,
         });
     }
     quads

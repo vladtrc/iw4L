@@ -3,8 +3,8 @@ use render_scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
 use std::time::Instant;
 
-use glam::prelude::*;
 use entity_iw4::EntityEventKind;
+use glam::prelude::*;
 
 use crate::adapters::anim::dyn_ent::xmodel_radius;
 use crate::adapters::anim::dyn_ent_phys::{DynEntPhysImpulse, DynEntPhysWorld};
@@ -189,7 +189,7 @@ pub(crate) fn rebuild_dyn_ent_wake_broadphase(
     let catalog = frontend
         .prepared_scene_models
         .as_ref()
-        .map(|prepared| &prepared.0);
+        .map(|prepared| prepared.0.as_ref());
     let instances = &scene.dyn_ents;
     let broadphase = &mut frontend.dyn_ent_wake_broadphase;
     broadphase.rebuild(instances.iter().map(|entry| {
@@ -455,7 +455,7 @@ impl DynEntTarget<'_> {
     fn apply_radius_hit(
         &mut self,
         blast: &DynEntBlast,
-        impulses: &mut frame::EventJournal<DynEntPhysImpulse>,
+        impulses: &mut Vec<DynEntPhysImpulse>,
     ) -> bool {
         let entity = self.entity;
         let inst = &mut *self.inst;
@@ -493,7 +493,7 @@ impl DynEntTarget<'_> {
                 dvars,
             )
         {
-            impulses.write(DynEntPhysImpulse { entity, impulse });
+            impulses.push(DynEntPhysImpulse { entity, impulse });
         }
         if !is_destroyable(inst.ty) {
             return false;
@@ -659,7 +659,7 @@ impl DynEntSegmentHit {
         end: Vec3,
         damage: i32,
         instances: &'a mut WorldDynEntStore,
-        impulses: &mut frame::EventJournal<DynEntPhysImpulse>,
+        impulses: &mut Vec<DynEntPhysImpulse>,
     ) -> Option<DynEntTarget<'a>> {
         let Self {
             entity,
@@ -672,7 +672,7 @@ impl DynEntSegmentHit {
             dir = pose - start;
         }
         if let Some(impulse) = bullet_impulse(dir, bullet_scale) {
-            impulses.write(DynEntPhysImpulse { entity, impulse });
+            impulses.push(DynEntPhysImpulse { entity, impulse });
         }
         let entry = instances.get_mut(entity)?;
         if !is_destroyable(entry.instance.ty) {
@@ -694,7 +694,7 @@ impl DynEntSegmentHit {
 
 pub(crate) fn hit_dyn_ents_from_pellets(
     scene: &mut render_scene::RenderSceneState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     anim: &mut render_anim::RenderAnimState,
     fx: &mut render_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
@@ -710,12 +710,9 @@ pub(crate) fn hit_dyn_ents_from_pellets(
     let catalog = frontend
         .prepared_scene_models
         .as_ref()
-        .map(|prepared| &prepared.0);
+        .map(|prepared| prepared.0.as_ref());
     let broadphase = &mut frontend.dyn_ent_wake_broadphase;
-    for hit in net
-        .accepted_impacts
-        .read(&mut frontend.dyn_ent_impacts_cursor)
-    {
+    for hit in net.accepted_impacts.drain(..) {
         let direct = closest_segment_hit(
             Vec3::from_array(hit.record.start),
             Vec3::from_array(hit.record.end),
@@ -816,7 +813,7 @@ pub fn on_entity_event_sound(
     let catalog = frontend
         .prepared_scene_models
         .as_ref()
-        .map(|prepared| &prepared.0);
+        .map(|prepared| prepared.0.as_ref());
     let broadphase = &mut frontend.dyn_ent_wake_broadphase;
 
     let weapons = assets.weapons.map(|weapons| weapons.bound());
@@ -851,7 +848,7 @@ pub(crate) fn wake_player_overlap(
     let catalog = frontend
         .prepared_scene_models
         .as_ref()
-        .map(|prepared| &prepared.0);
+        .map(|prepared| prepared.0.as_ref());
     let world = &anim.dyn_ent_phys_world;
     let impulses = &mut anim.dyn_ent_phys_impulses;
     for entry in scene.dyn_ents.iter() {
@@ -868,7 +865,7 @@ pub(crate) fn wake_player_overlap(
         if !aabb_sphere_overlap(mins, maxs, transform.translation, radius) {
             continue;
         }
-        impulses.write(DynEntPhysImpulse {
+        impulses.push(DynEntPhysImpulse {
             entity,
             impulse: vel * preset.mass,
         });
@@ -911,7 +908,7 @@ pub fn on_physics_sphere(
             GRENADE_EXPLODE_DVARS,
         ) {
             anim.dyn_ent_phys_impulses
-                .write(DynEntPhysImpulse { entity, impulse });
+                .push(DynEntPhysImpulse { entity, impulse });
         }
     }
 }
@@ -923,15 +920,11 @@ pub(crate) struct DynEntPresentationCheckpoint {
 
 fn reconstruct_dyn_ent_presentation(
     scene: &mut render_scene::RenderSceneState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     anim: &mut render_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
 ) {
-    let reset = net
-        .impact_reconstruction
-        .read(&mut frontend.dyn_ent_reconstruct_cursor)
-        .count()
-        != 0;
+    let reset = net.impact_reconstruction.drain(..).count() != 0;
     let checkpoint = &mut frontend.dyn_ent_presentation_checkpoint;
     let instances = &mut scene.dyn_ents;
     let physics = &mut anim.dyn_ent_phys_world;
@@ -968,7 +961,7 @@ pub(crate) fn run_wake_player_overlap(
 
 pub(crate) fn run_reconstruct_dyn_ent_presentation(
     scene: &mut render_scene::RenderSceneState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     anim: &mut render_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
 ) {
@@ -977,7 +970,7 @@ pub(crate) fn run_reconstruct_dyn_ent_presentation(
 
 pub(crate) fn run_broadphase_and_pellets(
     scene: &mut render_scene::RenderSceneState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     anim: &mut render_anim::RenderAnimState,
     fx: &mut render_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,

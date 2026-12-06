@@ -1,12 +1,12 @@
 pub(crate) mod waits;
 
 use super::args::{float, int, optional, string};
-use crate::script::{Namespace, NativeRegistry, Value};
 use crate::SimWorld as World;
+use crate::script::host::registry::{engine_fns, entity_methods};
+use crate::script::{NativeRegistry, Value};
 
 fn change(world: &mut World, args: &[Value], stop: bool, ac130: bool) -> Result<Value, String> {
-    let sp_ambient =
-        !ac130 && world.round_script.profile == asset_core::RuntimeProfile::Campaign;
+    let sp_ambient = !ac130 && world.round_script.profile == asset_core::RuntimeProfile::Campaign;
     if if stop {
         args.len() > 1
     } else {
@@ -37,7 +37,9 @@ fn change(world: &mut World, args: &[Value], stop: bool, ac130: bool) -> Result<
     if !duration.is_finite() || duration < 0.0 || f64::from(duration) > f64::from(i32::MAX) {
         return Err("ambient fade time must be finite, nonnegative and fit the level clock".into());
     }
-    let now = world.step_request.as_ref()
+    let now = world
+        .step_request
+        .as_ref()
         .map_or(0, |request| crate::level_time_ms(request.tick));
     let end = now
         .checked_add(duration as i32)
@@ -62,8 +64,7 @@ fn music_play(world: &mut World, args: &[Value]) -> Result<Value, String> {
     if alias.len() > 1023 {
         return Err("music alias exceeds 1023 bytes".into());
     }
-    crate::frame::FrameWorld::from_world(world)
-        .push_script_audio(crate::ScriptAudioCommand::MusicPlay(alias));
+    world.push_script_audio(crate::ScriptAudioCommand::MusicPlay(alias));
     Ok(Value::Undefined)
 }
 
@@ -76,11 +77,9 @@ fn music_stop(world: &mut World, args: &[Value]) -> Result<Value, String> {
     if !duration.is_finite() || duration < 0.0 || f64::from(duration) > f64::from(i32::MAX) {
         return Err("music fade must be finite, nonnegative and fit the audio clock".into());
     }
-    crate::frame::FrameWorld::from_world(world).push_script_audio(
-        crate::ScriptAudioCommand::MusicStop {
-            fade_ms: duration as i32,
-        },
-    );
+    world.push_script_audio(crate::ScriptAudioCommand::MusicStop {
+        fade_ms: duration as i32,
+    });
     Ok(Value::Undefined)
 }
 
@@ -96,12 +95,10 @@ fn sound_fade(world: &mut World, args: &[Value]) -> Result<Value, String> {
     {
         return Err("soundFade needs finite nonnegative volume and fade duration".into());
     }
-    crate::frame::FrameWorld::from_world(world).push_script_audio(
-        crate::ScriptAudioCommand::SoundFade {
-            volume,
-            fade_ms: duration as i32,
-        },
-    );
+    world.push_script_audio(crate::ScriptAudioCommand::SoundFade {
+        volume,
+        fade_ms: duration as i32,
+    });
     Ok(Value::Undefined)
 }
 
@@ -117,7 +114,7 @@ fn stop_entity_sounds(
         _ => [0.0; 3],
     };
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    crate::frame::FrameWorld::from_world(world).push_entity_event(
+    world.push_entity_event(
         tick,
         crate::EventAudience::All,
         entity_iw4::EntityEventKind::STOPSOUNDS,
@@ -162,12 +159,13 @@ fn channel_volumes(
     } else {
         let name = string(args, 1)?.to_ascii_lowercase();
         let precached = world
-            .match_script.precached
+            .match_script
+            .precached
             .keys()
             .any(|(kind, item)| *kind == "shellshock" && item.eq_ignore_ascii_case(&name));
         let volumes = if precached {
             Some(
-                crate::frame::FrameWorld::from_world(world)
+                world
                     .shock(&name)
                     .and_then(|shock| shock.sound.channel_volumes.clone())
                     .ok_or_else(|| format!("shellshock '{name}' has no channel volume profile"))?,
@@ -185,7 +183,7 @@ fn channel_volumes(
     if !command.valid() {
         return Err("invalid channel volume profile".into());
     }
-    crate::frame::FrameWorld::from_world(world).push_script_audio(command);
+    world.push_script_audio(command);
     Ok(Value::Undefined)
 }
 
@@ -229,7 +227,7 @@ fn reverb(
     if !command.valid() {
         return Err("reverb needs finite dry/wet levels and a bounded room name".into());
     }
-    crate::frame::FrameWorld::from_world(world).push_script_audio(command);
+    world.push_script_audio(command);
     Ok(Value::Undefined)
 }
 
@@ -331,9 +329,8 @@ fn eq(world: &mut World, receiver: &Value, args: &[Value], operation: u8) -> Res
     if commands.iter().any(|command| !command.valid()) {
         return Err("invalid EQ command".into());
     }
-    let mut frame = crate::frame::FrameWorld::from_world(world);
     for command in commands {
-        frame.push_script_audio(command);
+        world.push_script_audio(command);
     }
     Ok(Value::Undefined)
 }
@@ -342,8 +339,7 @@ fn entity_eq(world: &mut World, receiver: &Value, disabled: bool) -> Result<Valu
     let id = super::natives::engine::entity_id(world, receiver)?;
     let client = world.round_script.player_client(id);
     if let Some(client) = client {
-        let mut frame = crate::frame::FrameWorld::from_world(world);
-        let ps = frame
+        let ps = world
             .player_mut(crate::ClientId(client))
             .ok_or("player has no physical state")?;
         if disabled {
@@ -353,7 +349,8 @@ fn entity_eq(world: &mut World, receiver: &Value, disabled: bool) -> Result<Valu
         }
     } else {
         world
-            .round_script.entities
+            .round_script
+            .entities
             .get_mut(&id)
             .unwrap()
             .eq_disabled = disabled;
@@ -386,10 +383,8 @@ pub(crate) fn eq_disabled_entities(world: &World) -> Vec<u16> {
 }
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
-    registry.register(
-        Namespace::Function,
-        "soundsettimescalefactor",
-        |world, _, args| {
+    engine_fns!(registry, result;
+        "soundsettimescalefactor" set => |world, args| {
             if args.len() != 2 {
                 return Err("usage: SoundSetTimeScaleFactor(channel, factor)".into());
             }
@@ -400,95 +395,41 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             if !command.valid() {
                 return Err("sound timescale needs a channel and a finite factor in [0, 1]".into());
             }
-            crate::frame::FrameWorld::from_world(world).push_script_audio(command);
-            Ok(Value::Undefined)
+            world.push_script_audio(command);
         },
+        "soundresettimescale" set => |world, _| world.push_script_audio(crate::ScriptAudioCommand::ResetTimeScale),
     );
-    registry.register(Namespace::Function, "soundresettimescale", |world, _, _| {
-        crate::frame::FrameWorld::from_world(world)
-            .push_script_audio(crate::ScriptAudioCommand::ResetTimeScale);
-        Ok(Value::Undefined)
-    });
-    registry.register(
-        Namespace::Method,
-        "iswaitingonsound",
-        |world, receiver, _| {
-            let id = super::natives::engine::entity_id(world, receiver)?;
+    entity_methods!(registry, result;
+        "iswaitingonsound" => |world, receiver, _| @[id = super::natives::engine::entity_id] {
             Ok(Value::Int(i32::from(
-                world.round_script.entities[&id]
-                    .sound_wait
-                    .is_some(),
+                world.round_script.entities[&id].sound_wait.is_some(),
             )))
         },
-    );
-    registry.register(Namespace::Method, "eqoff", |world, receiver, _| {
-        entity_eq(world, receiver, true)
-    });
-    registry.register(Namespace::Method, "eqon", |world, receiver, _| {
-        entity_eq(world, receiver, false)
-    });
-    registry.register(Namespace::Method, "seteq", |world, receiver, args| {
-        eq(world, receiver, args, 0)
-    });
-    registry.register(Namespace::Method, "seteqbands", |world, receiver, args| {
-        eq(world, receiver, args, 1)
-    });
-    registry.register(
-        Namespace::Method,
-        "deactivateeq",
-        |world, receiver, args| eq(world, receiver, args, 2),
-    );
-    registry.register(Namespace::Method, "seteqlerp", |world, receiver, args| {
-        eq(world, receiver, args, 3)
-    });
-    registry.register(Namespace::Method, "setreverb", |world, receiver, args| {
-        reverb(world, receiver, args, false)
-    });
-    registry.register(
-        Namespace::Method,
-        "deactivatereverb",
-        |world, receiver, args| reverb(world, receiver, args, true),
-    );
-    registry.register(
-        Namespace::Method,
-        "setchannelvolumes",
-        |world, receiver, args| channel_volumes(world, receiver, args, false),
-    );
-    registry.register(
-        Namespace::Method,
-        "deactivatechannelvolumes",
-        |world, receiver, args| channel_volumes(world, receiver, args, true),
-    );
-    registry.register(
-        Namespace::Method,
-        "stopsoundchannel",
-        |world, receiver, args| {
+        "eqoff" => |world, receiver, _| entity_eq(world, receiver, true),
+        "eqon" => |world, receiver, _| entity_eq(world, receiver, false),
+        "seteq" => |world, receiver, args| eq(world, receiver, args, 0),
+        "seteqbands" => |world, receiver, args| eq(world, receiver, args, 1),
+        "deactivateeq" => |world, receiver, args| eq(world, receiver, args, 2),
+        "seteqlerp" => |world, receiver, args| eq(world, receiver, args, 3),
+        "setreverb" => |world, receiver, args| reverb(world, receiver, args, false),
+        "deactivatereverb" => |world, receiver, args| reverb(world, receiver, args, true),
+        "setchannelvolumes" => |world, receiver, args| channel_volumes(world, receiver, args, false),
+        "deactivatechannelvolumes" => |world, receiver, args| channel_volumes(world, receiver, args, true),
+        "stopsoundchannel" => |world, receiver, args| {
             let name = string(args, 0)?;
-            let channel = crate::frame::FrameWorld::from_world(world)
+            let channel = world
                 .script_sound_channel(&name)?
                 .ok_or_else(|| format!("unknown sound channel '{name}'"))?;
             stop_entity_sounds(world, receiver, Some(channel))
         },
+        "stopsounds" => |world, receiver, _| stop_entity_sounds(world, receiver, None),
     );
-    registry.register(Namespace::Method, "stopsounds", |world, receiver, _| {
-        stop_entity_sounds(world, receiver, None)
-    });
-    registry.register(Namespace::Function, "soundfade", |world, _, args| {
-        sound_fade(world, args)
-    });
-    registry.register(Namespace::Function, "musicplay", |world, _, args| {
-        music_play(world, args)
-    });
-    registry.register(Namespace::Function, "musicstop", |world, _, args| {
-        music_stop(world, args)
-    });
-    registry.register(Namespace::Function, "ambientplay", |world, _, args| {
-        change(world, args, false, false)
-    });
-    registry.register(Namespace::Function, "ambientstop", |world, _, args| {
-        change(world, args, true, false)
-    });
-    registry.register(Namespace::Function, "setac130ambience", |world, _, args| {
-        change(world, args, false, true)
-    });
+    engine_fns!(registry, result;
+        "soundfade" => |world, args| sound_fade(world, args),
+        "musicplay" => |world, args| music_play(world, args),
+        "musicstop" => |world, args| music_stop(world, args),
+        "ambientplay" => |world, args| change(world, args, false, false),
+        "ambientstop" => |world, args| change(world, args, true, false),
+        "setac130ambience" => |world, args| change(world, args, false, true),
+    );
 }

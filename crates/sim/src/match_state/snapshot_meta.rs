@@ -7,7 +7,7 @@ use super::client_view::{
     KillcamHud, LinkedWeaponView, LocationSelection, MenuCommand, RadarMode, RemoteMissile,
     ViewEffects,
 };
-use super::events::{EntityEventRecord, EventRecord, PelletFxRecord, SimEvent};
+use super::events::{EntityEventRecord, EventRecord, PelletFxRecord};
 use super::loadout::LoadoutSpec;
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -193,22 +193,8 @@ pub struct ItemPickupRecord {
 }
 
 impl SnapshotMeta {
-    pub fn player_dobj(&self, id: ClientId) -> Option<&PlayerDObjSnapshot> {
-        let row = self.player_dobjs.iter().find(|row| row.client == id)?;
-        (self.for_client(id)?.life_sequence == row.life_sequence
-            && self.generations.get(id.0 as usize) == Some(&row.generation))
-        .then_some(row)
-    }
-
     pub fn for_client(&self, id: ClientId) -> Option<&ClientSnapshotMeta> {
         self.clients.iter().find(|(c, _)| *c == id).map(|(_, m)| m)
-    }
-
-    pub fn events_for(&self, id: ClientId) -> impl Iterator<Item = &SimEvent> {
-        self.journal
-            .iter()
-            .filter(move |record| record.audience.projects_to(id))
-            .map(|record| &record.event)
     }
 
     pub fn script_dvars(&self, id: ClientId) -> ScriptDvars<'_> {

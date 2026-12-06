@@ -33,3 +33,6 @@ pub mod asset_graph {
 pub mod dobj {
     pub use xmodel_runtime::ModelPoseSrc;
 }
+
+mod native_capture;
+pub use native_capture::*;

@@ -186,7 +186,7 @@ fn walk_foreign_material_population(
         zone_ff,
         runtime_common,
         &mut report,
-        runtime_contracts::AssetFamilies::all_installed(),
+        frame::AssetFamilies::all_installed(),
     ) else {
         return (MaterialCatalog::default(), report);
     };
@@ -205,7 +205,7 @@ pub(super) fn resolve_foreign_material_donor(
     zone_ff: Option<&Path>,
     runtime_common: Option<&Path>,
     report: &mut Vec<String>,
-    enabled: runtime_contracts::AssetFamilies,
+    enabled: frame::AssetFamilies,
 ) -> Option<PathBuf> {
     crate::plan_common_material_donor(
         zone_ff?,
@@ -478,7 +478,7 @@ pub(super) struct SeededCommonPrep {
 pub(super) fn prepare_seeded_common(
     runtime: Option<&Path>,
     progress: &LoadProgress,
-    enabled: runtime_contracts::AssetFamilies,
+    enabled: frame::AssetFamilies,
 ) -> SeededCommonPrep {
     let mut prep = SeededCommonPrep {
         sources: Vec::new(),
@@ -642,7 +642,7 @@ pub(super) struct SupplementalCommonProducts {
 pub(super) fn walk_supplemental_common(
     runtime: Option<&Path>,
     progress: &LoadProgress,
-    enabled: runtime_contracts::AssetFamilies,
+    enabled: frame::AssetFamilies,
 ) -> SupplementalCommonProducts {
     let mut products = SupplementalCommonProducts {
         sources: Vec::new(),
@@ -877,15 +877,25 @@ pub(super) fn load_localized_strings_beside(
     stage: &asset_transport::progress::StageHandle,
     profile: asset_core::RuntimeProfile,
 ) -> LocalizeCatalog {
-    let mut catalog = LocalizeCatalog::default();
     let root = match games_root() {
         Ok(root) => root,
         Err(error) => {
             report.push(format!("localize gap: IW4L_GAMES unset ({error})"));
-            return catalog;
+            return LocalizeCatalog::default();
         }
     };
-    let runtime_language = find_runtime_common_mp(&root, zone_ff)
+    load_localized_strings_for_root(&root, zone_ff, report, stage, profile)
+}
+
+pub(super) fn load_localized_strings_for_root(
+    root: &asset_transport::GamesRoot,
+    zone_ff: &Path,
+    report: &mut Vec<String>,
+    stage: &StageHandle,
+    profile: asset_core::RuntimeProfile,
+) -> LocalizeCatalog {
+    let mut catalog = LocalizeCatalog::default();
+    let runtime_language = find_runtime_common_mp(root, zone_ff)
         .ok()
         .and_then(|zone| zone.path.parent()?.file_name()?.to_str().map(str::to_owned));
     let planned = if profile == asset_core::RuntimeProfile::Campaign {
@@ -903,7 +913,7 @@ pub(super) fn load_localized_strings_beside(
         }
         plan
     } else {
-        asset_game::plan_localization(&root, zone_ff, runtime_language.as_deref())
+        asset_game::plan_localization(root, zone_ff, runtime_language.as_deref())
     };
     report.extend(planned.report);
     let plan = planned.sources;

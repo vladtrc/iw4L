@@ -670,7 +670,7 @@ pub fn decode_reflection_probe_cubemap(source: &AuthoredImage) -> Result<Texture
         mipmap_filter: wgpu_types::MipmapFilterMode::Linear,
         ..Default::default()
     });
-    image.data = Some(data);
+    image.data = Some(data.into());
     Ok(image)
 }
 
@@ -727,24 +727,6 @@ pub fn sampler_from_iw4(
 
 fn expand_top_level(decoded: Result<DecodedMips, String>) -> Result<(u32, u32, Vec<u8>), String> {
     decoded.and_then(DecodedMips::into_top_level_rgba8)
-}
-
-pub fn decode_menu_background(games_root: &Path) -> Result<Option<(u32, u32, Vec<u8>)>, String> {
-    for main in ui_decode_mains(games_root) {
-        let index = IwdIndex::open(&main)?;
-        match index.decode("menu_mp_image").map(expand_top_level) {
-            Some(Ok(image)) => return Ok(Some(image)),
-            Some(Err(error)) => {
-                diag::info!(
-                    Zone,
-                    "menu: decode menu_mp_image from {}: {error}",
-                    main.display()
-                );
-            }
-            None => {}
-        }
-    }
-    Ok(None)
 }
 
 pub fn decode_zone_image_rgba(
@@ -931,12 +913,6 @@ static LAST_WORKING_SET: RwLock<ImageWorkingSet> = RwLock::new(ImageWorkingSet {
     fx_bytes: 0,
 });
 
-pub fn last_image_working_set() -> ImageWorkingSet {
-    *LAST_WORKING_SET
-        .read()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
 pub fn store_image_working_set(set: ImageWorkingSet) {
     *LAST_WORKING_SET
         .write()
@@ -1028,30 +1004,12 @@ pub fn iwd_entry_reads() -> (u64, u64) {
     asset_transport::iwd_entry_reads()
 }
 
-pub fn decode_iwi_texture(
-    bytes: &[u8],
-    sampler_state: u8,
-    is_normal: bool,
-    use_srgb_reads: bool,
-) -> Result<TextureData, String> {
-    let mips = decode_iwi_mips(bytes)?;
-    let wrap = WrapRecipe {
-        sampler_state,
-        is_normal,
-        alpha_test_color: false,
-        force_linear: false,
-        use_srgb_reads,
-    };
-    let data = mips.payload().to_vec();
-    Ok(wrap_mips(&mips, data, wrap))
-}
-
 pub fn decode_iwi_texture_native(
     bytes: &[u8],
     sampler_state: u8,
     use_srgb_reads: bool,
 ) -> Result<TextureData, String> {
-    let mips = decode_iwi_mips_with(bytes, true)?;
+    let mut mips = decode_iwi_mips_with(bytes, true)?;
     let wrap = WrapRecipe {
         sampler_state,
         is_normal: false,
@@ -1059,7 +1017,7 @@ pub fn decode_iwi_texture_native(
         force_linear: !use_srgb_reads,
         use_srgb_reads,
     };
-    let data = mips.payload().to_vec();
+    let data = mips.take_payload();
     Ok(wrap_mips(&mips, data, wrap))
 }
 
@@ -1095,7 +1053,7 @@ pub fn with_opaque_alpha(image: &TextureData) -> TextureData {
 }
 
 pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> TextureData {
-    let mips = DecodedMips::single(1, 1, rgba.to_vec());
+    let mut mips = DecodedMips::single(1, 1, rgba.to_vec());
     let wrap = WrapRecipe {
         sampler_state: 0,
         is_normal: false,
@@ -1103,7 +1061,8 @@ pub fn solid_texture(rgba: [u8; 4], srgb: bool) -> TextureData {
         force_linear: !srgb,
         use_srgb_reads: srgb,
     };
-    wrap_mips(&mips, rgba.to_vec(), wrap)
+    let data = mips.take_payload();
+    wrap_mips(&mips, data, wrap)
 }
 
 pub fn decoded_image_top_level_rgba8(image: &TextureData) -> Result<(u32, u32, Vec<u8>), String> {
@@ -1141,11 +1100,6 @@ pub fn decode_texture_top_level_rgba8(
     Ok((width, height, pixels))
 }
 
-pub fn lit_color(albedo_rgb: [f32; 3], lighting: [f32; 3]) -> [f32; 3] {
-    let albedo = lighting_iw4::lit_albedo(albedo_rgb, [1.0, 1.0, 1.0]);
-    lighting_iw4::lit_fragment_color(albedo, lighting, [0.0, 0.0, 0.0])
-}
-
 pub fn decode_iwi_cubemap_native(bytes: &[u8], srgb: bool) -> Result<TextureData, String> {
     let (size, faces) = decode_iwi_cubemap(bytes)?;
     Ok(pack_material_cubemap(size, &faces, srgb))
@@ -1158,34 +1112,6 @@ pub fn decode_dxt5nm_xy(rgba: [f32; 4]) -> [f32; 2] {
     [
         rgba[3] * NORMAL_DECODE_SCALE[0] + NORMAL_DECODE_BIAS[0],
         rgba[1] * NORMAL_DECODE_SCALE[1] + NORMAL_DECODE_BIAS[1],
-    ]
-}
-
-pub fn lightmap_bake(
-    page0_rgb: [f32; 3],
-    page1_rgb: [f32; 3],
-    lm_dir: [f32; 2],
-    n_ts: [f32; 2],
-) -> [f32; 3] {
-    let inv_n = (n_ts[0] * n_ts[0] + n_ts[1] * n_ts[1] + 1.0).sqrt().recip();
-    let inv_l = (lm_dir[0] * lm_dir[0] + lm_dir[1] * lm_dir[1] + 1.0)
-        .sqrt()
-        .recip();
-    let bake_ndotl =
-        ((lm_dir[0] * n_ts[0] + lm_dir[1] * n_ts[1] + 1.0) * inv_l * inv_n).clamp(0.0, 1.0);
-    [
-        {
-            let v = page0_rgb[0] * inv_n + page1_rgb[0] * bake_ndotl;
-            v * v
-        },
-        {
-            let v = page0_rgb[1] * inv_n + page1_rgb[1] * bake_ndotl;
-            v * v
-        },
-        {
-            let v = page0_rgb[2] * inv_n + page1_rgb[2] * bake_ndotl;
-            v * v
-        },
     ]
 }
 
@@ -1257,42 +1183,6 @@ impl Drop for DecodedImageBatch {
             self.queued = false;
             UNAPPLIED_BATCHES.fetch_sub(1, Ordering::Relaxed);
         }
-    }
-}
-
-#[derive(Default)]
-pub struct PayloadRetention {
-    held: HashMap<usize, Arc<PreparedPayload>>,
-    bytes: u64,
-}
-
-impl PayloadRetention {
-    pub fn keep(&mut self, batch: &DecodedImageBatch) -> u64 {
-        let mut added = 0;
-        for image in &batch.decoded {
-            let key = Arc::as_ptr(&image.payload) as usize;
-            if let std::collections::hash_map::Entry::Vacant(slot) = self.held.entry(key) {
-                added += image.payload.bytes();
-                slot.insert(Arc::clone(&image.payload));
-            }
-        }
-        self.bytes += added;
-        RETAINED_PAYLOAD_BYTES.fetch_add(added, Ordering::Relaxed);
-        added
-    }
-
-    pub fn bytes(&self) -> u64 {
-        self.bytes
-    }
-
-    pub fn payloads(&self) -> usize {
-        self.held.len()
-    }
-}
-
-impl Drop for PayloadRetention {
-    fn drop(&mut self) {
-        RETAINED_PAYLOAD_BYTES.fetch_sub(self.bytes, Ordering::Relaxed);
     }
 }
 
@@ -1393,8 +1283,6 @@ impl ImageMergeCensus {
     }
 }
 
-static RETAINED_PAYLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
-
 /// Decoded payload bytes resident right now: every prepared buffer alive in
 /// the process, each counted once whoever is pointing at it.
 ///
@@ -1419,7 +1307,7 @@ static RETAINED_PAYLOAD_BYTES: AtomicU64 = AtomicU64::new(0);
 /// queued results, and a batch that has been applied still holds nothing
 /// while its payloads stay alive for whoever else asked.
 fn gated_payload_bytes() -> u64 {
-    resident_payload_bytes().saturating_sub(RETAINED_PAYLOAD_BYTES.load(Ordering::Relaxed))
+    resident_payload_bytes()
 }
 
 /// Plans that finished and whose results nobody has applied yet. It is the
@@ -1452,11 +1340,6 @@ pub fn decode_budget_bytes() -> u64 {
         };
         mib.saturating_mul(1024 * 1024)
     })
-}
-
-/// Decoded payload bytes resident right now, each distinct buffer once.
-pub fn unapplied_decoded_bytes() -> u64 {
-    resident_payload_bytes()
 }
 
 /// Block until the unapplied bytes are under the ceiling, or until this is the
@@ -1727,32 +1610,6 @@ impl ImageDemandPlan {
 }
 
 impl DecodedImageBatch {
-    #[must_use]
-    pub fn into_kept(mut self) -> Self {
-        if self.queued {
-            self.queued = false;
-            UNAPPLIED_BATCHES.fetch_sub(1, Ordering::Relaxed);
-        }
-        self
-    }
-
-    pub fn share(&self) -> Self {
-        let served = self.decoded.iter().map(|image| image.payload.bytes()).sum();
-        Self {
-            plan: self.plan,
-            decoded: self.decoded.clone(),
-            stats: self.stats.clone(),
-            queued: false,
-            newly_prepared_bytes: 0,
-            reused_bytes: served,
-            reused_variants: self.decoded.len(),
-            claimed_rows: self.claimed_rows,
-            canonical_variants: self.canonical_variants,
-            pruned_variants: self.pruned_variants,
-            pruned_rows: self.pruned_rows,
-        }
-    }
-
     /// Hand the decoded images to the merged catalog and say what happened.
     ///
     /// A claimed row does not always survive the merge: another source can

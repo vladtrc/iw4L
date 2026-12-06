@@ -18,7 +18,6 @@ asset_model.workspace = true
 asset_world.workspace = true
 assets.workspace = true
 xmodel_runtime.workspace = true
-diag.workspace = true
 dpvs_iw4.workspace = true
 fx_iw4.workspace = true
 hud_iw4.workspace = true

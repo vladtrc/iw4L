@@ -74,8 +74,15 @@ fn append_scene_lifetimes(
         dyn_plan.owners()
     ));
     for draw in dyn_plan.draws() {
-        out.push_str(&format!("dyn_ent_draw owner={} world={} origin={:?} surface={} material={} refusal={:?}\n",
-            draw.object_id,sim::world_graph::world_at(draw.world_from_local.w_axis.truncate().to_array()),draw.world_from_local.w_axis,draw.surface,draw.material,draw.colour_refusal));
+        out.push_str(&format!(
+            "dyn_ent_draw owner={} world={} origin={:?} surface={} material={} refusal={:?}\n",
+            draw.object_id,
+            sim::world_graph::world_at(draw.world_from_local.w_axis.truncate().to_array()),
+            draw.world_from_local.w_axis,
+            draw.surface,
+            draw.material,
+            draw.colour_refusal
+        ));
     }
     out.push_str("\n[viewmodel]\n");
     out.push_str("\n[script_model_instances]\n");
@@ -213,7 +220,9 @@ pub(crate) fn route_state_dump_commands(
             scene.device(),
             Some(&frontend.render_frame_products),
         ));
-        append_scene_lifetimes(&mut extra, frame, net, audio, scene, anim, frontend, session);
+        append_scene_lifetimes(
+            &mut extra, frame, net, audio, scene, anim, frontend, session,
+        );
         append_browser_dump(&mut extra, frame, net);
         match write_state_dump(frame, net, &name, Some(&extra)) {
             Ok(path) => echo.write(format!("dump: wrote {}", path.display())),
@@ -691,9 +700,9 @@ pub(super) fn portal_dump_section(
             "smodel_index_upload {}\n",
             serde_json::json!({
                 "scene_owner": scene.products_id,
-                "uploaded_owner": timings.smodel_index_owner,
-                "revision": timings.smodel_index_revision,
-                "words": timings.smodel_index_words,
+                "uploaded_owner": timings.colour_frame.smodel_index_owner,
+                "revision": timings.colour_frame.smodel_index_revision,
+                "words": timings.colour_frame.smodel_index_words,
             })
         ));
     }

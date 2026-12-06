@@ -3,8 +3,8 @@ use super::{
     entities::EntityKind,
     natives::engine::entity_id,
 };
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
 use crate::SimWorld as World;
+use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
 use std::sync::Arc;
 use xmodel_runtime::{
     XAnimNodeId, XAnimNodeKind, XAnimSyncTree, XAnimTreeDefinition, XAnimTreeRuntime,
@@ -123,7 +123,8 @@ fn receiver(world: &World, value: &Value) -> Result<u64, String> {
 }
 fn animator(world: &World, id: u64) -> Result<&Animator, String> {
     world
-        .round_script.animators
+        .round_script
+        .animators
         .get(&id)
         .ok_or_else(|| "entity has no animation tree".into())
 }
@@ -444,10 +445,9 @@ fn publish_trees(world: &mut World, changed_actors_only: bool) {
     if trees.is_empty() {
         return;
     }
-    let mut frame = crate::frame::FrameWorld::from_world(world);
     let mut applied = Vec::new();
     for (id, presence, tree) in trees {
-        if let Some(dobj) = frame
+        if let Some(dobj) = world
             .collision_owner_mut(presence)
             .and_then(|row| row.dobj.as_mut())
         {
@@ -539,7 +539,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             runtime.entities[&id].presence
         };
         if let Some(presence) = presence
-            && let Some(dobj) = crate::frame::FrameWorld::from_world(world)
+            && let Some(dobj) = world
                 .collision_owner_mut(presence)
                 .and_then(|row| row.dobj.as_mut())
         {

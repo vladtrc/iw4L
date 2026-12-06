@@ -55,8 +55,10 @@ pub use products::{
     SpotShadowFrameSlot, publish_rows,
 };
 pub use retained::{
-    BspCameraLane, LightAttenuationBind, RENDER_FX_DEPTH_HACK, RetainedDrawItem, RetainedDrawKind,
-    XMODEL_OBJECT_ID_VIEWMODEL, host_viewmodel_render_fx_flags,
+    BspCameraLane, DEPTH_RANGE_BAND, GFX_DEPTH_RANGE_FULL, GFX_DEPTH_RANGE_SCENE,
+    GFX_DEPTH_RANGE_VIEWMODEL, LightAttenuationBind, RENDER_FX_DEPTH_HACK, RetainedDrawItem,
+    RetainedDrawKind, XMODEL_OBJECT_ID_VIEWMODEL, d3d_depth_range, depth_range_type_for_draw,
+    depth_range_type_from_hack_flags, host_viewmodel_render_fx_flags, reverse_z_viewport_depth,
 };
 pub use sun_effects::{SunEffectsDef, SunEffectsFrame, angular_lerp};
 pub use sun_shadow::{
@@ -70,3 +72,12 @@ mod portal_entity;
 pub mod portal_occlusion;
 pub use portal_entity::{PortalEntityAperture, PortalEntityInstance};
 pub use texture_bind::TextureBindIdentity;
+
+/// Decoded geometry and its debug textures are only needed by the diagnostic renderer.
+pub fn geometry_diagnostic_enabled() -> bool {
+    static ENABLED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        std::env::var_os("IW4L_GEOMETRY_DIAGNOSTIC").is_some()
+            && std::env::var_os("IW4L_NO_DIAGNOSTIC").is_none()
+    })
+}

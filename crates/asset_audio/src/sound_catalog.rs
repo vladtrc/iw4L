@@ -31,8 +31,6 @@ pub use asset_iw4::{advance_lcg, lerp_range, pick_weighted_variant_index, unit_r
 
 pub type LoadedSoundEdge = crate::asset_graph::AssetEdge<crate::asset_graph::LoadedSoundSpace>;
 
-pub type LoadedSoundEdgeReason = AssetEdgeReason;
-
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SoundAliasKey {
     pub namespace: FamilyId,
@@ -152,11 +150,6 @@ impl SoundCatalog {
         self.resolve_curve_knots();
         self.resolve_ent_channels();
         self.publish();
-    }
-
-    pub fn absorb_missing_aliases(&mut self, other: SoundCatalog) {
-        self.absorb_missing_aliases_unresolved(other);
-        self.finalize();
     }
 
     pub fn absorb_missing_aliases_unresolved(&mut self, mut other: SoundCatalog) {
@@ -419,29 +412,6 @@ impl SoundCatalog {
         census
     }
 
-    pub fn loaded_unresolved_hints(&self) -> Vec<&str> {
-        self.sounds
-            .iter()
-            .filter(|sound| sound.aliases.iter().any(|row| row.loaded.is_unresolved()))
-            .map(|sound| sound.name.as_str())
-            .collect()
-    }
-
-    pub fn loaded_unresolved_reason_counts(&self) -> (usize, usize) {
-        let mut temp = 0;
-        let mut miss = 0;
-        for sound in &self.sounds {
-            for row in &sound.aliases {
-                match row.loaded {
-                    AssetEdge::Unresolved(AssetEdgeReason::TempFieldNotAliasable) => temp += 1,
-                    AssetEdge::Unresolved(AssetEdgeReason::CatalogMiss) => miss += 1,
-                    _ => {}
-                }
-            }
-        }
-        (temp, miss)
-    }
-
     pub fn pcm_at(&self, index: usize) -> Option<&LoadedSoundPcm> {
         self.loaded.get(index)
     }
@@ -580,13 +550,6 @@ impl SoundCatalog {
 
     pub fn namespace_of_alias(&self, index: usize) -> Option<FamilyId> {
         self.sounds.get(index).map(|s| ns_of(s.game))
-    }
-
-    pub fn zone_of_alias(&self, index: usize) -> ZoneOwner {
-        self.sounds
-            .get(index)
-            .map(|s| s.zone)
-            .unwrap_or(asset_core::ZoneOwner::UNKNOWN)
     }
 
     fn loaded_name_for_offset(&self, s: &ZoneStream<'_>, p: Ptr) -> Option<String> {
@@ -802,30 +765,6 @@ impl SoundCatalog {
     fn offset_deref_kind(s: &ZoneStream<'_>, p: Ptr) -> Option<&'static str> {
         let v = s.u32_at(p, 0).ok()?;
         zone_ptr_kind(Some(ZonePtr::decode(v)))
-    }
-
-    pub fn pcm_for_variant(
-        &self,
-        ns: FamilyId,
-        alias: &str,
-        variant: usize,
-    ) -> Option<&LoadedSoundPcm> {
-        let sound = self.sound_in(ns, alias)?;
-        let row = sound.aliases.get(variant)?;
-        row.loaded
-            .bound_index()
-            .and_then(|index| self.pcm_at(index))
-    }
-
-    pub fn streamed_for_variant(
-        &self,
-        ns: FamilyId,
-        alias: &str,
-        variant: usize,
-    ) -> Option<(FamilyId, String, String)> {
-        let sound = self.sound_in(ns, alias)?;
-        let row = sound.aliases.get(variant)?;
-        self.streamed_from_row(ns, row)
     }
 
     pub fn streamed_for_variant_at(

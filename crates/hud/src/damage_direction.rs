@@ -205,6 +205,7 @@ impl DamageDirectionDisplay<'_> {
                 },
                 layer: 0,
                 clip: None,
+                vector_glyph: None,
             });
         }
         self.pass.damage_direction = TessJob::Quads(quads);

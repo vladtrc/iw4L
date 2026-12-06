@@ -2,7 +2,6 @@ use super::super::args::{int, optional, vector};
 use super::super::natives::engine::{collider_entity, entity_trace, trace_ignore};
 use super::*;
 use crate::bullet_collision::{MASK_SHOT, TraceOutcome};
-use crate::frame::FrameWorld;
 
 #[derive(Clone, Debug)]
 pub(crate) struct ShotCheck {
@@ -18,17 +17,12 @@ pub(crate) struct SightAccuracy {
 }
 
 fn update_player_sight_accuracy(world: &mut World, id: u64) -> Result<(), String> {
-    let target = targeting::enemy(world, id).filter(|target| {
-        world
-            .round_script.player_client(*target)
-            .is_some()
-    });
+    let target = targeting::enemy(world, id)
+        .filter(|target| world.round_script.player_client(*target).is_some());
     let sampled = if let Some(target) = target {
         let (eye, _) = perception::eye(world, target)?;
-        let client = world
-            .round_script.player_client(target)
-            .unwrap();
-        let origin = FrameWorld::from_world(world)
+        let client = world.round_script.player_client(target).unwrap();
+        let origin = world
             .player(crate::ClientId(client))
             .ok_or("sight player has no physical state")?
             .origin;
@@ -59,7 +53,8 @@ fn update_player_sight_accuracy(world: &mut World, id: u64) -> Result<(), String
         None
     };
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&id)
         .unwrap()
         .sight_accuracy = sampled;
@@ -101,7 +96,7 @@ pub(super) fn stationary_behavior(world: &mut World, id: u64) -> Option<scripted
             .get(&target)
             .is_some_and(|actor| !actor.alive)
         || runtime.player_client(target).is_some_and(|client| {
-            crate::frame::FrameWorld::from_world(world)
+            world
                 .player(crate::ClientId(client))
                 .is_none_or(|player| player.pm_type >= 2)
         })
@@ -113,11 +108,7 @@ pub(super) fn stationary_behavior(world: &mut World, id: u64) -> Option<scripted
 
 pub(super) fn muzzle(world: &mut World, id: u64) -> Option<([f32; 3], [[f32; 3]; 3])> {
     let silenced = weapon(world, id)
-        .and_then(|weapon| {
-            FrameWorld::from_world(world)
-                .combat_facts_for(weapon)
-                .map(|facts| facts.silenced)
-        })
+        .and_then(|weapon| world.combat_facts_for(weapon).map(|facts| facts.silenced))
         .unwrap_or(false);
     if silenced
         && let Some(pose) = super::super::presence::tag_world(world, id, "tag_flash_silenced")
@@ -128,12 +119,10 @@ pub(super) fn muzzle(world: &mut World, id: u64) -> Option<([f32; 3], [[f32; 3];
 }
 
 pub(super) fn weapon(world: &mut World, id: u64) -> Option<u32> {
-    let Value::String(name) = world
-        .round_script.object_field(id, "weapon")
-    else {
+    let Value::String(name) = world.round_script.object_field(id, "weapon") else {
         return None;
     };
-    crate::script_player::weapon_named(&FrameWorld::from_world(world), &name)
+    crate::script_player::weapon_named(&world, &name)
         .ok()
         .filter(|weapon| *weapon != 0)
 }
@@ -210,12 +199,12 @@ fn node_sight_points(node: &asset_core::PathNode, eye_height: f32) -> Vec<[f32; 
     points
 }
 fn can_attack_enemy_node(world: &mut World, id: u64) -> Result<bool, String> {
-    let Some(target) = targeting::enemy(world, id)
-        .filter(|t| world.round_script.sentients.contains_key(t))
+    let Some(target) =
+        targeting::enemy(world, id).filter(|t| world.round_script.sentients.contains_key(t))
     else {
         return Ok(false);
     };
-    if !FrameWorld::from_world(world).collision_complete() {
+    if !world.collision_complete() {
         return Err("node visibility requires retained collision geometry".into());
     }
     let Some(from) = super::super::sentients::nearest::query(world, id)? else {
@@ -293,7 +282,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             return Ok(Value::Undefined);
         }
         let weapon = weapon(world, id).ok_or("actor has no registered weapon")?;
-        let facts = FrameWorld::from_world(world)
+        let facts = world
             .combat_facts_for(weapon)
             .ok_or("actor weapon has no executable firing facts")?;
         if facts.weap_type != weapon_iw4::WEAPTYPE_BULLET {
@@ -378,11 +367,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             };
             let to = point(world, target)?;
             let result = clear_shot(world, id, from, to)?;
-            world
-                .round_script.actors
-                .get_mut(&id)
-                .unwrap()
-                .shot_check = Some(ShotCheck {
+            world.round_script.actors.get_mut(&id).unwrap().shot_check = Some(ShotCheck {
                 target,
                 time: now,
                 result,
@@ -433,7 +418,7 @@ fn shoot(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         return Ok(Value::Undefined);
     }
     let weapon = weapon(world, id).ok_or("actor has no registered weapon")?;
-    let facts = FrameWorld::from_world(world)
+    let facts = world
         .combat_facts_for(weapon)
         .ok_or("actor weapon has no executable firing facts")?;
     let kind = weapon_iw4::fire_weapon_kind(facts.weap_type, facts.weap_class)
@@ -445,8 +430,7 @@ fn shoot(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
     let target = match explicit {
         Some(point) => Some(point),
         None => {
-            let enemy = world
-                .round_script.object_field(id, "enemy");
+            let enemy = world.round_script.object_field(id, "enemy");
             match enemy {
                 Value::Object(enemy) if world.round_script.live(&enemy) => {
                     Some(point(world, enemy)?)
@@ -536,7 +520,7 @@ fn finish_shot(
         runtime.entities[&id].number
     };
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    FrameWorld::from_world(world).push_entity_event(
+    world.push_entity_event(
         tick,
         crate::EventAudience::All,
         entity_iw4::EntityEventKind::FIRE_WEAPON,

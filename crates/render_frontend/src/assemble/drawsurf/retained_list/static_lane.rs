@@ -115,6 +115,7 @@ pub struct StaticDrawLane {
     smodel_items: Vec<RetainedDrawItem>,
 
     last_smodel_picks: Vec<SmodelLodPick>,
+    smodel_pick_scratch: Vec<SmodelLodPick>,
 
     pub(crate) world_run_surfs: Vec<u16>,
 
@@ -193,11 +194,16 @@ fn collect_smodel_lod_picks(
     lod_args: &LodRampArgs,
     lighting: Option<&WorldSmodelLighting>,
     smc_cache: Option<&WorldStaticModelCache>,
+    mut picks: Vec<SmodelLodPick>,
 ) -> SmodelLodWalk {
-    let Some(plan) = plan else {
-        return SmodelLodWalk::default();
+    picks.clear();
+    let mut walk = SmodelLodWalk {
+        picks,
+        ..SmodelLodWalk::default()
     };
-    let mut walk = SmodelLodWalk::default();
+    let Some(plan) = plan else {
+        return walk;
+    };
     for (placement_i, placement) in plan.placements.iter().enumerate() {
         let vis_slot = placement.lighting_slot.unwrap_or(placement_i);
         if smodel_vis_skips_slot(smodel_vis, vis_slot) {
@@ -331,11 +337,6 @@ fn emit_world_static_lane(
             .and_then(|plan| plan.surface_sampler_inputs.get(usize::from(item.surf)))
             .copied()
             .unwrap_or_else(render_frame::SurfaceSamplerInputs::default);
-        let brush_owner = scene
-            .and_then(|scene| scene.cull.as_ref())
-            .and_then(|cull| {
-                bmodel_owner_for_surf(item.surf, &cull.brush_models, &cull.bmodel_world_from_local)
-            });
         let kind = match item.kind {
             crate::prepare::scene::world::WorldDrawItemKind::Bsp(kind) => {
                 RetainedDrawKind::bsp_world(
@@ -347,7 +348,17 @@ fn emit_world_static_lane(
                 )
             }
             crate::prepare::scene::world::WorldDrawItemKind::BModel => {
-                let Some((model, pose)) = brush_owner else {
+                let Some((model, pose)) =
+                    scene
+                        .and_then(|scene| scene.cull.as_ref())
+                        .and_then(|cull| {
+                            bmodel_owner_for_surf(
+                                item.surf,
+                                &cull.brush_models,
+                                &cull.bmodel_world_from_local,
+                            )
+                        })
+                else {
                     continue;
                 };
                 RetainedDrawKind::brush_world(item.surf, model, pose)
@@ -536,8 +547,10 @@ fn compose_static_lanes(list: &mut StaticDrawLane) {
     list.static_items.extend_from_slice(&list.world_items);
     list.static_items.extend_from_slice(&list.smodel_items);
     let sort_started = Instant::now();
-    list.static_items
-        .sort_unstable_by_key(|i| (i.host_sort_key(), retained_draw_order_tie(&i.kind)));
+    let sort_key = |i: &RetainedDrawItem| (i.host_sort_key(), retained_draw_order_tie(&i.kind));
+    // The serial unstable sort is authoritative for equal keys. Sorting in
+    // parallel first and retrying on ties repeats the entire rebuild.
+    list.static_items.sort_unstable_by_key(sort_key);
     list.census.world_run_n =
         materialize_world_runs(&mut list.static_items, &mut list.world_run_surfs);
     let mut colour = std::mem::take(&mut list.colour);
@@ -558,14 +571,13 @@ fn compose_static_lanes(list: &mut StaticDrawLane) {
     list.membership_revision = list.membership_revision.wrapping_add(1);
 }
 
-fn apply_lod_hold_census(list: &mut StaticDrawLane, walk: SmodelLodWalk, smodel_vis: &[u8]) {
+fn apply_lod_hold_census(list: &mut StaticDrawLane, walk: &SmodelLodWalk, smodel_vis: &[u8]) {
     list.census.rebuild_skip = 0;
     list.census.lod_hold = 1;
     list.census.smodel_query_n = walk.query_n;
     list.census.smodel_hidden_n = walk.hidden_n;
     list.census.sort_us = 0;
     note_smodel_vis(&mut list.census, smodel_vis);
-    list.last_smodel_picks = walk.picks;
 }
 
 fn restore_held_smodel_census(dst: &mut RetainedRebuildCensus, src: &RetainedRebuildCensus) {
@@ -640,6 +652,7 @@ pub(crate) fn rebuild_static_draw_lane_into(
             &lod_args,
             lighting,
             smc_cache,
+            std::mem::take(&mut list.smodel_pick_scratch),
         );
         let smodel_hold = generation_hold
             && list.last_static.is_some()
@@ -648,7 +661,7 @@ pub(crate) fn rebuild_static_draw_lane_into(
                 &smodel_walk.picks,
             );
         if world_hold && smodel_hold {
-            apply_lod_hold_census(list, smodel_walk, smodel_vis);
+            apply_lod_hold_census(list, &smodel_walk, smodel_vis);
         } else {
             let prev = list.census;
             if !world_hold {
@@ -676,7 +689,6 @@ pub(crate) fn rebuild_static_draw_lane_into(
                 restore_held_smodel_census(&mut list.census, &prev);
                 list.census.smodel_query_n = smodel_walk.query_n;
                 list.census.smodel_hidden_n = smodel_walk.hidden_n;
-                list.last_smodel_picks.clone_from(&smodel_walk.picks);
             }
             if !world_hold {
                 emit_world_static_lane(list, world_list, world_plan, scene, &runtime.catalog);
@@ -694,6 +706,7 @@ pub(crate) fn rebuild_static_draw_lane_into(
             }
             compose_static_lanes(list);
         }
+        list.smodel_pick_scratch = smodel_walk.picks;
     }
     list.last_static = Some((world_id, vis_id, eye_key));
 }

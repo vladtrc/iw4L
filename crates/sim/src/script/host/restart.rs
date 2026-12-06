@@ -1,10 +1,9 @@
 use super::entities::{EntityKind, KeyType};
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::runtime::{install_level, run_now};
 use crate::script::{
     Arc, ArrayKey, BTreeMap, Fault, Location, NativeRegistry, RoundScript, StringTable, Value,
 };
-use crate::SimWorld as World;
 
 #[derive(Clone)]
 pub(crate) struct RestartPlan {
@@ -152,7 +151,7 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
         super::players::unlink_player(world, client);
     }
     {
-        let mut frame = FrameWorld::from_world(world);
+        let frame = &mut *world;
         for presence in animated {
             if let Some(dobj) = frame
                 .collision_owner_mut(presence)
@@ -161,29 +160,30 @@ pub(crate) fn restart_level(world: &mut World, tick: crate::Tick) {
                 dobj.clear_script_animation_tree();
             }
         }
-        for mover in crate::frame::collect_script_movers(frame.world()) {
+        for mover in crate::frame::collect_script_movers(frame) {
             if spawned.contains(&mover.id) {
                 frame.remove_script_mover_by_number(mover.state.number);
             }
         }
-        for projectile in crate::frame::collect_projectiles(frame.world()) {
+        for projectile in crate::frame::collect_projectiles(frame) {
             frame.despawn_projectile(projectile.entnum);
         }
         for number in frame.dropped_item_numbers_sorted() {
             frame.despawn_dropped_item(number);
         }
-        crate::model_behaviors::restart(&mut frame);
+        crate::model_behaviors::restart(frame);
         frame.restart_level_phase();
         for id in frame.client_ids_sorted() {
             let (origin, angles) = frame
                 .player(id)
                 .map_or(([0.0; 3], [0.0; 3]), |ps| (ps.origin, ps.viewangles));
-            crate::script_player::spawn(&mut frame, tick, id, origin, angles, "spectator");
+            crate::script_player::spawn(frame, tick, id, origin, angles, "spectator");
         }
     }
 
     world
-        .match_script.dvars
+        .match_script
+        .dvars
         .extend(server_info_defaults.clone());
     super::super::runtime::reset_round(world);
     world.round_script.server_info_defaults = server_info_defaults;

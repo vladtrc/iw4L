@@ -177,14 +177,6 @@ pub fn sun_shadow_lookup_matrix(
     glam::Mat4::from_cols_array_2d(&out)
 }
 
-pub const SUN_SHADOW_STAND_EYE_TO_FEET: f32 = 60.0;
-
-pub const SUN_SHADOW_PAVEMENT_ALONG: f32 = 200.0;
-
-pub const SUN_SHADOW_LOOK_ALONG: f32 = 80.0;
-
-pub const SUN_SHADOW_RIGHT_ALONG: f32 = 40.0;
-
 pub fn shadowmap_polygon_offset(projection_m22: f32) -> [f32; 4] {
     [
         asset_iw4::SM_POLYGON_OFFSET_BIAS_DEFAULT * SUN_SHADOW_QUARTER * projection_m22,
@@ -235,10 +227,7 @@ pub fn sun_axes_from_light_dir(dir: [f32; 3]) -> [[f32; 3]; 3] {
     [(-axis2).to_array(), (-axis0).to_array(), axis1.to_array()]
 }
 
-pub fn sun_shadow_view_matrix(
-    sun_axes: [[f32; 3]; 3],
-    snapped_sun_proj: [f32; 2],
-) -> glam::Mat4 {
+pub fn sun_shadow_view_matrix(sun_axes: [[f32; 3]; 3], snapped_sun_proj: [f32; 2]) -> glam::Mat4 {
     let right = glam::Vec3::from_array(sun_axes[1]);
     let up = glam::Vec3::from_array(sun_axes[2]);
     let forward = glam::Vec3::from_array(sun_axes[0]);
@@ -269,7 +258,7 @@ pub fn sun_shadow_ortho_projection(
     )
 }
 
-pub use crate::prepare::scene::frustum::clip_from_world_frustum_planes;
+pub use crate::prepare::scene::clip_from_world_frustum_planes;
 
 pub fn sun_shadow_projection_m22(near_clip: f32, far_clip: f32) -> f32 {
     1.0 / (far_clip - near_clip + 2.0)

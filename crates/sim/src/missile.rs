@@ -1,8 +1,8 @@
+use crate::SimWorld;
 use crate::combat::{AcceptedShot, spread_direction_on_plane};
 use crate::equipment::{
     GrenadeLaunchKind, LaunchMotion, ProjectileLaunch, ProjectileState, spawn_grenade_projectile,
 };
-use crate::frame::FrameWorld;
 use crate::identities::MatchRng;
 use entity_iw4::{
     TR_LINEAR, Trajectory, fire_grenade_no_draw_ms, fire_missile_apos, truncated_tr_delta,
@@ -10,7 +10,7 @@ use entity_iw4::{
 use math_iw4::vec3_length;
 use weapon_iw4::{FireWeaponKind, ROCKET_SPREAD_PLANE, fire_weapon_kind};
 
-pub(crate) fn fire_accepted_shot(world: &mut FrameWorld, tick: crate::Tick, shot: &AcceptedShot) {
+pub(crate) fn fire_accepted_shot(world: &mut SimWorld, tick: crate::Tick, shot: &AcceptedShot) {
     let Some(combat) = world.combat_facts_for(shot.weapon) else {
         return;
     };
@@ -146,7 +146,7 @@ pub fn shot_launch_motion(
 }
 
 pub(crate) fn magic_bullet(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: crate::Tick,
     owner: crate::ClientId,
     weapon: u32,
@@ -204,7 +204,7 @@ pub(crate) fn magic_bullet(
             )
             .then(|| {
                 let now = crate::level_time_ms(tick);
-                crate::frame::collect_projectiles(world.world())
+                crate::frame::collect_projectiles(world)
                     .into_iter()
                     .filter(|p| {
                         p.owner.client() == Some(owner)
@@ -223,7 +223,7 @@ pub(crate) fn magic_bullet(
 }
 
 fn fire_missile(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: crate::Tick,
     shot: &AcceptedShot,
 ) -> Option<ProjectileState> {
@@ -257,7 +257,7 @@ fn fire_missile(
 }
 
 pub(crate) fn launch_owned(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     owner: crate::ProjectileOwner,
     weapon: u32,
     launch: crate::ProjectileLaunch,
@@ -299,8 +299,8 @@ pub(crate) fn launch_owned(
     result.ok_or_else(|| format!("weapon {weapon} has no executable projectile launch"))
 }
 
-fn stable_owner(world: &FrameWorld, owner: crate::ProjectileOwner) -> bool {
-    let runtime = &world.world_ref().round_script;
+fn stable_owner(world: &SimWorld, owner: crate::ProjectileOwner) -> bool {
+    let runtime = &world.round_script;
     match owner {
         crate::ProjectileOwner::Player { client, life } => world
             .client_meta(client)
@@ -318,7 +318,7 @@ fn stable_owner(world: &FrameWorld, owner: crate::ProjectileOwner) -> bool {
 }
 
 fn spawn_owned_missile(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     owner: crate::ProjectileOwner,
     weapon: u32,
     launch: crate::ProjectileLaunch,
@@ -387,7 +387,7 @@ fn spawn_owned_missile(
         cause,
     };
     if let Some(client) = owner.client()
-        && let Some(run) = world.world().input_program_run.as_mut()
+        && let Some(run) = world.input_program_run.as_mut()
         && let Some(actor) = run.actor_mut(client)
     {
         actor.launches.push(projectile);

@@ -46,7 +46,7 @@ pub use common_walks::{
 };
 pub use match_walk::{load_prepared_match, load_prepared_match_with_atlas};
 
-pub use runtime_contracts::workers::{
+pub use frame::workers::{
     load_pool, load_workers, publish_process_cpus, spawn_load, use_process_cpus,
 };
 

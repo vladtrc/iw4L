@@ -1,4 +1,3 @@
-use frame::pose::LocalPose;
 use glam::prelude::*;
 
 use crate::anim::scene_submission::AnimDObjSceneSubmission;
@@ -77,7 +76,7 @@ fn item_scene_slot(scene: &render_scene::GfxScene, entnum: u32) -> ItemSceneSlot
     }
 }
 
-pub(crate) fn run_occupy_item_scene_ents(
+pub fn run_occupy_item_scene_ents(
     net: &net::NetState,
     anim: &mut crate::RenderAnimState,
     assets: crate::RenderAnimAssets<'_>,
@@ -85,7 +84,7 @@ pub(crate) fn run_occupy_item_scene_ents(
     occupy_item_scene_ents(net, anim, assets);
 }
 
-pub(crate) fn run_pose_items(
+pub fn run_pose_items(
     scene: &render_scene::RenderSceneState,
     anim: &mut crate::RenderAnimState,
     assets: crate::RenderAnimAssets<'_>,
@@ -93,7 +92,7 @@ pub(crate) fn run_pose_items(
     pose_items(scene, anim, assets);
 }
 
-pub(crate) fn run_append_item_draws(
+pub fn run_append_item_draws(
     scene: &mut render_scene::RenderSceneState,
     anim: &mut crate::RenderAnimState,
     assets: crate::RenderAnimAssets<'_>,
@@ -111,7 +110,7 @@ fn item_weapon_index(index: i32) -> Option<u32> {
 
 fn item_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4 {
     let [pitch, yaw, roll] = angles;
-    LocalPose(frame::pose::LocalPoseValue {
+    frame::pose::LocalPose {
         translation: Vec3::from_array(origin),
         rotation: Quat::from_euler(
             EulerRot::ZYX,
@@ -120,7 +119,7 @@ fn item_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4 {
             roll.to_radians(),
         ),
         scale: Vec3::ONE,
-    })
+    }
     .to_matrix()
 }
 
@@ -153,10 +152,8 @@ fn occupy_item_scene_ents(
     let scene_submissions = &mut anim.scene_submissions;
 
     occupancy.rows.clear();
-    let (Some(weapons), Some(world)) = (
-        weapons,
-        world_weapons.map(|state| &state.world_weapons),
-    ) else {
+    let (Some(weapons), Some(world)) = (weapons, world_weapons.map(|state| &state.world_weapons))
+    else {
         compositions.clear();
         return;
     };
@@ -235,7 +232,7 @@ fn occupy_item_scene_ents(
         );
         let (origin, angles) = (pose.origin, pose.angles);
         let entnum = u32::try_from(es.number).unwrap_or(0);
-        scene_submissions.write(AnimDObjSceneSubmission {
+        scene_submissions.push(AnimDObjSceneSubmission {
             render_fx_flags: 0,
             has_tree: false,
             origin,
@@ -429,8 +426,8 @@ fn append_item_draws(
                 .surfaces
                 .iter()
                 .map(|surface| {
-                    let entry = catalog
-                        .get_at(posed.models.get(usize::from(surface.model))?.order())?;
+                    let entry =
+                        catalog.get_at(posed.models.get(usize::from(surface.model))?.order())?;
                     if !entry.material_edges.get(surface.surface_index)?.is_bound() {
                         return None;
                     }
@@ -494,7 +491,9 @@ fn append_item_draws(
             .skel
             .radius
             .and_then(|radius| lighting_box_half(&[radius], &[DOBJ_RADIUS_PARENT_ROOT]));
-        let lookup_fallback = scene.dyn_atpoint_lookup.fallback(row.lighting_origin, box_half);
+        let lookup_fallback = scene
+            .dyn_atpoint_lookup
+            .fallback(row.lighting_origin, box_half);
         let pending_lighting = Some(scene.model_lighting_requests.request(ModelLightingRequest {
             owner: ModelLightingOwner::Item(row.entnum),
             origin: row.lighting_origin,

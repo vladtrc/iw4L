@@ -5,5 +5,12 @@ edition.workspace = true
 license.workspace = true
 description = "Versioned control and opaque relay protocol shared by iw4l and iw4l-master."
 
+[features]
+quinn-stream = ["dep:quinn", "dep:tokio"]
+
+[dependencies]
+quinn = { version = "0.11.11", default-features = false, features = ["runtime-tokio"], optional = true }
+tokio = { version = "1.47", features = ["time"], optional = true }
+
 [lints]
 workspace = true

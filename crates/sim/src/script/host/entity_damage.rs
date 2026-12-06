@@ -1,9 +1,8 @@
 use crate::ScriptModelId;
-use crate::frame::FrameWorld;
-use crate::script::runtime::raise;
-use crate::script::Value;
-use crate::world::ClientId;
 use crate::SimWorld as World;
+use crate::script::Value;
+use crate::script::runtime::raise;
+use crate::world::ClientId;
 
 mod scripted;
 pub(crate) use scripted::register;
@@ -113,13 +112,15 @@ pub(crate) fn attacker_value(
 ) -> Value {
     if let Some(entity) = entity {
         return world
-            .round_script.presented_by(entity)
+            .round_script
+            .presented_by(entity)
             .map_or(Value::Undefined, Value::Object);
     }
     client.map_or_else(
         || {
             world
-                .round_script.engine
+                .round_script
+                .engine
                 .world
                 .map_or(Value::Undefined, Value::Object)
         },
@@ -135,12 +136,12 @@ pub(crate) fn apply_script_blasts(world: &mut World, tick: crate::Tick) {
     for hit in hits {
         match hit.target {
             HitTarget::Player(_) => {
-                crate::damage::apply_script_hit(&mut FrameWorld::from_world(world), tick, &hit);
+                crate::damage::apply_script_hit(world, tick, &hit);
             }
             HitTarget::Entity(target) => {
                 if let Some(piece) = hit.piece {
                     crate::model_behaviors::apply_piece_hit(
-                        &mut FrameWorld::from_world(world),
+                        world,
                         tick,
                         crate::AuthorityModelOwner::ScriptModel(target),
                         piece,
@@ -178,8 +179,7 @@ pub(crate) fn apply_script_blasts(world: &mut World, tick: crate::Tick) {
         }
     }
     for blast in blasts {
-        let mut frame = FrameWorld::from_world(world);
-        crate::damage::apply_script_blast(&mut frame, tick, &blast);
+        crate::damage::apply_script_blast(world, tick, &blast);
         for (target, mid, dist) in radius_targets(world, blast.origin, blast.radius) {
             if Some(target) == blast.inflictor {
                 continue;
@@ -230,16 +230,15 @@ pub(crate) fn radius_targets(
             },
         )
         .collect();
-    let frame = FrameWorld::from_world(world);
     let mut targets = Vec::new();
     for (id, at) in placed {
-        let (mid, half) = frame
+        let (mid, half) = world
             .entity_collision_capabilities()
             .iter()
             .find(|row| row.owner.script_model() == Some(id))
             .and_then(|row| row.linked_brushes.first())
             .and_then(|brush| {
-                let model = frame
+                let model = world
                     .clip_cmodels()
                     .models
                     .get(brush.cmodel_handle as usize)?;
@@ -264,13 +263,10 @@ pub(crate) fn apply_object_hit(world: &mut World, object: u64, hit: &ObjectHit) 
     let client = world.round_script.player_client(object);
     let Some(client) = client else {
         let mut damage = hit.clone();
-        if hit.means != "MOD_MELEE" && world.round_script.actors.contains_key(&object)
-        {
-            let scale = FrameWorld::from_world(world)
-                .combat_facts_for(hit.weapon)
-                .map_or(1.0, |facts| {
-                    weapon_iw4::location_damage_scale(&facts.location_damage, hit.hitloc)
-                });
+        if hit.means != "MOD_MELEE" && world.round_script.actors.contains_key(&object) {
+            let scale = world.combat_facts_for(hit.weapon).map_or(1.0, |facts| {
+                weapon_iw4::location_damage_scale(&facts.location_damage, hit.hitloc)
+            });
             if scale == 0.0 {
                 return false;
             }
@@ -323,9 +319,7 @@ pub(crate) fn damage_entity(world: &mut World, hit: &EntityHit) -> bool {
     let Some(object) = world
         .round_script
         .presented_by(hit.target)
-        .filter(|object| {
-            world.round_script.entities[object].accepts_damage(hit.flags)
-        })
+        .filter(|object| world.round_script.entities[object].accepts_damage(hit.flags))
     else {
         return false;
     };
@@ -350,18 +344,18 @@ pub(crate) fn damage_entity(world: &mut World, hit: &EntityHit) -> bool {
 
 pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> bool {
     let Some(entity) = world
-        .round_script.entities
+        .round_script
+        .entities
         .get(&object)
         .filter(|entity| entity.accepts_damage(hit.flags))
     else {
         return false;
     };
     let presence = entity.presence;
-    let frame = FrameWorld::from_world(world);
     let part = hit
         .bone
         .and_then(|bone| {
-            frame
+            world
                 .entity_collision_capabilities()
                 .iter()
                 .find(|row| presence.is_some() && row.owner.script_model() == presence)
@@ -370,11 +364,9 @@ pub(crate) fn damage_object(world: &mut World, object: u64, hit: &ObjectHit) -> 
                 .map(str::to_owned)
         })
         .unwrap_or(String::new());
-    let weapon = crate::script_player::weapon_name(&frame, hit.weapon);
+    let weapon = crate::script_player::weapon_name(&world, hit.weapon);
     let attacker = &hit.attacker;
-    if world.round_script.entities[&object].kind
-        == super::entities::EntityKind::Vehicle
-    {
+    if world.round_script.entities[&object].kind == super::entities::EntityKind::Vehicle {
         super::vehicles::damage(world, object, hit, attacker.clone(), &weapon, &part);
         return true;
     }
@@ -539,7 +531,8 @@ pub fn destructible_debris(
         0.0,
     ];
     let Ok(object) = world
-        .round_script.create_entity(super::entities::EntityKind::Spawned, "script_model")
+        .round_script
+        .create_entity(super::entities::EntityKind::Spawned, "script_model")
     else {
         return;
     };
@@ -547,19 +540,19 @@ pub fn destructible_debris(
         Ok(presence) => presence,
         Err(_) => {
             let number = world
-                .round_script.entities
+                .round_script
+                .entities
                 .get(&object)
                 .map(|entity| entity.number);
             if let Some(number) = number {
-                crate::frame::FrameWorld::from_world(world).despawn_dynamic_entity(number);
+                world.despawn_dynamic_entity(number);
             }
             world.round_script.delete_entity(object);
             return;
         }
     };
     let model = dobj.current_model.clone();
-    let mut frame = FrameWorld::from_world(world);
-    if let Some(row) = frame.collision_owner_mut(presence) {
+    if let Some(row) = world.collision_owner_mut(presence) {
         row.dobj = Some(dobj);
         row.solid = false;
     }
@@ -572,9 +565,6 @@ pub fn destructible_debris(
     entity.solid = false;
 
     let now = super::players::now_ms(world);
-    world
-        .round_script.lingering
-        .push((now + 30000, object));
-    world
-        .mechanics.launch_piece(object, velocity, offset, half);
+    world.round_script.lingering.push((now + 30000, object));
+    world.mechanics.launch_piece(object, velocity, offset, half);
 }

@@ -14,12 +14,4 @@ impl RuntimeVertexDecl {
         let count = usize::from(self.stream_count).min(asset_iw4::vertex_decl::ROUTING_COUNT);
         &self.routing[..count]
     }
-
-    pub fn routed_pairs_csv(&self) -> String {
-        self.routed()
-            .iter()
-            .map(|pair| format!("{}:{}", pair[0], pair[1]))
-            .collect::<Vec<_>>()
-            .join(",")
-    }
 }

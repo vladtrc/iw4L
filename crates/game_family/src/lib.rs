@@ -216,3 +216,116 @@ pub fn install(families: &[&'static dyn GameFamily]) -> Result<(), &'static str>
     sim::model_behaviors::install_model_behaviors(behaviors)?;
     Ok(())
 }
+
+/// Declare an extension family using the standard extension module layout.
+/// Every family-specific hook remains explicit at the invocation.
+#[macro_export]
+macro_rules! extension_family {
+    (
+        root: $root:ident,
+        id: $id:expr,
+        version: $version:expr,
+        magics: $magics:expr,
+        localized: $localized:expr,
+        folder: ($key:expr, $title:expr, $order:expr),
+        bot_weapons: $weapons:expr,
+        lane: $lane:expr,
+        compiler: $compiler:expr,
+        adapter: $adapter:expr,
+        script: $script:expr,
+        behavior: $behavior:expr $(,)?
+    ) => {
+        pub struct Family;
+
+        impl asset_core::ZoneFormat for Family {
+            fn id(&self) -> asset_core::FamilyId {
+                $id
+            }
+            fn zone_version(&self) -> u32 {
+                $version
+            }
+            fn accepts_zone_header(&self, header: &[u8]) -> bool {
+                header.len() >= 12
+                    && $magics.iter().any(|magic| header.starts_with(*magic))
+                    && header[8..12] == self.zone_version().to_le_bytes()
+            }
+            fn anchor_zone(&self) -> &'static str {
+                "common_mp"
+            }
+            fn localized_zones(&self, language: &str) -> Vec<String> {
+                ($localized)(language)
+            }
+        }
+
+        impl $crate::GameFamily for Family {
+            fn bot_weapons(&self) -> &'static [bots::unique_loadout::UniqueWeapon] {
+                $weapons
+            }
+            fn game_folder(&self) -> Option<asset_core::GameFolderFamily> {
+                Some(asset_core::GameFolderFamily {
+                    key: $key,
+                    title: $title,
+                    order: $order,
+                })
+            }
+            fn common_sources(&self) -> assets::CommonSourceFamily {
+                $root::lane::common_sources::POLICY
+            }
+            fn map_scripts(&self) -> assets::MapScriptFamily {
+                $root::lane::map_script_policy::POLICY
+            }
+            fn lane(&self) -> &'static dyn assets::ZoneLane {
+                $lane
+            }
+            fn zone_decoder(&self) -> asset_transport::zone::ZoneDecoder {
+                $root::zone::decoder::decode_zone
+            }
+            fn models(&self) -> asset_model::ModelFamily {
+                $root::model::policy::POLICY
+            }
+            fn weapons(&self) -> asset_game::WeaponFamilyPolicy {
+                $root::weapons::weapon_policy::POLICY
+            }
+            fn map_presentation(&self) -> asset_game::MapPresentationFamily {
+                $root::presentation::map_presentation::POLICY
+            }
+            fn teams(&self) -> asset_game::TeamFamily {
+                $root::presentation::teams::POLICY
+            }
+            fn impact_fx(&self) -> asset_game::ImpactRowResolver {
+                $root::presentation::impact_fx::impact_row
+            }
+            fn localization(&self) -> asset_game::LocalizationFamily {
+                $root::presentation::localize::POLICY
+            }
+            fn world(&self) -> asset_world::WorldFamily {
+                $root::world::policy::POLICY
+            }
+            fn material_compiler(
+                &self,
+            ) -> &'static dyn asset_material::material_compile::compiler::MaterialCompiler {
+                $compiler
+            }
+            fn material_bindings(
+                &self,
+            ) -> asset_material::material_bindings::MaterialBindingFamily {
+                $root::material::material_bindings::POLICY
+            }
+            fn material_adapter(&self) -> Option<&'static dyn render_material::MaterialAdapter> {
+                $adapter
+            }
+            fn audio(&self) -> asset_audio::AudioFamily {
+                $root::sound::policy::POLICY
+            }
+            fn animation(&self) -> asset_anim::AnimationFamily {
+                $root::anim::policy::POLICY
+            }
+            fn script(&self) -> Option<sim::script::families::ScriptFamily> {
+                $script
+            }
+            fn model_behavior(&self) -> Option<&'static dyn sim::model_behaviors::ModelBehavior> {
+                $behavior
+            }
+        }
+    };
+}

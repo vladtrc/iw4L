@@ -28,7 +28,7 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
     if exact.is_empty() {
         return;
     }
-    let (mut geometry, _, _, _) = pack_smodel_meshes(&scene.sky_models, &[]);
+    let (mut geometry, _, _, _, _) = pack_smodel_meshes(&scene.sky_models, &[], false);
     let mut draws = Vec::new();
     let mut worlds = Vec::new();
     let sky_surfaces: Vec<_> = geometry
@@ -104,7 +104,7 @@ pub fn build_sky_model_draw_plan(frontend: &mut crate::RenderFrontendState) {
     revisions.set_topology_from(
         geometry.indices(),
         geometry.surface_ranges(),
-        geometry.decoded_vertices().len(),
+        geometry.smodel_vertex_count as usize,
     );
     revisions.bump_surfaces();
     revisions.bump_draws();

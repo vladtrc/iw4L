@@ -60,9 +60,6 @@ impl Program {
     pub fn function_count(&self) -> usize {
         self.functions.len()
     }
-    pub fn uses_native(&self, name: &str) -> bool {
-        self.natives.iter().any(|native| native.name == name)
-    }
     pub fn native_count(&self) -> usize {
         self.natives.len()
     }

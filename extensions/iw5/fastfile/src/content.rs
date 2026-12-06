@@ -1,36 +1,10 @@
-use crate::asset_type::AssetType;
-use crate::zone::{Ptr, Result, XFILE_BLOCK_VIRTUAL, ZoneError, ZonePtr, ZoneStream};
-
-pub const XASSET_LIST_LEN: usize = 16;
-pub const XASSET_ENTRY_LEN: usize = 8;
-
-#[derive(Clone, Copy, Debug, Default)]
-pub struct ScriptStrings {
-    array: Option<Ptr>,
-    count: usize,
-}
-
-impl ScriptStrings {
-    pub fn count(&self) -> usize {
-        self.count
-    }
-
-    pub fn array(&self) -> Option<Ptr> {
-        self.array
-    }
-
-    pub fn get<'s>(&self, s: &'s ZoneStream<'_>, i: u16) -> Option<&'s str> {
-        let arr = self.array?;
-        if i as usize >= self.count {
-            return None;
-        }
-        match s.ptr_at(arr, i as usize * s.pointer_bytes()).ok()? {
-            ZonePtr::Offset(p) => s.cstr(s.resolve_alias(p)).ok(),
-            ZonePtr::Null => Some(""),
-            _ => None,
-        }
-    }
-}
+use crate::{AssetType, Ptr, Result, XFILE_BLOCK_VIRTUAL, ZoneError, ZonePtr, ZoneStream};
+use fastfile_iw4::content::{
+    ContentPointer, ContentStream, load_shared_zone, open_shared_asset_table,
+};
+pub use fastfile_iw4::content::{XASSET_ENTRY_LEN, XASSET_LIST_LEN};
+pub type ScriptStrings = fastfile_iw4::content::SharedScriptStrings<Ptr>;
+pub type AssetTable = fastfile_iw4::content::SharedAssetTable<Ptr>;
 
 pub trait AssetSink {
     fn set_script_strings(&mut self, strings: ScriptStrings);
@@ -48,122 +22,90 @@ pub trait AssetSink {
     ) -> Result<()>;
 }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct AssetTable {
-    pointer_bytes: usize,
-    pub strings: ScriptStrings,
-    array: Option<Ptr>,
-    count: usize,
-}
-
-impl AssetTable {
-    pub fn count(&self) -> usize {
-        self.count
-    }
-
-    pub fn array(&self) -> Option<Ptr> {
-        self.array
-    }
-
-    pub fn kind(&self, s: &ZoneStream<'_>, i: usize) -> Result<AssetType> {
-        let arr = self.array.ok_or(ZoneError::NoBlockPushed)?;
-        if i >= self.count {
-            return Err(ZoneError::BadOffset {
-                block: XFILE_BLOCK_VIRTUAL,
-                offset: i,
-                size: self.count,
-                stage: "asset_table",
-            });
-        }
-        let raw = s.u32_at(arr, i * 2 * self.pointer_bytes)?;
-        AssetType::from_u32(raw).ok_or(ZoneError::UnknownAssetType(raw))
-    }
-
-    pub fn slot(&self, i: usize) -> Option<Ptr> {
-        let arr = self.array?;
-        (i < self.count).then(|| arr.at(i * 2 * self.pointer_bytes + self.pointer_bytes))
-    }
-}
-
 pub fn open_asset_table(s: &mut ZoneStream<'_>) -> Result<AssetTable> {
-    let width = s.pointer_bytes();
-    let head = s.read_raw(4 * width)?;
-    let rd = |o: usize| u32::from_le_bytes([head[o], head[o + 1], head[o + 2], head[o + 3]]);
-    let ptr = |off: usize| {
-        if width == 4 {
-            u64::from(rd(off))
-        } else {
-            u64::from_le_bytes(head[off..off + 8].try_into().unwrap())
-        }
-    };
-    let string_count = rd(0) as usize;
-    let strings_raw = ptr(width);
-    let asset_count = rd(2 * width) as usize;
-    let assets_raw = ptr(3 * width);
-    let strings_ptr = s.decode_pointer(strings_raw)?;
-    let assets_ptr = s.decode_pointer(assets_raw)?;
-
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-
-    let strings = load_script_strings(s, strings_ptr, string_count)?;
-
-    let array = if assets_ptr.is_null() {
-        None
-    } else {
-        Some(s.alloc_load(4, 2 * width * asset_count)?)
-    };
-
-    Ok(AssetTable {
-        pointer_bytes: width,
-        strings,
-        array,
-        count: if array.is_some() { asset_count } else { 0 },
-    })
+    open_shared_asset_table(s)
 }
 
 pub fn load_zone(s: &mut ZoneStream<'_>, sink: &mut dyn AssetSink) -> Result<AssetTable> {
-    let table = open_asset_table(s)?;
-    sink.set_script_strings(table.strings);
-    sink.begin_assets(table.count());
-
-    for i in 0..table.count() {
-        let ty = table.kind(s, i)?;
-        let slot = table.slot(i).ok_or(ZoneError::NoBlockPushed)?;
-        sink.load_asset(s, i, ty, slot)?;
-    }
-
-    s.pop()?;
-    Ok(table)
+    load_shared_zone(
+        s,
+        sink,
+        |sink, strings, count| {
+            sink.set_script_strings(strings);
+            sink.begin_assets(count);
+        },
+        |sink, s, i, ty, slot| sink.load_asset(s, i, ty, slot),
+    )
 }
 
-fn load_script_strings(s: &mut ZoneStream<'_>, p: ZonePtr, count: usize) -> Result<ScriptStrings> {
-    if p.is_null() || count == 0 {
-        return Ok(ScriptStrings::default());
+fn classify(p: ZonePtr) -> ContentPointer<Ptr> {
+    match p {
+        ZonePtr::Null => ContentPointer::Null,
+        ZonePtr::Offset(p) => ContentPointer::Offset(p),
+        _ => ContentPointer::Inline,
     }
+}
 
-    let width = s.pointer_bytes();
-    let arr = s.alloc_load(4, width * count)?;
-    for i in 0..count {
-        let resolved = match s.ptr_at(arr, i * width)? {
-            ZonePtr::Null => None,
-            ZonePtr::Offset(q) => {
-                s.note_offset(q);
-                Some(s.resolve_alias(q))
-            }
-            _ => {
-                s.begin_body(arr.at(i * width))?;
-                Some(s.load_string()?)
-            }
-        };
-        let encoded = match resolved {
-            Some(q) => ZonePtr::encode_offset(q),
-            None => 0,
-        };
-        s.write_pointer_at(arr, i * width, u64::from(encoded))?;
+impl ContentStream for ZoneStream<'_> {
+    type Pointer = Ptr;
+    type Error = ZoneError;
+    type AssetType = AssetType;
+    const VIRTUAL_BLOCK: usize = XFILE_BLOCK_VIRTUAL;
+    fn pointer_bytes(&self) -> usize {
+        self.pointer_bytes()
     }
-
-    Ok(ScriptStrings {
-        array: Some(arr),
-        count,
-    })
+    fn read_raw(&mut self, size: usize) -> Result<&[u8]> {
+        self.read_raw(size)
+    }
+    fn decode_pointer(&self, raw: u64) -> Result<ContentPointer<Ptr>> {
+        self.decode_pointer(raw).map(classify)
+    }
+    fn push(&mut self, block: usize) -> Result<()> {
+        self.push(block)
+    }
+    fn pop(&mut self) -> Result<()> {
+        self.pop()
+    }
+    fn alloc_load(&mut self, align: usize, size: usize) -> Result<Ptr> {
+        self.alloc_load(align, size)
+    }
+    fn ptr_at(&self, p: Ptr, off: usize) -> Result<ContentPointer<Ptr>> {
+        self.ptr_at(p, off).map(classify)
+    }
+    fn u32_at(&self, p: Ptr, off: usize) -> Result<u32> {
+        self.u32_at(p, off)
+    }
+    fn resolve_alias(&self, p: Ptr) -> Ptr {
+        self.resolve_alias(p)
+    }
+    fn note_offset(&mut self, p: Ptr) {
+        self.note_offset(p)
+    }
+    fn cstr(&self, p: Ptr) -> Result<&str> {
+        self.cstr(p)
+    }
+    fn begin_body(&mut self, p: Ptr) -> Result<bool> {
+        self.begin_body(p)
+    }
+    fn load_string(&mut self) -> Result<Ptr> {
+        self.load_string()
+    }
+    fn write_resolved_pointer(&mut self, p: Ptr, off: usize, target: Option<Ptr>) -> Result<()> {
+        let encoded = target.map_or(0, ZonePtr::encode_offset);
+        self.write_pointer_at(p, off, u64::from(encoded))
+    }
+    fn decode_type(raw: u32) -> Result<AssetType> {
+        AssetType::from_u32(raw).ok_or(ZoneError::UnknownAssetType(raw))
+    }
+    fn no_block() -> ZoneError {
+        ZoneError::NoBlockPushed
+    }
+    fn bad_index(index: usize, count: usize) -> ZoneError {
+        ZoneError::BadOffset {
+            block: XFILE_BLOCK_VIRTUAL,
+            offset: index,
+            size: count,
+            stage: "asset_table",
+        }
+    }
 }

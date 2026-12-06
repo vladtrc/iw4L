@@ -4,8 +4,6 @@ pub const GAMETYPE_DIALOG_LINE: &str = "freeforall";
 
 pub const DISPLAY_NAME: &str = "FREE FOR ALL";
 
-pub const SCORE_KILL_POINTS: i32 = 50;
-
 pub const SCORE_LIMIT: i32 = 1000;
 
 pub const TIME_LIMIT_MS: u32 = 600_000;

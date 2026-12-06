@@ -134,21 +134,11 @@ pub fn derive_signon(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct SignonState {
     pub epoch: MatchEpoch,
     pub phase: SignonPhase,
     pub admitted: bool,
-}
-
-impl Default for SignonState {
-    fn default() -> Self {
-        Self {
-            epoch: MatchEpoch(0),
-            phase: SignonPhase::Local,
-            admitted: false,
-        }
-    }
 }
 
 impl SignonState {

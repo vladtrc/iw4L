@@ -185,7 +185,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 pub(crate) fn advance(world: &mut World) -> Result<(), String> {
     let _span = perf::span_handle!("actor_turret_pose", "iw4l.sim").enter();
     let users: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .keys()
         .filter_map(|&id| super::active(&world.round_script, id).map(|gun| (id, gun)))
         .collect();
@@ -290,8 +291,7 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
             number
         };
         if world.round_script.actors[&id].physics_initialized {
-            let mut frame = crate::frame::FrameWorld::from_world(world);
-            let mover = frame
+            let mover = world
                 .script_mover_mut_by_number(number)
                 .ok_or("turret actor presence is missing")?;
             entity_iw4::set_origin(&mut mover.state, origin);

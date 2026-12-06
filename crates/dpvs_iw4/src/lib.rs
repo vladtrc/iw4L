@@ -18,7 +18,9 @@ mod portal_heap;
 mod scene_ent;
 mod scene_ent_bounds;
 mod scene_ent_skin;
-mod sort_key_uses;
+mod sort_key_uses {
+    pub const MATERIAL_SORT_KEY_ROW_MASK: u8 = 0x3f;
+}
 mod stats;
 mod sun_shadow_bsp;
 mod sun_shadow_smodel;

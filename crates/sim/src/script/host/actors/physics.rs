@@ -1,5 +1,6 @@
 use super::*;
 use crate::EntityBodyBounds;
+use crate::vec3::{add, cross, dot_sum as dot, lerp, scale};
 use trace_iw4::Trace;
 
 type V3 = [f32; 3];
@@ -376,28 +377,9 @@ impl ActorPhysics {
         Some(pos)
     }
 }
-fn dot(a: V3, b: V3) -> f32 {
-    (0..3).map(|i| a[i] * b[i]).sum()
-}
-fn add(a: V3, b: V3) -> V3 {
-    std::array::from_fn(|i| a[i] + b[i])
-}
-fn scale(a: V3, s: f32) -> V3 {
-    a.map(|v| v * s)
-}
-fn lerp(a: V3, b: V3, t: f32) -> V3 {
-    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * t)
-}
 fn normalize(a: V3) -> Option<V3> {
     let length = dot(a, a).sqrt();
     (length > 0.).then(|| scale(a, 1. / length))
-}
-fn cross(a: V3, b: V3) -> V3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 fn clip(v: V3, n: V3) -> V3 {
     if v[2] * v[2] <= v[0] * v[0] + v[1] * v[1] && n[2] >= 0.7 {
@@ -422,13 +404,12 @@ fn hit_id(hit: &Trace) -> u16 {
 pub(crate) fn advance(world: &mut World) -> Result<(), String> {
     let _span = perf::span_handle!("actor_physics", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter_map(|(&id, actor)| {
             ((actor.alive || actor.death.is_some())
-                && world.round_script.entities[&id]
-                    .linked_to
-                    .is_none()
+                && world.round_script.entities[&id].linked_to.is_none()
                 && actor.physics_initialized
                 && !actor.traversal.pending()
                 && (actor.scripted_control.is_none()
@@ -460,16 +441,15 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
         )
     };
     let players: Vec<_> = {
-        let frame = crate::frame::FrameWorld::from_world(world);
         let mut players = vec![];
-        frame.visit_players(|client, ps| {
+        world.visit_players(|client, ps| {
             if ps.pm_type < 2 {
                 players.push((client, *ps));
             }
         });
         players
     };
-    let content = crate::frame::FrameWorld::from_world(world).content();
+    let content = world.content();
     let target = if physics.trace_mask & PLAYER == 0 {
         None
     } else {
@@ -531,9 +511,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
     };
     physics.close_player = target.map(|(object, ..)| object);
     let animation_mode = super::anim_mode::effective(&world.round_script.actors[&id]);
-    let root_physics = world.round_script.actors[&id]
-        .traversal
-        .active()
+    let root_physics = world.round_script.actors[&id].traversal.active()
         || matches!(
             animation_mode,
             anim_mode::Mode::NoGravity | anim_mode::Mode::NoClip
@@ -543,9 +521,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
     } else if animation_mode.uses_root_motion() {
         let delta = super::anim_mode::delta(world, id)?.translation;
         let yaw = {
-            let Value::Vector(angles) = world
-                .round_script.object_field(id, "angles")
-            else {
+            let Value::Vector(angles) = world.round_script.object_field(id, "angles") else {
                 return Err("actor angles are not a vector".into());
             };
             angles[1].to_radians()
@@ -559,18 +535,12 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
         super::navigation::wish_delta(world, id)
     };
     physics.wish_delta = super::arrival::motion(
-        world
-            .round_script.actors
-            .get_mut(&id)
-            .unwrap(),
+        world.round_script.actors.get_mut(&id).unwrap(),
         physics.wish_delta,
         crate::MATCH_TICK_MS as f32 / 1000.,
     );
     physics.wish_delta = super::traversal::motion(
-        world
-            .round_script.actors
-            .get_mut(&id)
-            .unwrap(),
+        world.round_script.actors.get_mut(&id).unwrap(),
         physics.wish_delta,
         crate::MATCH_TICK_MS as f32 / 1000.,
     );
@@ -622,7 +592,6 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
         super::anim_mode::Mode::ZOnly | super::anim_mode::Mode::PointRelative
     );
     let mut trace = |start: V3, end: V3, mask: u32, ground: bool| {
-        let frame = crate::frame::FrameWorld::from_world(world);
         let mut bounds = bounds;
         if ground {
             bounds.midpoint[2] -= 5.;
@@ -636,7 +605,7 @@ fn advance_one(world: &mut World, id: u64) -> Result<(), String> {
             maxs,
             tracemask: mask,
         };
-        let mut hit = frame.trace_world_hull_except(
+        let mut hit = world.trace_world_hull_except(
             input,
             Some(crate::AuthorityModelOwner::ScriptModel(presence)),
         );

@@ -566,7 +566,7 @@ impl ApertureFrame {
         let [vx, vy, vw, vh] = input.viewport;
         let mut vertices = Vec::<[f32; 21]>::new();
         let mut apertures = Vec::new();
-        let scene_max = 1.0 - render_backend::DEPTH_RANGE_BAND;
+        let scene_max = 1.0 - crate::drawsurf::backend::DEPTH_RANGE_BAND;
         for aperture in &plan.apertures {
             let projection = aperture.projection;
             let blocked = f32::from(
@@ -1072,7 +1072,7 @@ fn blended(draw: &PreparedExactDraw) -> bool {
 }
 
 fn viewmodel_overlay(draw: &PreparedExactDraw) -> bool {
-    draw.depth_min >= 1.0 - render_backend::DEPTH_RANGE_BAND
+    draw.depth_min >= 1.0 - crate::drawsurf::backend::DEPTH_RANGE_BAND
 }
 
 /// Combine the level test with the material states used by exact colour passes.

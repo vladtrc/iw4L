@@ -222,17 +222,6 @@ impl SceneSpace {
         ScenePoint::from_xyz(xyz)
     }
 
-    pub fn scene_to_local(&self, world: crate::atlas::WorldId, point: ScenePoint) -> LocalPoint {
-        let xyz = match self {
-            Self::PortalAtlas => SimPoint::new(world, point.xyz()).to_local().xyz(),
-            Self::Shared(_) => self
-                .frame(world)
-                .expect("scene point references a validated world")
-                .point_to_local(point.xyz()),
-        };
-        LocalPoint::new(world, xyz)
-    }
-
     fn clamp_owner(&self, world: crate::atlas::WorldId) -> crate::atlas::WorldId {
         match self {
             Self::PortalAtlas => world,

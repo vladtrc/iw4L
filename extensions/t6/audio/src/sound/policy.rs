@@ -127,6 +127,7 @@ pub const POLICY: AudioFamily = AudioFamily {
             path.display()
         ))
     },
+    common_walk_only: true,
     common_zones: &["common_mp"],
     accept_partial_walk: true,
     finalize_catalog: |_| {},

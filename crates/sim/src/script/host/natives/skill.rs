@@ -33,11 +33,10 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             return Ok(Value::Undefined);
         }
         let ranks = runtime.team_ranks.clone();
-        let mode = crate::frame::FrameWorld::from_world(world)
-            .game_mode_kind()
-            .token();
+        let mode = world.game_mode_kind().token();
         let count = world
-            .persistent_data.submit_ranks(mode, &ranks)
+            .persistent_data
+            .submit_ranks(mode, &ranks)
             .map_err(|error| format!("skill rating: {error:?}"))?;
         let runtime = &mut world.round_script;
         runtime.team_ranks.clear();
@@ -60,7 +59,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let mode = string(args, 2)?;
         let score = float(args, 3)?;
         world
-            .persistent_data.update_skill(first, second, &mode, score)
+            .persistent_data
+            .update_skill(first, second, &mode, score)
             .map_err(|error| format!("skill rating: {error:?}"))?;
         Ok(Value::Undefined)
     });

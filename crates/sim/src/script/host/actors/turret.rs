@@ -67,11 +67,7 @@ fn attach(
     let delta = origin - Vec3::from_array(base);
     let local = axis.map(|direction| delta.dot(Vec3::from_array(direction)));
     let rotation = super::super::players::links::relative(math_iw4::angles_to_axis(angles), axis);
-    world
-        .round_script.entities
-        .get_mut(&id)
-        .unwrap()
-        .linked_to = Some(Link {
+    world.round_script.entities.get_mut(&id).unwrap().linked_to = Some(Link {
         parent,
         tag,
         origin: local,
@@ -98,7 +94,8 @@ fn release(world: &mut World, id: u64, object: u64) -> Result<(), String> {
             .and_then(|entity| entity.linked_to.clone())
     };
     let linked = world
-        .round_script.entities
+        .round_script
+        .entities
         .get(&id)
         .and_then(|entity| entity.linked_to.as_ref())
         .is_some_and(|link| link.parent == object);
@@ -106,11 +103,7 @@ fn release(world: &mut World, id: u64, object: u64) -> Result<(), String> {
         if let Some(parent) = parent {
             attach(world, id, parent.parent, parent.tag)?;
         } else {
-            world
-                .round_script.entities
-                .get_mut(&id)
-                .unwrap()
-                .linked_to = None;
+            world.round_script.entities.get_mut(&id).unwrap().linked_to = None;
         }
     }
     crate::script::runtime::raise(world, Value::Object(object), "turretstatechange", vec![]);
@@ -121,7 +114,8 @@ pub(crate) fn stop(world: &mut World, id: u64) -> Result<(), String> {
     // Release by user as well as request: a failed/superseded request must not
     // leave the previous turret busy forever.
     let owned: Vec<_> = world
-        .round_script.engine
+        .round_script
+        .engine
         .turrets
         .iter()
         .filter_map(|(&object, turret)| (turret.active_user == Some(id)).then_some(object))
@@ -134,7 +128,8 @@ pub(crate) fn stop(world: &mut World, id: u64) -> Result<(), String> {
         actor.turret.placement = None;
     }
     if world
-        .round_script.actors
+        .round_script
+        .actors
         .get(&id)
         .is_some_and(|actor| actor.anim_script_kind == Some(scripted::ControlKind::Turret))
     {
@@ -203,7 +198,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             stop(world, id)?;
         }
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&id)
             .unwrap()
             .turret
@@ -223,7 +219,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter_map(|(&id, actor)| actor.turret.requested.map(|_| (actor.slot, id)))
         .collect();
@@ -256,10 +253,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             .is_some_and(|link| link.parent == object);
         let ignore_goals = runtime.engine.turrets[&object].ignore_goals;
         goals::update_one(world, id, now)?;
-        let goal = world.round_script.actors[&id]
-            .goals
-            .code
-            .clone();
+        let goal = world.round_script.actors[&id].goals.code.clone();
         let at = position(world, object)?.to_array();
         if (mounted && !linked) || (!ignore_goals && !goals::contains(world, &goal, at)?) {
             stop(world, id)?;
@@ -277,7 +271,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         }
         let script = {
             let weapon = world.round_script.engine.turrets[&object].weapon;
-            crate::frame::FrameWorld::from_world(world)
+            world
                 .content()
                 .turret_ai_script(weapon)
                 .ok_or_else(|| format!("turret weapon {weapon} has no AI animation script"))?
@@ -285,7 +279,8 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         };
         let callback = format!("animscripts/{script}::main");
         if world
-            .round_script.program
+            .round_script
+            .program
             .as_ref()
             .is_none_or(|program| !program.names.contains_key(&callback))
         {

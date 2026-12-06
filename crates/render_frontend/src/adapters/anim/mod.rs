@@ -1,6 +1,6 @@
 pub use render_anim::anim::{
-    body_frustum, dobj_pose, fpv, fpv_host, fpv_pose, pose_types, scene_submission,
-    view_kick_state, view_sway, viewmodel_controller, xmodel_pose,
+    body_frustum, dobj_pose, fpv, fpv_host, fpv_pose, scene_submission, view_kick_state, view_sway,
+    viewmodel_controller, xmodel_pose,
 };
 pub use render_anim::occupancy::{
     dyn_ent_phys, fpv_present, held_sync, item, killcam, missile, remote_body, script_model,

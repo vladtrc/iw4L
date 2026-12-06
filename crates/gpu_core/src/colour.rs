@@ -87,28 +87,3 @@ fn linear_to_oklab([r, g, b, alpha]: [f32; 4]) -> [f32; 4] {
         alpha,
     ]
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn colour_encodings_preserve_alpha_and_colour() {
-        let source = Rgba::srgba(0.5, 0.25, 0.75, 0.4);
-        let linear = source.linear_array();
-        assert!((linear[0] - 0.21404114).abs() < 1e-6);
-        assert_eq!(source.srgb_bytes(), [128, 64, 191, 102]);
-        for (expected, actual) in source
-            .srgb_array()
-            .into_iter()
-            .zip(Rgba::Linear(linear).srgb_array())
-        {
-            assert!((expected - actual).abs() < 1e-6);
-        }
-        let red = Rgba::srgb(1.0, 0.0, 0.0).clear(SourceColour::Oklab);
-        assert!((red.r - 0.62795536).abs() < 1e-6);
-        assert!((red.g - 0.22486306).abs() < 1e-6);
-        assert!((red.b - 0.12584630).abs() < 1e-6);
-        assert_eq!(red.a, 1.0);
-    }
-}

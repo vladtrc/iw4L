@@ -156,7 +156,8 @@ fn is_ragdoll(world: &mut World, id: u64) -> bool {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_prone", "iw4l.sim").enter();
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter(|(_, actor)| actor.prone.active)
         .map(|(&id, _)| id)
@@ -166,7 +167,8 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             continue;
         }
         let active = world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&id)
             .unwrap()
             .prone
@@ -199,7 +201,7 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         };
         let presence = world.round_script.entities[&id].presence;
         if let Some(presence) = presence
-            && let Some(dobj) = crate::frame::FrameWorld::from_world(world)
+            && let Some(dobj) = world
                 .collision_owner_mut(presence)
                 .and_then(|row| row.dobj.as_mut())
         {
@@ -225,7 +227,7 @@ fn clear_pitch(world: &mut World, id: u64) {
         r.entities[&id].presence
     };
     if let Some(presence) = presence
-        && let Some(dobj) = crate::frame::FrameWorld::from_world(world)
+        && let Some(dobj) = world
             .collision_owner_mut(presence)
             .and_then(|r| r.dobj.as_mut())
     {
@@ -274,7 +276,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let ms = (float(args, 0)? * 1000.) as i32;
         let now = now(world);
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&id)
             .unwrap()
             .prone
@@ -285,7 +288,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let id = actor_id(world, receiver)?;
         let now = now(world);
         if !world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&id)
             .unwrap()
             .prone

@@ -1,8 +1,8 @@
 use super::common::with_catalog;
 use crate::assemble::drawsurf::tess::smodel::{SmodelGpuPlan, SmodelMeshSurfaces, SmodelPlacement};
 use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
-use glam::prelude::Mat4;
 use dpvs_iw4::{GfxDrawSurfFields, material_sort_key_row, pack};
+use glam::prelude::Mat4;
 use render_frame::{RetainedDrawItem, RetainedDrawKind, SmodelPretessRange};
 use std::collections::HashSet;
 
@@ -131,16 +131,9 @@ pub(super) struct SmodelBucketEmitSource {
     pub(super) pass: SmodelDestinationPass,
 }
 
+#[derive(Default)]
 pub(super) struct SmodelBucketEmitQueues {
     rows: [Vec<SmodelBucketEmitSource>; lighting_iw4::SMODEL_BUCKET_LIST_N],
-}
-
-impl Default for SmodelBucketEmitQueues {
-    fn default() -> Self {
-        Self {
-            rows: std::array::from_fn(|_| Vec::new()),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]

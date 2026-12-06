@@ -9,6 +9,9 @@ description = "Process diagnostics: Channel/Level sinks, JSONL traces, counting 
 serde = { workspace = true }
 serde_json = { workspace = true }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"
+
 [target.'cfg(windows)'.dependencies]
 mimalloc = { version = "0.1", default-features = false }
 windows-sys = { version = "0.61", features = ["Win32_UI_WindowsAndMessaging"] }

@@ -56,7 +56,7 @@ const SOUND_BANK_COMPOSE_STALL: std::time::Duration = std::time::Duration::from_
 pub(crate) struct SoundBankCompose {
     match_key: frame::MatchKey,
     zone: String,
-    families: frame::AssetFamiliesValue,
+    families: frame::AssetFamilies,
     iwd: IwdOpen,
     bank: Option<Task<ComposedBank>>,
     common_profile_id: u64,
@@ -149,7 +149,7 @@ pub(crate) struct ResidentSoundBank(Option<ResidentBank>);
 
 struct ResidentBank {
     zone: String,
-    families: frame::AssetFamiliesValue,
+    families: frame::AssetFamilies,
     iwd: Arc<NamespaceSoundIwd>,
 }
 
@@ -427,9 +427,7 @@ pub(crate) fn boot_map_ambient_once(
                     )
                 }),
         );
-    for (object, slot, alias, origin, gain, group) in
-        rows.take(crate::runtime::LOGICAL_INSTANCES)
-    {
+    for (object, slot, alias, origin, gain, group) in rows.take(crate::runtime::LOGICAL_INSTANCES) {
         let Some(cue) = runtime.source_cue(SourceCueRequest {
             bank: bank.0.clone(),
             namespace: namespace.namespace,

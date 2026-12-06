@@ -61,10 +61,6 @@ pub struct FontCapture<'a> {
     pub glyphs: &'a [u8],
 }
 
-pub fn load_asset_body(s: &mut ZoneStream<'_>, ty: AssetType) -> Result<()> {
-    load_asset_body_observed(s, ty, &mut IgnoreAssetLinks)
-}
-
 fn load_asset_body_observed(
     s: &mut ZoneStream<'_>,
     ty: AssetType,
@@ -134,7 +130,7 @@ fn load_asset_body_observed(
         Material => material::load_material(s, links),
         Image => material::load_image(s),
         PixelShader | VertexShader => material::load_shader(s),
-        VertexDecl => load_vertex_decl(s),
+        VertexDecl => material::load_vertex_decl(s),
         PhysPreset => load_phys_preset(s),
         PhysCollmap => material::load_phys_collmap(s, links),
         XAnimParts => xanim::load_xanim(s, links),
@@ -169,6 +165,8 @@ pub enum ItemExpressionField {
 }
 
 pub trait AssetLinkSink {
+    crate::fastfile_sink_defaults!();
+
     fn loaded(
         &mut self,
         s: &ZoneStream<'_>,
@@ -179,54 +177,7 @@ pub trait AssetLinkSink {
 
     fn alias(&mut self, ty: AssetType, slot: Ptr, target: Ptr) -> Result<()>;
 
-    fn capture_localize(&mut self, name: &str, value: &[u8]) -> Result<()> {
-        let _ = (name, value);
-        Ok(())
-    }
-
-    fn capture_loaded_sound(
-        &mut self,
-        s: &ZoneStream<'_>,
-        header: Ptr,
-        pcm: Ptr,
-        data_len: usize,
-    ) -> Result<()> {
-        let _ = (s, header, pcm, data_len);
-        Ok(())
-    }
-
-    fn bind_last_loaded_to_sound_file(&mut self, file: Ptr) -> Result<()> {
-        let _ = file;
-        Ok(())
-    }
-
-    fn capture_sound(
-        &mut self,
-        s: &ZoneStream<'_>,
-        list: Ptr,
-        count: usize,
-        head: Option<Ptr>,
-    ) -> Result<()> {
-        let _ = (s, list, count, head);
-        Ok(())
-    }
-
     fn capture_snd_curve(&mut self, s: &ZoneStream<'_>, header: Ptr) -> Result<()> {
-        let _ = (s, header);
-        Ok(())
-    }
-
-    fn bind_streamed_sound_file(&mut self, file: Ptr, dir: &str, name: &str) -> Result<()> {
-        let _ = (file, dir, name);
-        Ok(())
-    }
-
-    fn capture_raw_file(&mut self, name: &str, data: &[u8], zlib_compressed: bool) -> Result<()> {
-        let _ = (name, data, zlib_compressed);
-        Ok(())
-    }
-
-    fn capture_string_table(&mut self, s: &ZoneStream<'_>, header: Ptr) -> Result<()> {
         let _ = (s, header);
         Ok(())
     }
@@ -453,12 +404,6 @@ pub trait AssetLinkSink {
         None
     }
 
-    fn xmodel_name_ptr(&self, _slot: Ptr) -> Option<Ptr> {
-        None
-    }
-
-    fn remember_xmodel_name(&mut self, _slot: Ptr, _insert_slot: Option<Ptr>, _name: Ptr) {}
-
     fn linked_asset_name(&self, _slot: Ptr) -> Option<&str> {
         None
     }
@@ -469,27 +414,7 @@ pub trait AssetLinkSink {
     }
 }
 
-struct IgnoreAssetLinks;
-
-impl AssetLinkSink for IgnoreAssetLinks {
-    fn loaded(
-        &mut self,
-        _s: &ZoneStream<'_>,
-        _ty: AssetType,
-        _slot: Ptr,
-        _insert_slot: Option<Ptr>,
-    ) -> Result<()> {
-        Ok(())
-    }
-
-    fn alias(&mut self, _ty: AssetType, _slot: Ptr, _target: Ptr) -> Result<()> {
-        Ok(())
-    }
-}
-
-pub fn load_asset_at(s: &mut ZoneStream<'_>, ty: AssetType, slot: Ptr) -> Result<()> {
-    load_asset_at_observed(s, ty, slot, &mut IgnoreAssetLinks).map(|_| ())
-}
+crate::impl_fastfile_load_helpers!();
 
 pub fn load_asset_at_with<F>(
     s: &mut ZoneStream<'_>,
@@ -520,39 +445,24 @@ pub fn load_asset_at_observed(
     if s.wire_format() == crate::Iw4WireFormat::X64 && ty == AssetType::SndDriverGlobals {
         return Ok(false);
     }
-    let pointer = s.ptr_at(slot, 0)?;
-    s.push(XFILE_BLOCK_TEMP)?;
-    let result = match pointer {
-        ZonePtr::Null => Ok(false),
-        ZonePtr::Offset(target) => {
-            s.note_offset(target);
-            links.alias(ty, slot, target)?;
-            Ok(false)
-        }
-        ZonePtr::Following | ZonePtr::Insert => {
-            let (load, insert_slot) = s.begin_body_with_insert(slot)?;
-            debug_assert!(load);
-            load_asset_body_observed(s, ty, links)?;
+    crate::walk_fastfile_asset!(
+        s,
+        ty,
+        slot,
+        links,
+        target,
+        insert_slot,
+        Ok(false),
+        Ok(true),
+        {},
+        {
             if ty == AssetType::XModel
                 && let Some(name) = s.xmodel().and_then(|g| g.name)
             {
                 links.remember_xmodel_name(slot, insert_slot, name);
             }
-            links.loaded(s, ty, slot, insert_slot)?;
-            Ok(true)
         }
-    };
-    s.pop()?;
-    result
-}
-
-pub(crate) fn asset_ptr_at(
-    s: &mut ZoneStream<'_>,
-    links: &mut dyn AssetLinkSink,
-    ty: AssetType,
-    slot: Ptr,
-) -> Result<()> {
-    load_asset_at_observed(s, ty, slot, links).map(|_| ())
+    )
 }
 
 pub(crate) fn asset_ptr_at_linked(
@@ -562,11 +472,6 @@ pub(crate) fn asset_ptr_at_linked(
     slot: Ptr,
 ) -> Result<bool> {
     load_asset_at_observed(s, ty, slot, links)
-}
-
-pub(crate) fn follow_name(s: &mut ZoneStream<'_>, p: Ptr, field: usize) -> Result<()> {
-    s.follow_string(p, field)?;
-    Ok(())
 }
 
 fn load_localize(s: &mut ZoneStream<'_>, links: &mut dyn AssetLinkSink) -> Result<()> {
@@ -881,36 +786,6 @@ fn load_structured_data_def(s: &mut ZoneStream<'_>, p: Ptr) -> Result<()> {
     Ok(())
 }
 
-fn load_vertex_decl(s: &mut ZoneStream<'_>) -> Result<()> {
-    use asset_iw4::vertex_decl as vd;
-
-    let p = s.alloc_load(4, s.layout(sz::VERTEX_DECL, 176))?;
-    s.push(XFILE_BLOCK_VIRTUAL)?;
-
-    let stream_count = s.u8_at(p, s.layout(vd::OFFSET_STREAM_COUNT, 8))?;
-    let has_optional_source = s.u8_at(p, s.layout(vd::OFFSET_HAS_OPTIONAL_SOURCE, 9))?;
-    let mut routing = [[0u8; 2]; vd::ROUTING_COUNT];
-    for (index, pair) in routing.iter_mut().enumerate() {
-        let offset = s.layout(vd::OFFSET_ROUTING_DATA, 16) + index * 2;
-        pair[0] = s.u8_at(p, offset)?;
-        pair[1] = s.u8_at(p, offset + 1)?;
-    }
-
-    follow_name(s, p, 0)?;
-    let name = match s.ptr_at(p, 0)? {
-        ZonePtr::Offset(name) => Some(s.resolve_alias(name)),
-        _ => None,
-    };
-    s.record_vertex_decl(crate::zone::VertexDeclGeometry {
-        name,
-        stream_count,
-        has_optional_source,
-        routing,
-    });
-
-    s.pop()
-}
-
 fn load_phys_preset(s: &mut ZoneStream<'_>) -> Result<()> {
     let p = s.alloc_load(4, s.layout(sz::PHYS_PRESET, 56))?;
     s.push(XFILE_BLOCK_VIRTUAL)?;
@@ -925,7 +800,174 @@ fn load_phys_preset(s: &mut ZoneStream<'_>) -> Result<()> {
     s.pop()
 }
 
-pub(crate) fn begin_temp_body(s: &mut ZoneStream<'_>, slot: Ptr) -> Result<bool> {
-    s.push(XFILE_BLOCK_TEMP)?;
-    s.begin_body(slot)
+/// Shared default capture hooks, using the consuming family’s wire types.
+#[macro_export]
+macro_rules! fastfile_sink_defaults {
+    () => {
+        fn capture_localize(&mut self, name: &str, value: &[u8]) -> Result<()> {
+            let _ = (name, value);
+            Ok(())
+        }
+
+        fn capture_loaded_sound(
+            &mut self,
+            s: &ZoneStream<'_>,
+            header: Ptr,
+            pcm: Ptr,
+            data_len: usize,
+        ) -> Result<()> {
+            let _ = (s, header, pcm, data_len);
+            Ok(())
+        }
+
+        fn bind_last_loaded_to_sound_file(&mut self, file: Ptr) -> Result<()> {
+            let _ = file;
+            Ok(())
+        }
+
+        fn capture_sound(
+            &mut self,
+            s: &ZoneStream<'_>,
+            list: Ptr,
+            count: usize,
+            head: Option<Ptr>,
+        ) -> Result<()> {
+            let _ = (s, list, count, head);
+            Ok(())
+        }
+
+        fn bind_streamed_sound_file(&mut self, file: Ptr, dir: &str, name: &str) -> Result<()> {
+            let _ = (file, dir, name);
+            Ok(())
+        }
+
+        fn capture_raw_file(
+            &mut self,
+            name: &str,
+            data: &[u8],
+            zlib_compressed: bool,
+        ) -> Result<()> {
+            let _ = (name, data, zlib_compressed);
+            Ok(())
+        }
+
+        fn capture_string_table(&mut self, s: &ZoneStream<'_>, header: Ptr) -> Result<()> {
+            let _ = (s, header);
+            Ok(())
+        }
+
+        fn xmodel_name_ptr(&self, _slot: Ptr) -> Option<Ptr> {
+            None
+        }
+
+        fn remember_xmodel_name(&mut self, _slot: Ptr, _insert_slot: Option<Ptr>, _name: Ptr) {}
+    };
+}
+
+/// Shared loader implementation; expands against the consuming family’s wire types.
+#[macro_export]
+macro_rules! impl_fastfile_load_helpers {
+    () => {
+        pub fn load_asset_body(s: &mut ZoneStream<'_>, ty: AssetType) -> Result<()> {
+            load_asset_body_observed(s, ty, &mut IgnoreAssetLinks)
+        }
+
+        struct IgnoreAssetLinks;
+
+        impl AssetLinkSink for IgnoreAssetLinks {
+            fn loaded(
+                &mut self,
+                _s: &ZoneStream<'_>,
+                _ty: AssetType,
+                _slot: Ptr,
+                _insert_slot: Option<Ptr>,
+            ) -> Result<()> {
+                Ok(())
+            }
+
+            fn alias(&mut self, _ty: AssetType, _slot: Ptr, _target: Ptr) -> Result<()> {
+                Ok(())
+            }
+        }
+
+        pub fn load_asset_at(s: &mut ZoneStream<'_>, ty: AssetType, slot: Ptr) -> Result<()> {
+            load_asset_at_observed(s, ty, slot, &mut IgnoreAssetLinks).map(|_| ())
+        }
+
+        pub(crate) fn asset_ptr_at(
+            s: &mut ZoneStream<'_>,
+            links: &mut dyn AssetLinkSink,
+            ty: AssetType,
+            slot: Ptr,
+        ) -> Result<()> {
+            load_asset_at_observed(s, ty, slot, links).map(|_| ())
+        }
+
+        pub(crate) fn follow_name(s: &mut ZoneStream<'_>, p: Ptr, field: usize) -> Result<()> {
+            s.follow_string(p, field)?;
+            Ok(())
+        }
+
+        pub(crate) fn begin_temp_body(s: &mut ZoneStream<'_>, slot: Ptr) -> Result<bool> {
+            s.push(XFILE_BLOCK_TEMP)?;
+            s.begin_body(slot)
+        }
+    };
+}
+
+/// Shared array walk; the caller supplies its offset-pointer allocation policy.
+#[macro_export]
+macro_rules! impl_fastfile_array_helpers {
+    ($offset:ident) => {
+        pub(crate) fn always_alloc(s: &mut ZoneStream<'_>, slot: Ptr) -> Result<bool> {
+            match s.ptr_at(slot, 0)? {
+                ZonePtr::Null => Ok(false),
+                ZonePtr::Offset(p) => $offset!(s, p),
+                ZonePtr::Following | ZonePtr::Insert => Ok(true),
+            }
+        }
+
+        pub(crate) fn always_array(
+            s: &mut ZoneStream<'_>,
+            slot: Ptr,
+            align: usize,
+            bytes: usize,
+        ) -> Result<Option<Ptr>> {
+            if !always_alloc(s, slot)? {
+                return Ok(None);
+            }
+            let body = s.alloc_load(align, bytes)?;
+            s.fixup_slot(slot, body)?;
+            Ok(Some(body))
+        }
+    };
+}
+
+/// Common asset pointer walk. Family-specific alias and loaded-body hooks run
+/// in the original sequence, before the temporary block is popped.
+#[macro_export]
+macro_rules! walk_fastfile_asset {
+    ($s:ident, $ty:ident, $slot:ident, $links:ident, $target:ident, $insert_slot:ident, $not_loaded:expr, $success:expr, $alias:block, $loaded:block) => {{
+        let pointer = $s.ptr_at($slot, 0)?;
+        $s.push(XFILE_BLOCK_TEMP)?;
+        let result = match pointer {
+            ZonePtr::Null => $not_loaded,
+            ZonePtr::Offset($target) => {
+                $s.note_offset($target);
+                $links.alias($ty, $slot, $target)?;
+                $alias
+                $not_loaded
+            }
+            ZonePtr::Following | ZonePtr::Insert => {
+                let (load, $insert_slot) = $s.begin_body_with_insert($slot)?;
+                debug_assert!(load);
+                load_asset_body_observed($s, $ty, $links)?;
+                $loaded
+                $links.loaded($s, $ty, $slot, $insert_slot)?;
+                $success
+            }
+        };
+        $s.pop()?;
+        result
+    }};
 }

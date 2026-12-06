@@ -7,8 +7,8 @@ use d3d9_sm3::{ConstantSlot, DeclType, PassLoweringAbi, SamplerSlot, VaryingLink
 
 pub struct Sm3MaterialAdapter;
 struct PreparedSm3 {
-    vertex: Sm3ProgramIr,
-    pixel: Sm3ProgramIr,
+    vertex: std::sync::Arc<Sm3ProgramIr>,
+    pixel: std::sync::Arc<Sm3ProgramIr>,
 }
 impl MaterialAdapter for Sm3MaterialAdapter {
     fn lighting_constants(&self) -> crate::LightingConstantBindings {
@@ -19,7 +19,8 @@ impl MaterialAdapter for Sm3MaterialAdapter {
         input: ProgramPreparation<'_>,
     ) -> Result<PreparedMaterialProgram, ProgramAbiRefusal> {
         let decode = |program: &crate::RuntimeShaderProgram, stage| {
-            crate::decode_sm3_program(&program.program, stage)
+            program
+                .decoded_sm3()
                 .map_err(|cause| ProgramAbiRefusal::Decode { stage, cause })
         };
         let vertex = decode(input.vertex, RuntimeShaderStage::Vertex)?;

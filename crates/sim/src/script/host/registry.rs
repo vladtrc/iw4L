@@ -29,7 +29,9 @@ impl Default for NativeRegistry {
             if !args.is_empty() {
                 return Err("gettime expects no arguments".into());
             }
-            let tick = world.step_request.as_ref()
+            let tick = world
+                .step_request
+                .as_ref()
                 .map_or(crate::Tick(0), |request| request.tick);
             let ms = u64::from(tick.0) * u64::from(crate::MATCH_TICK_MS);
             i32::try_from(ms)
@@ -130,3 +132,46 @@ pub(crate) fn unavailable(
     *calls = calls.saturating_add(1);
     Err(format!("unavailable: {reason}"))
 }
+
+// Registration tables for native functions and methods.
+// A row marked `set` returns Undefined after its body succeeds.
+// An optional @[id = resolver] performs the receiver lookup before the body.
+macro_rules! native_result {
+    ($body:expr) => {
+        $body
+    };
+    ($body:expr, set) => {{
+        $body;
+        Ok(crate::script::Value::Undefined)
+    }};
+}
+pub(crate) use native_result;
+
+macro_rules! entity_methods {
+    ($registry:expr, result; $($name:literal $($mode:ident)? => |$world:tt, $receiver:tt, $args:pat_param| $(@[$id:ident = $resolve:path])? $body:expr),* $(,)?) => {
+        $($registry.register(crate::script::Namespace::Method, $name, |$world, $receiver, $args| {
+            $(let $id = $resolve($world, $receiver)?;)?
+            crate::script::host::registry::native_result!($body $(, $mode)?)
+        });)*
+    };
+    ($registry:expr, set; $($name:literal => |$world:pat_param, $receiver:pat_param, $args:pat_param| $body:expr),* $(,)?) => {
+        $($registry.register(crate::script::Namespace::Method, $name, |$world, $receiver, $args| {
+            $body;
+            Ok(crate::script::Value::Undefined)
+        });)*
+    };
+}
+macro_rules! engine_fns {
+    ($registry:expr, result; $($name:literal $($mode:ident)? => |$world:pat_param, $args:pat_param| $body:expr),* $(,)?) => {
+        $($registry.register(crate::script::Namespace::Function, $name, |$world, _, $args| {
+            crate::script::host::registry::native_result!($body $(, $mode)?)
+        });)*
+    };
+    ($registry:expr, set; $($name:literal => |$world:pat_param, $args:pat_param| $body:expr),* $(,)?) => {
+        $($registry.register(crate::script::Namespace::Function, $name, |$world, _, $args| {
+            $body;
+            Ok(crate::script::Value::Undefined)
+        });)*
+    };
+}
+pub(crate) use {engine_fns, entity_methods};

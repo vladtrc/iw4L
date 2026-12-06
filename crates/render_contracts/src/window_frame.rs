@@ -1,5 +1,5 @@
+use frame::window::{CompositeAlphaMode, NativeWindowId, PresentMode, WindowRuntime};
 use gpu_core::{surface::SurfaceSettings, wgpu};
-use runtime_contracts::window::{CompositeAlphaMode, NativeWindowId, PresentMode, WindowRuntime};
 
 pub struct WindowFrame {
     pub id: NativeWindowId,

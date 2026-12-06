@@ -7,8 +7,8 @@ use std::num::NonZeroU64;
 use std::sync::Arc;
 use std::time::Instant;
 
+use frame::collections::{HashMap, HashSet};
 use glam::prelude::*;
-use runtime_contracts::collections::{HashMap, HashSet};
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use gpu_core::timing::RecordDiagnostics;
 use render_contracts::FrameViewTarget as ViewTarget;
@@ -25,9 +25,6 @@ use super::backend::{
     ModelIndexRingCopyRefuse, ModelIndexStream, PackDraw, PackedEmit, PackedListKind,
     SmodelRigidFlush, draw_spot_shadow_map, draw_sun_shadow_map_forced, draw_surf_list_work_colour,
     pack_sun_shadow_frontend, prim_args_from_world_flush, prim_args_u32_index_span,
-};
-use super::depth_range::{
-    GFX_DEPTH_RANGE_VIEWMODEL, depth_range_type_for_draw, reverse_z_viewport_depth,
 };
 use super::exact_pipeline::{
     ExactModuleSource, ExactPipelinePlan, ExactPipelineRegistry, ExactPipelineSlot,
@@ -51,7 +48,6 @@ use super::shadowmap_sun_gpu::{
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, ShadowmapSunGpu,
     ensure_shadowmap_sun_target,
 };
-use super::sm3_wgsl::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
 use super::smodel_cache_gpu::SmodelCacheGpu;
 use super::smodel_cached::{
     cached_lighting_location, cached_lighting_vertex_buffers, inject_cached_lighting_attribute,
@@ -62,13 +58,17 @@ use super::texture_table::{
     self, ExactTextureTable, SceneTextureTables, ShadowTextureTable, TableEpoch,
     TextureTableRefusal,
 };
+use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
 use crate::diag::render_frame_diag::{GPU_SPAN_COLOUR, GPU_SPAN_SPOT, GPU_SPAN_SUN};
+use crate::drawsurf::backend::{MaterialExecView, MaterialRunExecutor};
 use asset_iw4::{D3DCMP_ALWAYS, D3DCMP_EQUAL, D3DCMP_LESS, D3DCMP_LESSEQUAL};
-use render_backend::{MaterialExecView, MaterialRunExecutor};
 use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind, SmodelPretessRange};
 use render_frame::{
     FrameProduct, FrameProductKind, FrameProductStatus, PackedFrontendLists, SunShadowPartition,
     TextureBindIdentity,
+};
+use render_frame::{
+    GFX_DEPTH_RANGE_VIEWMODEL, depth_range_type_for_draw, reverse_z_viewport_depth,
 };
 use render_material::{
     ExecutablePassView, MaterialExecution, MaterialGenerationId, MaterialRefusal,
@@ -92,7 +92,7 @@ pub use publication::{
     RenderWorldData, StaticGeometryIdentity, surface_bounds,
 };
 
-mod encode;
+pub(super) mod encode;
 pub(super) mod portal_scene;
 mod shadow_encode;
 mod shadow_prepare;
@@ -187,7 +187,9 @@ fn upload_exact_geometry(
 ) {
     let result = geometry::upload_exact_geometry(frame, geometry, smodel_cache_gpu, device, queue);
     skinning.run(&frame.skin_jobs, &geometry.xmodel.vertex, device, pending);
-    if let Some(kind) = result.code_mesh_gpu_kind { census.preparation.code_mesh_gpu_kind = Some(kind); }
+    if let Some(kind) = result.code_mesh_gpu_kind {
+        census.preparation.counters.code_mesh_gpu_kind = Some(kind);
+    }
 }
 
 pub const NEUTRAL_VERTEX_LIGHTING: [u8; 4] = [45, 45, 45, 255];
@@ -217,7 +219,7 @@ struct ExactColourPortGpu {
     constants_layout: gpu_core::pipeline::BindingLayout,
     textures_layout: gpu_core::pipeline::BindingLayout,
     vertex_buffers: Vec<VertexBufferLayout>,
-    cached_source: Option<Arc<str>>,
+    cached_source: std::sync::OnceLock<Option<Arc<str>>>,
     clipped_sources: [std::sync::OnceLock<Arc<d3d9_sm3::PassWgsl>>; 4],
     cached_vertex_buffers: Vec<VertexBufferLayout>,
     port: super::AdmittedExactPort,
@@ -310,7 +312,18 @@ fn exact_pipeline_plan(
         Some(CompareFunction::Always)
     };
     let depth_to_colour = port.port.abi().depth_to_colour;
-    let cached_lighting = key.cached_lighting && port.cached_source.is_some();
+    let cached_source = if key.cached_lighting && !port.cached_vertex_buffers.is_empty() {
+        port.cached_source
+            .get_or_init(|| {
+                pipeline::cached_lighting_port_variant(&port.port, &port.vertex_buffers)
+                    .0
+                    .map(Arc::<str>::from)
+            })
+            .as_ref()
+    } else {
+        None
+    };
+    let cached_lighting = cached_source.is_some();
     let source = if let Some(mode) = key.exit_clip {
         let index = usize::from(mode == d3d9_sm3::ExitClipMode::FragmentDiscard) * 2
             + usize::from(cached_lighting);
@@ -335,7 +348,7 @@ fn exact_pipeline_plan(
             .clone();
         ExactModuleSource::Clipped(module)
     } else {
-        match (cached_lighting, port.cached_source.as_ref()) {
+        match (cached_lighting, cached_source) {
             (true, Some(cached)) => ExactModuleSource::CachedLighting(cached.clone()),
             _ => ExactModuleSource::Port(port.port.shared_module()),
         }
@@ -615,7 +628,7 @@ fn colour_census_ms(start: Option<Instant>) -> Option<f32> {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct WorldPretessKey {
-    world_products: runtime_contracts::WorldProducts,
+    world_products: frame::WorldProducts,
     geometry_generation: MaterialGenerationId,
     world_run_revision: u64,
     colour_world: u64,
@@ -647,7 +660,7 @@ struct ColourRowPlan {
 struct ColourPackPlan {
     key: ColourPackKey,
     packed: PackedFrontendLists,
-    work: render_backend::ColourDrawListWork,
+    work: crate::drawsurf::backend::ColourDrawListWork,
 
     world_rows: Vec<Option<WorldPackedRowMeta>>,
 
@@ -721,7 +734,7 @@ fn world_pretess_key(
     light: &FrameProduct,
     emissive: &FrameProduct,
     run_surfs: &[u16],
-    world_products: runtime_contracts::WorldProducts,
+    world_products: frame::WorldProducts,
     geometry_generation: MaterialGenerationId,
     world_run_revision: u64,
 ) -> WorldPretessKey {
@@ -767,7 +780,7 @@ struct CameraPrepareState {
     glassmesh_hits: usize,
     prepared_hits: u32,
     prepare_cost: PrepareCost,
-    colour_run_census: render_backend::MaterialRunCensus,
+    colour_run_census: crate::drawsurf::backend::MaterialRunCensus,
     focused_object_id: Option<u16>,
     viewmodel_held: usize,
 }
@@ -1232,7 +1245,10 @@ fn world_pretess_dest_ib(
         Some(existing) if existing.size() >= need => existing,
         _ => device.wgpu_device().create_buffer(&BufferDescriptor {
             label: Some("iw4_world_pretess_dest_ib"),
-            size: need,
+            size: need
+                .next_power_of_two()
+                .min(device.limits().max_buffer_size)
+                .max(need),
             usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
             mapped_at_creation: false,
         }),
@@ -1878,13 +1894,25 @@ impl ExactPrepare<'_> {
             texture_slot_words(device, table, &textures)
         };
         match &mut self.textures {
-            PrepareTextureTables::SceneShared(shared) => {
+            PrepareTextureTables::SceneShared {
+                shared,
+                cached,
+                local,
+            } => {
+                if let Some(slots) = cached[scene_index]
+                    .get(&key)
+                    .or_else(|| local[scene_index].get(&key))
+                {
+                    self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
+                    return Ok(Arc::clone(slots));
+                }
                 {
                     let guard = shared
                         .read()
                         .expect("scene texture tables are never poisoned");
                     if let Some(slots) = guard.slots[scene_index].get(&key) {
                         self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
+                        local[scene_index].insert(key, Arc::clone(slots));
                         return Ok(Arc::clone(slots));
                     }
                 }
@@ -1893,15 +1921,30 @@ impl ExactPrepare<'_> {
                     .expect("scene texture tables are never poisoned");
                 if let Some(slots) = guard.slots[scene_index].get(&key) {
                     self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
+                    local[scene_index].insert(key, Arc::clone(slots));
                     return Ok(Arc::clone(slots));
                 }
                 self.cost.tex_bind_miss_n = self.cost.tex_bind_miss_n.saturating_add(1);
                 let refs = &mut *guard;
                 let slots = resolve(&mut refs.tables[scene_index])?;
                 refs.slots[scene_index].insert(key, Arc::clone(&slots));
+                local[scene_index].insert(key, Arc::clone(&slots));
                 Ok(slots)
             }
-            PrepareTextureTables::Shadow { slots, table } => {
+            PrepareTextureTables::Shadow { shared } => {
+                {
+                    let guard = shared
+                        .read()
+                        .expect("shadow texture tables are never poisoned");
+                    if let Some(slots) = guard.slots.get(&key) {
+                        self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
+                        return Ok(Arc::clone(slots));
+                    }
+                }
+                let mut guard = shared
+                    .write()
+                    .expect("shadow texture tables are never poisoned");
+                let ShadowTextureState { slots, table } = &mut *guard;
                 if let Some(slots) = slots.get(&key) {
                     self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
                     return Ok(Arc::clone(slots));
@@ -1949,11 +1992,19 @@ struct SceneTextureState {
     tables: [ExactTextureTable; 4],
 }
 
+struct ShadowTextureState {
+    slots: HashMap<BoundTextureKey, Arc<[u32]>>,
+    table: ExactTextureTable,
+}
+
 enum PrepareTextureTables<'a> {
-    SceneShared(&'a std::sync::RwLock<SceneTextureState>),
+    SceneShared {
+        shared: &'a std::sync::RwLock<SceneTextureState>,
+        cached: &'a ColourBindingLanes,
+        local: &'a mut ColourBindingLanes,
+    },
     Shadow {
-        slots: &'a mut HashMap<BoundTextureKey, Arc<[u32]>>,
-        table: &'a mut ExactTextureTable,
+        shared: &'a std::sync::RwLock<ShadowTextureState>,
     },
 }
 
@@ -2278,15 +2329,19 @@ fn build_colour_row_plan(
     work: &super::backend::ColourDrawListWork,
     world_run_surfs: &[u16],
     pretess: &CameraWorldPretess,
-) -> Vec<ColourRowPlan> {
+    rows: &mut Vec<ColourRowPlan>,
+    emitted: &mut Vec<bool>,
+) {
     let layout_epoch = pretess.layout_epoch();
     let skip_end = colour
         .ordered_draws
         .len()
         .saturating_add(light.ordered_draws.len())
         .saturating_add(emissive.ordered_draws.len());
-    let mut emitted = vec![false; skip_end];
-    let mut rows = Vec::with_capacity(work.emit_order.len().max(skip_end));
+    emitted.clear();
+    emitted.resize(skip_end, false);
+    rows.clear();
+    rows.reserve(work.emit_order.len().max(skip_end));
     for emit in &work.emit_order {
         let Some(di) = packed_draw_index(packed, *emit) else {
             continue;
@@ -2312,14 +2367,7 @@ fn build_colour_row_plan(
                     layout_epoch,
                 });
             } else {
-                push_expanded_world_row_plan(
-                    item,
-                    di,
-                    tech,
-                    world_run_surfs,
-                    layout_epoch,
-                    &mut rows,
-                );
+                push_expanded_world_row_plan(item, di, tech, world_run_surfs, layout_epoch, rows);
             }
             continue;
         }
@@ -2343,16 +2391,8 @@ fn build_colour_row_plan(
             continue;
         };
         let tech = intended_colour_tech(colour, light, emissive, i);
-        push_expanded_world_row_plan(
-            item,
-            i as u32,
-            tech,
-            world_run_surfs,
-            layout_epoch,
-            &mut rows,
-        );
+        push_expanded_world_row_plan(item, i as u32, tech, world_run_surfs, layout_epoch, rows);
     }
-    rows
 }
 
 fn world_emit_run_dest_span(
@@ -2924,7 +2964,7 @@ impl ExactPrepare<'_> {
         let run_serial = executor.run_serial();
         let place_code = executor.place();
         let surface = item.surface_samplers;
-        let after_scene_resolve = matches!(self.textures, PrepareTextureTables::SceneShared(_))
+        let after_scene_resolve = matches!(self.textures, PrepareTextureTables::SceneShared { .. })
             && (item.camera_region == Some(asset_iw4::CAMERA_REGION_EMISSIVE)
                 || matches!(item.kind, RetainedDrawKind::CodeMesh { .. })
                 || matches!(item.kind, RetainedDrawKind::Glass { .. })
@@ -3235,28 +3275,89 @@ struct ColourState {
 }
 
 #[derive(Default)]
-struct ColourPass { state: ColourState }
+struct ColourPass {
+    state: ColourState,
+}
 impl super::NativeScenePass for ColourPass {
     fn reset(&mut self) {
         self.state = ColourState::default();
     }
-    fn prepare_assets(&mut self, shared: &mut super::NativeRenderShared) { pipeline::init_or_update_pipeline(Some(&shared.installed_world), &mut self.state.pipeline); }
-    fn upload(&mut self, shared: &mut super::NativeRenderShared, gpu: &render_contracts::device::NativeGpuHandles, pending: &mut gpu_core::commands::CommandBatch) {
-        upload_exact_geometry(pending, &shared.frame, &mut self.state.geometry, &mut self.state.smodel_cache_gpu, &mut shared.census, SkinningDispatch { skin: &mut self.state.skin, support: &shared.skin_support, failure: &mut shared.skin_failure }, &gpu.device, &gpu.queue);
+    fn prepare_assets(&mut self, shared: &mut super::NativeRenderShared) {
+        pipeline::init_or_update_pipeline(Some(&shared.installed_world), &mut self.state.pipeline);
     }
-    fn prepare(&mut self, shared: &mut super::NativeRenderShared, views: &render_contracts::native_camera::NativeFrameViews, gpu: &render_contracts::device::NativeGpuHandles) {
-        pipeline::kick_extracted_colour_pipelines(views, Some(&shared.frame), &gpu.device, &mut self.state.registry, &self.state.pipeline, &mut self.state.kicked, &mut shared.warmup);
-        prepare_camera::install_shared_colour_pass(views, &shared.frame, &gpu.device, &mut shared.uploaded, &mut self.state, &shared.postfx, shared.floatz.as_mut().expect("native depth resolve"));
-        prepare_camera::prepare_colour_lanes(views, &shared.frame, &mut self.state, &mut shared.census, gpu, &shared.uploaded);
+    fn upload(
+        &mut self,
+        shared: &mut super::NativeRenderShared,
+        gpu: &render_contracts::device::NativeGpuHandles,
+        pending: &mut gpu_core::commands::CommandBatch,
+    ) {
+        upload_exact_geometry(
+            pending,
+            &shared.frame,
+            &mut self.state.geometry,
+            &mut self.state.smodel_cache_gpu,
+            &mut shared.census,
+            SkinningDispatch {
+                skin: &mut self.state.skin,
+                support: &shared.skin_support,
+                failure: &mut shared.skin_failure,
+            },
+            &gpu.device,
+            &gpu.queue,
+        );
     }
-    fn record(&mut self, shared: &mut super::NativeRenderShared, _id: render_contracts::native_camera::NativeViewId, view: &render_contracts::native_camera::FrameCamera, context: &mut RenderContext, gpu: &render_contracts::device::NativeGpuHandles) {
+    fn prepare(
+        &mut self,
+        shared: &mut super::NativeRenderShared,
+        views: &render_contracts::native_camera::NativeFrameViews,
+        gpu: &render_contracts::device::NativeGpuHandles,
+    ) {
+        pipeline::kick_extracted_colour_pipelines(
+            views,
+            Some(&shared.frame),
+            &gpu.device,
+            &mut self.state.registry,
+            &self.state.pipeline,
+            &mut self.state.kicked,
+            &mut shared.warmup,
+        );
+        prepare_camera::install_shared_colour_pass(
+            views,
+            &shared.frame,
+            &gpu.device,
+            &mut shared.uploaded,
+            &mut self.state,
+            &shared.postfx,
+            shared.floatz.as_mut().expect("native depth resolve"),
+        );
+        prepare_camera::prepare_colour_lanes(
+            views,
+            &shared.frame,
+            &mut self.state,
+            &mut shared.census,
+            gpu,
+            &shared.uploaded,
+        );
+    }
+    fn record(
+        &mut self,
+        shared: &mut super::NativeRenderShared,
+        _id: render_contracts::native_camera::NativeViewId,
+        view: &render_contracts::native_camera::FrameCamera,
+        context: &mut RenderContext,
+        gpu: &render_contracts::device::NativeGpuHandles,
+    ) {
         record::draw_exact_colour(shared, &mut self.state, view, context, gpu);
         diagnostics::copy_submit_prepare_ms(&shared.census, shared.stages.as_ref());
     }
-    fn retire(&mut self, queue: &NativeQueue) { skinning::retire_submitted_buffers(&mut self.state.skin, queue); }
+    fn retire(&mut self, queue: &NativeQueue) {
+        skinning::retire_submitted_buffers(&mut self.state.skin, queue);
+    }
 }
 
-pub(super) fn new_pass() -> Box<dyn super::NativeScenePass> { Box::new(ColourPass::default()) }
+pub(super) fn new_pass() -> Box<dyn super::NativeScenePass> {
+    Box::new(ColourPass::default())
+}
 
 /// The atlas world tag of a draw (`render_frame::PortalView::surface_tag`):
 /// its world plus one, or 0 for a draw of no world.

@@ -176,10 +176,6 @@ impl XModelDrawPlan {
 
 pub const HOST_XMODEL_RIGID_TESS_INFO_PACKED_ARM: u8 = 1;
 
-pub fn xmodel_rigid_vert_decl_type(tess_info_byte_10: u8) -> u8 {
-    render_frame::xmodel_tess_info_vert_decl_type(tess_info_byte_10)
-}
-
 #[must_use]
 fn fpv_scene_colour(fpv: &FpvDrawPlan, scene: Option<&crate::GfxScene>) -> bool {
     fpv.admits_colour() && scene.is_some_and(|s| s.scene_dobj_live(crate::SCENE_VIEWMODEL_ENTNUM))
@@ -687,7 +683,7 @@ impl<'a> XModelProducers<'a> {
         }
         if let Some((sky, eye, view)) = sky
             && (XModelGeometrySource {
-                decoded_n: sky.geometry.decoded_vertices().len(),
+                decoded_n: sky.geometry.smodel_vertex_count as usize,
                 indices: sky.geometry.indices(),
                 surface_ranges: sky.geometry.surface_ranges(),
                 materials: &sky.geometry.materials,
@@ -779,7 +775,9 @@ impl<'a> XModelProducers<'a> {
                 payload: sky_geom
                     .map(|g| &g.packed_vertices)
                     .unwrap_or(bodies.packed_vertices()),
-                decoded_n: sky_geom.map(|g| g.decoded_vertices().len()).unwrap_or(0),
+                decoded_n: sky_geom
+                    .map(|g| g.smodel_vertex_count as usize)
+                    .unwrap_or(0),
             },
         ]
     }

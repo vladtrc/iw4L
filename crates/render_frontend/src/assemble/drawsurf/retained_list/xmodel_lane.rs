@@ -17,6 +17,8 @@ pub struct XModelDrawLane {
     colour_source: Vec<u32>,
     emissive_source: Vec<u32>,
     distortion_source: Vec<u32>,
+    sort_order: Vec<u32>,
+    resolved_materials: Vec<Option<(u32, bool)>>,
 
     pub(crate) membership_revision: u64,
     membership_hash: u64,
@@ -55,7 +57,10 @@ fn xmodel_lane_layout_hash(
     xmodel: &XModelDrawPlan,
     catalog: &crate::assemble::drawsurf::material_runtime::RuntimeMaterialCatalog,
     thermal: &crate::assemble::drawsurf::thermal_body::ThermalBodySelection,
+    resolved: &mut Vec<Option<(u32, bool)>>,
 ) -> u64 {
+    resolved.clear();
+    resolved.reserve(xmodel.draws.len());
     let mut id = crate::assemble::drawsurf::list::CONTENT_ID_SEED;
     crate::assemble::drawsurf::list::mix_content_id(&mut id, catalog.generation_id().get());
     crate::assemble::drawsurf::list::mix_content_id(&mut id, xmodel.topology_revision);
@@ -74,7 +79,12 @@ fn xmodel_lane_layout_hash(
             None => 0,
         };
         crate::assemble::drawsurf::list::mix_content_id(&mut id, refusal);
-        let material = xmodel_camera_material(xmodel, draw, catalog, thermal);
+        let material = if refusal == 1 {
+            None
+        } else {
+            xmodel_camera_material(xmodel, draw, catalog, thermal)
+        };
+        resolved.push(material);
         let lighting_skip =
             material.is_some_and(|(_, required)| required && draw.lighting_handle == 0);
         crate::assemble::drawsurf::list::mix_content_id(&mut id, u64::from(lighting_skip));
@@ -188,13 +198,7 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
         xmodel,
         Some(&scene_state.host_gfx_scene.scene),
         sky.zip(prepared.ready.then_some(prepared.eye))
-            .map(|(sky, eye)| {
-                (
-                    sky,
-                    eye,
-                    world.and_then(|world| world.portal_view.as_ref()),
-                )
-            }),
+            .map(|(sky, eye)| (sky, eye, world.and_then(|world| world.portal_view.as_ref()))),
     );
 
     let presented = &net.presented;
@@ -218,7 +222,12 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
             name = name.clone()
         );
     }
-    let layout = xmodel_lane_layout_hash(xmodel, &runtime.catalog, &thermal);
+    let layout = xmodel_lane_layout_hash(
+        xmodel,
+        &runtime.catalog,
+        &thermal,
+        &mut lane.resolved_materials,
+    );
     lane.merge_packed_n = xmodel.packed_rows().map(|rows| rows.len() as u32);
     lane.fx_object_id_exhausted = xmodel.fx_object_id_exhausted;
     if layout == lane.membership_hash && overlay_xmodel_lane_payload(xmodel, lane) {
@@ -243,7 +252,12 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
     lane.skipped_camera_frustum = 0;
     lane.skipped_no_lighting = 0;
 
-    for (source, draw) in xmodel.draws.iter().enumerate() {
+    for (source, (draw, &resolved)) in xmodel
+        .draws
+        .iter()
+        .zip(lane.resolved_materials.iter())
+        .enumerate()
+    {
         let source = u32::try_from(source).unwrap_or(u32::MAX);
         if matches!(
             draw.colour_refusal,
@@ -252,9 +266,7 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
             lane.skipped_camera_frustum = lane.skipped_camera_frustum.saturating_add(1);
             continue;
         }
-        let Some((material_sorted_index, model_lighting_required)) =
-            xmodel_camera_material(xmodel, draw, &runtime.catalog, &thermal)
-        else {
+        let Some((material_sorted_index, model_lighting_required)) = resolved else {
             lane.skipped_no_ordinal = lane.skipped_no_ordinal.saturating_add(1);
             continue;
         };
@@ -319,7 +331,6 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
             lane.object_id_standin = lane.object_id_standin.saturating_add(1);
         }
     }
-    let mut order = Vec::new();
     {
         let XModelDrawLane {
             colour,
@@ -328,11 +339,12 @@ pub(crate) fn rebuild_xmodel_draw_lane_into(
             colour_source,
             emissive_source,
             distortion_source,
+            sort_order,
             ..
         } = &mut *lane;
-        sort_xmodel_lane(colour, colour_source, &mut order);
-        sort_xmodel_lane(emissive, emissive_source, &mut order);
-        sort_xmodel_lane(distortion, distortion_source, &mut order);
+        sort_xmodel_lane(colour, colour_source, sort_order);
+        sort_xmodel_lane(emissive, emissive_source, sort_order);
+        sort_xmodel_lane(distortion, distortion_source, sort_order);
     }
     lane.membership_hash = layout;
     lane.membership_revision = lane.membership_revision.wrapping_add(1);

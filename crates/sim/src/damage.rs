@@ -1,4 +1,4 @@
-use crate::frame::FrameWorld;
+use crate::SimWorld;
 use crate::identities::{DamageSource, LifeSequence, PelletId};
 use crate::match_state::ClientLifecycle;
 use crate::world::{ClientId, Tick};
@@ -43,7 +43,7 @@ pub(crate) struct OwnedDamage {
 }
 
 pub(crate) fn apply_owned_player_damage(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     target: ClientId,
     damage: &OwnedDamage,
@@ -114,7 +114,7 @@ pub(crate) fn apply_owned_player_damage(
         },
         commit: None,
     };
-    crate::script::player_damage(world.world(), tick, &hit);
+    crate::script::player_damage(world, tick, &hit);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -170,7 +170,7 @@ struct GlassBlastHit {
     dir: [f32; 3],
 }
 
-pub(crate) fn apply_explosion_blast(world: &mut FrameWorld, tick: Tick, blast: &ExplosionBlast) {
+pub(crate) fn apply_explosion_blast(world: &mut SimWorld, tick: Tick, blast: &ExplosionBlast) {
     let mut attempts = Vec::new();
     let content = world.content();
     let source = crate::world_graph::world_at(blast.origin);
@@ -250,7 +250,7 @@ pub(crate) fn apply_explosion_blast(world: &mut FrameWorld, tick: Tick, blast: &
     );
     let means = crate::script_player::means(world, blast.source, blast.weapon, 0, true);
     let ignore_model = {
-        let runtime = &world.world_ref().round_script;
+        let runtime = &world.round_script;
         match blast.source {
             DamageSource::Projectile(id) => runtime
                 .missiles
@@ -262,7 +262,7 @@ pub(crate) fn apply_explosion_blast(world: &mut FrameWorld, tick: Tick, blast: &
         }
     };
     crate::script::host::triggers::damage_blast(
-        world.world(),
+        world,
         &crate::script::host::triggers::TriggerBlast {
             origin: blast.origin,
             radius: blast.radius,
@@ -280,14 +280,12 @@ pub(crate) fn apply_explosion_blast(world: &mut FrameWorld, tick: Tick, blast: &
     );
 }
 
-fn apply_entity_blast(world: &mut FrameWorld, blast: &ExplosionBlast) {
+fn apply_entity_blast(world: &mut SimWorld, blast: &ExplosionBlast) {
     if blast.radius <= 0.0 {
         return;
     }
     let means = crate::script_player::means(world, blast.source, blast.weapon, 0, true);
-    for (target, mid, dist) in
-        crate::script::radius_targets(world.world(), blast.origin, blast.radius)
-    {
+    for (target, mid, dist) in crate::script::radius_targets(world, blast.origin, blast.radius) {
         if !blast.contains(mid) {
             continue;
         }
@@ -302,7 +300,7 @@ fn apply_entity_blast(world: &mut FrameWorld, blast: &ExplosionBlast) {
             continue;
         }
         crate::script::damage_entity(
-            world.world(),
+            world,
             &crate::script::EntityHit {
                 target,
                 amount,
@@ -323,7 +321,7 @@ fn apply_entity_blast(world: &mut FrameWorld, blast: &ExplosionBlast) {
 const IDFLAGS_RADIUS: i32 = 1;
 
 pub(crate) fn apply_script_blast(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     blast: &crate::script::ScriptBlast,
 ) {
@@ -331,7 +329,7 @@ pub(crate) fn apply_script_blast(
         return;
     }
     crate::script::host::triggers::damage_blast(
-        world.world(),
+        world,
         &crate::script::host::triggers::TriggerBlast {
             origin: blast.origin,
             radius: blast.radius,
@@ -410,7 +408,7 @@ pub(crate) fn apply_script_blast(
                 .map(crate::script_player::HitInflictor::ScriptModel),
             commit,
         };
-        crate::script::player_damage(world.world(), tick, &hit);
+        crate::script::player_damage(world, tick, &hit);
     }
     crate::model_behaviors::apply_radius(
         world,
@@ -435,7 +433,7 @@ pub(crate) fn apply_script_blast(
     );
 }
 
-pub(crate) fn apply_script_hit(world: &mut FrameWorld, tick: Tick, hit: &crate::script::ScriptHit) {
+pub(crate) fn apply_script_hit(world: &mut SimWorld, tick: Tick, hit: &crate::script::ScriptHit) {
     let crate::script::HitTarget::Player(target) = hit.target else {
         return;
     };
@@ -493,10 +491,10 @@ pub(crate) fn apply_script_hit(world: &mut FrameWorld, tick: Tick, hit: &crate::
             .map(crate::script_player::HitInflictor::ScriptModel),
         commit,
     };
-    crate::script::player_damage(world.world(), tick, &player_hit);
+    crate::script::player_damage(world, tick, &player_hit);
 }
 
-fn radius_player_attempts(world: &FrameWorld, blast: &ExplosionBlast) -> Vec<(ClientId, i32)> {
+fn radius_player_attempts(world: &SimWorld, blast: &ExplosionBlast) -> Vec<(ClientId, i32)> {
     let mut intents = Vec::new();
     if blast.radius <= 0.0 {
         return intents;
@@ -528,7 +526,7 @@ fn radius_player_attempts(world: &FrameWorld, blast: &ExplosionBlast) -> Vec<(Cl
     intents
 }
 
-fn radius_glass_hits(world: &FrameWorld, blast: &ExplosionBlast) -> Vec<GlassBlastHit> {
+fn radius_glass_hits(world: &SimWorld, blast: &ExplosionBlast) -> Vec<GlassBlastHit> {
     let mut hits = Vec::new();
     if blast.radius <= 0.0 {
         return hits;
@@ -564,7 +562,7 @@ fn radius_glass_hits(world: &FrameWorld, blast: &ExplosionBlast) -> Vec<GlassBla
     hits
 }
 
-fn apply_glass_blast_hits(world: &mut FrameWorld, tick: Tick, hits: Vec<GlassBlastHit>) {
+fn apply_glass_blast_hits(world: &mut SimWorld, tick: Tick, hits: Vec<GlassBlastHit>) {
     if hits.is_empty() {
         return;
     }
@@ -624,7 +622,7 @@ fn glass_pane_aabb(pane: GlassPaneBasis) -> ([f32; 3], [f32; 3]) {
 }
 
 pub(crate) fn radius_player_candidates(
-    world: &FrameWorld,
+    world: &SimWorld,
     origin: [f32; 3],
     radius: f32,
 ) -> Vec<ClientId> {
@@ -644,7 +642,7 @@ pub(crate) fn radius_player_candidates(
 }
 
 pub(crate) fn apply_shared_glass_blast(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     origin: [f32; 3],
     inner_damage: i32,
@@ -667,7 +665,7 @@ pub(crate) fn apply_shared_glass_blast(
 }
 
 fn player_radius_vis_scale(
-    world: &FrameWorld,
+    world: &SimWorld,
     inflictor: [f32; 3],
     target: ClientId,
     exclude: Option<crate::AuthorityModelOwner>,
@@ -693,7 +691,7 @@ fn t_trace_passed(trace: &trace_iw4::Trace) -> bool {
 }
 
 pub(crate) fn apply_flashbang_blast(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     origin: [f32; 3],
     radius_max: f32,
     radius_min: f32,
@@ -755,7 +753,7 @@ pub(crate) fn apply_flashbang_blast(
     }
     for (target, amount_distance, amount_angle) in hits {
         crate::script::flashbang(
-            world.world(),
+            world,
             target,
             origin,
             amount_distance,
@@ -778,7 +776,7 @@ fn flashbang_amount_angle(dot: f32) -> f32 {
 }
 
 pub(crate) fn apply_damage_attempt(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     intent: &DamageAttempt,
 ) -> DamageOutcome {
@@ -807,8 +805,7 @@ pub(crate) fn apply_damage_attempt(
         return DamageOutcome::Refused("damage targets a previous life");
     }
     let mut amount = intent.amount;
-    if world.world().round_script.profile
-        != asset_core::RuntimeProfile::Campaign
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign
         && intent.hitloc != crate::shield::HITLOC
         && !matches!(intent.source, crate::DamageSource::Melee)
     {
@@ -826,7 +823,7 @@ pub(crate) fn apply_damage_attempt(
 }
 
 pub(crate) fn play_death(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     victim: ClientId,
     attacker: Option<ClientId>,
     commit: Option<&DeathCommit>,
@@ -908,7 +905,7 @@ pub(crate) fn play_death(
 }
 
 pub(crate) fn force_death_anim(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     victim: ClientId,
     weapon: Option<u32>,
     explosive_mod: bool,

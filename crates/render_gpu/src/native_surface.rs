@@ -23,8 +23,14 @@ pub(crate) fn render_native_frame(
     presented: &NativePresentedFrames,
 ) {
     crate::native_view::render_native_graph(shared, gpu, owner, passes, layers);
-    if owner.surface.present(&mut owner.window, &gpu.queue) {
-        presented.increment();
+    {
+        let _span = perf::span!("render_present", "iw4l.render");
+        if owner.surface.present(&mut owner.window, &gpu.queue) {
+            presented.increment();
+        }
     }
-    let _ = gpu.device.wgpu_device().poll(wgpu::PollType::Poll);
+    {
+        let _span = perf::span!("render_poll", "iw4l.render");
+        let _ = gpu.device.wgpu_device().poll(wgpu::PollType::Poll);
+    }
 }

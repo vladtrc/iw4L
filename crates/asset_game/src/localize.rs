@@ -35,15 +35,6 @@ impl LocalizeCatalog {
         self.raw_entries.get(&key.to_uppercase()).map(Vec::as_slice)
     }
 
-    pub fn raw_text_asset(&self, key: &asset_core::AssetKey) -> Option<&[u8]> {
-        if key.kind != asset_core::AssetKind::Localize {
-            return None;
-        }
-        self.raw_by_namespace
-            .get(&(key.namespace, key.name.to_uppercase()))
-            .map(Vec::as_slice)
-    }
-
     pub fn text_asset(&self, key: &asset_core::AssetKey) -> Option<&str> {
         if key.kind != asset_core::AssetKind::Localize {
             return None;

@@ -40,7 +40,7 @@ mod sprint;
 pub use scope_zoom::{ScopeZoom, update_scope_zoom};
 mod sway;
 mod tick;
-mod unlocated;
+
 mod view_bob;
 mod viewmodel;
 mod viewweapon;

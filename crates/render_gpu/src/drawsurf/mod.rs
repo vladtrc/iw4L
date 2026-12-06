@@ -1,7 +1,6 @@
 mod admitted;
 mod backend;
 mod colour_submit;
-mod depth_range;
 mod draw;
 mod exact_pipeline;
 mod floatz;
@@ -15,26 +14,23 @@ mod native_shared;
 pub use native_shared::{NativeRenderShared, NativeScenePass, NativeScenePasses};
 mod postfx;
 mod postfx_dof;
-mod products;
 mod resolved_scene;
 pub(crate) mod scene_depth;
 mod script_grade;
 mod shadowmap_spot_gpu;
 mod shadowmap_sun_gpu;
 mod shellshock_screen;
-mod sm3_wgsl;
 mod smodel_cache_gpu;
 mod smodel_cached;
 mod state;
 mod sun_effects;
 mod texture_table;
 
-pub use admitted::AdmittedExactPort;
-pub use products::ExtractedRenderFrameProducts;
-pub use render_backend::overlay::{
+pub use crate::drawsurf::backend::overlay::{
     CODE_BASE_LIGHTING_COORDS, CODE_SHADOWMAP_POLYGON_OFFSET, CODE_TEXTURE_OUTDOOR,
     CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0, code_transpose_matrix_row4, code_transpose_matrix_rows,
 };
+pub use admitted::AdmittedExactPort;
 pub use render_frame::{
     RetainedDrawItem, RetainedDrawKind, SUN_SHADOW_CASTER_TECH, SUN_SHADOW_PARTITION_COUNT,
     SurfaceSamplerInputs,
@@ -63,7 +59,7 @@ pub use colour_submit::{
     dump_sorted_material_names, surface_bounds, vertex_layouts_from_contract,
 };
 pub(crate) use draw::{
-    initialize_drawsurf, prepare_drawsurf_assets, prepare_drawsurf_frame, new_drawsurf_passes,
+    initialize_drawsurf, new_drawsurf_passes, prepare_drawsurf_assets, prepare_drawsurf_frame,
     retire_drawsurf_frame,
 };
 pub use geometry_diagnostic::{ExtractedDiagnosticGeometry, geometry_diagnostic_enabled};
@@ -73,10 +69,25 @@ pub use postfx::{ExtractedBlood, ExtractedFilm, ExtractedPostFx};
 pub use postfx_dof::{DepthOfField, DofFrame, GLOW_APPLY_MATERIAL, GLOW_SETUP_MATERIAL, GlowFrame};
 pub use shadowmap_spot_gpu::*;
 pub use shadowmap_sun_gpu::*;
-pub use sm3_wgsl::{
-    PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, ValidatedPassWgsl, alpha_test_fragment_entry,
-};
 pub use smodel_cache_gpu::*;
 pub use state::{ChangeState0Host, ChangeState1Host, GfxPassState};
 
 pub use colour_submit::exit_clip_mode;
+
+pub use d3d9_sm3::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, PassWgsl};
+pub use render_material::alpha_test_fragment_entry;
+
+pub type ValidatedPassWgsl = PassWgsl;
+
+use std::sync::Arc;
+
+use render_frame::FrameProductsSnapshot;
+
+#[derive(Clone, Debug)]
+pub struct ExtractedRenderFrameProducts(pub Arc<FrameProductsSnapshot>);
+
+impl Default for ExtractedRenderFrameProducts {
+    fn default() -> Self {
+        Self(Arc::new(FrameProductsSnapshot::empty()))
+    }
+}

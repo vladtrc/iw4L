@@ -354,16 +354,6 @@ impl AuthorityDObjState {
         }
     }
 
-    pub fn swap_capability(
-        &self,
-        model: &str,
-    ) -> Option<std::sync::Arc<xmodel_runtime::RetainedModelCapability>> {
-        self.swap_capabilities
-            .iter()
-            .find(|(name, _)| name == model)
-            .and_then(|(_, capability)| capability.clone())
-    }
-
     pub fn at_pose(
         model: &str,
         capability: Option<std::sync::Arc<xmodel_runtime::RetainedModelCapability>>,
@@ -547,22 +537,6 @@ impl AuthorityDObjState {
         self.materialized_pose_revision = None;
     }
 
-    /// Put the model a destructible state asks for on this dobj.
-    pub fn set_stage_model(&mut self, model: &str) {
-        if self.current_model == model {
-            return;
-        }
-        self.play_anim = None;
-        let capability = self.swap_capability(model);
-        self.set_model(model.to_owned(), capability);
-        self.semantic_state = xmodel_runtime::DObjSemanticState::bind_pose(
-            model.to_owned(),
-            self.model_revision,
-            self.pose_revision,
-        );
-        self.pose_request = xmodel_runtime::DObjPoseRequest::bind_pose();
-    }
-
     /// Hide the parts a destructible has launched. Parts never come back
     /// inside a round, so this only ever adds bits.
     pub fn hide_tags(&mut self, tags: &[&str]) {
@@ -613,29 +587,6 @@ impl AuthorityDObjState {
             .bone_names
             .get(bone)
             .map(String::as_str)
-    }
-
-    pub fn set_tag_hidden(&mut self, tag: &str, hidden: bool) -> bool {
-        let Some(bone) = self.tag_bone(&tag.to_ascii_lowercase()) else {
-            return false;
-        };
-        let mut words = *self.semantic_state.hide_part_bits.words();
-        let bit = 0x8000_0000 >> (bone % 32);
-        if hidden {
-            words[bone / 32] |= bit;
-        } else {
-            words[bone / 32] &= !bit;
-        }
-        let hide = xmodel_runtime::HidePartBits::from_words(words);
-        if hide != self.semantic_state.hide_part_bits {
-            self.semantic_state.hide_part_bits = hide;
-            self.pose_request.hide_part_bits = hide;
-            self.pose_revision = self.pose_revision.wrapping_add(1);
-            self.semantic_state.pose_revision = self.pose_revision;
-            self.current_collision = None;
-            self.materialized_pose_revision = None;
-        }
-        true
     }
 
     pub(crate) fn part_graph(&self) -> Result<std::borrow::Cow<'_, xmodel_runtime::DObj>, String> {
@@ -694,20 +645,6 @@ impl AuthorityDObjState {
             }
         }
         self.set_part_mask(xmodel_runtime::HidePartBits::from_words(words));
-    }
-
-    pub fn set_all_tag_instances_hidden(
-        &mut self,
-        tag: &str,
-        model: Option<&str>,
-        hidden: bool,
-    ) -> Result<usize, String> {
-        let bones = self.part_bones(tag, model)?;
-        if bones.is_empty() {
-            return Err(format!("no part '{tag}' matches the model selection"));
-        }
-        self.set_part_indices(bones.iter().map(|&(bone, _)| bone), hidden);
-        Ok(bones.len())
     }
 
     pub(crate) fn has_part_model(&self) -> bool {
@@ -964,33 +901,6 @@ impl AuthorityDObjState {
             [0.0, 0.0, 1.0]
         };
         Some((origin, direction))
-    }
-
-    pub fn ensure_bounds_collision(&mut self) {
-        let Some(capability) = self.capability.as_ref() else {
-            return;
-        };
-        let Some(bone) = capability.bounds_collision_bone(self.world_from_model) else {
-            return;
-        };
-        match &mut self.current_collision {
-            Some(coll) => {
-                let already = coll.bones.iter().any(|have| {
-                    have.center == bone.center
-                        && have.half_size == bone.half_size
-                        && have.axes == bone.axes
-                });
-                if !already {
-                    coll.bones.push(bone);
-                }
-            }
-            None => {
-                self.current_collision = Some(AuthorityDObjCollision {
-                    bones: vec![bone],
-                    coll: None,
-                });
-            }
-        }
     }
 }
 

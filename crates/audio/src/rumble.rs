@@ -239,7 +239,7 @@ pub(crate) fn script_rumble(net: &NetState, audio: &mut AudioState, event: net::
             }
         }
     };
-    audio.script_rumbles.write(ScriptRumbleRequest {
+    audio.script_rumbles.push(ScriptRumbleRequest {
         revision: bank.0.revision(),
         alias: canonical_alias(alias),
         source,
@@ -303,12 +303,9 @@ pub(crate) fn update(frame: &mut FrameState, net: &NetState, audio: &mut AudioSt
         audio.rumble_playback.next_refresh_ms = 0;
     }
     if !frame.settings.pad_vibration || !frame.input_devices.focused || selected.is_none() {
-        for _ in audio.play_rumbles.read(&mut audio.play_rumble_cursor) {}
-        for _ in audio.script_rumbles.read(&mut audio.script_rumble_cursor) {}
-        for _ in frame
-            .test_controller_rumble
-            .read(&mut audio.test_rumble_cursor)
-        {}
+        audio.play_rumbles.clear();
+        audio.script_rumbles.clear();
+        frame.test_controller_rumble.clear();
         audio.rumble_playback.active.clear();
         if let Some((gamepad, _)) = audio.rumble_playback.output.take() {
             frame
@@ -339,7 +336,7 @@ pub(crate) fn update(frame: &mut FrameState, net: &NetState, audio: &mut AudioSt
         .rumble_playback
         .active
         .retain(|row| now.saturating_sub(row.start) < row.rumble.duration_ms);
-    for request in audio.play_rumbles.read(&mut audio.play_rumble_cursor) {
+    for request in audio.play_rumbles.drain(..) {
         if owner.is_none_or(|owner| owner.2 != request.bank_revision) {
             continue;
         }
@@ -360,7 +357,7 @@ pub(crate) fn update(frame: &mut FrameState, net: &NetState, audio: &mut AudioSt
             },
         );
     }
-    for request in audio.script_rumbles.read(&mut audio.script_rumble_cursor) {
+    for request in audio.script_rumbles.drain(..) {
         if owner.is_none_or(|owner| owner.2 != request.revision) {
             continue;
         }
@@ -388,13 +385,8 @@ pub(crate) fn update(frame: &mut FrameState, net: &NetState, audio: &mut AudioSt
             );
         }
     }
-    let mut had_test = false;
-    for _ in frame
-        .test_controller_rumble
-        .read(&mut audio.test_rumble_cursor)
-    {
-        had_test = true;
-    }
+    let had_test = !frame.test_controller_rumble.is_empty();
+    frame.test_controller_rumble.clear();
     if had_test {
         push_rumble(
             &mut audio.rumble_playback.active,

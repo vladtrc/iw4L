@@ -1,5 +1,5 @@
-use glam::prelude::*;
 use frame::collections::{HashMap, HashSet};
+use glam::prelude::*;
 use lighting_iw4::{
     GFX_LIGHT_TYPE_SPOT, SPOT_SHADOW_ENT_MARK_LEN, SPOT_SHADOW_SCORE_LUMA,
     SPOT_SHADOW_SM_LIGHT_CAP, SpotShadowChooseDvars, SpotShadowHistory, SpotShadowableLight,
@@ -267,10 +267,6 @@ struct RetainedIdentityIndex<'a> {
 }
 
 impl<'a> RetainedIdentityIndex<'a> {
-    fn new(retained: &'a [RetainedDrawItem]) -> Self {
-        Self::with_xmodels(retained, retained)
-    }
-
     fn with_xmodels(
         retained: &'a [RetainedDrawItem],
         xmodel_retained: &'a [RetainedDrawItem],
@@ -321,15 +317,6 @@ impl<'a> RetainedIdentityIndex<'a> {
             .get(&(surface, object_id))
             .map(|&i| &self.xmodel_retained[i])
     }
-}
-
-#[must_use]
-pub fn retained_xmodel_for_marked(
-    mark_row: &[u8],
-    plan_draws: &[XModelSurfaceDraw],
-    retained: &[RetainedDrawItem],
-) -> Vec<RetainedDrawItem> {
-    retained_xmodel_for_marked_in(mark_row, plan_draws, &RetainedIdentityIndex::new(retained))
 }
 
 fn retained_xmodel_for_marked_in(
@@ -826,7 +813,7 @@ pub fn fill_spot_shadow_caster_plan(
         let xmodel_ranges = xmodel.map(|p| p.range_rows()).unwrap_or(&[]);
         let pack_draws = items
             .iter()
-            .map(crate::assemble::pack::PackDraw::from)
+            .map(crate::assemble::PackDraw::from)
             .collect::<Vec<_>>();
         let packed = pack_spot_shadow_frontend(
             &pack_draws,

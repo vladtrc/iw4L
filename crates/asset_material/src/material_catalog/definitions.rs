@@ -639,7 +639,7 @@ impl MaterialDefinitions {
             census.payload_bytes += image.payload.len();
             if let Some(decoded) = image.decoded.as_ref() {
                 census.decoded_images += 1;
-                census.decoded_bytes += decoded.data.as_ref().map_or(0, Vec::len);
+                census.decoded_bytes += decoded.data.as_ref().map_or(0, |data| data.len());
             }
         }
         census

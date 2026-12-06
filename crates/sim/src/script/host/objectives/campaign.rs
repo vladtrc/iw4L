@@ -96,7 +96,7 @@ fn update(world: &mut World, state: ObjectiveState, text: String) {
         ObjectiveState::Failed => "GAME_OBJECTIVEFAILED".into(),
         _ => return,
     };
-    FrameWorld::from_world(world).push_objective_update(crate::ObjectiveUpdate { state, text });
+    world.push_objective_update(crate::ObjectiveUpdate { state, text });
 }
 
 pub(super) fn add(world: &mut World, args: &[Value]) -> Result<Value, String> {
@@ -220,10 +220,7 @@ fn current(
         if selected {
             objective(world, index).state = ObjectiveState::Current;
         } else if !additional
-            && let Some(row) = world
-                .round_script.engine
-                .objectives
-                .get_mut(&index)
+            && let Some(row) = world.round_script.engine.objectives.get_mut(&index)
             && row.state == ObjectiveState::Current
         {
             row.state = ObjectiveState::Active;

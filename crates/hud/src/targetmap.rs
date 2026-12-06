@@ -177,6 +177,7 @@ fn rotated_pic(
         provenance: Draw2dProvenance::OwnerDraw(args.item.owner_draw),
         layer: 1,
         clip: None,
+        vector_glyph: None,
     }
 }
 
@@ -341,10 +342,9 @@ impl TargetmapRenderer<'_> {
             self.hide();
             return;
         };
-        let Some(drawable) = crate::compass::resolve(
-            compass.and_then(|c| c.at(ps.origin)),
-            self.hud_images,
-        ) else {
+        let Some(drawable) =
+            crate::compass::resolve(compass.and_then(|c| c.at(ps.origin)), self.hud_images)
+        else {
             self.hide();
             return;
         };

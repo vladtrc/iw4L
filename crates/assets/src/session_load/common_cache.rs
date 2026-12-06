@@ -8,7 +8,7 @@ pub struct CommonKey {
     pub(super) foreign: Option<PathBuf>,
     source_revision: u64,
     collision_adapter_version: u32,
-    families: runtime_contracts::AssetFamilies,
+    families: frame::AssetFamilies,
     profile: asset_core::RuntimeProfile,
 }
 
@@ -17,7 +17,7 @@ impl CommonKey {
         zone_ff: Option<&Path>,
         runtime: Option<&Path>,
         report: &mut Vec<String>,
-        families: runtime_contracts::AssetFamilies,
+        families: frame::AssetFamilies,
         profile: asset_core::RuntimeProfile,
     ) -> Self {
         let source_revision =
@@ -33,24 +33,6 @@ impl CommonKey {
             },
             families,
             profile,
-        }
-    }
-
-    fn shell(games: &asset_transport::GamesRoot, report: &mut Vec<String>) -> Self {
-        let runtime = match find_common_mp_for_envelope(games, fastfile_iw4::ZONE_VERSION_PC) {
-            Ok(found) => Some(found.path),
-            Err(error) => {
-                report.push(format!("CAC iw4: {error}"));
-                None
-            }
-        };
-        Self {
-            collision_adapter_version: asset_world::COLLISION_ADAPTER_VERSION,
-            source_revision: asset_transport::installation_revision(&games.0),
-            runtime,
-            foreign: None,
-            families: runtime_contracts::AssetFamilies::all_installed(),
-            profile: asset_core::RuntimeProfile::Multiplayer,
         }
     }
 }
@@ -95,17 +77,19 @@ pub(super) struct CommonProducts {
     pub(super) material_seed: MaterialCatalog,
     pub(super) map_payloads: super::map_common_payloads::MapCommonPayloads,
     pub(super) scene_models: Vec<asset_world::MapXModelSceneCatalog>,
-    pub(super) light_defs: Vec<asset_world::CapturedLightDef>,
+    pub(super) light_defs: Arc<Vec<asset_world::CapturedLightDef>>,
     pub(super) pen_table: weapon_iw4::PenetrationDepthTable,
     pub(super) pen_table_loaded: bool,
     pub(super) lochit_table: Option<[f32; weapon_iw4::HITLOC_COUNT]>,
     pub(super) tracers: asset_game::TracerCatalog,
     pub(super) xmodel_walk: crate::PreparedXModelWalkCensus,
     pub(super) s1_common_bytes: usize,
-    pub(super) teamsets: std::collections::HashMap<String, asset_game::MapTeamSettings>,
-    pub(super) film_visions: std::collections::BTreeMap<
-        String,
-        Result<asset_world::FilmVision, asset_world::FilmVisionParseError>,
+    pub(super) teamsets: Arc<std::collections::HashMap<String, asset_game::MapTeamSettings>>,
+    pub(super) film_visions: Arc<
+        std::collections::BTreeMap<
+            String,
+            Result<asset_world::FilmVision, asset_world::FilmVisionParseError>,
+        >,
     >,
     pub(super) weapons: WeaponBuild,
     pub(super) fpv_meshes: FpvMeshBuild,
@@ -117,19 +101,12 @@ pub(super) struct CommonProducts {
     pub(super) impact_fx: Option<asset_game::OwnedFxImpactTable>,
     pub(super) seed_xanims: XAnimBuild,
     pub(super) seed_fx: FxCatalog,
-    pub(super) seed_impact_fx: Vec<asset_game::OwnedFxImpactTable>,
-    pub(super) material_donors: Vec<CommonMaterialDonor>,
+    pub(super) seed_impact_fx: Arc<Vec<asset_game::OwnedFxImpactTable>>,
+    pub(super) material_donors: Arc<Vec<CommonMaterialDonor>>,
     pub(super) strings: LocalizeCatalog,
     pub(super) counts: CommonCounts,
     pub(super) report: Vec<String>,
     pub(super) localize_report: Vec<String>,
-}
-
-pub(super) struct KeptImages {
-    pub(super) label: &'static str,
-    pub(super) namespace: &'static str,
-    pub(super) batch: asset_material::material_images::DecodedImageBatch,
-    pub(super) job: load_jobs::Job,
 }
 
 pub struct CommonSet {
@@ -137,121 +114,39 @@ pub struct CommonSet {
     pub(super) id: u64,
     pub(super) key: CommonKey,
     pub(super) products: CommonProducts,
-    editor_weapons: asset_game::EditorWeaponCatalog,
-    donor_images: async_lock::OnceCell<Result<Vec<KeptImages>, String>>,
-    donor_plans: std::sync::Mutex<Option<Vec<(&'static str, HeldImagePlan)>>>,
+    donor_started: std::sync::atomic::AtomicBool,
+    donor_plans: Vec<(&'static str, HeldImagePlan)>,
     pub(super) fpv_plan: Option<ImageDemandPlan>,
-    pub(super) retained: std::sync::Mutex<asset_material::material_images::PayloadRetention>,
-    pub(super) cac_tables: Vec<(asset_core::FamilyId, asset_game::CapturedStringTable)>,
     pub(super) prepared_ms: f32,
     pub(super) ready_at: std::time::Instant,
 }
 
 impl CommonSet {
-    pub(super) fn start_donor_images(self: &Arc<Self>) {
-        let Some(plans) = self
-            .donor_plans
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .take()
-        else {
-            return;
-        };
-        let completion = DonorImagesGuard(Arc::clone(self));
-        // A canceled match must not poison the shared image publication.
-        let progress = LoadProgress::default();
-        let pending: Vec<_> = plans
-            .into_iter()
-            .map(|(namespace, plan)| (namespace, plan.enqueue(&progress)))
-            .collect();
-        spawn_load(diag::tag_future(diag::AllocTag::Images, async move {
-            let completion = completion;
-            let keeping = &completion.0;
-            let mut kept = Vec::new();
-            for (namespace, pending) in pending {
-                let job = pending.job;
-                let (label, batch) = pending.join().await;
-                let batch = batch.into_kept();
-                keeping.retain(&batch);
-                kept.push(KeptImages {
-                    label,
-                    namespace,
-                    batch,
-                    job,
-                });
-            }
-            diag::info!(
-                World,
-                "common set: {} donor image batches kept, {} payloads ({:.1}MiB)",
-                kept.len(),
-                keeping.retained_payloads(),
-                keeping.retained_bytes() as f64 / (1024.0 * 1024.0),
-            );
-            let _ = keeping.donor_images.set(Ok(kept)).await;
-        }))
-        .detach();
-    }
-
-    pub(super) async fn donor_images(&self) -> Result<&[KeptImages], &str> {
-        match self.donor_images.wait().await {
-            Ok(images) => Ok(images),
-            Err(error) => Err(error),
-        }
-    }
-
-    pub(super) fn donor_batches(&self) -> usize {
-        self.donor_images
-            .get()
-            .and_then(|result| result.as_ref().ok())
-            .map_or(0, Vec::len)
-    }
-
-    pub(super) fn retain(&self, batch: &asset_material::material_images::DecodedImageBatch) -> u64 {
-        self.retained
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .keep(batch)
-    }
-
-    pub(super) fn retained_bytes(&self) -> u64 {
-        self.retained
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .bytes()
-    }
-
-    pub(super) fn retained_payloads(&self) -> usize {
-        self.retained
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .payloads()
-    }
-}
-
-// A detached worker can unwind before it publishes. Wake its waiters with a
-// refusal and let a later load rebuild the failed common set.
-struct DonorImagesGuard(Arc<CommonSet>);
-
-impl Drop for DonorImagesGuard {
-    fn drop(&mut self) {
-        let common = &self.0;
-        if common.donor_images.get().is_some() {
-            return;
-        }
-        let failed = {
-            let mut slot = COMMON.lock().unwrap_or_else(|poison| poison.into_inner());
-            let owns_slot = slot
-                .as_ref()
-                .and_then(|flight| flight.set.get())
-                .and_then(Option::as_ref)
-                .is_some_and(|current| Arc::ptr_eq(current, common));
-            if owns_slot { slot.take() } else { None }
-        };
-        let _ = common.donor_images.set_blocking(Err(format!(
-            "donor image preparation for {} did not complete",
-            common.key
-        )));
-        drop(failed);
+    // Keep the claims and source recipes, not the decoded CPU images. Each
+    // match owns its batches; disk-cache misses can still decode from source.
+    pub(super) fn start_donor_images(&self, progress: &LoadProgress) -> Vec<PendingImages> {
+        let replay = self
+            .donor_started
+            .swap(true, std::sync::atomic::Ordering::Relaxed);
+        self.donor_plans
+            .iter()
+            .map(|(namespace, held)| {
+                HeldImagePlan {
+                    label: held.label,
+                    plan: held.plan.clone(),
+                    job: if replay {
+                        load_jobs::open(JobKind::ImageDecode)
+                            .namespace(namespace)
+                            .canonical(held.label)
+                            .items(held.plan.canonical_variants() as u64)
+                            .plan_ready()
+                    } else {
+                        held.job
+                    },
+                }
+                .enqueue(progress)
+            })
+            .collect()
     }
 }
 
@@ -302,16 +197,13 @@ pub(super) async fn ensure_common(key: CommonKey) -> (Arc<CommonSet>, &'static s
                     diag::info!(World, "common set: {} replaced by {key}", previous.key);
                 }
                 let running = Arc::clone(&flight);
-                spawn_load(diag::tag_future(
-                    diag::AllocTag::CommonAssets,
-                    async move {
-                        let mut guard = FlightGuard(Some(running));
-                        let set = prepare_common(key).await;
-                        if let Some(flight) = guard.0.take() {
-                            let _ = flight.set.set(Some(set)).await;
-                        }
-                    },
-                ))
+                spawn_load(diag::tag_future(diag::AllocTag::CommonAssets, async move {
+                    let mut guard = FlightGuard(Some(running));
+                    let set = prepare_common(key).await;
+                    if let Some(flight) = guard.0.take() {
+                        let _ = flight.set.set(Some(set)).await;
+                    }
+                }))
                 .detach();
                 (flight, "prepared")
             }
@@ -335,12 +227,23 @@ pub struct ShellCommon {
     pub report: Vec<String>,
 }
 
+/// Release the cached `CommonSet` after a match has cloned its products so the
+/// duplicate `CommonProducts` (~600–900 MiB) is not retained during gameplay.
+/// Set `IW4L_KEEP_COMMON_CACHE=1` to keep it resident for fast back-to-back map swaps.
+pub(super) fn evict_common_after_handoff() {
+    if std::env::var_os("IW4L_KEEP_COMMON_CACHE").is_some() {
+        return;
+    }
+    let mut slot = COMMON.lock().unwrap_or_else(|poison| poison.into_inner());
+    *slot = None;
+}
+
 /// Kick off `prepare_common` in the background so it overlaps with synchronous
 /// startup work (such as `load_ui_menu_catalog`) before the match task starts.
 pub fn prewarm_match_common(
     zone_ff: Option<PathBuf>,
     common_mp: Option<PathBuf>,
-    families: runtime_contracts::AssetFamilies,
+    families: frame::AssetFamilies,
 ) {
     let mut ignored_report = Vec::new();
     let key = CommonKey::for_match(
@@ -356,12 +259,354 @@ pub fn prewarm_match_common(
     .detach();
 }
 
-pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon {
-    let mut report = Vec::new();
-    let key = CommonKey::shell(&games, &mut report);
-    let (common, reach) = ensure_common(key).await;
-    let weapons = common.editor_weapons.clone();
+/// Open a zone for shell capture without entering the match common flight or
+/// retaining the zone image after the walk.
+fn shell_zone(
+    path: &Path,
+    expected: Option<asset_core::FamilyId>,
+    startup: bool,
+    progress: &LoadProgress,
+    seed: &mut MaterialCatalog,
+    report: &mut Vec<String>,
+) -> Option<(asset_core::FamilyId, crate::ShellZoneCapture)> {
+    let stage = progress.begin_scoped(StageId::CommonAssets, "shell zone", None);
+    let opened = open_zone_shared(path);
+    finish_zone_open(stage, &opened);
+    let image = match opened {
+        Ok(image) => image,
+        Err(error) => {
+            report.push(format!("shell CAC: {}: {error}", path.display()));
+            return None;
+        }
+    };
+    if expected.is_some_and(|family| family != image.game) {
+        report.push(format!(
+            "shell CAC: {}: unexpected family {}",
+            path.display(),
+            image.game.as_str()
+        ));
+        return None;
+    }
+    let Some(selected) = lane(image.game) else {
+        report.push(format!(
+            "shell CAC: zone lane not installed: {}",
+            image.game.as_str()
+        ));
+        return None;
+    };
+    let mut census =
+        selected.load_shell_zone(path, &image, progress, startup, std::mem::take(seed));
+    *seed = std::mem::take(&mut census.material_population);
+    report.append(&mut census.report);
+    Some((image.game, census))
+}
 
+#[derive(Default)]
+struct ShellFamilyWalk {
+    startup: MaterialCatalog,
+    donor: MaterialCatalog,
+    tables: Vec<CommonTables>,
+    capture: Option<(asset_core::FamilyId, crate::ShellZoneCapture)>,
+    report: Vec<String>,
+}
+
+fn walk_shell_family(
+    games: &asset_transport::GamesRoot,
+    anchor: Option<&Path>,
+    family: asset_core::FamilyId,
+    planner: crate::CommonSourcePlanner,
+    shared_seed: Option<&mut MaterialCatalog>,
+    progress: &LoadProgress,
+) -> ShellFamilyWalk {
+    let mut result = ShellFamilyWalk::default();
+    let plan = match planner(games, anchor) {
+        Ok(plan) => plan,
+        Err(error) => {
+            result
+                .report
+                .push(format!("shell {}: {error}", family.as_str()));
+            return result;
+        }
+    };
+    result.report.extend(plan.report);
+    for source in plan.startup {
+        if let Some((owner, capture)) = shell_zone(
+            &source.path,
+            None,
+            true,
+            progress,
+            &mut result.startup,
+            &mut result.report,
+        ) && source.collect_tables
+        {
+            result
+                .tables
+                .push(CommonTables::capture(Some(owner), capture.cac_tables));
+        }
+    }
+    let seeded = shared_seed.is_some();
+    let materials = if let Some(seed) = shared_seed {
+        seed.absorb_missing_reals(std::mem::take(&mut result.startup));
+        seed
+    } else {
+        &mut result.donor
+    };
+    if let Some(path) = plan.common.as_deref()
+        && let Some((owner, mut census)) = shell_zone(
+            path,
+            Some(family),
+            false,
+            progress,
+            materials,
+            &mut result.report,
+        )
+    {
+        for table in &result.tables {
+            if table.owner() == Some(owner) {
+                census.weapons.apply_stats_tables(&table.tables);
+            }
+        }
+        result.tables.push(CommonTables::capture(
+            Some(owner),
+            std::mem::take(&mut census.cac_tables),
+        ));
+        if !seeded {
+            match asset_game::supplemental_weapon_tables(owner, games) {
+                Ok(extra) => {
+                    result.report.extend(extra.report);
+                    census.weapons.apply_stats_tables(&extra.tables);
+                    result
+                        .tables
+                        .push(CommonTables::capture(Some(owner), extra.tables));
+                }
+                Err(error) => result.report.push(error.into()),
+            }
+        }
+        result.capture = Some((owner, census));
+    }
+    result
+}
+
+/// Shell publication owns only menu data. Temporary CAC model/animation
+/// evidence is needed for the same native dependency and camouflage checks
+/// as a match, but no match materials, geometry, FX, or image plans survive.
+pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon {
+    let started = std::time::Instant::now();
+    let progress = LoadProgress::default();
+    let profile = asset_core::RuntimeProfile::Multiplayer;
+    let mut report = Vec::new();
+    let anchor = match find_common_mp_for_envelope(&games, fastfile_iw4::ZONE_VERSION_PC) {
+        Ok(found) => Some(found.path),
+        Err(error) => {
+            report.push(format!("CAC iw4: {error}"));
+            None
+        }
+    };
+    let localize = {
+        let anchor = anchor.clone();
+        let progress = progress.clone();
+        let games = games.clone();
+        spawn_load(async move {
+            let mut report = Vec::new();
+            let strings = if let Some(path) = anchor {
+                let stage = progress.begin(StageId::Localization, None);
+                let strings =
+                    load_localized_strings_for_root(&games, &path, &mut report, &stage, profile);
+                stage.done();
+                strings
+            } else {
+                LocalizeCatalog::default()
+            };
+            (strings, report)
+        })
+    };
+    let archives = {
+        let games = games.clone();
+        spawn_load(async move {
+            let mut images = asset_material::UiImageBuild::default();
+            let error = images.retain_archives(&games).err();
+            (images, error)
+        })
+    };
+    // Ordinary donors have independent material identities; overlap their
+    // walks with the ordered seed/runtime walk. Join in registration order,
+    // not completion order, to retain the same publication precedence.
+    let ordinary_walks: Vec<_> = crate::common_source_families()
+        .filter_map(|(family, policy)| {
+            if policy.material_seed.is_some() {
+                return None;
+            }
+            let planner = policy.supplemental?;
+            let games = games.clone();
+            let anchor = anchor.clone();
+            let progress = progress.clone();
+            Some(spawn_load(async move {
+                walk_shell_family(&games, anchor.as_deref(), family, planner, None, &progress)
+            }))
+        })
+        .collect();
+    let mut seed = MaterialCatalog::default();
+    seed.set_shell_metadata();
+    let mut startup_scripts = crate::ScriptSources::default();
+    let mut startup_tables = CommonTables::default();
+    if let Some(anchor) = anchor.as_deref() {
+        for zone in profile.startup_zones() {
+            match find_runtime_zone(&games, anchor, zone) {
+                Ok(found) => {
+                    if let Some((family, capture)) =
+                        shell_zone(&found.path, None, true, &progress, &mut seed, &mut report)
+                    {
+                        startup_scripts.overlay(capture.scripts);
+                        if *zone == "code_post_gfx_mp" {
+                            startup_tables =
+                                CommonTables::capture(Some(family), capture.cac_tables);
+                        }
+                    }
+                }
+                Err(error) => report.push(format!("shell startup {zone}: {error}")),
+            }
+        }
+    }
+
+    let mut captures = Vec::new();
+    let mut supplemental_tables = Vec::new();
+    let mut donors = Vec::new();
+    // Seed-family material identities must be available before runtime capture.
+    for (family, policy) in crate::common_source_families() {
+        let Some(planner) = policy.material_seed else {
+            continue;
+        };
+        let source = walk_shell_family(
+            &games,
+            anchor.as_deref(),
+            family,
+            planner,
+            Some(&mut seed),
+            &progress,
+        );
+        captures.extend(source.capture);
+        supplemental_tables.extend(source.tables);
+        report.extend(source.report);
+    }
+
+    let (runtime_family, mut runtime) = anchor
+        .as_deref()
+        .and_then(|path| shell_zone(path, None, false, &progress, &mut seed, &mut report))
+        .map_or(
+            (None, crate::ShellZoneCapture::default()),
+            |(family, capture)| (Some(family), capture),
+        );
+    let mut scripts = runtime.scripts;
+    scripts.overlay(startup_scripts);
+    let mut weapons = runtime.weapons;
+    weapons.apply_stats_tables(&startup_tables.tables);
+    let mut fpv = runtime.fpv;
+    let mut world = runtime.world_weapons;
+    let mut zone_images = Vec::new();
+    if let Some(family) = runtime_family {
+        zone_images.push((family, runtime.ui_images));
+    }
+    for walk in ordinary_walks {
+        let source = walk.await;
+        seed.absorb_asset_population(source.startup);
+        donors.push(source.donor);
+        captures.extend(source.capture);
+        supplemental_tables.extend(source.tables);
+        report.extend(source.report);
+    }
+    captures.sort_by_key(|(family, _)| {
+        (
+            crate::common_source_family(*family)
+                .expect("installed source policy")
+                .publication_order,
+            *family,
+        )
+    });
+    let mut compilers = Vec::new();
+    for (family, census) in captures {
+        weapons.absorb(census.weapons);
+        fpv.absorb(census.fpv);
+        world.absorb(census.world_weapons);
+        zone_images.push((family, census.ui_images));
+        compilers.extend(census.preparation);
+    }
+    for compiler in compilers {
+        report.extend(compiler.compile(&mut weapons, &mut seed, &mut fpv, &mut world));
+    }
+    supplemental_tables.sort_by_key(|source| {
+        source.owner().map(|family| {
+            (
+                crate::common_source_family(family)
+                    .expect("installed table owner")
+                    .publication_order,
+                family,
+            )
+        })
+    });
+    let tables: Vec<_> = [
+        startup_tables,
+        CommonTables::capture(runtime_family, std::mem::take(&mut runtime.cac_tables)),
+    ]
+    .into_iter()
+    .chain(supplemental_tables)
+    .flat_map(CommonTables::into_owned)
+    .collect();
+    for (namespace, policy) in asset_game::weapon_policies() {
+        if let Some(model) = policy.camouflage.model
+            && let Some((_, table)) = tables.iter().find(|(ns, table)| {
+                *ns == namespace && table.name.eq_ignore_ascii_case(model.table)
+            })
+        {
+            weapons.prepare_model_camouflages(namespace, table, &seed, &fpv);
+        }
+        if let Some(material) = policy.camouflage.materials {
+            let options = tables
+                .iter()
+                .find(|(ns, t)| *ns == namespace && t.name.eq_ignore_ascii_case(material.options));
+            let choices = tables
+                .iter()
+                .find(|(ns, t)| *ns == namespace && t.name.eq_ignore_ascii_case(material.choices));
+            if let (Some((_, options)), Some((_, choices))) = (options, choices) {
+                weapons.prepare_material_camouflages(
+                    namespace, options, choices, &mut seed, &fpv, &world,
+                );
+            }
+        }
+    }
+    weapons.set_family_tables(tables.clone());
+    let _ = weapons.prepare_configurations();
+    weapons.resolve_fpv_mesh_edges(&fpv);
+    weapons.resolve_world_model_edges(&world);
+    drop(fpv);
+    drop(world);
+
+    let (mut ui_images, archive_error) = archives.await;
+    if let Some(error) = archive_error {
+        report.push(format!("UI archives: {error}"));
+    }
+    ui_images.retain_materials(&seed);
+    for donor in donors {
+        ui_images.retain_materials(&donor);
+    }
+    drop(seed);
+    for (family, images) in zone_images {
+        ui_images.zone_images(family, images);
+    }
+    let weapons = weapons.publish_for_editor();
+    for family in weapons.weapon_families().families() {
+        if let Some(id) = family.base
+            && let Some(image) = weapons.hud_icon_image_of(id)
+            && !family.image.is_empty()
+        {
+            ui_images.preview_fallback(family.key.namespace, &family.image, image);
+        }
+    }
+    let (strings, localize_report) = localize.await;
+    report.extend(localize_report);
+    report.push(format!(
+        "shell CAC prepared in {:.0}ms",
+        started.elapsed().as_secs_f64() * 1000.0
+    ));
     let counts = asset_core::families()
         .iter()
         .map(|family| {
@@ -371,10 +616,13 @@ pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon
         .collect::<Vec<_>>()
         .join(" ");
     report.push(format!(
-        "CAC: {reach} common set {}; weapons={} ({counts}) tables={}",
-        common.key,
+        "CAC: shell-only {}; weapons={} ({counts}) tables={}",
+        anchor.as_deref().map_or_else(
+            || "<no runtime common_mp>".into(),
+            |p| p.display().to_string()
+        ),
         weapons.len(),
-        common.cac_tables.len(),
+        tables.len(),
     ));
     for owner in asset_core::families().iter() {
         let id = owner.id();
@@ -400,7 +648,7 @@ pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon
             excluded,
         ));
     }
-    for (namespace, table) in &common.cac_tables {
+    for (namespace, table) in &tables {
         report.push(format!(
             "CAC {}: {} rows={}",
             namespace.as_str(),
@@ -409,22 +657,13 @@ pub async fn load_shell_common(games: asset_transport::GamesRoot) -> ShellCommon
         ));
     }
     ShellCommon {
-        player_defaults_config: common
-            .products
-            .scripts
-            .config("mp/stats_init.cfg")
-            .map(str::to_owned),
-        challenges: common
-            .products
-            .scripts
-            .tables()
-            .get("mp/allchallengestable.csv")
-            .cloned(),
-        player_schemas: common.products.scripts.schemas().clone(),
-        ui_images: common.ui_images.clone(),
+        player_defaults_config: scripts.config("mp/stats_init.cfg").map(str::to_owned),
+        challenges: scripts.tables().get("mp/allchallengestable.csv").cloned(),
+        player_schemas: scripts.schemas().clone(),
+        ui_images: ui_images.publish(),
         weapons,
-        strings: common.products.strings.clone(),
-        tables: common.cac_tables.clone(),
+        strings,
+        tables,
         report,
     }
 }
@@ -960,7 +1199,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     common_report.extend(hud_report);
     Arc::new(CommonSet {
         ui_images: ui_images.publish(),
-        editor_weapons: preview_weapons,
         id: NEXT_COMMON_PROFILE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         key,
         products: CommonProducts {
@@ -969,15 +1207,15 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             material_seed,
             map_payloads,
             scene_models,
-            light_defs: common_light_defs,
+            light_defs: Arc::new(common_light_defs),
             pen_table: common_pen_table,
             pen_table_loaded: common_pen_loaded,
             lochit_table: common_lochit_table,
             tracers: common_tracers,
             xmodel_walk,
             s1_common_bytes,
-            teamsets,
-            film_visions: common_film_visions,
+            teamsets: Arc::new(teamsets),
+            film_visions: Arc::new(common_film_visions),
             weapons,
             fpv_meshes,
             world_weapons,
@@ -988,8 +1226,8 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             impact_fx: common_impact,
             seed_xanims,
             seed_fx,
-            seed_impact_fx,
-            material_donors,
+            seed_impact_fx: Arc::new(seed_impact_fx),
+            material_donors: Arc::new(material_donors),
             strings,
             counts: CommonCounts {
                 startup_count,
@@ -1005,17 +1243,13 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             report: common_report,
             localize_report,
         },
-        donor_images: async_lock::OnceCell::new(),
-        donor_plans: std::sync::Mutex::new(Some(
-            seed_images
-                .into_iter()
-                .chain(camouflage_images)
-                .chain(donor_plans)
-                .collect(),
-        )),
+        donor_started: std::sync::atomic::AtomicBool::new(false),
+        donor_plans: seed_images
+            .into_iter()
+            .chain(camouflage_images)
+            .chain(donor_plans)
+            .collect(),
         fpv_plan,
-        retained: std::sync::Mutex::new(Default::default()),
-        cac_tables,
         prepared_ms,
         ready_at: std::time::Instant::now(),
     })

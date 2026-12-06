@@ -19,11 +19,7 @@ pub(super) fn install(runtime: &mut RoundScript) {
 
 fn validate(world: &World, receiver: &Value, action: &str) -> Result<u64, String> {
     let id = super::super::natives::engine::entity_id(world, receiver)?;
-    if !world
-        .round_script.path_nodes
-        .blockers
-        .contains_key(&id)
-    {
+    if !world.round_script.path_nodes.blockers.contains_key(&id) {
         let classname = &world.round_script.entities[&id].classname;
         return Err(if classname.as_ref() == "script_brushmodel" {
             format!("script_brushmodel must have DYNAMICPATH set to {action} paths")
@@ -88,7 +84,8 @@ impl PathNodes {
 
 pub(crate) fn initialize(world: &mut World) -> Result<(), String> {
     let ids: Vec<_> = world
-        .round_script.path_nodes
+        .round_script
+        .path_nodes
         .blockers
         .keys()
         .copied()
@@ -132,10 +129,9 @@ fn disconnect(world: &mut World, id: u64) -> Result<(), String> {
         return Ok(());
     }
     let blocked = {
-        let frame = crate::frame::FrameWorld::from_world(world);
         let brush_model = brush
             .map(|brush| {
-                frame
+                world
                     .clip_cmodels()
                     .models
                     .get(brush as usize)
@@ -146,7 +142,7 @@ fn disconnect(world: &mut World, id: u64) -> Result<(), String> {
             let name = model
                 .as_deref()
                 .ok_or("vehicle path blocker has no model")?;
-            let capability = frame.model_capability(name).flatten().ok_or_else(|| {
+            let capability = world.model_capability(name).flatten().ok_or_else(|| {
                 format!("vehicle path blocker model collision is unavailable: {name}")
             })?;
             let (mid, half) = capability
@@ -176,8 +172,8 @@ fn disconnect(world: &mut World, id: u64) -> Result<(), String> {
                 let blocked_by_entity = if let Some(model) = brush_model {
                     clipmap_iw4::transformed_box_sight_trace(
                         model,
-                        &frame.clip_bsp().leafbrushes,
-                        frame.clip_brushes(),
+                        &world.clip_bsp().leafbrushes,
+                        world.clip_brushes(),
                         &extents,
                         origin,
                         angles,

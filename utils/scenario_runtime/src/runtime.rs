@@ -1,4 +1,4 @@
-use crate::{CampaignSimulationOptions, HeadlessSession, SceneRecipe, SimulationOptions};
+use crate::{HeadlessSession, SceneRecipe, SimulationOptions};
 use asset_transport::{GamesProvider, GamesRoot};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -138,45 +138,6 @@ impl Runtime {
             configuration,
         ))
     }
-    /// Prepare a native SP map and its local campaign player without an atlas,
-    /// multiplayer admission or any presentation devices.
-    pub fn prepare_campaign(
-        &self,
-        map: &str,
-        options: CampaignSimulationOptions,
-    ) -> Result<HeadlessSession, String> {
-        self.prepare_campaign_with_progress(map, options, asset_transport::LoadProgress::default())
-    }
-
-    pub fn prepare_campaign_with_progress(
-        &self,
-        map: &str,
-        options: CampaignSimulationOptions,
-        progress: asset_transport::LoadProgress,
-    ) -> Result<HeadlessSession, String> {
-        let prepared = self.load_map(
-            map,
-            None,
-            &progress,
-            Some(asset_core::RuntimeProfile::Campaign),
-        )?;
-        let configuration = serde_json::json!({
-            "profile":"campaign", "client":0, "seed":options.seed,
-            "cheats":options.cheats, "dvars":options.dvars,
-        });
-        let prepared = session::prepare_campaign_simulation(
-            prepared,
-            options,
-            &self.config.games,
-            &self.catalog,
-        )?;
-        Ok(HeadlessSession::new(
-            prepared,
-            serde_json::json!({"map":map}),
-            configuration,
-        ))
-    }
-
     fn load_map(
         &self,
         map: &str,
@@ -194,10 +155,8 @@ impl Runtime {
             asset_transport::find_runtime_common_mp(&games, &found.path).map(|zone| zone.path);
         let trees = asset_transport::NamespaceTrees::discover(&games);
         let inventory = net::content_inventory(trees.present().map(|(family, _)| family.as_str()));
-        let families = runtime_contracts::AssetFamilies::from_inventory(
-            &inventory,
-            &runtime_contracts::UiMenuDvars::default(),
-        )?;
+        let families =
+            frame::AssetFamilies::from_inventory(&inventory, &frame::UiMenuDvars::default())?;
         let atlas = assets::session_load::atlas_load(Some(&games), scene);
         let mut prepared = match futures_lite::future::block_on(
             assets::session_load::load_prepared_match_with_atlas(

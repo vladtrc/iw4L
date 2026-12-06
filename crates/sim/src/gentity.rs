@@ -687,7 +687,7 @@ pub fn init_script_mover_state(number: i32, origin: [f32; 3], angles: [f32; 3]) 
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct ScriptMoverGentity {
     pub body: Option<crate::EntityBodyBounds>,
     pub id: ScriptModelId,
@@ -706,24 +706,6 @@ pub struct ScriptMoverGentity {
     pub nonsolid: bool,
 
     pub shown_to: u64,
-}
-
-impl Default for ScriptMoverGentity {
-    fn default() -> Self {
-        Self {
-            body: None,
-            id: ScriptModelId::from_wire(0),
-            killcam_camera: None,
-            thermal_draw: false,
-            state: EntityState::default(),
-            box_mid: [0.0; 3],
-            box_half: [0.0; 3],
-            link_mid: [0.0; 3],
-            link_half: [0.0; 3],
-            nonsolid: false,
-            shown_to: 0,
-        }
-    }
 }
 
 pub fn pos_from_entity_state(es: &EntityState) -> Trajectory {

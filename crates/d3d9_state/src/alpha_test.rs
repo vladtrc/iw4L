@@ -23,10 +23,6 @@ impl AlphaTest {
         }
     }
 
-    pub fn normalised_reference(self) -> f32 {
-        f32::from(self.reference) / ALPHA_REF_SCALE
-    }
-
     pub const fn passes(self, alpha8: u8) -> Option<bool> {
         let (a, b) = (alpha8, self.reference);
         Some(match self.func {

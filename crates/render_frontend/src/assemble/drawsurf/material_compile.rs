@@ -62,6 +62,7 @@ fn compile_jobs_parallel(
     catalog: Arc<RuntimeMaterialCatalog>,
     jobs: Vec<CompileJob>,
     progress: Arc<AtomicU32>,
+    stage: Option<&asset_transport::StageHandle>,
 ) -> Vec<PassOutcome> {
     if jobs.is_empty() {
         return Vec::new();
@@ -77,20 +78,16 @@ fn compile_jobs_parallel(
             job.pass_i,
         );
         let index = if let Some(pass) = pass {
-            let key = (
-                pass.shader_pair,
-                pass.custom_sampler_flags,
-                pass.t5_custom_sampler_flags,
-                pass.color_space,
-                pass.hardware_shadow_compare,
-                pass.depth_to_colour,
-                pass.arguments.as_slice(),
-                job.vertex_type,
-            );
-            *by_pass.entry(key).or_insert_with(|| {
+            let key = PortId::from_pass(pass, job.vertex_type);
+            if let Some(port_id) = key {
+                *by_pass.entry(port_id).or_insert_with(|| {
+                    unique.push((job, 0));
+                    unique.len() - 1
+                })
+            } else {
                 unique.push((job, 0));
                 unique.len() - 1
-            })
+            }
         } else {
             unique.push((job, 0));
             unique.len() - 1
@@ -112,6 +109,9 @@ fn compile_jobs_parallel(
                     for &(job, count) in chunk {
                         out.push(compile_one_job(&catalog, job));
                         progress.fetch_add(count, Ordering::Relaxed);
+                        if let Some(stage) = stage {
+                            stage.advance(u64::from(count));
+                        }
                     }
                     out
                 })
@@ -259,7 +259,6 @@ pub struct MaterialProgramCompile {
     merge_stage: Option<asset_transport::StageHandle>,
     done: u32,
     total: u32,
-    catalog: Option<Arc<RuntimeMaterialCatalog>>,
     port_by_id: HashMap<PortId, usize>,
     pending: Vec<PassOutcome>,
     absorb_at: usize,
@@ -390,7 +389,7 @@ impl MaterialProgramCompile {
             slice_started.elapsed().as_secs_f32() * 1000.0
         );
         let merged = self.pending.len() as u64;
-        self.pending.clear();
+        self.pending = Vec::new();
         self.absorb_at = 0;
         self.done = self.total;
         if let Some(stage) = self.merge_stage.take() {
@@ -454,7 +453,7 @@ impl MaterialProgramCompile {
                 }
                 return true;
             }
-            let catalog = Arc::clone(self.catalog.as_ref().unwrap_or(catalog));
+            let catalog = Arc::clone(catalog);
             let progress = Arc::new(AtomicU32::new(0));
             self.progress = Some(Arc::clone(&progress));
             self.started = Some(std::time::Instant::now());
@@ -465,17 +464,16 @@ impl MaterialProgramCompile {
                 assets::load_workers()
             );
             if paced {
-                let task = assets::spawn_load(diag::tag_future(
-                    diag::AllocTag::Programs,
-                    async move {
+                let task =
+                    assets::spawn_load(diag::tag_future(diag::AllocTag::Programs, async move {
                         future::yield_now().await;
-                        compile_jobs_parallel(catalog, jobs, progress)
-                    },
-                ));
+                        compile_jobs_parallel(catalog, jobs, progress, None)
+                    }));
                 self.task = Some(task);
             } else {
                 let _alloc = diag::alloc_scope(diag::AllocTag::Programs);
-                let outcomes = compile_jobs_parallel(catalog, jobs, progress);
+                let outcomes =
+                    compile_jobs_parallel(catalog, jobs, progress, self.compile_stage.as_ref());
                 let wall_ms = self
                     .started
                     .map(|t| t.elapsed().as_secs_f32() * 1000.0)
@@ -497,7 +495,11 @@ impl MaterialProgramCompile {
             let Some(task) = self.task.as_mut() else {
                 return true;
             };
-            future::block_on(future::poll_once(task))
+            if paced {
+                future::block_on(future::poll_once(task))
+            } else {
+                Some(future::block_on(task))
+            }
         };
         let Some(outcomes) = ready else {
             return false;
@@ -527,7 +529,6 @@ impl MaterialProgramCompile {
         progress: Option<&asset_transport::LoadProgress>,
     ) {
         self.jobs.clear();
-        self.catalog = Some(Arc::clone(catalog));
         log_catalog_generation(catalog);
         if let Some(stage) = self.merge_stage.take() {
             stage.cancel();
@@ -642,7 +643,7 @@ impl MaterialProgramCompile {
         self.done = 0;
         self.ports.clear();
         self.port_by_id.clear();
-        self.pending.clear();
+        self.pending = Vec::new();
         self.absorb_at = 0;
         self.postfx_ports.clear();
         self.world_causes.clear();
@@ -663,4 +664,40 @@ impl MaterialProgramCompile {
             self.total
         );
     }
+}
+
+/// The runtime generation is shared with scene installation; the task owns no
+/// authored material or image payloads, and returns only compiled products.
+pub(crate) struct EarlyProgramWork {
+    pub catalog: Arc<RuntimeMaterialCatalog>,
+    pub task: Task<MaterialProgramCompile>,
+}
+
+pub fn register_early_program_compiler() {
+    assets::register_early_program_compiler(start_early_programs);
+}
+
+fn start_early_programs(
+    source: &asset_material::MaterialDefinitions,
+    progress: &asset_transport::LoadProgress,
+) -> Option<assets::EarlyPrograms> {
+    // The runtime generation uses the finalized IDs, not the decoded pixels.
+    // A catalog refusal follows the existing install error path instead.
+    let catalog = Arc::new(asset_material::compile_material_catalog(source).ok()?);
+    let worker_catalog = Arc::clone(&catalog);
+    let progress = progress.clone();
+    let task = assets::spawn_load(diag::tag_future(diag::AllocTag::Programs, async move {
+        let mut compile = MaterialProgramCompile::default();
+        compile.arm(&worker_catalog, Some(&progress));
+        compile.until(&worker_catalog, None);
+        // Also close the empty-plan case here, not at world spawn.
+        if let Some(stage) = compile.compile_stage.take() {
+            stage.done();
+        }
+        compile
+    }));
+    Some(assets::EarlyPrograms::new(EarlyProgramWork {
+        catalog,
+        task,
+    }))
 }

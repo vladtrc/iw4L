@@ -1,9 +1,9 @@
 //! Native frame ownership. The window loop owns frame transfer, execution and
 //! shutdown explicitly over [`EngineState`].
 use frame::render_runtime::ScopeBoundaries;
-use render_contracts::layers::NativeFrameLayers;
 use gpu_core::worker::FrameWorker;
 use render::RenderTransfer;
+use render_contracts::layers::NativeFrameLayers;
 
 use crate::engine_state::EngineState;
 
@@ -86,7 +86,7 @@ pub(crate) struct NativeFrameLoop {
     input: frame::input::InputRuntime,
     projection: render_scene::ProjectionRuntime,
     lifecycle: frame::scope::LifecycleRuntime,
-    gpu: Option<crate::plugins::NativeGpuOwner>,
+    gpu: Option<crate::engine_state::NativeGpuOwner>,
     manifest: crate::run_manifest::ManifestRuntime,
     resolution: render::ResolutionRuntime,
     products: render::RenderProductRuntime,
@@ -94,7 +94,7 @@ pub(crate) struct NativeFrameLoop {
     screenshots: render::diag::capture::CaptureRuntime,
     retirement: session::RetirementRuntime,
     load_tasks: session::LoadTaskRuntime,
-    spans: crate::native_frame_spans::NativeFrameSpans,
+    spans: NativeFrameSpans,
     console_tail: console::ConsoleTailRuntime,
     loading_ui: ui::LoadingRuntime,
     window_controls: ui::WindowControlRuntime,
@@ -134,7 +134,7 @@ impl NativeFrameLoop {
             clocks: None,
             input: Default::default(),
             projection: Default::default(),
-            lifecycle: frame::scope::LifecycleRuntime::from_state(main.frame.lifecycle.value),
+            lifecycle: frame::scope::LifecycleRuntime::from_state(main.frame.lifecycle),
             manifest: crate::run_manifest::ManifestRuntime::from_registration(std::mem::take(
                 &mut main.manifest_registration,
             )),
@@ -144,7 +144,7 @@ impl NativeFrameLoop {
             screenshots: render::diag::capture::CaptureRuntime::new(config.has_runtime),
             retirement: Default::default(),
             load_tasks: Default::default(),
-            spans: crate::native_frame_spans::NativeFrameSpans::new(config.has_runtime),
+            spans: NativeFrameSpans::new(config.has_runtime),
             console_tail: console::ConsoleTailRuntime::new(config.has_runtime),
             loading_ui: Default::default(),
             window_controls: Default::default(),
@@ -177,7 +177,6 @@ impl NativeFrameLoop {
 
     pub fn update(&mut self, main: &mut EngineState) {
         let mut boundaries = ScopeBoundaries::default();
-        main.frame.advance_ui_queues();
         main.frame.lifecycle_events.advance_frame();
         if !self.started {
             boundaries.merge(main.commit_lifecycle(&mut self.lifecycle));
@@ -199,7 +198,12 @@ impl NativeFrameLoop {
         main.render.deliver_captures();
         self.spans.begin_frame();
         main.advance_all_journals();
-        theater::publish_editor_state(&main.theater, &mut main.frame, &mut main.scene, &main.replay);
+        theater::publish_editor_state(
+            &main.theater,
+            &mut main.frame,
+            &mut main.scene,
+            &main.replay,
+        );
         console::feed_console_keyboard(&mut main.console, &main.frame, &mut self.input);
         frame::input::publish_input(&mut main.frame, &mut self.input);
         self.load_tasks.poll(&mut main.frame, &mut main.session);
@@ -223,17 +227,17 @@ impl NativeFrameLoop {
         let has_runtime = self.has_runtime;
         clocks.begin_fixed_steps();
         while clocks.next_fixed_step() {
-            main.frame.time_fixed.value = clocks.fixed;
-            main.frame.time.value = clocks.fixed.sample();
+            main.frame.time_fixed = clocks.fixed;
+            main.frame.time = clocks.fixed.sample();
             if has_runtime {
                 crate::frame_schedule::fixed_update(main);
             }
             main.frame.messages_ready = true;
         }
-        main.frame.time_fixed.value = clocks.fixed;
-        main.frame.time.value = clocks.scaled.sample();
+        main.frame.time_fixed = clocks.fixed;
+        main.frame.time = clocks.scaled.sample();
         net::authority::runtime::end_fixed_span(&mut main.net);
-        if crate::native_exit::requested() {
+        if interrupt_requested() {
             self.exit.request(130);
         }
         if self.has_runtime {
@@ -243,8 +247,12 @@ impl NativeFrameLoop {
             tick(main);
         }
         self.window_controls.apply(&mut main.frame, &main.ui);
-        self.loading_ui
-            .update(&main.frame, &mut main.scene, &mut main.session, &mut main.ui);
+        self.loading_ui.update(
+            &main.frame,
+            &mut main.scene,
+            &mut main.session,
+            &mut main.ui,
+        );
         self.console_tail.save_settings(&main.frame, &main.console);
         self.render_diag.update(&main.frame, &mut main.render);
         self.screenshots.update(
@@ -304,7 +312,7 @@ impl NativeFrameLoop {
             &mut main.session,
         );
         net::apply_time_scale(&main.frame, &main.net, clocks);
-        main.frame.time_virtual.value = clocks.scaled;
+        main.frame.time_virtual = clocks.scaled;
         self.spans.end_postupdate();
         self.manifest.update(main);
         match &mut self.render {
@@ -342,5 +350,85 @@ impl NativeFrameLoop {
         self.screenshots.shutdown(&mut main.render);
         self.load_tasks.cancel(&mut main.frame);
         self.retirement.update(&mut main.frame);
+    }
+}
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static EXIT_REQUESTED: AtomicBool = AtomicBool::new(false);
+
+pub(crate) fn install_interrupt_handler() {
+    #[cfg(any(all(unix, not(target_os = "horizon")), windows))]
+    {
+        static INSTALL: std::sync::Once = std::sync::Once::new();
+        INSTALL.call_once(|| {
+            if let Err(error) = ctrlc::try_set_handler(|| {
+                if EXIT_REQUESTED.swap(true, Ordering::SeqCst) {
+                    diag::error!(Launch, "second interrupt; skipping graceful shutdown");
+                    std::process::exit(130);
+                }
+            }) {
+                diag::warn!(
+                    Launch,
+                    "failed to install terminal interrupt handler: {error}"
+                );
+            }
+        });
+    }
+}
+
+pub(crate) fn interrupt_requested() -> bool {
+    EXIT_REQUESTED.load(Ordering::Relaxed)
+}
+
+#[derive(Default)]
+pub(crate) struct NativeFrameSpans {
+    enabled: bool,
+    allocations: Option<u64>,
+}
+
+impl NativeFrameSpans {
+    pub fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            allocations: None,
+        }
+    }
+
+    pub fn begin_frame(&mut self) {
+        if !self.enabled {
+            return;
+        }
+        perf::frames::advance();
+        if perf::recording() && diag::counting_enabled() {
+            let total = diag::process_allocations().process_allocations;
+            if let Some(previous) = self.allocations {
+                perf::counter!(
+                    "process_allocations",
+                    "iw4l.frame",
+                    total.saturating_sub(previous) as f64
+                );
+            }
+            self.allocations = Some(total);
+        }
+        perf::span!("PreUpdate", "iw4l.frame", begin);
+    }
+
+    pub fn end_preupdate(&self) {
+        if self.enabled {
+            perf::span!("PreUpdate", "iw4l.frame", end);
+        }
+    }
+
+    pub fn begin_postupdate(&self) {
+        if self.enabled {
+            perf::span!("PostUpdate", "iw4l.frame", begin);
+        }
+    }
+
+    pub fn end_postupdate(&self) {
+        if self.enabled {
+            perf::span!("PostUpdate", "iw4l.frame", end);
+        }
     }
 }

@@ -366,10 +366,8 @@ impl CompassRenderer<'_> {
             self.hide();
             return;
         };
-        let Some(drawable) = resolve(
-            self.compass.and_then(|c| c.at(ps.origin)),
-            self.hud_images,
-        ) else {
+        let Some(drawable) = resolve(self.compass.and_then(|c| c.at(ps.origin)), self.hud_images)
+        else {
             self.hide();
             return;
         };
@@ -902,6 +900,7 @@ fn compass_icon_quad(
         provenance,
         layer: 1,
         clip: None,
+        vector_glyph: None,
     }
 }
 
@@ -955,12 +954,7 @@ pub(crate) fn resolve(
     })
 }
 
-fn set_ping(
-    actors: &mut CompassPings,
-    slots: &net::CEntitySlots,
-    number: u32,
-    ping: PingActor,
-) {
+fn set_ping(actors: &mut CompassPings, slots: &net::CEntitySlots, number: u32, ping: PingActor) {
     if let Some(entity) = u16::try_from(number)
         .ok()
         .and_then(|number| slots.entity_for_number(number))

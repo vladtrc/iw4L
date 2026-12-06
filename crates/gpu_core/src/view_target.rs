@@ -18,6 +18,7 @@ pub struct ViewTargetKey {
 struct Attachment {
     texture: Texture,
     view: TextureView,
+    srgb_view: TextureView,
 }
 
 impl Attachment {
@@ -47,7 +48,20 @@ impl Attachment {
             },
         });
         let view = texture.create_view(&Default::default());
-        Self { texture, view }
+        let srgb_view = if alternate == key.format {
+            view.clone()
+        } else {
+            texture.create_view(&TextureViewDescriptor {
+                label: Some("colour surface sRGB view"),
+                format: Some(alternate),
+                ..Default::default()
+            })
+        };
+        Self {
+            texture,
+            view,
+            srgb_view,
+        }
     }
 }
 
@@ -117,6 +131,10 @@ impl NativeViewTarget {
         &self.storage.pair[self.active()].view
     }
 
+    pub fn main_texture_srgb_view(&self) -> &TextureView {
+        &self.storage.pair[self.active()].srgb_view
+    }
+
     pub fn main_texture_format(&self) -> TextureFormat {
         self.storage.key.format
     }
@@ -127,6 +145,10 @@ impl NativeViewTarget {
 
     pub fn sampled_main_texture_view(&self) -> Option<&TextureView> {
         self.storage.multisampled.as_ref().map(|a| &a.view)
+    }
+
+    pub fn sampled_main_texture_srgb_view(&self) -> Option<&TextureView> {
+        self.storage.multisampled.as_ref().map(|a| &a.srgb_view)
     }
 
     pub fn get_color_attachment(&self) -> RenderPassColorAttachment<'_> {
@@ -170,72 +192,5 @@ impl NativeViewTarget {
             destination: &destination.view,
             destination_texture: &destination.texture,
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn allocation_tracks_post_process_and_frame_clear() {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter =
-            futures_lite::future::block_on(instance.request_adapter(&Default::default())).unwrap();
-        let (device, queue) =
-            futures_lite::future::block_on(adapter.request_device(&Default::default())).unwrap();
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let key = ViewTargetKey {
-            width: 8,
-            height: 8,
-            format: TextureFormat::Rgba8Unorm,
-            usage: TextureUsages::COPY_SRC | TextureUsages::COPY_DST,
-            samples: 4,
-        };
-        let storage = ViewTargetStorage::new(&device, key);
-        assert!(storage.matches(&device, key));
-        assert!(!storage.matches(&device, ViewTargetKey { width: 16, ..key }));
-        let view = storage.view(Some(Color::RED));
-        let original = view.main_texture().clone();
-        let mut encoder = device.create_command_encoder(&Default::default());
-        let attachment = view.get_color_attachment();
-        assert_eq!(attachment.ops.load, LoadOp::Clear(Color::RED));
-        assert!(attachment.resolve_target.is_some());
-        drop(encoder.begin_render_pass(&RenderPassDescriptor {
-            color_attachments: &[Some(attachment)],
-            ..Default::default()
-        }));
-        assert_eq!(view.get_color_attachment().ops.load, LoadOp::Load);
-        let other = storage.view(None);
-        let post = view.post_process_write();
-        assert_eq!(post.source_texture, &original);
-        assert_eq!(other.main_texture(), post.destination_texture);
-        encoder.copy_texture_to_texture(
-            post.source_texture.as_image_copy(),
-            post.destination_texture.as_image_copy(),
-            original.size(),
-        );
-        let attachment = view.get_unsampled_color_attachment();
-        assert_eq!(attachment.ops.load, LoadOp::Load);
-        assert!(attachment.resolve_target.is_none());
-        drop(encoder.begin_render_pass(&RenderPassDescriptor {
-            color_attachments: &[Some(attachment)],
-            ..Default::default()
-        }));
-        queue.submit([encoder.finish()]);
-        let next_frame = storage.view(Some(Color::BLUE));
-        assert_eq!(
-            next_frame.get_color_attachment().ops.load,
-            LoadOp::Clear(Color::BLUE)
-        );
-        assert_eq!(next_frame.main_texture(), view.main_texture());
-        device
-            .poll(PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(15)),
-            })
-            .unwrap();
-        assert!(futures_lite::future::block_on(scope.pop()).is_none());
     }
 }

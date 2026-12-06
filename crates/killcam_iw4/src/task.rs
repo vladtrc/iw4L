@@ -166,17 +166,6 @@ impl<K: Copy + Eq + PartialEq, const N: usize> Scheduler<K, N> {
         Ok(())
     }
 
-    pub fn add_endon(&mut self, id: TaskId, kind: K) -> Result<(), ResumeError> {
-        let task = self.slot_mut(id).ok_or(ResumeError::Gone)?;
-        if task.wake == Wake::Notify(kind) {
-            return Err(ResumeError::EndOnAlsoAwaited);
-        }
-        if !task.endon.contains(kind) {
-            task.endon = task.endon.on(kind);
-        }
-        Ok(())
-    }
-
     pub fn finish(&mut self, id: TaskId) {
         if let Some(slot) = self
             .slots

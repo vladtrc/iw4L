@@ -8,11 +8,17 @@ const ARG_WORDS: usize = 5;
 
 /// Whether this run asked for the indirect path.
 ///
-/// Read once, through the same rule as every other switch a paired run is
-/// alternated across: `IW4L_MULTI_DRAW=0` turns it off.
+/// Enabled by default; `IW4L_MULTI_DRAW=0` turns it off for paired runs.
 pub(super) fn multi_draw_requested() -> bool {
     static REQUESTED: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *REQUESTED.get_or_init(|| perf::switch("IW4L_MULTI_DRAW"))
+    *REQUESTED.get_or_init(|| {
+        std::env::var("IW4L_MULTI_DRAW").map_or(true, |value| {
+            let value = value.trim();
+            !(value == "0"
+                || value.eq_ignore_ascii_case("false")
+                || value.eq_ignore_ascii_case("off"))
+        })
+    })
 }
 
 #[derive(Default)]

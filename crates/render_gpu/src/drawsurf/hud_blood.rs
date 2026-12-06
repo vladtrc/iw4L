@@ -1,12 +1,12 @@
 use gpu_core::texture::NativeTexture;
-use render_material::{MaterialGenerationId, MaterialRefusal, rebind_stable_material};
 use render_contracts::NativeDevice;
+use render_material::{MaterialGenerationId, MaterialRefusal, rebind_stable_material};
 use wgpu::*;
 
 use super::gpu_prepare::{ConstantPackRefusal, split_bind_layout};
 use super::postfx::ExtractedBlood;
 use super::postfx_dof::{POSTFX_VERTEX_TYPE, hud_2d_sources};
-use super::sm3_wgsl::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
+use super::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum BloodGpuRefusal {

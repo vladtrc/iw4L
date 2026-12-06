@@ -251,7 +251,6 @@ pub(crate) const CHUNK_SAMPLES: usize = 1 << 16;
 
 #[derive(Debug)]
 enum Samples {
-    F32(Arc<[f32]>),
     Chunked(Box<[Box<[i16]>]>),
     Zone { bytes: Arc<[u8]>, wide: bool },
 }
@@ -300,23 +299,6 @@ impl PcmBuffer {
             channels,
             rate,
         }
-    }
-
-    pub fn from_pcm(samples: Arc<[f32]>, channels: u16, rate: u32) -> Result<Self, PcmError> {
-        Self::validate_size(samples.len(), channels, rate)?;
-        if samples.iter().any(|sample| !sample.is_finite()) {
-            return Err(PcmError::NonFinite);
-        }
-        let reservation =
-            crate::pcm_budget::PcmReservation::reserve(samples.len() * size_of::<f32>())?;
-        let len = samples.len();
-        Ok(Self::with_reservation(
-            Samples::F32(samples),
-            len,
-            channels,
-            rate,
-            reservation,
-        ))
     }
 
     pub(crate) fn from_chunks(
@@ -385,7 +367,6 @@ impl PcmBuffer {
 
     fn sample(&self, index: usize) -> f32 {
         match &self.allocation.samples {
-            Samples::F32(samples) => samples[index],
             Samples::Chunked(chunks) => {
                 f32::from(chunks[index / CHUNK_SAMPLES][index % CHUNK_SAMPLES]) / 32768.0
             }
@@ -401,7 +382,6 @@ impl PcmBuffer {
     }
     pub(crate) fn resident_bytes(&self) -> usize {
         match &self.allocation.samples {
-            Samples::F32(samples) => samples.len() * size_of::<f32>(),
             Samples::Chunked(chunks) => {
                 chunks.iter().map(|chunk| chunk.len()).sum::<usize>() * size_of::<i16>()
             }
@@ -425,10 +405,6 @@ impl RenderMedia {
             .as_ref()
             .map_or(1.0, |rate| f32::from_bits(rate.load(Ordering::Relaxed)))
     }
-    pub fn from_pcm(samples: Arc<[f32]>, channels: u16, rate: u32) -> Result<Self, PcmError> {
-        PcmBuffer::from_pcm(samples, channels, rate).map(Self::from_buffer)
-    }
-
     pub(crate) fn from_buffer(pcm: PcmBuffer) -> Self {
         Self {
             pcm,

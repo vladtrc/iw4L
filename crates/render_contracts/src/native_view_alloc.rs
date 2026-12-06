@@ -1,5 +1,4 @@
 use crate::camera_state::{ClearColor, ClearColorConfig, NormalizedRenderTarget, gpu_clear_color};
-use crate::native_outputs::FrameOutputs;
 use crate::{
     FrameViewTarget,
     native_camera::{NativeCamera, NativeMsaa, NativeView},
@@ -19,7 +18,7 @@ pub fn prepare_native_view_targets<'a, Id>(
     device: &wgpu::Device,
     allocations: &mut NativeViewAllocations,
     cameras: impl IntoIterator<Item = (Id, &'a NativeCamera, &'a NativeView, &'a NativeMsaa)>,
-    outputs: &FrameOutputs,
+    has_output: impl Fn(&NormalizedRenderTarget) -> bool,
 ) -> Vec<(Id, Option<FrameViewTarget>)> {
     let mut updates = Vec::new();
     let mut old = std::mem::take(&mut allocations.0);
@@ -29,10 +28,7 @@ pub fn prepare_native_view_targets<'a, Id>(
             updates.push((entity, None));
             continue;
         };
-        let has_output = camera
-            .target
-            .as_ref()
-            .is_some_and(|target| outputs.contains_key(target));
+        let has_output = camera.target.as_ref().is_some_and(&has_output);
         if !has_output && !matches!(camera.clear_color, ClearColorConfig::None) {
             updates.push((entity, None));
             continue;

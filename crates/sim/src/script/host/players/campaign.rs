@@ -38,11 +38,9 @@ pub(crate) fn initialize(world: &mut World, client: ClientId) -> Result<(), Stri
     }
     for start in &mut starts {
         start.1 = place_spawn(world, start.1);
-        world.round_script.set_object_field(
-            start.0,
-            "origin",
-            Value::Vector(start.1),
-        );
+        world
+            .round_script
+            .set_object_field(start.0, "origin", Value::Vector(start.1));
     }
     let selected = if let Some(initial) = starts.iter().position(|start| start.3) {
         initial
@@ -51,8 +49,8 @@ pub(crate) fn initialize(world: &mut World, client: ClientId) -> Result<(), Stri
             .iter()
             .enumerate()
             .min_by(|(_, a), (_, b)| {
-                super::super::natives::math::distance_sq(a.1, [0.; 3])
-                    .total_cmp(&super::super::natives::math::distance_sq(b.1, [0.; 3]))
+                crate::vec3::distance_sq(a.1, [0.; 3])
+                    .total_cmp(&crate::vec3::distance_sq(b.1, [0.; 3]))
             })
             .unwrap()
             .0;
@@ -78,16 +76,17 @@ pub(crate) fn initialize(world: &mut World, client: ClientId) -> Result<(), Stri
     slot.begun = true;
     slot.sessionstate = "playing".into();
     runtime.players.insert(client.0, slot);
-    let tick = world.step_request.as_ref()
+    let tick = world
+        .step_request
+        .as_ref()
         .map_or(crate::Tick(0), |request| request.tick);
-    let mut frame = FrameWorld::from_world(world);
     {
-        let meta = frame.client_meta_mut(client);
+        let meta = world.client_meta_mut(client);
         meta.client_state_team = entity_iw4::TEAM_ALLIES;
         meta.max_health = 100;
     }
-    crate::script_player::spawn(&mut frame, tick, client, origin, angles, "playing");
-    frame.set_phase(crate::MatchPhase::Playing);
+    crate::script_player::spawn(world, tick, client, origin, angles, "playing");
+    world.set_phase(crate::MatchPhase::Playing);
     Ok(())
 }
 

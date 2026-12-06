@@ -116,13 +116,14 @@ fn resolve_ui_bank(audio: &AudioState) -> Option<Arc<SoundCatalog>> {
 
 fn play_ui_sound_messages(frame: &mut FrameState, audio: &mut AudioState) {
     let Some(runtime) = audio.runtime.as_ref() else {
+        frame.ui_play_sound.clear();
         return;
     };
     let bank = resolve_ui_bank(audio);
     let Some(bank) = bank else {
         for event in frame
             .ui_play_sound
-            .read()
+            .drain(..)
             .filter(|_| !crate::AudioSilent::active())
         {
             diag::warn!(
@@ -137,7 +138,7 @@ fn play_ui_sound_messages(frame: &mut FrameState, audio: &mut AudioState) {
         .sound_bank_namespace
         .as_ref()
         .map_or(asset_core::FamilyId::IW4, |ns| ns.namespace);
-    for event in frame.ui_play_sound.read() {
+    for event in frame.ui_play_sound.drain(..) {
         if event.alias.is_empty() {
             continue;
         }
@@ -175,11 +176,12 @@ fn play_ui_music_messages(frame: &mut FrameState, audio: &mut AudioState) {
         audio.menu_sources.source = None;
         return;
     }
-    if frame.ui_stop_music.read().count() > 0 {
+    if !frame.ui_stop_music.is_empty() {
+        frame.ui_stop_music.clear();
         audio.menu_sources.alias = None;
         audio.menu_sources.source = None;
     }
-    for event in frame.ui_play_music.read() {
+    for event in frame.ui_play_music.drain(..) {
         if !event.alias.is_empty() {
             audio.menu_sources.alias = Some(event.alias.clone());
         }

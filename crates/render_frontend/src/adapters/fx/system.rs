@@ -4,10 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use asset_game::{FxDefinitions, OwnedFxVisual, lookup_fx_color_image};
-use glam::prelude::*;
 use dpvs_iw4::pack_mark_mesh_draw_surf;
 use entity_iw4::{is_left_hand_fire_event, is_weapon_fire_last_shot_event};
-use frame::ViewSubject;
 use fx::{
     FxMsec, FxSparkCloudInstance, FxSpriteInstance, FxSystemHost, MarkReceiverEnable, PlayResult,
     axis_from_hit_normal,
@@ -17,6 +15,7 @@ use fx_iw4::{
     glass_shatter_fx_fallback, glass_shatter_fx_name, laser_post_light_allows, tail_anchor_origin,
     tail_sprite_axes, tail_sprite_full_extent,
 };
+use glam::prelude::*;
 use net::{PlayerDrawGate, WeaponFirePing};
 
 use render_fx::{
@@ -49,7 +48,7 @@ use crate::{
         MaterialGeneration, tan_half_fov_from_clip,
     },
     prepare::scene::{
-        model_lighting_atlas::WorldModelLightingAtlas,
+        WorldModelLightingAtlas,
         model_lighting_cache::{
             ModelLightingOwner, ModelLightingRequest, ModelLightingRequests,
             WorldModelLightingCache,
@@ -346,7 +345,7 @@ pub(crate) fn tick_fx_non_dependent_update(
         } else {
             glass_break_alias(ev.cause)
         };
-        aliases.write(audio::AliasCommand::Play(audio::PlayAlias {
+        aliases.push(audio::AliasCommand::Play(audio::PlayAlias {
             event: None,
             namespace: asset_core::FamilyId::IW4,
             alias: alias.to_owned(),
@@ -459,7 +458,11 @@ pub(crate) fn tick_fx_remaining_update(
         return;
     };
     let _fx_update = perf::span!("fx_update", "iw4l.fx");
-    let clip_world = net.client_collision.0.has_world_clip().then_some(&net.client_collision.0);
+    let clip_world = net
+        .client_collision
+        .0
+        .has_world_clip()
+        .then_some(&net.client_collision.0);
     let dobj_poses = &anim.host_dobj_pose_frame;
     fx.host_fx_system
         .0
@@ -506,6 +509,7 @@ pub(crate) fn generate_fx_transaction(
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) -> FxFrameTransaction {
+    let _generate_span = perf::span!("fx_generate", "iw4l.fx");
     let present_span = perf::span!("fx_present", "iw4l.fx");
     let Some(catalog) = fx.prepared_catalog.as_ref() else {
         return FxFrameTransaction {
@@ -545,15 +549,20 @@ pub(crate) fn generate_fx_transaction(
         fx_world.as_ref().map(|s| s as &dyn FxScene),
     );
     let scene_view = &scene.prepared_scene_view;
-    let frustum_planes = scene_view.frustum_planes.to_vec();
-    let (out, verts_gaps) = build_fx_verts(
+    let frustum_plane_count = scene_view.frustum_planes.len();
+    let mut frustum_planes = [[0.0; 4]; 6];
+    frustum_planes[..frustum_plane_count].copy_from_slice(&scene_view.frustum_planes);
+    let mut out = std::mem::take(&mut fx.verts_scratch);
+    let verts_gaps = build_fx_verts(
         &mut fx.host_fx_system.0,
         &catalog.0,
         FxDrawCull {
             elem_draw: fx.mark_dvars.fx_cull_elem_draw,
-            planes: &frustum_planes,
+            planes: &frustum_planes[..frustum_plane_count],
         },
         cam_tf.translation.to_array(),
+        &mut out,
+        &mut fx.visibility_blocker_scratch,
     );
     for def_index in &verts_gaps.lighting_frac_def_indices {
         diag::warn_once!(
@@ -578,6 +587,7 @@ pub(crate) fn generate_fx_transaction(
             tracers: std::mem::take(&mut fx.tracer_world),
             cam_tf,
             frustum_planes,
+            frustum_plane_count,
             clip_from_world: Some(scene_view.clip_from_world.to_cols_array()),
             tan_half_fov: Some(tan_half_fov_from_clip(scene_view.clip_from_view)),
             world_present: frontend.world_scene.as_ref().is_some_and(|s| s.spawned),
@@ -592,6 +602,7 @@ fn commit_fx_transaction(
     fx: &mut render_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
+    let _commit_span = perf::span!("fx_commit", "iw4l.fx");
     let host = &mut fx.host_fx_system;
     let catalog = fx.prepared_catalog.as_ref();
     let color_images = &fx.world_color_images;
@@ -656,12 +667,14 @@ fn commit_fx_transaction(
         tracers,
         cam_tf,
         frustum_planes,
+        frustum_plane_count,
         clip_from_world,
         tan_half_fov,
         world_present,
     } = generated;
     let Some(catalog) = catalog else {
         *tracer_world = tracers;
+        fx.verts_scratch = out;
         fill_mark_mesh_plan(&mut host.0, None, mark_plan, runtime);
         publish_empty_fx_owned_plans(plan, spark_plan);
         return;
@@ -669,7 +682,7 @@ fn commit_fx_transaction(
     let mut zero_half = 0u32;
 
     fill_mark_mesh_plan(&mut host.0, mark_mesh, mark_plan, runtime);
-    let planes = frustum_planes.as_slice();
+    let planes = &frustum_planes[..frustum_plane_count];
     env.fill_model_plan(
         &out.models,
         world_scene,
@@ -744,9 +757,10 @@ fn commit_fx_transaction(
         }
     }
 
-    let mut batches: HashMap<(usize, bool), Vec<&FxSpriteInstance>> = HashMap::new();
+    let batches = &mut fx.sprite_batches;
+    let spares = &mut fx.sprite_batch_spares;
     let sprites_total = out.sprites.len();
-    for sprite in &out.sprites {
+    for (sprite_index, sprite) in out.sprites.iter().enumerate() {
         let Some(asset_id) = sprite.material_index else {
             cursor.draw_miss_material = cursor.draw_miss_material.saturating_add(1);
             plan.miss_material = plan.miss_material.saturating_add(1);
@@ -754,8 +768,8 @@ fn commit_fx_transaction(
         };
         batches
             .entry((asset_id, sprite.viewmodel))
-            .or_default()
-            .push(sprite);
+            .or_insert_with(|| spares.pop().unwrap_or_default())
+            .push(sprite_index);
     }
 
     let mut drawn = 0usize;
@@ -768,7 +782,8 @@ fn commit_fx_transaction(
     let mut in_front = 0u32;
     let mut behind = 0u32;
     let cam_fwd = cam_tf.forward();
-    for ((asset_id, viewmodel), sprites) in &batches {
+    let collect_sprite_stats = dump_req.pending || !cursor.draw_logged;
+    for ((asset_id, viewmodel), sprites) in batches.iter() {
         match code_mesh_bind_asset(*asset_id, &color_images, &runtime) {
             FxCodeMeshBind::Skip(cause) => count_fx_present_skip(cursor, cause),
             FxCodeMeshBind::Ready {
@@ -787,7 +802,8 @@ fn commit_fx_transaction(
                         .is_some_and(|material| {
                             material.camera_region == asset_iw4::CAMERA_REGION_DEPTH_HACK
                         });
-                for sprite in sprites {
+                for &sprite_index in sprites {
+                    let sprite = &out.sprites[sprite_index];
                     if !plan.push_quad(
                         sprite_transform(sprite, &cam_tf),
                         sprite.color_rgba,
@@ -796,19 +812,21 @@ fn commit_fx_transaction(
                         continue;
                     }
                     drawn = drawn.saturating_add(1);
-                    let alpha = sprite.color_rgba[3];
-                    alpha_min = alpha_min.min(alpha);
-                    alpha_max = alpha_max.max(alpha);
-                    size_min = size_min.min(sprite.size0);
-                    size_max = size_max.max(sprite.size0);
-                    let delta = Vec3::from_array(sprite.origin) - cam_tf.translation;
-                    let dist = delta.length();
-                    dist_min = dist_min.min(dist);
-                    dist_max = dist_max.max(dist);
-                    if delta.dot(cam_fwd) > 0.0 {
-                        in_front = in_front.saturating_add(1);
-                    } else {
-                        behind = behind.saturating_add(1);
+                    if collect_sprite_stats {
+                        let alpha = sprite.color_rgba[3];
+                        alpha_min = alpha_min.min(alpha);
+                        alpha_max = alpha_max.max(alpha);
+                        size_min = size_min.min(sprite.size0);
+                        size_max = size_max.max(sprite.size0);
+                        let delta = Vec3::from_array(sprite.origin) - cam_tf.translation;
+                        let dist = delta.length();
+                        dist_min = dist_min.min(dist);
+                        dist_max = dist_max.max(dist);
+                        if delta.dot(cam_fwd) > 0.0 {
+                            in_front = in_front.saturating_add(1);
+                        } else {
+                            behind = behind.saturating_add(1);
+                        }
                     }
                 }
                 plan.end_material_draw(slot);
@@ -1110,7 +1128,7 @@ fn commit_fx_transaction(
         );
         log_fx_draw_summary(
             &out,
-            &batches,
+            batches,
             cam_origin,
             cam_fwd,
             dump_req.radius,
@@ -1129,6 +1147,11 @@ fn commit_fx_transaction(
         cursor.draw_logged = true;
         dump_req.pending = false;
     }
+    for (_, mut indices) in batches.drain() {
+        indices.clear();
+        spares.push(indices);
+    }
+    fx.verts_scratch = out;
 }
 
 impl FxPresentEnv<'_> {
@@ -1155,10 +1178,10 @@ impl FxPresentEnv<'_> {
             return;
         };
         let scene_atlas = scene.and_then(|world| {
-            Some(WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue {
+            Some(WorldModelLightingAtlas {
                 image: world.model_lighting_image.clone()?,
                 dims: world.model_lighting_dims?,
-            }))
+            })
         });
         let Some(_) = atlas.or(scene_atlas.as_ref()) else {
             plan.skipped_no_lighting = plan.generated;
@@ -1263,7 +1286,7 @@ impl FxPresentEnv<'_> {
 
 fn log_fx_draw_summary(
     out: &fx::FxGenerateVertsOut,
-    batches: &HashMap<(usize, bool), Vec<&FxSpriteInstance>>,
+    batches: &HashMap<(usize, bool), Vec<usize>>,
     cam: [f32; 3],
     cam_fwd: Vec3,
     radius: f32,
@@ -1283,15 +1306,19 @@ fn log_fx_draw_summary(
         .map(|((mat, viewmodel), list)| {
             let nearest = list
                 .iter()
-                .map(|s| sprite_dist(s.origin, cam))
+                .map(|&i| sprite_dist(out.sprites[i].origin, cam))
                 .fold(f32::MAX, f32::min);
-            let amax = list.iter().map(|s| s.color_rgba[3]).max().unwrap_or(0);
+            let amax = list
+                .iter()
+                .map(|&i| out.sprites[i].color_rgba[3])
+                .max()
+                .unwrap_or(0);
             (
                 nearest,
                 format!(
                     "#{mat} `{}` viewmodel={viewmodel} n={} near={nearest:.0} amax={amax}",
                     list.first()
-                        .map(|s| s.material_name.as_ref())
+                        .map(|&i| out.sprites[i].material_name.as_ref())
                         .unwrap_or("?"),
                     list.len()
                 ),
@@ -1683,7 +1710,7 @@ fn spark_elem_asset_id(
 
 fn fill_mark_mesh_plan(
     host: &mut FxSystemHost,
-    mesh: Option<fx::GfxMarkMesh>,
+    mesh: Option<Arc<fx::GfxMarkMesh>>,
     plan: &mut GfxMarkMeshPlan,
     runtime: &MaterialGeneration,
 ) {
@@ -1700,7 +1727,7 @@ fn fill_mark_mesh_plan(
         plan.publish_share();
         return;
     };
-    plan.vertices = Arc::new(mesh.packed);
+    plan.vertices = Arc::clone(&mesh.packed);
     Arc::make_mut(&mut plan.indices).reserve(mesh.indices.len());
     let mut skip_why = None;
 
@@ -1876,28 +1903,28 @@ fn runtime_material_for_bind<'a>(
 fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
     let spin = Quat::from_rotation_z(sprite.rotation_rad);
     if sprite.elem_type == 0 {
-        LocalPose(frame::pose::LocalPoseValue {
+        frame::pose::LocalPose {
             translation: Vec3::from_array(sprite.origin),
             rotation: cam.rotation * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        })
+        }
     } else if sprite.elem_type == 2 {
         let origin = tail_anchor_origin(sprite.origin, sprite.vel_dir, sprite.size1);
         let cam_o = cam.translation.to_array();
         let Some(axes) = tail_sprite_axes(sprite.vel_dir, cam_o, origin) else {
-            return LocalPose(frame::pose::LocalPoseValue {
+            return frame::pose::LocalPose {
                 translation: Vec3::from_array(origin),
                 rotation: cam.rotation,
                 scale: Vec3::ZERO,
-            });
+            };
         };
 
         let right = Vec3::from_array(axes[0]).normalize_or_zero();
         let up = Vec3::from_array(axes[1]).normalize_or_zero();
         let forward = Vec3::from_array(axes[2]).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        LocalPose(frame::pose::LocalPoseValue {
+        frame::pose::LocalPose {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_mat3(&mat) * spin,
             scale: Vec3::new(
@@ -1905,18 +1932,18 @@ fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
                 tail_sprite_full_extent(sprite.size1),
                 1.0,
             ),
-        })
+        }
     } else {
         let right = Vec3::from_array(sprite.axis[1]).normalize_or_zero();
         let up = Vec3::from_array(sprite.axis[2]).normalize_or_zero();
         let forward = right.cross(up).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        LocalPose(frame::pose::LocalPoseValue {
+        frame::pose::LocalPose {
             translation: Vec3::from_array(sprite.origin),
             rotation: Quat::from_mat3(&mat) * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        })
+        }
     }
 }
 
@@ -1949,11 +1976,11 @@ pub fn on_weapon_fire(
     {
         demand.insert(entnum);
     }
-    frontend.weapon_fire_fx.write(WeaponFireFx(*fire));
+    frontend.weapon_fire_fx.push(WeaponFireFx(*fire));
     let eyes = match *view {
-        ViewSubject(frame::ViewSubjectValue::Seat {
+        frame::ViewSubject::Seat {
             focus: Some(focus), ..
-        }) => i32::try_from(focus).unwrap_or(0),
+        } => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let player = if view.in_killcam() {
@@ -1986,7 +2013,7 @@ pub fn on_weapon_fire(
             )
             .is_some()
     {
-        audio.flame_fires.write(audio::FlameFire {
+        audio.flame_fires.push(audio::FlameFire {
             entity: fire.entity,
             weapon: fire.event.payload.weapon,
             player_view,
@@ -2058,7 +2085,7 @@ pub fn on_weapon_fire(
         }) else {
             return;
         };
-        audio.weapon_sounds.write(audio::WeaponSound {
+        audio.weapon_sounds.push(audio::WeaponSound {
             event: Some(audio::AudioEvent::from_entity(fire.entity, &fire.event, 0)),
             namespace: sound_namespace,
             alias: alias.to_owned(),
@@ -2105,11 +2132,7 @@ fn drain_weapon_fire_fx(
     let host = &mut fx.host_fx_system;
     let occurrences = &mut fx.presented_fire_fx;
 
-    for fire in frontend
-        .weapon_fire_fx
-        .read(&mut frontend.weapon_fire_fx_cursor)
-        .map(|record| record.0)
-    {
+    for fire in frontend.weapon_fire_fx.drain(..).map(|record| record.0) {
         let weapons = assets.weapons.map(|weapons| weapons.bound());
         let msec = host.0.msec_now;
         let combat_fx = weapons
@@ -2117,9 +2140,9 @@ fn drain_weapon_fire_fx(
             .and_then(|weapons| weapons.registry().combat_fx_of(fire.event.payload.weapon));
 
         let eyes = match *view {
-            ViewSubject(frame::ViewSubjectValue::Seat {
+            frame::ViewSubject::Seat {
                 focus: Some(focus), ..
-            }) => i32::try_from(focus).unwrap_or(0),
+            } => i32::try_from(focus).unwrap_or(0),
             _ => i32::try_from(local.0.0).unwrap_or(0),
         };
         let gate = PlayerDrawGate {
@@ -2464,7 +2487,7 @@ fn tick_missile_present_state(
             && let Some(sound_namespace) =
                 weapons.component_namespace_of(row.weapon, asset_game::WeaponComponent::Sound)
         {
-            audio.weapon_sounds.write(audio::WeaponSound {
+            audio.weapon_sounds.push(audio::WeaponSound {
                 event: None,
                 namespace: sound_namespace,
                 alias: alias.to_owned(),
@@ -2567,20 +2590,23 @@ pub fn on_explosion(
     }
     let mut sound_submitted = false;
     if explosion.event.event != entity_iw4::EntityEventKind::FLASHBANG_EXPLODE {
-        let surface_sound = weapons.as_ref().zip(sound_bank).and_then(|(weapons, bank)| {
-            let namespace = weapons
-                .registry()
-                .component_namespace_of(payload.weapon, asset_game::WeaponComponent::Sound)?;
-            let resolve = asset_audio::audio_family(namespace)?.explosion_surfaces?;
-            let (alias, fallback) = resolve(impact_type?, payload.surf_type)?;
-            let alias = [alias, fallback]
-                .into_iter()
-                .find(|alias| bank.0.sound_in(namespace, alias).is_some())?;
-            Some((namespace, alias))
-        });
+        let surface_sound = weapons
+            .as_ref()
+            .zip(sound_bank)
+            .and_then(|(weapons, bank)| {
+                let namespace = weapons
+                    .registry()
+                    .component_namespace_of(payload.weapon, asset_game::WeaponComponent::Sound)?;
+                let resolve = asset_audio::audio_family(namespace)?.explosion_surfaces?;
+                let (alias, fallback) = resolve(impact_type?, payload.surf_type)?;
+                let alias = [alias, fallback]
+                    .into_iter()
+                    .find(|alias| bank.0.sound_in(namespace, alias).is_some())?;
+                Some((namespace, alias))
+            });
         if let Some((namespace, alias)) = surface_sound {
             sound_submitted = true;
-            audio.weapon_sounds.write(audio::WeaponSound {
+            audio.weapon_sounds.push(audio::WeaponSound {
                 event: Some(audio::AudioEvent::from_entity(
                     explosion.entity,
                     &explosion.event,
@@ -2593,13 +2619,16 @@ pub fn on_explosion(
             });
         }
     }
-    let alias = weapons.as_ref().zip(sound_bank).and_then(|(weapons, bank)| {
-        weapons.registry().weapon_sound_alias(
-            payload.weapon,
-            asset_game::WeaponSoundSlot::ProjectileExplosion,
-            &bank.0,
-        )
-    });
+    let alias = weapons
+        .as_ref()
+        .zip(sound_bank)
+        .and_then(|(weapons, bank)| {
+            weapons.registry().weapon_sound_alias(
+                payload.weapon,
+                asset_game::WeaponSoundSlot::ProjectileExplosion,
+                &bank.0,
+            )
+        });
     if let Some(alias) = alias {
         let Some(sound_namespace) = weapons.as_ref().and_then(|w| {
             w.registry()
@@ -2607,7 +2636,7 @@ pub fn on_explosion(
         }) else {
             return;
         };
-        audio.weapon_sounds.write(audio::WeaponSound {
+        audio.weapon_sounds.push(audio::WeaponSound {
             event: Some(audio::AudioEvent::from_entity(
                 explosion.entity,
                 &explosion.event,
@@ -2948,7 +2977,7 @@ pub fn on_play_fx(
 }
 
 pub fn on_bullet_hit(hit: &net::EntityBulletHit, frontend: &mut crate::RenderFrontendState) {
-    frontend.bullet_hit_fx.write(BulletHitFx(hit.event));
+    frontend.bullet_hit_fx.push(BulletHitFx(hit.event));
 }
 
 fn maintain_fire_fx(fx: &mut render_fx::RenderFxState) {
@@ -2964,11 +2993,8 @@ fn drain_bullet_hit_fx(
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let hits: Vec<net::DispatchedEntityEvent> = frontend
-        .bullet_hit_fx
-        .read(&mut frontend.bullet_hit_fx_cursor)
-        .map(|h| h.0)
-        .collect();
+    let hits: Vec<net::DispatchedEntityEvent> =
+        frontend.bullet_hit_fx.drain(..).map(|h| h.0).collect();
     if hits.is_empty() {
         return;
     }
@@ -3086,9 +3112,9 @@ pub fn on_melee_blood(
         return;
     };
     let eyes = match *view {
-        ViewSubject(frame::ViewSubjectValue::Seat {
+        frame::ViewSubject::Seat {
             focus: Some(focus), ..
-        }) => i32::try_from(focus).unwrap_or(0),
+        } => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let gate = PlayerDrawGate {

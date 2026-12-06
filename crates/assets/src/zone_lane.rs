@@ -84,6 +84,62 @@ impl LoadedWorld {
     }
 }
 
+/// The editor validates the existence of an authored animation, but never
+/// decodes or reads its tracks. Preserve the same slot order as XAnimBuild.
+#[derive(Default)]
+pub struct ShellAnimationNames {
+    names: std::collections::HashMap<(FamilyId, String), usize>,
+}
+
+impl ShellAnimationNames {
+    pub fn capture(&mut self, family: FamilyId, name: Option<&str>, has_bone_names: bool) {
+        if let Some(name) = name.filter(|name| !name.is_empty() && has_bone_names) {
+            let next = self.names.len();
+            self.names
+                .entry((family, name.to_ascii_lowercase()))
+                .or_insert(next);
+        }
+    }
+
+    pub fn resolve(&self, weapons: &mut WeaponBuild, zone: asset_core::ZoneOwner) {
+        weapons.resolve_sz_xanim_edges_with(|hint, family| match hint {
+            Some(name) => self.names.get(&(family, name.to_ascii_lowercase())).map_or(
+                asset_core::AssetEdge::Unresolved(asset_core::AssetEdgeReason::CatalogMiss),
+                |&index| asset_core::AssetEdge::bind_order(index, zone),
+            ),
+            None => asset_core::AssetEdge::Absent,
+        });
+    }
+}
+
+/// Temporary CAC inputs, deliberately separate from the match census. The
+/// model catalogs supply dependency and camouflage evidence; they are
+/// discarded before ShellCommon is published.
+#[derive(Default)]
+pub struct ShellZoneCapture {
+    pub ui_images: Vec<(String, asset_material::material_images::ZoneUiImage)>,
+    pub scripts: crate::ScriptSources,
+    pub weapons: WeaponBuild,
+    pub cac_tables: Vec<asset_game::CapturedStringTable>,
+    pub fpv: FpvMeshBuild,
+    pub world_weapons: WorldWeaponBuild,
+    pub material_population: asset_material::MaterialCatalog,
+    pub report: Vec<String>,
+    pub preparation: Option<Box<dyn ShellFamilyCompiler>>,
+}
+
+/// A family may need to finish CAC model/material validation after all source
+/// captures have been merged. It has no access to match-only products.
+pub trait ShellFamilyCompiler: Send {
+    fn compile(
+        self: Box<Self>,
+        weapons: &mut WeaponBuild,
+        materials: &mut asset_material::MaterialCatalog,
+        fpv: &mut FpvMeshBuild,
+        world: &mut WorldWeaponBuild,
+    ) -> Vec<String>;
+}
+
 #[derive(Default)]
 pub struct CommonCensus {
     pub ui_images: Vec<(String, asset_material::material_images::ZoneUiImage)>,
@@ -212,6 +268,18 @@ pub trait ZoneLane: Send + Sync {
             None,
         )
     }
+
+    /// Capture CAC inputs, including temporary model/animation evidence used
+    /// to validate weapon configurations. Startup zones supply tables/scripts
+    /// and material identities only.
+    fn load_shell_zone(
+        &self,
+        path: &Path,
+        image: &ZoneImage,
+        progress: &LoadProgress,
+        startup: bool,
+        material_seed: asset_material::MaterialCatalog,
+    ) -> ShellZoneCapture;
 
     fn load_common(
         &self,

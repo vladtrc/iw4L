@@ -1,9 +1,9 @@
-use render_contracts::native_camera::{FrameCamera, NativeFrameViews};
 use super::{
     ArenaPack, Buffer, MaterialGenerationId, PackDraw, PreparedExactDraw, RunPackCache, TableEpoch,
 };
+use crate::drawsurf::backend::MaterialRunCensus;
 use dpvs_iw4::GfxDrawSurf;
-use render_backend::MaterialRunCensus;
+use render_contracts::native_camera::{FrameCamera, NativeFrameViews};
 
 use super::shadow_prepare::{ShadowLane, open_shadow_table_epoch, prepare_shadow_passes};
 use super::{
@@ -12,28 +12,26 @@ use super::{
     ExactColourPipeline, ExactColourSubmitCensus, ExactConstantArena, ExactFloatZResolve,
     ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget, ExactShadowBindingCache,
     ExactTessBind, ExtractedColourRefs, ExtractedRenderFrameProducts, FrameProduct,
-    FrameProductKind, FrameProductStatus, GpuConstantArena, GpuSubmitRefusal, Mat4,
-    MaterialExecView, MaterialRefusal, MaterialRunExecutor, NativeDevice, NativeMsaa, NativeQueue,
-    NativeView, PipelineWaitCensus, PrepareCost, PrepareTextureTables,
-    PreparedColourRow, PublishedRenderFrame,
-    RetainedDrawKind, RuntimeShaderStage, RuntimeUploadedImageRegistry,
-    SCENE_DEPTH_FORMAT, SamplerTable, SceneDepthTexture, SceneTextureState, SceneTextureTables,
-    ShadowSubmitScratch, ShadowTextureTable, ShadowmapSpotArena, ShadowmapSpotGpu,
-    ShadowmapSunArena, ShadowmapSunGpu, SmodelCacheGpu, UnsupportedStateCensus, Vec3, Vec4,
-    ViewTarget, WorldPretessLayout, as_u32, bind_world_packed_rows, bsp_draw_source,
-    bsp_kind_index, build_colour_row_plan, colour_census_clock, colour_census_ms, colour_draw_at,
-    colour_pack_key, colour_tech_at, draw_surf_list_work_colour,
-    exec_tables, floatz, gather_world_run_indices, is_viewmodel_colour_draw,
-    material_refusal_class, pack_sun_shadow_frontend, prepare_constant_bases,
-    publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view, smodel_skinned,
-    spot_rt_for_light, spot_shadow_view_missing, submit_refusal_class, submit_refusal_family,
-    sun_shadow_view_missing, viewmodel_colour_submits_when_pipelines_ready, world_packed_row_meta,
-    world_pretess_dest_ib, world_pretess_key,
+    FrameProductKind, FrameProductStatus, GpuSubmitRefusal, Mat4, MaterialExecView,
+    MaterialRefusal, MaterialRunExecutor, NativeDevice, NativeMsaa, NativeQueue, NativeView,
+    PipelineWaitCensus, PrepareCost, PrepareTextureTables, PreparedColourRow, PublishedRenderFrame,
+    RetainedDrawKind, RuntimeShaderStage, RuntimeUploadedImageRegistry, SCENE_DEPTH_FORMAT,
+    SamplerTable, SceneDepthTexture, SceneTextureState, SceneTextureTables, ShadowSubmitScratch,
+    ShadowTextureTable, ShadowmapSpotArena, ShadowmapSpotGpu, ShadowmapSunArena, ShadowmapSunGpu,
+    SmodelCacheGpu, UnsupportedStateCensus, Vec3, Vec4, ViewTarget, WorldPretessLayout, as_u32,
+    bind_world_packed_rows, bsp_draw_source, bsp_kind_index, build_colour_row_plan,
+    colour_census_clock, colour_census_ms, colour_draw_at, colour_pack_key, colour_tech_at,
+    draw_surf_list_work_colour, exec_tables, floatz, gather_world_run_indices,
+    is_viewmodel_colour_draw, material_refusal_class, pack_sun_shadow_frontend,
+    publish_this_frame_spot_shadow_views, publish_this_frame_sun_shadow_view, resolve_arena_base,
+    smodel_skinned, spot_rt_for_light, spot_shadow_view_missing, submit_refusal_class,
+    submit_refusal_family, sun_shadow_view_missing, viewmodel_colour_submits_when_pipelines_ready,
+    world_packed_row_meta, world_pretess_dest_ib, world_pretess_key,
 };
 
 fn run_colour_lanes(camera: CameraLane<'_>, shadow: ShadowLane<'_>) {
     let _prepare = perf::span!("colour_prepare", "iw4l.render");
-    runtime_contracts::workers::compute_pool().in_place_scope(|scope| {
+    frame::workers::compute_pool().in_place_scope(|scope| {
         scope.spawn(move |_| prepare_shadow_passes(shadow));
         prepare_camera_colour(camera);
     });
@@ -44,8 +42,12 @@ fn run_colour_lanes(camera: CameraLane<'_>, shadow: ShadowLane<'_>) {
     reason = "Explicit native GPU preparation inputs."
 )]
 pub(super) fn prepare_colour_lanes(
-    views: &NativeFrameViews, frame: &PublishedRenderFrame, state: &mut super::ColourState,
-    census: &mut ExactColourSubmitCensus, gpu: &render_contracts::device::NativeGpuHandles, uploaded: &RuntimeUploadedImageRegistry,
+    views: &NativeFrameViews,
+    frame: &PublishedRenderFrame,
+    state: &mut super::ColourState,
+    census: &mut ExactColourSubmitCensus,
+    gpu: &render_contracts::device::NativeGpuHandles,
+    uploaded: &RuntimeUploadedImageRegistry,
 ) {
     let mut cameras = views.values().filter_map(camera_target_view);
     let view = cameras.next();
@@ -54,32 +56,32 @@ pub(super) fn prepare_colour_lanes(
         CameraLane {
             view,
             extra_views,
-            frame: frame,
+            frame,
             installed: &state.installed,
             geometry: &state.geometry,
             pipeline: &state.pipeline,
             registry: &state.registry,
             device: &gpu.device,
             queue: &gpu.queue,
-            uploaded: uploaded,
+            uploaded,
             smodel_cache_gpu: &mut state.smodel_cache_gpu,
             binding_cache: &mut state.binding_cache,
             constant_arena: &mut state.constant_arena,
-            census: census,
+            census,
             scratch: &mut state.scratch,
             texture_table: &mut state.texture_table,
             cam: &mut state.cam,
             pretess: &mut state.pretess,
         },
         ShadowLane {
-            frame: frame,
+            frame,
             installed_ready: state.installed.ready,
             geometry: &state.geometry,
             pipeline: &state.pipeline,
             registry: &state.registry,
             device: &gpu.device,
             queue: &gpu.queue,
-            uploaded: uploaded,
+            uploaded,
             binding_cache: &mut state.shadow_binding,
             shadow_table: &mut state.shadow_table,
             shadow_arena: &mut state.shadow_arena,
@@ -225,13 +227,18 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             );
         }
         let world_rows = world_packed_row_meta(colour, light, emissive, &packed, world_run_surfs);
+        let row_plan = scratch
+            .pack_plan
+            .take()
+            .map(|plan| plan.row_plan)
+            .unwrap_or_default();
         scratch.pack_plan = Some(ColourPackPlan {
             key: pack_key,
             packed,
             work,
             world_rows,
 
-            row_plan: Vec::new(),
+            row_plan,
         });
     }
     let mut pack_plan = scratch
@@ -239,8 +246,8 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         .take()
         .expect("colour pack plan is filled");
     if census_on {
-        census.frame.end_depth_restore_n = Some(pack_plan.work.end_restore_n);
-        census.frame.end_depth_range_type = Some(pack_plan.work.end_depth_range_type);
+        census.frame.counters.end_depth_restore_n = Some(pack_plan.work.end_restore_n);
+        census.frame.counters.end_depth_range_type = Some(pack_plan.work.end_depth_range_type);
     }
     let gather_started = colour_census_clock(census_on);
     let world_ib_skip = pretess.layout.as_ref().is_some_and(|layout| {
@@ -269,12 +276,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             &mut pretess.scratch_indices,
             &mut ranges,
         );
-        let index = world_pretess_dest_ib(
-            device,
-            queue,
-            reuse,
-            pretess.scratch_indices.as_slice(),
-        );
+        let index = world_pretess_dest_ib(device, queue, reuse, pretess.scratch_indices.as_slice());
         pretess.epoch = pretess.epoch.wrapping_add(1);
         pretess.layout = Some(WorldPretessLayout {
             key: pretess_key,
@@ -288,7 +290,7 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     };
 
     if pack_plan_rebuilt || !world_ib_skip {
-        pack_plan.row_plan = build_colour_row_plan(
+        build_colour_row_plan(
             colour,
             light,
             emissive,
@@ -296,27 +298,29 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
             &pack_plan.work,
             world_run_surfs,
             pretess,
+            &mut pack_plan.row_plan,
+            &mut scratch.row_emitted,
         );
     }
     if census_on {
-        census.frame.world_index_gaps = Some(gathered_index_gaps);
-        census.frame.world_run_indices_n = Some(pretess.logical_index_count());
-        census.frame.world_ib_skip = Some(u32::from(world_ib_skip));
+        census.frame.counters.world_index_gaps = Some(gathered_index_gaps);
+        census.frame.counters.world_run_indices_n = Some(pretess.logical_index_count());
+        census.frame.counters.world_ib_skip = Some(u32::from(world_ib_skip));
     }
     if census_on {
-        census.frame.world_gathered = Some(u32::from(pretess.index().is_some()));
+        census.frame.counters.world_gathered = Some(u32::from(pretess.index().is_some()));
     }
 
     if census_on {
-        census.frame.smodel_pretess_skip = Some(0);
-        census.frame.smodel_pretess_runs = Some(0);
-        census.frame.smodel_pretess_hits = Some(0);
-        census.frame.smodel_pretess_verts = Some(0);
-        census.frame.smodel_pretess_indices = Some(0);
-        census.frame.smodel_cached_lighting = Some(0);
-        census.frame.smodel_pretess_local = Some(0);
-        census.frame.smodel_pretess_length1 = Some(0);
-        census.frame.submit_gather_ms = colour_census_ms(gather_started);
+        census.frame.counters.smodel_pretess_skip = Some(0);
+        census.frame.counters.smodel_pretess_runs = Some(0);
+        census.frame.counters.smodel_pretess_hits = Some(0);
+        census.frame.counters.smodel_pretess_verts = Some(0);
+        census.frame.counters.smodel_pretess_indices = Some(0);
+        census.frame.counters.smodel_cached_lighting = Some(0);
+        census.frame.counters.smodel_pretess_local = Some(0);
+        census.frame.counters.smodel_pretess_length1 = Some(0);
+        census.frame.counters.submit_gather_ms = colour_census_ms(gather_started);
     }
     let prepare_started = colour_census_clock(census_on);
     let exec_frame = &extracted.frame.exec_frame;
@@ -329,8 +333,11 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         forward_z: false,
         use_world_pretess: true,
     };
+    // Existing slot words remain valid throughout this frame. Only new entries
+    // need to touch the shared lock. Merge them back after all lanes join.
+    let mut cached_textures = std::mem::take(&mut binding_cache.textures);
     let textures = std::sync::RwLock::new(SceneTextureState {
-        slots: std::mem::take(&mut binding_cache.textures),
+        slots: Default::default(),
         tables: std::mem::take(&mut texture_table.0),
     });
     let skinned = std::sync::Mutex::new(std::mem::take(&mut scratch.skinned_tess));
@@ -345,10 +352,10 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         pipeline,
         registry,
         device,
-        queue,
         uploaded,
         sampler_table,
         textures: &textures,
+        cached_textures: &cached_textures,
         skinned: &skinned,
         exec_view,
         prepare_target,
@@ -359,30 +366,59 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
     let rows = pack_plan.row_plan.as_slice();
     let share = rows.len().div_ceil(COLOUR_PREPARE_LANES).max(1);
     let mut tallies: [Option<CameraRowTally>; COLOUR_PREPARE_LANES] = Default::default();
-    runtime_contracts::workers::compute_pool().in_place_scope(|scope| {
-        let mut work = scratch
-            .lanes
-            .iter_mut()
-            .zip(constant_arena.gpu.iter_mut())
-            .zip(tallies.iter_mut())
-            .enumerate();
+    frame::workers::compute_pool().in_place_scope(|scope| {
+        let mut work = scratch.lanes.iter_mut().zip(tallies.iter_mut()).enumerate();
         let first = work.next();
-        for (index, ((lane, gpu), tally)) in work {
+        for (index, (lane, tally)) in work {
             let input = &input;
             let rows = lane_rows(rows, share, index);
             scope.spawn(move |_| {
-                *tally = Some(prepare_camera_rows(input, rows, lane, gpu, index as u8));
+                *tally = Some(prepare_camera_rows(input, rows, lane, index as u8));
             });
         }
-        if let Some((index, ((lane, gpu), tally))) = first {
+        if let Some((index, (lane, tally))) = first {
             let rows = lane_rows(rows, share, index);
-            *tally = Some(prepare_camera_rows(&input, rows, lane, gpu, index as u8));
+            *tally = Some(prepare_camera_rows(&input, rows, lane, index as u8));
         }
     });
+    // Queue staging and buffer creation share backend locks. Publish only
+    // after the parallel CPU preparation has joined, in lane order.
+    for ((lane, gpu), tally) in scratch
+        .lanes
+        .iter_mut()
+        .zip(&mut constant_arena.gpu)
+        .zip(&mut tallies)
+    {
+        if lane.prepared.is_empty() && lane.pending_viewmodel_prepared.is_empty() {
+            continue;
+        }
+        let started = std::time::Instant::now();
+        let layout = lane
+            .prepared
+            .iter()
+            .chain(&lane.pending_viewmodel_prepared)
+            .find_map(|draw| pipeline.get(draw.port).map(|port| &port.constants_layout));
+        let (share, vertex, pixel) = lane.arena_pack.upload(
+            gpu,
+            layout,
+            registry,
+            device,
+            queue,
+            "iw4_exact_vs_constant_arena",
+        );
+        let tally = tally.as_mut().expect("all preparation lanes joined");
+        tally.arena_ms += started.elapsed().as_secs_f32() * 1000.0;
+        tally.arena_share = share;
+        tally.arena_vertex_n = vertex;
+        tally.arena_pixel_n = pixel;
+    }
     let textures = textures
         .into_inner()
         .expect("scene texture tables are never poisoned");
-    binding_cache.textures = textures.slots;
+    for (cached, added) in cached_textures.iter_mut().zip(textures.slots) {
+        cached.extend(added);
+    }
+    binding_cache.textures = cached_textures;
     texture_table.0 = textures.tables;
     scratch.skinned_tess = skinned
         .into_inner()
@@ -465,14 +501,14 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         last_refusal = Some(GpuSubmitRefusal::PipelineNotReady);
     }
     if census_on {
-        census.frame.submit_prepare_ms = colour_census_ms(prepare_started);
+        census.frame.counters.submit_prepare_ms = colour_census_ms(prepare_started);
     }
     if !prepared.is_empty() {
         if census_on {
-            census.frame.submit_arena_ms = Some(arena_ms);
-            census.frame.pack_arena_share_n = Some(arena_share);
-            census.frame.pack_arena_vertex_n = Some(as_u32(arena_vertex_n));
-            census.frame.pack_arena_pixel_n = Some(as_u32(arena_pixel_n));
+            census.frame.counters.submit_arena_ms = Some(arena_ms);
+            census.frame.counters.pack_arena_share_n = Some(arena_share);
+            census.frame.counters.pack_arena_vertex_n = Some(as_u32(arena_vertex_n));
+            census.frame.counters.pack_arena_pixel_n = Some(as_u32(arena_pixel_n));
         }
         let smodel_ib_skip = smodel_cache_gpu.write_dynamic_indices(
             queue,
@@ -482,9 +518,9 @@ pub(super) fn prepare_camera_colour(lane: CameraLane<'_>) {
         );
         if census_on {
             let upload = smodel_cache_gpu.index_upload();
-            census.frame.smodel_index_owner = upload.and_then(|(owner, _, _)| owner.0);
-            census.frame.smodel_index_revision = upload.map(|(_, revision, _)| revision);
-            census.frame.smodel_index_words = upload.map(|(_, _, words)| words);
+            census.frame.counters.smodel_index_owner = upload.and_then(|(owner, _, _)| owner.0);
+            census.frame.counters.smodel_index_revision = upload.map(|(_, revision, _)| revision);
+            census.frame.counters.smodel_index_words = upload.map(|(_, _, words)| words);
         }
         perf::counter!(
             "smodel_ib_skip",
@@ -654,20 +690,48 @@ impl ColourBindingEpochs<'_> {
 }
 
 pub(super) fn install_shared_colour_pass(
-    views: &NativeFrameViews, frame: &PublishedRenderFrame, device: &NativeDevice,
-    uploaded: &mut RuntimeUploadedImageRegistry, state: &mut super::ColourState,
-    dof: &super::super::postfx::ExtractedPostFx, floatz: &mut ExactFloatZResolve,
+    views: &NativeFrameViews,
+    frame: &PublishedRenderFrame,
+    device: &NativeDevice,
+    uploaded: &mut RuntimeUploadedImageRegistry,
+    state: &mut super::ColourState,
+    dof: &super::super::postfx::ExtractedPostFx,
+    floatz: &mut ExactFloatZResolve,
 ) {
     state.installed = InstalledColourPass::default();
     let extracted = ExtractedColourRefs::new(frame);
-    let mut shared_setup = SharedColourSetup { pipeline: &state.pipeline, constant_arena: &mut state.constant_arena, shadow_arena: &mut state.shadow_arena, spot_arena: &mut state.spot_arena, shadowmap: &mut state.shadowmap, spotmap: &mut state.spotmap };
-    let Some(shared) = shared_setup.install(extracted, device, uploaded) else { return; };
-    let mut camera_setup = CameraTargetSetup { dof, floatz, resolved_scene: &mut state.resolved_scene };
+    let mut shared_setup = SharedColourSetup {
+        pipeline: &state.pipeline,
+        constant_arena: &mut state.constant_arena,
+        shadow_arena: &mut state.shadow_arena,
+        spot_arena: &mut state.spot_arena,
+        shadowmap: &mut state.shadowmap,
+        spotmap: &mut state.spotmap,
+    };
+    let Some(shared) = shared_setup.install(extracted, device, uploaded) else {
+        return;
+    };
+    let mut camera_setup = CameraTargetSetup {
+        dof,
+        floatz,
+        resolved_scene: &mut state.resolved_scene,
+    };
     let camera = camera_setup.install(views, extracted, device, uploaded);
     let generation = extracted.world.generation;
-    let mut epochs = ColourBindingEpochs { binding_cache: &mut state.binding_cache, texture_table: &mut state.texture_table, scratch: &mut state.scratch, shadow_binding: &mut state.shadow_binding, shadow_table: &mut state.shadow_table, shadow_scratch: &mut state.shadow_scratch };
+    let mut epochs = ColourBindingEpochs {
+        binding_cache: &mut state.binding_cache,
+        texture_table: &mut state.texture_table,
+        scratch: &mut state.scratch,
+        shadow_binding: &mut state.shadow_binding,
+        shadow_table: &mut state.shadow_table,
+        shadow_scratch: &mut state.shadow_scratch,
+    };
     epochs.open(uploaded, generation);
-    state.installed = InstalledColourPass { ready: true, sun_shadow_view_ready: shared.sun_shadow_view_ready, camera };
+    state.installed = InstalledColourPass {
+        ready: true,
+        sun_shadow_view_ready: shared.sun_shadow_view_ready,
+        camera,
+    };
 }
 
 type CameraTargetView<'a> = (
@@ -679,7 +743,12 @@ type CameraTargetView<'a> = (
 
 fn camera_target_view(view: &FrameCamera) -> Option<CameraTargetView<'_>> {
     view.scene.as_ref()?;
-    Some((view.target.as_ref()?, view.depth.as_ref()?, &view.view, Some(&view.msaa)))
+    Some((
+        view.target.as_ref()?,
+        view.depth.as_ref()?,
+        &view.view,
+        Some(&view.msaa),
+    ))
 }
 
 struct CameraTargetInstall<'a, 'r> {
@@ -837,10 +906,10 @@ struct CameraRowsInput<'a> {
     pipeline: &'a ExactColourPipeline,
     registry: &'a ExactPipelineRegistry,
     device: &'a NativeDevice,
-    queue: &'a NativeQueue,
     uploaded: &'a RuntimeUploadedImageRegistry,
     sampler_table: &'a SamplerTable,
     textures: &'a std::sync::RwLock<SceneTextureState>,
+    cached_textures: &'a super::ColourBindingLanes,
     skinned: &'a std::sync::Mutex<smodel_skinned::SmodelSkinnedTess>,
     exec_view: Option<MaterialExecView<'a>>,
     prepare_target: ExactPrepareTarget,
@@ -1013,7 +1082,6 @@ fn prepare_camera_rows(
     input: &CameraRowsInput<'_>,
     rows: &[ColourRowPlan],
     lane: &mut ColourPrepareLane,
-    gpu_arena: &mut GpuConstantArena,
     lane_index: u8,
 ) -> CameraRowTally {
     let CameraRowsInput {
@@ -1027,10 +1095,10 @@ fn prepare_camera_rows(
         pipeline,
         registry,
         device,
-        queue,
         uploaded,
         sampler_table,
         textures,
+        cached_textures,
         skinned,
         exec_view,
         prepare_target,
@@ -1076,6 +1144,9 @@ fn prepare_camera_rows(
     let mut executor = std::mem::take(&mut lane.executor);
     executor.begin_list();
     let run_pack = std::mem::take(&mut lane.run_pack);
+    for slots in &mut lane.texture_hits {
+        slots.clear();
+    }
     let mut exact_prepare = ExactPrepare {
         portal_view: None,
         slice_plane: None,
@@ -1090,7 +1161,11 @@ fn prepare_camera_rows(
         uploaded,
         spot_shadow_select: None,
         sampler_table,
-        textures: PrepareTextureTables::SceneShared(textures),
+        textures: PrepareTextureTables::SceneShared {
+            shared: textures,
+            cached: cached_textures,
+            local: &mut lane.texture_hits,
+        },
         arena: Some(&mut lane.arena_pack),
         run_pack,
         cost: PrepareCost::default(),
@@ -1471,29 +1546,21 @@ fn prepare_camera_rows(
     let run_census = executor.census();
     lane.executor = executor;
 
-    let mut arena_ms = 0.0f32;
-    let (mut arena_share, mut arena_vertex_n, mut arena_pixel_n) = (0u32, 0usize, 0usize);
+    let mut arena_ms = 0.0;
     if !prepared.is_empty() || !pending_viewmodel_prepared.is_empty() {
-        let arena_started = std::time::Instant::now();
-        let split = prepared.len();
-        prepared.append(&mut pending_viewmodel_prepared);
-        let layout = prepare_constant_bases(&mut prepared, &mut lane.arena_pack, pipeline);
-        (arena_share, arena_vertex_n, arena_pixel_n) = lane.arena_pack.upload(
-            gpu_arena,
-            layout,
-            registry,
-            device,
-            queue,
-            "iw4_exact_vs_constant_arena",
-        );
-        pending_viewmodel_prepared.extend(prepared.drain(split..));
-        arena_ms = arena_started.elapsed().as_secs_f32() * 1000.0;
-    }
-    for draw in prepared
-        .iter_mut()
-        .chain(pending_viewmodel_prepared.iter_mut())
-    {
-        draw.arena_lane = lane_index;
+        let started = std::time::Instant::now();
+        let reserved = lane.arena_pack.reserve_identity();
+        for draw in prepared.iter_mut().chain(&mut pending_viewmodel_prepared) {
+            // Camera preparation interns both constant paths immediately;
+            // only the final identity reservation is unknown until the list ends.
+            let base = draw
+                .constant_base
+                .as_mut()
+                .expect("camera draw has arena constants");
+            *base = resolve_arena_base(*base, reserved);
+            draw.arena_lane = lane_index;
+        }
+        arena_ms = started.elapsed().as_secs_f32() * 1000.0;
     }
     lane.prepared = prepared;
     lane.submitted_keys = submitted_keys;
@@ -1528,9 +1595,9 @@ fn prepare_camera_rows(
         cost,
         run_census,
         arena_ms,
-        arena_share,
-        arena_vertex_n,
-        arena_pixel_n,
+        arena_share: 0,
+        arena_vertex_n: 0,
+        arena_pixel_n: 0,
     }
 }
 
@@ -1554,6 +1621,7 @@ fn open_scene_table_epoch(
 
 #[derive(Default)]
 struct ColourPrepareLane {
+    texture_hits: super::ColourBindingLanes,
     run_pack: RunPackCache,
     arena_pack: ArenaPack,
     executor: MaterialRunExecutor,
@@ -1574,6 +1642,7 @@ pub(crate) struct ColourSubmitScratch {
     pending_viewmodel_prepared: Vec<PreparedExactDraw>,
     pending_viewmodel_keys: Vec<u64>,
     pack_draws: Vec<PackDraw>,
+    row_emitted: Vec<bool>,
 
     pack_plan: Option<ColourPackPlan>,
 

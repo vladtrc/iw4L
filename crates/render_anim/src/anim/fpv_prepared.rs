@@ -1,9 +1,9 @@
 use render_scene::TextureHandle;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, OnceLock, RwLock};
 
 use asset_anim::XAnimCatalog;
 use asset_game::{WEAPON_ANIM_SLOTS, WeaponAnimations, WeaponFpvFacts};
@@ -15,7 +15,7 @@ use render_scene::{SmodelPassMaterial, TessMaterials, WorldModelLightingAtlas};
 
 use crate::anim::fpv_rig::{
     FpvMandatoryRefusal, FpvMaterialAdmission, FpvSurfaceVerdict, PreparedFpvComposition,
-    PreparedFpvModel, PreparedFpvRig, compose_clip_tracks,
+    PreparedFpvModel,
 };
 
 type FpvLayoutCache = HashMap<(usize, Option<[u32; 6]>), Result<Arc<PreparedFpvModel>, String>>;
@@ -27,8 +27,8 @@ const NO_COLOUR_MAP: &str = "technique samples no colour map";
 #[path = "fpv_table.rs"]
 mod table;
 pub use table::FpvOwnerInputs;
-use table::FpvPreparationOwner;
 pub use table::{BoundFpvTable, FpvRigSet, FpvWeaponSlot, FpvWeaponTable, FpvWeaponView};
+use table::{FpvLazyRigBuilder, FpvPreparationOwner};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum FpvPreparationStage {
@@ -38,7 +38,31 @@ enum FpvPreparationStage {
     Done,
 }
 
-type RigKey = (usize, bool, Vec<Option<usize>>, Vec<Option<usize>>);
+// Only cache lookup/insertion holds the map lock. Independent keys build concurrently.
+struct BuildCache<K, V>(RwLock<HashMap<K, Arc<OnceLock<V>>>>);
+
+impl<K: Eq + std::hash::Hash, V: Clone> BuildCache<K, V> {
+    fn new() -> Self {
+        Self(RwLock::new(HashMap::new()))
+    }
+
+    fn len(&self) -> usize {
+        self.0.read().unwrap().len()
+    }
+
+    fn get_or_build(&self, key: K, build: impl FnOnce() -> V) -> V {
+        let existing = self.0.read().unwrap().get(&key).cloned();
+        let cell =
+            existing.unwrap_or_else(|| self.0.write().unwrap().entry(key).or_default().clone());
+        cell.get_or_init(build).clone()
+    }
+}
+
+struct WeaponBuild {
+    sides: [FpvWeaponSlot; 2],
+    counted: bool,
+    report_refusals: bool,
+}
 
 struct FpvPreparationJob {
     owner: FpvPreparationOwner,
@@ -51,17 +75,16 @@ struct FpvPreparationJob {
     next_model: usize,
     camouflage_materials: Vec<usize>,
     next_camouflage: usize,
-    admission: FpvMaterialAdmission,
+    admission: Option<FpvMaterialAdmission>,
+    lazy_builder: Option<Arc<FpvLazyRigBuilder>>,
     image_cache: HashMap<u32, TextureHandle>,
 
     layouts_queue: Vec<(usize, Option<[u32; 6]>)>,
     layouts: FpvLayoutCache,
 
-    next_weapon: u32,
     alternate_queue: Vec<(u32, u32, Option<String>)>,
-    compositions: HashMap<usize, Result<Arc<PreparedFpvComposition>, String>>,
-    tracks: HashMap<(usize, usize), Option<Arc<[u16]>>>,
-    rigs: HashMap<RigKey, Arc<PreparedFpvRig>>,
+    compositions: BuildCache<usize, Result<Arc<PreparedFpvComposition>, String>>,
+    camouflages: BuildCache<u32, CamoMaterialSwaps>,
     facts: Vec<Option<WeaponFpvFacts>>,
     model_swaps: HashMap<u32, u32>,
     hud_iris: Vec<bool>,
@@ -115,10 +138,6 @@ impl Drop for PreparedFpv {
 
 fn assembly_key(assembly: &Arc<asset_game::FpvAssembly>) -> usize {
     Arc::as_ptr(assembly) as usize
-}
-
-fn composition_key(composition: &Arc<PreparedFpvComposition>) -> usize {
-    Arc::as_ptr(composition) as usize
 }
 
 #[path = "fpv_material.rs"]
@@ -229,11 +248,11 @@ impl FpvPreparationJob {
             next_model: 0,
             camouflage_materials,
             next_camouflage: 0,
-            admission,
+            admission: Some(admission),
+            lazy_builder: None,
             image_cache: HashMap::new(),
             layouts_queue,
             layouts: HashMap::new(),
-            next_weapon: 0,
             alternate_queue: {
                 let mut pairs: Vec<_> = registry
                     .alternate_fpv_pairs()
@@ -248,9 +267,8 @@ impl FpvPreparationJob {
                 pairs.reverse();
                 pairs
             },
-            compositions: HashMap::new(),
-            tracks: HashMap::new(),
-            rigs: HashMap::new(),
+            compositions: BuildCache::new(),
+            camouflages: BuildCache::new(),
             facts: Vec::with_capacity(weapon_n as usize + 1),
             hud_iris: Vec::with_capacity(weapon_n as usize + 1),
             melee: Vec::with_capacity(weapon_n as usize + 1),
@@ -304,7 +322,12 @@ impl FpvPreparationJob {
                     layout_ms = admit_start.elapsed().as_secs_f32() * 1000.0;
                     weapons_start = Some(std::time::Instant::now());
                 }
-                FpvPreparationStage::Weapons => self.prepare_next_weapon(&fpv, &xanims),
+                FpvPreparationStage::Weapons => {
+                    self.prepare_weapons_parallel(&fpv, &xanims, cancel);
+                    if cancel.load(Ordering::Relaxed) {
+                        return false;
+                    }
+                }
                 FpvPreparationStage::Done => {}
             }
         }
@@ -333,7 +356,7 @@ impl FpvPreparationJob {
                     bound,
                     name,
                     lighting,
-                    &mut self.admission,
+                    self.admission.as_mut().expect("admission active in Admit"),
                     &mut self.image_cache,
                 );
                 self.tick();
@@ -344,6 +367,7 @@ impl FpvPreparationJob {
         };
         self.next_model += 1;
         if let Some(entry) = fpv.get_at(order) {
+            let admission = self.admission.as_mut().expect("admission active in Admit");
             let verdicts = entry
                 .skel
                 .surfaces_for_lod(0)
@@ -354,20 +378,23 @@ impl FpvPreparationJob {
                         entry,
                         surface,
                         lighting,
-                        &mut self.admission,
+                        admission,
                         &mut self.image_cache,
                     );
                     (surface, verdict)
                 })
                 .collect();
-            self.admission.record(order, verdicts);
+            admission.record(order, verdicts);
         }
         self.tick();
     }
 
     fn lay_out_all_parallel(&mut self, fpv: &FpvMeshCatalog, cancel: &AtomicBool) {
         use rayon::prelude::*;
-        let admission = &self.admission;
+        let admission = self.admission.as_ref().expect("admission active in Layout");
+        // Hide masks only affect visibility, never the index or vertex ranges.
+        // Build those arrays once per model and share them across all variants.
+        let base_layouts = BuildCache::new();
         let built: Vec<_> = self
             .layouts_queue
             .par_iter()
@@ -376,9 +403,22 @@ impl FpvPreparationJob {
                     return None;
                 }
                 let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
-                let prepared = PreparedFpvModel::build(fpv, order, hide.as_ref(), admission)
-                    .map(Arc::new)
-                    .map_err(|error| error.to_string());
+                let prepared = base_layouts
+                    .get_or_build(order, || {
+                        fpv.get_at(order)
+                            .and_then(|entry| {
+                                crate::anim::xmodel_pose::build_skin_layout(&entry.skel, 0, |_| {
+                                    true
+                                })
+                            })
+                            .map(Arc::new)
+                            .ok_or_else(|| "skin layout refused the model".to_owned())
+                    })
+                    .and_then(|layout| {
+                        PreparedFpvModel::build(fpv, order, hide.as_ref(), admission, &layout)
+                            .map(Arc::new)
+                            .map_err(|error| error.to_string())
+                    });
                 Some(((order, hide), prepared))
             })
             .collect();
@@ -390,36 +430,45 @@ impl FpvPreparationJob {
         for (key, value) in built.into_iter().flatten() {
             self.layouts.insert(key, value);
         }
+        diag::info!(
+            Fpv,
+            "fpv layouts: {} hide variants share {} base layouts",
+            self.layouts.len(),
+            base_layouts.len()
+        );
         self.work_done += count;
         if let Some(progress) = &self.progress {
             progress.set_completed(self.work_done.min(self.work_total));
         }
+        self.lazy_builder = Some(Arc::new(FpvLazyRigBuilder::new(
+            self.owner.clone(),
+            self.admission
+                .take()
+                .expect("admission moves into lazy rig builder"),
+        )));
         self.stage = FpvPreparationStage::Weapons;
-        self.next_weapon = 0;
     }
 
     fn composition(
-        &mut self,
+        &self,
         assembly: &Arc<asset_game::FpvAssembly>,
     ) -> Result<Arc<PreparedFpvComposition>, String> {
         let key = assembly_key(assembly);
-        if let Some(done) = self.compositions.get(&key) {
-            return done.clone();
-        }
-        let layouts = &self.layouts;
-        let composed = PreparedFpvComposition::compose(Arc::clone(assembly), |order, hide| {
-            layouts
-                .get(&(order, hide))
-                .cloned()
-                .unwrap_or_else(|| Err("model missing from the first-person catalog".to_owned()))
+        self.compositions.get_or_build(key, || {
+            PreparedFpvComposition::compose(Arc::clone(assembly), |order, hide| {
+                self.layouts
+                    .get(&(order, hide))
+                    .cloned()
+                    .unwrap_or_else(
+                        || Err("model missing from the first-person catalog".to_owned()),
+                    )
+            })
+            .map(Arc::new)
         })
-        .map(Arc::new);
-        self.compositions.insert(key, composed.clone());
-        composed
     }
 
     fn swap_composition(
-        &mut self,
+        &self,
         target: &Arc<PreparedFpvComposition>,
         donor: &Arc<asset_game::FpvAssembly>,
     ) -> Result<Arc<PreparedFpvComposition>, String> {
@@ -427,74 +476,12 @@ impl FpvPreparationJob {
         target.with_weapon_model(&donor).map(Arc::new)
     }
 
-    fn clip_tracks(
-        &mut self,
-        composition: &PreparedFpvComposition,
-        orders: &[Option<usize>],
-        viewmodel: Option<&str>,
-    ) -> Vec<Option<Arc<[u16]>>> {
-        let registry = Arc::clone(&self.owner.weapons);
-        let assembly = composition.assembly();
-        let key = assembly_key(assembly);
-        orders
-            .iter()
-            .map(|order| {
-                let order = (*order)?;
-                self.tracks
-                    .entry((key, order))
-                    .or_insert_with(|| {
-                        let clip = self.owner.clips.clip_at(order)?;
-                        compose_clip_tracks(
-                            assembly,
-                            order,
-                            &clip,
-                            registry.fpv_tracks_for_viewmodel(viewmodel)?,
-                        )
-                    })
-                    .clone()
-            })
-            .collect()
-    }
-
-    fn rig(
-        &mut self,
-        composition: &Arc<PreparedFpvComposition>,
-        dual: bool,
-        right: &[Option<usize>],
-        left: &[Option<usize>],
-        viewmodel: Option<&str>,
-    ) -> Arc<PreparedFpvRig> {
-        let key: RigKey = (
-            composition_key(composition),
-            dual,
-            right.to_vec(),
-            left.to_vec(),
-        );
-        if let Some(rig) = self.rigs.get(&key) {
-            return Arc::clone(rig);
-        }
-        let tracks = [
-            self.clip_tracks(composition, right, viewmodel),
-            self.clip_tracks(composition, left, viewmodel),
-        ];
-        let rig = Arc::new(PreparedFpvRig::build(
-            Arc::clone(composition),
-            dual,
-            &self.admission,
-            tracks,
-            Arc::clone(&self.owner.meshes),
-            [right, left].map(|orders| {
-                orders
-                    .iter()
-                    .map(|order| order.and_then(|order| self.owner.clips.clip_at(order)))
-                    .collect()
-            }),
-        ));
-        self.rigs.insert(key, Arc::clone(&rig));
-        rig
-    }
-
     fn camo_swaps(&self, fpv: &FpvMeshCatalog, id: u32, gun: FpvMeshIndex) -> CamoMaterialSwaps {
+        let admission = &self
+            .lazy_builder
+            .as_ref()
+            .expect("lazy builder active in Weapons")
+            .admission;
         let Some(base) = fpv.get_at(gun.order()) else {
             return Vec::new();
         };
@@ -530,15 +517,14 @@ impl FpvPreparationJob {
                                 .materials
                                 .material_for_key(to)
                                 .ok_or_else(|| format!("target material missing: {to:?}"))?;
-                            let row = self
-                                .admission
+                            let row = admission
                                 .by_authored
                                 .get(&usize::from(target.asset_id.0))
                                 .ok_or_else(|| format!("target material refused: {to:?}"))?;
-                            let material =
-                                self.admission.materials.get(*row as usize).ok_or_else(|| {
-                                    format!("target material unavailable: {to:?}")
-                                })?;
+                            let material = admission
+                                .materials
+                                .get(*row as usize)
+                                .ok_or_else(|| format!("target material unavailable: {to:?}"))?;
                             swaps.insert(usize::from(source.asset_id.0), material.clone());
                         }
                     } else {
@@ -569,12 +555,12 @@ impl FpvPreparationJob {
                                 continue;
                             }
                             let Some(FpvSurfaceVerdict::Admitted(row)) =
-                                self.admission.verdict(order, surface)
+                                admission.verdict(order, surface)
                             else {
                                 return Err(format!("appearance surface refused: {surface}"));
                             };
                             let material =
-                                self.admission.materials.get(*row as usize).ok_or_else(|| {
+                                admission.materials.get(*row as usize).ok_or_else(|| {
                                     format!("appearance material unavailable: {surface}")
                                 })?;
                             swaps.entry(from).or_insert_with(|| material.clone());
@@ -587,17 +573,19 @@ impl FpvPreparationJob {
             .collect()
     }
 
-    fn prepare_next_weapon(&mut self, fpv: &FpvMeshCatalog, xanims: &XAnimCatalog) {
+    fn prepare_weapons_parallel(
+        &mut self,
+        fpv: &FpvMeshCatalog,
+        xanims: &XAnimCatalog,
+        cancel: &AtomicBool,
+    ) {
+        use rayon::prelude::*;
         let registry = Arc::clone(&self.owner.weapons);
-        let (id, parent, viewmodel) = if self.next_weapon as usize > registry.len() {
-            let Some(pair) = self.alternate_queue.pop() else {
-                self.stage = FpvPreparationStage::Done;
-                return;
-            };
-            pair
-        } else {
-            let id = self.next_weapon;
-            self.next_weapon += 1;
+        let jobs: Vec<_> = (0..=registry.len() as u32)
+            .map(|id| (id, 0, None))
+            .chain(self.alternate_queue.drain(..).rev())
+            .collect();
+        for id in 0..=registry.len() as u32 {
             self.facts.push(
                 registry
                     .bind_published_row(id)
@@ -606,20 +594,96 @@ impl FpvPreparationJob {
             );
             self.hud_iris.push(registry.overlay_is_hud_iris(id));
             self.melee.push(registry.melee_weapon_of(id));
-            (id, 0, None)
-        };
-        let gun = registry
+            self.guns.push(Self::gun_index(&registry, fpv, id));
+        }
+        let built: Vec<_> = assets::load_pool().install(|| {
+            jobs.par_iter()
+                .map(|(id, parent, viewmodel)| {
+                    if cancel.load(Ordering::Relaxed) {
+                        return None;
+                    }
+                    let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
+                    let result =
+                        self.prepare_weapon(fpv, xanims, *id, *parent, viewmodel.as_deref());
+                    if result.as_ref().is_some_and(|result| result.counted) {
+                        if let Some(progress) = &self.progress {
+                            progress.advance(1);
+                        }
+                    }
+                    result
+                })
+                .collect()
+        });
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        // Indexed parallel collection retains the original base/alternate/script order.
+        for ((id, parent, viewmodel), result) in jobs.into_iter().zip(built) {
+            let Some(WeaponBuild {
+                sides,
+                counted,
+                report_refusals,
+            }) = result
+            else {
+                continue;
+            };
+            if counted {
+                self.work_done += 1;
+            }
+            if report_refusals {
+                for (axis, side) in sides.iter().enumerate() {
+                    if let FpvWeaponSlot::Refused(cause) = side
+                        && self.refused.len() < 16
+                    {
+                        self.refused.push(format!(
+                            "{} ({}): {cause}",
+                            registry.name_of(id),
+                            if axis == 0 { "allies" } else { "axis" }
+                        ));
+                    }
+                }
+            }
+            if !counted {
+                self.slots.push(sides);
+            } else if let Some(name) = viewmodel {
+                self.script_slots.insert((id, parent, name), sides);
+            } else if parent == 0 {
+                self.slots.push(sides);
+            } else {
+                self.alternate_slots.insert((id, parent), sides);
+            }
+        }
+        self.stage = FpvPreparationStage::Done;
+    }
+
+    fn gun_index(
+        registry: &asset_game::WeaponRegistry,
+        fpv: &FpvMeshCatalog,
+        id: u32,
+    ) -> Option<FpvMeshIndex> {
+        registry
             .gun_xmodel_edge_of(id)
             .and_then(|edge| edge.bound_index())
             .filter(|&order| fpv.get_at(order).is_some())
-            .map(FpvMeshIndex::from_order);
-        if parent == 0 && viewmodel.is_none() {
-            self.guns.push(gun);
-        }
+            .map(FpvMeshIndex::from_order)
+    }
+
+    fn prepare_weapon(
+        &self,
+        fpv: &FpvMeshCatalog,
+        xanims: &XAnimCatalog,
+        id: u32,
+        parent: u32,
+        viewmodel: Option<&str>,
+    ) -> Option<WeaponBuild> {
+        let registry = Arc::clone(&self.owner.weapons);
+        let gun = Self::gun_index(&registry, fpv, id);
         if id == 0 || (registry.uses_script_viewmodels() && viewmodel.is_none()) {
-            self.slots
-                .push([FpvWeaponSlot::Absent, FpvWeaponSlot::Absent]);
-            return;
+            return Some(WeaponBuild {
+                sides: [FpvWeaponSlot::Absent, FpvWeaponSlot::Absent],
+                counted: false,
+                report_refusals: false,
+            });
         }
         let Some(gun_index) = gun else {
             let cause = || {
@@ -632,15 +696,11 @@ impl FpvPreparationJob {
                 FpvWeaponSlot::Refused(cause()),
                 FpvWeaponSlot::Refused(cause()),
             ];
-            if let Some(name) = viewmodel {
-                self.script_slots.insert((id, parent, name), sides);
-            } else if parent == 0 {
-                self.slots.push(sides);
-            } else {
-                self.alternate_slots.insert((id, parent), sides);
-            }
-            self.tick();
-            return;
+            return Some(WeaponBuild {
+                sides,
+                counted: true,
+                report_refusals: false,
+            });
         };
 
         let right_edges = registry.sz_xanim_right_edges_of(id);
@@ -667,13 +727,15 @@ impl FpvPreparationJob {
         let Some(namespace) =
             registry.component_namespace_of(id, asset_game::WeaponComponent::ViewModel)
         else {
-            return;
+            return None;
         };
         let gun_name = fpv
             .get_at(gun_index.order())
             .map(|entry| entry.skel.name.clone())
             .unwrap_or_else(String::new);
-        let camos = self.camo_swaps(fpv, id, gun_index);
+        let camos = self
+            .camouflages
+            .get_or_build(id, || self.camo_swaps(fpv, id, gun_index));
         let right_orders: Vec<Option<usize>> = right.clip_orders().to_vec();
         let left_orders: Vec<Option<usize>> = left
             .as_ref()
@@ -845,68 +907,26 @@ impl FpvPreparationJob {
             } else {
                 (bare, ads)
             };
-            let mut rigs = FpvRigSet::default();
-            if let Some(jammed) = &jammed {
-                rigs.jammed[0] =
-                    Some(self.rig(jammed, false, &right_orders, &[], viewmodel.as_deref()));
-                if left.is_some() {
-                    rigs.jammed[1] = Some(self.rig(
-                        jammed,
-                        true,
-                        &right_orders,
-                        &left_orders,
-                        viewmodel.as_deref(),
-                    ));
-                }
-            }
-            rigs.bare[0] = Some(self.rig(&bare, false, &right_orders, &[], viewmodel.as_deref()));
-            if left.is_some() {
-                rigs.bare[1] = Some(self.rig(
-                    &bare,
-                    true,
-                    &right_orders,
-                    &left_orders,
-                    viewmodel.as_deref(),
-                ));
-            }
-            if let Some(rocket) = &rocket {
-                rigs.rocket[0] =
-                    Some(self.rig(rocket, false, &right_orders, &[], viewmodel.as_deref()));
-                if left.is_some() {
-                    rigs.rocket[1] = Some(self.rig(
-                        rocket,
-                        true,
-                        &right_orders,
-                        &left_orders,
-                        viewmodel.as_deref(),
-                    ));
-                }
-            }
-            if let Some(melee) = &melee {
-                rigs.melee[0] =
-                    Some(self.rig(melee, false, &right_orders, &[], viewmodel.as_deref()));
-                if left.is_some() {
-                    rigs.melee[1] = Some(self.rig(
-                        melee,
-                        true,
-                        &right_orders,
-                        &left_orders,
-                        viewmodel.as_deref(),
-                    ));
-                }
-            }
-            if let Some(ads) = &ads {
-                rigs.ads[0] = Some(self.rig(ads, false, &right_orders, &[], viewmodel.as_deref()));
-                if left.is_some() {
-                    rigs.ads[1] = Some(self.rig(
-                        ads,
-                        true,
-                        &right_orders,
-                        &left_orders,
-                        viewmodel.as_deref(),
-                    ));
-                }
-            }
+            let right_orders: Arc<[Option<usize>]> = Arc::from(right_orders.as_slice());
+            let left_orders: Arc<[Option<usize>]> = Arc::from(left_orders.as_slice());
+            let viewmodel_arc: Option<Arc<str>> = viewmodel.as_deref().map(Arc::from);
+            let rigs = FpvRigSet {
+                builder: self.lazy_builder.clone(),
+                right_orders,
+                left_orders,
+                has_left: left.is_some(),
+                viewmodel: viewmodel_arc,
+                bare_comp: Some(bare),
+                rocket_comp: rocket,
+                melee_comp: melee,
+                ads_comp: ads,
+                jammed_comp: jammed,
+                bare: Default::default(),
+                rocket: Default::default(),
+                melee: Default::default(),
+                ads: Default::default(),
+                jammed: Default::default(),
+            };
             FpvWeaponSlot::Ready(Arc::new(FpvWeaponView {
                 gun_name: gun_name.clone(),
                 gun_index,
@@ -921,34 +941,23 @@ impl FpvPreparationJob {
                 camos: camos.clone(),
             }))
         });
-        for (axis, side) in sides.iter().enumerate() {
-            if let FpvWeaponSlot::Refused(cause) = side
-                && self.refused.len() < 16
-            {
-                self.refused.push(format!(
-                    "{} ({}): {cause}",
-                    registry.name_of(id),
-                    if axis == 0 { "allies" } else { "axis" }
-                ));
-            }
-        }
-        if let Some(name) = viewmodel {
-            self.script_slots.insert((id, parent, name), sides);
-        } else if parent == 0 {
-            self.slots.push(sides);
-        } else {
-            self.alternate_slots.insert((id, parent), sides);
-        }
-        self.tick();
+        Some(WeaponBuild {
+            sides,
+            counted: true,
+            report_refusals: true,
+        })
     }
 
     fn finish(self) -> (FpvPreparationOwner, FpvWeaponTable) {
         for line in &self.refused {
             diag::info!(Fpv, "fpv refused before use: {line}");
         }
-        if let Some(stage) = self.progress {
-            stage.done();
-        }
+        diag::info!(
+            Fpv,
+            "fpv rigs: lazy on-demand construction enabled ({} compositions prepared)",
+            self.compositions.0.read().unwrap().len()
+        );
+        let stage = self.progress;
         let table = FpvWeaponTable {
             owner: self.owner.clone(),
             facts: self.facts,
@@ -959,6 +968,25 @@ impl FpvPreparationJob {
             alternate_slots: self.alternate_slots,
             script_slots: self.script_slots,
         };
+        // The caches only coordinate construction; all live products are
+        // owned by the table now. Release scratch before sampling stage RSS.
+        drop((
+            self.models,
+            self.camouflage_materials,
+            self.admission,
+            self.lazy_builder,
+            self.image_cache,
+            self.layouts_queue,
+            self.layouts,
+            self.alternate_queue,
+            self.compositions,
+            self.camouflages,
+            self.model_swaps,
+            self.refused,
+        ));
+        if let Some(stage) = stage {
+            stage.done();
+        }
         (self.owner, table)
     }
 }
@@ -1139,7 +1167,7 @@ pub fn prepare_fpv_compositions(inputs: PrepareFpvInputs<'_>, prepared: &mut Pre
         let worker_owner = owner.clone();
         let (tx, rx) = mpsc::channel();
         prepared.pending = Some(PendingFpvTask { owner, cancel, rx });
-        runtime_contracts::workers::compute_pool().spawn(move || {
+        frame::workers::compute_pool().spawn(move || {
             let _alloc = diag::alloc_scope(diag::AllocTag::FirstPerson);
             let meshes = Arc::clone(&worker_owner.meshes);
             let mut job = FpvPreparationJob::new(worker_owner, &meshes, progress);

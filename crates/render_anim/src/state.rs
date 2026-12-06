@@ -9,6 +9,7 @@ pub struct RenderAnimAssets<'a> {
     pub load: Option<&'a assets::LoadRuntime>,
 }
 
+#[derive(Default)]
 pub struct RenderAnimState {
     // App-scoped
     pub pending_film_output: crate::PendingFilmOutputFrame,
@@ -31,7 +32,7 @@ pub struct RenderAnimState {
 
     // Match-scoped (cleared on exit_match_scope)
     pub anim_dobj_scene_skels: crate::anim::scene_submission::AnimDObjSceneSkels,
-    pub scene_submissions: frame::EventJournal<crate::anim::scene_submission::AnimDObjSceneSubmission>,
+    pub scene_submissions: Vec<crate::anim::scene_submission::AnimDObjSceneSubmission>,
     pub fpv_bolt_targets: crate::anim::fpv_host::FpvBoltTargets,
     pub fpv_pose_product: crate::anim::fpv_host::FpvPoseProduct,
     pub fpv_draw_plan: crate::draw::FpvDrawPlan,
@@ -90,14 +91,7 @@ pub struct RenderAnimState {
     pub staged_dyn_ent_phys_world: Option<crate::occupancy::dyn_ent_phys::DynEntPhysWorld>,
     pub atlas_clips: Option<crate::occupancy::killcam::AtlasClips>,
     pub staged_atlas_clips: Option<crate::occupancy::killcam::AtlasClips>,
-    pub dyn_ent_phys_impulses: frame::EventJournal<crate::occupancy::dyn_ent_phys::DynEntPhysImpulse>,
-    pub(crate) dyn_ent_impulses_cursor: frame::JournalCursor,
-}
-
-impl Default for RenderAnimState {
-    fn default() -> Self {
-        Self::new()
-    }
+    pub dyn_ent_phys_impulses: Vec<crate::occupancy::dyn_ent_phys::DynEntPhysImpulse>,
 }
 
 impl RenderAnimState {
@@ -105,82 +99,9 @@ impl RenderAnimState {
         let render_focus_select = crate::occupancy::script_model::RenderFocusSelect::from_env()
             .unwrap_or_else(|error| panic!("focused render observation refused: {error}"));
         Self {
-            pending_film_output: Default::default(),
-            film_capture_state: Default::default(),
             render_focus_select,
-            fpv_present_cursor: Default::default(),
-            pending_fpv_spawn: Default::default(),
-            pending_fpv_notetracks: Default::default(),
-            fpv_held_settled: Default::default(),
-            fpv_held_life: Default::default(),
-            session_viewmodel: Default::default(),
-            session_view_kick: Default::default(),
-            killcam_camera: Default::default(),
-            remote_missile_view: Default::default(),
-            pending_view_hurt: Default::default(),
-            remote_bodies: Default::default(),
-            missile_effects: Default::default(),
-            anim_dobj_scene_skels: Default::default(),
-            scene_submissions: Default::default(),
-            fpv_bolt_targets: Default::default(),
-            fpv_pose_product: Default::default(),
-            fpv_draw_plan: Default::default(),
-            script_model_draw_plan: Default::default(),
-            missile_draw_plan: Default::default(),
-            item_draw_plan: Default::default(),
-            dyn_ent_draw_plan: Default::default(),
-            fpv_placement_root: Default::default(),
-            prepared_fpv: Default::default(),
-            prepared_model_materials: Default::default(),
-            gun_offset: Default::default(),
-            fpv_status_gap: Default::default(),
-            fpv_status_last_rev: 0,
-            held_sync_life_ended_cursor: Default::default(),
-            held_sync_life_started_cursor: Default::default(),
-            view_kick_life_started_cursor: Default::default(),
-            remote_body_draw_plan: Default::default(),
-            remote_geometry_revision: Default::default(),
-            remote_body_skinned_queue: Default::default(),
-            remote_body_lighting_binds: Default::default(),
-            body_skin_shapes: Default::default(),
-            prepared_remote_kits: Default::default(),
-            remote_body_last_catalog: None,
-            host_dobj_pose_frame: Default::default(),
-            posed_player_frame: Default::default(),
-            render_focus: Default::default(),
-            script_model_dobjs: Default::default(),
-            script_model_dobj_frame: Default::default(),
-            script_model_bolt_demand: Default::default(),
-            script_model_pose_product: Default::default(),
-            script_model_gpu_skin_cache: Default::default(),
-            script_model_pose_locals: Default::default(),
-            script_model_tess_locals: Default::default(),
-            script_model_undrawable: HashSet::new(),
-            missile_occupancy: Default::default(),
-            missile_pose_product: Default::default(),
-            missile_draw_locals: Default::default(),
-            item_occupancy: Default::default(),
-            prepared_item_compositions: Default::default(),
-            item_pose_product: Default::default(),
-            item_draw_locals: Default::default(),
-            dyn_ent_cell_bits: Default::default(),
-            dyn_ent_primary_light_vis: Default::default(),
-            dyn_ent_pose_product: Default::default(),
-            dyn_ent_draw_locals: Default::default(),
-            dyn_ent_phys_clip: Default::default(),
-            staged_dyn_ent_phys_clip: None,
-            dyn_ent_phys_world: Default::default(),
-            staged_dyn_ent_phys_world: None,
-            atlas_clips: None,
-            staged_atlas_clips: None,
-            dyn_ent_phys_impulses: Default::default(),
-            dyn_ent_impulses_cursor: Default::default(),
+            ..Self::default()
         }
-    }
-
-    pub fn advance_journals(&mut self) {
-        self.scene_submissions.advance();
-        self.dyn_ent_phys_impulses.advance();
     }
 
     pub fn stage_dyn_ent_phys(
@@ -290,6 +211,5 @@ impl RenderAnimState {
         self.dyn_ent_pose_product = Default::default();
         self.dyn_ent_draw_locals = Default::default();
         self.dyn_ent_phys_impulses.clear();
-        self.dyn_ent_impulses_cursor = Default::default();
     }
 }

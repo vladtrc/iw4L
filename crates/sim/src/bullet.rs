@@ -20,13 +20,3 @@ pub fn bullet_damage_at_distance(facts: &WeaponCombatFacts, dist: f32) -> i32 {
     }
     damage.max(0)
 }
-
-pub fn angles_to_forward(angles: [f32; 3]) -> [f32; 3] {
-    let yaw = angles[1].to_radians();
-    let pitch = angles[0].to_radians();
-    let cy = yaw.cos();
-    let sy = yaw.sin();
-    let sp = pitch.sin();
-    let cp = pitch.cos();
-    [cp * cy, cp * sy, -sp]
-}

@@ -95,18 +95,12 @@ pub(crate) fn begin_present_census(census: &mut UpdatePhaseCensus) {
 /// and in `frames.csv`, where the remainder after subtracting them is a real
 /// measurement of how much of `Present` is still unaccounted for.
 ///
-/// Which phase each stamp belongs to is read off the schedule, not off the
-/// field name: `LifeFrontPublished` is configured inside `ClientSet::Present`,
-/// so the HUD surface stamps are `present_*`. The HUD root chain is in
-/// `ClientSet::Ui`, so those three are `ui_*` — `present_apply_deferred_ms` is
-/// misnamed in the census and the counter does not repeat the mistake.
-///
-/// The two `*_schedule_interval` counters are gaps between systems, not the
-/// cost of a system's body: `.chain()` orders the HUD systems but does not
-/// make them one indivisible block, so the executor can and does run other
-/// work between two of them. They are named for what they measure so nothing
-/// adds them to the body timings beside them, and `hud_tess_body` is the one
-/// that says what the HUD itself spent.
+/// In the explicit frame schedule, the surface stamps bracket work in Present
+/// and the root/visibility stamps bracket Ui. The interval counters are not
+/// HUD body timings: in particular, stage 8 starts after the connection notice
+/// and includes world visibility, posing, FX, lighting, and assembly before
+/// overhead names and HUD flush. Use the HUD body spans and `hud_tess_body`
+/// to isolate actual HUD work.
 ///
 /// `hud_stage_max_schedule_interval` is the largest of the nine gaps inside
 /// `hud_surfaces_schedule_interval`, not a phase beside it: adding it to the

@@ -1,9 +1,8 @@
 use super::args::{arg, float, string, vector};
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::Namespace::{Function, Method};
 use crate::script::{NativeRegistry, Value};
 use crate::world::ClientId;
-use crate::SimWorld as World;
 
 const USE_RADIUS: f32 = 128.0;
 const CAMPAIGN_USE_RADIUS: f32 = 72.0;
@@ -61,15 +60,11 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     .into(),
             );
         }
-        world.mechanics.explode(
-            &mut world.round_script,
-            center,
-            outer,
-            inner,
-            magnitude,
-        );
+        world
+            .mechanics
+            .explode(&mut world.round_script, center, outer, inner, magnitude);
         let tick = world.step_request.as_ref().expect("step_request").tick;
-        FrameWorld::from_world(world).push_entity_event(
+        world.push_entity_event(
             tick,
             crate::EventAudience::All,
             entity_iw4::EntityEventKind::PHYS_EXPLOSION_SPHERE,
@@ -87,8 +82,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let object = object_of(world, receiver)?;
             vector(args, 0)?;
             let force = vector(args, 1)?;
-            world
-                .mechanics.launch(object, force);
+            world.mechanics.launch(object, force);
             let runtime = &mut world.round_script;
             runtime.entities.get_mut(&object).unwrap().linked_to = None;
             Ok(Value::Undefined)
@@ -174,13 +168,8 @@ pub(crate) fn select_usables(world: &mut World) {
             )
             .collect()
     };
-    let clients: Vec<u32> = world
-        .round_script.players
-        .keys()
-        .copied()
-        .collect();
-    let radius = if world.round_script.profile == asset_core::RuntimeProfile::Campaign
-    {
+    let clients: Vec<u32> = world.round_script.players.keys().copied().collect();
+    let radius = if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
         CAMPAIGN_USE_RADIUS
     } else {
         USE_RADIUS
@@ -204,20 +193,19 @@ pub(crate) fn select_usables(world: &mut World) {
         .filter_map(|id| Some((*id, runtime.entities.get(id)?.number)))
         .collect();
     let mut selected = std::collections::BTreeMap::new();
-    let mut frame = FrameWorld::from_world(world);
     for client in clients {
         let id = ClientId(client);
-        if !frame.client_meta(id).is_some_and(|m| {
+        if !world.client_meta(id).is_some_and(|m| {
             m.lifecycle == crate::ClientLifecycle::Alive && !m.controls.usability_disabled
         }) {
             continue;
         }
-        let Some(ps) = frame.player(id).copied() else {
+        let Some(ps) = world.player(id).copied() else {
             continue;
         };
         if let Some(&(object, hint)) = mounted.get(&client) {
             selected.insert(client, object);
-            let ps = frame.player_mut(id).unwrap();
+            let ps = world.player_mut(id).unwrap();
             ps.cursor_hint = 1;
             ps.cursor_hint_ent_index = ps.viewlocked_ent_num;
             ps.cursor_hint_string = hint;
@@ -231,10 +219,10 @@ pub(crate) fn select_usables(world: &mut World) {
         let nearest = usables
             .iter()
             .filter(|(_, _, usable, policy)| {
-                !usable.barred.contains(&client) && policy.allows(&frame, client)
+                !usable.barred.contains(&client) && policy.allows(&world, client)
             })
             .filter(|(_, at, _, _)| {
-                frame.content().atlas().is_none()
+                world.content().atlas().is_none()
                     || crate::world_graph::world_at(*at) == crate::world_graph::world_at(ps.origin)
             })
             .map(|(object, at, usable, _)| {
@@ -247,7 +235,7 @@ pub(crate) fn select_usables(world: &mut World) {
             continue;
         };
         selected.insert(client, object);
-        if let Some(ps) = frame.player_mut(id)
+        if let Some(ps) = world.player_mut(id)
             && ps.cursor_hint == 0
         {
             if let Some(number) = turret_numbers.get(&object) {

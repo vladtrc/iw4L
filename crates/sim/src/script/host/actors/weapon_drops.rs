@@ -1,5 +1,4 @@
 use super::*;
-use crate::frame::FrameWorld;
 use crate::item::WeaponDropMotion;
 
 // Script-visible overflow behavior: two drops can sample animated attachment
@@ -36,8 +35,7 @@ fn sample(world: &mut World, owner: u64, tag: Option<&str>) -> Result<WeaponDrop
         )
     };
     let (center, fallback) = {
-        let frame = FrameWorld::from_world(world);
-        let body = frame
+        let body = world
             .entity_collision_capabilities()
             .iter()
             .find(|row| row.owner.script_model() == Some(presence))
@@ -60,7 +58,7 @@ fn sample(world: &mut World, owner: u64, tag: Option<&str>) -> Result<WeaponDrop
     {
         return Err("weapon drop pose must be finite".into());
     }
-    if !FrameWorld::from_world(world).collision_complete() {
+    if !world.collision_complete() {
         return Err("weapon drop collision is unavailable".into());
     }
     let at = if pose.is_some() {
@@ -90,24 +88,16 @@ fn sample(world: &mut World, owner: u64, tag: Option<&str>) -> Result<WeaponDrop
 fn release(world: &mut World, drop: &Pending, motion: WeaponDropMotion) -> Result<(), String> {
     let (ammo, alternate) = super::super::weapons::items::drop_ammo(world, drop.weapon)?;
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let number = crate::item::launch_script_weapon(
-        &mut FrameWorld::from_world(world),
-        tick,
-        drop.number,
-        ammo,
-        alternate,
-        motion,
-    )?;
+    let number =
+        crate::item::launch_script_weapon(world, tick, drop.number, ammo, alternate, motion)?;
     let item = match super::super::natives::player::new_item_entity(world, number, "weapon_item") {
         Ok(item) => item,
         Err(message) => {
-            FrameWorld::from_world(world).despawn_dropped_item(number);
+            world.despawn_dropped_item(number);
             return Err(message);
         }
     };
-    if world
-        .round_script.can_receive_call(&drop.owner)
-    {
+    if world.round_script.can_receive_call(&drop.owner) {
         crate::script::runtime::raise(
             world,
             Value::Object(drop.owner),
@@ -119,9 +109,7 @@ fn release(world: &mut World, drop: &Pending, motion: WeaponDropMotion) -> Resul
 }
 
 fn advance_one(world: &mut World, drop: &mut Pending, now: i64) -> Result<bool, String> {
-    if !world
-        .round_script.can_receive_call(&drop.owner)
-    {
+    if !world.round_script.can_receive_call(&drop.owner) {
         // Deletion must not swallow an already requested drop. Use the last
         // actual sampled pose, rather than inventing a replacement source.
         release(world, drop, drop.motion)?;
@@ -167,16 +155,12 @@ pub(crate) fn advance(world: &mut World, now: i64) -> Result<(), String> {
             Err(message) => {
                 waiting.push(drop);
                 waiting.extend(pending);
-                world
-                    .round_script.weapon_drops
-                    .extend(waiting);
+                world.round_script.weapon_drops.extend(waiting);
                 return Err(message);
             }
         }
     }
-    world
-        .round_script.weapon_drops
-        .extend(waiting);
+    world.round_script.weapon_drops.extend(waiting);
     Ok(())
 }
 
@@ -192,18 +176,17 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         if !speed.is_finite() {
             return Err("weapon drop speed must be finite".into());
         }
-        let weapon = FrameWorld::from_world(world)
+        let weapon = world
             .weapon_index_by_script_name(&name)
             .ok_or("unknown weapon to drop")?;
         {
-            let frame = FrameWorld::from_world(world);
-            let facts = frame
+            let facts = world
                 .weapon_combat_row(weapon)
                 .ok_or("weapon facts unavailable")?;
             if facts.inventory_type == INVENTORY_ALTERNATE {
                 return Err("cannot drop an alternate-mode weapon".into());
             }
-            if frame.weapon_item_facts(weapon).is_none() {
+            if world.weapon_item_facts(weapon).is_none() {
                 return Err("weapon item ammo facts are unavailable".into());
             }
         }
@@ -226,7 +209,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             sampled: false,
         };
         let count = world
-            .round_script.weapon_drops
+            .round_script
+            .weapon_drops
             .iter()
             .filter(|drop| drop.owner == owner)
             .count();

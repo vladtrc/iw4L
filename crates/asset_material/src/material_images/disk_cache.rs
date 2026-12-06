@@ -1,7 +1,8 @@
 use super::decode::{DecodedMips, MipStorage, decode_iwi_mips};
+use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-const MIP_CACHE_FORMAT: u32 = 2;
+const MIP_CACHE_FORMAT: u32 = 3;
 const MIP_MAGIC: &[u8; 8] = b"IWL1MIPS";
 static MIP_HIT: AtomicU64 = AtomicU64::new(0);
 static MIP_MISS: AtomicU64 = AtomicU64::new(0);
@@ -15,8 +16,8 @@ pub fn mip_cache_cost() -> (u64, u64, f64) {
     )
 }
 
-fn encode_cache(mips: &DecodedMips) -> Vec<u8> {
-    let mut out = Vec::with_capacity(28 + 4 * mips.level_sizes().len() + mips.payload().len());
+fn encode_cache(mips: &DecodedMips, file: &mut std::fs::File) -> std::io::Result<()> {
+    let mut out = Vec::with_capacity(28 + 4 * mips.level_sizes().len());
     out.extend_from_slice(MIP_MAGIC);
     out.extend_from_slice(&MIP_CACHE_FORMAT.to_le_bytes());
     out.extend_from_slice(&mips.layout().width.to_le_bytes());
@@ -31,16 +32,14 @@ fn encode_cache(mips: &DecodedMips) -> Vec<u8> {
     });
     out.extend_from_slice(&[0, 0, 0]);
     out.extend_from_slice(&(mips.level_sizes().len() as u32).to_le_bytes());
-    let mut at = 0usize;
     for &size in mips.level_sizes() {
         out.extend_from_slice(&size.to_le_bytes());
-        out.extend_from_slice(&mips.payload()[at..at + size as usize]);
-        at += size as usize;
     }
-    out
+    file.write_all(&out)?;
+    file.write_all(mips.payload())
 }
 
-fn decode_cache(bytes: &[u8]) -> Option<DecodedMips> {
+fn decode_cache(bytes: Vec<u8>) -> Option<DecodedMips> {
     if bytes.len() < 28 || &bytes[..8] != MIP_MAGIC {
         return None;
     }
@@ -60,30 +59,20 @@ fn decode_cache(bytes: &[u8]) -> Option<DecodedMips> {
         _ => return None,
     };
     let count = word(24)? as usize;
-    if count == 0 || count > bytes.len().saturating_sub(28) / 4 {
+    if count == 0 || count > 32 || count > bytes.len().saturating_sub(28) / 4 {
         return None;
     }
-    let mut at = 28usize;
-    let mut packed = Vec::with_capacity(bytes.len().saturating_sub(28));
-    let mut sizes = Vec::with_capacity(count);
-    for _ in 0..count {
-        let size = word(at)?;
-        at = at.checked_add(4)?;
-        let end = at.checked_add(size as usize)?;
-        packed.extend_from_slice(bytes.get(at..end)?);
-        at = end;
-        sizes.push(size);
-    }
-    if at != bytes.len() {
-        return None;
-    }
+    let sizes = (0..count)
+        .map(|i| word(28 + 4 * i))
+        .collect::<Option<Vec<_>>>()?;
+    let packed = crate::SharedTexels::with_offset(bytes, 28 + 4 * count);
     DecodedMips::from_packed(width, height, storage, packed, sizes)
 }
 
 fn read_cached_mips(key: &str, io_at: std::time::Instant) -> Option<DecodedMips> {
     let hit = crate::cache_get("mips", key)?;
     MIP_IO_NS.fetch_add(io_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    let mips = decode_cache(&hit)?;
+    let mips = decode_cache(hit)?;
     MIP_HIT.fetch_add(1, Ordering::Relaxed);
     Some(mips)
 }
@@ -110,9 +99,10 @@ pub(super) fn load_or_decode_mips(
     }
     let bytes = candidate.read()?;
     let mips = decode_iwi_mips(&bytes)?;
-    let blob = encode_cache(&mips);
     let store_at = std::time::Instant::now();
-    if let Err(error) = crate::cache_put("mips", &key, &blob) {
+    if let Err(error) =
+        asset_transport::cache_put_with("mips", &key, |file| encode_cache(&mips, file))
+    {
         diag::warn!(Zone, "mip cache store {key}: {error}");
     }
     MIP_IO_NS.fetch_add(store_at.elapsed().as_nanos() as u64, Ordering::Relaxed);

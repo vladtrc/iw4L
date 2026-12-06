@@ -181,6 +181,7 @@ impl T6MaterialBindings<'_> {
         material.state_bits_entry = Some(bindings.entries);
         material.native_state_bits_entry = None;
         let namespace = material.namespace;
+        let retain_texels = !catalog.shell_metadata();
         material.textures = textures
             .into_iter()
             .map(|texture| {
@@ -198,7 +199,7 @@ impl T6MaterialBindings<'_> {
                     level_count: texels.texture_descriptor.mip_level_count as u8,
                     format: 0,
                     payload: std::sync::Arc::new(Vec::new()),
-                    decoded: Some(texels.clone()),
+                    decoded: retain_texels.then(|| texels.clone()),
                     common_owned: false,
                     decoded_variant: None,
                     decoded_by: None,

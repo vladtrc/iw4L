@@ -209,28 +209,6 @@ impl ClientMatchState {
     }
 }
 
-pub fn perk_table_code_from_class_catalog(id: u32) -> u32 {
-    match id {
-        1 => 6,
-        2 => 2,
-        3 => 9,
-        4 => 7,
-        5 => 3,
-        6 => 8,
-        7 => 14,
-        8 => 1,
-        9 => 10,
-        10 => 11,
-        11 => 12,
-        12 => 5,
-        13 => 4,
-        14 => 13,
-        15 => 15,
-        16 => 16,
-        _ => 0,
-    }
-}
-
 pub fn perk_slot_from_class_catalog(id: u32) -> Option<usize> {
     match id {
         2 | 5 | 8 | 12 | 13 => Some(0),

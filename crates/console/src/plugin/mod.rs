@@ -65,7 +65,11 @@ pub struct ConsoleDeps<'a> {
     pub replay: &'a mut replay::ReplayState,
 }
 
-pub fn pre_update_gamepad(console: &mut ConsoleDomain, frame: &mut FrameState, hud: &hud::HudState) {
+pub fn pre_update_gamepad(
+    console: &mut ConsoleDomain,
+    frame: &mut FrameState,
+    hud: &hud::HudState,
+) {
     crate::gamepad::track_active_pad(frame, &mut console.gamepad_activity);
     crate::gamepad::drive_menus_with_pad(
         frame,
@@ -108,8 +112,7 @@ pub fn update_dispatch_begin(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_
     apply_console_os_paste(console);
     crate::local_account::route_unlock_commands(&cmds, d.frame, d.net, d.session, console);
     crate::feature_dispatch::route_replay_commands(
-        &cmds, d.frame, d.net, d.audio, d.scene, d.frontend, d.render, d.session, d.replay,
-        console,
+        &cmds, d.frame, d.net, d.audio, d.scene, d.frontend, d.render, d.session, d.replay, console,
     );
     crate::chat::run_chat_commands_and_display(
         &cmds, d.frame, d.net, d.session, d.replay, d.ui, console,
@@ -290,7 +293,7 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
 }
 
 fn dispatch_menu_commands(frame: &mut FrameState, console: &mut ConsoleDomain) {
-    for exec in frame.ui_exec_command.read() {
+    for exec in frame.ui_exec_command.drain(..) {
         console
             .menu_cmd_pending
             .extend(ConsoleCommand::parse_script(&exec.text));
@@ -325,8 +328,16 @@ fn trace_input_events(frame: &FrameState) {
     let pad = &frame.gamepads;
     let keyboard = events.keyboard.len() as i64;
     let mouse_buttons = events.buttons.len() as i64;
-    let mouse_motion = events.motion.iter().filter(|event| event.delta != Vec2::ZERO).count() as i64;
-    let mouse_wheel = events.wheel.iter().filter(|event| event.x != 0.0 || event.y != 0.0).count() as i64;
+    let mouse_motion = events
+        .motion
+        .iter()
+        .filter(|event| event.delta != Vec2::ZERO)
+        .count() as i64;
+    let mouse_wheel = events
+        .wheel
+        .iter()
+        .filter(|event| event.x != 0.0 || event.y != 0.0)
+        .count() as i64;
     let gamepad = pad
         .events()
         .iter()
@@ -342,7 +353,12 @@ fn trace_input_events(frame: &FrameState) {
 }
 
 fn isolate_gameplay_input(frame: &mut FrameState, console: &ConsoleDomain) {
-    if !console.state.open && !console.chat.as_ref().is_some_and(|chat| chat.captures_input()) {
+    if !console.state.open
+        && !console
+            .chat
+            .as_ref()
+            .is_some_and(|chat| chat.captures_input())
+    {
         return;
     }
     frame.input_frame.keys.reset_all();
@@ -362,7 +378,10 @@ pub(crate) struct PhysicalInputState {
 
 fn publish_ui_input_capture(frame: &mut FrameState, console: &ConsoleDomain) {
     frame.hud_input_view.console_open = console.state.open
-        || console.chat.as_ref().is_some_and(|chat| chat.captures_input());
+        || console
+            .chat
+            .as_ref()
+            .is_some_and(|chat| chat.captures_input());
 }
 
 fn publish_client_action_input(
@@ -392,7 +411,10 @@ fn publish_client_action_input(
     let prediction = net.client_prediction.get();
     let presented = &net.presented;
     let local = &net.local_present_client;
-    let chat_captures = console.chat.as_ref().is_some_and(|chat| chat.captures_input());
+    let chat_captures = console
+        .chat
+        .as_ref()
+        .is_some_and(|chat| chat.captures_input());
     let console_open = console.state.open;
     let menus_capture = hud.menu_state().is_some_and(|menus| menus.captures_input());
     let overlay = frame.ui_overlay_input.0;
@@ -658,7 +680,8 @@ impl WindowCursorGrab<'_> {
     /// only reports relative motion to a held pointer the view stops turning while
     /// every key, and the console, still work.
     fn sync(&mut self, grab: bool) {
-        let returned = self.events.focus.iter().any(|focused| *focused) || self.events.cursor_entered;
+        let returned =
+            self.events.focus.iter().any(|focused| *focused) || self.events.cursor_entered;
 
         let Some(cursor) = self
             .windows
@@ -906,12 +929,13 @@ fn handle_input_commands(commands: &[ConsoleCommand], console: &mut ConsoleDomai
                         .unwrap_or(crate::PRESS_SECONDS)
                         .clamp(0.0, 60.0);
                     console.input_state.press(input, seconds);
-                    console.state.echo(
-                        format!("pressed: {input} ({seconds:.2}s)"),
-                        capacity,
-                    );
+                    console
+                        .state
+                        .echo(format!("pressed: {input} ({seconds:.2}s)"), capacity);
                 }
-                _ => console.state.echo("usage: press <+input> [seconds]", capacity),
+                _ => console
+                    .state
+                    .echo("usage: press <+input> [seconds]", capacity),
             },
             "mousemove" => match command.args.as_slice() {
                 [dx] => match dx.parse::<f32>() {
@@ -985,7 +1009,11 @@ fn handle_input_commands(commands: &[ConsoleCommand], console: &mut ConsoleDomai
                 },
             },
             "unbind" => {
-                for line in console.key_binds.get_mut().apply_script(&format!("unbind {}", command.args.join(" "))) {
+                for line in console
+                    .key_binds
+                    .get_mut()
+                    .apply_script(&format!("unbind {}", command.args.join(" ")))
+                {
                     console.state.echo(line, capacity);
                 }
             }
@@ -1041,20 +1069,24 @@ pub fn feed_console_keyboard(
     for ch in text.chars() {
         let logical = Key::Character(ch.to_string().into());
         let commit = Some(ch.to_string());
-        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
-            key_code: None,
-            logical_key: logical.clone(),
-            state: ButtonState::Pressed,
-            text: commit,
-            repeat: false,
-        }));
-        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
-            key_code: None,
-            logical_key: logical,
-            state: ButtonState::Released,
-            text: None,
-            repeat: false,
-        }));
+        input.push(frame::input::InputEvent::Keyboard(
+            frame::input::KeyboardInput {
+                key_code: None,
+                logical_key: logical.clone(),
+                state: ButtonState::Pressed,
+                text: commit,
+                repeat: false,
+            },
+        ));
+        input.push(frame::input::InputEvent::Keyboard(
+            frame::input::KeyboardInput {
+                key_code: None,
+                logical_key: logical,
+                state: ButtonState::Released,
+                text: None,
+                repeat: false,
+            },
+        ));
     }
 }
 
@@ -1126,7 +1158,11 @@ fn handle_console_input(frame: &FrameState, console: &mut ConsoleDomain) {
         || keys.pressed(KeyCode::ShiftRight)
         || logical_keys.pressed(Key::Named(NamedKey::Shift));
     let mut want_submit = false;
-    for event in events.keyboard.iter().filter(|event| event.state.is_pressed()) {
+    for event in events
+        .keyboard
+        .iter()
+        .filter(|event| event.state.is_pressed())
+    {
         if control {
             match event.key_code {
                 Some(KeyCode::KeyW) => {
@@ -2073,5 +2109,8 @@ fn update_console_ui(frame: &FrameState, ui_state: &mut ui::UiState, console: &C
             }
         }
     }
-    native_ui.set(ui::native_ui::UiCanvasSlot::Console, Some(std::sync::Arc::new(canvas)));
+    native_ui.set(
+        ui::native_ui::UiCanvasSlot::Console,
+        Some(std::sync::Arc::new(canvas)),
+    );
 }

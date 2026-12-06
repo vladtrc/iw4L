@@ -175,3 +175,42 @@ pub fn reference_code_texture_index(name: &str) -> Option<u32> {
         .find(|(known, _)| *known == name)
         .map(|(_, index)| u32::from(*index))
 }
+
+pub const fn reference_code_bytes_eq(a: &[u8], b: &[u8]) -> bool {
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Build a source-to-reference lookup for a bank that preserves reference
+/// ordering but inserts extra codes. Each run is (first, last, source offset),
+/// with inclusive reference indices. Codes outside the runs remain unmapped.
+pub const fn build_reference_code_remap<const N: usize>(
+    reference: &[(&str, u16)],
+    runs: &[(u16, u16, u16)],
+) -> [Option<u16>; N] {
+    let mut out = [None; N];
+    let mut i = 0;
+    while i < reference.len() {
+        let (_, index) = reference[i];
+        let mut j = 0;
+        while j < runs.len() {
+            let (first, last, offset) = runs[j];
+            if index >= first && index <= last {
+                out[index as usize + offset as usize] = Some(index);
+                break;
+            }
+            j += 1;
+        }
+        i += 1;
+    }
+    out
+}

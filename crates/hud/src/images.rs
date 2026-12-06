@@ -132,6 +132,7 @@ pub struct HudImages {
     zone_identity: Option<(asset_game::ImageProductRevision, asset_core::RuntimeProfile)>,
     zone_uploaded: bool,
     iwd_warmed: bool,
+    vector_font: crate::vector_font::VectorFontAtlas,
 }
 
 /// Device and queue access for the native HUD texture publication.
@@ -151,6 +152,10 @@ impl<'w> HudGpuAccess<'w> {
         self.gpu.map(|(device, _)| device)
     }
 
+    pub(crate) fn queue(&self) -> Option<&NativeQueue> {
+        self.gpu.map(|(_, queue)| queue)
+    }
+
     pub(crate) fn upload(
         &self,
         width: u32,
@@ -160,18 +165,35 @@ impl<'w> HudGpuAccess<'w> {
         sampler: Option<u8>,
     ) -> Option<TextureHandle> {
         let (device, queue) = self.gpu?;
-        let data = asset_material::TextureData::new(
+        let enhance = crate::upscale2d::hud_2d_upscale_enabled()
+            && sampling == HudSampling::Color
+            && (width > 1 || height > 1);
+        let (up_w, up_h, mip_levels, upload_bytes) = if enhance {
+            let scale = crate::upscale2d::load_time_upscale_factor(width, height);
+            let (w, h, mut pixels) = if scale > 1 {
+                crate::upscale2d::upscale_diag_ewa_catmull(width, height, &rgba, scale)
+            } else {
+                (width, height, rgba)
+            };
+            crate::upscale2d::rgb_bleed_transparent(w, h, &mut pixels);
+            let (levels, chain) = crate::upscale2d::build_rgba_mip_chain(w, h, &pixels, true);
+            (w, h, levels, chain)
+        } else {
+            (width, height, 1, rgba)
+        };
+        let mut data = asset_material::TextureData::new_uninit(
             Extent3d {
-                width,
-                height,
+                width: up_w,
+                height: up_h,
                 depth_or_array_layers: 1,
             },
             TextureDimension::D2,
-            rgba,
             sampling.texture_format(),
             false,
         );
-        Some(NativeTexture::upload(
+        data.texture_descriptor.mip_level_count = mip_levels;
+        data.data = Some(upload_bytes.into());
+        Some(NativeTexture::upload_shared(
             device.wgpu_device(),
             queue,
             TextureUpload {
@@ -179,7 +201,8 @@ impl<'w> HudGpuAccess<'w> {
                 data: data.data,
                 data_order: data.data_order,
                 view: data.texture_view_descriptor,
-                sampler: sampler.map(|state| asset_material::sampler_from_iw4(state, 1, false)),
+                sampler: sampler
+                    .map(|state| asset_material::sampler_from_iw4(state, mip_levels, false)),
                 retain_cpu: false,
             },
         ))
@@ -400,6 +423,14 @@ impl HudImages {
         }
     }
 
+    pub(crate) fn resolve_vector_glyph(
+        &mut self,
+        vg: crate::draw2d::VectorGlyphQuad,
+        gpu: &HudGpuAccess,
+    ) -> Option<(TextureHandle, [[f32; 2]; 4], [[f32; 2]; 4])> {
+        self.vector_font.resolve(vg, gpu)
+    }
+
     pub(crate) fn get_native(
         &mut self,
         ns: FamilyId,
@@ -472,8 +503,7 @@ impl HudImages {
         } else {
             self.decode_iwd_rgba(ns, name)
         };
-        let uploaded =
-            decoded.and_then(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
+        let uploaded = decoded.and_then(|(w, h, rgba)| gpu.upload(w, h, rgba, sampling, sampler));
         self.native_images.insert(key, uploaded.clone());
         uploaded
     }

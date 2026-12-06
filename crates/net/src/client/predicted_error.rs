@@ -1,6 +1,6 @@
 use crate::client::frame_clock::FrameClock;
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct PredictedError {
     error: [f32; 3],
 
@@ -15,20 +15,6 @@ pub struct PredictedError {
     reset_count: u32,
 
     new_entity_count: u32,
-}
-
-impl Default for PredictedError {
-    fn default() -> Self {
-        Self {
-            error: [0.0; 3],
-            error_time_ms: 0,
-            time_ms: 0,
-            old_time_ms: 0,
-            last_miss_len: 0.0,
-            reset_count: 0,
-            new_entity_count: 0,
-        }
-    }
 }
 
 impl PredictedError {

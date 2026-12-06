@@ -4,7 +4,6 @@ mod draw_build;
 pub mod geometry;
 pub mod lighting;
 pub mod occupancy;
-mod plugin;
 mod state;
 
 /// Associates a screenshot with the exact geometry and projection submitted for that film frame.
@@ -46,14 +45,36 @@ pub use occupancy::{
     RemotePlayer, RenderFocus, SessionViewmodel, capture_film_frame, occupy_fpv_scene,
     spawn_pending_fpv, stamp_fpv_placement_matrix, sync_camera_from_presented, tick_fpv_viewmodel,
 };
-pub use plugin::{
-    pre_update_reset_remote_kits, update_begin_remote_body_tess, update_dyn_ent_draw,
-    update_dyn_ent_phys, update_enqueue_remote_body_lighting, update_fpv_dobj_pose,
-    update_fpv_spawn_tick_place, update_fpv_stamp_and_skin, update_occupy_fpv_and_remote,
-    update_occupy_missiles_and_items, update_pose_bodies_items_missiles, update_pose_script_models,
-    update_prepare_fpv_and_materials, update_publish_missile_poses, update_submit_remote_bodies,
-    update_sync_and_occupy_remote_and_script_models, update_sync_camera_from_presented,
-    update_sync_fpv_held_weapon, update_sync_fpv_status_to_probe,
-    update_view_kick_and_screen_effects,
-};
 pub use state::{RenderAnimAssets, RenderAnimState};
+
+pub fn prepare_fpv_and_materials(
+    scene: &render_scene::RenderSceneState,
+    net: &net::NetState,
+    anim: &mut RenderAnimState,
+    assets: RenderAnimAssets<'_>,
+) {
+    crate::anim::fpv_prepared::prepare_fpv_compositions(
+        PrepareFpvInputs {
+            viewer: net.local_presentation(),
+            weapons: assets.weapons.map(|t| &**t),
+            models: assets.models.map(|t| &**t),
+            tess: &scene.tess_materials,
+            lighting: scene.model_lighting_atlas.as_ref(),
+            load: assets.load,
+        },
+        &mut anim.prepared_fpv,
+    );
+    crate::anim::model_materials::prepare_model_materials(
+        assets.models,
+        assets.weapons,
+        assets.scene_models,
+        ModelMaterialAdmission {
+            tess: &scene.tess_materials,
+            atlas: scene.model_lighting_atlas.as_ref(),
+            prepared: &mut anim.prepared_model_materials,
+        },
+    );
+}
+
+use crate::anim::fpv_prepared::PrepareFpvInputs;
+use crate::anim::model_materials::ModelMaterialAdmission;

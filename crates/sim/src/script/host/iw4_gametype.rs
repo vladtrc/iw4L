@@ -1,13 +1,12 @@
 //! What the stock IW4 `_gamelogic` scripts mean to the match. Everything here
 //! depends on the stock script layout, not on the VM.
 
-use crate::frame::FrameWorld;
-use crate::identities::MatchPhase;
-use crate::script::runtime::{level_endon_armed, raise, return_from};
-use crate::script::Value;
 use crate::SimWorld as World;
+use crate::identities::MatchPhase;
+use crate::script::Value;
+use crate::script::runtime::{level_endon_armed, raise, return_from};
 
-pub(crate) fn apply_level_notify(frame: &mut FrameWorld, name: &str) {
+pub(crate) fn apply_level_notify(frame: &mut World, name: &str) {
     if name == "prematch_over" && frame.phase() == MatchPhase::Warmup {
         crate::score::finish_prematch(frame);
     }
@@ -28,7 +27,8 @@ pub(crate) fn force_match_start(world: &mut World, tick: crate::Tick) -> bool {
         return false;
     }
     world
-        .round_script.set_object_field(0, "prematchperiodend", Value::Int(0));
+        .round_script
+        .set_object_field(0, "prematchperiodend", Value::Int(0));
     raise(world, Value::level(), START_TIMER_BEGINNING, Vec::new());
     true
 }

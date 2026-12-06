@@ -63,20 +63,6 @@ pub struct PendingSvcSounds {
 }
 
 impl PendingSvcSounds {
-    pub fn push_alias(&mut self, client: ClientId, stop: bool, alias: impl Into<String>) {
-        let alias = alias.into();
-        self.last_queued_alias = Some(alias.clone());
-        self.queued.push(PendingAlias {
-            client,
-            stop,
-            alias,
-        });
-    }
-
-    pub fn push_alias_u32(&mut self, client: u32, stop: bool, alias: impl Into<String>) {
-        self.push_alias(ClientId(client), stop, alias);
-    }
-
     pub fn occupy_cs(&mut self, world: &mut sim::SimWorld) {
         for cmd in self.queued.drain(..) {
             let index = world.sound_alias_index(&cmd.alias);

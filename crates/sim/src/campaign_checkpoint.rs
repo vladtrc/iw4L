@@ -1,5 +1,3 @@
-use std::sync::Arc;
-
 use crate::Tick;
 use crate::carrier::SimWorld;
 use crate::frame::FrameCheckpoint;
@@ -50,33 +48,6 @@ impl CampaignCheckpoint {
         })
     }
 
-    pub(crate) fn restore(&self, world: &mut SimWorld) -> Result<Tick, String> {
-        quiescent(world)?;
-        if world.input_program_run.is_some() {
-            return Err(
-                "checkpoint restore requires releasing the input program's timeline".into(),
-            );
-        }
-        let round = &world.round_script;
-        let same_program = round
-            .program
-            .as_ref()
-            .zip(self.round.program.as_ref())
-            .is_some_and(|(a, b)| Arc::ptr_eq(a, b));
-        let same_session = round
-            .restart
-            .as_ref()
-            .zip(self.round.restart.as_ref())
-            .is_some_and(|(a, b)| Arc::ptr_eq(a, b));
-        let content = world.state.content();
-        if !same_program || !same_session || !Arc::ptr_eq(&content, &self.frame.content()) {
-            return Err("checkpoint belongs to a different campaign map session".into());
-        }
-
-        let (round, audio) = self.prepare_round()?;
-        Ok(self.apply(world, round, audio))
-    }
-
     fn prepare_round(&self) -> Result<(RoundScript, Vec<crate::ScriptAudioCommand>), String> {
         let mut round = self.round.clone();
         let audio = crate::script::host::audio::waits::restore_pending(&mut round)?;
@@ -125,30 +96,29 @@ impl CampaignCheckpoint {
         world.match_script = match_script;
         world.mechanics = self.mechanics.clone();
         {
-            let mut frame = crate::frame::FrameWorld::from_world(world);
             // Tracked sounds restart with fresh delivery IDs; old commands are history.
-            let pending = frame.take_pending_script_audio();
+            let pending = world.take_pending_script_audio();
             for command in pending
                 .into_iter()
                 .filter(|command| !matches!(command, crate::ScriptAudioCommand::EntitySound { .. }))
                 .chain(audio)
             {
-                frame.push_script_audio(command);
+                world.push_script_audio(command);
             }
             // The menu command tail is delivery history, not an active menu stack.
             // Reconstruct the current menu without replaying consumed responses.
-            for client in frame.client_ids_sorted() {
+            for client in world.client_ids_sorted() {
                 let active = self
                     .round
                     .players
                     .get(&client.0)
                     .and_then(|slot| slot.menu.as_ref());
-                frame.client_meta_mut(client).menu_commands.clear();
+                world.client_meta_mut(client).menu_commands.clear();
                 if let Some(menu) = active {
                     if let Some(index) = hud_iw4::script_menu_cs_index(menu) {
-                        frame.push_player_card_open(client, index);
+                        world.push_player_card_open(client, index);
                     } else {
-                        frame
+                        world
                             .client_meta_mut(client)
                             .push_menu_command(crate::MenuCommandKind::Open(menu.to_string()));
                     }
@@ -257,9 +227,7 @@ impl CampaignCheckpointLoad {
         world.local_key_bindings = self.bindings.clone();
         world.persistent_data = self.persistent.clone();
         let tick = self.checkpoint.apply(world, round, audio);
-        crate::frame::FrameWorld::from_world(world)
-            .world_objects_mut()
-            .set_map_round_epoch(map_epoch);
+        world.world_objects_mut().set_map_round_epoch(map_epoch);
         let saves = world.save_memory.as_mut().expect("campaign save memory");
         saves.next_id = self.next_save_id;
         saves.committed = Some((
@@ -418,10 +386,7 @@ fn quiescent(world: &SimWorld) -> Result<(), String> {
     if round.profile != asset_core::RuntimeProfile::Campaign {
         return Err("checkpoints require campaign mode".into());
     }
-    if world.step_request.is_some()
-        || !round.suspended.is_empty()
-        || round.suspended_frames != 0
-    {
+    if world.step_request.is_some() || !round.suspended.is_empty() || round.suspended_frames != 0 {
         return Err("checkpoint operation requires a completed simulation frame".into());
     }
     Ok(())

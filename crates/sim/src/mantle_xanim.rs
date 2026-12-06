@@ -4,31 +4,16 @@ use movement_iw4::{
 };
 use xmodel_runtime::AnimClip;
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 struct Leaf {
     length_msec: i32,
     clip: Option<AnimClip>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct MantleXAnimBind {
     slow: [Leaf; MANTLE_XANIM_TREE_SIZE],
     fast: [Leaf; MANTLE_XANIM_TREE_SIZE],
-}
-
-impl Default for MantleXAnimBind {
-    fn default() -> Self {
-        Self {
-            slow: core::array::from_fn(|_| Leaf {
-                length_msec: 0,
-                clip: None,
-            }),
-            fast: core::array::from_fn(|_| Leaf {
-                length_msec: 0,
-                clip: None,
-            }),
-        }
-    }
 }
 
 impl MantleXAnimBind {

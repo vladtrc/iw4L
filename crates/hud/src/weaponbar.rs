@@ -629,7 +629,9 @@ fn weapon_lock_view(
         .unwrap_or_else(sim::WeaponLock::default);
     let mut screen_pos = [0.0; 2];
     if lock.flags & 3 != 0
-        && let Some(Projection(render_scene::camera_state::ProjectionState::Perspective(projection))) = projection
+        && let Some(Projection(render_scene::camera_state::ProjectionState::Perspective(
+            projection,
+        ))) = projection
     {
         let eye = Vec3::from_array(ps.origin) + Vec3::Z * ps.view_height_current;
         let delta = Vec3::from_array(lock.target) - eye;

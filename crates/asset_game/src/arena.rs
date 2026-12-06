@@ -1,6 +1,5 @@
 use std::path::Path;
 
-
 use crate::CapturedStringTable;
 
 pub const FACTION_ICON_COL: i32 = 5;
@@ -129,30 +128,6 @@ impl ObjectiveVisuals {
                 &self.defuse_weapon,
             ])
             .all(|name| name.as_deref().is_some_and(|s| !s.is_empty()))
-    }
-
-    pub fn model_pairs<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.models()
-            .zip(other.models())
-            .filter_map(|(a, b)| Some((a.as_deref()?, b.as_deref()?)))
-    }
-
-    pub fn weapon_pairs<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a str, &'a str)> {
-        [&self.plant_weapon, &self.defuse_weapon]
-            .into_iter()
-            .zip([&other.plant_weapon, &other.defuse_weapon])
-            .filter_map(|(a, b)| Some((a.as_deref()?, b.as_deref()?)))
-    }
-
-    pub fn fx_pairs<'a>(&'a self, other: &'a Self) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.flag_base_fx
-            .iter()
-            .zip(&other.flag_base_fx)
-            .chain(std::iter::once((
-                &self.bomb_explosion_fx,
-                &other.bomb_explosion_fx,
-            )))
-            .filter_map(|(a, b)| Some((a.as_deref()?, b.as_deref()?)))
     }
 }
 

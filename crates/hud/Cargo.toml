@@ -10,6 +10,7 @@ render_contracts.workspace = true
 glam.workspace = true
 render_scene.workspace = true
 gpu_core.workspace = true
+ab_glyph = "0.2.32"
 resvg = { version = "0.48.1", default-features = false }
 structured_data_iw4.workspace = true
 diag.workspace = true

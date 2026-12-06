@@ -160,7 +160,7 @@ impl PreparedXAnims {
     }
 }
 
-pub struct PreparedSceneModels(pub asset_world::MapXModelSceneCatalog);
+pub struct PreparedSceneModels(pub std::sync::Arc<asset_world::MapXModelSceneCatalog>);
 
 pub struct ActiveUiImages(pub asset_material::UiImagePublication);
 
@@ -209,7 +209,7 @@ impl crate::PreparedCapabilities {
             )
         };
         Self::from_content(
-            runtime_contracts::WorldProducts::from_walk(prepared.materials.products_id),
+            frame::WorldProducts::from_walk(prepared.materials.products_id),
             &prepared.fx,
             prepared.scripts.fx_references(),
             asset_game::WeaponPresentationInputs {

@@ -1,10 +1,149 @@
-use runtime_contracts::window::WindowRuntime;
+use frame::window::WindowRuntime;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use render_contracts::NativeTimingResults;
 
 const RENDER_FRAME_LOG_EVERY: u32 = 64;
+
+#[derive(Debug, Clone, Default)]
+pub struct ColourFrameCounters {
+    pub bsp_submitted_surfaces: [u32; 4],
+    pub bsp_submit_refused_surfaces: [u32; 4],
+    pub bsp_drawn_surfaces: [u32; 4],
+    pub bsp_draw_refused_surfaces: [u32; 4],
+    pub submit_prepare_ms: Option<f32>,
+    pub colour_submit_ms: Option<f32>,
+    pub submit_encode_ms: Option<f32>,
+    pub submit_gather_ms: Option<f32>,
+    pub pass_end_ms: Option<f32>,
+    pub encoder_finish_ms: Option<f32>,
+    pub submit_arena_ms: Option<f32>,
+    pub submit_record_ms: Option<f32>,
+    pub pack_intern_hit_n: Option<u32>,
+    pub pack_intern_miss_n: Option<u32>,
+    pub pack_arena_share_n: Option<u32>,
+    pub gpu_exec_reuse_n: Option<u32>,
+    pub gpu_exec_unique_n: Option<u32>,
+    pub pack_overlay_n: Option<u32>,
+    pub pack_overlay_row_n: Option<u32>,
+    pub pack_overlay_pixel_share_n: Option<u32>,
+    pub pack_arena_vertex_n: Option<u32>,
+    pub pack_arena_pixel_n: Option<u32>,
+    pub pack_seed_n: Option<u32>,
+    pub pack_walk_n: Option<u32>,
+    pub tex_bind_hit_n: Option<u32>,
+    pub tex_bind_miss_n: Option<u32>,
+    pub markmesh_hits: Option<u32>,
+    pub markmesh_prepared: Option<u32>,
+    pub last_markmesh_refusal: Option<String>,
+    pub last_markmesh_exec_skip: Option<String>,
+    pub markmesh_missing_58: Option<u32>,
+    pub last_mark_packed_custom: Option<u8>,
+    pub last_mark_packed_scene_light: Option<u8>,
+    pub last_mark_lmap_sampler: Option<u32>,
+    pub glassmesh_hits: Option<u32>,
+    pub glassmesh_prepared: Option<u32>,
+    pub last_glassmesh_exec_skip: Option<String>,
+    pub last_glassmesh_refusal: Option<String>,
+    pub last_glass_packed_probe: Option<u8>,
+    pub last_glass_probe_sampler: Option<u32>,
+    pub set_bind_group_n: Option<u32>,
+    pub gpu_prepared: Option<u32>,
+    pub gpu_world_ready: Option<u32>,
+    pub gpu_smodel_ready: Option<u32>,
+    pub gpu_xmodel_ready: Option<u32>,
+    pub end_depth_restore_n: Option<u32>,
+    pub end_depth_range_type: Option<i32>,
+    pub sun_shadow_gpu: Option<u32>,
+    pub sun_shadow_gpu_miss: Option<u32>,
+    pub sun_shadow_gpu_cause: Option<String>,
+    pub sun_shadow_gpu_causes: Option<String>,
+    pub spot_shadow_gpu: Option<u32>,
+    pub spot_shadow_gpu_miss: Option<u32>,
+    pub spot_shadow_gpu_cause: Option<String>,
+    pub spot_shadow_slot_n: Option<u32>,
+    pub sun_shadow_submit_ms: Option<f32>,
+    pub sun_shadow_world_ib_n: Option<u32>,
+    pub world_index_gaps: Option<u32>,
+    pub world_run_indices_n: Option<u32>,
+    pub world_material_runs: Option<u32>,
+    pub world_material_runs_seq: Option<u32>,
+    pub world_key_runs: Option<u32>,
+    pub world_key_runs_seq: Option<u32>,
+    pub world_mixed_breaks: Option<u32>,
+    pub world_gathered: Option<u32>,
+    pub world_ib_skip: Option<u32>,
+    pub world_gpu_runs: Option<u32>,
+    pub world_gpu_runs_seq: Option<u32>,
+    pub world_sampler_runs_seq: Option<u32>,
+    pub world_probe_runs_seq: Option<u32>,
+    pub world_light_runs_seq: Option<u32>,
+    pub smodel_reuse_n: Option<u32>,
+    pub xmodel_reuse_n: Option<u32>,
+    pub xmodel_material_runs: Option<u32>,
+    pub smodel_index_gaps: Option<u32>,
+    pub smodel_index_owner: Option<u64>,
+    pub smodel_index_revision: Option<u64>,
+    pub smodel_index_words: Option<usize>,
+    pub smodel_material_runs: Option<u32>,
+    pub smodel_material_runs_seq: Option<u32>,
+    pub smodel_material_run_max: Option<u32>,
+    pub smodel_same_surface_n: Option<u32>,
+    pub smodel_unique_surfaces: Option<u32>,
+    pub smodel_hits: Option<u32>,
+    pub smodel_lighting_runs: Option<u32>,
+    pub smodel_lighting_run_max: Option<u32>,
+    pub smodel_pretess_runs: Option<u32>,
+    pub smodel_pretess_hits: Option<u32>,
+    pub smodel_pretess_verts: Option<u32>,
+    pub smodel_pretess_indices: Option<u32>,
+    pub smodel_cached_lighting: Option<u32>,
+    pub smodel_pretess_local: Option<u32>,
+    pub smodel_pretess_length1: Option<u32>,
+    pub smodel_pretess_skip: Option<u32>,
+    pub submit_cause: Option<String>,
+    pub submit_cause2: Option<String>,
+    pub gpu_not_ready_n: Option<u32>,
+    pub gpu_no_port_n: Option<u32>,
+    pub pnr_smodel_mat: Option<String>,
+    pub pnr_world_mat: Option<String>,
+    pub pnr_smodel_ps: Option<String>,
+    pub pnr_world_ps: Option<String>,
+    pub pnr_smodel_key_n: Option<u32>,
+    pub pnr_world_key_n: Option<u32>,
+    pub pnr_port_n: Option<u32>,
+    pub gpu_smodel_bind_mat: Option<String>,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ColourPreparationCounters {
+    pub gpu_ready: Option<u32>,
+    pub code_mesh_gpu_kind: Option<i32>,
+    pub sun_shadow_prepare_ms: Option<f32>,
+    pub sun_shadow_patch_ms: Option<f32>,
+    pub sun_shadow_arena_ms: Option<f32>,
+    pub sun_shadow_record_ms: Option<f32>,
+    pub sun_shadow_finish_ms: Option<f32>,
+    pub sun_shadow_queue_ms: Option<f32>,
+    pub sun_shadow_unnamed_ms: Option<f32>,
+    pub sun_shadow_static_hit: Option<u32>,
+    pub sun_shadow_static_n: Option<u32>,
+    pub sun_shadow_dynamic_n: Option<u32>,
+    pub sun_shadow_wvp_intern_hit: Option<u32>,
+    pub sun_shadow_wvp_intern_miss: Option<u32>,
+    pub sun_shadow_wvp_intern_n: Option<u32>,
+    pub sun_shadow_wvp_unique_base: Option<u32>,
+    pub sun_shadow_wvp_unique_wvp: Option<u32>,
+    pub sun_shadow_state_pipe_n: Option<u32>,
+    pub sun_shadow_state_tess_n: Option<u32>,
+    pub sun_shadow_state_bind_n: Option<u32>,
+    pub sun_shadow_state_off_n: Option<u32>,
+    pub sun_shadow_state_group_n: Option<u32>,
+    pub sun_shadow_state_run_n: Option<u32>,
+    pub sun_shadow_state_run_max: Option<u32>,
+    pub sun_shadow_state_top10: Option<u32>,
+}
 
 #[derive(Clone, Default)]
 pub(crate) struct RenderFrameSample {
@@ -39,32 +178,8 @@ pub(crate) struct RenderFrameSample {
     phase_sort_ms: Option<f32>,
     prepare_ms: Option<f32>,
     render_ms: Option<f32>,
-    pub(crate) submit_prepare_ms: Option<f32>,
-
-    pub(crate) colour_submit_ms: Option<f32>,
-
-    pub(crate) submit_encode_ms: Option<f32>,
-
-    pub(crate) submit_gather_ms: Option<f32>,
-    pub(crate) pack_intern_hit_n: Option<u32>,
-    pub(crate) pack_intern_miss_n: Option<u32>,
-    pub(crate) pack_arena_share_n: Option<u32>,
-    pub(crate) gpu_exec_reuse_n: Option<u32>,
-    pub(crate) gpu_exec_unique_n: Option<u32>,
-    pub(crate) pack_overlay_n: Option<u32>,
-    pub(crate) pack_overlay_row_n: Option<u32>,
-    pub(crate) pack_overlay_pixel_share_n: Option<u32>,
-    pub(crate) pack_arena_vertex_n: Option<u32>,
-    pub(crate) pack_arena_pixel_n: Option<u32>,
-    pub(crate) pack_seed_n: Option<u32>,
-    pub(crate) pack_walk_n: Option<u32>,
-    pub(crate) tex_bind_hit_n: Option<u32>,
-    pub(crate) tex_bind_miss_n: Option<u32>,
-
-    pub(crate) pass_end_ms: Option<f32>,
-    pub(crate) encoder_finish_ms: Option<f32>,
-    pub(crate) submit_arena_ms: Option<f32>,
-    pub(crate) submit_record_ms: Option<f32>,
+    pub(crate) colour_frame: ColourFrameCounters,
+    pub(crate) colour_preparation: ColourPreparationCounters,
 
     pub(crate) diag_ms: Option<f32>,
 
@@ -92,124 +207,8 @@ pub(crate) struct RenderFrameSample {
     pub(crate) wgpu_floor_n: Option<u32>,
     pub(crate) wgpu_floor_binds: Option<u32>,
 
-    pub(crate) markmesh_hits: Option<u32>,
-
-    pub(crate) markmesh_prepared: Option<u32>,
-
-    pub(crate) last_markmesh_refusal: Option<String>,
-
-    pub(crate) last_markmesh_exec_skip: Option<String>,
-
-    pub(crate) markmesh_missing_58: Option<u32>,
-    pub(crate) last_mark_packed_custom: Option<u8>,
-    pub(crate) last_mark_packed_scene_light: Option<u8>,
-    pub(crate) last_mark_lmap_sampler: Option<u32>,
-    pub(crate) glassmesh_hits: Option<u32>,
-    pub(crate) glassmesh_prepared: Option<u32>,
-    pub(crate) last_glassmesh_exec_skip: Option<String>,
-    pub(crate) last_glassmesh_refusal: Option<String>,
-    pub(crate) last_glass_packed_probe: Option<u8>,
-    pub(crate) last_glass_probe_sampler: Option<u32>,
-    pub(crate) gpu_ready: Option<u32>,
-
-    pub(crate) set_bind_group_n: Option<u32>,
-
-    pub(crate) gpu_prepared: Option<u32>,
-    pub(crate) gpu_world_ready: Option<u32>,
-    pub(crate) bsp_submitted_surfaces: [u32; 4],
-    pub(crate) bsp_submit_refused_surfaces: [u32; 4],
-    pub(crate) bsp_drawn_surfaces: [u32; 4],
-    pub(crate) bsp_draw_refused_surfaces: [u32; 4],
-    pub(crate) gpu_smodel_ready: Option<u32>,
-    pub(crate) gpu_xmodel_ready: Option<u32>,
-    pub(crate) end_depth_restore_n: Option<u32>,
-    pub(crate) end_depth_range_type: Option<i32>,
-    pub(crate) code_mesh_gpu_kind: Option<i32>,
     pub(crate) tess_stream_bind_n: Option<u32>,
     pub(crate) tess_stream_skip_n: Option<u32>,
-    pub(crate) sun_shadow_gpu: Option<u32>,
-    pub(crate) sun_shadow_gpu_miss: Option<u32>,
-    pub(crate) sun_shadow_gpu_cause: Option<String>,
-    pub(crate) sun_shadow_gpu_causes: Option<String>,
-    pub(crate) spot_shadow_gpu: Option<u32>,
-    pub(crate) spot_shadow_gpu_miss: Option<u32>,
-    pub(crate) spot_shadow_gpu_cause: Option<String>,
-    pub(crate) spot_shadow_slot_n: Option<u32>,
-    pub(crate) sun_shadow_submit_ms: Option<f32>,
-    pub(crate) sun_shadow_prepare_ms: Option<f32>,
-    pub(crate) sun_shadow_patch_ms: Option<f32>,
-    pub(crate) sun_shadow_arena_ms: Option<f32>,
-    pub(crate) sun_shadow_record_ms: Option<f32>,
-    pub(crate) sun_shadow_finish_ms: Option<f32>,
-    pub(crate) sun_shadow_queue_ms: Option<f32>,
-    pub(crate) sun_shadow_unnamed_ms: Option<f32>,
-    pub(crate) sun_shadow_static_hit: Option<u32>,
-    pub(crate) sun_shadow_world_ib_n: Option<u32>,
-    pub(crate) sun_shadow_static_n: Option<u32>,
-    pub(crate) sun_shadow_dynamic_n: Option<u32>,
-    pub(crate) sun_shadow_wvp_intern_hit: Option<u32>,
-    pub(crate) sun_shadow_wvp_intern_miss: Option<u32>,
-    pub(crate) sun_shadow_wvp_intern_n: Option<u32>,
-    pub(crate) sun_shadow_wvp_unique_base: Option<u32>,
-    pub(crate) sun_shadow_wvp_unique_wvp: Option<u32>,
-    pub(crate) sun_shadow_state_pipe_n: Option<u32>,
-    pub(crate) sun_shadow_state_tess_n: Option<u32>,
-    pub(crate) sun_shadow_state_bind_n: Option<u32>,
-    pub(crate) sun_shadow_state_off_n: Option<u32>,
-    pub(crate) sun_shadow_state_group_n: Option<u32>,
-    pub(crate) sun_shadow_state_run_n: Option<u32>,
-    pub(crate) sun_shadow_state_run_max: Option<u32>,
-    pub(crate) sun_shadow_state_top10: Option<u32>,
-    pub(crate) world_index_gaps: Option<u32>,
-    pub(crate) world_run_indices_n: Option<u32>,
-    pub(crate) world_material_runs: Option<u32>,
-    pub(crate) world_material_runs_seq: Option<u32>,
-    pub(crate) world_key_runs: Option<u32>,
-    pub(crate) world_key_runs_seq: Option<u32>,
-    pub(crate) world_mixed_breaks: Option<u32>,
-    pub(crate) world_gathered: Option<u32>,
-
-    pub(crate) world_ib_skip: Option<u32>,
-    pub(crate) world_gpu_runs: Option<u32>,
-    pub(crate) world_gpu_runs_seq: Option<u32>,
-    pub(crate) world_sampler_runs_seq: Option<u32>,
-    pub(crate) world_probe_runs_seq: Option<u32>,
-    pub(crate) world_light_runs_seq: Option<u32>,
-    pub(crate) smodel_reuse_n: Option<u32>,
-    pub(crate) xmodel_reuse_n: Option<u32>,
-    pub(crate) xmodel_material_runs: Option<u32>,
-    pub(crate) smodel_index_gaps: Option<u32>,
-    pub(crate) smodel_index_owner: Option<u64>,
-    pub(crate) smodel_index_revision: Option<u64>,
-    pub(crate) smodel_index_words: Option<usize>,
-    pub(crate) smodel_material_runs: Option<u32>,
-    pub(crate) smodel_material_runs_seq: Option<u32>,
-    pub(crate) smodel_material_run_max: Option<u32>,
-    pub(crate) smodel_same_surface_n: Option<u32>,
-    pub(crate) smodel_unique_surfaces: Option<u32>,
-    pub(crate) smodel_hits: Option<u32>,
-    pub(crate) smodel_lighting_runs: Option<u32>,
-    pub(crate) smodel_lighting_run_max: Option<u32>,
-    pub(crate) smodel_pretess_runs: Option<u32>,
-    pub(crate) smodel_pretess_hits: Option<u32>,
-    pub(crate) smodel_pretess_verts: Option<u32>,
-    pub(crate) smodel_pretess_indices: Option<u32>,
-    pub(crate) smodel_cached_lighting: Option<u32>,
-    pub(crate) smodel_pretess_local: Option<u32>,
-    pub(crate) smodel_pretess_length1: Option<u32>,
-    pub(crate) smodel_pretess_skip: Option<u32>,
-    pub(crate) submit_cause: Option<String>,
-    pub(crate) submit_cause2: Option<String>,
-    pub(crate) gpu_not_ready_n: Option<u32>,
-    pub(crate) gpu_no_port_n: Option<u32>,
-    pub(crate) pnr_smodel_mat: Option<String>,
-    pub(crate) pnr_world_mat: Option<String>,
-    pub(crate) pnr_smodel_ps: Option<String>,
-    pub(crate) pnr_world_ps: Option<String>,
-    pub(crate) pnr_smodel_key_n: Option<u32>,
-    pub(crate) pnr_world_key_n: Option<u32>,
-    pub(crate) pnr_port_n: Option<u32>,
-    pub(crate) gpu_smodel_bind_mat: Option<String>,
     pub(crate) extract_ports_ms: Option<f32>,
     pub(crate) extract_tess_ms: Option<f32>,
     pub(crate) extract_products_ms: Option<f32>,
@@ -303,14 +302,8 @@ impl std::ops::DerefMut for SharedRenderStages {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct SharedRenderStagesSlot(pub(crate) Arc<Mutex<SharedRenderStages>>);
-
-impl Default for SharedRenderStagesSlot {
-    fn default() -> Self {
-        Self(Arc::new(Mutex::new(SharedRenderStages::default())))
-    }
-}
 
 #[derive(Debug)]
 pub struct ExtractColourStats {
@@ -394,21 +387,8 @@ pub struct RenderFrameDiag {
 
     pub present_mode: Option<String>,
 
-    pub submit_prepare_ms: Option<f32>,
-
-    pub colour_submit_ms: Option<f32>,
-
-    pub submit_encode_ms: Option<f32>,
-
-    pub submit_gather_ms: Option<f32>,
-
-    pub pass_end_ms: Option<f32>,
-
-    pub encoder_finish_ms: Option<f32>,
-
-    pub submit_arena_ms: Option<f32>,
-
-    pub submit_record_ms: Option<f32>,
+    pub colour_frame: ColourFrameCounters,
+    pub colour_preparation: ColourPreparationCounters,
 
     pub diag_ms: Option<f32>,
 
@@ -440,243 +420,9 @@ pub struct RenderFrameDiag {
     pub wgpu_floor_n: Option<u32>,
     pub wgpu_floor_binds: Option<u32>,
 
-    pub pack_intern_hit_n: Option<u32>,
-
-    pub pack_intern_miss_n: Option<u32>,
-
-    pub pack_arena_share_n: Option<u32>,
-
-    pub gpu_exec_reuse_n: Option<u32>,
-
-    pub gpu_exec_unique_n: Option<u32>,
-
-    pub pack_overlay_n: Option<u32>,
-    pub pack_overlay_row_n: Option<u32>,
-    pub pack_overlay_pixel_share_n: Option<u32>,
-    pub pack_arena_vertex_n: Option<u32>,
-    pub pack_arena_pixel_n: Option<u32>,
-
-    pub pack_seed_n: Option<u32>,
-
-    pub pack_walk_n: Option<u32>,
-
-    pub tex_bind_hit_n: Option<u32>,
-
-    pub tex_bind_miss_n: Option<u32>,
-
-    pub markmesh_hits: Option<u32>,
-
-    pub markmesh_prepared: Option<u32>,
-
-    pub last_markmesh_refusal: Option<String>,
-
-    pub last_markmesh_exec_skip: Option<String>,
-
-    pub markmesh_missing_58: Option<u32>,
-
-    pub last_mark_packed_custom: Option<u8>,
-
-    pub last_mark_packed_scene_light: Option<u8>,
-
-    pub last_mark_lmap_sampler: Option<u32>,
-
-    pub glassmesh_hits: Option<u32>,
-
-    pub glassmesh_prepared: Option<u32>,
-
-    pub last_glassmesh_exec_skip: Option<String>,
-
-    pub last_glassmesh_refusal: Option<String>,
-
-    pub last_glass_packed_probe: Option<u8>,
-
-    pub last_glass_probe_sampler: Option<u32>,
-
-    pub gpu_ready: Option<u32>,
-
-    pub set_bind_group_n: Option<u32>,
-
-    pub gpu_prepared: Option<u32>,
-
-    pub gpu_world_ready: Option<u32>,
-
-    pub bsp_submitted_surfaces: [u32; 4],
-
-    pub bsp_submit_refused_surfaces: [u32; 4],
-
-    pub bsp_drawn_surfaces: [u32; 4],
-
-    pub bsp_draw_refused_surfaces: [u32; 4],
-
-    pub gpu_smodel_ready: Option<u32>,
-
-    pub gpu_xmodel_ready: Option<u32>,
-
-    pub end_depth_restore_n: Option<u32>,
-
-    pub end_depth_range_type: Option<i32>,
-
-    pub code_mesh_gpu_kind: Option<i32>,
-
     pub tess_stream_bind_n: Option<u32>,
 
     pub tess_stream_skip_n: Option<u32>,
-
-    pub sun_shadow_gpu: Option<u32>,
-
-    pub sun_shadow_gpu_miss: Option<u32>,
-
-    pub sun_shadow_gpu_cause: Option<String>,
-
-    pub sun_shadow_gpu_causes: Option<String>,
-
-    pub spot_shadow_gpu: Option<u32>,
-    pub spot_shadow_gpu_miss: Option<u32>,
-    pub spot_shadow_gpu_cause: Option<String>,
-    pub spot_shadow_slot_n: Option<u32>,
-
-    pub sun_shadow_submit_ms: Option<f32>,
-
-    pub sun_shadow_prepare_ms: Option<f32>,
-
-    pub sun_shadow_patch_ms: Option<f32>,
-
-    pub sun_shadow_arena_ms: Option<f32>,
-
-    pub sun_shadow_record_ms: Option<f32>,
-
-    pub sun_shadow_finish_ms: Option<f32>,
-
-    pub sun_shadow_queue_ms: Option<f32>,
-
-    pub sun_shadow_unnamed_ms: Option<f32>,
-
-    pub sun_shadow_static_hit: Option<u32>,
-    pub sun_shadow_world_ib_n: Option<u32>,
-
-    pub sun_shadow_static_n: Option<u32>,
-
-    pub sun_shadow_dynamic_n: Option<u32>,
-
-    pub sun_shadow_wvp_intern_hit: Option<u32>,
-
-    pub sun_shadow_wvp_intern_miss: Option<u32>,
-
-    pub sun_shadow_wvp_intern_n: Option<u32>,
-
-    pub sun_shadow_wvp_unique_base: Option<u32>,
-
-    pub sun_shadow_wvp_unique_wvp: Option<u32>,
-
-    pub sun_shadow_state_pipe_n: Option<u32>,
-
-    pub sun_shadow_state_tess_n: Option<u32>,
-
-    pub sun_shadow_state_bind_n: Option<u32>,
-
-    pub sun_shadow_state_off_n: Option<u32>,
-
-    pub sun_shadow_state_group_n: Option<u32>,
-
-    pub sun_shadow_state_run_n: Option<u32>,
-
-    pub sun_shadow_state_run_max: Option<u32>,
-
-    pub sun_shadow_state_top10: Option<u32>,
-
-    pub world_index_gaps: Option<u32>,
-
-    pub world_run_indices_n: Option<u32>,
-
-    pub world_material_runs: Option<u32>,
-
-    pub world_material_runs_seq: Option<u32>,
-
-    pub world_key_runs: Option<u32>,
-
-    pub world_key_runs_seq: Option<u32>,
-
-    pub world_mixed_breaks: Option<u32>,
-    pub world_gathered: Option<u32>,
-
-    pub world_ib_skip: Option<u32>,
-
-    pub world_gpu_runs: Option<u32>,
-
-    pub world_gpu_runs_seq: Option<u32>,
-
-    pub world_sampler_runs_seq: Option<u32>,
-
-    pub world_probe_runs_seq: Option<u32>,
-
-    pub world_light_runs_seq: Option<u32>,
-
-    pub smodel_reuse_n: Option<u32>,
-
-    pub xmodel_reuse_n: Option<u32>,
-
-    pub xmodel_material_runs: Option<u32>,
-
-    pub smodel_index_gaps: Option<u32>,
-    pub smodel_index_owner: Option<u64>,
-    pub smodel_index_revision: Option<u64>,
-    pub smodel_index_words: Option<usize>,
-
-    pub smodel_material_runs: Option<u32>,
-
-    pub smodel_material_runs_seq: Option<u32>,
-
-    pub smodel_material_run_max: Option<u32>,
-
-    pub smodel_same_surface_n: Option<u32>,
-
-    pub smodel_unique_surfaces: Option<u32>,
-
-    pub smodel_hits: Option<u32>,
-
-    pub smodel_lighting_runs: Option<u32>,
-
-    pub smodel_lighting_run_max: Option<u32>,
-
-    pub smodel_pretess_runs: Option<u32>,
-
-    pub smodel_pretess_hits: Option<u32>,
-
-    pub smodel_pretess_verts: Option<u32>,
-
-    pub smodel_pretess_indices: Option<u32>,
-
-    pub smodel_cached_lighting: Option<u32>,
-
-    pub smodel_pretess_local: Option<u32>,
-
-    pub smodel_pretess_length1: Option<u32>,
-
-    pub smodel_pretess_skip: Option<u32>,
-
-    pub submit_cause: Option<String>,
-
-    pub submit_cause2: Option<String>,
-
-    pub gpu_not_ready_n: Option<u32>,
-
-    pub gpu_no_port_n: Option<u32>,
-
-    pub pnr_smodel_mat: Option<String>,
-
-    pub pnr_world_mat: Option<String>,
-
-    pub pnr_smodel_ps: Option<String>,
-
-    pub pnr_world_ps: Option<String>,
-
-    pub pnr_smodel_key_n: Option<u32>,
-
-    pub pnr_world_key_n: Option<u32>,
-
-    pub pnr_port_n: Option<u32>,
-
-    pub gpu_smodel_bind_mat: Option<String>,
 
     pub extract_ports_ms: Option<f32>,
 
@@ -748,7 +494,11 @@ pub(crate) fn begin_native_frame(slot: Option<&SharedRenderStagesSlot>) -> Insta
     Instant::now()
 }
 
-pub(crate) fn finish_native_frame(slot: Option<&SharedRenderStagesSlot>, started: Instant, timings: FrameCpuTimings) {
+pub(crate) fn finish_native_frame(
+    slot: Option<&SharedRenderStagesSlot>,
+    started: Instant,
+    timings: FrameCpuTimings,
+) {
     perf::span!("render_thread", "iw4l.render", end);
     let Some(slot) = slot else {
         return;
@@ -769,7 +519,6 @@ pub(crate) fn finish_native_frame(slot: Option<&SharedRenderStagesSlot>, started
         guard.publish_render_frame();
     }
 }
-
 
 pub(crate) fn native_graph_submitted(
     shared: &mut crate::NativeRenderShared,
@@ -811,14 +560,18 @@ pub(crate) fn stamp_graph_present(shared: &crate::NativeRenderShared) {
 
 pub fn begin_transfer(slot: Option<&SharedRenderStagesSlot>) {
     perf::span!("extract_body", "iw4l.render", begin);
-    if let Some(slot) = slot && let Ok(mut guard) = slot.0.lock() {
+    if let Some(slot) = slot
+        && let Ok(mut guard) = slot.0.lock()
+    {
         guard.begin_render_frame();
     }
 }
 
 pub fn finish_transfer(slot: Option<&SharedRenderStagesSlot>, elapsed_ms: f32) {
     perf::span!("extract_body", "iw4l.render", end);
-    if let Some(slot) = slot && let Ok(mut guard) = slot.0.lock() {
+    if let Some(slot) = slot
+        && let Ok(mut guard) = slot.0.lock()
+    {
         guard.extract_ms = Some(elapsed_ms);
     }
 }
@@ -958,14 +711,8 @@ pub fn sample_render_frame_diag(
             diag.render_phase_sort_ms = sample.phase_sort_ms;
             diag.render_prepare_ms = sample.prepare_ms;
             diag.render_render_ms = sample.render_ms;
-            diag.submit_prepare_ms = sample.submit_prepare_ms;
-            diag.colour_submit_ms = sample.colour_submit_ms;
-            diag.submit_encode_ms = sample.submit_encode_ms;
-            diag.submit_gather_ms = sample.submit_gather_ms;
-            diag.pass_end_ms = sample.pass_end_ms;
-            diag.encoder_finish_ms = sample.encoder_finish_ms;
-            diag.submit_arena_ms = sample.submit_arena_ms;
-            diag.submit_record_ms = sample.submit_record_ms;
+            diag.colour_frame = sample.colour_frame.clone();
+            diag.colour_preparation = sample.colour_preparation.clone();
             diag.diag_ms = sample.diag_ms;
             diag.diag_pass = sample.diag_pass;
             diag.diag_draw_n = sample.diag_draw_n;
@@ -1025,70 +772,21 @@ pub fn sample_render_frame_diag(
             diag.wgpu_floor_encode_1bind_ms = sample.wgpu_floor_encode_1bind_ms;
             diag.wgpu_floor_n = sample.wgpu_floor_n;
             diag.wgpu_floor_binds = sample.wgpu_floor_binds;
-            diag.pack_intern_hit_n = sample.pack_intern_hit_n;
-            diag.pack_intern_miss_n = sample.pack_intern_miss_n;
-            diag.pack_arena_share_n = sample.pack_arena_share_n;
-            diag.gpu_exec_reuse_n = sample.gpu_exec_reuse_n;
-            diag.gpu_exec_unique_n = sample.gpu_exec_unique_n;
-            diag.pack_overlay_n = sample.pack_overlay_n;
-            diag.pack_overlay_row_n = sample.pack_overlay_row_n;
-            diag.pack_overlay_pixel_share_n = sample.pack_overlay_pixel_share_n;
-            diag.pack_arena_vertex_n = sample.pack_arena_vertex_n;
-            diag.pack_arena_pixel_n = sample.pack_arena_pixel_n;
-            diag.pack_seed_n = sample.pack_seed_n;
-            diag.pack_walk_n = sample.pack_walk_n;
-            diag.tex_bind_hit_n = sample.tex_bind_hit_n;
-            diag.tex_bind_miss_n = sample.tex_bind_miss_n;
-            diag.markmesh_hits = sample.markmesh_hits;
-            diag.markmesh_prepared = sample.markmesh_prepared;
-            diag.last_markmesh_refusal = sample.last_markmesh_refusal.clone();
-            diag.last_markmesh_exec_skip = sample.last_markmesh_exec_skip.clone();
-            diag.markmesh_missing_58 = sample.markmesh_missing_58;
-            diag.last_mark_packed_custom = sample.last_mark_packed_custom;
-            diag.last_mark_packed_scene_light = sample.last_mark_packed_scene_light;
-            diag.last_mark_lmap_sampler = sample.last_mark_lmap_sampler;
-            diag.glassmesh_hits = sample.glassmesh_hits;
-            diag.glassmesh_prepared = sample.glassmesh_prepared;
-            diag.last_glassmesh_exec_skip = sample.last_glassmesh_exec_skip.clone();
-            diag.last_glassmesh_refusal = sample.last_glassmesh_refusal.clone();
-            diag.last_glass_packed_probe = sample.last_glass_packed_probe;
-            diag.last_glass_probe_sampler = sample.last_glass_probe_sampler;
-            diag.gpu_ready = sample.gpu_ready;
-            diag.set_bind_group_n = sample.set_bind_group_n;
-            diag.gpu_prepared = sample.gpu_prepared;
-            diag.gpu_world_ready = sample.gpu_world_ready;
-            diag.bsp_submitted_surfaces = sample.bsp_submitted_surfaces;
-            diag.bsp_submit_refused_surfaces = sample.bsp_submit_refused_surfaces;
-            diag.bsp_drawn_surfaces = sample.bsp_drawn_surfaces;
-            diag.bsp_draw_refused_surfaces = sample.bsp_draw_refused_surfaces;
-            diag.gpu_smodel_ready = sample.gpu_smodel_ready;
-            diag.gpu_xmodel_ready = sample.gpu_xmodel_ready;
-            diag.end_depth_restore_n = sample.end_depth_restore_n;
-            diag.end_depth_range_type = sample.end_depth_range_type;
-            diag.code_mesh_gpu_kind = sample.code_mesh_gpu_kind;
             diag.tess_stream_bind_n = sample.tess_stream_bind_n;
             diag.tess_stream_skip_n = sample.tess_stream_skip_n;
-            diag.sun_shadow_gpu = sample.sun_shadow_gpu;
-            diag.sun_shadow_gpu_miss = sample.sun_shadow_gpu_miss;
-            diag.sun_shadow_gpu_cause = sample.sun_shadow_gpu_cause.clone();
-            diag.sun_shadow_gpu_causes = sample.sun_shadow_gpu_causes.clone();
-            diag.spot_shadow_gpu = sample.spot_shadow_gpu;
-            diag.spot_shadow_gpu_miss = sample.spot_shadow_gpu_miss;
-            diag.spot_shadow_gpu_cause = sample.spot_shadow_gpu_cause.clone();
-            diag.spot_shadow_slot_n = sample.spot_shadow_slot_n;
             if fresh {
                 for (counter, value) in [
                     (
                         perf::counter!("spot_shadow_gpu", "iw4l.render", handle),
-                        sample.spot_shadow_gpu,
+                        sample.colour_frame.spot_shadow_gpu,
                     ),
                     (
                         perf::counter!("spot_shadow_gpu_miss", "iw4l.render", handle),
-                        sample.spot_shadow_gpu_miss,
+                        sample.colour_frame.spot_shadow_gpu_miss,
                     ),
                     (
                         perf::counter!("spot_shadow_slot_n", "iw4l.render", handle),
-                        sample.spot_shadow_slot_n,
+                        sample.colour_frame.spot_shadow_slot_n,
                     ),
                 ] {
                     if let Some(value) = value {
@@ -1096,80 +794,6 @@ pub fn sample_render_frame_diag(
                     }
                 }
             }
-            diag.sun_shadow_submit_ms = sample.sun_shadow_submit_ms;
-            diag.sun_shadow_prepare_ms = sample.sun_shadow_prepare_ms;
-            diag.sun_shadow_patch_ms = sample.sun_shadow_patch_ms;
-            diag.sun_shadow_arena_ms = sample.sun_shadow_arena_ms;
-            diag.sun_shadow_record_ms = sample.sun_shadow_record_ms;
-            diag.sun_shadow_finish_ms = sample.sun_shadow_finish_ms;
-            diag.sun_shadow_queue_ms = sample.sun_shadow_queue_ms;
-            diag.sun_shadow_unnamed_ms = sample.sun_shadow_unnamed_ms;
-            diag.sun_shadow_static_hit = sample.sun_shadow_static_hit;
-            diag.sun_shadow_world_ib_n = sample.sun_shadow_world_ib_n;
-            diag.sun_shadow_static_n = sample.sun_shadow_static_n;
-            diag.sun_shadow_dynamic_n = sample.sun_shadow_dynamic_n;
-            diag.sun_shadow_wvp_intern_hit = sample.sun_shadow_wvp_intern_hit;
-            diag.sun_shadow_wvp_intern_miss = sample.sun_shadow_wvp_intern_miss;
-            diag.sun_shadow_wvp_intern_n = sample.sun_shadow_wvp_intern_n;
-            diag.sun_shadow_wvp_unique_base = sample.sun_shadow_wvp_unique_base;
-            diag.sun_shadow_wvp_unique_wvp = sample.sun_shadow_wvp_unique_wvp;
-            diag.sun_shadow_state_pipe_n = sample.sun_shadow_state_pipe_n;
-            diag.sun_shadow_state_tess_n = sample.sun_shadow_state_tess_n;
-            diag.sun_shadow_state_bind_n = sample.sun_shadow_state_bind_n;
-            diag.sun_shadow_state_off_n = sample.sun_shadow_state_off_n;
-            diag.sun_shadow_state_group_n = sample.sun_shadow_state_group_n;
-            diag.sun_shadow_state_run_n = sample.sun_shadow_state_run_n;
-            diag.sun_shadow_state_run_max = sample.sun_shadow_state_run_max;
-            diag.sun_shadow_state_top10 = sample.sun_shadow_state_top10;
-            diag.world_index_gaps = sample.world_index_gaps;
-            diag.world_run_indices_n = sample.world_run_indices_n;
-            diag.world_material_runs = sample.world_material_runs;
-            diag.world_material_runs_seq = sample.world_material_runs_seq;
-            diag.world_key_runs = sample.world_key_runs;
-            diag.world_key_runs_seq = sample.world_key_runs_seq;
-            diag.world_mixed_breaks = sample.world_mixed_breaks;
-            diag.world_gathered = sample.world_gathered;
-            diag.world_ib_skip = sample.world_ib_skip;
-            diag.world_gpu_runs = sample.world_gpu_runs;
-            diag.world_gpu_runs_seq = sample.world_gpu_runs_seq;
-            diag.world_sampler_runs_seq = sample.world_sampler_runs_seq;
-            diag.world_probe_runs_seq = sample.world_probe_runs_seq;
-            diag.world_light_runs_seq = sample.world_light_runs_seq;
-            diag.smodel_reuse_n = sample.smodel_reuse_n;
-            diag.xmodel_reuse_n = sample.xmodel_reuse_n;
-            diag.xmodel_material_runs = sample.xmodel_material_runs;
-            diag.smodel_index_gaps = sample.smodel_index_gaps;
-            diag.smodel_index_owner = sample.smodel_index_owner;
-            diag.smodel_index_revision = sample.smodel_index_revision;
-            diag.smodel_index_words = sample.smodel_index_words;
-            diag.smodel_material_runs = sample.smodel_material_runs;
-            diag.smodel_material_runs_seq = sample.smodel_material_runs_seq;
-            diag.smodel_material_run_max = sample.smodel_material_run_max;
-            diag.smodel_same_surface_n = sample.smodel_same_surface_n;
-            diag.smodel_unique_surfaces = sample.smodel_unique_surfaces;
-            diag.smodel_hits = sample.smodel_hits;
-            diag.smodel_lighting_runs = sample.smodel_lighting_runs;
-            diag.smodel_lighting_run_max = sample.smodel_lighting_run_max;
-            diag.smodel_pretess_runs = sample.smodel_pretess_runs;
-            diag.smodel_pretess_hits = sample.smodel_pretess_hits;
-            diag.smodel_pretess_verts = sample.smodel_pretess_verts;
-            diag.smodel_pretess_indices = sample.smodel_pretess_indices;
-            diag.smodel_cached_lighting = sample.smodel_cached_lighting;
-            diag.smodel_pretess_local = sample.smodel_pretess_local;
-            diag.smodel_pretess_length1 = sample.smodel_pretess_length1;
-            diag.smodel_pretess_skip = sample.smodel_pretess_skip;
-            diag.submit_cause = sample.submit_cause.clone();
-            diag.submit_cause2 = sample.submit_cause2.clone();
-            diag.gpu_not_ready_n = sample.gpu_not_ready_n;
-            diag.gpu_no_port_n = sample.gpu_no_port_n;
-            diag.pnr_smodel_mat = sample.pnr_smodel_mat.clone();
-            diag.pnr_world_mat = sample.pnr_world_mat.clone();
-            diag.pnr_smodel_ps = sample.pnr_smodel_ps.clone();
-            diag.pnr_world_ps = sample.pnr_world_ps.clone();
-            diag.pnr_smodel_key_n = sample.pnr_smodel_key_n;
-            diag.pnr_world_key_n = sample.pnr_world_key_n;
-            diag.pnr_port_n = sample.pnr_port_n;
-            diag.gpu_smodel_bind_mat = sample.gpu_smodel_bind_mat.clone();
             diag.extract_ports_ms = sample.extract_ports_ms;
             diag.extract_tess_ms = sample.extract_tess_ms;
             diag.extract_products_ms = sample.extract_products_ms;
@@ -1267,7 +891,7 @@ pub fn sample_render_frame_diag(
             fmt_opt_ms(diag.render_prepare_ms),
             fmt_opt_ms(diag.render_render_ms),
             diag.present_mode.as_deref().unwrap_or("NULL"),
-            fmt_opt_ms(diag.submit_prepare_ms),
+            fmt_opt_ms(diag.colour_frame.submit_prepare_ms),
             fmt_opt_ms(diag.extract_ports_ms),
             fmt_opt_ms(diag.extract_tess_ms),
             fmt_opt_ms(diag.extract_products_ms),

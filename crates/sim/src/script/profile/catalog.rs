@@ -43,6 +43,17 @@ impl Builtin {
     }
 }
 
+/// Declare consecutive builtins that share a namespace, owner and developer flag.
+/// Groups expand in declaration order, preserving catalog override precedence.
+macro_rules! builtin_table {
+    ($( $namespace:ident $owner:ident $developer:literal => [$($name:literal),+ $(,)?]; )*) => {
+        &[
+            $($(Builtin::new($namespace, $name, $owner, $developer),)+)*
+        ]
+    };
+}
+pub(super) use builtin_table;
+
 #[derive(Clone, Debug)]
 pub struct Catalog {
     realm: crate::script::FamilyId,
@@ -50,21 +61,32 @@ pub struct Catalog {
 }
 impl Catalog {
     pub fn iw4() -> Self {
-        Self::from_list(crate::script::FamilyId::IW4, super::iw4_catalog::IW4)
-    }
-    pub fn iw4_campaign() -> Self {
-        Self::from_list(
+        Self::from_lists(
             crate::script::FamilyId::IW4,
-            super::iw4_campaign_catalog::IW4_CAMPAIGN,
+            &[
+                super::iw4_catalog::IW4_COMMON,
+                super::iw4_catalog::IW4_MP_ONLY,
+            ],
         )
     }
-    pub fn from_list(realm: crate::script::FamilyId, list: &[Builtin]) -> Self {
+    pub fn iw4_campaign() -> Self {
+        Self::from_lists(
+            crate::script::FamilyId::IW4,
+            &[
+                super::iw4_catalog::IW4_COMMON,
+                super::iw4_campaign_catalog::IW4_CAMPAIGN_ONLY,
+            ],
+        )
+    }
+    pub fn from_lists(realm: crate::script::FamilyId, lists: &[&[Builtin]]) -> Self {
         let mut catalog = Self {
             realm,
             names: BTreeMap::new(),
         };
-        for builtin in list {
-            catalog.insert(builtin.clone());
+        for list in lists {
+            for builtin in *list {
+                catalog.insert(builtin.clone());
+            }
         }
         catalog
     }

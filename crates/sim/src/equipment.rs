@@ -1,7 +1,7 @@
+use crate::SimWorld;
 use crate::bullet_collision::{
     EntityCollisionEpoch, EntityCollisionTraceGeom, trace_simulation_ray,
 };
-use crate::frame::FrameWorld;
 use crate::identities::{DamageSource, LifeSequence};
 use crate::match_state::{ClientLifecycle, EventAudience};
 use crate::{
@@ -235,7 +235,7 @@ fn grenade_fuse_due(now_ms: i32, detonate_at_ms: Option<i32>, live: bool) -> boo
 pub(crate) use weapon_iw4::AIRDROP_MARKER_WEAPON;
 
 // The airdrop marker's fuse would otherwise pop the flare midair on a steep throw.
-fn waits_for_ground(world: &FrameWorld, facts: &EquipmentRuntimeFacts, weapon: u32) -> bool {
+fn waits_for_ground(world: &SimWorld, facts: &EquipmentRuntimeFacts, weapon: u32) -> bool {
     facts.offhand_class == OFFHAND_CLASS_SMOKE
         || world.weapon_script_name(weapon) == AIRDROP_MARKER_WEAPON
 }
@@ -324,7 +324,7 @@ impl ProjectileLaunch {
 }
 
 pub(crate) fn spawn_grenade_projectile(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     owner: ClientId,
     weapon: u32,
     launch: ProjectileLaunch,
@@ -349,7 +349,7 @@ pub(crate) fn spawn_grenade_projectile(
 }
 
 pub(crate) fn spawn_owned_grenade_projectile(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     owner: ProjectileOwner,
     weapon: u32,
     launch: ProjectileLaunch,
@@ -376,7 +376,7 @@ pub(crate) fn spawn_owned_grenade_projectile(
 }
 
 pub(crate) fn spawn_script_grenade(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     owner: ProjectileOwner,
     weapon: u32,
     tick: Tick,
@@ -402,7 +402,7 @@ pub(crate) fn spawn_script_grenade(
 }
 
 fn create_grenade(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     owner: ProjectileOwner,
     weapon: u32,
     tick: Tick,
@@ -449,7 +449,7 @@ fn create_grenade(
         cause,
     };
     if let Some(client) = owner.client()
-        && let Some(run) = world.world().input_program_run.as_mut()
+        && let Some(run) = world.input_program_run.as_mut()
         && let Some(actor) = run.actor_mut(client)
     {
         actor.launches.push(projectile);
@@ -458,12 +458,7 @@ fn create_grenade(
     Some(projectile)
 }
 
-pub(crate) fn explode_offhand_in_hand(
-    world: &mut FrameWorld,
-    id: ClientId,
-    weapon: u32,
-    tick: Tick,
-) {
+pub(crate) fn explode_offhand_in_hand(world: &mut SimWorld, id: ClientId, weapon: u32, tick: Tick) {
     let Some(facts) = world.equipment_facts_for(weapon) else {
         return;
     };
@@ -554,7 +549,7 @@ fn host_flrand(rng: &mut crate::MatchRng, min: f32, max: f32) -> f32 {
 }
 
 pub(crate) fn phase_offhand(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     _tick: Tick,
     cmds: &[(ClientId, playerstate_iw4::UserCmd)],
 ) {
@@ -576,7 +571,7 @@ pub(crate) fn phase_offhand(
 }
 
 fn trace_projectile_segment(
-    world: &FrameWorld,
+    world: &SimWorld,
     content: &crate::SimContent,
     players: &[crate::PlayerCollisionPose],
     models: &[EntityCollisionTraceGeom],
@@ -623,7 +618,7 @@ fn carry_projectile(
 }
 
 fn authored_flight_rules(
-    world: &FrameWorld,
+    world: &SimWorld,
     projectile: &ProjectileState,
 ) -> Option<crate::projectile_flight::ProjectileFlightRules> {
     if crate::remote_missile::is_remote(world, projectile.id)
@@ -636,7 +631,7 @@ fn authored_flight_rules(
     {
         return None;
     }
-    let script = &world.world_ref().match_script;
+    let script = &world.match_script;
     Some(
         crate::projectile_flight::ProjectileFlightRules::default()
             .with_dvars(|name| script.dvars.get(name)?.trim().parse().ok()),
@@ -644,7 +639,7 @@ fn authored_flight_rules(
 }
 
 pub(crate) fn predict_projectile(
-    world: &FrameWorld,
+    world: &SimWorld,
     projectile: ProjectileState,
     now: i32,
     duration_ms: i32,
@@ -653,7 +648,7 @@ pub(crate) fn predict_projectile(
 }
 
 pub(crate) fn predict_trajectory(
-    world: &FrameWorld,
+    world: &SimWorld,
     mut projectile: ProjectileState,
     now: i32,
     duration_ms: i32,
@@ -680,7 +675,6 @@ pub(crate) fn predict_trajectory(
         .min(projectile.detonate_at_ms.unwrap_or(i32::MAX));
     let flight_rules = authored_flight_rules(world, &projectile);
     let pending_think = world
-        .world_ref()
         .step_request
         .as_ref()
         .is_some_and(|request| level_time_ms(request.tick) == now)
@@ -857,7 +851,7 @@ pub(crate) fn predict_trajectory(
     Some(projectile.origin)
 }
 
-pub(crate) fn think_projectile(world: &mut FrameWorld, tick: Tick, entnum: i32) {
+pub(crate) fn think_projectile(world: &mut SimWorld, tick: Tick, entnum: i32) {
     struct PendingDetonation {
         projectile: ProjectileState,
         origin: [f32; 3],
@@ -1242,7 +1236,7 @@ pub(crate) fn think_projectile(world: &mut FrameWorld, tick: Tick, entnum: i32) 
         };
         if let Some(touch_end) = touch_end {
             crate::script::host::triggers::record_grenade_touch(
-                world.world(),
+                world,
                 projectile,
                 start,
                 touch_end,
@@ -1817,7 +1811,7 @@ pub(crate) fn think_projectile(world: &mut FrameWorld, tick: Tick, entnum: i32) 
                 )
             };
             crate::script::host::triggers::damage_line(
-                world.world(),
+                world,
                 info.origin,
                 info.origin,
                 facts.impact_damage.max(0),
@@ -1873,7 +1867,7 @@ pub(crate) fn think_projectile(world: &mut FrameWorld, tick: Tick, entnum: i32) 
     }
     for (source, mut hit) in std::mem::take(&mut entity_hits) {
         hit.means = crate::script_player::means(world, source, hit.weapon, 0, false);
-        crate::script::damage_entity(world.world(), &hit);
+        crate::script::damage_entity(world, &hit);
     }
 
     for info in detonated {
@@ -1963,7 +1957,7 @@ pub(crate) fn think_projectile(world: &mut FrameWorld, tick: Tick, entnum: i32) 
 }
 
 fn push_grenade_bounce(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     projectile: &ProjectileState,
     surf_type: u8,
@@ -1985,7 +1979,7 @@ fn push_grenade_bounce(
 }
 
 fn native_pose_for_player(
-    world: &FrameWorld,
+    world: &SimWorld,
     client: ClientId,
     point: [f32; 3],
     angles: [f32; 3],
@@ -2018,7 +2012,7 @@ fn native_pose_for_player(
 }
 
 fn player_attachment(
-    world: &FrameWorld,
+    world: &SimWorld,
     client: ClientId,
     point: [f32; 3],
 ) -> Option<crate::MissileTarget> {
@@ -2044,7 +2038,7 @@ struct MissileContact {
 impl MissileContact {
     fn arm_payload(
         self,
-        world: &mut FrameWorld,
+        world: &mut SimWorld,
         tick: Tick,
         contact_time: i32,
         projectile: &mut ProjectileState,
@@ -2109,7 +2103,7 @@ impl MissileContact {
 }
 
 fn push_grenade_stick(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     projectile: &ProjectileState,
     surf_type: u8,
@@ -2158,7 +2152,7 @@ fn sticks_to_surface(facts: EquipmentRuntimeFacts, normal: [f32; 3]) -> bool {
 }
 
 fn settle_equipment(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     projectile: &mut ProjectileState,
     origin: [f32; 3],
@@ -2215,7 +2209,7 @@ fn stick_missile(tick: Tick, projectile: &mut ProjectileState, origin: [f32; 3])
 }
 
 fn knife_impact(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     projectile: &mut ProjectileState,
     normal: [f32; 3],
@@ -2290,7 +2284,7 @@ fn unstick_missile(tick: Tick, projectile: &mut ProjectileState) {
 }
 
 fn apply_missile_land_angles(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     projectile: &mut ProjectileState,
     normal: [f32; 3],
@@ -2317,7 +2311,7 @@ fn apply_missile_land_angles(
 }
 
 fn bounce_missile(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     projectile: &mut ProjectileState,
     origin: [f32; 3],
@@ -2349,7 +2343,7 @@ fn bounce_missile(
     }
 }
 
-fn required_projectile_facts(world: &FrameWorld, weapon: u32) -> EquipmentRuntimeFacts {
+fn required_projectile_facts(world: &SimWorld, weapon: u32) -> EquipmentRuntimeFacts {
     world
         .equipment_facts_for(weapon)
         .or_else(|| world.missile_launch_facts(weapon))

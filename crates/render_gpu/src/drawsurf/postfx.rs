@@ -7,21 +7,21 @@ use super::postfx_dof::{
     self, DofFrame, DofPlanRefusal, GaussianPass, POSTFX_MATERIALS, POSTFX_VERTEX_TYPE,
     film_sources,
 };
-use super::sm3_wgsl::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 use super::texture_table::SamplerKey;
 use super::{NativeRenderShared, NativeScenePass};
+use super::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
 use glam::prelude::*;
 use gpu_core::timing::RecordDiagnostics;
+use render_contracts::NativeRenderContext as RenderContext;
 use render_contracts::device::NativeGpuHandles;
 use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
+use render_contracts::{NativeDevice, NativeQueue};
 use render_frame::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
 use render_material::{
     ExecutablePassView, MaterialGenerationId, MaterialRefusal, PortId, RuntimeCodeSources,
     SamplerSource, SamplerTextureDimension, StableMaterialShell, rebind_stable_material,
 };
-use render_contracts::NativeRenderContext as RenderContext;
-use render_contracts::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;

@@ -1,7 +1,6 @@
 use super::super::args::{byte_string, int, string};
-use crate::frame::FrameWorld;
-use crate::script::{RoundScript, Value};
 use crate::SimWorld as World;
+use crate::script::{RoundScript, Value};
 use std::sync::Arc;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -16,11 +15,7 @@ pub(crate) struct SoundWait {
 }
 
 fn completion_client(world: &World) -> Option<crate::ClientId> {
-    world
-        .round_script
-        .restart
-        .as_ref()?
-        .campaign_player
+    world.round_script.restart.as_ref()?.campaign_player
 }
 
 pub(crate) fn play(
@@ -31,8 +26,7 @@ pub(crate) fn play(
 ) -> Result<Value, String> {
     let id = super::super::natives::engine::entity_id(world, receiver)?;
     let alias = string(args, 0)?;
-    let frame = FrameWorld::from_world(world);
-    if frame.script_sound_is_looping(&alias)? {
+    if world.script_sound_is_looping(&alias)? {
         return Err("cannot play a looping alias as a one-shot sound".into());
     }
     if !(1..=3).contains(&args.len()) {
@@ -44,12 +38,12 @@ pub(crate) fn play(
         .ok_or("invalid sound entity number")?;
     let origin = super::super::natives::engine::origin_of(world, receiver)?;
     if args.len() == 1 {
-        let alias_index = u16::from(FrameWorld::from_world(world).sound_alias_index(&alias));
+        let alias_index = u16::from(world.sound_alias_index(&alias));
         if alias_index == 0 {
             return Err("sound alias configstring table is full".into());
         }
         let tick = world.step_request.as_ref().expect("step_request").tick;
-        FrameWorld::from_world(world).push_entity_event(
+        world.push_entity_event(
             tick,
             crate::EventAudience::All,
             if master {
@@ -75,7 +69,8 @@ pub(crate) fn play(
     let completion_client =
         completion_client(world).ok_or("tracked entity sound requires a campaign audio owner")?;
     let request_id = world
-        .round_script.restart
+        .round_script
+        .restart
         .as_ref()
         .unwrap()
         .next_presentation_request()?;
@@ -91,10 +86,8 @@ pub(crate) fn play(
         return Err("invalid entity sound command".into());
     }
     // Refused replacement still publishes playback and raises the prior notification.
-    FrameWorld::from_world(world).push_script_audio(command);
-    let old = world.round_script.entities[&id]
-        .sound_wait
-        .clone();
+    world.push_script_audio(command);
+    let old = world.round_script.entities[&id].sound_wait.clone();
     if let Some(old) = old {
         crate::script::runtime::raise(world, receiver.clone(), &old.notify, Vec::new());
         if !old.replace_allowed || !replace_allowed {
@@ -103,11 +96,7 @@ pub(crate) fn play(
             );
         }
     }
-    world
-        .round_script.entities
-        .get_mut(&id)
-        .unwrap()
-        .sound_wait = Some(SoundWait {
+    world.round_script.entities.get_mut(&id).unwrap().sound_wait = Some(SoundWait {
         notify,
         request_id,
         alias,

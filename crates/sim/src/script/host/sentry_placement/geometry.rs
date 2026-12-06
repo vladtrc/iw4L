@@ -1,3 +1,4 @@
+use crate::vec3::{add, cross, dot, scale as mul, sub};
 pub type Vec3 = [f64; 3];
 #[derive(Clone, Copy, Debug)]
 pub struct Request {
@@ -37,25 +38,6 @@ pub struct Support {
 pub trait Backend {
     fn support(&mut self, start: Vec3, end: Vec3) -> Option<Support>;
     fn sphere_clear(&mut self, start: Vec3, end: Vec3, radius: f64) -> bool;
-}
-fn add(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-fn sub(a: Vec3, b: Vec3) -> Vec3 {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-fn mul(a: Vec3, s: f64) -> Vec3 {
-    [a[0] * s, a[1] * s, a[2] * s]
-}
-fn dot(a: Vec3, b: Vec3) -> f64 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-fn cross(a: Vec3, b: Vec3) -> Vec3 {
-    [
-        a[1] * b[2] - a[2] * b[1],
-        a[2] * b[0] - a[0] * b[2],
-        a[0] * b[1] - a[1] * b[0],
-    ]
 }
 fn finite(v: Vec3) -> bool {
     v.iter().all(|x| x.is_finite())

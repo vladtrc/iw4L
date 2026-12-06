@@ -3,6 +3,7 @@ pub use weapon_iw4::WeaponCarry;
 pub mod bg;
 mod collision_scene;
 pub mod projectile_flight;
+mod vec3;
 pub mod world_graph;
 pub use clipmap_iw4::TraceExtents;
 pub use collision_scene::CollisionScene;

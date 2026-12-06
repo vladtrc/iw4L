@@ -1,7 +1,7 @@
 use crate::camera_state::{CameraOutputMode, NormalizedRenderTarget};
 use crate::{NativeTextureViews, native_camera::NativeCamera};
+use frame::window::NativeWindowId;
 use gpu_core::surface::{OutputAttachment, SurfaceFrame};
-use runtime_contracts::window::NativeWindowId;
 use std::{
     collections::HashMap,
     ops::{Deref, DerefMut},

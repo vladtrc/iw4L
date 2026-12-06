@@ -27,7 +27,8 @@ fn attribution(world: &World, args: &[Value], index: usize) -> Result<Value, Str
     match args.get(index) {
         Some(value) => entity_id(world, value).map(Value::Object),
         None => Ok(world
-            .round_script.engine
+            .round_script
+            .engine
             .world
             .map_or(Value::Undefined, Value::Object)),
     }
@@ -39,16 +40,10 @@ fn weapon(world: &mut World, inflictor: &Value) -> u32 {
     };
     let client = world.round_script.player_client(*object);
     if let Some(client) = client {
-        return FrameWorld::from_world(world)
-            .player(ClientId(client))
-            .map_or(0, |ps| ps.weapon);
+        return world.player(ClientId(client)).map_or(0, |ps| ps.weapon);
     }
-    match world
-        .round_script.object_field(*object, "weapon")
-    {
-        Value::String(name) => FrameWorld::from_world(world)
-            .weapon_index_by_script_name(&name)
-            .unwrap_or(0),
+    match world.round_script.object_field(*object, "weapon") {
+        Value::String(name) => world.weapon_index_by_script_name(&name).unwrap_or(0),
         _ => 0,
     }
 }
@@ -108,7 +103,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let object = entity_id(world, receiver)?;
         if world
-            .round_script.actors
+            .round_script
+            .actors
             .get(&object)
             .is_some_and(|actor| actor.damage_shield)
         {
@@ -131,20 +127,20 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         )?;
         let client = world.round_script.player_client(object);
         world
-            .round_script.entities
+            .round_script
+            .entities
             .get_mut(&object)
             .unwrap()
             .can_damage = true;
         if let Some(client) = client {
             world
-                .round_script.players
+                .round_script
+                .players
                 .get_mut(&client)
                 .unwrap()
                 .campaign_damage
                 .disable_death_shield();
-            FrameWorld::from_world(world)
-                .client_meta_mut(ClientId(client))
-                .god_mode = false;
+            world.client_meta_mut(ClientId(client)).god_mode = false;
         }
         let health = players::entity_field(world, object, "health");
         let alive = match health {

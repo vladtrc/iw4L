@@ -1,6 +1,4 @@
-use asset_core::TriangleMesh;
 use asset_material::{AssetPointerIdentity, MaterialCatalog};
-use asset_model::{normalize_or_up, unpack_color, unpack_packed_tex_coords, unpack_unit_vec};
 use asset_world::*;
 
 pub fn build_t5_static_model_instances(
@@ -15,72 +13,41 @@ pub fn build_t5_static_model_instances(
     const CULL_DIST_OFF: usize = 0x00;
     const PLACEMENT_OFF: usize = 0x04;
     const ORIGIN_OFF: usize = PLACEMENT_OFF;
-    const AXIS_OFF: usize = PLACEMENT_OFF + 12;
-    const SCALE_OFF: usize = PLACEMENT_OFF + 0x30;
     const MODEL_OFF: usize = 0x38;
-    let mut out = Vec::with_capacity(world.smodel_count);
-    for index in 0..world.smodel_count {
-        let inst = draw_insts.at(index * DRAW_INST);
-        let mut axis = [[0.0; 3]; 3];
-        for (row, values) in axis.iter_mut().enumerate() {
-            for (column, value) in values.iter_mut().enumerate() {
-                *value = stream
-                    .f32_at(inst, AXIS_OFF + (row * 3 + column) * 4)
-                    .map_err(|_| ModelMeshError::MissingStaticModelInstances)?;
-            }
-        }
-        let model = match stream
-            .ptr_at(inst, MODEL_OFF)
-            .map_err(|_| ModelMeshError::MissingStaticModelInstances)?
-        {
-            ext_t5_fastfile::ZonePtr::Offset(p) => p,
-            _ => {
-                continue;
-            }
-        };
-        out.push(StaticModelInstance {
-            model_slot: AssetPointerIdentity {
-                block: model.block,
-                offset: model.offset,
-            },
-            origin: [
-                stream
-                    .f32_at(inst, ORIGIN_OFF)
-                    .map_err(|_| ModelMeshError::MissingStaticModelInstances)?,
-                stream
-                    .f32_at(inst, ORIGIN_OFF + 4)
-                    .map_err(|_| ModelMeshError::MissingStaticModelInstances)?,
-                stream
-                    .f32_at(inst, ORIGIN_OFF + 8)
-                    .map_err(|_| ModelMeshError::MissingStaticModelInstances)?,
-            ],
-            axis,
-            scale: stream
-                .f32_at(inst, SCALE_OFF)
-                .map_err(|_| ModelMeshError::MissingStaticModelInstances)?,
-
-            cull_dist: {
-                let dist = stream
-                    .f32_at(inst, CULL_DIST_OFF)
-                    .map_err(|_| ModelMeshError::MissingStaticModelInstances)?;
-                if dist.is_finite() && (0.0..=f32::from(u16::MAX)).contains(&dist) {
-                    dist as u16
-                } else {
-                    0
-                }
-            },
-
-            reflection_probe_index: stream
-                .u8_at(inst, 0x4a)
-                .map_err(|_| ModelMeshError::MissingStaticModelInstances)?,
-            primary_light_index: stream
-                .u8_at(inst, 0x4b)
-                .map_err(|_| ModelMeshError::MissingStaticModelInstances)?,
-
-            flags: 0,
-        });
-    }
-    Ok(out)
+    native_world::capture_static_models(
+        world.smodel_count,
+        ORIGIN_OFF,
+        |i, off| {
+            stream
+                .f32_at(draw_insts.at(i * DRAW_INST), off)
+                .map_err(|_| ModelMeshError::MissingStaticModelInstances)
+        },
+        |i| {
+            let inst = draw_insts.at(i * DRAW_INST);
+            let err = |_| ModelMeshError::MissingStaticModelInstances;
+            let ext_t5_fastfile::ZonePtr::Offset(model) =
+                stream.ptr_at(inst, MODEL_OFF).map_err(err)?
+            else {
+                return Ok(None);
+            };
+            let dist = stream.f32_at(inst, CULL_DIST_OFF).map_err(err)?;
+            let cull_dist = if dist.is_finite() && (0.0..=f32::from(u16::MAX)).contains(&dist) {
+                dist as u16
+            } else {
+                0
+            };
+            Ok(Some((
+                AssetPointerIdentity {
+                    block: model.block,
+                    offset: model.offset,
+                },
+                cull_dist,
+                stream.u8_at(inst, 0x4a).map_err(err)?,
+                stream.u8_at(inst, 0x4b).map_err(err)?,
+                0,
+            )))
+        },
+    )
 }
 
 pub fn build_t5_xmodel_mesh(
@@ -170,71 +137,21 @@ fn decode_t5_xsurfaces(
         let vertices = resolved_ptr_t5(stream, surface, VERTICES_OFF)?;
         let triangles = resolved_ptr_t5(stream, surface, TRIANGLES_OFF)?;
 
-        let mut positions = Vec::with_capacity(vertex_count);
-        let mut normals = Vec::with_capacity(vertex_count);
-        let mut colors = Vec::with_capacity(vertex_count);
-        let mut uvs = Vec::with_capacity(vertex_count);
-        let mut packed_vertices = Vec::with_capacity(vertex_count);
-        let mut indices = Vec::with_capacity(tri_count * 3);
-
-        for vertex_index in 0..vertex_count {
-            let vertex = vertices.at(vertex_index * PACKED_VERTEX);
-            let mut packed = [0u8; PACKED_VERTEX];
-            for (offset, byte) in packed.iter_mut().enumerate() {
-                *byte = stream
-                    .u8_at(vertex, offset)
-                    .map_err(|_| ModelMeshError::MissingSurfaces)?;
-            }
-            packed_vertices.push(packed);
-            positions.push([
+        let (mesh, packed_vertices) = native_world::capture_packed_surface(
+            surface_index,
+            vertex_count,
+            tri_count,
+            |i, off| {
                 stream
-                    .f32_at(vertex, 0)
-                    .map_err(|_| ModelMeshError::MissingSurfaces)?,
+                    .u8_at(vertices.at(i * PACKED_VERTEX), off)
+                    .map_err(|_| ModelMeshError::MissingSurfaces)
+            },
+            |i| {
                 stream
-                    .f32_at(vertex, 4)
-                    .map_err(|_| ModelMeshError::MissingSurfaces)?,
-                stream
-                    .f32_at(vertex, 8)
-                    .map_err(|_| ModelMeshError::MissingSurfaces)?,
-            ]);
-            colors.push(unpack_color(
-                stream
-                    .u32_at(vertex, 16)
-                    .map_err(|_| ModelMeshError::MissingSurfaces)?,
-            ));
-            uvs.push(unpack_packed_tex_coords(
-                stream
-                    .u32_at(vertex, 20)
-                    .map_err(|_| ModelMeshError::MissingSurfaces)?,
-            ));
-            normals.push(normalize_or_up(unpack_unit_vec(
-                stream
-                    .u32_at(vertex, 24)
-                    .map_err(|_| ModelMeshError::MissingSurfaces)?,
-            )));
-        }
-        for index_offset in 0..tri_count * 3 {
-            let index = stream
-                .u16_at(triangles, index_offset * 2)
-                .map_err(|_| ModelMeshError::MissingSurfaces)?;
-            if usize::from(index) >= vertex_count {
-                return Err(ModelMeshError::InvalidIndex {
-                    surface: surface_index,
-                    index,
-                    vertices: vertex_count,
-                });
-            }
-            indices.push(u32::from(index));
-        }
-
-        let mesh = TriangleMesh {
-            positions,
-            normals: Some(normals),
-            uv0: Some(uvs),
-            colors: Some(colors),
-            indices,
-            ..TriangleMesh::default()
-        };
+                    .u16_at(triangles, i * 2)
+                    .map_err(|_| ModelMeshError::MissingSurfaces)
+            },
+        )?;
 
         let material = material_handles.and_then(|handles| {
             let slot = AssetPointerIdentity {

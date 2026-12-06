@@ -1,10 +1,9 @@
 use super::entities::{EntityKind, SPAWNED_PRESENCE_BASE, ScriptEntity};
 use crate::ScriptModelId;
+use crate::SimWorld as World;
 use crate::bullet_collision::{AuthorityDObjState, EntityCollisionCapabilities};
-use crate::frame::FrameWorld;
 use crate::gentity::ScriptMoverGentity;
 use crate::script::{Arc, BTreeMap, RoundScript, Value};
-use crate::SimWorld as World;
 
 type SpeakingModels = Vec<(ScriptModelId, Arc<str>, [f32; 3], Option<u32>)>;
 
@@ -69,7 +68,7 @@ fn model_field(runtime: &mut RoundScript, id: u64) -> Option<Arc<str>> {
 }
 
 pub(crate) fn initialize_map_models(world: &mut World) {
-    let models: BTreeMap<ScriptModelId, Arc<str>> = FrameWorld::from_world(world)
+    let models: BTreeMap<ScriptModelId, Arc<str>> = world
         .entity_collision_capabilities()
         .iter()
         .filter_map(|row| {
@@ -99,11 +98,10 @@ pub(crate) fn spawn_presence(world: &mut World, origin: [f32; 3]) -> Result<Scri
         .filter(|n| *n < SPAWNED_PRESENCE_BASE)
         .ok_or("spawned script model identifiers exhausted")?;
     let id = ScriptModelId::from_wire(SPAWNED_PRESENCE_BASE + serial);
-    let mut frame = FrameWorld::from_world(world);
-    frame
+    world
         .spawn_script_mover(id, origin, [0.0; 3])
         .map_err(|_| "no free entities".to_owned())?;
-    frame.insert_collision_owner(EntityCollisionCapabilities::current_tick(
+    world.insert_collision_owner(EntityCollisionCapabilities::current_tick(
         crate::AuthorityModelOwner::ScriptModel(id),
         None,
         Vec::new(),
@@ -114,9 +112,9 @@ pub(crate) fn spawn_presence(world: &mut World, origin: [f32; 3]) -> Result<Scri
 /// The observability boundary for script writes: native collision reads go
 /// through here, so a query sees every pose, solidity and visibility change a
 /// native or field store made earlier in the same tick.
-pub fn settled(world: &mut World) -> FrameWorld<'_> {
+pub fn settled(world: &mut World) -> &mut World {
     settle_collision(world);
-    FrameWorld::from_world(world)
+    world
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -441,7 +439,7 @@ pub(crate) fn settle_collision(world: &mut World) {
     let anim_span = perf::span_handle!("script_settle_animation", "iw4l.sim").enter();
     super::animations::settle_actor_trees(world);
     drop(anim_span);
-    let revision = FrameWorld::from_world(world).collision_revision();
+    let revision = world.collision_revision();
     let (changes, turrets, symbols) = {
         let runtime = &mut world.round_script;
         runtime.collision_settlement.checks += 1;
@@ -474,9 +472,8 @@ pub(crate) fn settle_collision(world: &mut World) {
     };
     placements.sort();
     let model_span = perf::span_handle!("script_settle_models", "iw4l.sim").enter();
-    let mut frame = FrameWorld::from_world(world);
     for want in &wanted {
-        present_model(&mut frame, want);
+        present_model(world, want);
     }
     drop(model_span);
     let placement_span = perf::span_handle!("script_settle_placements", "iw4l.sim").enter();
@@ -484,8 +481,7 @@ pub(crate) fn settle_collision(world: &mut World) {
         .iter()
         .map(|(_, presence, rotations)| (*presence, rotations.clone()))
         .collect();
-    let mut frame = FrameWorld::from_world(world);
-    let content = frame.content();
+    let content = world.content();
     let place = |row: &mut EntityCollisionCapabilities, placement: &CollisionPlacement| {
         let &CollisionPlacement {
             origin,
@@ -538,12 +534,12 @@ pub(crate) fn settle_collision(world: &mut World) {
     };
     if incremental {
         for (presence, placement) in placements.iter() {
-            for row in frame.collision_owners_mut(presence) {
+            for row in world.collision_owners_mut(presence) {
                 place(row, placement);
             }
         }
     } else {
-        for row in frame.entity_collision_capabilities_mut() {
+        for row in world.entity_collision_capabilities_mut() {
             if let Some(placement) = row.owner.script_model().and_then(|id| placements.get(id)) {
                 place(row, placement);
             }
@@ -560,16 +556,16 @@ pub(crate) fn settle_collision(world: &mut World) {
     };
     if incremental {
         for (presence, _) in placements.iter() {
-            for row in frame.collision_owners_mut(presence) {
+            for row in world.collision_owners_mut(presence) {
                 materialize(row);
             }
         }
     } else {
-        for row in frame.entity_collision_capabilities_mut() {
+        for row in world.entity_collision_capabilities_mut() {
             materialize(row);
         }
     }
-    let revision = frame.collision_revision();
+    let revision = world.collision_revision();
     let runtime = &mut world.round_script;
     if incremental {
         let cache = &mut runtime.collision_settlement;
@@ -807,9 +803,8 @@ fn publish_killcam_cameras(world: &mut World) {
             Some((entity.number, mode))
         })
         .collect();
-    let mut frame = FrameWorld::from_world(world);
     for (number, mode) in cameras {
-        if let Some(mover) = frame.script_mover_mut_by_number(number) {
+        if let Some(mover) = world.script_mover_mut_by_number(number) {
             mover.killcam_camera = mode;
         }
     }
@@ -822,9 +817,9 @@ fn present(world: &mut World, now: i32) {
     if retired.is_empty() && wanted.is_empty() {
         return;
     }
-    let mut frame = FrameWorld::from_world(world);
+    let frame = &mut *world;
     let movers: BTreeMap<ScriptModelId, ScriptMoverGentity> =
-        crate::frame::collect_script_movers(frame.world())
+        crate::frame::collect_script_movers(frame)
             .into_iter()
             .map(|mover| (mover.id, mover))
             .collect();
@@ -844,11 +839,7 @@ fn present(world: &mut World, now: i32) {
         let Some(mover) = movers.get(&want.presence) else {
             continue;
         };
-        let first = frame
-            .world()
-            .round_script.shown
-            .get(&want.object)
-            .cloned();
+        let first = frame.round_script.shown.get(&want.object).cloned();
         let number = first.is_none().then_some(mover.state.number);
         let shown = first.unwrap_or_else(|| Shown {
             origin: mover.state.tr_base,
@@ -903,7 +894,7 @@ fn present(world: &mut World, now: i32) {
         }
         let reshaped = want.model != shown.model || want.attachments != shown.attachments;
         if reshaped || want.anim_op.is_some() {
-            present_model(&mut frame, &want);
+            present_model(frame, &want);
         }
         updates.push((
             want.object,
@@ -925,7 +916,7 @@ fn present(world: &mut World, now: i32) {
             },
         ));
     }
-    let movers = crate::frame::collect_script_movers(frame.world());
+    let movers = crate::frame::collect_script_movers(frame);
     let content = frame.content();
     crate::presence::follow_movers(
         frame.entity_collision_capabilities_mut(),
@@ -950,10 +941,7 @@ fn with_tag_dobj<T>(
     object: u64,
     read: impl FnOnce(&AuthorityDObjState) -> Option<T>,
 ) -> Option<T> {
-    if world
-        .round_script.player_client(object)
-        .is_none()
-    {
+    if world.round_script.player_client(object).is_none() {
         settle_collision(world);
     }
     with_tag_dobj_settled(world, object, read)
@@ -974,12 +962,8 @@ fn with_tag_dobj_settled<T>(
         }
         return read(slot.appearance.as_ref()?.dobj.as_ref()?);
     }
-    let presence = world
-        .round_script.entities
-        .get(&object)?
-        .presence?;
-    let frame = FrameWorld::from_world(world);
-    if let Some(dobj) = frame
+    let presence = world.round_script.entities.get(&object)?.presence?;
+    if let Some(dobj) = world
         .entity_collision_capabilities()
         .iter()
         .find(|row| row.owner.script_model() == Some(presence))?
@@ -996,12 +980,8 @@ fn with_tag_dobj_settled<T>(
             vector(runtime, object, "angles"),
         )
     };
-    let capability = FrameWorld::from_world(world)
-        .model_capability(&model)
-        .flatten()?;
-    let pose = FrameWorld::from_world(world)
-        .content()
-        .simulation_model_transform(origin, angles)?;
+    let capability = world.model_capability(&model).flatten()?;
+    let pose = world.content().simulation_model_transform(origin, angles)?;
     read(&AuthorityDObjState::new_dirty(
         model.to_string(),
         Some(capability),
@@ -1027,10 +1007,7 @@ pub(crate) fn tag_world(
     object: u64,
     tag: &str,
 ) -> Option<([f32; 3], [[f32; 3]; 3])> {
-    if world
-        .round_script.player_client(object)
-        .is_none()
-    {
+    if world.round_script.player_client(object).is_none() {
         settle_collision(world);
     }
     tag_world_settled(world, object, tag)
@@ -1051,7 +1028,7 @@ pub(crate) fn tag_world_settled(
             .then(|| vector(runtime, object, "origin"))
     };
     if let Some(origin) = simulation_origin {
-        let content = FrameWorld::from_world(world).content();
+        let content = world.content();
         let owner = if content.atlas().is_some() {
             asset_core::world_frame::SimPoint::from_slab(origin).world()
         } else {
@@ -1294,7 +1271,7 @@ fn collect_wanted(
     wanted
 }
 
-fn present_model(frame: &mut FrameWorld, want: &Wanted) {
+fn present_model(frame: &mut World, want: &Wanted) {
     let model_pose = frame
         .content()
         .simulation_model_transform(want.origin, want.angles);
@@ -1390,7 +1367,6 @@ fn publish_loop_sounds(world: &mut World) {
             placed.push((owner, alias, origin, number, gain));
         }
     }
-    let mut frame = FrameWorld::from_world(world);
     let rows = placed
         .into_iter()
         .map(
@@ -1398,12 +1374,12 @@ fn publish_loop_sounds(world: &mut World) {
                 snd_ent,
                 gain,
                 owner,
-                alias_index: frame.sound_alias_index(&alias),
+                alias_index: world.sound_alias_index(&alias),
                 origin,
             },
         )
         .collect();
-    frame.world_objects_mut().set_destructible_loop_sounds(rows);
+    world.world_objects_mut().set_destructible_loop_sounds(rows);
 }
 
 impl RoundScript {

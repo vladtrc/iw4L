@@ -191,7 +191,11 @@ pub(crate) fn update_blood_overlay(
         started: &frame.life_started,
         started_cursor: &mut hud.blood_life_cursor,
     };
-    overlay.begin_frame(presentation.client_id().0, frame.view_subject, &net.frame_clock);
+    overlay.begin_frame(
+        presentation.client_id().0,
+        frame.view_subject,
+        &net.frame_clock,
+    );
     let in_game = matches!(frame.screen, AppScreen::InGame);
     let Some(ps) = presentation.player() else {
         overlay.reset_intensity();

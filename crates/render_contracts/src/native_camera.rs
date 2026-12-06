@@ -1,7 +1,7 @@
 use crate::camera_state::{Camera, CameraOutputMode, ClearColorConfig, NormalizedRenderTarget};
+use frame::{pose::WorldPose, window::NativeWindowId};
 use glam::{Mat4, UVec2, UVec4};
 use gpu_core::{present::SourceColour, wgpu};
-use runtime_contracts::{pose::WorldPose, window::NativeWindowId};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum NativeMsaa {
@@ -115,18 +115,17 @@ pub struct NativeViewId(pub u64);
 
 pub type NativeFrameViews = std::collections::BTreeMap<NativeViewId, FrameCamera>;
 
-/// A scheduled view is a plain record. The host supplies a deterministic tie
-/// breaker for identifiers, rather than depending on any entity store.
-pub struct OrderedCamera<Id> {
-    pub id: Id,
+/// A scheduled view is a plain record, ordered deterministically by view ID.
+pub struct OrderedCamera {
+    pub id: NativeViewId,
     pub order: isize,
     pub target: Option<NormalizedRenderTarget>,
     pub output_mode: CameraOutputMode,
     pub target_index: usize,
 }
 
-pub fn order_cameras<Id>(cameras: &mut [OrderedCamera<Id>], tie_break: impl Fn(&Id) -> u64) {
-    cameras.sort_by_key(|camera| (camera.order, camera.target, tie_break(&camera.id)));
+pub fn order_cameras(cameras: &mut [OrderedCamera]) {
+    cameras.sort_by_key(|camera| (camera.order, camera.target, camera.id));
     let mut counts = std::collections::HashMap::new();
     for camera in cameras {
         camera.target_index = camera.target.map_or(0, |target| {
@@ -149,11 +148,7 @@ pub struct FrameCamera {
     pub depth: Option<crate::scene_depth::SceneDepthTexture>,
 }
 
-pub fn order_frame_cameras<Id: Copy + Ord>(
-    views: &mut std::collections::BTreeMap<Id, FrameCamera>,
-    sorted: &mut Vec<OrderedCamera<Id>>,
-    tie_break: impl Fn(&Id) -> u64,
-) {
+pub fn order_frame_cameras(views: &mut NativeFrameViews, sorted: &mut Vec<OrderedCamera>) {
     sorted.clear();
     sorted.extend(views.iter().map(|(&id, view)| OrderedCamera {
         id,
@@ -162,7 +157,7 @@ pub fn order_frame_cameras<Id: Copy + Ord>(
         output_mode: view.camera.output_mode,
         target_index: 0,
     }));
-    order_cameras(sorted, tie_break);
+    order_cameras(sorted);
     for view in sorted {
         views
             .get_mut(&view.id)

@@ -65,7 +65,6 @@ pub struct ConsoleDomain {
     pub(crate) pad_layout_seen: Option<u8>,
 
     // Journal cursors
-    pub(crate) chat_svc_cursor: JournalCursor,
     pub(crate) campaign_level_cursor: JournalCursor,
     pub(crate) cinematic_approved_cursor: JournalCursor,
     pub(crate) saved_position_life_cursor: JournalCursor,
@@ -134,7 +133,6 @@ impl ConsoleDomain {
             physical_input: PhysicalInputState::default(),
             mark_sequence: 0,
             pad_layout_seen: None,
-            chat_svc_cursor: JournalCursor::default(),
             campaign_level_cursor: JournalCursor::default(),
             cinematic_approved_cursor: JournalCursor::default(),
             saved_position_life_cursor: JournalCursor::default(),

@@ -200,14 +200,12 @@ fn emit_local_rigid_shadow_flush(
     let indices = source_indices
         .get(start..end)
         .ok_or_else(|| format!("{family}DynamicIndexSourceMissing"))?;
-    let (epoch, append) = stream
-        .append_indices(indices)
-        .map_err(|refuse| match refuse {
-            ModelIndexRingCopyRefuse::SourceMissing => {
-                format!("{family}DynamicIndexSourceMissing")
-            }
-            ModelIndexRingCopyRefuse::ExceedsCapacity => format!("{family}RingExceedsCapacity"),
-        })?;
+    let (epoch, append) =
+        stream
+            .append_indices(indices)
+            .map_err(|ModelIndexRingCopyRefuse::ExceedsCapacity| {
+                format!("{family}RingExceedsCapacity")
+            })?;
     Ok((epoch, append.base_index, hit_count))
 }
 
@@ -595,9 +593,11 @@ impl ResidentSunCommands {
             for site in &slot.sites {
                 let rows: &[[u32; 4]] = match site.index {
                     crate::drawsurf::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0 => &placement_wvp[..],
-                    render_backend::overlay::CODE_TRANSPOSE_PROJECTION => &projection,
-                    render_backend::overlay::CODE_TRANSPOSE_VIEW_PROJECTION => &view_projection,
-                    render_backend::overlay::CODE_TRANSPOSE_WORLD0 => &world,
+                    crate::drawsurf::backend::overlay::CODE_TRANSPOSE_PROJECTION => &projection,
+                    crate::drawsurf::backend::overlay::CODE_TRANSPOSE_VIEW_PROJECTION => {
+                        &view_projection
+                    }
+                    crate::drawsurf::backend::overlay::CODE_TRANSPOSE_WORLD0 => &world,
                     crate::drawsurf::CODE_SHADOWMAP_POLYGON_OFFSET => &polygon_offset,
                     _ => continue,
                 };
@@ -626,9 +626,9 @@ fn sun_code_sites(
     for lane in &code.lanes {
         let available_rows = match lane.index {
             crate::drawsurf::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0
-            | render_backend::overlay::CODE_TRANSPOSE_PROJECTION
-            | render_backend::overlay::CODE_TRANSPOSE_VIEW_PROJECTION
-            | render_backend::overlay::CODE_TRANSPOSE_WORLD0 => 4usize,
+            | crate::drawsurf::backend::overlay::CODE_TRANSPOSE_PROJECTION
+            | crate::drawsurf::backend::overlay::CODE_TRANSPOSE_VIEW_PROJECTION
+            | crate::drawsurf::backend::overlay::CODE_TRANSPOSE_WORLD0 => 4usize,
             crate::drawsurf::CODE_SHADOWMAP_POLYGON_OFFSET => 1usize,
             _ => continue,
         };
@@ -749,7 +749,7 @@ fn shadowmap_spot_overlay(
             crate::drawsurf::CODE_TRANSPOSE_WORLD_VIEW_PROJECTION0 => {
                 Some(spot_overlay_lane(lane, wvp.clone()))
             }
-            render_backend::overlay::CODE_TRANSPOSE_PROJECTION => {
+            crate::drawsurf::backend::overlay::CODE_TRANSPOSE_PROJECTION => {
                 Some(spot_overlay_lane(lane, projection.clone()))
             }
             _ => None,
@@ -902,6 +902,7 @@ struct PreparedSpotSlot {
     xmodel_index_epochs: Vec<Buffer>,
     draw_range: std::ops::Range<usize>,
     content: Option<SpotShadowContent>,
+    cached_hit: bool,
 }
 
 #[derive(Default)]
@@ -915,6 +916,7 @@ struct PreparedSpotWork {
 }
 
 struct SpotShadowContent {
+    input_hash: u64,
     light: u8,
     target: TextureView,
     viewport: render_frame::SunShadowViewport,
@@ -1111,13 +1113,29 @@ pub(super) struct ShadowLane<'a> {
     pub scratch: &'a mut ShadowSubmitScratch,
 }
 
-impl ShadowLane<'_> {
+type SharedShadowTextures = std::sync::RwLock<super::ShadowTextureState>;
+
+struct ShadowPrepareInput<'a> {
+    geometry: &'a ExactColourGeometry,
+    pipeline: &'a ExactColourPipeline,
+    registry: &'a ExactPipelineRegistry,
+    device: &'a NativeDevice,
+    queue: &'a NativeQueue,
+    uploaded: &'a RuntimeUploadedImageRegistry,
+    textures: &'a SharedShadowTextures,
+    skinned: &'a std::sync::Mutex<smodel_skinned::SmodelSkinnedTess>,
+}
+
+impl ShadowPrepareInput<'_> {
     fn prepare_shadowmap_spot(
-        &mut self,
+        &self,
         products: &ExtractedRenderFrameProducts,
         extracted: ExtractedColourRefs<'_>,
         sampler_table: &SamplerTable,
         shadow_exec: &mut ShadowExecScratch,
+        shadow_arena: &mut ShadowmapSpotArena,
+        shadowmap: &mut ShadowmapSpotGpu,
+        spot_cache: &[SpotShadowContent],
     ) -> PreparedSpotWork {
         let geometry = self.geometry;
         let pipeline_res = self.pipeline;
@@ -1125,11 +1143,6 @@ impl ShadowLane<'_> {
         let device = self.device;
         let queue = self.queue;
         let uploaded = self.uploaded;
-        let binding_cache = &mut *self.binding_cache;
-        let texture_table: &mut ExactTextureTable = &mut *self.shadow_table;
-        let shadow_arena = &mut *self.spot_arena;
-        let shadowmap = &mut *self.spotmap;
-        let skinned_tess = &mut self.scratch.skinned_tess;
 
         let ShadowExecScratch {
             executor: shadow_exec_executor,
@@ -1171,14 +1184,13 @@ impl ShadowLane<'_> {
             spot_shadow_select: None,
             sampler_table,
             textures: PrepareTextureTables::Shadow {
-                slots: &mut binding_cache.textures,
-                table: texture_table,
+                shared: self.textures,
             },
             arena: None,
             run_pack: RunPackCache::default(),
             cost: PrepareCost::default(),
-            skinned_tess: Some(skinned_tess),
-            skinned_shared: None,
+            skinned_tess: None,
+            skinned_shared: Some(self.skinned),
         };
         let target = ExactPrepareTarget {
             color: SHADOWMAP_SPOT_COLOR_FORMAT,
@@ -1233,6 +1245,80 @@ impl ShadowLane<'_> {
             } else {
                 work
             };
+            let input_hash = {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                emitted.light_index.hash(&mut h);
+                emitted.slot_index.hash(&mut h);
+                [
+                    envelope.viewport.x,
+                    envelope.viewport.y,
+                    envelope.viewport.width,
+                    envelope.viewport.height,
+                ]
+                .hash(&mut h);
+                for f in view_parms.origin {
+                    f.to_bits().hash(&mut h);
+                }
+                for f in view_parms.view_projection {
+                    f.to_bits().hash(&mut h);
+                }
+                extracted.frame.generation.get().hash(&mut h);
+                Arc::as_ptr(&extracted.world.static_geometry).hash(&mut h);
+                extracted.world.smc_revision.hash(&mut h);
+                extracted.world.smodel_index_layout_revision.hash(&mut h);
+                uploaded.views_revision().hash(&mut h);
+                uploaded.replaced_revision().hash(&mut h);
+                spot.code_sampler_mask.hash(&mut h);
+                spot.ordered_draws.len().hash(&mut h);
+                work.world_flushes.len().hash(&mut h);
+                work.xmodel_flushes.len().hash(&mut h);
+                work.smodel_flushes.len().hash(&mut h);
+                work.smodel_skinned_flushes.len().hash(&mut h);
+                slot.packed.world_draw_indices.hash(&mut h);
+                slot.packed.smodel_draw_indices.hash(&mut h);
+                slot.packed.smodel_skinned_draw_indices.hash(&mut h);
+                slot.packed.xmodel_draw_indices.hash(&mut h);
+                if !work.xmodel_flushes.is_empty() {
+                    extracted.frame.xmodel_revision.hash(&mut h);
+                    extracted.frame.xmodel_topology_revision.hash(&mut h);
+                    extracted.frame.skin_refused.hash(&mut h);
+                    extracted.frame.skin_jobs.len().hash(&mut h);
+                }
+                h.finish()
+            };
+            let fast_cached = spot.code_sampler_mask == 0
+                && work.xmodel_flushes.is_empty()
+                && spot_cache.iter().any(|entry| {
+                    entry.input_hash == input_hash
+                        && entry.light == emitted.light_index
+                        && entry.target == color_view
+                        && entry.generation == extracted.frame.generation
+                        && [
+                            entry.viewport.x,
+                            entry.viewport.y,
+                            entry.viewport.width,
+                            entry.viewport.height,
+                        ] == [
+                            envelope.viewport.x,
+                            envelope.viewport.y,
+                            envelope.viewport.width,
+                            envelope.viewport.height,
+                        ]
+                });
+            if fast_cached {
+                prepared_slots.push(PreparedSpotSlot {
+                    content: None,
+                    cached_hit: true,
+                    envelope,
+                    color_view,
+                    depth_view,
+                    smodel_index_epochs: Vec::new(),
+                    xmodel_index_epochs: Vec::new(),
+                    draw_range: 0..0,
+                });
+                continue;
+            }
             for flush in &work.world_flushes {
                 let (start, count) = prim_args_u32_index_span(prim_args_from_world_flush(*flush));
                 let Some((start, count)) =
@@ -1478,6 +1564,7 @@ impl ShadowLane<'_> {
                         && !draw.after_scene_resolve
                 }))
             .then(|| SpotShadowContent {
+                input_hash,
                 light: emitted.light_index,
                 target: color_view.clone(),
                 viewport: envelope.viewport,
@@ -1509,6 +1596,7 @@ impl ShadowLane<'_> {
             });
             prepared_slots.push(PreparedSpotSlot {
                 content,
+                cached_hit: false,
                 envelope,
                 color_view,
                 depth_view,
@@ -1543,11 +1631,14 @@ impl ShadowLane<'_> {
     }
 
     fn prepare_shadowmap_sun(
-        &mut self,
+        &self,
         products: &ExtractedRenderFrameProducts,
         extracted: ExtractedColourRefs<'_>,
         sampler_table: &SamplerTable,
         shadow_exec: &mut ShadowExecScratch,
+        shadow_arena: &mut ShadowmapSunArena,
+        shadowmap: &mut ShadowmapSunGpu,
+        static_draws: &mut ResidentShadowStaticDraws,
     ) -> PreparedSunWork {
         let geometry = self.geometry;
         let pipeline_res = self.pipeline;
@@ -1555,21 +1646,12 @@ impl ShadowLane<'_> {
         let device = self.device;
         let queue = self.queue;
         let uploaded = self.uploaded;
-        let binding_cache = &mut *self.binding_cache;
-        let texture_table: &mut ExactTextureTable = &mut *self.shadow_table;
-        let shadow_arena = &mut *self.shadow_arena;
-        let shadowmap = &mut *self.shadowmap;
-        let static_draws = &mut *self.static_draws;
-        let skinned_tess = &mut self.scratch.skinned_tess;
 
         let sun = products.0.product(FrameProductKind::SunShadow);
         if sun.ordered_draws.is_empty() {
             return PreparedSunWork::done(SunShadowSubmit::default());
         }
-        let (color_view, resized) = ensure_shadowmap_sun_target(shadowmap, device);
-        if resized {
-            binding_cache.textures.clear();
-        }
+        let (color_view, _) = ensure_shadowmap_sun_target(shadowmap, device);
         let Some(color_view) = color_view else {
             return PreparedSunWork::done(SunShadowSubmit::refused("ShadowmapSunTargetMissing"));
         };
@@ -1622,14 +1704,13 @@ impl ShadowLane<'_> {
             spot_shadow_select: None,
             sampler_table,
             textures: PrepareTextureTables::Shadow {
-                slots: &mut binding_cache.textures,
-                table: texture_table,
+                shared: self.textures,
             },
             arena: None,
             run_pack: RunPackCache::default(),
             cost: PrepareCost::default(),
-            skinned_tess: Some(skinned_tess),
-            skinned_shared: None,
+            skinned_tess: None,
+            skinned_shared: Some(self.skinned),
         };
         let mut miss = 0u32;
         let mut miss_rows = BTreeMap::<String, u32>::new();
@@ -2101,7 +2182,7 @@ impl ShadowLane<'_> {
     }
 }
 
-pub(super) fn prepare_shadow_passes(mut lane: ShadowLane<'_>) {
+pub(super) fn prepare_shadow_passes(lane: ShadowLane<'_>) {
     let _span = perf::span!("prepare_shadow", "iw4l.render");
     if !lane.installed_ready {
         return;
@@ -2112,16 +2193,64 @@ pub(super) fn prepare_shadow_passes(mut lane: ShadowLane<'_>) {
     };
     let extracted = ExtractedColourRefs::new(frame);
     let products = &extracted.frame.frame_products;
-    let mut sun_exec = std::mem::take(&mut lane.scratch.sun_exec);
-    let mut spot_exec = std::mem::take(&mut lane.scratch.spot_exec);
-    let sun_prepared =
-        lane.prepare_shadowmap_sun(products, extracted, sampler_table, &mut sun_exec);
-    let spot_prepared =
-        lane.prepare_shadowmap_spot(products, extracted, sampler_table, &mut spot_exec);
-    lane.scratch.sun_prepared = sun_prepared;
-    lane.scratch.spot_prepared = spot_prepared;
-    lane.scratch.sun_exec = sun_exec;
-    lane.scratch.spot_exec = spot_exec;
+    // Invalidate old views before either task can populate the shared cache.
+    if !products
+        .0
+        .product(FrameProductKind::SunShadow)
+        .ordered_draws
+        .is_empty()
+    {
+        let (_, resized) = ensure_shadowmap_sun_target(lane.shadowmap, lane.device);
+        if resized {
+            lane.binding_cache.textures.clear();
+        }
+    }
+    let textures = std::sync::RwLock::new(super::ShadowTextureState {
+        slots: std::mem::take(&mut lane.binding_cache.textures),
+        table: std::mem::take(&mut lane.shadow_table.0),
+    });
+    let skinned = std::sync::Mutex::new(std::mem::take(&mut lane.scratch.skinned_tess));
+    let input = ShadowPrepareInput {
+        geometry: lane.geometry,
+        pipeline: lane.pipeline,
+        registry: lane.registry,
+        device: lane.device,
+        queue: lane.queue,
+        uploaded: lane.uploaded,
+        textures: &textures,
+        skinned: &skinned,
+    };
+    let scratch = &mut *lane.scratch;
+    frame::workers::compute_pool().in_place_scope(|scope| {
+        scope.spawn(|_| {
+            scratch.sun_prepared = input.prepare_shadowmap_sun(
+                products,
+                extracted,
+                sampler_table,
+                &mut scratch.sun_exec,
+                lane.shadow_arena,
+                lane.shadowmap,
+                lane.static_draws,
+            );
+        });
+        scratch.spot_prepared = input.prepare_shadowmap_spot(
+            products,
+            extracted,
+            sampler_table,
+            &mut scratch.spot_exec,
+            lane.spot_arena,
+            lane.spotmap,
+            &scratch.spot_cache,
+        );
+    });
+    let textures = textures
+        .into_inner()
+        .expect("shadow texture tables are never poisoned");
+    lane.binding_cache.textures = textures.slots;
+    lane.shadow_table.0 = textures.table;
+    scratch.skinned_tess = skinned
+        .into_inner()
+        .expect("skinned static model cache is never poisoned");
 }
 
 impl ShadowmapSunArena {
@@ -2209,10 +2338,11 @@ impl ShadowRecorder<'_> {
                     .any(|slot| slot.color_view == entry.target)
         });
         for slot in &mut work.prepared_slots {
-            if slot
-                .content
-                .as_ref()
-                .is_some_and(|content| cache.iter().any(|entry| entry.same(content)))
+            if slot.cached_hit
+                || slot
+                    .content
+                    .as_ref()
+                    .is_some_and(|content| cache.iter().any(|entry| entry.same(content)))
             {
                 cache_hits += 1;
                 continue;

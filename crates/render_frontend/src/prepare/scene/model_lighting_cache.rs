@@ -8,7 +8,7 @@ use lighting_iw4::{
     lighting_query_box_half, model_lighting_cache_free_bits_words, toggle_dyn_model_lighting_frame,
 };
 
-use crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas;
+use crate::prepare::scene::WorldModelLightingAtlas;
 use crate::prepare::scene::world::WorldScene;
 
 pub use render_scene::{
@@ -588,10 +588,10 @@ fn drain_model_lighting_requests(
         .filter(|owner| matches!(owner, ModelLightingOwner::Glass(_)))
         .collect();
     let scene_atlas = scene.and_then(|scene| {
-        Some(WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue {
+        Some(WorldModelLightingAtlas {
             image: scene.model_lighting_image.clone()?,
             dims: scene.model_lighting_dims?,
-        }))
+        })
     });
     let atlas = atlas.or(scene_atlas.as_ref());
     let (Some(cache), Some(atlas)) = (cache, atlas) else {
@@ -609,8 +609,7 @@ fn drain_model_lighting_requests(
             resolved.remove(request.owner);
         }
         resolved.get_or_insert_with(request.owner, || {
-            let handle =
-                cache.alloc_sample_at(request, atlas, scene, tile_writes, moving_glass);
+            let handle = cache.alloc_sample_at(request, atlas, scene, tile_writes, moving_glass);
             if handle == 0 {
                 if request.owner == ModelLightingOwner::Eye {
                     cache.handle = 0;

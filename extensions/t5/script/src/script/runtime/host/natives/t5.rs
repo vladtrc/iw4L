@@ -1,6 +1,5 @@
-use sim::SimWorld as World;
 use sim::ClientId;
-use sim::frame::FrameWorld;
+use sim::SimWorld as World;
 use sim::script::Namespace::{Function, Method};
 use sim::script::host::args::{arg, float, int, kind, optional, string, vector};
 use sim::script::host::arrays::{array_values, new_array};
@@ -72,9 +71,7 @@ const STATS_CLASSES: usize = 11;
 const STATS_SLOT: usize = 13;
 
 fn t5(world: &mut World) -> &mut T5State {
-    world
-        .round_script.extensions
-        .state_mut::<T5State>()
+    world.round_script.extensions.state_mut::<T5State>()
 }
 
 fn now_ms(world: &World) -> i64 {
@@ -190,7 +187,8 @@ fn timeout(world: &World, args: &[Value], index: usize) -> Result<Option<i64>, S
 fn settle_influencers(world: &mut World) {
     let now = now_ms(world);
     let owners: Vec<(i32, u64)> = world
-        .round_script.extensions
+        .round_script
+        .extensions
         .state::<T5State>()
         .influencers
         .iter()
@@ -234,9 +232,7 @@ fn sorted_spawn_points(
         let origin = origin_of(world, &point);
         let yaw = vector_field(world, &point, "angles")[1].to_radians();
         let forward = [yaw.cos(), yaw.sin(), 0.0];
-        let state = world
-            .round_script.extensions
-            .state::<T5State>();
+        let state = world.round_script.extensions.state::<T5State>();
         let mut score: f32 = state
             .influencers
             .values()
@@ -267,7 +263,8 @@ fn sorted_spawn_points(
 
 fn players_on(world: &mut World, team: &str, except: Option<u32>) -> Vec<u32> {
     let clients: Vec<(u32, u64)> = world
-        .round_script.players
+        .round_script
+        .players
         .iter()
         .filter(|(c, slot)| &*slot.sessionstate == "playing" && Some(**c) != except)
         .map(|(c, slot)| (*c, slot.object))
@@ -284,8 +281,7 @@ fn players_on(world: &mut World, team: &str, except: Option<u32>) -> Vec<u32> {
 }
 
 fn eye(world: &mut World, client: u32) -> Option<[f32; 3]> {
-    let frame = FrameWorld::from_world(world);
-    let ps = frame.player(ClientId(client))?;
+    let ps = world.player(ClientId(client))?;
     (ps.health > 0).then(|| {
         [
             ps.origin[0],
@@ -332,9 +328,7 @@ fn do_damage(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Valu
         .unwrap_or("MOD_UNKNOWN");
     let flags = optional(args, 6, int)?.unwrap_or(0);
     let weapon = match optional(args, 7, string)? {
-        Some(name) if name != "none" => {
-            sim::script_player::weapon_named(&FrameWorld::from_world(world), &name)?
-        }
+        Some(name) if name != "none" => sim::script_player::weapon_named(&world, &name)?,
         _ => 0,
     };
     let hitloc = if on_head {
@@ -345,21 +339,19 @@ fn do_damage(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Valu
     } else {
         0
     };
-    world
-        .round_script.hits
-        .push(sim::script::ScriptHit {
-            attacker_entity: None,
-            piece: None,
-            target,
-            amount,
-            origin,
-            attacker,
-            inflictor,
-            means,
-            weapon,
-            flags,
-            hitloc,
-        });
+    world.round_script.hits.push(sim::script::ScriptHit {
+        attacker_entity: None,
+        piece: None,
+        target,
+        amount,
+        origin,
+        attacker,
+        inflictor,
+        means,
+        weapon,
+        flags,
+        hitloc,
+    });
     Ok(Value::Undefined)
 }
 
@@ -369,7 +361,7 @@ fn player_id(world: &World, receiver: &Value) -> Result<u32, String> {
 
 fn weapon_state(world: &mut World, receiver: &Value) -> Result<Option<WeaponState>, String> {
     let id = ClientId(player_id(world, receiver)?);
-    Ok(FrameWorld::from_world(world)
+    Ok(world
         .player(id)
         .and_then(|ps| WeaponState::from_i32(ps.weaponstate_primary).ok()))
 }
@@ -432,11 +424,10 @@ fn profile_item(world: &mut World, client: u32, class: &str, slot: &str) -> i32 
         let weapon =
             sim::script::host::players::stand_in_for(world, index, weapon).unwrap_or(weapon);
         let (reference, attachments) = {
-            let frame = FrameWorld::from_world(world);
-            match frame.weapon_setup(weapon) {
+            match world.weapon_setup(weapon) {
                 Some(setup) => (setup.base.clone(), setup.attachments.clone()),
                 None => (
-                    weapon_reference(frame.weapon_script_name(weapon)).to_owned(),
+                    weapon_reference(world.weapon_script_name(weapon)).to_owned(),
                     Vec::new(),
                 ),
             }
@@ -475,7 +466,7 @@ fn profile_item(world: &mut World, client: u32, class: &str, slot: &str) -> i32 
             .map_or(0, |i| i as i32 + 1);
     }
     let name = |world: &mut World, weapon: u32| {
-        weapon_reference(FrameWorld::from_world(world).weapon_script_name(weapon)).to_owned()
+        weapon_reference(world.weapon_script_name(weapon)).to_owned()
     };
     match slot {
         "body" => stats_number(world, "standard_mp"),
@@ -509,11 +500,10 @@ fn weapon_facts(world: &mut World, name: &str) -> Result<weapon_iw4::WeaponComba
     if name == "none" || name.is_empty() {
         return Ok(Default::default());
     }
-    let frame = FrameWorld::from_world(world);
-    let index = frame
+    let index = world
         .weapon_index_by_script_name(name)
         .ok_or_else(|| format!("unknown weapon '{name}'"))?;
-    Ok(frame
+    Ok(world
         .weapon_combat_row(index)
         .unwrap_or_else(weapon_iw4::WeaponCombatFacts::default))
 }
@@ -555,11 +545,7 @@ fn visibility(
     change: impl FnOnce(&mut sim::script::host::entities::ScriptEntity, u64),
 ) -> Result<Value, String> {
     let id = sim::script::host::natives::engine::entity_id(world, receiver)?;
-    let clients: Vec<u32> = world
-        .round_script.players
-        .keys()
-        .copied()
-        .collect();
+    let clients: Vec<u32> = world.round_script.players.keys().copied().collect();
     let everyone = client_bits(world, clients);
     let runtime = &mut world.round_script;
     change(runtime.entities.get_mut(&id).unwrap(), everyone);
@@ -615,7 +601,8 @@ fn register_script(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "isvehicle", |world, _, args| {
         let vehicle = world
-            .round_script.entity(arg(args, 0)?)
+            .round_script
+            .entity(arg(args, 0)?)
             .is_some_and(|(_, e)| e.kind == EntityKind::Vehicle);
         Ok(Value::Int(vehicle.into()))
     });
@@ -736,7 +723,7 @@ fn register_script(registry: &mut NativeRegistry) {
     registry.register(Function, "getweaponindexfromname", |world, _, args| {
         let name = string(args, 0)?;
         Ok(Value::Int(
-            FrameWorld::from_world(world)
+            world
                 .weapon_index_by_script_name(&name)
                 .map_or(0, |i| i as i32),
         ))
@@ -778,12 +765,11 @@ fn register_script(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getweaponfusetime", |world, _, args| {
         let name = string(args, 0)?;
-        let frame = FrameWorld::from_world(world);
-        let index = frame
+        let index = world
             .weapon_index_by_script_name(&name)
             .ok_or_else(|| format!("unknown weapon '{name}'"))?;
         Ok(Value::Int(
-            frame
+            world
                 .equipment_facts_for(index)
                 .map_or(0, |e| e.fuse_time_ms),
         ))
@@ -807,12 +793,12 @@ fn register_script(registry: &mut NativeRegistry) {
         ($($name:literal => $field:ident),* $(,)?) => {$(
             registry.register(Function, $name, |world, _, args| {
                 let weapon = match arg(args, 0)? {
-                    Value::String(name) => FrameWorld::from_world(world)
+                    Value::String(name) => world
                         .weapon_index_by_script_name(name)
                         .ok_or_else(|| format!("unknown weapon '{name}'"))?,
                     _ => int(args, 0)? as u32,
                 };
-                let alias = FrameWorld::from_world(world)
+                let alias = world
                     .weapon_script_sounds(weapon)
                     .and_then(|sounds| sounds.$field.clone());
                 Ok(alias.map_or(Value::Undefined, |alias| Value::String(alias.into())))
@@ -889,7 +875,8 @@ fn register_script(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getdroppedweapons", |world, _, _| {
         let items: Vec<Value> = world
-            .round_script.entities
+            .round_script
+            .entities
             .iter()
             .filter(|(_, e)| matches!(e.kind, EntityKind::Item(_)))
             .map(|(id, _)| Value::Object(*id))
@@ -1076,41 +1063,33 @@ fn register_player(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "isswitchingweapons", |world, receiver, _| {
         let id = ClientId(player_id(world, receiver)?);
-        let state = FrameWorld::from_world(world)
-            .player(id)
-            .map_or(0, |ps| ps.weaponstate_primary);
+        let state = world.player(id).map_or(0, |ps| ps.weaponstate_primary);
         Ok(Value::Int(
             sim::script::host::weapons::is_changing_weapon(state).into(),
         ))
     });
     registry.register(Method, "getcurrentoffhand", |world, receiver, _| {
         let id = ClientId(player_id(world, receiver)?);
-        let frame = FrameWorld::from_world(world);
-        let weapon = frame
+        let weapon = world
             .player(id)
             .map_or(0, |ps| ps.offhand_primary.max(0) as u32);
         let name = if weapon == 0 {
             "none".to_owned()
         } else {
-            script_player::weapon_name(&frame, weapon).to_owned()
+            script_player::weapon_name(&world, weapon).to_owned()
         };
         Ok(Value::String(name.into()))
     });
     registry.register(Method, "getweaponslist", |world, receiver, _| {
         let id = ClientId(player_id(world, receiver)?);
-        let held = script_player::weapons(
-            &FrameWorld::from_world(world),
-            id,
-            script_player::WeaponList::All,
-        );
+        let held = script_player::weapons(&world, id, script_player::WeaponList::All);
         let held: Vec<u32> = held
             .into_iter()
             .map(|w| sim::script::host::players::script_weapon(world, id.0, w))
             .collect();
-        let frame = FrameWorld::from_world(world);
         let names: Vec<Value> = held
             .into_iter()
-            .map(|w| Value::String(script_player::weapon_name(&frame, w).into()))
+            .map(|w| Value::String(script_player::weapon_name(&world, w).into()))
             .collect();
         new_array(world, names)
     });
@@ -1118,10 +1097,9 @@ fn register_player(registry: &mut NativeRegistry) {
         let id = ClientId(player_id(world, receiver)?);
         let name = string(args, 0)?;
         let facts = weapon_facts(world, &name)?;
-        let frame = FrameWorld::from_world(world);
-        let weapon = script_player::weapon_named(&frame, &name)?;
-        let held = script_player::ammo_clip(&frame, id, weapon)
-            + script_player::ammo_stock(&frame, id, weapon);
+        let weapon = script_player::weapon_named(&world, &name)?;
+        let held = script_player::ammo_clip(&world, id, weapon)
+            + script_player::ammo_stock(&world, id, weapon);
         let start = (facts.start_ammo + facts.clip_size).max(1);
         Ok(Value::Float(held as f32 / start as f32))
     });
@@ -1129,21 +1107,20 @@ fn register_player(registry: &mut NativeRegistry) {
         let id = ClientId(player_id(world, receiver)?);
         let name = string(args, 0)?;
         let facts = weapon_facts(world, &name)?;
-        let frame = FrameWorld::from_world(world);
-        let Ok(weapon) = script_player::weapon_named(&frame, &name) else {
+        let Ok(weapon) = script_player::weapon_named(&world, &name) else {
             return Ok(Value::Float(1.0));
         };
-        if !script_player::has_weapon(&frame, id, weapon) {
+        if !script_player::has_weapon(&world, id, weapon) {
             return Ok(Value::Float(1.0));
         }
         let (held, max) = if facts.max_ammo > 0 {
             (
-                script_player::ammo_stock(&frame, id, weapon),
+                script_player::ammo_stock(&world, id, weapon),
                 facts.max_ammo,
             )
         } else {
             (
-                script_player::ammo_clip(&frame, id, weapon),
+                script_player::ammo_clip(&world, id, weapon),
                 facts.clip_size,
             )
         };
@@ -1156,7 +1133,7 @@ fn register_player(registry: &mut NativeRegistry) {
     registry.register(Method, "getmovespeedscale", |world, receiver, _| {
         let id = ClientId(player_id(world, receiver)?);
         Ok(Value::Float(
-            FrameWorld::from_world(world)
+            world
                 .player(id)
                 .map_or(1.0, |ps| ps.move_speed_scale_multiplier),
         ))
@@ -1164,7 +1141,8 @@ fn register_player(registry: &mut NativeRegistry) {
     registry.register(Method, "getperks", |world, receiver, _| {
         let client = player_id(world, receiver)?;
         let perks: Vec<Value> = world
-            .round_script.players
+            .round_script
+            .players
             .get(&client)
             .map(|slot| {
                 slot.perks
@@ -1362,9 +1340,7 @@ fn register_entity(registry: &mut NativeRegistry) {
     });
     registry.register(Method, "getgroundent", |world, receiver, _| {
         let id = ClientId(player_id(world, receiver)?);
-        let number = FrameWorld::from_world(world)
-            .player(id)
-            .map_or(-1, |ps| ps.ground_entity_num);
+        let number = world.player(id).map_or(-1, |ps| ps.ground_entity_num);
         let runtime = &world.round_script;
         Ok(runtime
             .entities
@@ -1391,7 +1367,8 @@ fn register_entity(registry: &mut NativeRegistry) {
     registry.register(Method, "clearentityowner", |world, receiver, _| {
         let id = sim::script::host::natives::engine::entity_id(world, receiver)?;
         world
-            .round_script.set_object_field(id, "owner", Value::Undefined);
+            .round_script
+            .set_object_field(id, "owner", Value::Undefined);
         Ok(Value::Undefined)
     });
     macro_rules! entity_accepts {
@@ -1485,11 +1462,7 @@ fn register_platform(registry: &mut NativeRegistry) {
 }
 
 fn presented_team_flag(world: &World, key: &str, team: &str) -> Value {
-    match world
-        .round_script.presented
-        .get(key)
-        .map(Vec::as_slice)
-    {
+    match world.round_script.presented.get(key).map(Vec::as_slice) {
         Some([Value::String(t), value, ..]) if **t == *team => value.clone(),
         _ => Value::Int(0),
     }

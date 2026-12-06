@@ -1,7 +1,4 @@
-use frame::{
-    AppScreen, ClassSelectHandoff, FrameState, MapLoadApproved, MatchKey, RuntimeRole,
-    TeardownReason,
-};
+use frame::{AppScreen, ClassSelectHandoff, FrameState, MatchKey, RuntimeRole, TeardownReason};
 use net::{NetState, PresentedSnapshot};
 
 #[derive(Default, Debug)]
@@ -295,10 +292,7 @@ fn occupy_swap(
         SessionSwapTarget::Menu { leave_session } => {
             stamp_role(frame, RuntimeRole::Listen);
 
-            if *leave_session
-                && bridge.is_some()
-                && net.pending_master_menu_action.0.is_none()
-            {
+            if *leave_session && bridge.is_some() && net.pending_master_menu_action.0.is_none() {
                 net.pending_master_menu_action.0 = Some(net::MasterMenuAction::LeaveLobby);
             }
             Some(SessionSwapResult::Menu)
@@ -313,25 +307,21 @@ fn occupy_swap(
                     RuntimeRole::Listen
                 },
             );
-            frame
-                .map_load_approved
-                .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
-                    match_key: match_key_for_swap(bridge),
-                    zone: zone.clone(),
-                    profile: *profile,
-                }));
+            frame.map_load_approved.write(frame::MapLoadApproved {
+                match_key: match_key_for_swap(bridge),
+                zone: zone.clone(),
+                profile: *profile,
+            });
             pending.phase = SessionSwapPhase::WaitingForInstall;
             None
         }
         SessionSwapTarget::Demo { zone, .. } => {
             stamp_role(frame, RuntimeRole::Replay);
-            frame
-                .map_load_approved
-                .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
-                    match_key: match_key_for_swap(bridge),
-                    zone: zone.clone(),
-                    profile: None,
-                }));
+            frame.map_load_approved.write(frame::MapLoadApproved {
+                match_key: match_key_for_swap(bridge),
+                zone: zone.clone(),
+                profile: None,
+            });
             pending.phase = SessionSwapPhase::WaitingForInstall;
             None
         }
@@ -345,7 +335,7 @@ pub(crate) fn run_session_swap(
 ) {
     let failure = frame
         .map_load_failed
-        .read(&mut session.map_load_failed_cursor)
+        .drain(..)
         .last()
         .filter(|_| session.session_swap_request.can_install())
         .map(|fact| (fact.zone.clone(), fact.error.clone()));
@@ -435,13 +425,8 @@ pub(crate) fn run_session_swap(
     }
 }
 
-pub(crate) fn run_exit_level(frame: &FrameState, session: &mut crate::SessionState) {
-    if frame
-        .exit_level_called
-        .read(&mut session.exit_level_cursor)
-        .next()
-        .is_none()
-    {
+pub(crate) fn run_exit_level(frame: &mut FrameState, session: &mut crate::SessionState) {
+    if frame.exit_level_called.drain(..).next().is_none() {
         return;
     }
     match session.session_swap_request.request_menu() {
@@ -651,8 +636,8 @@ pub(crate) fn run_udp_peer_lobby_return(
     net: &NetState,
     session: &mut crate::SessionState,
 ) {
-    let master_joined = joined_in_match(net.master_bridge.as_ref().map(|b| b.state()).as_ref())
-        .is_some();
+    let master_joined =
+        joined_in_match(net.master_bridge.as_ref().map(|b| b.state()).as_ref()).is_some();
     let has_world = frame.lifecycle.scope == frame::MatchScope::Live;
     if !udp_peer_exit_applies(frame.role, master_joined, has_world) {
         session.udp_peer_latched = false;

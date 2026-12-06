@@ -102,10 +102,6 @@ impl MatchRng {
         self.draws
     }
 
-    pub fn restore_draws(&mut self, draws: u64) {
-        self.draws = draws;
-    }
-
     pub fn next_u32(&mut self) -> u32 {
         self.draws = self.draws.wrapping_add(1);
 

@@ -77,12 +77,28 @@ impl IwdIndex {
             let mut builds = index_builds()
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(hit) = index_cache()
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&key)
+            {
+                return Ok(Arc::clone(hit));
+            }
             Arc::clone(builds.entry(key.clone()).or_default())
         };
 
         let built = slot
             .get_or_init(|| Self::open_uncached(directory).map(Arc::new))
             .clone();
+        // Publish the index before removing its in-flight slot so concurrent
+        // namespace opens can keep sharing the completed build.
+        let built = built.map(|built| {
+            let mut cache = index_cache()
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            cache.retain(|existing, _| existing.0 != key.0 || existing == &key);
+            Arc::clone(cache.entry(key.clone()).or_insert(built))
+        });
         {
             let mut builds = index_builds()
                 .lock()
@@ -94,14 +110,7 @@ impl IwdIndex {
                 builds.remove(&key);
             }
         }
-        let built = built?;
-        let mut cache = index_cache()
-            .write()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.retain(|existing, _| existing.0 != key.0 || existing == &key);
-        Ok(Arc::clone(
-            cache.entry(key).or_insert_with(|| Arc::clone(&built)),
-        ))
+        built
     }
 
     pub fn is_cached(directory: &Path) -> bool {
@@ -518,13 +527,24 @@ pub fn read_text(path: &Path) -> Result<String, String> {
 }
 
 pub fn inflate_zlib(data: &[u8]) -> Result<Vec<u8>, String> {
-    miniz_oxide::inflate::decompress_to_vec_zlib(data)
-        .map_err(|error| format!("zlib inflate: {error:?}"))
+    let mut decoder = flate2::write::ZlibDecoder::new(Vec::new());
+    std::io::Write::write_all(&mut decoder, data)
+        .map_err(|error| format!("zlib inflate: {error}"))?;
+    decoder
+        .finish()
+        .map_err(|error| format!("zlib inflate: {error}"))
 }
 
 pub fn inflate_deflate(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
-    miniz_oxide::inflate::decompress_to_vec_with_limit(data, limit)
-        .map_err(|error| format!("deflate inflate: {error:?}"))
+    let mut output = Vec::new();
+    flate2::read::DeflateDecoder::new(data)
+        .take((limit as u64).saturating_add(1))
+        .read_to_end(&mut output)
+        .map_err(|error| format!("deflate inflate: {error}"))?;
+    if output.len() > limit {
+        return Err(format!("deflate inflate exceeds {limit} bytes"));
+    }
+    Ok(output)
 }
 
 #[derive(Debug, Default, Clone)]

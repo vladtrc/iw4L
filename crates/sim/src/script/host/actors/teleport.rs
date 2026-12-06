@@ -1,5 +1,4 @@
 use super::*;
-use crate::frame::FrameWorld;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
@@ -85,8 +84,7 @@ fn teleport(
         }
         (number, distance, scripted, linked)
     };
-    let mut frame = FrameWorld::from_world(world);
-    let mover = frame
+    let mover = world
         .script_mover_mut_by_number(number)
         .ok_or("actor presence is missing")?;
     entity_iw4::set_origin(&mut mover.state, origin);

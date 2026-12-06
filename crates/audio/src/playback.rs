@@ -62,7 +62,7 @@ impl MissingAliasGaps {
 
 pub(crate) fn run_playback_effects(
     frame: &mut FrameState,
-    net: &NetState,
+    net: &mut NetState,
     audio: &mut AudioState,
     weapons: Option<&assets::PreparedWeapons>,
     loading: Option<&assets::LoadingScreen>,
@@ -70,6 +70,8 @@ pub(crate) fn run_playback_effects(
     crate::ambient::boot_map_ambient_once(frame, net, audio, loading);
     if frame.role.runs_client() {
         apply_svc_local_sound(net, audio);
+    } else {
+        net.svc_local_sounds.clear();
     }
     crate::shellshock::update_shellshock_tinnitus(frame, net, audio);
     crate::breath::update(frame, net, audio, weapons);
@@ -87,8 +89,8 @@ pub(crate) fn run_playback_effects(
     crate::script_ambient::update_script_ambient(net, audio, loading);
 }
 
-fn apply_svc_local_sound(net: &NetState, audio: &mut AudioState) {
-    for cmd in net.svc_local_sounds.read(&mut audio.svc_local_sound_cursor) {
+fn apply_svc_local_sound(net: &mut NetState, audio: &mut AudioState) {
+    for cmd in net.svc_local_sounds.drain(..) {
         let Some((namespace, alias, music)) = net
             .last_adopted
             .sound_alias_name(cmd.index)
@@ -116,7 +118,7 @@ fn apply_svc_local_sound(net: &NetState, audio: &mut AudioState) {
             ));
         }
         if cmd.stop {
-            audio.alias_commands.write(AliasCommand::Stop {
+            audio.alias_commands.push(AliasCommand::Stop {
                 namespace,
                 alias,
                 snd_ent: Some(SND_ENT_LOCAL),
@@ -130,7 +132,7 @@ fn apply_svc_local_sound(net: &NetState, audio: &mut AudioState) {
                 origin_inches: None,
                 snd_ent: Some(SND_ENT_LOCAL),
             };
-            audio.alias_commands.write(if music {
+            audio.alias_commands.push(if music {
                 AliasCommand::PlayMusic(sound)
             } else {
                 AliasCommand::Play(sound)
@@ -151,11 +153,12 @@ fn sound_entity(number: Option<u32>, local: sim::ClientId) -> Option<u32> {
 
 fn play_alias_messages(net: &NetState, audio: &mut AudioState) {
     let Some(runtime) = audio.runtime.as_ref() else {
+        audio.alias_commands.clear();
         return;
     };
     let local = net.local_present_client.0;
-    for command in audio.alias_commands.read(&mut audio.alias_cursor) {
-        let (event, pitch_scale, class) = match command {
+    for command in audio.alias_commands.drain(..) {
+        let (event, pitch_scale, class) = match &command {
             AliasCommand::StopEntityChannel { snd_ent, channel } => {
                 runtime.stop_emitter_channel(*snd_ent, *channel);
                 continue;
@@ -210,19 +213,20 @@ fn play_alias_messages(net: &NetState, audio: &mut AudioState) {
 
 fn play_footstep_messages(audio: &mut AudioState) {
     let Some(runtime) = audio.runtime.as_ref() else {
+        audio.footsteps.clear();
         return;
     };
     let Some(bank) = audio.sound_bank.as_ref() else {
         drop_without_bank(
             audio
                 .footsteps
-                .read(&mut audio.footstep_cursor)
+                .drain(..)
                 .map(|e| (e.sound.alias, e.sound.event)),
             &mut audio.start_decisions,
         );
         return;
     };
-    for message in audio.footsteps.read(&mut audio.footstep_cursor) {
+    for message in audio.footsteps.drain(..) {
         let event = &message.sound;
         let outcome = play_surface_alias_chain(
             &bank.0,
@@ -240,19 +244,17 @@ fn play_footstep_messages(audio: &mut AudioState) {
 
 pub(crate) fn play_weapon_sound_messages(audio: &mut AudioState) {
     let Some(runtime) = audio.runtime.as_ref() else {
+        audio.weapon_sounds.clear();
         return;
     };
     let Some(bank) = audio.sound_bank.as_ref() else {
         drop_without_bank(
-            audio
-                .weapon_sounds
-                .read(&mut audio.weapon_sound_cursor)
-                .map(|e| (e.alias.as_str(), e.event)),
+            audio.weapon_sounds.drain(..).map(|e| (e.alias, e.event)),
             &mut audio.start_decisions,
         );
         return;
     };
-    for event in audio.weapon_sounds.read(&mut audio.weapon_sound_cursor) {
+    for event in audio.weapon_sounds.drain(..) {
         let outcome = play_oneshot_recorded(
             runtime,
             &mut audio.cue_feedback,
@@ -280,20 +282,15 @@ pub(crate) fn play_weapon_sound_messages(audio: &mut AudioState) {
 
 fn play_bound_weapon_sounds(net: &NetState, audio: &mut AudioState) {
     let Some(runtime) = audio.runtime.as_ref() else {
+        audio.bound_weapon_sounds.clear();
         return;
     };
     let Some(bank) = audio.sound_bank.as_ref() else {
-        for _ in audio
-            .bound_weapon_sounds
-            .read(&mut audio.bound_weapon_sound_cursor)
-        {}
+        audio.bound_weapon_sounds.clear();
         return;
     };
     let local = net.local_present_client.0;
-    for event in audio
-        .bound_weapon_sounds
-        .read(&mut audio.bound_weapon_sound_cursor)
-    {
+    for event in audio.bound_weapon_sounds.drain(..) {
         if event.bank_revision != bank.0.revision() {
             continue;
         }
@@ -330,19 +327,20 @@ fn play_bound_weapon_sounds(net: &NetState, audio: &mut AudioState) {
 
 fn play_land_sound_messages(audio: &mut AudioState) {
     let Some(runtime) = audio.runtime.as_ref() else {
+        audio.land_sounds.clear();
         return;
     };
     let Some(bank) = audio.sound_bank.as_ref() else {
         drop_without_bank(
             audio
                 .land_sounds
-                .read(&mut audio.land_sound_cursor)
+                .drain(..)
                 .map(|e| (e.sound.alias, e.sound.event)),
             &mut audio.start_decisions,
         );
         return;
     };
-    for message in audio.land_sounds.read(&mut audio.land_sound_cursor) {
+    for message in audio.land_sounds.drain(..) {
         let event = &message.sound;
         let outcome = play_surface_alias_chain(
             &bank.0,
@@ -358,11 +356,12 @@ fn play_land_sound_messages(audio: &mut AudioState) {
     }
 }
 
-fn drop_without_bank<'a>(
-    aliases: impl Iterator<Item = (&'a str, Option<crate::AudioEvent>)>,
+fn drop_without_bank(
+    aliases: impl Iterator<Item = (impl AsRef<str>, Option<crate::AudioEvent>)>,
     decisions: &mut StartDecisions,
 ) {
     for (alias, event) in aliases {
+        let alias = alias.as_ref();
         if !crate::AudioSilent::active() {
             diag::warn!(
                 Audio,

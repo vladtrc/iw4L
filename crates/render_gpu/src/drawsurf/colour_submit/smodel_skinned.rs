@@ -2,8 +2,8 @@ use render_contracts::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 use wgpu::Buffer;
 
+use frame::collections::HashMap;
 use glam::prelude::*;
-use runtime_contracts::collections::HashMap;
 use wgpu::{BufferDescriptor, BufferUsages};
 
 use super::{ExtractedColourRefs, GpuSubmitRefusal};

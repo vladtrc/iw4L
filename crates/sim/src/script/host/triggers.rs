@@ -1,8 +1,7 @@
+use crate::SimWorld as World;
 use crate::bullet_collision::{PLAYER_MAXS, PLAYER_MINS};
-use crate::frame::FrameWorld;
 use crate::script::runtime::raise;
 use crate::script::{RoundScript, Value};
-use crate::SimWorld as World;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct TriggerPolicy {
@@ -188,10 +187,7 @@ pub(crate) fn damage_line_from(
     activator: Value,
     means: &'static str,
 ) {
-    if amount <= 0
-        || world.round_script.program.is_none()
-        || !world.round_script.started
-    {
+    if amount <= 0 || world.round_script.program.is_none() || !world.round_script.started {
         return;
     }
     let mut runtime = std::mem::take(&mut *&mut world.round_script);
@@ -204,9 +200,8 @@ pub(crate) fn damage_line_from(
     };
     let mut raised = Vec::new();
     {
-        let frame = FrameWorld::from_world(world);
         for trigger in active_damage_triggers(&runtime) {
-            if volume(&mut runtime, &frame, trigger)
+            if volume(&mut runtime, &world, trigger)
                 .is_some_and(|volume| volume.crosses(start, end))
             {
                 damage_trigger(&mut runtime, trigger, &hit, &mut raised);
@@ -234,7 +229,7 @@ pub(crate) struct TriggerBlast {
 
 fn damage_bounds(
     runtime: &mut RoundScript,
-    frame: &FrameWorld,
+    frame: &World,
     object: u64,
 ) -> Option<([f32; 3], [f32; 3])> {
     let entity = runtime.entities.get(&object)?;
@@ -270,7 +265,7 @@ fn damage_bounds(
     .then_some((mins, maxs))
 }
 
-fn visible_blast(frame: &FrameWorld, blast: &TriggerBlast, mid: [f32; 3], half: [f32; 3]) -> bool {
+fn visible_blast(frame: &World, blast: &TriggerBlast, mid: [f32; 3], half: [f32; 3]) -> bool {
     let toward = glam::Vec3::from_array(std::array::from_fn(|i| blast.origin[i] - mid[i]))
         .normalize_or_zero();
     let right = glam::Vec3::new(-toward.y, toward.x, 0.0).normalize_or_zero();
@@ -328,18 +323,17 @@ pub(crate) fn damage_blast(world: &mut World, blast: &TriggerBlast) {
     let activator = attacker(&runtime, blast.client, blast.missile);
     let mut raised = Vec::new();
     {
-        let frame = FrameWorld::from_world(world);
         for trigger in active_damage_triggers(&runtime) {
             if !runtime.entities[&trigger].accepts_damage(crate::script_player::IDFLAGS_RADIUS) {
                 continue;
             }
-            let Some((mins, maxs)) = damage_bounds(&mut runtime, &frame, trigger) else {
+            let Some((mins, maxs)) = damage_bounds(&mut runtime, &world, trigger) else {
                 continue;
             };
             let mid = std::array::from_fn(|i| (mins[i] + maxs[i]) * 0.5);
             let half = std::array::from_fn(|i| (maxs[i] - mins[i]) * 0.5);
             let distance = gamemode_iw4::radius_damage_distance_to_aabb(blast.origin, mid, half);
-            if distance >= blast.radius || !visible_blast(&frame, blast, mid, half) {
+            if distance >= blast.radius || !visible_blast(&world, blast, mid, half) {
                 continue;
             }
             let amount = gamemode_iw4::radius_damage_amount(
@@ -380,7 +374,6 @@ pub(crate) fn dispatch_grenade_touches(world: &mut World) {
     let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let mut raised = Vec::new();
     {
-        let frame = FrameWorld::from_world(world);
         for touch in std::mem::take(&mut runtime.grenade_touches) {
             let Some(activator) = runtime.missiles.get(&touch.projectile.id).copied() else {
                 continue;
@@ -397,7 +390,7 @@ pub(crate) fn dispatch_grenade_touches(world: &mut World) {
                 .map(|(object, _)| *object)
                 .collect();
             for trigger in triggers {
-                if !volume(&mut runtime, &frame, trigger)
+                if !volume(&mut runtime, &world, trigger)
                     .is_some_and(|volume| volume.crosses(touch.start, touch.end))
                 {
                     continue;
@@ -420,7 +413,7 @@ pub(crate) fn dispatch_grenade_touches(world: &mut World) {
 }
 
 impl TriggerPolicy {
-    pub(crate) fn allows(&self, frame: &FrameWorld, client: u32) -> bool {
+    pub(crate) fn allows(&self, frame: &World, client: u32) -> bool {
         self.claimed_by.is_none_or(|owner| owner == client)
             && frame
                 .client_meta(crate::ClientId(client))
@@ -448,7 +441,8 @@ pub(crate) fn release_client_claims(world: &mut World, client: u32) {
 
 pub(crate) fn refresh_claims(world: &mut World) {
     let claims: Vec<(u32, TriggerPolicy)> = world
-        .round_script.entities
+        .round_script
+        .entities
         .values()
         .filter_map(|entity| {
             Some((
@@ -458,10 +452,8 @@ pub(crate) fn refresh_claims(world: &mut World) {
         })
         .collect();
     for (client, policy) in claims {
-        let connected = world
-            .round_script.players
-            .contains_key(&client);
-        if !connected || !policy.allows(&FrameWorld::from_world(world), client) {
+        let connected = world.round_script.players.contains_key(&client);
+        if !connected || !policy.allows(&world, client) {
             release_client_claims(world, client);
         }
     }
@@ -512,7 +504,8 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
             _ => return Err(format!("invalid trigger team '{name}'")),
         };
         world
-            .round_script.entities
+            .round_script
+            .entities
             .get_mut(&object)
             .unwrap()
             .trigger_policy
@@ -524,15 +517,14 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
         let client = player(world, receiver)?;
         let object = entity_id(world, arg(args, 0)?)?;
         refresh_claims(world);
-        let policy = world.round_script.entities[&object]
-            .trigger_policy
-            .clone();
-        if !policy.allows(&FrameWorld::from_world(world), client) {
+        let policy = world.round_script.entities[&object].trigger_policy.clone();
+        if !policy.allows(&world, client) {
             return Err("trigger is unavailable to this player".into());
         }
         release_client_claims(world, client);
         world
-            .round_script.entities
+            .round_script
+            .entities
             .get_mut(&object)
             .unwrap()
             .trigger_policy
@@ -552,7 +544,8 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
     registry.register(Method, "releaseclaimedtrigger", |world, receiver, _| {
         let object = entity_id(world, receiver)?;
         world
-            .round_script.entities
+            .round_script
+            .entities
             .get_mut(&object)
             .unwrap()
             .trigger_policy
@@ -561,13 +554,7 @@ pub(crate) fn register(registry: &mut crate::script::NativeRegistry) {
     });
 }
 
-fn eligible(
-    runtime: &RoundScript,
-    frame: &FrameWorld,
-    trigger: u64,
-    client: u32,
-    using: bool,
-) -> bool {
+fn eligible(runtime: &RoundScript, frame: &World, trigger: u64, client: u32, using: bool) -> bool {
     runtime.entities.get(&trigger).is_some_and(|entity| {
         entity.trigger_policy.allows(frame, client)
             && (!using
@@ -607,7 +594,7 @@ struct Volume<'f> {
     shape: VolumeShape<'f>,
 }
 
-fn volume<'f>(runtime: &mut RoundScript, frame: &'f FrameWorld, object: u64) -> Option<Volume<'f>> {
+fn volume<'f>(runtime: &mut RoundScript, frame: &'f World, object: u64) -> Option<Volume<'f>> {
     let shape = volume_shape(runtime, frame, object)?;
     let origin = match runtime.object_field(object, "origin") {
         Value::Vector(origin) => origin,
@@ -640,7 +627,7 @@ impl Volume<'_> {
 
 fn volume_shape<'f>(
     runtime: &mut RoundScript,
-    frame: &'f FrameWorld,
+    frame: &'f World,
     object: u64,
 ) -> Option<VolumeShape<'f>> {
     let entity = runtime.entities.get(&object)?;
@@ -887,7 +874,7 @@ impl VolumeShape<'_> {
 
 const LOOK_AT_REACH: f32 = 128.0;
 
-fn looks_into(frame: &FrameWorld, client: u32, volume: &Volume<'_>) -> bool {
+fn looks_into(frame: &World, client: u32, volume: &Volume<'_>) -> bool {
     let Some(ps) = frame.player(crate::ClientId(client)) else {
         return false;
     };
@@ -904,7 +891,7 @@ fn looks_into(frame: &FrameWorld, client: u32, volume: &Volume<'_>) -> bool {
     })
 }
 
-fn toucher(runtime: &mut RoundScript, frame: &FrameWorld, object: u64) -> ([f32; 3], [f32; 3]) {
+fn toucher(runtime: &mut RoundScript, frame: &World, object: u64) -> ([f32; 3], [f32; 3]) {
     if let Some(client) = runtime.player_client(object)
         && let Some(ps) = frame.player(crate::ClientId(client))
     {
@@ -923,9 +910,8 @@ fn toucher(runtime: &mut RoundScript, frame: &FrameWorld, object: u64) -> ([f32;
 pub(crate) fn entity_bounds(world: &mut World, object: u64) -> ([f32; 3], [f32; 3]) {
     let runtime = &world.round_script;
     if let Some(client) = runtime.player_client(object) {
-        let frame = FrameWorld::from_world(world);
         let mut maxs = PLAYER_MAXS;
-        if let Some(ps) = frame.player(crate::ClientId(client)) {
+        if let Some(ps) = world.player(crate::ClientId(client)) {
             use movement_iw4::StanceSurface;
             maxs[2] = match movement_iw4::stance_surface_type(ps) {
                 StanceSurface::Stand => movement_iw4::STAND_MAXS_Z,
@@ -947,9 +933,8 @@ pub(crate) fn entity_bounds(world: &mut World, object: u64) -> ([f32; 3], [f32; 
     let brush = entity.brush;
     let trigger_model = entity.trigger_model;
     let presence = entity.presence;
-    let frame = FrameWorld::from_world(world);
     if let Some(hulls) =
-        trigger_model.and_then(|index| frame.clip_cmodels().triggers.get(index as usize))
+        trigger_model.and_then(|index| world.clip_cmodels().triggers.get(index as usize))
         && !hulls.is_empty()
     {
         let mins = std::array::from_fn(|axis| {
@@ -967,7 +952,7 @@ pub(crate) fn entity_bounds(world: &mut World, object: u64) -> ([f32; 3], [f32; 
         return (mins, maxs);
     }
     if let Some(body) = presence.and_then(|presence| {
-        frame
+        world
             .entity_collision_capabilities()
             .iter()
             .find(|row| row.owner.script_model() == Some(presence))
@@ -976,7 +961,7 @@ pub(crate) fn entity_bounds(world: &mut World, object: u64) -> ([f32; 3], [f32; 
         return body.bounds.abs_bounds([0.0; 3]);
     }
     brush
-        .and_then(|n| frame.clip_cmodels().models.get(n as usize))
+        .and_then(|n| world.clip_cmodels().models.get(n as usize))
         .map_or(([0.0; 3], [0.0; 3]), |model| (model.mins, model.maxs))
 }
 
@@ -1024,10 +1009,9 @@ pub(crate) fn world_bounds(world: &mut World, object: u64) -> Result<([f32; 3], 
 pub(crate) fn is_touching(world: &mut World, a: u64, b: u64) -> bool {
     let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let touching = {
-        let frame = FrameWorld::from_world(world);
         [(a, b), (b, a)].into_iter().find_map(|(trigger, other)| {
-            let volume = volume(&mut runtime, &frame, trigger)?;
-            let (mins, maxs) = toucher(&mut runtime, &frame, other);
+            let volume = volume(&mut runtime, &world, trigger)?;
+            let (mins, maxs) = toucher(&mut runtime, &world, other);
             Some(volume.touches(mins, maxs))
         })
     };
@@ -1043,17 +1027,16 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
     let mut raised = Vec::new();
     let mut turret_presses = Vec::new();
     {
-        let mut frame = FrameWorld::from_world(world);
         let mut players: Vec<(u32, u64, bool)> = Vec::new();
         for (client, slot) in &runtime.players {
             let id = crate::ClientId(*client);
-            if !frame
+            if !world
                 .client_meta(id)
                 .is_some_and(|m| m.lifecycle == crate::ClientLifecycle::Alive)
             {
                 continue;
             }
-            let held = crate::script_player::buttons(&mut frame, id)
+            let held = crate::script_player::buttons(world, id)
                 & (playerstate_iw4::buttons::USE | playerstate_iw4::buttons::USE_RELOAD)
                 != 0;
             players.push((*client, slot.object, held));
@@ -1088,7 +1071,7 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
             let Some(&usable) = runtime.use_selected.get(client) else {
                 continue;
             };
-            if !eligible(&runtime, &frame, usable, *client, true) {
+            if !eligible(&runtime, &world, usable, *client, true) {
                 continue;
             }
             let entity = &runtime.entities[&usable];
@@ -1100,8 +1083,8 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
             }
             if fires(&entity.classname) == Some(Fires::Use)
                 && runtime.require_look_at.contains(&usable)
-                && !volume(&mut runtime, &frame, usable)
-                    .is_some_and(|volume| looks_into(&frame, *client, &volume))
+                && !volume(&mut runtime, &world, usable)
+                    .is_some_and(|volume| looks_into(&world, *client, &volume))
             {
                 continue;
             }
@@ -1118,7 +1101,7 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
                 // Ordinary use triggers fire only as the selected use target.
                 continue;
             }
-            let Some(volume) = volume(&mut runtime, &frame, trigger) else {
+            let Some(volume) = volume(&mut runtime, &world, trigger) else {
                 continue;
             };
             let candidates: Vec<(u32, u64)> = match kind {
@@ -1130,11 +1113,11 @@ pub(crate) fn dispatch_triggers(world: &mut World) {
             };
             let look_at = kind == Fires::Use && runtime.require_look_at.contains(&trigger);
             for (client, player) in candidates {
-                if !eligible(&runtime, &frame, trigger, client, kind == Fires::Use) {
+                if !eligible(&runtime, &world, trigger, client, kind == Fires::Use) {
                     continue;
                 }
-                let (mins, maxs) = toucher(&mut runtime, &frame, player);
-                if !volume.touches(mins, maxs) || look_at && !looks_into(&frame, client, &volume) {
+                let (mins, maxs) = toucher(&mut runtime, &world, player);
+                if !volume.touches(mins, maxs) || look_at && !looks_into(&world, client, &volume) {
                     continue;
                 }
                 raised.push((trigger, player));
@@ -1188,11 +1171,10 @@ pub(crate) fn contact_point(
         if !origin.into_iter().chain(angles).all(f32::is_finite) {
             return Err("volume pose must be finite".into());
         }
-        let frame = FrameWorld::from_world(world);
         let axis = math_iw4::angles_to_axis(angles);
         let offset: [f32; 3] = std::array::from_fn(|i| point[i] - origin[i]);
         let local: [f32; 3] = std::array::from_fn(|i| (0..3).map(|j| axis[i][j] * offset[j]).sum());
-        if let Some(volume) = volume(&mut runtime, &frame, object) {
+        if let Some(volume) = volume(&mut runtime, &world, object) {
             if !volume.in_world(point) {
                 return Ok(false);
             }
@@ -1203,7 +1185,7 @@ pub(crate) fn contact_point(
             };
             return match volume.shape {
                 VolumeShape::Box { .. } if brush.is_some() => {
-                    let model = &frame.clip_cmodels().models[brush.unwrap() as usize];
+                    let model = &world.clip_cmodels().models[brush.unwrap() as usize];
                     if model.num_brushes == 0 {
                         Ok(false)
                     } else {
@@ -1231,7 +1213,7 @@ pub(crate) fn contact_point(
             };
         }
         let body = presence.and_then(|presence| {
-            frame
+            world
                 .entity_collision_capabilities()
                 .iter()
                 .find(|row| row.owner.script_model() == Some(presence))
@@ -1239,7 +1221,7 @@ pub(crate) fn contact_point(
         });
         let body = body.ok_or("volume entity has no retained contact geometry")?;
         let trace = body.clip(
-            &frame.content(),
+            &world.content(),
             trace_iw4::Trace {
                 fraction: 1.0,
                 ..Default::default()
@@ -1302,8 +1284,7 @@ pub(crate) fn brush_intervals(
             })
         };
         let (start, end) = (transform(start), transform(end));
-        let frame = FrameWorld::from_world(world);
-        let shape = volume_shape(&mut runtime, &frame, object)
+        let shape = volume_shape(&mut runtime, &world, object)
             .ok_or("brush volume geometry is not retained")?;
         let clip = |a, b, planes: &[[f32; 4]]| {
             let (mut enter, mut exit) = (0., 1.);
@@ -1346,7 +1327,7 @@ pub(crate) fn brush_intervals(
             }
             VolumeShape::Box { .. }
                 if brush
-                    .is_some_and(|i| frame.clip_cmodels().models[i as usize].num_brushes == 0) =>
+                    .is_some_and(|i| world.clip_cmodels().models[i as usize].num_brushes == 0) =>
             {
                 Ok(Vec::new())
             }

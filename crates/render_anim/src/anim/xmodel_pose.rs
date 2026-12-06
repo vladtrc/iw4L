@@ -4,9 +4,9 @@ use glam::{Mat4, Vec3};
 
 use anim_iw4::{set_hide_part_bit, surface_hidden};
 
-use crate::anim::pose_types::FpvSkel;
+use crate::anim::FpvSkel;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub enum FpvSurfOwner {
     Hands,
     #[default]
@@ -64,24 +64,6 @@ pub struct BlendedSkel {
 pub struct DecodedSkel {
     pub positions: Vec<[f32; 3]>,
     pub normals: Vec<[f32; 3]>,
-}
-
-pub fn blend_skel_vertices(
-    skel: &FpvSkel,
-    bone_to_local: impl Fn(usize) -> Mat4,
-    surface_rigid: impl Fn(usize) -> bool,
-) -> BlendedSkel {
-    blend_skel_vertices_inner::<true>(skel, bone_to_local, |_| true, surface_rigid, 0)
-}
-
-pub fn blend_skel_packed_vertices(
-    skel: &FpvSkel,
-    bone_to_local: impl Fn(usize) -> Mat4,
-    surface_is_visible: impl Fn(usize) -> bool,
-    surface_rigid: impl Fn(usize) -> bool,
-    lod: u8,
-) -> BlendedSkel {
-    blend_skel_vertices_inner::<false>(skel, bone_to_local, surface_is_visible, surface_rigid, lod)
 }
 
 fn blend_skel_vertices_inner<const DECODED: bool>(
@@ -362,7 +344,7 @@ pub(crate) fn meshes_from_blended(
 pub struct SkinLayout {
     pub surfaces: Vec<SkinSurfaceLayout>,
     pub dest_vertex_n: usize,
-    pub indices: Vec<u32>,
+    pub indices: std::sync::Arc<[u32]>,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -386,7 +368,7 @@ pub fn build_skin_layout(
         return Some(SkinLayout {
             surfaces: Vec::new(),
             dest_vertex_n: skel.packed_vertices.len(),
-            indices: skel.indices.to_vec(),
+            indices: std::sync::Arc::clone(&skel.indices),
         });
     }
     if skel.surface_index_ranges.len() != surface_count {
@@ -440,7 +422,7 @@ pub fn build_skin_layout(
     Some(SkinLayout {
         surfaces,
         dest_vertex_n,
-        indices,
+        indices: indices.into(),
     })
 }
 

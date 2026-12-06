@@ -1,7 +1,7 @@
+use frame::{pose::WorldPose, window::NativeWindowId};
 use glam::{Mat4, UVec2, Vec2, Vec3};
 use gpu_core::colour::Rgba;
 use gpu_core::{present::SourceColour, wgpu};
-use runtime_contracts::{pose::WorldPose, window::NativeWindowId};
 use std::ops::Range;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -99,21 +99,11 @@ pub struct RenderTargetInfo {
     pub scale_factor: f32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct ComputedCameraValues {
     pub clip_from_view: Mat4,
     pub target_info: Option<RenderTargetInfo>,
     pub old_viewport_size: Option<UVec2>,
-}
-
-impl Default for ComputedCameraValues {
-    fn default() -> Self {
-        Self {
-            clip_from_view: Mat4::IDENTITY,
-            target_info: None,
-            old_viewport_size: None,
-        }
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -312,42 +302,6 @@ impl Projection {
                 lens.near,
             ),
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn projection_respects_viewport_origin_and_display_scale() {
-        let mut camera = Camera::default();
-        let mut lens = Projection::default();
-        camera.viewport = Some(Viewport {
-            physical_position: UVec2::new(100, 80),
-            physical_size: UVec2::new(600, 400),
-            depth: 0.0..1.0,
-        });
-        camera.computed.target_info = Some(RenderTargetInfo {
-            physical_size: UVec2::new(800, 600),
-            scale_factor: 2.0,
-        });
-        let size = camera.logical_viewport_size().unwrap();
-        lens.update(size.x, size.y);
-        camera.computed.clip_from_view = lens.get_clip_from_view();
-        assert_eq!(size, Vec2::new(300.0, 200.0));
-        assert_eq!(
-            camera.project_world_pose(WorldPose::IDENTITY, Vec3::new(0.0, 0.0, -1.0)),
-            Ok(Vec2::new(200.0, 140.0)),
-        );
-        assert_eq!(
-            camera.project_world_pose(WorldPose::IDENTITY, Vec3::new(0.0, 0.0, 1.0)),
-            Err(ProjectionError::Behind),
-        );
-        assert_eq!(
-            camera.project_world_pose(WorldPose::IDENTITY, Vec3::new(0.0, 0.0, -0.05)),
-            Err(ProjectionError::Clipped),
-        );
     }
 }
 

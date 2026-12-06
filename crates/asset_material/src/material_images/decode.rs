@@ -1,3 +1,4 @@
+use crate::SharedTexels;
 use asset_iw4::{
     IWI_V8_HEADER_LEN, ImgFormatKind, IwiHeader, WaveletBits, WaveletError, img_format_info,
     wavelet_check_header, wavelet_decompress_level, wavelet_level_size, wavelet_pixel_stride,
@@ -8,7 +9,7 @@ pub(super) struct DecodedMips {
     width: u32,
     height: u32,
 
-    packed: Vec<u8>,
+    packed: SharedTexels,
     level_sizes: Vec<u32>,
     storage: MipStorage,
 }
@@ -33,7 +34,7 @@ impl DecodedMips {
             width,
             height,
             level_sizes: vec![bytes.len() as u32],
-            packed: bytes,
+            packed: bytes.into(),
             storage,
         }
     }
@@ -48,7 +49,7 @@ impl DecodedMips {
         Self {
             width,
             height,
-            packed,
+            packed: packed.into(),
             level_sizes,
             storage,
         }
@@ -68,14 +69,14 @@ impl DecodedMips {
     pub(super) fn level_sizes(&self) -> &[u32] {
         &self.level_sizes
     }
-    pub(super) fn take_payload(&mut self) -> Vec<u8> {
+    pub(super) fn take_payload(&mut self) -> SharedTexels {
         std::mem::take(&mut self.packed)
     }
     pub(super) fn from_packed(
         width: u32,
         height: u32,
         storage: MipStorage,
-        packed: Vec<u8>,
+        packed: SharedTexels,
         level_sizes: Vec<u32>,
     ) -> Option<Self> {
         if width == 0
@@ -116,28 +117,27 @@ impl DecodedMips {
         self.level_sizes.len() as u32
     }
 
-    pub(super) fn into_payload(self) -> Vec<u8> {
+    pub(super) fn into_payload(self) -> SharedTexels {
         self.packed
     }
 
-    pub(super) fn into_top_level_rgba8(mut self) -> Result<(u32, u32, Vec<u8>), String> {
+    pub(super) fn into_top_level_rgba8(self) -> Result<(u32, u32, Vec<u8>), String> {
         let top = *self
             .level_sizes
             .first()
             .ok_or_else(|| "decoded image carries no mip level".to_owned())?
             as usize;
-        self.packed.truncate(top);
-        let level0 = self.packed;
+        let level0 = &self.packed[..top];
         let pixels = match self.storage {
-            MipStorage::Rgba8 => level0,
+            MipStorage::Rgba8 => level0.to_vec(),
             MipStorage::R32Float => {
                 return Err("float image cannot be represented as RGBA8 without conversion".into());
             }
-            MipStorage::Bc1 => decode_blocks(&level0, self.width, self.height, PixelFormat::Bc1)?,
-            MipStorage::Bc2 => decode_blocks(&level0, self.width, self.height, PixelFormat::Bc2)?,
-            MipStorage::Bc3 => decode_blocks(&level0, self.width, self.height, PixelFormat::Bc3)?,
+            MipStorage::Bc1 => decode_blocks(level0, self.width, self.height, PixelFormat::Bc1)?,
+            MipStorage::Bc2 => decode_blocks(level0, self.width, self.height, PixelFormat::Bc2)?,
+            MipStorage::Bc3 => decode_blocks(level0, self.width, self.height, PixelFormat::Bc3)?,
             MipStorage::Bc5 => decode_blocks(
-                &bc5_to_dxt5nm(&level0),
+                &bc5_to_dxt5nm(level0),
                 self.width,
                 self.height,
                 PixelFormat::Bc3,

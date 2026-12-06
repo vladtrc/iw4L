@@ -97,14 +97,16 @@ fn play_pending_fx_sounds(
             }
             Some(asset_game::FxBankSound::Silent) => {}
             Some(asset_game::FxBankSound::Play { namespace, alias }) => {
-                audio.alias_commands.write(audio::AliasCommand::Play(audio::PlayAlias {
-                    event: None,
-                    namespace,
-                    alias: alias.to_owned(),
-                    fallback: None,
-                    origin_inches: Some(req.origin),
-                    snd_ent: Some(fx_iw4::FX_ENTITYNUM_WORLD),
-                }));
+                audio
+                    .alias_commands
+                    .push(audio::AliasCommand::Play(audio::PlayAlias {
+                        event: None,
+                        namespace,
+                        alias: alias.to_owned(),
+                        fallback: None,
+                        origin_inches: Some(req.origin),
+                        snd_ent: Some(fx_iw4::FX_ENTITYNUM_WORLD),
+                    }));
             }
         }
     }

@@ -15,7 +15,7 @@ impl RenderDiagRuntime {
             &render.render_stages_slot,
             &mut render.render_frame_diag,
             Some(&render.timing_results),
-            frame.window.as_ref().map(|runtime| &runtime.value),
+            frame.window.as_ref(),
             &mut self.last_gpu_batch,
         );
     }

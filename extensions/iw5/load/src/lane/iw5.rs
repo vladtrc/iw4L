@@ -13,7 +13,7 @@ use asset_transport::ZoneImage;
 use asset_transport::progress::{LoadProgress, StageId};
 use asset_world::MASK_PLAYER_SOLID;
 use assets::PreparedWorld;
-use assets::{CommonCensus, LaneGap, LoadedWorld, MaterialPopulation, ZoneLane};
+use assets::{CommonCensus, LaneGap, LoadedWorld, ZoneLane};
 use assets::{LaneStatus, PreparedCapability};
 use assets::{
     decode_reflection_probes, report_ffa_spawns, report_intermission, report_map_models,
@@ -192,26 +192,9 @@ impl ZoneLane for Iw5Lane {
         let seeded_techsets = material_seed.technique_set_facts().to_vec();
         sink.seed_materials(material_seed);
         sink.map_xmodels.shared_surfaces = shared_surfaces;
-        sink.set_capture_zone(asset_core::ZoneOwner::from_zone_path(path));
-        sink.set_capture_ns(crate::ID);
-        sink.sound = Some(asset_audio::ZoneSoundCapture::for_map(
-            path,
-            crate::ID,
-            "map",
-        ));
-        let walked = ext_iw5_fastfile::load_zone(&mut stream, &mut sink);
-        let map_sound = sink
-            .sound
-            .take()
-            .map(|sound| sound.finish(walked.as_ref().map(|_| ()).map_err(|e| e.to_string())));
-        match &walked {
-            Ok(_) => report.push(format!("zone walk: complete, {} assets", sink.walked)),
-            Err(e) => report.push(format!(
-                "zone walk: stopped after {} assets — {e}",
-                sink.walked
-            )),
-        }
-        stage.set_completed(sink.walked as u64);
+        let (walked, map_sound) =
+            assets::native_map_walk!(path, sink, stream, ext_iw5_fastfile::load_zone, crate::ID);
+        assets::shared_lane::report_map_walk(&mut report, &stage, sink.walked, &walked);
         let mut film_visions = common_film_visions.clone();
         film_visions.extend(std::mem::take(&mut sink.film_visions));
         let vision_name = path
@@ -631,6 +614,19 @@ impl ZoneLane for Iw5Lane {
         }
     }
 
+    assets::native_lane_loaders!(
+        iw5_header,
+        Iw5ZoneMemory,
+        CommonWalkSink,
+        MaterialPopulationSink,
+        ext_iw5_fastfile::load_zone,
+        crate::ID,
+        "IW5",
+        sink,
+        weapons,
+        {}
+    );
+
     fn load_common(
         &self,
         path: &Path,
@@ -640,45 +636,21 @@ impl ZoneLane for Iw5Lane {
         decode_color_maps: bool,
         material_seed: asset_material::MaterialCatalog,
     ) -> CommonCensus {
-        let header = match image.iw5_header() {
-            Ok(header) => header,
-            Err(error) => {
-                return CommonCensus {
-                    report: vec![format!("common_mp models: IW5 zone header: {error}")],
-                    ..Default::default()
-                };
-            }
-        };
-        let mut memory = Iw5ZoneMemory::for_header(&header);
-        let mut stream = match memory.stream(&image.bytes) {
-            Ok(stream) => stream,
-            Err(error) => {
-                return CommonCensus {
-                    report: vec![format!("common_mp models: IW5 zone arenas: {error}")],
-                    ..Default::default()
-                };
-            }
-        };
-        let mut sink = CommonWalkSink::default();
-        sink.seed_materials(material_seed);
-        sink.set_capture_zone(asset_core::ZoneOwner::from_zone_path(path));
-        sink.set_capture_ns(crate::ID);
-        sink.sound = asset_audio::ZoneSoundCapture::claim_common(path, crate::ID, "common census");
-        let walk = ext_iw5_fastfile::load_zone(&mut stream, &mut sink);
-        if let Some(sound) = sink.sound.take() {
-            sound.deposit(walk.as_ref().map(|_| ()).map_err(|e| e.to_string()));
-        }
-        let mut report = vec![format!("common_mp (IW5): walked {} assets", sink.walked)];
-        if let Err(error) = walk {
-            report.push(format!(
-                "common_mp IW5 walk: stopped after {} assets — {error}",
-                sink.walked
-            ));
-        }
-        report.push(format!(
-            "common_mp IW5 pointer drift: {} unsettled offsets",
-            stream.unsettled_offsets()
-        ));
+        assets::native_common_walk!(
+            path,
+            image,
+            material_seed,
+            iw5_header,
+            Iw5ZoneMemory,
+            CommonWalkSink,
+            ext_iw5_fastfile::load_zone,
+            crate::ID,
+            "IW5",
+            memory,
+            stream,
+            sink,
+            report
+        );
         sink.weapons.resolve_reticles(&sink.materials);
         let captured = sink.weapons.len();
         let mut weapons = sink.weapons.into_build();
@@ -725,28 +697,14 @@ impl ZoneLane for Iw5Lane {
         ));
         let mut materials = sink.materials;
 
-        let mut pending_images = None;
-        if decode_color_maps {
-            let stage = progress.begin_scoped(StageId::Images, "common_mp", None);
-            let (inline, plan) = asset_material::material_images::plan_material_color_maps(
-                path,
-                &mut materials,
-                &stage,
-                assets::session_load::load_pool(),
-            );
-            report.push(format!(
-                "common_mp IW5 IWD color maps: {} claimed for the merged pool, {} in-zone bodies decoded here ({} missing, {} unsupported)",
-                plan.len(),
-                inline.decoded,
-                inline.missing,
-                inline.unsupported
-            ));
-            // The plan itself is decoded later, under its own stage. This one
-            // planned and decoded the in-zone bodies, and it finished; letting
-            // the handle drop would record it as interrupted.
-            stage.done();
-            pending_images = Some(plan);
-        }
+        let pending_images = assets::shared_lane::plan_common_images(
+            path,
+            progress,
+            &mut materials,
+            &mut report,
+            "IW5",
+            decode_color_maps,
+        );
         CommonCensus {
             pending_images,
             weapons,
@@ -763,75 +721,6 @@ impl ZoneLane for Iw5Lane {
             shared_surfaces: sink.shared_surfaces,
             report,
             ..Default::default()
-        }
-    }
-
-    fn load_material_population(
-        &self,
-        path: &Path,
-        image: &ZoneImage,
-        progress: &LoadProgress,
-        material_seed: asset_material::MaterialCatalog,
-    ) -> MaterialPopulation {
-        let _ = progress;
-        let zone_name = path.file_stem().map_or_else(
-            || "startup".to_owned(),
-            |stem| stem.to_string_lossy().into_owned(),
-        );
-        let header = match image.iw5_header() {
-            Ok(header) => header,
-            Err(error) => {
-                return MaterialPopulation {
-                    materials: material_seed,
-                    report: vec![format!("startup materials: IW5 zone header: {error}")],
-                    ..Default::default()
-                };
-            }
-        };
-        let mut memory = Iw5ZoneMemory::for_header(&header);
-        let mut stream = match memory.stream(&image.bytes) {
-            Ok(stream) => stream,
-            Err(error) => {
-                return MaterialPopulation {
-                    materials: material_seed,
-                    report: vec![format!("startup materials: IW5 zone arenas: {error}")],
-                    ..Default::default()
-                };
-            }
-        };
-        let mut sink = MaterialPopulationSink::default();
-        sink.seed_materials(material_seed);
-        sink.set_capture_zone(asset_core::ZoneOwner::from_zone_path(path));
-        sink.set_capture_ns(crate::ID);
-        sink.sound =
-            asset_audio::ZoneSoundCapture::claim_common(path, crate::ID, "material population");
-        let walk = ext_iw5_fastfile::load_zone(&mut stream, &mut sink);
-        if let Some(sound) = sink.sound.take() {
-            sound.deposit(walk.as_ref().map(|_| ()).map_err(|e| e.to_string()));
-        }
-        let mut report = Vec::new();
-        if let Err(error) = walk {
-            report.push(format!(
-                "startup materials: IW5 walk stopped after {} assets — {error}",
-                sink.walked
-            ));
-        }
-        let memory = sink.materials.image_memory();
-        report.push(format!(
-            "startup material walk: zone={zone_name} assets={} materials={} images={} decoded={} fpv=0 weapons=0 (materials-only sink; not load_common)",
-            sink.walked,
-            sink.materials.materials.len(),
-            memory.images,
-            memory.decoded_images,
-        ));
-        MaterialPopulation {
-            xanims: Default::default(),
-            walked: sink.walked,
-            light_defs: Vec::new(),
-            materials: sink.materials,
-            report,
-            cac_tables: sink.stats_tables.into_values().collect(),
-            scripts: sink.scripts,
         }
     }
 }

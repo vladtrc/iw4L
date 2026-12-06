@@ -1,4 +1,3 @@
-mod bots;
 mod run;
 mod runtime;
 
@@ -12,7 +11,6 @@ pub use scenario::{read, write};
 pub use session::{CampaignSimulationOptions, ClassRow, SimulationOptions};
 pub use sim::{ClientAction, ClientId, PlayerCommand, Tick, TickInput};
 
-pub use bots::BotInputs;
 pub use scenario::author::{Actor, Bindings, Program, Scene, Tape};
 
 pub fn read_recipe(path: &std::path::Path) -> Result<SceneRecipe, String> {

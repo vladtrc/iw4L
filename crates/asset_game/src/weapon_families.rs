@@ -400,13 +400,6 @@ impl WeaponFamilies {
         &self.excluded
     }
 
-    pub fn cosmetic_choices(&self, namespace: FamilyId) -> &[String] {
-        self.tables
-            .get(&namespace)
-            .map(|t| t.cosmetics.as_slice())
-            .unwrap_or(&[])
-    }
-
     pub fn describe(&self, id: u32) -> Option<&WeaponSelection> {
         self.described.get(&id)
     }

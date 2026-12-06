@@ -1,11 +1,6 @@
 //! Shared static clearance check for catalog generation and trimmed match load.
+use crate::vec3::{add, scale};
 use crate::world_graph::AtlasDoor;
-fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    std::array::from_fn(|i| a[i] + b[i])
-}
-fn scale(a: [f32; 3], s: f32) -> [f32; 3] {
-    a.map(|v| v * s)
-}
 
 pub fn validate_flight(
     door: &AtlasDoor,

@@ -1,9 +1,8 @@
 use super::args::string;
 use super::natives::engine::entity_id;
-use crate::bullet_collision::{AuthorityDObjState, PartSelection};
-use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, Value};
 use crate::SimWorld as World;
+use crate::bullet_collision::{AuthorityDObjState, PartSelection};
+use crate::script::{Namespace, NativeRegistry, Value};
 
 fn edit(
     world: &mut World,
@@ -20,25 +19,21 @@ fn edit(
         }
         change(dobj)
     };
-    if world
-        .round_script.player_client(object)
-        .is_some()
-    {
+    if world.round_script.player_client(object).is_some() {
         super::model_state::player_appearance::edit_model(world, object, apply)?;
     } else if let super::entities::EntityKind::Item(number) =
         world.round_script.entities[&object].kind
     {
-        let mut frame = FrameWorld::from_world(world);
-        let item = frame
+        let item = world
             .dropped_item_by_number(number)
             .ok_or("item identity is no longer live")?;
         let weapon = u32::try_from(item.state.index).map_err(|_| "entity has no model")?;
-        let mut dobj = crate::item::model::bind(&frame, weapon, item.state.weapon_model)?;
+        let mut dobj = crate::item::model::bind(&world, weapon, item.state.weapon_model)?;
         dobj.set_part_mask(xmodel_runtime::HidePartBits::from_words(
             item.hide_part_bits,
         ));
         apply(&mut dobj)?;
-        frame
+        world
             .dropped_item_mut_by_number(number)
             .ok_or("item identity is no longer live")?
             .hide_part_bits = *dobj.semantic_state.hide_part_bits.words();
@@ -47,8 +42,7 @@ fn edit(
         let presence = world.round_script.entities[&object]
             .presence
             .ok_or("entity has no model")?;
-        let mut frame = FrameWorld::from_world(world);
-        let dobj = frame
+        let dobj = world
             .collision_owner_mut(presence)
             .and_then(|row| row.dobj.as_mut())
             .ok_or("entity has no model")?;

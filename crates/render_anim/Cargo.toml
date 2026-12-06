@@ -36,7 +36,6 @@ render_frame.workspace = true
 render_material.workspace = true
 render_scene.workspace = true
 rayon.workspace = true
-runtime_contracts.workspace = true
 sim.workspace = true
 weapon_iw4.workspace = true
 xmodel_runtime.workspace = true

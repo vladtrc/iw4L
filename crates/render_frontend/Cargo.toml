@@ -24,7 +24,6 @@ xmodel_runtime.workspace = true
 anim_iw4.workspace = true
 audio.workspace = true
 d3d9_sm3.workspace = true
-d3d9_state.workspace = true
 diag.workspace = true
 dpvs_iw4.workspace = true
 entity_iw4.workspace = true

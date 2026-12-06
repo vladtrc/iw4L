@@ -1,6 +1,6 @@
 use super::decode::{CubemapFaces, DecodedMips, MipStorage};
 use super::sampler_from_iw4;
-use crate::TextureData;
+use crate::{SharedTexels, TextureData};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -226,8 +226,9 @@ pub(super) fn wrap_payload(payload: &PreparedPayload, wrap: WrapRecipe) -> Arc<T
                 .as_ref()
                 .expect("prepared image owns its payload")
                 .clone();
-            WRAPPED_BYTES.fetch_add(data.len() as u64, Ordering::Relaxed);
-            Arc::new(wrap_mips(&state.mips, data, wrap))
+            let image = Arc::new(wrap_mips(&state.mips, data, wrap));
+            state.images.push((wrap, Arc::clone(&image)));
+            image
         }
     }
 }
@@ -247,7 +248,13 @@ pub(super) fn texture_format(storage: MipStorage, linear: bool) -> TextureFormat
     }
 }
 
-pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> TextureData {
+pub(super) fn wrap_mips(mips: &DecodedMips, data: SharedTexels, wrap: WrapRecipe) -> TextureData {
+    let mut image = mip_metadata(mips, wrap);
+    image.data = Some(data);
+    image
+}
+
+fn mip_metadata(mips: &DecodedMips, wrap: WrapRecipe) -> TextureData {
     let format = texture_format(mips.layout().storage, wrap.linear());
     let levels = mips.layout().levels;
     let mut image = TextureData::new_uninit(
@@ -261,7 +268,6 @@ pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> 
         false,
     );
     image.texture_descriptor.mip_level_count = levels;
-    image.data = Some(data);
     image.sampler = Some(sampler_from_iw4(
         wrap.sampler_state,
         levels,
@@ -275,14 +281,19 @@ pub(super) fn pack_material_cubemap(size: u32, faces: &CubemapFaces, srgb: bool)
     for face in faces {
         pixels.extend_from_slice(face);
     }
-    let mut image = TextureData::new(
+    let mut image = cubemap_metadata(size, srgb);
+    image.data = Some(pixels.into());
+    image
+}
+
+fn cubemap_metadata(size: u32, srgb: bool) -> TextureData {
+    let mut image = TextureData::new_uninit(
         Extent3d {
             width: size,
             height: size,
             depth_or_array_layers: 6,
         },
         TextureDimension::D2,
-        pixels,
         if srgb {
             TextureFormat::Rgba8UnormSrgb
         } else {
@@ -303,5 +314,5 @@ pub(super) fn pack_material_cubemap(size: u32, faces: &CubemapFaces, srgb: bool)
 }
 
 pub(super) fn image_bytes(image: &TextureData) -> u64 {
-    image.data.as_ref().map_or(0, Vec::len) as u64
+    image.data.as_ref().map_or(0, |data| data.len()) as u64
 }

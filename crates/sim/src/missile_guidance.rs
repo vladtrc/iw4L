@@ -1,4 +1,4 @@
-use crate::frame::FrameWorld;
+use crate::SimWorld;
 use glam::Vec3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -28,7 +28,7 @@ impl MissileTarget {
         matches!(self, Self::Point(_))
     }
 
-    pub(crate) fn resolve(self, world: &FrameWorld) -> Option<[f32; 3]> {
+    pub(crate) fn resolve(self, world: &SimWorld) -> Option<[f32; 3]> {
         if let Self::PlayerBone { .. } = self {
             return self.attached_pose(world).map(|(origin, _)| origin);
         }
@@ -58,7 +58,7 @@ impl MissileTarget {
             origin[i] + offset[0] * axis[0][i] + offset[1] * axis[1][i] + offset[2] * axis[2][i]
         }))
     }
-    pub(crate) fn attached_pose(self, world: &FrameWorld) -> Option<([f32; 3], [f32; 3])> {
+    pub(crate) fn attached_pose(self, world: &SimWorld) -> Option<([f32; 3], [f32; 3])> {
         let Self::PlayerBone {
             client,
             life,
@@ -100,7 +100,7 @@ pub(crate) fn turn_toward(current: Vec3, wanted: Vec3, max_radians: f32) -> Vec3
 }
 
 pub(crate) fn steer(
-    world: &FrameWorld,
+    world: &SimWorld,
     projectile: &mut crate::ProjectileState,
     now: i32,
     facts: crate::EquipmentRuntimeFacts,

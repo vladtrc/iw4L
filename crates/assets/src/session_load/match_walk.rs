@@ -6,7 +6,7 @@ pub async fn load_prepared_match(
     zone_ff: Result<PathBuf, String>,
     common_mp: Result<PathBuf, String>,
     progress: LoadProgress,
-    families: runtime_contracts::AssetFamilies,
+    families: frame::AssetFamilies,
 ) -> MatchLoadOutcome {
     load_prepared_match_with_atlas(
         zone_ff,
@@ -25,7 +25,7 @@ pub async fn load_prepared_match_with_atlas(
     zone_ff: Result<PathBuf, String>,
     common_mp: Result<PathBuf, String>,
     progress: LoadProgress,
-    families: runtime_contracts::AssetFamilies,
+    families: frame::AssetFamilies,
     atlas: atlas_worlds::AtlasLoad,
     expected_profile: Option<asset_core::RuntimeProfile>,
 ) -> MatchLoadOutcome {
@@ -159,7 +159,7 @@ pub async fn load_prepared_match_with_atlas(
         return MatchLoadOutcome::Canceled;
     }
 
-    common.start_donor_images();
+    let donor_images = common.start_donor_images(&progress);
 
     let cloning = std::time::Instant::now();
     let CommonProducts {
@@ -212,13 +212,11 @@ pub async fn load_prepared_match_with_atlas(
         .sum();
     common_report.append(&mut donor_report);
     common_report.push(format!(
-        "common set: {reach} for {} (prepared in {:.0}ms, {:.1}s ago); match copy {clone_ms:.0}ms; {} donor image batches and {} kept payloads ({:.1}MiB) shared, not decoded again",
+        "common set: {reach} for {} (prepared in {:.0}ms, {:.1}s ago); match copy {clone_ms:.0}ms; {} donor image plans replayed for this match",
         common.key,
         common.prepared_ms,
         common.ready_at.elapsed().as_secs_f32(),
-        common.donor_batches(),
-        common.retained_payloads(),
-        common.retained_bytes() as f64 / (1024.0 * 1024.0),
+        donor_images.len(),
     ));
     let common_images = hold_image_plan(
         "common_mp FPV",
@@ -442,11 +440,14 @@ pub async fn load_prepared_match_with_atlas(
     weapons.resolve_sz_xanim_edges(&xanims);
     let weapon_clip_indices = weapons.bound_weapon_xanim_indices();
     let clip_prewarm_started = std::time::Instant::now();
-    let failed_weapon_clips: Vec<_> = weapon_clip_indices
-        .iter()
-        .copied()
-        .filter(|&index| xanims.clip_at(index).is_none())
-        .collect();
+    let failed_weapon_clips: Vec<_> = load_pool().install(|| {
+        use rayon::prelude::*;
+        weapon_clip_indices
+            .par_iter()
+            .copied()
+            .filter(|&index| xanims.clip_at(index).is_none())
+            .collect()
+    });
     report.push(format!(
         "weapon XAnim CPU prewarm: linked={} decoded={} failed={} elapsed_ms={:.1}",
         weapon_clip_indices.len(),
@@ -544,7 +545,7 @@ pub async fn load_prepared_match_with_atlas(
         family,
         materials,
         mut scene,
-    } in material_donors
+    } in material_donors.iter().cloned()
     {
         let linked = global.absorb_asset_population_host_materials_win(materials);
         material_donor_linked += linked.len();
@@ -662,41 +663,21 @@ pub async fn load_prepared_match_with_atlas(
     // The donors first, and only then the plan that claims the same names
     // they do. Its claims are resolved against the catalog they leave behind
     // rather than against the one it was built from, which is why it waited.
-    let donor_images = match common.donor_images().await {
-        Ok(images) => images,
-        Err(error) => return MatchLoadOutcome::Refused(error.to_owned()),
-    };
-    for kept in donor_images {
-        let job = load_jobs::open(JobKind::ImageDecode)
-            .namespace(kept.namespace)
-            .canonical(kept.label)
-            .depends_on(kept.job)
-            .plan_ready()
-            .enqueued()
-            .started()
-            .finished()
-            .joined();
-        merge_image_batch(
-            &mut global,
-            kept.label,
-            kept.batch.share(),
-            job,
-            &mut report,
-        );
+    for pending in donor_images {
+        let job = pending.job;
+        let (label, batch) = pending.join().await;
+        merge_image_batch(&mut global, label, batch, job, &mut report);
     }
     if let Some(held) = common_images
         && let Some(pending) = held.prune_then_enqueue(&mut global, &progress, &mut report)
     {
         let job = pending.job;
         let (label, batch) = pending.join().await;
-        let kept = common.retain(&batch);
-        report.push(format!(
-            "{label} payloads kept for the next map: +{:.1}MiB (common set holds {} payloads, {:.1}MiB)",
-            kept as f64 / (1024.0 * 1024.0),
-            common.retained_payloads(),
-            common.retained_bytes() as f64 / (1024.0 * 1024.0),
-        ));
         merge_image_batch(&mut global, label, batch, job, &mut report);
+    }
+    // Only image payloads and world/model links remain mutable from here.
+    if world.draw.is_some() {
+        world.early_programs = crate::prepared_world::start_early_programs(&global, &progress);
     }
     if zone_ff.is_ok() {
         let stage = progress.begin_scoped(StageId::Images, "merged", None);
@@ -937,7 +918,7 @@ pub async fn load_prepared_match_with_atlas(
     } else {
         report.push("impactfx handoff: missing — combat play_oriented will miss cells".into());
     }
-    for table in &world.family_impact_fx {
+    for table in world.family_impact_fx.iter() {
         report.push(format!(
             "impactfx family table: {:?}:`{}` rows={}",
             table.namespace,
@@ -1025,17 +1006,22 @@ pub async fn load_prepared_match_with_atlas(
             Err(error) => report.push(format!("campaign map localization: {error}")),
         }
     }
+    let ui_images = common.ui_images.clone();
+    let common_profile_id = common.id;
+    drop(common);
+    common_cache::evict_common_after_handoff();
+    diag::trim_allocator_memory();
     let mut prepared = PreparedMatch {
         campaign_hud,
         profile,
-        ui_images: common.ui_images.clone(),
+        ui_images,
         scripts,
         fx,
         world,
         materials: crate::MatchMaterials {
             population: Arc::new(global),
             map_ids,
-            common_profile_id: common.id,
+            common_profile_id,
             products_id: NEXT_PRODUCTS_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         },
         clip: clip.map(Arc::new),

@@ -14,7 +14,6 @@ pub use program_abi::{
 pub mod setup;
 pub mod sm3;
 pub mod sm3_abi;
-pub mod stage;
 pub mod state;
 pub mod vertex_decl;
 pub mod vertex_layout;
@@ -62,7 +61,6 @@ pub use sm3_abi::{
     SamplerTextureDimension, Semantic, VaryingBinding, VertexAttribute, VertexInputBinding,
     format_vertex_semantic,
 };
-pub use stage::RuntimeShaderStage;
 pub use vertex_decl::RuntimeVertexDecl;
 pub use vertex_layout::{IW4_VERTEX_LAYOUT, VertexLayout, WORLD_LAYER_HOST_STRIDE};
 
@@ -70,3 +68,9 @@ pub use state::{CompiledPassState, UnsupportedStateFields, compile_packed_state}
 
 mod sm3_adapter;
 pub use sm3_adapter::Sm3MaterialAdapter;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum RuntimeShaderStage {
+    Vertex,
+    Pixel,
+}

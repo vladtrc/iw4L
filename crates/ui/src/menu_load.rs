@@ -24,14 +24,14 @@ fn launch_report(
     common_mp: Result<std::path::PathBuf, String>,
     zone_ff: Result<std::path::PathBuf, String>,
 ) -> LaunchReport {
-    LaunchReport::wrap(frame::LaunchReportValue {
+    frame::LaunchReport {
         zone,
         common_mp,
         zone_ff,
         sim_gap: "map loading has not reached clipmap yet".into(),
         prediction_metrics: None,
         world_report: vec!["queued background zone walk".into()],
-    })
+    }
 }
 
 fn resolve_zone(games: &asset_transport::GamesRoot, requested: &str) -> ResolveZoneOutput {
@@ -114,8 +114,7 @@ pub(crate) fn begin_load_from_session(
         return;
     };
     let games = asset_transport::GamesRoot(identity_ref.games_root.clone());
-    let merged =
-        assets::MergedMap::find(&identity_ref.artifacts, &fact_zone).and_then(Result::ok);
+    let merged = assets::MergedMap::find(&identity_ref.artifacts, &fact_zone).and_then(Result::ok);
     let requested = merged
         .as_ref()
         .map_or(fact_zone.as_str(), assets::MergedMap::zone);
@@ -240,7 +239,7 @@ impl MenuStringsRuntime {
     }
 }
 
-pub(crate) fn run_menu_load(
+pub fn run_menu_load(
     frame: &mut FrameState,
     scene: &mut RenderSceneState,
     session: &mut session::SessionState,

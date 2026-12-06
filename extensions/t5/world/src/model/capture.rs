@@ -1,17 +1,13 @@
 use asset_iw4::size as sz;
 use asset_material::MaterialCatalog;
 use asset_model::*;
-use glam::{Quat, Vec3};
 use xmodel_runtime::ModelPoseSrc;
-const BONE_STRIDE: u16 = 64;
 fn copy_packed_vertex_t5(
     stream: &ext_t5_fastfile::ZoneStream<'_>,
     vertex: ext_t5_fastfile::Ptr,
 ) -> Option<[u8; sz::GFX_PACKED_VERTEX]> {
     let bytes = stream.slice_at(vertex, 0, sz::GFX_PACKED_VERTEX).ok()?;
-    let mut packed = [0u8; sz::GFX_PACKED_VERTEX];
-    packed.copy_from_slice(bytes);
-    Some(packed)
+    bytes.try_into().ok()
 }
 
 pub fn capture_fpv_skel_t5(
@@ -79,48 +75,23 @@ fn capture_model_skel_t5(
     let bone_names = geometry.bone_names?;
     let base_mat = geometry.base_mat?;
 
-    let mut bones = Vec::with_capacity(geometry.num_bones);
-    let mut bone_name_strs = Vec::with_capacity(geometry.num_bones);
-    let mut tag_view = None;
-    let mut tag_weapon = None;
-    for i in 0..geometry.num_bones {
-        let id = stream.u16_at(bone_names, i * 2).ok()?;
-        let bone_name = strings.get(stream, id).unwrap_or("").to_owned();
-        if bone_name == "tag_view" && tag_view.is_none() {
-            tag_view = Some(i);
-        }
-        if bone_name == "tag_weapon" && tag_weapon.is_none() {
-            tag_weapon = Some(i);
-        }
-        bone_name_strs.push(bone_name);
-        let m = base_mat.at(i * DOBJ_ANIM_MAT);
-        bones.push(BoneBind {
-            quat: [
-                stream.f32_at(m, 0).ok()?,
-                stream.f32_at(m, 4).ok()?,
-                stream.f32_at(m, 8).ok()?,
-                stream.f32_at(m, 12).ok()?,
-            ],
-            trans: [
-                stream.f32_at(m, 16).ok()?,
-                stream.f32_at(m, 20).ok()?,
-                stream.f32_at(m, 24).ok()?,
-            ],
-        });
-    }
+    let CapturedBones {
+        bones,
+        bone_name_strs,
+        tag_view,
+        tag_weapon,
+    } = capture_bones(
+        geometry.num_bones,
+        DOBJ_ANIM_MAT,
+        |offset| stream.u16_at(bone_names, offset).ok(),
+        |id| strings.get(stream, id).unwrap_or("").to_owned(),
+        |offset| stream.f32_at(base_mat, offset).ok(),
+    )?;
 
-    let num_child = geometry.num_bones.saturating_sub(geometry.num_root_bones);
-    let pose = capture_pose_src_t5(stream, &geometry, &bone_name_strs, &bones, num_child);
+    let pose = capture_pose_src_t5(stream, &geometry, &bone_name_strs, &bones);
 
-    let mut positions = Vec::new();
-    let mut indices = Vec::new();
+    let mut mesh = CapturedMesh::default();
     let mut surface_materials = Vec::with_capacity(geometry.surface_count);
-    let mut surface_vertex_ranges = Vec::with_capacity(geometry.surface_count);
-    let mut surface_index_ranges = Vec::with_capacity(geometry.surface_count);
-    let mut vert_skin = Vec::new();
-    let mut rigid_verts = 0usize;
-    let mut blend_verts = 0usize;
-    let mut packed_vertices = Vec::new();
     let mut surface_part_bits = Vec::with_capacity(geometry.surface_count);
     let mut surface_deformed = Vec::with_capacity(geometry.surface_count);
     let mut surface_vert_list_count = Vec::with_capacity(geometry.surface_count);
@@ -154,8 +125,6 @@ fn capture_model_skel_t5(
                 .ok()?;
         }
 
-        let base = positions.len();
-        let index_start = indices.len();
         let surface_skins = decode_surface_skin_t5(
             stream,
             surface,
@@ -165,33 +134,22 @@ fn capture_model_skel_t5(
             XRIGID_VERT_LIST,
         )?;
 
-        for (vertex_index, surface_skins_entry) in surface_skins[..vertex_count].iter().enumerate()
-        {
-            let vertex = vertices.at(vertex_index * GFX_PACKED_VERTEX);
-            packed_vertices.push(copy_packed_vertex_t5(stream, vertex)?);
-            positions.push([
-                stream.f32_at(vertex, 0).ok()?,
-                stream.f32_at(vertex, 4).ok()?,
-                stream.f32_at(vertex, 8).ok()?,
-            ]);
+        mesh.append_surface(
+            &surface_skins[..vertex_count],
+            tri_count,
+            |i| {
+                let vertex = vertices.at(i * GFX_PACKED_VERTEX);
+                let packed = copy_packed_vertex_t5(stream, vertex)?;
+                let position = [
+                    stream.f32_at(vertex, 0).ok()?,
+                    stream.f32_at(vertex, 4).ok()?,
+                    stream.f32_at(vertex, 8).ok()?,
+                ];
 
-            let skin = *surface_skins_entry;
-            if skin.is_rigid() {
-                rigid_verts += 1;
-            } else {
-                blend_verts += 1;
-            }
-            vert_skin.push(skin);
-        }
-        for index_offset in 0..tri_count * 3 {
-            let index = stream.u16_at(triangles, index_offset * 2).ok()?;
-            if usize::from(index) >= vertex_count {
-                return None;
-            }
-            indices.push(base as u32 + u32::from(index));
-        }
-        surface_vertex_ranges.push((base, vertex_count));
-        surface_index_ranges.push((index_start, indices.len() - index_start));
+                Some((position, packed))
+            },
+            |off| stream.u16_at(triangles, off).ok(),
+        )?;
         surface_part_bits.push(part_bits);
         surface_materials.push(geometry.material_handles.and_then(|handles| {
             materials?.material_index(asset_material::AssetPointerIdentity {
@@ -221,18 +179,18 @@ fn capture_model_skel_t5(
         tag_view,
         tag_weapon,
         pose,
-        positions: positions.into(),
-        indices: indices.into(),
+        positions: mesh.positions.into(),
+        indices: mesh.indices.into(),
         surface_materials,
-        surface_vertex_ranges,
-        surface_index_ranges,
+        surface_vertex_ranges: mesh.surface_vertex_ranges,
+        surface_index_ranges: mesh.surface_index_ranges,
         surface_part_bits,
         surface_deformed,
         surface_vert_list_count,
-        vert_skin: vert_skin.into(),
-        rigid_verts,
-        blend_verts,
-        packed_vertices: packed_vertices.into(),
+        vert_skin: mesh.vert_skin.into(),
+        rigid_verts: mesh.rigid_verts,
+        blend_verts: mesh.blend_verts,
+        packed_vertices: mesh.packed_vertices.into(),
         radius: geometry.radius,
         bounds: None,
         contents: Some(geometry.contents),
@@ -419,77 +377,32 @@ fn capture_pose_src_t5(
     geometry: &ext_t5_fastfile::XModelGeometry,
     bone_names: &[String],
     bones: &[BoneBind],
-    num_child: usize,
 ) -> Option<ModelPoseSrc> {
     use ext_t5_fastfile::size as t5sz;
 
-    let parent_list = if num_child == 0 {
-        Vec::new()
-    } else {
-        let arr = geometry.parent_list?;
-        (0..num_child)
-            .map(|i| stream.u8_at(arr, i).ok())
-            .collect::<Option<Vec<_>>>()?
-    };
-    let quats = if num_child == 0 {
-        Vec::new()
-    } else {
-        let arr = geometry.quats?;
-        (0..num_child)
-            .map(|i| {
-                let o = i * t5sz::XMODEL_QUAT;
-                Some([
-                    stream.i16_at(arr, o).ok()?,
-                    stream.i16_at(arr, o + 2).ok()?,
-                    stream.i16_at(arr, o + 4).ok()?,
-                    stream.i16_at(arr, o + 6).ok()?,
-                ])
-            })
-            .collect::<Option<Vec<_>>>()?
-    };
-    let trans = if num_child == 0 {
-        Vec::new()
-    } else {
-        let arr = geometry.trans?;
-        (0..num_child)
-            .map(|i| {
-                let o = i * t5sz::XMODEL_TRANS_STRIDE;
-                Some([
-                    stream.f32_at(arr, o).ok()?,
-                    stream.f32_at(arr, o + 4).ok()?,
-                    stream.f32_at(arr, o + 8).ok()?,
-                ])
-            })
-            .collect::<Option<Vec<_>>>()?
-    };
-    let base_mat: Vec<(Quat, Vec3)> = bones
-        .iter()
-        .map(|b| {
-            (
-                Quat::from_xyzw(b.quat[0], b.quat[1], b.quat[2], b.quat[3]),
-                Vec3::from_array(b.trans),
-            )
-        })
-        .collect();
-
-    Some(ModelPoseSrc {
-        name: geometry
-            .name
-            .and_then(|p| stream.cstr(p).ok())
-            .unwrap_or("")
-            .to_owned(),
-        num_bones: geometry.num_bones,
-        num_root_bones: geometry.num_root_bones,
-        scale: 1.0,
-        no_scale_part_bits: [0; 6],
-        bone_names: bone_names.to_vec(),
-        parent_list,
-        quats,
-        trans,
-        base_mat,
-        root_rest: None,
-        animation_reference: None,
-    })
+    capture_model_pose(
+        PoseCaptureGeometry {
+            name: geometry
+                .name
+                .and_then(|p| stream.cstr(p).ok())
+                .unwrap_or("")
+                .to_owned(),
+            num_bones: geometry.num_bones,
+            num_root_bones: geometry.num_root_bones,
+            scale: 1.0,
+            no_scale_part_bits: [0; 6],
+            parent_list: geometry.parent_list,
+            quats: geometry.quats,
+            trans: geometry.trans,
+        },
+        bone_names,
+        bones,
+        t5sz::XMODEL_QUAT,
+        t5sz::XMODEL_TRANS_STRIDE,
+        |p, o| stream.u8_at(p, o).ok(),
+        |p, o| stream.i16_at(p, o).ok(),
+        |p, o| stream.f32_at(p, o).ok(),
+    )
 }
 
 fn decode_surface_skin_t5(
@@ -500,94 +413,19 @@ fn decode_surface_skin_t5(
     num_bones: usize,
     rigid_stride: usize,
 ) -> Option<Vec<VertSkin>> {
-    let mut skins = vec![VertSkin::default(); vertex_count];
-    let bone_at = |raw: u16| -> Option<u8> {
-        if !raw.is_multiple_of(BONE_STRIDE) {
-            return None;
-        }
-        let bone = raw / BONE_STRIDE;
-        ((bone as usize) < num_bones)
-            .then(|| u8::try_from(bone).ok())
-            .flatten()
-    };
-
-    if vert_list_count > 0
-        && let Ok(ext_t5_fastfile::ZonePtr::Offset(list_ptr)) = stream.ptr_at(surface, 40)
-    {
-        let list = stream.resolve_alias(list_ptr);
-        let mut vertex = 0usize;
-        for i in 0..vert_list_count {
-            let entry = list.at(i * rigid_stride);
-            let bone_offset = stream.u16_at(entry, 0).ok()?;
-            let run = stream.u16_at(entry, 2).ok()? as usize;
-            let bone = bone_at(bone_offset)?;
-            for _ in 0..run {
-                if vertex >= vertex_count {
-                    break;
-                }
-                skins[vertex] = VertSkin::rigid(bone);
-                vertex += 1;
-            }
-        }
-        if vertex == vertex_count {
-            return Some(skins);
-        }
-    }
-
-    let vi = surface.at(16);
-    let counts = [
-        stream.i16_at(vi, 0).ok()?.max(0) as usize,
-        stream.i16_at(vi, 2).ok()?.max(0) as usize,
-        stream.i16_at(vi, 4).ok()?.max(0) as usize,
-        stream.i16_at(vi, 6).ok()?.max(0) as usize,
-    ];
-    let blend_ptr = match stream.ptr_at(vi, 8).ok()? {
-        ext_t5_fastfile::ZonePtr::Offset(p) => stream.resolve_alias(p),
-        ext_t5_fastfile::ZonePtr::Null if counts.iter().all(|&c| c == 0) => {
-            for skin in &mut skins {
-                *skin = VertSkin::rigid(0);
-            }
-            return Some(skins);
-        }
-        _ => return None,
-    };
-
-    let mut cursor = 0usize;
-    let mut vertex = 0usize;
-    let take = |cursor: &mut usize, n: usize| -> Option<()> {
-        *cursor = cursor.checked_add(n)?;
-        Some(())
-    };
-    for (bucket, count) in counts.iter().enumerate() {
-        let influences = bucket + 1;
-        for _ in 0..*count {
-            let words = 1 + (influences - 1) * 2;
-            let start = cursor;
-            take(&mut cursor, words)?;
-            let mut skin = VertSkin::default();
-            let b0 = stream.u16_at(blend_ptr, start * 2).ok()?;
-            skin.bones[0] = bone_at(b0)?;
-            let mut remaining = 1.0f32;
-            for extra in 1..influences {
-                let off = start + 1 + (extra - 1) * 2;
-                let b = stream.u16_at(blend_ptr, off * 2).ok()?;
-                let raw = stream.u16_at(blend_ptr, off * 2 + 2).ok()?;
-                let w = dpvs_iw4::skin_blend_weight(raw);
-                skin.bones[extra] = bone_at(b)?;
-                skin.set_weight(extra, w);
-                skin.set_extra_weight(extra, raw);
-                remaining -= w;
-            }
-            skin.set_weight(0, remaining);
-            if vertex >= vertex_count {
-                return None;
-            }
-            skins[vertex] = skin;
-            vertex += 1;
-        }
-    }
-    if vertex != vertex_count {
-        return None;
-    }
-    Some(skins)
+    capture_surface_skin(
+        vertex_count,
+        vert_list_count,
+        num_bones,
+        [40, 16, rigid_stride],
+        false,
+        |off| match stream.ptr_at(surface, off).ok()? {
+            ext_t5_fastfile::ZonePtr::Offset(p) => Some(Some(stream.resolve_alias(p))),
+            ext_t5_fastfile::ZonePtr::Null => Some(None),
+            _ => None,
+        },
+        |off| stream.i16_at(surface, off).ok(),
+        |p, off| stream.u16_at(p, off).ok(),
+        || {},
+    )
 }

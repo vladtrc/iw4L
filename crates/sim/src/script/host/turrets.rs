@@ -1,13 +1,13 @@
 use super::args::{arg, float, int, optional, string, vector};
 use super::entities::EntityKind;
 use super::natives::engine::{TraceIgnore, collider_entity, entity_id, entity_trace, keyed_array};
+use crate::SimWorld as World;
 use crate::bullet_collision::{ColliderId, MASK_SHOT, TraceOutcome};
-use crate::frame::FrameWorld;
 use crate::script::Namespace::{Function, Method};
+use crate::script::host::registry::{engine_fns, entity_methods};
 use crate::script::runtime::raise;
 use crate::script::{Arc, NativeRegistry, RoundScript, Value};
 use crate::world::ClientId;
-use crate::SimWorld as World;
 use glam::Vec3;
 
 mod operator;
@@ -141,13 +141,7 @@ fn edit(
     change: impl FnOnce(&mut Turret),
 ) -> Result<Value, String> {
     let object = turret_of(world, receiver)?;
-    change(
-        world
-            .round_script.engine
-            .turrets
-            .get_mut(&object)
-            .unwrap(),
-    );
+    change(world.round_script.engine.turrets.get_mut(&object).unwrap());
     Ok(Value::Undefined)
 }
 
@@ -169,7 +163,8 @@ pub(crate) fn muzzle(world: &mut World, object: u64) -> [f32; 3] {
 pub(crate) fn ignore_self(world: &World, object: u64) -> TraceIgnore {
     TraceIgnore {
         model: world
-            .round_script.entities
+            .round_script
+            .entities
             .get(&object)
             .and_then(|e| e.presence),
         ..Default::default()
@@ -177,7 +172,7 @@ pub(crate) fn ignore_self(world: &World, object: u64) -> TraceIgnore {
 }
 
 fn weapon_range(world: &mut World, weapon: u32) -> f32 {
-    FrameWorld::from_world(world)
+    world
         .combat_facts_for(weapon)
         .map(|f| f.bullet_range())
         .filter(|r| *r > 0.0)
@@ -187,31 +182,33 @@ fn weapon_range(world: &mut World, weapon: u32) -> f32 {
 pub(crate) fn register(registry: &mut NativeRegistry) {
     spin::register(registry);
     registry.register(Function, "spawnturret", spawn::dynamic);
-    registry.register(Function, "canspawnturret", |world, _, _| {
-        Ok(Value::Int(i32::from(
-            world.round_script.engine.turrets.len() < MAX_TURRETS,
-        )))
-    });
-
-    registry.register(Method, "setmode", |world, receiver, args| {
-        let mode: Arc<str> = string(args, 0)?.into();
-        if !matches!(
-            &*mode,
-            "auto_ai" | "manual" | "manual_ai" | "auto_nonai" | "sentry" | "sentry_offline"
-        ) {
-            return Err(format!("unknown turret mode '{mode}'"));
-        }
-        edit(world, receiver, |t| t.mode = mode)
-    });
-    registry.register(Method, "getmode", |world, receiver, _| {
-        let object = turret_of(world, receiver)?;
-        Ok(Value::String(
-            world.round_script.engine.turrets[&object]
-                .mode
-                .clone()
-                .into(),
-        ))
-    });
+    engine_fns!(registry, result;
+        "canspawnturret" => |world, _| {
+            Ok(Value::Int(i32::from(
+                world.round_script.engine.turrets.len() < MAX_TURRETS,
+            )))
+        },
+    );
+    entity_methods!(registry, result;
+        "setmode" => |world, receiver, args| {
+            let mode: Arc<str> = string(args, 0)?.into();
+            if !matches!(
+                &*mode,
+                "auto_ai" | "manual" | "manual_ai" | "auto_nonai" | "sentry" | "sentry_offline"
+            ) {
+                return Err(format!("unknown turret mode '{mode}'"));
+            }
+            edit(world, receiver, |t| t.mode = mode)
+        },
+        "getmode" => |world, receiver, _| @[object = turret_of] {
+            Ok(Value::String(
+                world.round_script.engine.turrets[&object]
+                    .mode
+                    .clone()
+                    .into(),
+            ))
+        },
+    );
     fn set_target(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, String> {
         let target = entity_id(world, arg(args, 0)?)?;
         let offset = optional(args, 1, vector)?.unwrap_or([0.0; 3]);
@@ -221,182 +218,155 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         edit(world, receiver, |t| t.manual = Some((target, offset)))
     }
-    registry.register(Method, "setturretignoregoals", |world, receiver, args| {
-        let ignore = int(args, 0)? != 0;
-        edit(world, receiver, |t| t.ignore_goals = ignore)
-    });
-    registry.register(Method, "setturretcanaidetach", |world, receiver, args| {
-        let allowed = int(args, 0)? != 0;
-        edit(world, receiver, |t| t.can_ai_detach = allowed)
-    });
-    registry.register(Function, "isturretactive", |world, _, args| {
-        if args.len() != 1 {
-            return Err("IsTurretActive requires exactly one entity".into());
-        }
-        let object = turret_of(world, arg(args, 0)?)?;
-        Ok(Value::Int(
-            world.round_script.engine.turrets[&object]
-                .active_user
-                .is_some()
-                .into(),
-        ))
-    });
+    entity_methods!(registry, result;
+        "setturretignoregoals" => |world, receiver, args| {
+            let ignore = int(args, 0)? != 0;
+            edit(world, receiver, |t| t.ignore_goals = ignore)
+        },
+        "setturretcanaidetach" => |world, receiver, args| {
+            let allowed = int(args, 0)? != 0;
+            edit(world, receiver, |t| t.can_ai_detach = allowed)
+        },
+    );
+    engine_fns!(registry, result;
+        "isturretactive" => |world, args| {
+            if args.len() != 1 {
+                return Err("IsTurretActive requires exactly one entity".into());
+            }
+            let object = turret_of(world, arg(args, 0)?)?;
+            Ok(Value::Int(
+                world.round_script.engine.turrets[&object]
+                    .active_user
+                    .is_some()
+                    .into(),
+            ))
+        },
+    );
     registry.register(Method, "settargetentity", set_target);
     registry.register(Method, "setturrettargetent", set_target);
-    registry.register(Method, "cleartargetentity", |world, receiver, _| {
-        edit(world, receiver, |t| t.manual = None)
-    });
-    registry.register(Method, "getturrettarget", |world, receiver, _| {
-        let object = turret_of(world, receiver)?;
-        let runtime = &world.round_script;
-        Ok(runtime.engine.turrets[&object]
-            .target
-            .filter(|t| runtime.live(t))
-            .map_or(Value::Undefined, Value::Object))
-    });
-    registry.register(Method, "getturretowner", |world, receiver, _| {
-        let object = turret_of(world, receiver)?;
-        Ok(world.round_script.engine.turrets[&object]
-            .active_user
-            .map_or(Value::Undefined, Value::Object))
-    });
-    registry.register(Method, "isfiringturret", |world, receiver, _| {
-        let runtime = &world.round_script;
-        Ok(Value::Int(
-            runtime
-                .entity(receiver)
-                .and_then(|(object, _)| runtime.engine.turrets.get(&object))
-                .is_some_and(|t| t.firing)
-                .into(),
-        ))
-    });
-    registry.register(Method, "shootturret", |world, receiver, _| {
-        let object = turret_of(world, receiver)?;
-        shoot(world, object)?;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setturretteam", |world, receiver, args| {
-        let team: Arc<str> = string(args, 0)?.into();
-        edit(world, receiver, |t| t.team = Some(team))
-    });
-    registry.register(Method, "setsentryowner", |world, receiver, args| {
-        let object = turret_of(world, receiver)?;
-        if !matches!(
-            &*world.round_script.engine.turrets[&object].mode,
-            "sentry" | "sentry_offline"
-        ) {
-            return Err("SetSentryOwner requires a sentry turret".into());
-        }
-        let owner = match arg(args, 0)? {
-            Value::Undefined => None,
-            value => Some(entity_id(world, value)?),
-        };
-        edit(world, receiver, |t| t.owner = owner)
-    });
-    registry.register(Method, "setsentrycarried", |world, receiver, args| {
-        let carried = int(args, 0)? != 0;
-        edit(world, receiver, |t| t.carried = carried)
-    });
-    registry.register(Method, "maketurretinoperable", |world, receiver, _| {
-        edit(world, receiver, |t| t.operable = false)
-    });
-    registry.register(Method, "maketurretoperable", |world, receiver, _| {
-        edit(world, receiver, |t| t.operable = true)
-    });
-    registry.register(Method, "startfiring", |world, receiver, _| {
-        edit(world, receiver, |t| t.manual_firing = true)
-    });
-    registry.register(Method, "stopfiring", |world, receiver, _| {
-        edit(world, receiver, |t| t.manual_firing = false)
-    });
-    registry.register(Method, "turretfiredisable", |world, receiver, _| {
-        edit(world, receiver, |t| t.fire_enabled = false)
-    });
-    registry.register(Method, "turretfireenable", |world, receiver, _| {
-        edit(world, receiver, |t| t.fire_enabled = true)
-    });
-    registry.register(Method, "maketurretsolid", |world, receiver, _| {
-        let object = turret_of(world, receiver)?;
-        let contents = world.round_script.entities[&object].contents as u32
-            | crate::bullet_collision::CONTENTS_SOLID;
-        spawn::set_body(
-            world,
-            object,
-            crate::EntityBodyBounds {
-                midpoint: [0., 0., 28.],
-                half_size: [14., 14., 28.],
-                contents,
-            },
-        )?;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setautorotationdelay", |world, receiver, args| {
-        let seconds = float(args, 0)?;
-        if !seconds.is_finite() || seconds < 0. {
-            return Err("auto rotation delay must be finite and nonnegative".into());
-        }
-        let delay = (seconds * 1000. + 0.5).floor() as i32;
-        edit(world, receiver, |turret| {
-            turret.auto_rotation_stop_delay = delay
-        })
-    });
-    registry.register(Method, "setsentryminigun", |world, receiver, _| {
-        edit(world, receiver, |t| t.minigun = true)
-    });
-    registry.register(
-        Method,
-        "setturretminimapvisible",
-        |world, receiver, args| {
+    entity_methods!(registry, result;
+        "cleartargetentity" => |world, receiver, _| edit(world, receiver, |t| t.manual = None),
+        "getturrettarget" => |world, receiver, _| @[object = turret_of] {
+            let runtime = &world.round_script;
+            Ok(runtime.engine.turrets[&object]
+                .target
+                .filter(|t| runtime.live(t))
+                .map_or(Value::Undefined, Value::Object))
+        },
+        "getturretowner" => |world, receiver, _| @[object = turret_of] {
+            Ok(world.round_script.engine.turrets[&object]
+                .active_user
+                .map_or(Value::Undefined, Value::Object))
+        },
+        "isfiringturret" => |world, receiver, _| {
+            let runtime = &world.round_script;
+            Ok(Value::Int(
+                runtime
+                    .entity(receiver)
+                    .and_then(|(object, _)| runtime.engine.turrets.get(&object))
+                    .is_some_and(|t| t.firing)
+                    .into(),
+            ))
+        },
+        "shootturret" set => |world, receiver, _| @[object = turret_of] shoot(world, object)?,
+        "setturretteam" => |world, receiver, args| {
+            let team: Arc<str> = string(args, 0)?.into();
+            edit(world, receiver, |t| t.team = Some(team))
+        },
+        "setsentryowner" => |world, receiver, args| @[object = turret_of] {
+            if !matches!(
+                &*world.round_script.engine.turrets[&object].mode,
+                "sentry" | "sentry_offline"
+            ) {
+                return Err("SetSentryOwner requires a sentry turret".into());
+            }
+            let owner = match arg(args, 0)? {
+                Value::Undefined => None,
+                value => Some(entity_id(world, value)?),
+            };
+            edit(world, receiver, |t| t.owner = owner)
+        },
+        "setsentrycarried" => |world, receiver, args| {
+            let carried = int(args, 0)? != 0;
+            edit(world, receiver, |t| t.carried = carried)
+        },
+        "maketurretinoperable" => |world, receiver, _| edit(world, receiver, |t| t.operable = false),
+        "maketurretoperable" => |world, receiver, _| edit(world, receiver, |t| t.operable = true),
+        "startfiring" => |world, receiver, _| edit(world, receiver, |t| t.manual_firing = true),
+        "stopfiring" => |world, receiver, _| edit(world, receiver, |t| t.manual_firing = false),
+        "turretfiredisable" => |world, receiver, _| edit(world, receiver, |t| t.fire_enabled = false),
+        "turretfireenable" => |world, receiver, _| edit(world, receiver, |t| t.fire_enabled = true),
+        "maketurretsolid" set => |world, receiver, _| @[object = turret_of] {
+            let contents = world.round_script.entities[&object].contents as u32
+                | crate::bullet_collision::CONTENTS_SOLID;
+            spawn::set_body(
+                world,
+                object,
+                crate::EntityBodyBounds {
+                    midpoint: [0., 0., 28.],
+                    half_size: [14., 14., 28.],
+                    contents,
+                },
+            )?;
+        },
+        "setautorotationdelay" => |world, receiver, args| {
+            let seconds = float(args, 0)?;
+            if !seconds.is_finite() || seconds < 0. {
+                return Err("auto rotation delay must be finite and nonnegative".into());
+            }
+            let delay = (seconds * 1000. + 0.5).floor() as i32;
+            edit(world, receiver, |turret| {
+                turret.auto_rotation_stop_delay = delay
+            })
+        },
+        "setsentryminigun" => |world, receiver, _| edit(world, receiver, |t| t.minigun = true),
+        "setturretminimapvisible" => |world, receiver, args| {
             let visible = int(args, 0)? != 0;
             edit(world, receiver, |t| t.minimap = visible)
         },
-    );
-    registry.register(
-        Method,
-        "setturretmodechangewait",
-        |world, receiver, args| {
+        "setturretmodechangewait" => |world, receiver, args| {
             let wait = optional(args, 0, int)?.map_or(1.0, |n| n as f32);
             edit(world, receiver, |t| t.mode_change_wait = wait)
         },
+        "setdefaultdroppitch" => |world, receiver, args| {
+            let pitch = float(args, 0)?;
+            edit(world, receiver, |t| t.drop_pitch = pitch)
+        },
+        "setconvergencetime" => |world, receiver, args| {
+            let seconds = float(args, 0)?;
+            let axis = optional(args, 1, string)?;
+            let index = match axis.as_deref() {
+                None | Some("yaw") => 1,
+                Some("pitch") => 0,
+                _ => return Err("convergence axis must be pitch or yaw".into()),
+            };
+            if !seconds.is_finite() {
+                return Err("convergence time must be finite".into());
+            }
+            edit(world, receiver, |t| t.convergence[index] = seconds.max(0.))
+        },
+        "setsuppressiontime" => |world, receiver, args| {
+            let seconds = float(args, 0)?;
+            if !seconds.is_finite() {
+                return Err("suppression time must be finite".into());
+            }
+            edit(world, receiver, |t| t.suppression_seconds = seconds.max(0.))
+        },
+        "setaispread" => |world, receiver, args| {
+            let spread = float(args, 0)?;
+            if !spread.is_finite() || !(0.0..90.0).contains(&spread) {
+                return Err("AI spread must be finite, nonnegative and below 90 degrees".into());
+            }
+            edit(world, receiver, |t| t.ai_spread_degrees = spread)
+        },
+        "setplayerspread" => |world, receiver, args| {
+            let spread = float(args, 0)?;
+            if !spread.is_finite() || !(0.0..90.0).contains(&spread) {
+                return Err("player spread must be finite, nonnegative and below 90 degrees".into());
+            }
+            edit(world, receiver, |t| t.player_spread_degrees = spread)
+        },
     );
-    registry.register(Method, "setdefaultdroppitch", |world, receiver, args| {
-        let pitch = float(args, 0)?;
-        edit(world, receiver, |t| t.drop_pitch = pitch)
-    });
-    registry.register(Method, "setconvergencetime", |world, receiver, args| {
-        let seconds = float(args, 0)?;
-        let axis = optional(args, 1, string)?;
-        let index = match axis.as_deref() {
-            None | Some("yaw") => 1,
-            Some("pitch") => 0,
-            _ => return Err("convergence axis must be pitch or yaw".into()),
-        };
-        if !seconds.is_finite() {
-            return Err("convergence time must be finite".into());
-        }
-        edit(world, receiver, |t| t.convergence[index] = seconds.max(0.))
-    });
-    registry.register(Method, "setsuppressiontime", |world, receiver, args| {
-        let seconds = float(args, 0)?;
-        if !seconds.is_finite() {
-            return Err("suppression time must be finite".into());
-        }
-        edit(world, receiver, |t| t.suppression_seconds = seconds.max(0.))
-    });
-    registry.register(Method, "setaispread", |world, receiver, args| {
-        let spread = float(args, 0)?;
-        if !spread.is_finite() || !(0.0..90.0).contains(&spread) {
-            return Err("AI spread must be finite, nonnegative and below 90 degrees".into());
-        }
-        edit(world, receiver, |t| t.ai_spread_degrees = spread)
-    });
-    registry.register(Method, "setplayerspread", |world, receiver, args| {
-        let spread = float(args, 0)?;
-        if !spread.is_finite() || !(0.0..90.0).contains(&spread) {
-            return Err("player spread must be finite, nonnegative and below 90 degrees".into());
-        }
-        edit(world, receiver, |t| t.player_spread_degrees = spread)
-    });
     fn arc(
         world: &mut World,
         receiver: &Value,
@@ -406,29 +376,29 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let degrees = float(args, 0)?.clamp(0.0, 180.0);
         edit(world, receiver, |t| t.arcs[index] = degrees)
     }
-    registry.register(Method, "setleftarc", |w, r, a| arc(w, r, a, 0));
-    registry.register(Method, "setrightarc", |w, r, a| arc(w, r, a, 1));
-    registry.register(Method, "settoparc", |w, r, a| arc(w, r, a, 2));
-    registry.register(Method, "setbottomarc", |w, r, a| arc(w, r, a, 3));
-
-    registry.register(Method, "canplayerplacesentry", |world, receiver, _| {
-        let client = super::natives::player::player(world, receiver)?;
-        let (origin, yaw, eye) = FrameWorld::from_world(world)
-            .player(ClientId(client))
-            .map_or(([0.0; 3], 0.0, 0.0), |ps| {
-                (ps.origin, ps.viewangles[1], ps.view_height_current)
-            });
-        let (placed, origin, angles) =
-            super::sentry_placement::place(world, client, origin, yaw, eye);
-        keyed_array(
-            world,
-            vec![
-                ("origin", Value::Vector(origin)),
-                ("angles", Value::Vector(angles)),
-                ("result", Value::Int(placed.into())),
-            ],
-        )
-    });
+    entity_methods!(registry, result;
+        "setleftarc" => |w, r, a| arc(w, r, a, 0),
+        "setrightarc" => |w, r, a| arc(w, r, a, 1),
+        "settoparc" => |w, r, a| arc(w, r, a, 2),
+        "setbottomarc" => |w, r, a| arc(w, r, a, 3),
+        "canplayerplacesentry" => |world, receiver, _| @[client = super::natives::player::player] {
+            let (origin, yaw, eye) = world
+                .player(ClientId(client))
+                .map_or(([0.0; 3], 0.0, 0.0), |ps| {
+                    (ps.origin, ps.viewangles[1], ps.view_height_current)
+                });
+            let (placed, origin, angles) =
+                super::sentry_placement::place(world, client, origin, yaw, eye);
+            keyed_array(
+                world,
+                vec![
+                    ("origin", Value::Vector(origin)),
+                    ("angles", Value::Vector(angles)),
+                    ("result", Value::Int(placed.into())),
+                ],
+            )
+        },
+    );
 }
 
 fn aim_point(world: &mut World, object: u64, offset: [f32; 3]) -> Option<Vec3> {
@@ -482,7 +452,8 @@ fn within_arcs(turret: &Turret, base: [f32; 3], dir: Vec3) -> bool {
 pub(super) fn actor_can_engage(world: &mut World, actor: u64, object: u64) -> Result<bool, String> {
     let turret = world.round_script.engine.turrets[&object].clone();
     let target = world
-        .round_script.sentients
+        .round_script
+        .sentients
         .get(&actor)
         .and_then(|state| state.target);
     let Some(target) = target else {
@@ -538,9 +509,7 @@ fn acquire(world: &mut World, object: u64, turret: &Turret, from: [f32; 3]) -> O
         return None;
     }
     let base = field_vector(world, object, "angles");
-    let range = match world
-        .round_script.object_field(object, "maxrange")
-    {
+    let range = match world.round_script.object_field(object, "maxrange") {
         Value::Float(value) => value,
         Value::Int(value) => value as f32,
         Value::String(value) => value.parse::<f32>().unwrap_or(turret.max_range),
@@ -590,21 +559,10 @@ fn acquire(world: &mut World, object: u64, turret: &Turret, from: [f32; 3]) -> O
 
 pub(crate) fn advance(world: &mut World) {
     let now = super::players::now_ms(world) as i32;
-    let objects: Vec<u64> = world
-        .round_script.engine
-        .turrets
-        .keys()
-        .copied()
-        .collect();
+    let objects: Vec<u64> = world.round_script.engine.turrets.keys().copied().collect();
     for object in objects {
-        if !world
-            .round_script.entities
-            .contains_key(&object)
-        {
-            world
-                .round_script.engine
-                .turrets
-                .remove(&object);
+        if !world.round_script.entities.contains_key(&object) {
+            world.round_script.engine.turrets.remove(&object);
             continue;
         }
         let mut turret = world.round_script.engine.turrets[&object].clone();
@@ -707,10 +665,7 @@ pub(crate) fn advance(world: &mut World) {
             .advance(i64::from(now), turret.firing || turret.manual_firing);
         let raise_on_target = turret.on_target && !was_on_target;
         let raise_state = turret.firing != was_firing;
-        world
-            .round_script.engine
-            .turrets
-            .insert(object, turret);
+        world.round_script.engine.turrets.insert(object, turret);
         if raise_on_target {
             raise(world, Value::Object(object), "turret_on_target", Vec::new());
         }
@@ -747,7 +702,7 @@ fn shoot(world: &mut World, object: u64) -> Result<(), String> {
     {
         return Ok(());
     }
-    let interval = FrameWorld::from_world(world)
+    let interval = world
         .combat_facts_for(turret.weapon)
         .ok_or("turret weapon has no firing facts")?
         .fire_time_ms
@@ -775,7 +730,7 @@ fn shoot(world: &mut World, object: u64) -> Result<(), String> {
     )?;
     let number = world.round_script.entities[&object].number;
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    FrameWorld::from_world(world).push_entity_event(
+    world.push_entity_event(
         tick,
         crate::EventAudience::All,
         entity_iw4::EntityEventKind::FIRE_WEAPON,
@@ -788,11 +743,7 @@ fn shoot(world: &mut World, object: u64) -> Result<(), String> {
             ..Default::default()
         },
     );
-    if let Some(turret) = world
-        .round_script.engine
-        .turrets
-        .get_mut(&object)
-    {
+    if let Some(turret) = world.round_script.engine.turrets.get_mut(&object) {
         turret.next_fire_at = now.saturating_add(interval);
     }
     Ok(())
@@ -807,14 +758,15 @@ pub(crate) fn fire_bullet(
     attacker: Option<ClientId>,
     attacker_entity: Option<crate::ScriptModelId>,
 ) -> Result<(), String> {
-    let facts = FrameWorld::from_world(world)
+    let facts = world
         .combat_facts_for(weapon)
         .ok_or("bullet weapon has no executable firing facts")?;
     let range = weapon_range(world, weapon);
     let end = (Vec3::from_array(from) + Vec3::from_array(dir) * range).to_array();
     let mut ignore = ignore_self(world, object);
     if world
-        .round_script.engine
+        .round_script
+        .engine
         .turrets
         .get(&object)
         .is_some_and(|t| t.active_user.is_some())
@@ -892,8 +844,7 @@ pub(crate) fn fire_bullet(
         trace_iw4::surface_type_from_flags(surface_flags) as u8
     };
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let mut frame = FrameWorld::from_world(world);
-    let correlation = frame.alloc_shot_id().0;
+    let correlation = world.alloc_shot_id().0;
     let payload = crate::EntityEventPayload {
         number,
         attacker_entity_num: number,
@@ -908,9 +859,9 @@ pub(crate) fn fire_bullet(
         ..Default::default()
     };
     if let Some(event) = entity_iw4::bullet_hit_event(facts.impact_type, false) {
-        frame.push_entity_event(tick, crate::EventAudience::All, event, payload);
+        world.push_entity_event(tick, crate::EventAudience::All, event, payload);
     } else if fx_iw4::impact_table_row(facts.impact_type, false).is_some() {
-        frame.push_pellet_fx(crate::PelletFxRecord {
+        world.push_pellet_fx(crate::PelletFxRecord {
             attacker: number,
             weapon,
             correlation,
@@ -939,20 +890,18 @@ pub(crate) fn fire_bullet(
         },
     };
     let inflictor = runtime.entities.get(&object).and_then(|e| e.presence);
-    world
-        .round_script.hits
-        .push(crate::script::ScriptHit {
-            piece: None,
-            target,
-            amount,
-            origin: from,
-            attacker,
-            attacker_entity,
-            inflictor,
-            means: "MOD_RIFLE_BULLET",
-            weapon,
-            flags: 0,
-            hitloc,
-        });
+    world.round_script.hits.push(crate::script::ScriptHit {
+        piece: None,
+        target,
+        amount,
+        origin: from,
+        attacker,
+        attacker_entity,
+        inflictor,
+        means: "MOD_RIFLE_BULLET",
+        weapon,
+        flags: 0,
+        hitloc,
+    });
     Ok(())
 }

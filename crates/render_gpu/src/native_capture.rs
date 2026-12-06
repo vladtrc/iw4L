@@ -1,14 +1,13 @@
 use crate::native_view::NativeFrameState;
 use render_contracts::NativeDevice;
 use render_contracts::capture::{
-    CaptureRequests, CaptureResult, finish_capture, prepare_capture,
-    resolve_capture,
+    CaptureRequests, CaptureResult, finish_capture, prepare_capture, resolve_capture,
 };
 
 pub use gpu_core::readback::RgbaFrame;
 
 #[derive(Clone, Default)]
-pub struct NativeCaptureRequests(CaptureRequests<Option<u64>>);
+pub struct NativeCaptureRequests(CaptureRequests);
 
 impl NativeCaptureRequests {
     pub fn enqueue(&self, callback: impl FnOnce(CaptureResult) + Send + Sync + 'static) {

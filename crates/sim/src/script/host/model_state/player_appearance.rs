@@ -1,8 +1,7 @@
+use crate::SimWorld as World;
 use crate::bullet_collision::AuthorityDObjState;
-use crate::frame::FrameWorld;
 use crate::script::Value;
 use crate::{ClientId, LifeSequence};
-use crate::SimWorld as World;
 use std::sync::Arc;
 
 /// Authority state for an actual player incarnation, independent of script movers.
@@ -21,11 +20,7 @@ pub(crate) fn sync_receiver(world: &mut World, object: u64) {
 }
 
 pub(crate) fn sync_all(world: &mut World) {
-    let clients: Vec<_> = world
-        .round_script.players
-        .keys()
-        .copied()
-        .collect();
+    let clients: Vec<_> = world.round_script.players.keys().copied().collect();
     for client in clients {
         sync_one(world, client);
     }
@@ -49,19 +44,19 @@ pub(crate) fn sync_one(world: &mut World, client: u32) {
     };
     let Some(model) = model else {
         world
-            .round_script.players
+            .round_script
+            .players
             .get_mut(&client)
             .unwrap()
             .appearance = None;
         return;
     };
     let prepared = {
-        let frame = FrameWorld::from_world(world);
-        frame.player(ClientId(client)).and_then(|ps| {
-            let meta = frame.client_meta(ClientId(client))?;
-            let generation = frame.entity_kernel().reserved_generation(client as i32)?;
-            let kit = frame.collision_kit(ClientId(client), ps.origin);
-            let root = frame
+        world.player(ClientId(client)).and_then(|ps| {
+            let meta = world.client_meta(ClientId(client))?;
+            let generation = world.entity_kernel().reserved_generation(client as i32)?;
+            let kit = world.collision_kit(ClientId(client), ps.origin);
+            let root = world
                 .model_capability(&model.to_ascii_lowercase())
                 .flatten();
             let use_kit = root.is_none() && model.starts_with("mp_body_") && kit.body.is_some();
@@ -85,7 +80,7 @@ pub(crate) fn sync_one(world: &mut World, client: u32) {
                     Some((
                         model.clone(),
                         tag.clone(),
-                        frame
+                        world
                             .model_capability(&model.to_ascii_lowercase())
                             .flatten(),
                     ))
@@ -97,7 +92,7 @@ pub(crate) fn sync_one(world: &mut World, client: u32) {
                 generation,
                 ps.origin,
                 [0.0, ps.viewangles[1], 0.0],
-                frame.player_model_request(ClientId(client), ps),
+                world.player_model_request(ClientId(client), ps),
                 root,
                 attached,
             ))
@@ -105,7 +100,8 @@ pub(crate) fn sync_one(world: &mut World, client: u32) {
     };
     let Some((model, life, generation, origin, angles, request, root, attached)) = prepared else {
         world
-            .round_script.players
+            .round_script
+            .players
             .get_mut(&client)
             .unwrap()
             .appearance = None;
@@ -162,7 +158,8 @@ pub(crate) fn edit_model<T>(
     change: impl FnOnce(&mut AuthorityDObjState) -> Result<T, String>,
 ) -> Result<T, String> {
     let client = world
-        .round_script.player_client(object)
+        .round_script
+        .player_client(object)
         .ok_or("receiver is not a player")?;
     sync_one(world, client);
     let runtime = &mut world.round_script;

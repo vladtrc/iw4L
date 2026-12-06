@@ -837,6 +837,15 @@ impl WeaponBuild {
     }
 
     pub fn resolve_sz_xanim_edges(&mut self, xanims: &crate::XAnimCatalog) {
+        self.resolve_sz_xanim_edges_with(|hint, namespace| xanims.hint_edge(hint, namespace));
+    }
+
+    /// Link authored animation dependencies using a name census. Shell loading
+    /// can validate availability without retaining animation tracks.
+    pub fn resolve_sz_xanim_edges_with(
+        &mut self,
+        lookup: impl Fn(Option<&str>, crate::FamilyId) -> AssetEdge<XAnimSpace>,
+    ) {
         let companions: Vec<_> = self
             .registry
             .rows
@@ -869,16 +878,16 @@ impl WeaponBuild {
         for row in &mut self.registry.rows {
             let mut edges = [AssetEdge::Absent; WEAPON_ANIM_SLOTS];
             for (edge, hint) in edges.iter_mut().zip(row.sz_xanims.iter()) {
-                *edge = row.preparation.bind_anim(xanims, hint.as_deref());
+                *edge = row.preparation.bind_anim(&lookup, hint.as_deref());
             }
             row.sz_xanim_edges = edges;
             row.sz_xanim_right_edges = std::array::from_fn(|slot| {
                 row.preparation
-                    .bind_anim(xanims, row.sz_xanims_right[slot].as_deref())
+                    .bind_anim(&lookup, row.sz_xanims_right[slot].as_deref())
             });
             row.sz_xanim_left_edges = std::array::from_fn(|slot| {
                 row.preparation
-                    .bind_anim(xanims, row.sz_xanims_left[slot].as_deref())
+                    .bind_anim(&lookup, row.sz_xanims_left[slot].as_deref())
             });
         }
     }
@@ -1182,12 +1191,6 @@ impl WeaponCatalog {
         &mut self.attachments
     }
 }
-impl WeaponRegistry {
-    pub fn attachment_data(&self) -> &WeaponAttachments {
-        &self.attachments
-    }
-}
-
 impl WeaponBuild {
     pub fn configuration_draft_of(&self, id: u32) -> Option<crate::WeaponConfigurationDraft> {
         let row = self.registry.rows.get(id as usize)?;

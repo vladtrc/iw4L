@@ -167,12 +167,6 @@ pub fn encode_actions(out: &mut WireWriter, actions: &[(ClientId, ClientAction)]
     put_slice(actions, out);
 }
 
-pub fn decode_actions(
-    input: &mut WireReader<'_>,
-) -> Result<Vec<(ClientId, ClientAction)>, WireError> {
-    Wire::get(input)
-}
-
 pub(crate) fn encode_action(out: &mut WireWriter, action: &ClientAction) {
     action.put(out);
 }

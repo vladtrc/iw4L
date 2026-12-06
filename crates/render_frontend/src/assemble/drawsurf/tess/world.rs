@@ -44,6 +44,7 @@ pub struct WorldDrawGpuPlan {
     pub index_share: Option<Arc<Vec<u32>>>,
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
     pub layer_share: Option<Arc<Vec<u8>>>,
+    pub world_vertex_count: u32,
     pub decoded_share: Option<Arc<Vec<WorldVertex>>>,
 }
 
@@ -66,10 +67,10 @@ impl WorldDrawGpuPlan {
                 }
             }
         };
-        if vertices.len() != self.decoded_vertices().len() {
+        if vertices.len() != self.world_vertex_count as usize {
             return Err(WorldVertexRefusal::VertexCountMismatch {
                 packed: vertices.len(),
-                decoded: self.decoded_vertices().len(),
+                decoded: self.world_vertex_count as usize,
             });
         }
         Ok(vertices)
@@ -119,39 +120,42 @@ impl WorldDrawGpuPlan {
                 source_layout: "packed payload consumed by WorldDrawGpuPlan",
             },
         );
-        let vertex_layer = scene.retained_vertex_layer.clone();
+        let vertex_layer = std::mem::take(&mut scene.retained_vertex_layer);
         let n = scene.retained_positions.len();
-        let mut vertices = Vec::with_capacity(n);
-        for i in 0..n {
-            vertices.push(WorldVertex {
-                position: scene.retained_positions[i],
-                normal: scene
-                    .retained_normals
-                    .get(i)
-                    .copied()
-                    .unwrap_or([0.0, 0.0, 1.0]),
-                tangent: scene
-                    .retained_tangents
-                    .get(i)
-                    .copied()
-                    .unwrap_or([1.0, 0.0, 0.0, 1.0]),
-                color: scene.retained_colors.get(i).copied().unwrap_or([1.0; 4]),
-                uv0: scene
-                    .retained_texture_uvs
-                    .get(i)
-                    .copied()
-                    .unwrap_or([0.0; 2]),
-                uv1: scene
-                    .retained_lightmap_uvs
-                    .get(i)
-                    .copied()
-                    .unwrap_or([0.0; 2]),
-            });
-        }
+        let decoded_share = render_frame::geometry_diagnostic_enabled().then(|| {
+            let mut vertices = Vec::with_capacity(n);
+            for i in 0..n {
+                vertices.push(WorldVertex {
+                    position: scene.retained_positions[i],
+                    normal: scene
+                        .retained_normals
+                        .get(i)
+                        .copied()
+                        .unwrap_or([0.0, 0.0, 1.0]),
+                    tangent: scene
+                        .retained_tangents
+                        .get(i)
+                        .copied()
+                        .unwrap_or([1.0, 0.0, 0.0, 1.0]),
+                    color: scene.retained_colors.get(i).copied().unwrap_or([1.0; 4]),
+                    uv0: scene
+                        .retained_texture_uvs
+                        .get(i)
+                        .copied()
+                        .unwrap_or([0.0; 2]),
+                    uv1: scene
+                        .retained_lightmap_uvs
+                        .get(i)
+                        .copied()
+                        .unwrap_or([0.0; 2]),
+                });
+            }
+            Arc::new(vertices)
+        });
 
-        scene.retained_tangents.clear();
-        scene.retained_colors.clear();
-        scene.retained_texture_uvs.clear();
+        drop(std::mem::take(&mut scene.retained_tangents));
+        drop(std::mem::take(&mut scene.retained_colors));
+        drop(std::mem::take(&mut scene.retained_texture_uvs));
 
         let mut materials = Vec::new();
 
@@ -181,8 +185,8 @@ impl WorldDrawGpuPlan {
                     .and_then(|page| page.as_ref())
                     .map(|page| {
                         (
-                            Some(page.ambient_diagnostic.clone()),
-                            Some(page.directional_diagnostic.clone()),
+                            page.ambient_diagnostic.clone(),
+                            page.directional_diagnostic.clone(),
                         )
                     })
                     .unwrap_or((None, None))
@@ -211,7 +215,7 @@ impl WorldDrawGpuPlan {
         }
 
         let Some(cull) = scene.cull.as_ref() else {
-            let upload_pending = !vertices.is_empty();
+            let upload_pending = n != 0;
             let mut plan = Self {
                 packed_vertices,
                 surface_sampler_inputs: Vec::new(),
@@ -221,7 +225,8 @@ impl WorldDrawGpuPlan {
                 index_share: Some(Arc::new(Vec::new())),
                 range_share: Some(Arc::new(Vec::new())),
                 layer_share: Some(Arc::new(vertex_layer)),
-                decoded_share: Some(Arc::new(vertices)),
+                world_vertex_count: n as u32,
+                decoded_share,
             };
             plan.publish_extract_shares();
             return plan;
@@ -249,7 +254,7 @@ impl WorldDrawGpuPlan {
             })
             .collect();
 
-        let upload_pending = !vertices.is_empty() && !indices.is_empty();
+        let upload_pending = n != 0 && !indices.is_empty();
         let mut plan = Self {
             packed_vertices,
             surface_sampler_inputs,
@@ -259,7 +264,8 @@ impl WorldDrawGpuPlan {
             index_share: Some(Arc::new(indices)),
             range_share: Some(Arc::new(surface_ranges)),
             layer_share: Some(Arc::new(vertex_layer)),
-            decoded_share: Some(Arc::new(vertices)),
+            world_vertex_count: n as u32,
+            decoded_share,
         };
         plan.publish_extract_shares();
         plan
@@ -315,7 +321,7 @@ pub fn build_world_draw_gpu_plan(frontend: &mut crate::RenderFrontendState) {
         World,
         "world drawsurf tess plan: batches={} verts={} indices={} materials={} retail_vb={} surface_inputs={}/{} probe/lightmap (material execution deferred to Colour product); mark_clip_verts pos={} lmap={} nrm={}",
         scene.batches.len(),
-        plan.decoded_vertices().len(),
+        plan.world_vertex_count,
         plan.indices().len(),
         plan.materials.len(),
         exact_vertex_status,

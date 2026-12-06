@@ -24,3 +24,6 @@ pub mod asset_graph {
 }
 
 pub use atr_compile::compile_script_animtree;
+
+mod native_capture;
+pub use native_capture::capture_native_xanim;

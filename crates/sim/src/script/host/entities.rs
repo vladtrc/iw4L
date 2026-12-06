@@ -2,22 +2,21 @@ use crate::script::{Arc, ArrayKey, BTreeMap, RoundScript, Value};
 
 pub(crate) fn is_ragdoll(world: &mut crate::SimWorld, object: u64) -> bool {
     let number = world.round_script.entities[&object].number;
-    let frame = crate::frame::FrameWorld::from_world(world);
-    let trajectory = frame
+    let trajectory = world
         .script_mover_by_number(number)
         .map(|mover| mover.state.tr_type)
         .or_else(|| {
-            frame
+            world
                 .dropped_item_by_number(number)
                 .map(|item| item.state.tr_type)
         })
         .or_else(|| {
-            frame
+            world
                 .projectile_by_number(number)
                 .map(|projectile| projectile.pos.tr_type)
         })
         .or_else(|| {
-            frame
+            world
                 .corpses()
                 .slots
                 .iter()

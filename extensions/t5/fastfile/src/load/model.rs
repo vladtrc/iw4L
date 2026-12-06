@@ -236,15 +236,11 @@ fn load_collision_tree(s: &mut ZoneStream<'_>) -> Result<Ptr> {
     let leaf_count = s.u32_at(p, 32)? as usize;
     if always_alloc(s, p.at(28))? {
         let bytes = sz::XSURFACE_COLLISION_NODE * node_count;
-        if s.diag_skip_coll_nodes_virtual() {
-            s.diag_skip_stream(bytes)?;
-        } else {
-            s.with_align_site(AlignWasteSite::CollNodes, |s| {
-                let arr = s.alloc_load(16, bytes)?;
-                s.fixup_slot(p.at(28), arr)?;
-                Ok(())
-            })?;
-        }
+        s.with_align_site(AlignWasteSite::CollNodes, |s| {
+            let arr = s.alloc_load(16, bytes)?;
+            s.fixup_slot(p.at(28), arr)?;
+            Ok(())
+        })?;
     }
     if always_alloc(s, p.at(36))? {
         s.with_align_site(AlignWasteSite::CollLeafs, |s| {

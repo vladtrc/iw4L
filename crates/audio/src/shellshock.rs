@@ -25,13 +25,15 @@ pub(crate) fn update_shellshock_tinnitus(
     };
     let runs_client = frame.role.runs_client();
     let local_id = runs_client.then_some(net.local_present_client.0.0);
-    let life = runs_client.then_some(net.local_present_client.0).and_then(|local| {
-        net.presented
-            .snapshot()?
-            .meta
-            .for_client(local)
-            .map(|meta| meta.life_sequence.0)
-    });
+    let life = runs_client
+        .then_some(net.local_present_client.0)
+        .and_then(|local| {
+            net.presented
+                .snapshot()?
+                .meta
+                .for_client(local)
+                .map(|meta| meta.life_sequence.0)
+        });
     let died = frame
         .life_ended
         .read(&mut audio.life_ended_shellshock_cursor)
@@ -122,7 +124,7 @@ pub(crate) fn update_shellshock_tinnitus(
         };
         audio
             .alias_commands
-            .write(crate::AliasCommand::Play(PlayAlias {
+            .push(crate::AliasCommand::Play(PlayAlias {
                 event: None,
                 namespace: FamilyId::IW4,
                 alias: alias.to_owned(),

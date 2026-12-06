@@ -193,6 +193,18 @@ impl fmt::Display for Draw2dList {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct VectorGlyphQuad {
+    pub ch: char,
+    pub baseline_x: f32,
+    pub baseline_y: f32,
+    pub offset_x: f32,
+    pub offset_y: f32,
+    pub cap_h_px: f32,
+    pub aspect: f32,
+    pub iw4_advance: f32,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Draw2dQuad {
     pub xy: [[f32; 2]; 4],
@@ -205,6 +217,7 @@ pub struct Draw2dQuad {
     pub layer: u8,
 
     pub clip: Option<[f32; 4]>,
+    pub vector_glyph: Option<VectorGlyphQuad>,
 }
 
 pub const DRAW2D_QUAD_INDICES: [u16; 6] = hud_iw4::RB_DRAW_STRETCHPIC_INDICES;
@@ -489,6 +502,7 @@ fn tessellate_fonts_in(
                                 &glow.material,
                                 parsed.render_flags & !hud_iw4::TEXT_RENDERFLAG_DROP_SHADOW,
                                 fx,
+                                false,
                             ));
                         }
                         out.extend(host.text_run_quads(
@@ -498,6 +512,7 @@ fn tessellate_fonts_in(
                             &material,
                             parsed.render_flags,
                             fx,
+                            true,
                         ));
                     }
                     _ => census.skip_n += 1,
@@ -537,10 +552,12 @@ fn quad_from_stretch(
         provenance,
         layer,
         clip,
+        vector_glyph: None,
     }
 }
 
 impl CmdHost {
+    #[allow(clippy::too_many_arguments)]
     fn text_run_quads(
         &self,
         font: &FontDef,
@@ -549,6 +566,7 @@ impl CmdHost {
         material: &str,
         render_flags: u32,
         fx: Option<TextRunFx>,
+        allow_vector: bool,
     ) -> Vec<Draw2dQuad> {
         let text = parsed.text;
         let x = parsed.x;
@@ -675,6 +693,7 @@ impl CmdHost {
                         provenance: provenance.clone(),
                         layer,
                         clip,
+                        vector_glyph: None,
                     });
                 }
                 cursor_x += size * x_scale;
@@ -709,6 +728,33 @@ impl CmdHost {
                 let gy = y + f32::from(glyph.y0) * y_scale;
                 let gw = f32::from(glyph.pixel_width) * x_scale;
                 let gh = f32::from(glyph.pixel_height) * y_scale;
+                let (cap_h_px, baseline_y) = match font.glyph('H' as u32) {
+                    Some(g) if g.pixel_height > 2 => (
+                        f32::from(g.pixel_height) * y_scale,
+                        y + (f32::from(g.y0) + f32::from(g.pixel_height)) * y_scale,
+                    ),
+                    _ => (font.pixel_height as f32 * 0.72 * y_scale, y),
+                };
+                let aspect = if y_scale.abs() > 1e-4 {
+                    x_scale / y_scale
+                } else {
+                    1.0
+                };
+                let vector_ch = (allow_vector && extra_index.is_none())
+                    .then(|| char::from_u32(letter))
+                    .flatten();
+                let make_vg = |offset_x: f32, offset_y: f32| {
+                    vector_ch.map(|ch| VectorGlyphQuad {
+                        ch,
+                        baseline_x: cursor_x + decay_offset * x_scale,
+                        baseline_y,
+                        offset_x,
+                        offset_y,
+                        cap_h_px,
+                        aspect,
+                        iw4_advance: f32::from(advance) * x_scale,
+                    })
+                };
                 let (quad_material, s0, t0, s1, t1) = match extra_index {
                     Some(index) => {
                         let (s0, s1) = hud_iw4::decode_fx_char_st(index);
@@ -745,6 +791,7 @@ impl CmdHost {
                             provenance: provenance.clone(),
                             layer,
                             clip,
+                            vector_glyph: make_vg(size * dx, size * dy),
                         });
                     }
                 }
@@ -775,6 +822,7 @@ impl CmdHost {
                         provenance: provenance.clone(),
                         layer,
                         clip,
+                        vector_glyph: make_vg(off, off),
                     });
                 }
                 let (xy, st) = hud_iw4::draw_stretch_pic_corners(
@@ -798,6 +846,7 @@ impl CmdHost {
                     provenance: provenance.clone(),
                     layer,
                     clip,
+                    vector_glyph: make_vg(0.0, 0.0),
                 });
             }
             cursor_x += f32::from(advance) * x_scale;
@@ -847,6 +896,7 @@ fn quad_from_cmd(cmd: &Draw2dCmd, clip: Option<[f32; 4]>) -> Draw2dQuad {
         provenance: cmd.provenance.clone(),
         layer: cmd.layer,
         clip,
+        vector_glyph: None,
     }
 }
 
