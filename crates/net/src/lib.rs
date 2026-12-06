@@ -7,7 +7,6 @@ pub use account_identity::{AccountChallenge, AccountIdentityError, AccountKey, A
 pub mod authority;
 pub mod client;
 mod observe;
-pub mod plugin;
 pub mod policy;
 pub mod schedule;
 pub mod session_core;
@@ -84,10 +83,8 @@ pub use client::runtime::{
     ReliableControlEvent, RemoteProxyState, WeaponSelect, advance_cg_frame_clock,
     advance_cls_realtime, arm_listen_prediction, cycle_weapon_select, follow_held_weapon_select,
     listen_prediction_needs_content, predict_local_move, publish_presented, receive_ticks,
-    reconcile_prediction,
-    sample_client_input, send_pending_commands,
+    reconcile_prediction, sample_client_input, send_pending_commands,
 };
-pub use plugin::NetPlugin;
 pub use policy::seat::{
     ActiveKillcams, KillcamSession, SeatSample, apply_seat_to_snapshot, killcam_seconds_to_ms,
     sample_killcam_seat, snapshot_and_sample_for_viewer, snapshot_for_viewer,
@@ -165,3 +162,18 @@ pub use svc_script_audio::SvcScriptAudio;
 pub const PROTOCOL_VERSION: u32 = 155;
 
 pub use transport::meta_wire::encode_actions;
+
+use frame::clock::prelude::*;
+use frame::{FrameState, RuntimeRole};
+
+impl NetState {
+    pub fn init_role(
+        role: RuntimeRole,
+        frame: &mut FrameState,
+        master_launch_intent: MasterLaunchIntent,
+    ) -> Self {
+        frame.role = role;
+        frame.time_fixed = Time::<Fixed>::from_hz(crate::authority::inbox::AUTHORITY_HZ);
+        Self::new(role, master_launch_intent)
+    }
+}

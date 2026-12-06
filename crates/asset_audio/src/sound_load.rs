@@ -10,7 +10,7 @@ use crate::FamilyId;
 use crate::discover::{GamesRoot, find_runtime_zone, find_zone_file, find_zone_file_version};
 use crate::sound_catalog::SoundCatalog;
 use crate::zone::{ZoneMemory, open_zone_shared};
-use crate::zone_sound::{ZoneSoundOrigin, ensure_zone_sound};
+use crate::zone_sound::{ZoneSoundOrigin, ensure_zone_sound, prefetch_zone_sound};
 
 struct SoundSink {
     catalog: SoundCatalog,
@@ -226,9 +226,25 @@ fn sound_sources(
 }
 
 pub struct SoundSources {
-    before_map: SoundCatalog,
-    after_map: Vec<(SoundSource, Arc<SoundCatalog>)>,
-    gaps: Vec<SoundZoneGap>,
+    before_map: LoadedSoundBank,
+    pending_before_map: Vec<PrefetchedSoundSource>,
+    after_map: Vec<PrefetchedSoundSource>,
+}
+
+struct PrefetchedSoundSource {
+    source: SoundSource,
+    ready: Option<(Result<Arc<SoundCatalog>, String>, ZoneSoundOrigin)>,
+}
+
+impl PrefetchedSoundSource {
+    fn new(source: SoundSource) -> Self {
+        let ready = source.found.as_ref().ok().and_then(|path| {
+            let allow_walk = !crate::audio_family(source.namespace)
+                .is_some_and(|policy| policy.common_walk_only);
+            prefetch_zone_sound(path, allow_walk)
+        });
+        Self { source, ready }
+    }
 }
 
 fn origin_label(origin: ZoneSoundOrigin) -> String {
@@ -257,29 +273,38 @@ pub fn gather_sound_sources_for_profile(
     mut enabled: impl FnMut(FamilyId) -> bool,
 ) -> SoundSources {
     let (before, after) = sound_sources(games, map, profile);
-    let mut sources = SoundSources {
-        before_map: SoundCatalog::default(),
-        after_map: Vec::new(),
-        gaps: Vec::new(),
-    };
+    let mut before_map = LoadedSoundBank::default();
+    let mut pending_before_map = Vec::new();
     for source in before
         .into_iter()
         .filter(|source| enabled(source.namespace))
     {
-        if let Some(catalog) = sources.take(&source) {
-            sources.before_map.absorb_unresolved((*catalog).clone());
+        let source = PrefetchedSoundSource::new(source);
+        // Merge the ready prefix on the worker; keep later sources in order
+        // if a common capture is still pending.
+        if pending_before_map.is_empty() && (source.ready.is_some() || source.source.found.is_err())
+        {
+            if let Some(catalog) = before_map.take_source(source) {
+                before_map.catalog.absorb_unresolved((*catalog).clone());
+            }
+        } else {
+            pending_before_map.push(source);
         }
     }
-    for source in after.into_iter().filter(|source| enabled(source.namespace)) {
-        if let Some(catalog) = sources.take(&source) {
-            sources.after_map.push((source, catalog));
-        }
+    SoundSources {
+        before_map,
+        pending_before_map,
+        after_map: after
+            .into_iter()
+            .filter(|source| enabled(source.namespace))
+            .map(PrefetchedSoundSource::new)
+            .collect(),
     }
-    sources
 }
 
-impl SoundSources {
-    fn take(&mut self, source: &SoundSource) -> Option<Arc<SoundCatalog>> {
+impl LoadedSoundBank {
+    fn take_source(&mut self, prefetched: PrefetchedSoundSource) -> Option<Arc<SoundCatalog>> {
+        let PrefetchedSoundSource { source, ready } = prefetched;
         let path = match &source.found {
             Ok(path) => path,
             Err(error) => {
@@ -295,7 +320,23 @@ impl SoundSources {
                 return None;
             }
         };
-        let (catalog, origin) = ensure_zone_sound(path);
+        let common_only =
+            crate::audio_family(source.namespace).is_some_and(|policy| policy.common_walk_only);
+        let (catalog, origin) = if let Some(ready) = ready {
+            ready
+        } else if common_only {
+            let Some(ready) = prefetch_zone_sound(path, false) else {
+                self.gap(
+                    source.namespace,
+                    source.name,
+                    format!("{}: common sound capture not published", path.display()),
+                );
+                return None;
+            };
+            ready
+        } else {
+            ensure_zone_sound(path)
+        };
         match catalog {
             Ok(catalog) => {
                 diag::info!(
@@ -315,14 +356,6 @@ impl SoundSources {
             }
         }
     }
-
-    fn gap(&mut self, namespace: FamilyId, zone: &str, reason: String) {
-        self.gaps.push(SoundZoneGap {
-            namespace,
-            zone: zone.to_owned(),
-            reason,
-        });
-    }
 }
 
 pub fn compose_sound_bank(
@@ -332,14 +365,18 @@ pub fn compose_sound_bank(
     map: Result<SoundCatalog, String>,
 ) -> LoadedSoundBank {
     let SoundSources {
-        before_map,
+        before_map: mut bank,
+        pending_before_map,
         after_map,
-        gaps,
     } = sources;
-    let mut bank = LoadedSoundBank {
-        catalog: before_map,
-        gaps,
-    };
+    // Resolve in the original merge order. Sources owned by the common walk
+    // (or already being captured) are resolved here, after that walk finishes,
+    // never in a gameplay frame.
+    for source in pending_before_map {
+        if let Some(catalog) = bank.take_source(source) {
+            bank.catalog.absorb_unresolved((*catalog).clone());
+        }
+    }
     match map {
         Ok(map) => {
             diag::info!(
@@ -356,9 +393,13 @@ pub fn compose_sound_bank(
         }
         Err(error) => bank.gap(namespace, zone, error),
     }
-    for (source, catalog) in after_map {
+    for source in after_map {
+        let merge = source.source.merge;
+        let Some(catalog) = bank.take_source(source) else {
+            continue;
+        };
         let catalog = (*catalog).clone();
-        match source.merge {
+        match merge {
             Merge::Override => bank.catalog.absorb_unresolved(catalog),
             Merge::Missing => bank.catalog.absorb_missing_aliases_unresolved(catalog),
         }

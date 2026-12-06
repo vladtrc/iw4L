@@ -242,7 +242,7 @@ pub(crate) fn poll(wait: &mut WorldGpuWait, gpu: Option<&WorldGpuReady>, gap_ms:
 
 pub fn extract_images_ready(
     frontend: &mut crate::RenderFrontendState,
-    device: &render_scene::NativeDeviceValue,
+    device: &render_scene::NativeDevice,
 ) {
     let wants_residency = frontend.gpu_submit_demand.wants_residency;
     if !wants_residency {
@@ -267,11 +267,15 @@ pub fn extract_images_ready(
                         .chain(&page.secondary)
                         .chain(&page.secondary_b),
                 );
-                images.extend([
-                    &page.ambient_diagnostic,
-                    &page.directional_diagnostic,
-                    &page.sun_mask_diagnostic,
-                ]);
+                images.extend(
+                    [
+                        page.ambient_diagnostic.as_ref(),
+                        page.directional_diagnostic.as_ref(),
+                        page.sun_mask_diagnostic.as_ref(),
+                    ]
+                    .into_iter()
+                    .flatten(),
+                );
             }
         }
         GpuImageResidency {

@@ -290,7 +290,7 @@ pub fn update_dispatch_tail(console: &mut ConsoleDomain, d: &mut ConsoleDeps<'_>
 }
 
 fn dispatch_menu_commands(frame: &mut FrameState, console: &mut ConsoleDomain) {
-    for exec in frame.ui_exec_command.read() {
+    for exec in frame.ui_exec_command.drain(..) {
         console
             .menu_cmd_pending
             .extend(ConsoleCommand::parse_script(&exec.text));
@@ -1041,14 +1041,14 @@ pub fn feed_console_keyboard(
     for ch in text.chars() {
         let logical = Key::Character(ch.to_string().into());
         let commit = Some(ch.to_string());
-        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
+        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInput {
             key_code: None,
             logical_key: logical.clone(),
             state: ButtonState::Pressed,
             text: commit,
             repeat: false,
         }));
-        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInputValue {
+        input.push(frame::input::InputEvent::Keyboard(frame::input::KeyboardInput {
             key_code: None,
             logical_key: logical,
             state: ButtonState::Released,

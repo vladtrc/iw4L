@@ -29,7 +29,7 @@ pub(crate) struct Notices(Vec<Notice>);
 pub(crate) fn run_update(
     frame: &mut frame::FrameState,
     scene: &render_scene::RenderSceneState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
 ) {
@@ -43,16 +43,19 @@ struct ObjectiveDisplay<'w> {
     surface: &'w crate::surface::Hud2dSurface,
     pass: &'w mut HudTessPass,
     notices: &'w mut Notices,
-    sound: &'w mut frame::UiQueue<frame::UiPlaySound>,
+    sound: &'w mut Vec<frame::UiPlaySound>,
 }
 
 fn update(
     frame: &mut frame::FrameState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
 ) {
-    let presentation = net.local_presentation();
+    let presentation = net::LocalPresentation {
+        presented: &net.presented,
+        local: &net.local_present_client,
+    };
     let display = ObjectiveDisplay {
         content: assets.session,
         clock: &net.frame_clock,
@@ -64,7 +67,7 @@ fn update(
     display.pass.campaign_objectives = TessJob::Hide;
     let now = display.clock.time();
     display.notices.0.retain(|notice| notice.alive(now));
-    for message in net.svc_objectives.read(&mut hud.objectives_cursor) {
+    for message in net.svc_objectives.drain(..) {
         let Some(text) = asset_game::resolve_script_message(&message.0.text, |key| {
             display
                 .content
@@ -155,7 +158,7 @@ fn update(
             6000,
             &mut notice.last_sound_time,
         ) {
-            display.sound.write(frame::UiPlaySoundValue {
+            display.sound.push(frame::UiPlaySound {
                 alias: sound.alias().into(),
             });
         }

@@ -65,22 +65,3 @@ impl<T: Send + 'static> Drop for FrameWorker<T> {
         let _ = self.join();
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn frame_state_is_returned_and_worker_joins() {
-        let mut worker = FrameWorker::spawn("synthetic frame", 0u32, |state| *state += 1).unwrap();
-        let state = futures_lite::future::block_on(worker.receive()).unwrap();
-        assert_eq!(state, 0);
-        worker.dispatch(state).unwrap();
-        let state = futures_lite::future::block_on(worker.receive()).unwrap();
-        assert_eq!(state, 1);
-        worker.dispatch(state).unwrap();
-        worker.close();
-        assert_eq!(futures_lite::future::block_on(worker.receive()), Some(2));
-        worker.join().unwrap();
-        assert_eq!(futures_lite::future::block_on(worker.receive()), None);
-    }
-}

@@ -178,9 +178,6 @@ pub enum StageOutcome {
 }
 
 impl StageOutcome {
-    pub fn is_success(self) -> bool {
-        matches!(self, Self::Done | Self::Reused)
-    }
 
     pub fn as_str(self) -> &'static str {
         match self {
@@ -789,12 +786,6 @@ impl StageHandle {
     /// The plan is closed and this is its size. `0` is a known empty plan.
     pub fn set_total(&self, total: u64) {
         self.slot.total.store(total, Ordering::Relaxed);
-        self.slot.counted.store(true, Ordering::Relaxed);
-    }
-
-    /// The plan is still open: what has been done is known, the whole is not.
-    pub fn clear_total(&self) {
-        self.slot.total.store(UNKNOWN_TOTAL, Ordering::Relaxed);
         self.slot.counted.store(true, Ordering::Relaxed);
     }
 

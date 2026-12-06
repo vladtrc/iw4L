@@ -1,4 +1,5 @@
-use crate::frame::FrameWorld;
+use crate::SimWorld;
+use crate::vec3::dot;
 use crate::world::ClientId;
 use entity_iw4::{
     TR_GRAVITY, TR_INTERPOLATE, Trajectory, evaluate_trajectory, evaluate_trajectory_delta,
@@ -87,20 +88,11 @@ impl PlayerCorpseSlot {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct PlayerCorpsePool {
     pub slots: [PlayerCorpseSlot; MAX_CLIENT_CORPSES as usize],
 
     spawn_ring: u8,
-}
-
-impl Default for PlayerCorpsePool {
-    fn default() -> Self {
-        Self {
-            slots: [PlayerCorpseSlot::default(); MAX_CLIENT_CORPSES as usize],
-            spawn_ring: 0,
-        }
-    }
 }
 
 impl PlayerCorpsePool {
@@ -166,7 +158,7 @@ pub fn level_time_ms(tick: crate::world::Tick) -> i32 {
 }
 
 pub(crate) fn occupy_player_clone(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     victim: ClientId,
     ps: &PlayerState,
     time_ms: i32,
@@ -267,7 +259,7 @@ fn is_ragdoll_tr_type(tr_type: i32) -> bool {
     (10..=12).contains(&tr_type)
 }
 
-pub(crate) fn phase_run_corpse_move(world: &mut FrameWorld, time_ms: i32) {
+pub(crate) fn phase_run_corpse_move(world: &mut SimWorld, time_ms: i32) {
     let n = world.corpses().slots.len();
     for i in 0..n {
         let slot = world.corpses().slots[i];
@@ -510,10 +502,6 @@ fn slide_down_wall(
     slot.tr_delta = velocity;
 }
 
-fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
 fn corpse_anim_world_delta(angles: [f32; 3], delta: [f32; 3]) -> [f32; 3] {
     let (mut fwd, right, up) = math_iw4::angle_vectors(angles);
     let mut left = [
@@ -558,7 +546,7 @@ fn normalize(v: &mut [f32; 3]) {
     v[2] /= len;
 }
 
-pub(crate) fn phase_sync_corpse_info(world: &mut FrameWorld) {
+pub(crate) fn phase_sync_corpse_info(world: &mut SimWorld) {
     let n = world.corpses().slots.len();
     for i in 0..n {
         if world.corpses().slots[i].occupied {
@@ -567,7 +555,7 @@ pub(crate) fn phase_sync_corpse_info(world: &mut FrameWorld) {
     }
 }
 
-pub(crate) fn sync_corpse_info_player_anims(world: &mut FrameWorld, slot: usize) {
+pub(crate) fn sync_corpse_info_player_anims(world: &mut SimWorld, slot: usize) {
     let body = world.corpses().slots[slot];
     let src = entity_iw4::CorpseInfoPlayerAnimCopy {
         legs_anim: body.anim.legs_anim,

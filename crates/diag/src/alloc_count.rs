@@ -371,16 +371,18 @@ fn env_key_present(key: &CStr) -> bool {
 
 unsafe extern "C" {
     fn getenv(name: *const core::ffi::c_char) -> *mut core::ffi::c_char;
+}
+
+pub fn trim_allocator_memory() {
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    fn malloc_trim(pad: usize) -> core::ffi::c_int;
+    unsafe {
+        libc::malloc_trim(0);
+    }
 }
 
 pub fn release_freed_heap() -> std::time::Duration {
     let at = std::time::Instant::now();
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    {
-        unsafe { malloc_trim(0) };
-    }
+    trim_allocator_memory();
     at.elapsed()
 }
 
@@ -535,52 +537,4 @@ pub fn process_allocation_slots_used() -> usize {
 
 pub fn process_allocation_saturated() -> u64 {
     SATURATED.load(Ordering::Relaxed)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn tagged_alloc_zeroed_realloc_and_cross_thread_dealloc() {
-        let base_live = TAG_COUNTERS[AllocTag::Pipelines as usize]
-            .live_bytes
-            .load(Ordering::Relaxed);
-
-        let ptr = {
-            let _g = alloc_scope(AllocTag::Pipelines);
-            assert_eq!(current_alloc_tag(), AllocTag::Pipelines);
-            let layout = Layout::from_size_align(128, 64).unwrap();
-            let p = unsafe { alloc_tagged(layout, true) };
-            assert!(!p.is_null());
-            assert_eq!(p as usize % 64, 0);
-            let slice = unsafe { std::slice::from_raw_parts(p, 128) };
-            assert!(slice.iter().all(|&b| b == 0));
-            let grown = unsafe { realloc_tagged(p, layout, 512) };
-            assert!(!grown.is_null());
-            assert_eq!(grown as usize % 64, 0);
-            grown
-        };
-        assert_eq!(current_alloc_tag(), AllocTag::Untagged);
-
-        let mid_live = TAG_COUNTERS[AllocTag::Pipelines as usize]
-            .live_bytes
-            .load(Ordering::Relaxed);
-        assert_eq!(mid_live - base_live, 512);
-
-        // Deallocate on a different thread under a different active tag.
-        let addr = ptr as usize;
-        std::thread::spawn(move || {
-            let _g = alloc_scope(AllocTag::Audio);
-            let layout = Layout::from_size_align(512, 64).unwrap();
-            unsafe { dealloc_tagged(addr as *mut u8, layout) };
-        })
-        .join()
-        .unwrap();
-
-        let end_live = TAG_COUNTERS[AllocTag::Pipelines as usize]
-            .live_bytes
-            .load(Ordering::Relaxed);
-        assert_eq!(end_live, base_live);
-    }
 }

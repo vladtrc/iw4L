@@ -64,17 +64,17 @@ pub fn publish_life_front(
 }
 
 fn emit_started(writer: &mut EventJournal<LifeStarted>, client: u32, life: u32) {
-    writer.write(LifeStarted::wrap(frame::LifeStartedValue {
+    writer.write(frame::LifeStarted {
         client,
         life,
         reason: LifeStartReason::BecameAlive,
-    }));
+    });
 }
 
 fn emit_ended(writer: &mut EventJournal<LifeEnded>, client: u32, life: u32, cause: LifeEndCause) {
-    writer.write(LifeEnded::wrap(frame::LifeEndedValue {
+    writer.write(frame::LifeEnded {
         client,
         life,
         cause,
-    }));
+    });
 }

@@ -9,7 +9,8 @@ use crate::{
 use gpu_core::present::PresentBlitter;
 
 /// Output attachments and capture views are destroyed before the surface.
-pub struct NativeFrameState<Id: Send + Sync + 'static, CaptureId: Send + Sync + 'static = Id> {
+#[derive(Default)]
+pub struct NativeFrameState {
     pub clear: crate::camera_state::ClearColor,
     pub manual_views: crate::NativeTextureViews,
     pub source: Option<crate::surface::NativeSurfaceSource>,
@@ -17,40 +18,14 @@ pub struct NativeFrameState<Id: Send + Sync + 'static, CaptureId: Send + Sync + 
     pub timing: Option<crate::commands::NativeTimingRecorder>,
     pub timing_results: crate::commands::NativeTimingResults,
     pub frame_number: u64,
-    pub views: std::collections::BTreeMap<Id, crate::native_camera::FrameCamera>,
-    pub camera_order: Vec<crate::native_camera::OrderedCamera<Id>>,
+    pub views: crate::native_camera::NativeFrameViews,
+    pub camera_order: Vec<crate::native_camera::OrderedCamera>,
     pub outputs: FrameOutputs,
-    pub capture: CaptureState<CaptureId>,
-    pub capture_completions: CaptureCompletions<CaptureId>,
+    pub capture: CaptureState,
+    pub capture_completions: CaptureCompletions,
     pub allocations: NativeViewAllocations,
     pub depth_allocations: crate::scene_depth::SceneDepthAllocations,
     pub presenter: Option<PresentBlitter>,
     pub window: NativeWindowFrame,
     pub surface: NativeSurfaceState,
-}
-
-impl<Id: Send + Sync + 'static, CaptureId: Send + Sync + 'static> Default
-    for NativeFrameState<Id, CaptureId>
-{
-    fn default() -> Self {
-        Self {
-            clear: Default::default(),
-            manual_views: Default::default(),
-            source: None,
-            commands: Default::default(),
-            timing: None,
-            timing_results: Default::default(),
-            frame_number: 0,
-            views: Default::default(),
-            camera_order: Vec::new(),
-            outputs: Default::default(),
-            capture: Default::default(),
-            capture_completions: Default::default(),
-            allocations: Default::default(),
-            depth_allocations: Default::default(),
-            presenter: None,
-            window: Default::default(),
-            surface: Default::default(),
-        }
-    }
 }

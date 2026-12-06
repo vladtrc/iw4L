@@ -18,9 +18,7 @@ use crate::{
 use render_frame::RenderFocusFrame;
 use render_scene::{LodRampArgs, XModelColourRefusal, XModelSurfaceDraw, smodel_camera_lod};
 use render_scene::{ModelLightingOwner, ModelLightingRequest};
-use render_scene::{
-    WorldScriptModelHandle, WorldScriptModelInstance, WorldScriptModelStore,
-};
+use render_scene::{WorldScriptModelHandle, WorldScriptModelInstance, WorldScriptModelStore};
 
 type CollectPresentedModelsOutput<'a> = Option<(
     Vec<(
@@ -306,7 +304,7 @@ impl RenderFocusSelect {
     }
 }
 
-pub(crate) fn run_script_model_occupy(
+pub fn run_script_model_occupy(
     scene: &mut render_scene::RenderSceneState,
     net: &net::NetState,
     anim: &mut crate::RenderAnimState,
@@ -318,7 +316,7 @@ pub(crate) fn run_script_model_occupy(
     occupy_script_model_scene_ents(scene, net, anim, assets);
 }
 
-pub(crate) fn run_script_model_pose_and_commit(
+pub fn run_script_model_pose_and_commit(
     scene: &mut render_scene::RenderSceneState,
     net: &net::NetState,
     anim: &mut crate::RenderAnimState,
@@ -331,10 +329,7 @@ pub(crate) fn run_script_model_pose_and_commit(
     commit_script_model_draw_plan(scene, anim, assets);
 }
 
-fn sync_spawned_scene_models(
-    scene: &mut render_scene::RenderSceneState,
-    net: &net::NetState,
-) {
+fn sync_spawned_scene_models(scene: &mut render_scene::RenderSceneState, net: &net::NetState) {
     let _perf_scope = perf::span!("present_script_model_spawn", "iw4l.render");
     let level = Some(&net.client_level);
     let presented = Some(&net.presented);
@@ -634,7 +629,7 @@ fn occupy_script_model_scene_ents(
                 skel: std::sync::Arc::clone(skel),
             })
             .collect();
-        scene_submissions.write(AnimDObjSceneSubmission {
+        scene_submissions.push(AnimDObjSceneSubmission {
             render_fx_flags: if persist
                 .mover_pose
                 .get(&owner.id.source_ordinal())
@@ -846,8 +841,7 @@ fn pose_script_models(
                         &camera_lods,
                         skin_entries,
                     )
-                })
-            {
+                }) {
                 idx
             } else if gaze.is_none()
                 && let Some(index) = product.asset_index_before_pose(
@@ -885,13 +879,9 @@ fn pose_script_models(
                 ) else {
                     continue;
                 };
-                let Some(gpu) = gpu_skin::finish_pose(
-                    gpu_cache,
-                    &scene_models.0,
-                    &skels,
-                    &slot_dobj.dobj,
-                    pre,
-                ) else {
+                let Some(gpu) =
+                    gpu_skin::finish_pose(gpu_cache, &scene_models.0, &skels, &slot_dobj.dobj, pre)
+                else {
                     continue;
                 };
                 if let Some(index) = product.asset_index(

@@ -10,6 +10,7 @@ use marks_iw4::{
     mark_point_groups_for_count, mark_tri_groups_for_staging, pack_mark_world_vertex,
 };
 use std::collections::VecDeque;
+use std::sync::Arc;
 
 #[derive(Clone, Debug)]
 pub struct FxMarksSystemHost {
@@ -30,6 +31,7 @@ pub struct FxMarksSystemHost {
     point_next: Vec<u32>,
     point_groups: Vec<FxPointGroup>,
 
+    world_mesh: Option<Arc<GfxMarkMesh>>,
     pub no_marks: bool,
 }
 
@@ -45,7 +47,7 @@ pub struct GfxMarkMeshSurf {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct GfxMarkMesh {
     pub budget: GfxMarkMeshBudget,
-    pub packed: Vec<[u8; GFX_MARK_MESH_VERTEX_STRIDE]>,
+    pub packed: Arc<Vec<[u8; GFX_MARK_MESH_VERTEX_STRIDE]>>,
     pub indices: Vec<u16>,
     pub surfs: Vec<GfxMarkMeshSurf>,
 }
@@ -143,6 +145,7 @@ impl FxMarksSystemHost {
             point_first: 1,
             point_next,
             point_groups: vec![FxPointGroup::ZERO; FX_POINT_GROUP_LIMIT as usize],
+            world_mesh: None,
             no_marks: false,
         }
     }
@@ -207,6 +210,9 @@ impl FxMarksSystemHost {
         let mark = alloc_and_construct_mark(&req, tri_head, point_head).ok()?;
         let handle = self.first_free;
         self.first_free = self.next[handle as usize];
+        if mark_context_is_world_list(mark.context as u8) || mark.context as u8 == 4 {
+            self.world_mesh = None;
+        }
         self.constructed[handle as usize] = Some(mark);
         self.allocation_order.push_back(handle);
         self.live = self.live.saturating_add(1);
@@ -313,6 +319,9 @@ impl FxMarksSystemHost {
         let Some(mark) = self.constructed[handle as usize].take() else {
             return;
         };
+        if mark_context_is_world_list(mark.context as u8) || mark.context as u8 == 4 {
+            self.world_mesh = None;
+        }
         self.recycle_tri_chain(mark.tris);
         self.recycle_point_chain(mark.points);
         self.material_names[handle as usize] = None;
@@ -369,6 +378,15 @@ impl FxMarksSystemHost {
         }
     }
 
+    pub fn cached_world_mark_mesh(&mut self) -> Arc<GfxMarkMesh> {
+        if let Some(mesh) = &self.world_mesh {
+            return Arc::clone(mesh);
+        }
+        let mesh = Arc::new(self.generate_world_mark_verts());
+        self.world_mesh = Some(Arc::clone(&mesh));
+        mesh
+    }
+
     pub fn generate_world_mark_verts(&self) -> GfxMarkMesh {
         let mut mesh = GfxMarkMesh::default();
         for slot in 0..FX_MARKS_LIMIT {
@@ -413,7 +431,8 @@ impl FxMarksSystemHost {
     ) -> Result<(), &'static str> {
         let (base_vert, _) =
             generate_mark_verts_begin(&mut mesh.budget, mark.point_count, mark.tri_count)?;
-        mesh.packed.resize(
+        let packed = Arc::make_mut(&mut mesh.packed);
+        packed.resize(
             mesh.budget.vert_n as usize,
             [0u8; GFX_MARK_MESH_VERTEX_STRIDE],
         );
@@ -427,7 +446,7 @@ impl FxMarksSystemHost {
             let take = remaining_pts.min(2);
             for k in 0..take {
                 let pt = transform_point(group.points[k as usize]);
-                if let Some(row) = mesh.packed.get_mut(out_i) {
+                if let Some(row) = packed.get_mut(out_i) {
                     let pack = if matches!(mark.context as u8, 0 | 2) {
                         pack_mark_world_vertex
                     } else {

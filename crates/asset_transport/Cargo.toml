@@ -9,7 +9,6 @@ description = "Filesystem transport: discover games, inflate FastFiles, index IW
 asset_core.workspace = true
 diag.workspace = true
 fastfile_iw4.workspace = true
-miniz_oxide.workspace = true
 zip.workspace = true
 flate2.workspace = true
 

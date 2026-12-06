@@ -35,7 +35,7 @@ pub mod model_lighting_atlas;
 pub use skin_support::SkinSupport;
 pub use prepare_status::{SkinFailure, WorldPresentAck};
 pub use model_lighting_atlas::{ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas};
-pub use device::{NativeAdapter, NativeAdapterInfo, NativeDevice, NativeQueue};
+pub use device::{NativeAdapter, NativeDevice, NativeQueue};
 pub use commands::{NativeCommands, NativeRenderContext, NativeTimingRecorder, NativeTimingResults};
 pub use native_camera::{NativeCamera, NativeMsaa, NativeSceneCamera, NativeView, NativeViewId, ViewKind, prepare_camera_submission};
 pub use gpu_core::texture::TextureHandle;

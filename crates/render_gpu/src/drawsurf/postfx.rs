@@ -7,7 +7,7 @@ use super::postfx_dof::{
     self, DofFrame, DofPlanRefusal, GaussianPass, POSTFX_MATERIALS, POSTFX_VERTEX_TYPE,
     film_sources,
 };
-use super::sm3_wgsl::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
+use super::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 use super::texture_table::SamplerKey;
 use super::{NativeRenderShared, NativeScenePass};
 use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;

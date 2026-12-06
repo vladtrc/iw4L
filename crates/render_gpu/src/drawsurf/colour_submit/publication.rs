@@ -80,7 +80,7 @@ impl std::ops::Deref for InstalledRenderWorld {
 #[derive(Clone, Debug, Default)]
 pub struct RenderWorldData {
     pub generation: MaterialGenerationId,
-    pub world_products: runtime_contracts::WorldProducts,
+    pub world_products: frame::WorldProducts,
     pub smc_revision: Option<u64>,
     pub ports: Arc<Vec<crate::drawsurf::AdmittedExactPort>>,
     pub static_geometry: Arc<ExtractedStaticGeometry>,
@@ -98,7 +98,7 @@ pub struct RenderWorldData {
 
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StaticGeometryIdentity {
-    pub world_products: runtime_contracts::WorldProducts,
+    pub world_products: frame::WorldProducts,
     pub world_vertex_count: usize,
     pub world_index_count: usize,
     pub world_layer_count: usize,

@@ -1,4 +1,3 @@
-use frame::pose::LocalPose;
 use crate::anim::remote_body::{
     AdvancedRemoteTree, AssembledRemoteBody, CpuBodyGeom, CpuSurfMeta, PendingGunSkin,
     PreparedRemoteKits, RemoteAnimTracks, RemoteBodySkinnedItem, RemoteBodySkinnedQueue,
@@ -20,16 +19,13 @@ use crate::{
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use asset_model::ModelSkel;
 use assets::{PreparedBodies, PreparedWeapons, PreparedWorldWeapons};
-use glam::prelude::*;
 use entity_iw4::{ET_PLAYER, ET_PLAYER_CORPSE};
 use frame::ViewSubject;
-use net::{
-    CEntity, CEntityRuntime, PlayerDrawGate, remote_body_submits, remote_pose_sample,
-};
+use frame::pose::LocalPose;
+use glam::prelude::*;
+use net::{CEntity, CEntityRuntime, PlayerDrawGate, remote_body_submits, remote_pose_sample};
 use render_scene::{LodRampArgs, smodel_camera_lod};
-use render_scene::{
-    ModelLightingOwner, ModelLightingRequest, ResolvedModelLighting,
-};
+use render_scene::{ModelLightingOwner, ModelLightingRequest, ResolvedModelLighting};
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -162,14 +158,14 @@ impl BodySkinShapes {
     }
 }
 
-pub(crate) fn run_reset_remote_kits(
+pub fn run_reset_remote_kits(
     anim: &mut crate::RenderAnimState,
     assets: crate::RenderAnimAssets<'_>,
 ) {
     reset_remote_kits(anim, assets);
 }
 
-pub(crate) fn run_sync_and_prepare_remote(
+pub fn run_sync_and_prepare_remote(
     frame: &frame::FrameState,
     net: &net::NetState,
     anim: &mut crate::RenderAnimState,
@@ -179,7 +175,7 @@ pub(crate) fn run_sync_and_prepare_remote(
     prepare_remote_kits(net, anim, assets);
 }
 
-pub(crate) fn run_occupy_remote_scene_ents(
+pub fn run_occupy_remote_scene_ents(
     frame: &frame::FrameState,
     scene: &render_scene::RenderSceneState,
     net: &net::NetState,
@@ -189,11 +185,11 @@ pub(crate) fn run_occupy_remote_scene_ents(
     occupy_remote_scene_ents(frame, scene, net, anim, assets);
 }
 
-pub(crate) fn run_begin_remote_body_tess() {
+pub fn run_begin_remote_body_tess() {
     begin_remote_body_tess();
 }
 
-pub(crate) fn run_pose_remote_bodies(
+pub fn run_pose_remote_bodies(
     frame: &frame::FrameState,
     scene: &render_scene::RenderSceneState,
     net: &net::NetState,
@@ -203,14 +199,14 @@ pub(crate) fn run_pose_remote_bodies(
     pose_remote_bodies(frame, scene, net, anim, assets);
 }
 
-pub(crate) fn run_enqueue_remote_body_lighting(
+pub fn run_enqueue_remote_body_lighting(
     scene: &mut render_scene::RenderSceneState,
     anim: &mut crate::RenderAnimState,
 ) {
     enqueue_remote_body_lighting(scene, anim);
 }
 
-pub(crate) fn run_submit_and_finish_bodies(
+pub fn run_submit_and_finish_bodies(
     scene: &render_scene::RenderSceneState,
     anim: &mut crate::RenderAnimState,
 ) {
@@ -218,10 +214,7 @@ pub(crate) fn run_submit_and_finish_bodies(
     finish_body_draw_plan(&mut anim.remote_body_draw_plan);
 }
 
-fn reset_remote_kits(
-    anim: &mut crate::RenderAnimState,
-    assets: crate::RenderAnimAssets<'_>,
-) {
+fn reset_remote_kits(anim: &mut crate::RenderAnimState, assets: crate::RenderAnimAssets<'_>) {
     let kits = &mut anim.prepared_remote_kits;
     let (Some(bodies), Some(weapons), Some(world)) = (
         assets.models.map(|state| &state.bodies),
@@ -301,9 +294,9 @@ fn remote_body_draw_gate(
     let net::LocalPresentation { presented, local } = presentation;
     let in_killcam = subject.is_some_and(|s| s.in_killcam());
     let eyes = match subject {
-        Some(ViewSubject(frame::ViewSubjectValue::Seat {
+        Some(frame::ViewSubject::Seat {
             focus: Some(focus), ..
-        })) => i32::try_from(*focus).unwrap_or(0),
+        }) => i32::try_from(*focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     PlayerDrawGate {
@@ -470,7 +463,7 @@ fn occupy_remote_scene_ents(
                 )
             })
             .collect();
-        scene_submissions.write(AnimDObjSceneSubmission {
+        scene_submissions.push(AnimDObjSceneSubmission {
             render_fx_flags: 0,
             has_tree: true,
             origin,
@@ -499,7 +492,9 @@ fn sync_remote_bodies(
     let level = Some(&net.client_level);
     let slots = &net.centity_slots;
     let remote_bodies = &mut anim.remote_bodies;
-    remote_bodies.by_entity.retain(|id, _| slots.contains_id(*id));
+    remote_bodies
+        .by_entity
+        .retain(|id, _| slots.contains_id(*id));
     let space = level
         .and_then(|level| level.content.atlas())
         .map(|atlas| &atlas.space);
@@ -568,11 +563,11 @@ fn sync_remote_bodies(
 
         let origin = runtime.origin;
         let yaw = runtime.angles[1];
-        let pose = LocalPose(frame::pose::LocalPoseValue {
+        let pose = frame::pose::LocalPose {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_rotation_z(yaw.to_radians()),
             scale: Vec3::ONE,
-        });
+        };
         let pose = render_scene::place_simulation_transform(space, pose);
         let marker = RemotePlayer {
             ffa_team,
@@ -922,10 +917,7 @@ enum PoseOneOutcome {
 }
 
 impl<'a> RemotePoseFrame<'a> {
-    fn pose_one_remote(
-        &mut self,
-        root: RemoteBodyRootItem<'_>,
-    ) -> Result<PoseOneOutcome, String> {
+    fn pose_one_remote(&mut self, root: RemoteBodyRootItem<'_>) -> Result<PoseOneOutcome, String> {
         let bolts = &mut *root.bolts;
         let state = &mut *root.state;
         *bolts = RemoteFxBolts::default();
@@ -1575,10 +1567,7 @@ fn enqueue_remote_body_lighting(
     }
 }
 
-fn submit_remote_bodies(
-    scene: &render_scene::RenderSceneState,
-    anim: &mut crate::RenderAnimState,
-) {
+fn submit_remote_bodies(scene: &render_scene::RenderSceneState, anim: &mut crate::RenderAnimState) {
     let plan = &mut anim.remote_body_draw_plan;
     let last_catalog = &mut anim.remote_body_last_catalog;
     let submit = &mut anim.remote_body_skinned_queue;

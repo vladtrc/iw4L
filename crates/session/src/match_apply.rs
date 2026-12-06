@@ -7,7 +7,7 @@ use assets::{
 };
 use glam::prelude::*;
 use frame::{
-    CacWeaponOffer, ClassSelectHandoff, FrameState, HostClassLoadouts, LaunchIdentity,
+    CacWeaponOffer, FrameState, HostClassLoadouts, LaunchIdentity,
     WorldProducts,
 };
 use net::{AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, NetState};
@@ -124,11 +124,11 @@ pub fn apply_prepared_match(
             let ready = session.prepared_match_ready.take().expect("ready");
             frame
                 .map_load_failed
-                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
+                .push(frame::MapLoadFailed {
                     match_key: ready.match_key,
                     zone: ready.zone.clone(),
                     error: error.clone(),
-                }));
+                });
             frame.retiring.hand_over(ready);
             return;
         }
@@ -187,11 +187,11 @@ pub fn apply_prepared_match(
             }
             frame
                 .map_load_failed
-                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
+                .push(frame::MapLoadFailed {
                     match_key,
                     zone,
                     error: refusal.error,
-                }));
+                });
             release_startup(session);
             return;
         }
@@ -518,7 +518,7 @@ pub fn apply_prepared_match(
             );
         }
 
-        let class_handoff = ClassSelectHandoff::wrap(frame::ClassSelectHandoffValue {
+        let class_handoff = frame::ClassSelectHandoff {
             pending: !scene.batches.is_empty(),
             primary,
             secondary,
@@ -526,7 +526,7 @@ pub fn apply_prepared_match(
             tactical,
             excluded,
             lock_reasons,
-        });
+        };
 
         let manifest = SessionContentManifest::build(
             &prepared_map,
@@ -653,11 +653,11 @@ pub fn apply_prepared_match(
             }
             frame
                 .map_load_failed
-                .write(frame::MapLoadFailed::wrap(frame::MapLoadFailedValue {
+                .push(frame::MapLoadFailed {
                     match_key,
                     zone,
                     error: refusal.error,
-                }));
+                });
         }
     }
     release_startup(session);
@@ -901,7 +901,7 @@ fn preflight_match_install(
     } else {
         None
     };
-    capabilities.validate(role.value).map_err(InstallRefusal::new)?;
+    capabilities.validate(role).map_err(InstallRefusal::new)?;
     let killstreaks = assets::prepared::PreparedKillstreaks(
         sources
             .0
@@ -2333,12 +2333,12 @@ fn prepare_headless(
         let rules = scene
             .map(|scene| merged_rules(Some(&rules), scene))
             .unwrap_or(rules);
-        let identity = LaunchIdentity::wrap(frame::LaunchIdentityValue {
+        let identity = frame::LaunchIdentity {
             role_label: "headless".into(),
             games_root: games_root.to_owned(),
             artifacts: std::path::PathBuf::new(),
             zone: zone.clone(),
-        });
+        };
         let mut plan = preflight_match_install(
             prepared,
             MatchPreflight {

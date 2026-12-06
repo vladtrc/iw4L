@@ -1,6 +1,3 @@
-use crate::camtime::SERVER_FRAME_SECONDS;
-use crate::notify::NotifyKind;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NothingToShow {
     KeepWatching,
@@ -15,7 +12,3 @@ pub fn end_killcam_if_nothing_to_show(archivetime: f32) -> NothingToShow {
         NothingToShow::KeepWatching
     }
 }
-
-pub const SAMPLE_PERIOD_SECONDS: f32 = SERVER_FRAME_SECONDS;
-
-pub const ABORT_NOTIFY: NotifyKind = NotifyKind::AbortKillcam;

@@ -1,12 +1,10 @@
 use std::collections::HashMap;
 
 use crate::asset_graph::AssetEdgeFromPtrs;
-use asset_core::{AssetEdge, AssetEdgeCensus, AssetEdgeReason, MaterialSpace, ZoneOwner};
+use asset_core::{AssetEdge, AssetEdgeCensus, MaterialSpace, ZoneOwner};
 use fastfile_iw4::{Ptr, Result, TracerDefGeometry, ZoneStream};
 
 pub type TracerMaterial = AssetEdge<MaterialSpace>;
-
-pub type TracerMaterialReason = AssetEdgeReason;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct OwnedTracerDef {

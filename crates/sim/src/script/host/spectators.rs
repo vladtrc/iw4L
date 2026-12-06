@@ -1,9 +1,8 @@
 use super::args::{int, string, vector};
 use super::natives::player::player;
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::{NativeRegistry, Value};
 use crate::{ClientId, ClientLifecycle};
-use crate::SimWorld as World;
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub(crate) struct Spectator {
@@ -27,7 +26,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         }
         let on = int(args, 1)? != 0;
         world
-            .round_script.players
+            .round_script
+            .players
             .get_mut(&client)
             .unwrap()
             .spectate
@@ -39,7 +39,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let client = player(world, receiver)?;
         let defaults = (vector(args, 0)?, vector(args, 1)?);
         world
-            .round_script.players
+            .round_script
+            .players
             .get_mut(&client)
             .unwrap()
             .spectator
@@ -50,8 +51,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             && slot.spectator.target.is_none()
             && slot.seat.archive_ms == 0
         {
-            let mut frame = FrameWorld::from_world(world);
-            reset_pose(&mut frame, ClientId(client), defaults);
+            reset_pose(world, ClientId(client), defaults);
         }
         Ok(Value::Undefined)
     });
@@ -68,9 +68,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
 }
 
-fn reset_pose(frame: &mut FrameWorld, client: ClientId, defaults: ([f32; 3], [f32; 3])) {
+fn reset_pose(frame: &mut World, client: ClientId, defaults: ([f32; 3], [f32; 3])) {
     let command = frame
-        .world_ref()
         .step_request
         .as_ref()
         .and_then(|request| {
@@ -114,9 +113,7 @@ pub(crate) fn hold_killcam_viewer(
         return;
     }
     use playerstate_iw4::buttons;
-    let held = FrameWorld::from_world(world)
-        .player(client)
-        .map_or(0, |ps| ps.weapon);
+    let held = world.player(client).map_or(0, |ps| ps.weapon);
     cmd.forwardmove = 0;
     cmd.rightmove = 0;
     cmd.buttons &= buttons::PRONE | buttons::CROUCH | buttons::STANCE_HELD;
@@ -126,12 +123,11 @@ pub(crate) fn hold_killcam_viewer(
 fn update(world: &mut World, input: bool) {
     let mut runtime = std::mem::take(&mut *&mut world.round_script);
     let clients: Vec<u32> = runtime.players.keys().copied().collect();
-    let mut frame = FrameWorld::from_world(world);
     let targets: Vec<(u32, i32, bool)> = clients
         .iter()
         .filter_map(|client| {
-            let meta = frame.client_meta(ClientId(*client))?;
-            frame.player(ClientId(*client))?;
+            let meta = world.client_meta(ClientId(*client))?;
+            world.player(ClientId(*client))?;
             Some((
                 *client,
                 meta.client_state_team,
@@ -160,7 +156,7 @@ fn update(world: &mut World, input: bool) {
             .collect();
         let previous = slot.spectator.target;
         let buttons = if input {
-            crate::script_player::buttons(&mut frame, ClientId(client))
+            crate::script_player::buttons(world, ClientId(client))
         } else {
             slot.spectator.buttons
         };
@@ -213,26 +209,28 @@ fn update(world: &mut World, input: bool) {
         }
         let id = ClientId(client);
         if let Some(target) = slot.spectator.target {
-            if let Some(target) = frame.player(ClientId(target)).copied() {
-                frame.set_origin(id, target.origin);
-                frame.set_viewangles(id, target.viewangles);
+            if let Some(target) = world.player(ClientId(target)).copied() {
+                world.set_origin(id, target.origin);
+                world.set_viewangles(id, target.viewangles);
             }
         } else {
             let freelook = permitted(slot, "freelook");
             if (previous.is_some() || !freelook)
                 && let Some((origin, angles)) = slot.spectator.defaults
             {
-                reset_pose(&mut frame, id, (origin, angles));
+                reset_pose(world, id, (origin, angles));
             }
             if input && freelook {
-                let commands = frame
-                    .world()
-                    .step_request.as_ref().expect("step_request").input
+                let commands = world
+                    .step_request
+                    .as_ref()
+                    .expect("step_request")
+                    .input
                     .cmds
                     .clone();
                 for command in commands.iter().filter(|command| command.client == id) {
                     let cmd = &command.command;
-                    if let Some(ps) = frame.player_mut(id) {
+                    if let Some(ps) = world.player_mut(id) {
                         let delta = cmd.server_time.wrapping_sub(ps.command_time);
                         if delta <= 0 {
                             continue;
@@ -261,13 +259,8 @@ fn update(world: &mut World, input: bool) {
             }
         }
     }
-    frame.world().round_script = runtime;
+    world.round_script = runtime;
     for object in notes {
-        crate::script::runtime::raise(
-            frame.world(),
-            Value::Object(object),
-            "spectating_cycle",
-            Vec::new(),
-        );
+        crate::script::runtime::raise(world, Value::Object(object), "spectating_cycle", Vec::new());
     }
 }

@@ -29,6 +29,7 @@ pub struct MaterialCatalog {
     capture_ns: Option<crate::FamilyId>,
 
     cross_zone_link: bool,
+    shell_metadata: bool,
 }
 
 impl std::ops::Deref for MaterialCatalog {
@@ -74,6 +75,16 @@ impl MaterialCatalog {
 }
 
 impl MaterialCatalog {
+    /// Shell walks need material/image identities and authored bindings, not texels
+    /// or shader programs. Match builds never enable this capture mode.
+    pub fn set_shell_metadata(&mut self) {
+        self.shell_metadata = true;
+    }
+
+    pub fn shell_metadata(&self) -> bool {
+        self.shell_metadata
+    }
+
     pub fn links(&self) -> &ZoneLinkState {
         &self.link
     }
@@ -858,7 +869,7 @@ impl MaterialCatalog {
             .name
             .and_then(|name| s.cstr(name).ok())
             .map(AssetRef::decode)?;
-        let payload = if geometry.source_len == 0 {
+        let payload = if self.shell_metadata || geometry.source_len == 0 {
             Vec::new()
         } else {
             s.source_slice(geometry.source_offset, geometry.source_len)
@@ -1209,8 +1220,11 @@ impl MaterialCatalog {
             .name
             .and_then(|name| s.cstr(name).ok())
             .map(AssetRef::decode)?;
-        let mut bytes = Vec::with_capacity(geometry.program_words * 4);
-        if let Some(program) = geometry.program {
+        let mut bytes = Vec::new();
+        if !self.shell_metadata
+            && let Some(program) = geometry.program
+        {
+            bytes.reserve(geometry.program_words * 4);
             for i in 0..geometry.program_words {
                 bytes.extend_from_slice(&s.u32_at(program, i * 4).ok()?.to_le_bytes());
             }

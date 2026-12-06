@@ -39,6 +39,7 @@ use common_walks::*;
 
 pub use common_cache::{
     CommonKey, CommonSet, ShellCommon, load_shell_common, prewarm_match_common,
+    release_common_uploaded_texels,
 };
 pub use common_walks::{
     MatchMaterialSeed, apply_match_material_map, load_match_material_catalog,
@@ -46,7 +47,7 @@ pub use common_walks::{
 };
 pub use match_walk::{load_prepared_match, load_prepared_match_with_atlas};
 
-pub use runtime_contracts::workers::{
+pub use frame::workers::{
     load_pool, load_workers, publish_process_cpus, spawn_load, use_process_cpus,
 };
 

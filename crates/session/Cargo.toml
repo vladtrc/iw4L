@@ -12,7 +12,6 @@ futures-lite.workspace = true
 serde_json.workspace = true
 diag.workspace = true
 frame.workspace = true
-runtime_contracts.workspace = true
 asset_anim.workspace = true
 asset_audio.workspace = true
 asset_core.workspace = true

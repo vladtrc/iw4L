@@ -185,20 +185,9 @@ pub struct FrameSectionBytes {
     pub total: usize,
 }
 
-impl FrameSectionBytes {
-    pub fn named_sum(self) -> usize {
-        self.header + self.snapshot_delta + self.meta.total() + self.reliable + self.svc
-    }
-}
-
 impl Frame {
     pub fn encode(&self, out: &mut WireWriter) {
         let _ = self.encode_sections(out);
-    }
-
-    pub fn section_bytes(&self) -> FrameSectionBytes {
-        let mut out = WireWriter::new();
-        self.encode_sections(&mut out)
     }
 
     fn encode_sections(&self, out: &mut WireWriter) -> FrameSectionBytes {

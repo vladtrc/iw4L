@@ -1,4 +1,4 @@
-use frame::pose::{LocalPose, WorldPose, WorldPoseValue};
+use frame::pose::{LocalPose, WorldPose};
 use render_contracts::native_camera::NativeViewId;
 use gpu_core::colour::Rgba;
 
@@ -105,10 +105,7 @@ pub struct MatchSceneCamera {
 
 impl MatchSceneCamera {
     pub fn recompute_world_pose(&mut self) {
-        self.lens_world_pose = WorldPose(
-            self.lens_pose
-                .world_pose(WorldPoseValue(self.host_pose.affine())),
-        );
+        self.lens_world_pose = self.lens_pose.world_pose(WorldPose(self.host_pose.affine()));
     }
 }
 

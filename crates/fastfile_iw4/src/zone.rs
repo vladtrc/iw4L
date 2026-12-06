@@ -13,7 +13,6 @@ pub const XFILE_BLOCK_INDEX: usize = 7;
 
 pub const PTR_SIZE: usize = 4;
 
-const BLOCK_SHIFT: u32 = 28;
 const OFFSET_MASK: u32 = 0x0FFF_FFFF;
 
 const ZONE_PTR_FOLLOWING: u32 = 0xFFFF_FFFF;
@@ -163,7 +162,7 @@ impl core::fmt::Display for ZoneError {
 
 pub type Result<T> = core::result::Result<T, ZoneError>;
 
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Hash, Default)]
 pub struct Ptr {
     pub block: u8,
     pub offset: u32,
@@ -179,7 +178,7 @@ impl Ptr {
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum ZonePtr {
+pub enum ZonePointer<const SHIFT: u32> {
     Null,
 
     Following,
@@ -189,32 +188,35 @@ pub enum ZonePtr {
     Offset(Ptr),
 }
 
-impl ZonePtr {
-    pub fn decode(v: u32) -> ZonePtr {
+/// IW4 and IW5 use 28 offset bits; T5 specializes the same encoding to 29.
+pub type ZonePtr = ZonePointer<28>;
+
+impl<const SHIFT: u32> ZonePointer<SHIFT> {
+    pub fn decode(v: u32) -> Self {
         match v {
-            0 => ZonePtr::Null,
-            ZONE_PTR_FOLLOWING => ZonePtr::Following,
-            ZONE_PTR_INSERT => ZonePtr::Insert,
+            0 => Self::Null,
+            ZONE_PTR_FOLLOWING => Self::Following,
+            ZONE_PTR_INSERT => Self::Insert,
             _ => {
                 let e = v - 1;
-                ZonePtr::Offset(Ptr {
-                    block: (e >> BLOCK_SHIFT) as u8,
-                    offset: e & OFFSET_MASK,
+                Self::Offset(Ptr {
+                    block: (e >> SHIFT) as u8,
+                    offset: e & (u32::MAX >> SHIFT),
                 })
             }
         }
     }
 
     pub fn encode_offset(p: Ptr) -> u32 {
-        (((p.block as u32) << BLOCK_SHIFT) | (p.offset & OFFSET_MASK)).wrapping_add(1)
+        (((p.block as u32) << SHIFT) | (p.offset & (u32::MAX >> SHIFT))).wrapping_add(1)
     }
 
     pub fn is_following(self) -> bool {
-        matches!(self, ZonePtr::Following | ZonePtr::Insert)
+        matches!(self, Self::Following | Self::Insert)
     }
 
     pub fn is_null(self) -> bool {
-        matches!(self, ZonePtr::Null)
+        matches!(self, Self::Null)
     }
 }
 
@@ -285,7 +287,7 @@ pub struct ShaderGeometry {
     pub program_words: usize,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct VertexDeclGeometry {
     pub name: Option<Ptr>,
 
@@ -294,17 +296,6 @@ pub struct VertexDeclGeometry {
     pub has_optional_source: u8,
 
     pub routing: [[u8; 2]; asset_iw4::vertex_decl::ROUTING_COUNT],
-}
-
-impl Default for VertexDeclGeometry {
-    fn default() -> Self {
-        Self {
-            name: None,
-            stream_count: 0,
-            has_optional_source: 0,
-            routing: [[0; 2]; asset_iw4::vertex_decl::ROUTING_COUNT],
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -358,7 +349,7 @@ pub struct TechniqueArgumentGeometry {
     pub literal_present: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub struct TechniquePassGeometry {
     pub tech_slot: u8,
     pub pass_index: u8,
@@ -376,59 +367,32 @@ pub struct TechniquePassGeometry {
     pub arguments_truncated: bool,
 }
 
-impl Default for TechniquePassGeometry {
-    fn default() -> Self {
-        Self {
-            tech_slot: 0,
-            pass_index: 0,
-            technique_flags: 0,
-            vertex_decl_slot: Ptr {
-                block: 0,
-                offset: 0,
-            },
-            vertex_shader_slot: Ptr {
-                block: 0,
-                offset: 0,
-            },
-            pixel_shader_slot: Ptr {
-                block: 0,
-                offset: 0,
-            },
-            per_prim_arg_count: 0,
-            per_obj_arg_count: 0,
-            stable_arg_count: 0,
-            custom_sampler_flags: 0,
-            argument_start: 0,
-            argument_count: 0,
-            arguments_truncated: false,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug)]
-pub struct TechniqueGraphGeometry {
+pub struct TechniqueGraph<const ROWS: usize, const ARGS: usize> {
     pub row_count: u16,
-    pub rows: [TechniquePassGeometry; TECHNIQUE_PASS_ROW_CAP],
+    pub rows: [TechniquePassGeometry; ROWS],
     pub argument_count: u16,
-    pub arguments: [TechniqueArgumentGeometry; TECHNIQUE_ARGUMENT_CAP],
+    pub arguments: [TechniqueArgumentGeometry; ARGS],
     pub rows_truncated: u16,
     pub arguments_truncated: u16,
 }
 
-impl Default for TechniqueGraphGeometry {
+pub type TechniqueGraphGeometry = TechniqueGraph<TECHNIQUE_PASS_ROW_CAP, TECHNIQUE_ARGUMENT_CAP>;
+
+impl<const ROWS: usize, const ARGS: usize> Default for TechniqueGraph<ROWS, ARGS> {
     fn default() -> Self {
         Self {
             row_count: 0,
-            rows: [TechniquePassGeometry::default(); TECHNIQUE_PASS_ROW_CAP],
+            rows: [TechniquePassGeometry::default(); ROWS],
             argument_count: 0,
-            arguments: [TechniqueArgumentGeometry::default(); TECHNIQUE_ARGUMENT_CAP],
+            arguments: [TechniqueArgumentGeometry::default(); ARGS],
             rows_truncated: 0,
             arguments_truncated: 0,
         }
     }
 }
 
-impl TechniqueGraphGeometry {
+impl<const ROWS: usize, const ARGS: usize> TechniqueGraph<ROWS, ARGS> {
     pub fn iter_rows(&self) -> impl Iterator<Item = TechniquePassGeometry> + '_ {
         self.rows[..self.row_count as usize].iter().copied()
     }
@@ -1421,26 +1385,20 @@ pub struct ZoneHeader {
 }
 
 pub fn parse_zone_header(image: &[u8]) -> Result<ZoneHeader> {
-    if image.len() < XFILE_HEADER_LEN {
-        return Err(ZoneError::Truncated {
+    let (size, external_size, block_size) =
+        parse_zone_header_raw(image).ok_or(ZoneError::Truncated {
             at: 0,
             needed: XFILE_HEADER_LEN,
             len: image.len(),
-        });
-    }
-    let rd = |o: usize| u32::from_le_bytes([image[o], image[o + 1], image[o + 2], image[o + 3]]);
-    let mut block_size = [0u32; MAX_XFILE_COUNT];
-    for (i, b) in block_size.iter_mut().enumerate() {
-        *b = rd(8 + i * 4);
-    }
+        })?;
     Ok(ZoneHeader {
-        size: rd(0),
-        external_size: rd(4),
+        size,
+        external_size,
         block_size,
     })
 }
 
-fn align_up(v: usize, align: usize) -> usize {
+pub fn align_up(v: usize, align: usize) -> usize {
     debug_assert!(align.is_power_of_two(), "alignment must be a power of two");
     crate::stream::alloc_stream_pos(v as u32, align as u32 - 1) as usize
 }
@@ -1508,10 +1466,15 @@ pub struct ZoneStream<'a> {
 }
 
 impl<'a> ZoneStream<'a> {
-    pub fn insert_map_len(header: &ZoneHeader) -> usize {
-        let slots = header.block_size[XFILE_BLOCK_VIRTUAL] as usize / PTR_SIZE;
-        slots.div_ceil(8) + 1
+    fn bad_offset(&self, block: usize, offset: usize, size: usize) -> ZoneError {
+        ZoneError::BadOffset {
+            block,
+            offset,
+            size,
+        }
     }
+
+    crate::impl_zone_stream_common!();
 
     pub fn new(
         image: &'a [u8],
@@ -1645,10 +1608,6 @@ impl<'a> ZoneStream<'a> {
         }
     }
 
-    pub fn header(&self) -> &ZoneHeader {
-        &self.header
-    }
-
     fn expr_stmt_key(p: Ptr) -> u32 {
         ZonePtr::encode_offset(p)
     }
@@ -1696,108 +1655,6 @@ impl<'a> ZoneStream<'a> {
             }
         }
         None
-    }
-
-    pub fn cursor(&self) -> usize {
-        self.cursor
-    }
-
-    pub fn len(&self) -> usize {
-        self.data.len()
-    }
-
-    pub fn is_empty(&self) -> bool {
-        self.data.is_empty()
-    }
-
-    pub fn remaining(&self) -> usize {
-        self.data.len().saturating_sub(self.cursor)
-    }
-
-    pub fn source_slice(&self, offset: usize, len: usize) -> Result<&[u8]> {
-        self.data
-            .get(offset..offset.saturating_add(len))
-            .ok_or(ZoneError::Truncated {
-                at: offset,
-                needed: len,
-                len: self.data.len(),
-            })
-    }
-
-    pub fn peek(&self, n: usize) -> &[u8] {
-        let end = (self.cursor + n).min(self.data.len());
-        &self.data[self.cursor..end]
-    }
-
-    pub fn unsettled_offsets(&self) -> usize {
-        self.unsettled_offsets
-    }
-
-    pub fn finish(&self) -> Result<()> {
-        if self.remaining() != 0 {
-            return Err(ZoneError::Truncated {
-                at: self.cursor,
-                needed: self.data.len(),
-                len: self.data.len(),
-            });
-        }
-        Ok(())
-    }
-
-    pub fn push(&mut self, block: usize) -> Result<()> {
-        if block >= MAX_XFILE_COUNT {
-            return Err(ZoneError::BadBlock(block));
-        }
-        if self.stack_depth >= BLOCK_STACK_CAP {
-            return Err(ZoneError::StackOverflow);
-        }
-        if BLOCK_TYPES[block] == BlockType::Temp {
-            if self.temp_depth >= BLOCK_STACK_CAP {
-                return Err(ZoneError::StackOverflow);
-            }
-            self.temp_saved[self.temp_depth] = self.offsets[block];
-            self.temp_depth += 1;
-        }
-        self.stack[self.stack_depth] = block as u8;
-        self.stack_depth += 1;
-        Ok(())
-    }
-
-    pub fn pop(&mut self) -> Result<()> {
-        if self.stack_depth == 0 {
-            return Err(ZoneError::StackUnderflow);
-        }
-        self.stack_depth -= 1;
-        let b = self.stack[self.stack_depth] as usize;
-        if BLOCK_TYPES[b] == BlockType::Temp {
-            if self.temp_depth == 0 {
-                return Err(ZoneError::StackUnderflow);
-            }
-            self.temp_depth -= 1;
-
-            self.offsets[b] = self.temp_saved[self.temp_depth];
-        }
-        Ok(())
-    }
-
-    fn top(&self) -> Result<usize> {
-        if self.stack_depth == 0 {
-            return Err(ZoneError::NoBlockPushed);
-        }
-        Ok(self.stack[self.stack_depth - 1] as usize)
-    }
-
-    pub fn read_raw(&mut self, size: usize) -> Result<&[u8]> {
-        let s = self.cursor;
-        if s + size > self.data.len() {
-            return Err(ZoneError::Truncated {
-                at: s,
-                needed: size,
-                len: self.data.len(),
-            });
-        }
-        self.cursor += size;
-        Ok(&self.data[s..s + size])
     }
 
     pub fn alloc_load(&mut self, align: usize, size: usize) -> Result<Ptr> {
@@ -1907,130 +1764,12 @@ impl<'a> ZoneStream<'a> {
         Ok(())
     }
 
-    fn insert_bit(slot: Ptr) -> (usize, u8) {
-        let idx = slot.offset as usize / PTR_SIZE;
-        (idx / 8, 1u8 << (idx % 8))
-    }
-
-    fn mark_insert_slot(&mut self, slot: Ptr) {
-        if slot.block as usize != XFILE_BLOCK_VIRTUAL {
-            return;
-        }
-        let (byte, bit) = Self::insert_bit(slot);
-        if let Some(cell) = self.insert_map.get_mut(byte) {
-            *cell |= bit;
-        }
-    }
-
-    fn is_insert_slot(&self, p: Ptr) -> bool {
-        if p.block as usize != XFILE_BLOCK_VIRTUAL {
-            return false;
-        }
-        let (byte, bit) = Self::insert_bit(p);
-        self.insert_map.get(byte).is_some_and(|c| c & bit != 0)
-    }
-
-    pub fn resolve_alias(&self, p: Ptr) -> Ptr {
-        if !self.is_insert_slot(p) {
-            return p;
-        }
-        match self.ptr_at(p, 0) {
-            Ok(ZonePtr::Offset(body)) => body,
-            _ => p,
-        }
-    }
-
-    pub fn begin_body_with_insert(&mut self, slot: Ptr) -> Result<(bool, Option<Ptr>)> {
-        match self.ptr_at(slot, 0)? {
-            ZonePtr::Null => Ok((false, None)),
-            ZonePtr::Offset(p) => {
-                self.note_offset(p);
-                Ok((false, None))
-            }
-            ZonePtr::Following => Ok((true, None)),
-            ZonePtr::Insert => {
-                let reserved = self.insert_pointer_slot()?;
-                self.pending_insert = Some(reserved);
-                Ok((true, Some(reserved)))
-            }
-        }
-    }
-
-    pub fn begin_body(&mut self, slot: Ptr) -> Result<bool> {
-        Ok(self.begin_body_with_insert(slot)?.0)
-    }
-
-    fn bytes_at(&self, p: Ptr, off: usize, len: usize) -> Result<&[u8]> {
-        let b = p.block as usize;
-        if b >= MAX_XFILE_COUNT {
-            return Err(ZoneError::BadBlock(b));
-        }
-        let s = p.offset as usize + off;
-        let buf = &self.blocks[b];
-        if s + len > buf.len() {
-            return Err(ZoneError::BadOffset {
-                block: b,
-                offset: s,
-                size: buf.len(),
-            });
-        }
-        Ok(&buf[s..s + len])
-    }
-
-    pub fn u8_at(&self, p: Ptr, off: usize) -> Result<u8> {
-        Ok(self.bytes_at(p, off, 1)?[0])
-    }
-
-    pub fn u16_at(&self, p: Ptr, off: usize) -> Result<u16> {
-        let b = self.bytes_at(p, off, 2)?;
-        Ok(u16::from_le_bytes([b[0], b[1]]))
-    }
-
-    pub fn u32_at(&self, p: Ptr, off: usize) -> Result<u32> {
-        let b = self.bytes_at(p, off, 4)?;
-        Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-    }
-
-    pub fn i16_at(&self, p: Ptr, off: usize) -> Result<i16> {
-        Ok(self.u16_at(p, off)? as i16)
-    }
-
-    pub fn i32_at(&self, p: Ptr, off: usize) -> Result<i32> {
-        Ok(self.u32_at(p, off)? as i32)
-    }
-
-    pub fn f32_at(&self, p: Ptr, off: usize) -> Result<f32> {
-        Ok(f32::from_bits(self.u32_at(p, off)?))
-    }
-
-    pub fn slice_at(&self, p: Ptr, off: usize, len: usize) -> Result<&[u8]> {
-        self.bytes_at(p, off, len)
-    }
-
     pub fn ptr_at(&self, p: Ptr, off: usize) -> Result<ZonePtr> {
         let raw = match self.format {
             Iw4WireFormat::X86 => u64::from(self.u32_at(p, off)?),
             Iw4WireFormat::X64 => u64::from_le_bytes(self.bytes_at(p, off, 8)?.try_into().unwrap()),
         };
         self.decode_pointer(raw)
-    }
-
-    pub fn write_u32_at(&mut self, p: Ptr, off: usize, v: u32) -> Result<()> {
-        let b = p.block as usize;
-        if b >= MAX_XFILE_COUNT {
-            return Err(ZoneError::BadBlock(b));
-        }
-        let s = p.offset as usize + off;
-        let len = self.blocks[b].len();
-        if s + 4 > len {
-            return Err(ZoneError::BadOffset {
-                block: b,
-                offset: s,
-                size: len,
-            });
-        }
-        self.blocks[b][s..s + 4].copy_from_slice(&v.to_le_bytes());
-        Ok(())
     }
 
     pub fn write_pointer_at(&mut self, p: Ptr, off: usize, raw: u64) -> Result<()> {
@@ -2043,65 +1782,10 @@ impl<'a> ZoneStream<'a> {
         Ok(())
     }
 
-    pub fn cstr(&self, p: Ptr) -> Result<&str> {
-        let raw = self.cstr_bytes(p)?;
-        core::str::from_utf8(raw).map_err(|_| ZoneError::NotUtf8)
-    }
-
-    pub fn cstr_bytes(&self, p: Ptr) -> Result<&[u8]> {
-        let b = p.block as usize;
-        if b >= MAX_XFILE_COUNT {
-            return Err(ZoneError::BadBlock(b));
-        }
-        let buf = &self.blocks[b];
-        let s = p.offset as usize;
-        if s >= buf.len() {
-            return Err(ZoneError::BadOffset {
-                block: b,
-                offset: s,
-                size: buf.len(),
-            });
-        }
-        let end = buf[s..]
-            .iter()
-            .position(|&c| c == 0)
-            .map_or(buf.len(), |i| s + i);
-        Ok(&buf[s..end])
-    }
-
-    pub fn watermark(&self, block: u8) -> usize {
-        self.offsets.get(block as usize).copied().unwrap_or(0)
-    }
-
     pub fn tag_alloc(&mut self, tag: u32, align: usize, bytes: usize) {
         self.alloc_tag = tag;
         self.alloc_align = align as u32;
         self.alloc_bytes = bytes as u32;
-    }
-
-    pub fn last_alloc_tag(&self) -> (u32, u32, u32) {
-        (self.alloc_tag, self.alloc_align, self.alloc_bytes)
-    }
-
-    pub fn offset_is_settled(&self, p: Ptr) -> bool {
-        (p.offset as usize) < self.watermark(p.block)
-    }
-
-    pub fn note_offset(&mut self, p: Ptr) {
-        if !self.offset_is_settled(p) {
-            self.unsettled_offsets += 1;
-            if self.first_unsettled.is_none() {
-                self.first_unsettled = Some((p, self.watermark(p.block), self.cursor));
-            }
-        }
-    }
-
-    pub fn record_com_world(&mut self, geometry: ComWorldGeometry) {
-        self.com_world = Some(geometry);
-    }
-
-    pub fn com_world(&self) -> Option<ComWorldGeometry> {
-        self.com_world
     }
 
     pub fn record_light_def(&mut self, geometry: GfxLightDefGeometry) {
@@ -2110,18 +1794,6 @@ impl<'a> ZoneStream<'a> {
         }
         self.light_defs[self.light_def_count] = geometry;
         self.light_def_count += 1;
-    }
-
-    pub fn light_defs(&self) -> &[GfxLightDefGeometry] {
-        &self.light_defs[..self.light_def_count]
-    }
-
-    pub fn record_gfx_world(&mut self, geometry: GfxWorldGeometry) {
-        self.gfx_world = Some(geometry);
-    }
-
-    pub fn gfx_world(&self) -> Option<GfxWorldGeometry> {
-        self.gfx_world
     }
 
     pub fn record_fx_world(&mut self, geometry: FxWorldGeometry) {
@@ -2148,26 +1820,6 @@ impl<'a> ZoneStream<'a> {
         self.path_data
     }
 
-    pub fn record_clip_map(&mut self, geometry: ClipMapGeometry) {
-        self.clip_map = Some(geometry);
-    }
-
-    pub fn clip_map(&self) -> Option<ClipMapGeometry> {
-        self.clip_map
-    }
-
-    pub fn record_map_ents(&mut self, geometry: MapEntsGeometry) {
-        self.map_ents = Some(geometry);
-    }
-
-    pub fn map_ents(&self) -> Option<MapEntsGeometry> {
-        self.map_ents
-    }
-
-    pub fn record_xmodel(&mut self, geometry: XModelGeometry) {
-        self.xmodel = Some(geometry);
-    }
-
     pub fn xmodel(&self) -> Option<XModelGeometry> {
         self.xmodel
     }
@@ -2186,14 +1838,6 @@ impl<'a> ZoneStream<'a> {
 
     pub fn phys_collmap(&self) -> Option<PhysCollmapGeometry> {
         self.phys_collmap
-    }
-
-    pub fn record_weapon(&mut self, geometry: WeaponGeometry) {
-        self.weapon = Some(geometry);
-    }
-
-    pub fn weapon(&self) -> Option<WeaponGeometry> {
-        self.weapon
     }
 
     pub(crate) fn record_vehicle(&mut self, geometry: VehicleGeometry) {
@@ -2259,63 +1903,8 @@ impl<'a> ZoneStream<'a> {
         self.latest_material = Some(material);
     }
 
-    pub fn latest_material(&self) -> Option<MaterialGeometry> {
-        self.latest_material
-    }
-
     pub(crate) fn record_technique_set(&mut self, technique_set: TechniqueSetGeometry) {
         self.latest_technique_set = Some(technique_set);
-    }
-
-    pub fn latest_technique_set(&self) -> Option<TechniqueSetGeometry> {
-        self.latest_technique_set
-    }
-
-    pub(crate) fn begin_technique_graph(&mut self) {
-        self.technique_graph_seen = true;
-        self.technique_graph.row_count = 0;
-        self.technique_graph.argument_count = 0;
-        self.technique_graph.rows_truncated = 0;
-        self.technique_graph.arguments_truncated = 0;
-    }
-
-    pub(crate) fn technique_argument_count(&self) -> u16 {
-        self.technique_graph.argument_count
-    }
-
-    pub(crate) fn push_technique_row(&mut self, row: TechniquePassGeometry) {
-        let graph = &mut self.technique_graph;
-        match graph.rows.get_mut(graph.row_count as usize) {
-            Some(slot) => {
-                *slot = row;
-                graph.row_count = graph.row_count.saturating_add(1);
-            }
-            None => graph.rows_truncated = graph.rows_truncated.saturating_add(1),
-        }
-    }
-
-    pub(crate) fn push_technique_argument(&mut self, argument: TechniqueArgumentGeometry) -> bool {
-        let graph = &mut self.technique_graph;
-        match graph.arguments.get_mut(graph.argument_count as usize) {
-            Some(slot) => {
-                *slot = argument;
-                graph.argument_count = graph.argument_count.saturating_add(1);
-                true
-            }
-            None => {
-                graph.arguments_truncated = graph.arguments_truncated.saturating_add(1);
-                false
-            }
-        }
-    }
-
-    pub(crate) fn note_technique_arguments_truncated(&mut self, count: u16) {
-        let graph = &mut self.technique_graph;
-        graph.arguments_truncated = graph.arguments_truncated.saturating_add(count);
-    }
-
-    pub fn latest_technique_graph(&self) -> Option<&TechniqueGraphGeometry> {
-        self.technique_graph_seen.then_some(&self.technique_graph)
     }
 
     pub(crate) fn record_structured_data_def_set(&mut self, header: Ptr) {
@@ -2330,16 +1919,8 @@ impl<'a> ZoneStream<'a> {
         self.latest_shader = Some(shader);
     }
 
-    pub fn latest_shader(&self) -> Option<ShaderGeometry> {
-        self.latest_shader
-    }
-
     pub(crate) fn record_vertex_decl(&mut self, decl: VertexDeclGeometry) {
         self.latest_vertex_decl = Some(decl);
-    }
-
-    pub fn latest_vertex_decl(&self) -> Option<VertexDeclGeometry> {
-        self.latest_vertex_decl
     }
 
     pub(crate) fn record_sound_list_name(&mut self, name: Option<Ptr>) {
@@ -2355,16 +1936,8 @@ impl<'a> ZoneStream<'a> {
         self.image_serial = self.image_serial.wrapping_add(1);
     }
 
-    pub fn latest_image(&self) -> Option<GfxImageGeometry> {
-        self.latest_image
-    }
-
     pub(crate) fn image_serial(&self) -> u64 {
         self.image_serial
-    }
-
-    pub fn first_unsettled(&self) -> Option<(Ptr, usize, usize)> {
-        self.first_unsettled
     }
 
     pub fn fixup_slot(&mut self, slot: Ptr, body: Ptr) -> Result<()> {
@@ -2377,66 +1950,511 @@ impl<'a> ZoneStream<'a> {
         }
         self.write_pointer_at(slot, 0, u64::from(ZonePtr::encode_offset(body)))
     }
+}
 
-    pub fn follow_array(
-        &mut self,
-        parent: Ptr,
-        field: usize,
-        align: usize,
-        elem_size: usize,
-        count: usize,
-    ) -> Result<Option<Ptr>> {
-        let body = match self.ptr_at(parent, field)? {
-            ZonePtr::Null => return Ok(None),
-            ZonePtr::Offset(p) => {
-                self.note_offset(p);
-                self.resolve_alias(p)
-            }
-            _ => {
-                self.begin_body(parent.at(field))?;
-                self.alloc_load(align, elem_size * count)?
-            }
-        };
-        self.fixup_slot(parent.at(field), body)?;
-        Ok(Some(body))
-    }
-
-    pub fn plain_array(
-        &mut self,
-        p: Ptr,
-        field: usize,
-        align: usize,
-        elem: usize,
-        count: usize,
-    ) -> Result<Option<Ptr>> {
-        if count == 0 {
-            let body = match self.ptr_at(p, field)? {
-                ZonePtr::Null => return Ok(None),
-                ZonePtr::Offset(q) => {
-                    self.note_offset(q);
-                    q
-                }
-                _ => self.alloc_load(align, 0)?,
-            };
-            self.fixup_slot(p.at(field), body)?;
-            return Ok(Some(body));
+/// Shared stream operations. Each format supplies its own block layout, error
+/// type, storage and format-specific allocation/pointer decoding methods.
+#[macro_export]
+macro_rules! impl_zone_stream_common {
+    () => {
+        pub fn insert_map_len(header: &ZoneHeader) -> usize {
+            let slots = header.block_size[XFILE_BLOCK_VIRTUAL] as usize / PTR_SIZE;
+            slots.div_ceil(8) + 1
         }
-        self.follow_array(p, field, align, elem, count)
-    }
 
-    pub fn follow_string(&mut self, parent: Ptr, field: usize) -> Result<Option<Ptr>> {
-        let body = match self.ptr_at(parent, field)? {
-            ZonePtr::Null => return Ok(None),
-            ZonePtr::Offset(p) => {
-                self.note_offset(p);
-                self.resolve_alias(p)
+        pub fn header(&self) -> &ZoneHeader {
+            &self.header
+        }
+
+        pub fn cursor(&self) -> usize {
+            self.cursor
+        }
+
+        pub fn len(&self) -> usize {
+            self.data.len()
+        }
+
+        pub fn is_empty(&self) -> bool {
+            self.data.is_empty()
+        }
+
+        pub fn remaining(&self) -> usize {
+            self.data.len().saturating_sub(self.cursor)
+        }
+
+        pub fn source_slice(&self, offset: usize, len: usize) -> Result<&[u8]> {
+            self.data
+                .get(offset..offset.saturating_add(len))
+                .ok_or(ZoneError::Truncated {
+                    at: offset,
+                    needed: len,
+                    len: self.data.len(),
+                })
+        }
+
+        pub fn peek(&self, n: usize) -> &[u8] {
+            let end = (self.cursor + n).min(self.data.len());
+            &self.data[self.cursor..end]
+        }
+
+        pub fn unsettled_offsets(&self) -> usize {
+            self.unsettled_offsets
+        }
+
+        pub fn finish(&self) -> Result<()> {
+            if self.remaining() != 0 {
+                return Err(ZoneError::Truncated {
+                    at: self.cursor,
+                    needed: self.data.len(),
+                    len: self.data.len(),
+                });
             }
-            _ => {
-                self.begin_body(parent.at(field))?;
-                self.load_string()?
+            Ok(())
+        }
+
+        pub fn push(&mut self, block: usize) -> Result<()> {
+            if block >= MAX_XFILE_COUNT {
+                return Err(ZoneError::BadBlock(block));
             }
-        };
-        self.fixup_slot(parent.at(field), body)?;
-        Ok(Some(body))
-    }
+            if self.stack_depth >= BLOCK_STACK_CAP {
+                return Err(ZoneError::StackOverflow);
+            }
+            if BLOCK_TYPES[block] == BlockType::Temp {
+                if self.temp_depth >= BLOCK_STACK_CAP {
+                    return Err(ZoneError::StackOverflow);
+                }
+                self.temp_saved[self.temp_depth] = self.offsets[block];
+                self.temp_depth += 1;
+            }
+            self.stack[self.stack_depth] = block as u8;
+            self.stack_depth += 1;
+            Ok(())
+        }
+
+        pub fn pop(&mut self) -> Result<()> {
+            if self.stack_depth == 0 {
+                return Err(ZoneError::StackUnderflow);
+            }
+            self.stack_depth -= 1;
+            let b = self.stack[self.stack_depth] as usize;
+            if BLOCK_TYPES[b] == BlockType::Temp {
+                if self.temp_depth == 0 {
+                    return Err(ZoneError::StackUnderflow);
+                }
+                self.temp_depth -= 1;
+
+                self.offsets[b] = self.temp_saved[self.temp_depth];
+            }
+            Ok(())
+        }
+
+        fn top(&self) -> Result<usize> {
+            if self.stack_depth == 0 {
+                return Err(ZoneError::NoBlockPushed);
+            }
+            Ok(self.stack[self.stack_depth - 1] as usize)
+        }
+
+        pub fn read_raw(&mut self, size: usize) -> Result<&[u8]> {
+            let s = self.cursor;
+            if s + size > self.data.len() {
+                return Err(ZoneError::Truncated {
+                    at: s,
+                    needed: size,
+                    len: self.data.len(),
+                });
+            }
+            self.cursor += size;
+            Ok(&self.data[s..s + size])
+        }
+
+        fn insert_bit(slot: Ptr) -> (usize, u8) {
+            let idx = slot.offset as usize / PTR_SIZE;
+            (idx / 8, 1u8 << (idx % 8))
+        }
+
+        fn mark_insert_slot(&mut self, slot: Ptr) {
+            if slot.block as usize != XFILE_BLOCK_VIRTUAL {
+                return;
+            }
+            let (byte, bit) = Self::insert_bit(slot);
+            if let Some(cell) = self.insert_map.get_mut(byte) {
+                *cell |= bit;
+            }
+        }
+
+        fn is_insert_slot(&self, p: Ptr) -> bool {
+            if p.block as usize != XFILE_BLOCK_VIRTUAL {
+                return false;
+            }
+            let (byte, bit) = Self::insert_bit(p);
+            self.insert_map.get(byte).is_some_and(|c| c & bit != 0)
+        }
+
+        pub fn begin_body_with_insert(&mut self, slot: Ptr) -> Result<(bool, Option<Ptr>)> {
+            match self.ptr_at(slot, 0)? {
+                ZonePtr::Null => Ok((false, None)),
+                ZonePtr::Offset(p) => {
+                    self.note_offset(p);
+                    Ok((false, None))
+                }
+                ZonePtr::Following => Ok((true, None)),
+                ZonePtr::Insert => {
+                    let reserved = self.insert_pointer_slot()?;
+                    self.pending_insert = Some(reserved);
+                    Ok((true, Some(reserved)))
+                }
+            }
+        }
+
+        pub fn begin_body(&mut self, slot: Ptr) -> Result<bool> {
+            Ok(self.begin_body_with_insert(slot)?.0)
+        }
+
+        fn bytes_at(&self, p: Ptr, off: usize, len: usize) -> Result<&[u8]> {
+            let b = p.block as usize;
+            if b >= MAX_XFILE_COUNT {
+                return Err(ZoneError::BadBlock(b));
+            }
+            let s = p.offset as usize + off;
+            let buf = &self.blocks[b];
+            if s + len > buf.len() {
+                return Err(self.bad_offset(b, s, buf.len()));
+            }
+            Ok(&buf[s..s + len])
+        }
+
+        pub fn write_u32_at(&mut self, p: Ptr, off: usize, v: u32) -> Result<()> {
+            let b = p.block as usize;
+            if b >= MAX_XFILE_COUNT {
+                return Err(ZoneError::BadBlock(b));
+            }
+            let s = p.offset as usize + off;
+            let len = self.blocks[b].len();
+            if s + 4 > len {
+                return Err(self.bad_offset(b, s, len));
+            }
+            self.blocks[b][s..s + 4].copy_from_slice(&v.to_le_bytes());
+            Ok(())
+        }
+
+        pub fn cstr_bytes(&self, p: Ptr) -> Result<&[u8]> {
+            let b = p.block as usize;
+            if b >= MAX_XFILE_COUNT {
+                return Err(ZoneError::BadBlock(b));
+            }
+            let buf = &self.blocks[b];
+            let s = p.offset as usize;
+            if s >= buf.len() {
+                return Err(self.bad_offset(b, s, buf.len()));
+            }
+            let end = buf[s..]
+                .iter()
+                .position(|&c| c == 0)
+                .map_or(buf.len(), |i| s + i);
+            Ok(&buf[s..end])
+        }
+
+        pub fn cstr(&self, p: Ptr) -> Result<&str> {
+            let raw = self.cstr_bytes(p)?;
+            core::str::from_utf8(raw).map_err(|_| ZoneError::NotUtf8)
+        }
+
+        pub fn resolve_alias(&self, p: Ptr) -> Ptr {
+            if !self.is_insert_slot(p) {
+                return p;
+            }
+            match self.ptr_at(p, 0) {
+                Ok(ZonePtr::Offset(body)) => body,
+                _ => p,
+            }
+        }
+
+        pub fn u8_at(&self, p: Ptr, off: usize) -> Result<u8> {
+            Ok(self.bytes_at(p, off, 1)?[0])
+        }
+
+        pub fn u16_at(&self, p: Ptr, off: usize) -> Result<u16> {
+            let b = self.bytes_at(p, off, 2)?;
+            Ok(u16::from_le_bytes([b[0], b[1]]))
+        }
+
+        pub fn u32_at(&self, p: Ptr, off: usize) -> Result<u32> {
+            let b = self.bytes_at(p, off, 4)?;
+            Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        }
+
+        pub fn i16_at(&self, p: Ptr, off: usize) -> Result<i16> {
+            Ok(self.u16_at(p, off)? as i16)
+        }
+
+        pub fn i32_at(&self, p: Ptr, off: usize) -> Result<i32> {
+            Ok(self.u32_at(p, off)? as i32)
+        }
+
+        pub fn f32_at(&self, p: Ptr, off: usize) -> Result<f32> {
+            Ok(f32::from_bits(self.u32_at(p, off)?))
+        }
+
+        pub fn slice_at(&self, p: Ptr, off: usize, len: usize) -> Result<&[u8]> {
+            self.bytes_at(p, off, len)
+        }
+
+        pub fn watermark(&self, block: u8) -> usize {
+            self.offsets.get(block as usize).copied().unwrap_or(0)
+        }
+
+        pub fn offset_is_settled(&self, p: Ptr) -> bool {
+            (p.offset as usize) < self.watermark(p.block)
+        }
+
+        pub fn note_offset(&mut self, p: Ptr) {
+            if !self.offset_is_settled(p) {
+                self.unsettled_offsets += 1;
+                if self.first_unsettled.is_none() {
+                    self.first_unsettled = Some((p, self.watermark(p.block), self.cursor));
+                }
+            }
+        }
+
+        pub fn record_com_world(&mut self, geometry: ComWorldGeometry) {
+            self.com_world = Some(geometry);
+        }
+
+        pub fn com_world(&self) -> Option<ComWorldGeometry> {
+            self.com_world
+        }
+
+        pub fn light_defs(&self) -> &[GfxLightDefGeometry] {
+            &self.light_defs[..self.light_def_count]
+        }
+
+        pub fn record_gfx_world(&mut self, geometry: GfxWorldGeometry) {
+            self.gfx_world = Some(geometry);
+        }
+
+        pub fn gfx_world(&self) -> Option<GfxWorldGeometry> {
+            self.gfx_world
+        }
+
+        pub fn record_clip_map(&mut self, geometry: ClipMapGeometry) {
+            self.clip_map = Some(geometry);
+        }
+
+        pub fn clip_map(&self) -> Option<ClipMapGeometry> {
+            self.clip_map
+        }
+
+        pub fn record_map_ents(&mut self, geometry: MapEntsGeometry) {
+            self.map_ents = Some(geometry);
+        }
+
+        pub fn map_ents(&self) -> Option<MapEntsGeometry> {
+            self.map_ents
+        }
+
+        pub fn record_xmodel(&mut self, geometry: XModelGeometry) {
+            self.xmodel = Some(geometry);
+        }
+
+        pub fn record_weapon(&mut self, geometry: WeaponGeometry) {
+            self.weapon = Some(geometry);
+        }
+
+        pub fn weapon(&self) -> Option<WeaponGeometry> {
+            self.weapon
+        }
+
+        pub fn latest_material(&self) -> Option<MaterialGeometry> {
+            self.latest_material
+        }
+
+        pub fn latest_technique_set(&self) -> Option<TechniqueSetGeometry> {
+            self.latest_technique_set
+        }
+
+        pub(crate) fn begin_technique_graph(&mut self) {
+            self.technique_graph_seen = true;
+            self.technique_graph.row_count = 0;
+            self.technique_graph.argument_count = 0;
+            self.technique_graph.rows_truncated = 0;
+            self.technique_graph.arguments_truncated = 0;
+        }
+
+        pub(crate) fn technique_argument_count(&self) -> u16 {
+            self.technique_graph.argument_count
+        }
+
+        pub(crate) fn push_technique_row(&mut self, row: TechniquePassGeometry) {
+            let graph = &mut self.technique_graph;
+            match graph.rows.get_mut(graph.row_count as usize) {
+                Some(slot) => {
+                    *slot = row;
+                    graph.row_count = graph.row_count.saturating_add(1);
+                }
+                None => graph.rows_truncated = graph.rows_truncated.saturating_add(1),
+            }
+        }
+
+        pub(crate) fn push_technique_argument(
+            &mut self,
+            argument: TechniqueArgumentGeometry,
+        ) -> bool {
+            let graph = &mut self.technique_graph;
+            match graph.arguments.get_mut(graph.argument_count as usize) {
+                Some(slot) => {
+                    *slot = argument;
+                    graph.argument_count = graph.argument_count.saturating_add(1);
+                    true
+                }
+                None => {
+                    graph.arguments_truncated = graph.arguments_truncated.saturating_add(1);
+                    false
+                }
+            }
+        }
+
+        pub(crate) fn note_technique_arguments_truncated(&mut self, count: u16) {
+            let graph = &mut self.technique_graph;
+            graph.arguments_truncated = graph.arguments_truncated.saturating_add(count);
+        }
+
+        pub fn latest_technique_graph(&self) -> Option<&TechniqueGraphGeometry> {
+            self.technique_graph_seen.then_some(&self.technique_graph)
+        }
+
+        pub fn latest_shader(&self) -> Option<ShaderGeometry> {
+            self.latest_shader
+        }
+
+        pub fn latest_vertex_decl(&self) -> Option<VertexDeclGeometry> {
+            self.latest_vertex_decl
+        }
+
+        pub fn latest_image(&self) -> Option<GfxImageGeometry> {
+            self.latest_image
+        }
+
+        pub fn first_unsettled(&self) -> Option<(Ptr, usize, usize)> {
+            self.first_unsettled
+        }
+
+        pub fn follow_array(
+            &mut self,
+            parent: Ptr,
+            field: usize,
+            align: usize,
+            elem_size: usize,
+            count: usize,
+        ) -> Result<Option<Ptr>> {
+            let body = match self.ptr_at(parent, field)? {
+                ZonePtr::Null => return Ok(None),
+                ZonePtr::Offset(p) => {
+                    self.note_offset(p);
+                    self.resolve_alias(p)
+                }
+                _ => {
+                    self.begin_body(parent.at(field))?;
+                    self.alloc_load(align, elem_size * count)?
+                }
+            };
+            self.fixup_slot(parent.at(field), body)?;
+            Ok(Some(body))
+        }
+
+        pub fn plain_array(
+            &mut self,
+            p: Ptr,
+            field: usize,
+            align: usize,
+            elem: usize,
+            count: usize,
+        ) -> Result<Option<Ptr>> {
+            if count == 0 {
+                let body = match self.ptr_at(p, field)? {
+                    ZonePtr::Null => return Ok(None),
+                    ZonePtr::Offset(q) => {
+                        self.note_offset(q);
+                        q
+                    }
+                    _ => self.alloc_load(align, 0)?,
+                };
+                self.fixup_slot(p.at(field), body)?;
+                return Ok(Some(body));
+            }
+            self.follow_array(p, field, align, elem, count)
+        }
+
+        pub fn follow_string(&mut self, parent: Ptr, field: usize) -> Result<Option<Ptr>> {
+            let body = match self.ptr_at(parent, field)? {
+                ZonePtr::Null => return Ok(None),
+                ZonePtr::Offset(p) => {
+                    self.note_offset(p);
+                    self.resolve_alias(p)
+                }
+                _ => {
+                    self.begin_body(parent.at(field))?;
+                    self.load_string()?
+                }
+            };
+            self.fixup_slot(parent.at(field), body)?;
+            Ok(Some(body))
+        }
+    };
+}
+
+/// Animation capture common to IW5 and T5, without IW4 delta captures.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct BasicXAnimPartsGeometry {
+    pub name: Option<Ptr>,
+    pub numframes: u16,
+    pub flags: u8,
+    pub bone_count: [u8; 10],
+    pub notify_count: usize,
+    pub framerate: f32,
+    pub frequency: f32,
+    pub names: Option<Ptr>,
+    pub notify: Option<Ptr>,
+    pub data_byte: Option<Ptr>,
+    pub data_byte_count: usize,
+    pub data_short: Option<Ptr>,
+    pub data_short_count: usize,
+    pub data_int: Option<Ptr>,
+    pub data_int_count: usize,
+    pub random_data_short: Option<Ptr>,
+    pub random_data_short_count: usize,
+    pub random_data_byte: Option<Ptr>,
+    pub random_data_byte_count: usize,
+    pub random_data_int: Option<Ptr>,
+    pub random_data_int_count: usize,
+    pub indices: Option<Ptr>,
+    pub index_count: usize,
+    pub indices_are_bytes: bool,
+}
+
+/// Light grid capture common to IW5 and T5, without IW4 hero lights.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BasicGfxLightGridGeometry {
+    pub has_light_regions: bool,
+
+    pub sun_primary_light_index: u32,
+    pub mins: [u16; 3],
+    pub maxs: [u16; 3],
+    pub row_axis: u32,
+    pub col_axis: u32,
+    pub row_data_start: Option<Ptr>,
+    pub row_count: usize,
+    pub raw_row_data: Option<Ptr>,
+    pub raw_row_data_size: usize,
+    pub entries: Option<Ptr>,
+    pub entry_count: usize,
+    pub colors: Option<Ptr>,
+    pub color_count: usize,
+}
+
+/// Decode the common little-endian zone header with a format-specific block count.
+pub fn parse_zone_header_raw<const N: usize>(image: &[u8]) -> Option<(u32, u32, [u32; N])> {
+    let header = image.get(..N.checked_mul(4)?.checked_add(8)?)?;
+    let rd = |o: usize| u32::from_le_bytes(header[o..o + 4].try_into().unwrap());
+    Some((rd(0), rd(4), core::array::from_fn(|i| rd(8 + i * 4))))
 }

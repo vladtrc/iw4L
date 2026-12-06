@@ -30,11 +30,6 @@ pub struct IPak {
     index: Vec<(Key, Entry)>,
 }
 
-pub fn ipak_name_hash(name: &str) -> u32 {
-    name.bytes()
-        .fold(0u32, |hash, b| hash.wrapping_mul(33) ^ u32::from(b | 0x20))
-}
-
 fn le32(bytes: &[u8], at: usize) -> u32 {
     u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap())
 }

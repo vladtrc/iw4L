@@ -7,7 +7,6 @@ use xmodel_runtime::{apply_player_anim_goals, apply_player_anim_rates};
 use anim_iw4::{DOBJ_RADIUS_PARENT_ROOT, PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use glam::prelude::*;
 
-use crate::anim::xmodel_pose::PosedSmodelSurface;
 
 #[path = "remote_animation.rs"]
 mod animation;
@@ -282,13 +281,6 @@ pub struct CpuSurfMeta {
     pub material: Option<asset_core::MaterialKey>,
 }
 
-pub struct CpuNamedSurface {
-    pub vert_n: usize,
-    pub indices: Vec<u32>,
-    pub material: Option<asset_core::MaterialKey>,
-    pub packed: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-}
-
 #[derive(Clone)]
 pub struct CachedSkinnedBody {
     pub geometry_revision: u64,
@@ -467,74 +459,5 @@ impl AssembledRemoteBody {
             radii,
             radius_parents,
         });
-    }
-}
-
-pub fn named_surfaces(
-    surfaces: Vec<PosedSmodelSurface>,
-    keys: &[Option<asset_core::MaterialKey>],
-    edges: &[assets::AssetEdge<assets::MaterialSpace>],
-) -> Vec<CpuNamedSurface> {
-    surfaces
-        .into_iter()
-        .map(|surface| {
-            let material = match edges.get(surface.surface_index) {
-                Some(assets::AssetEdge::Bound(_)) => {
-                    keys.get(surface.surface_index).cloned().flatten()
-                }
-                _ => None,
-            };
-            CpuNamedSurface {
-                vert_n: surface.vert_n,
-                indices: surface.indices,
-                material,
-                packed: surface.packed_vertices,
-            }
-        })
-        .collect()
-}
-
-pub fn flatten_cpu_geom(surfaces: Vec<CpuNamedSurface>) -> CpuBodyGeom {
-    let mut packed = Vec::new();
-    let mut indices = Vec::new();
-    let mut metas = Vec::with_capacity(surfaces.len());
-    packed.reserve(surfaces.iter().map(|s| s.packed.len()).sum());
-    indices.reserve(surfaces.iter().map(|s| s.indices.len()).sum());
-    let mut decoded_n = 0usize;
-    let mut packed_ok = true;
-    for surface in surfaces {
-        if surface.indices.is_empty() || surface.vert_n == 0 {
-            metas.push(CpuSurfMeta {
-                index_start: 0,
-                index_count: 0,
-                material: surface.material,
-            });
-            continue;
-        }
-        if packed_ok && surface.packed.len() == surface.vert_n {
-            packed.extend_from_slice(&surface.packed);
-        } else {
-            packed_ok = false;
-            packed.clear();
-        }
-        let vert_base = decoded_n as u32;
-        let index_start = indices.len() as u32;
-        indices.extend(surface.indices.iter().map(|&index| vert_base + index));
-        metas.push(CpuSurfMeta {
-            index_start,
-            index_count: surface.indices.len() as u32,
-            material: surface.material,
-        });
-        decoded_n = decoded_n.saturating_add(surface.vert_n);
-    }
-    if !packed_ok {
-        packed.clear();
-    }
-    CpuBodyGeom {
-        skin_jobs: Vec::new(),
-        packed,
-        indices,
-        decoded_n,
-        surfaces: metas,
     }
 }

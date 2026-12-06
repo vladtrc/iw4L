@@ -216,8 +216,7 @@ fn record_colour_run<'a>(
         pass.set_stencil_reference(u32::from(level) << 6);
     }
     let mut bound_pipeline = None;
-    let mut bound_tess = None;
-    let mut bound_smc_off = None;
+    let mut bound_mesh = None;
     let mut bound_depth = None;
     let mut bound_arena = None;
     let mut textures_bound = false;
@@ -286,13 +285,25 @@ fn record_colour_run<'a>(
             }
             continue;
         };
-        if bound_pipeline != Some(draw.pipeline)
-            || bound_tess != Some(draw.tess)
-            || (draw.tess == ExactTessBind::SmodelCached
-                && bound_smc_off != Some(draw.smc_stream_off))
-        {
+        if bound_pipeline != Some(draw.pipeline) {
             issue_indirect_batch!();
             pass.set_pipeline(gpu_pipeline);
+            result.bindings.state = result.bindings.state.saturating_add(1);
+            bound_pipeline = Some(draw.pipeline);
+        }
+        let mesh_key = (
+            draw.tess,
+            std::ptr::from_ref(vertex),
+            std::ptr::from_ref(index),
+            mesh.lighting.map(std::ptr::from_ref),
+            if draw.tess == ExactTessBind::SmodelCached {
+                draw.smc_stream_off
+            } else {
+                0
+            },
+        );
+        if bound_mesh != Some(mesh_key) {
+            issue_indirect_batch!();
             let vertex_slice = if draw.tess == ExactTessBind::SmodelCached {
                 let end = draw
                     .smc_stream_off
@@ -310,7 +321,7 @@ fn record_colour_run<'a>(
             {
                 pass.set_vertex_buffer(2, effect.slice(..));
             }
-            result.bindings.state = result.bindings.state.saturating_add(2);
+            result.bindings.state = result.bindings.state.saturating_add(1);
             if draw.tess == ExactTessBind::World
                 && let Some(layer) = input.geometry.world_layer
             {
@@ -327,9 +338,7 @@ fn record_colour_run<'a>(
             };
             pass.set_index_buffer(index.slice(..), index_format);
             result.bindings.state = result.bindings.state.saturating_add(1);
-            bound_pipeline = Some(draw.pipeline);
-            bound_tess = Some(draw.tess);
-            bound_smc_off = Some(draw.smc_stream_off);
+            bound_mesh = Some(mesh_key);
         }
         if vp_w > 0.0 && vp_h > 0.0 && bound_depth != Some((draw.depth_min, draw.depth_max)) {
             issue_indirect_batch!();

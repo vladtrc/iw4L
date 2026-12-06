@@ -115,10 +115,9 @@ pub(crate) fn capsule_settled(
                 .collect::<Vec<_>>(),
         )
     };
-    let frame = crate::frame::FrameWorld::from_world(world);
-    let mut hit = frame.trace_hull_between(input, &owners);
-    let content = frame.content();
-    frame.visit_players(|client, player| {
+    let mut hit = world.trace_hull_between(input, &owners);
+    let content = world.content();
+    world.visit_players(|client, player| {
         if clients.contains(&client.0) || player.pm_type >= 2 {
             return;
         }

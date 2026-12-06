@@ -34,14 +34,16 @@ pub(super) fn level_endon_armed(world: &World, name: &str) -> bool {
 
 pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize {
     let Some(&function) = world
-        .round_script.program
+        .round_script
+        .program
         .as_ref()
         .and_then(|program| program.names.get(function))
     else {
         return 0;
     };
     let inside: Vec<_> = world
-        .round_script.threads
+        .round_script
+        .threads
         .iter()
         .filter_map(|(serial, thread)| {
             let depth = thread.frames.iter().position(|f| f.function == function)?;
@@ -51,16 +53,15 @@ pub(super) fn return_from(world: &mut World, function: &str, now: i64) -> usize 
     for &(serial, depth) in &inside {
         let mut thread = take_thread(world, serial).unwrap();
         unwind(world, &mut thread, depth, now, false);
-        world
-            .round_script.threads
-            .insert(thread.serial, thread);
+        world.round_script.threads.insert(thread.serial, thread);
     }
     inside.len()
 }
 
 pub(super) fn raise(world: &mut World, receiver: Value, name: &str, args: Vec<Value>) {
     world
-        .round_script.pending_notifies
+        .round_script
+        .pending_notifies
         .push((receiver, name.into(), args));
 }
 
@@ -202,18 +203,13 @@ pub(super) fn run_now_owned(
         .map_err(|m| Fault::at(&location, m))?;
     let serial = thread.serial;
     thread.state = ThreadState::Runnable;
-    let budget = std::mem::replace(
-        &mut world.round_script.budget,
-        INSTRUCTION_BUDGET,
-    );
+    let budget = std::mem::replace(&mut world.round_script.budget, INSTRUCTION_BUDGET);
     execute(world, &program, &mut thread, now);
     world.round_script.budget = budget;
     if thread.state == ThreadState::Complete {
         retire(&mut &mut world.round_script, thread.serial);
     } else {
-        world
-            .round_script.threads
-            .insert(thread.serial, thread);
+        world.round_script.threads.insert(thread.serial, thread);
     }
     match world.round_script.fault.clone() {
         Some(fault) => Err(fault),
@@ -231,9 +227,7 @@ fn spawn_thread(
     let thread = new_thread(world, program, function, receiver, args)?;
     let serial = thread.serial;
     world.round_script.spawned.push(serial);
-    world
-        .round_script.threads
-        .insert(thread.serial, thread);
+    world.round_script.threads.insert(thread.serial, thread);
     Ok(serial)
 }
 
@@ -358,9 +352,7 @@ fn run_inline(
         retire(runtime, child.serial);
         child.stack.pop().unwrap_or(Value::Undefined)
     } else {
-        world
-            .round_script.threads
-            .insert(child.serial, child);
+        world.round_script.threads.insert(child.serial, child);
         Value::Undefined
     };
     parent.stack.push(result);
@@ -670,7 +662,8 @@ fn instruction(
                 return Err("foreach requires an array".into());
             };
             let keys: Vec<_> = world
-                .round_script.arrays
+                .round_script
+                .arrays
                 .get(&id)
                 .ok_or("invalid array reference")?
                 .keys()
@@ -712,7 +705,8 @@ fn instruction(
                 &program.symbols[field as usize],
             )?;
             let value = world
-                .round_script.objects
+                .round_script
+                .objects
                 .get(&id)
                 .ok_or("invalid object reference")?
                 .get(&field)
@@ -721,7 +715,8 @@ fn instruction(
             let value = if value == Value::Undefined {
                 let value = allocate_array(world)?;
                 world
-                    .round_script.objects
+                    .round_script
+                    .objects
                     .get_mut(&id)
                     .unwrap()
                     .insert(field, value.clone());
@@ -1031,7 +1026,8 @@ fn instruction(
         Op::FrameEnd => {
             thread.state = ThreadState::Queued;
             world
-                .round_script.buckets
+                .round_script
+                .buckets
                 .entry(now)
                 .or_default()
                 .push_back(thread.serial);
@@ -1058,7 +1054,8 @@ fn instruction(
             let until = now + i64::from(frames) * i64::from(crate::MATCH_TICK_MS);
             thread.state = ThreadState::Queued;
             world
-                .round_script.buckets
+                .round_script
+                .buckets
                 .entry(until)
                 .or_default()
                 .push_front(thread.serial);
@@ -1067,7 +1064,8 @@ fn instruction(
             let receiver = pop(thread)?;
             let size = match &receiver {
                 Value::Array(id) => world
-                    .round_script.arrays
+                    .round_script
+                    .arrays
                     .get(id)
                     .ok_or("invalid array reference")?
                     .len(),
@@ -1268,9 +1266,7 @@ fn register(
 }
 
 fn take_thread(world: &mut World, serial: u64) -> Option<Thread> {
-    world
-        .round_script.threads
-        .swap_remove(&serial)
+    world.round_script.threads.swap_remove(&serial)
 }
 
 fn with_thread<R>(
@@ -1285,9 +1281,7 @@ fn with_thread<R>(
     let mut thread = take_thread(world, serial)?;
     let result = f(world, &mut thread, false);
     if thread.state != ThreadState::Complete {
-        world
-            .round_script.threads
-            .insert(thread.serial, thread);
+        world.round_script.threads.insert(thread.serial, thread);
     }
     Some(result)
 }
@@ -1307,7 +1301,8 @@ fn dequeue(runtime: &mut RoundScript, serial: u64) {
 fn resume_now(world: &mut World, thread: &mut Thread, now: i64) {
     thread.state = ThreadState::Queued;
     world
-        .round_script.buckets
+        .round_script
+        .buckets
         .entry(now)
         .or_default()
         .push_front(thread.serial);
@@ -1354,9 +1349,7 @@ fn notify(
     now: i64,
 ) -> Result<(), String> {
     if *receiver == Value::Object(0) {
-        world
-            .round_script.signals
-            .push(name.clone());
+        world.round_script.signals.push(name.clone());
     }
     loop {
         let runtime = &world.round_script;
@@ -1412,9 +1405,7 @@ fn notify(
 }
 
 fn kill(world: &mut World, serial: u64) {
-    world
-        .round_script.threads
-        .swap_remove(&serial);
+    world.round_script.threads.swap_remove(&serial);
     retire(&mut &mut world.round_script, serial);
 }
 
@@ -1486,7 +1477,8 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
         Vec::new()
     } else {
         world
-            .round_script.threads
+            .round_script
+            .threads
             .values()
             .filter(|thread| doomed.contains(&thread.serial))
             .map(|thread| thread.serial)
@@ -1512,20 +1504,21 @@ pub(crate) fn advance_scheduler(world: &mut World, animation_seconds: f32) {
     for object in deletes {
         // Map objects and HUD elements use script-local numbers. Model presence
         // is retired by its stable identity, never by those synthetic numbers.
-        let missile = world
-            .round_script.entities
-            .get(&object)
-            .and_then(|entity| match entity.kind {
-                super::host::entities::EntityKind::Missile(id) => Some((id, entity.number)),
-                _ => None,
-            });
+        let missile =
+            world
+                .round_script
+                .entities
+                .get(&object)
+                .and_then(|entity| match entity.kind {
+                    super::host::entities::EntityKind::Missile(id) => Some((id, entity.number)),
+                    _ => None,
+                });
         if let Some((id, number)) = missile {
-            let mut frame = crate::frame::FrameWorld::from_world(world);
-            if frame
+            if world
                 .projectile_by_number(number)
                 .is_some_and(|projectile| projectile.id == id)
             {
-                frame.despawn_projectile(number);
+                world.despawn_projectile(number);
             }
         }
         world.round_script.delete_entity(object);
@@ -1549,7 +1542,8 @@ fn run_ready(world: &mut World, program: &Program, now: i64) {
     let _span = perf::span_handle!("script_vm_ready", "iw4l.sim").enter();
     loop {
         let next = world
-            .round_script.buckets
+            .round_script
+            .buckets
             .get_mut(&now)
             .and_then(VecDeque::pop_front);
         let Some(serial) = next else {
@@ -1570,9 +1564,7 @@ fn run_ready(world: &mut World, program: &Program, now: i64) {
         if thread.state == ThreadState::Complete {
             kill(world, serial);
         } else {
-            world
-                .round_script.threads
-                .insert(thread.serial, thread);
+            world.round_script.threads.insert(thread.serial, thread);
         }
         if world.round_script.fault.is_some() {
             break;
@@ -1658,8 +1650,7 @@ pub(super) fn execute(world: &mut World, program: &Program, thread: &mut Thread,
         // its results and the thread carries on.
         let base = thread.frames.last().map_or(0, |f| f.stack_base);
         let Some(kept) = before.checked_sub(pops).filter(|kept| *kept >= base) else {
-            world.round_script.fault =
-                Some(Fault::at(location, "invalid IR: stack underflow"));
+            world.round_script.fault = Some(Fault::at(location, "invalid IR: stack underflow"));
             break;
         };
         thread.stack.truncate(kept);
@@ -1810,7 +1801,8 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
         }
         *remaining -= 1;
         let entries = world
-            .round_script.arrays
+            .round_script
+            .arrays
             .get(&id)
             .ok_or("invalid array reference")?
             .clone();
@@ -1831,7 +1823,8 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
         for (key, value) in entries.iter() {
             let value = copy(world, value.clone(), depth + 1, remaining)?;
             world
-                .round_script.arrays
+                .round_script
+                .arrays
                 .get_mut(&new_id)
                 .unwrap()
                 .insert(key.clone(), value);
@@ -1844,7 +1837,8 @@ pub(super) fn copy_value(world: &mut World, value: Value) -> Result<Value, Strin
 /// Deleting a waited-on object ends the thread; a thread whose self is deleted keeps running.
 fn entity_receivers(world: &World, thread: &Thread) -> Vec<Value> {
     world
-        .round_script.waiters
+        .round_script
+        .waiters
         .iter()
         .filter(|w| w.thread == thread.serial)
         .map(|w| &w.receiver)

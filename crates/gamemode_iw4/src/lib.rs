@@ -1,7 +1,9 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
-pub mod anchors;
+pub mod anchors {
+    pub const FLAG_PRIMARY: &str = "flag_primary";
+}
 pub mod animated_models;
 pub mod damage_feedback;
 pub mod dd;
@@ -11,7 +13,9 @@ pub mod ffa;
 pub mod gamelogic;
 pub mod globallogic;
 pub mod kind;
-pub mod load;
+pub mod load {
+    pub const REQUIRED_MAP_ASPECT_RATIO_DEFAULT: f32 = 1.0;
+}
 mod parse_scores;
 pub mod perks;
 pub mod phase;
@@ -23,7 +27,9 @@ mod score;
 pub mod stuck_in_client;
 pub mod suicide;
 pub mod teams;
-pub mod visuals;
+pub mod visuals {
+    pub const EV_PLAY_FX: &str = "EV_PLAY_FX";
+}
 
 pub use animated_models::{
     FAN_BLADE_ROTATE_TIME, FanBladeRotateChannel, fan_blade_dots, fan_blade_right,

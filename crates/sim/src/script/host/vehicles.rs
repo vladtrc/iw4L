@@ -1,9 +1,10 @@
 use super::args::{arg, float, int, optional, string, vector};
 use super::entities::EntityKind;
-use crate::script::Namespace::{Function, Method};
+use crate::SimWorld as World;
+use crate::script::Namespace::Method;
+use crate::script::host::registry::{engine_fns, entity_methods};
 use crate::script::runtime::{raise, run_now};
 use crate::script::{NativeRegistry, RoundScript, Value};
-use crate::SimWorld as World;
 
 pub(crate) const DAMAGE: &str = "maps/mp/gametypes/_callbacksetup::codecallback_vehicledamage";
 
@@ -163,7 +164,8 @@ fn heli<'a>(world: &'a mut World, receiver: &Value) -> Result<&'a mut Heli, Stri
         return Err("receiver is not a vehicle".into());
     };
     world
-        .round_script.vehicles
+        .round_script
+        .vehicles
         .get_mut(id)
         .ok_or_else(|| "receiver is not a vehicle".into())
 }
@@ -201,9 +203,8 @@ fn aim_point(world: &mut World, aim: TurretAim) -> Option<[f32; 3]> {
 fn gunner_input(world: &mut World, heli: u64, client: u32) -> Option<([f32; 3], bool)> {
     let id = crate::ClientId(client);
     let (eye, angles, held) = {
-        let mut frame = crate::frame::FrameWorld::from_world(world);
-        let ps = *frame.player(id)?;
-        let eye = frame
+        let ps = *world.player(id)?;
+        let eye = world
             .client_meta(id)
             .and_then(|meta| meta.linked_weapon_view)
             .map_or(
@@ -214,11 +215,7 @@ fn gunner_input(world: &mut World, heli: u64, client: u32) -> Option<([f32; 3], 
                 ],
                 |view| view.origin,
             );
-        (
-            eye,
-            ps.viewangles,
-            crate::script_player::buttons(&mut frame, id),
-        )
+        (eye, ps.viewangles, crate::script_player::buttons(world, id))
     };
     let dir = math_iw4::angle_vectors(angles).0;
     let end = std::array::from_fn(|i| eye[i] + dir[i] * GUNNER_RANGE);
@@ -252,7 +249,7 @@ fn fire_weapon(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Va
     let from = super::presence::tag_world(world, id, &tag)
         .map(|(origin, _)| origin)
         .unwrap_or_else(|| super::turrets::muzzle(world, id));
-    let kind = crate::frame::FrameWorld::from_world(world)
+    let kind = world
         .combat_facts_for(weapon)
         .and_then(|f| weapon_iw4::fire_weapon_kind(f.weap_type, f.weap_class));
     let bullet = matches!(kind, Some(weapon_iw4::FireWeaponKind::Bullet) | None);
@@ -344,7 +341,8 @@ fn spawn_vehicle(
         None
     };
     let id = world
-        .round_script.create_entity(EntityKind::Vehicle, classname)?;
+        .round_script
+        .create_entity(EntityKind::Vehicle, classname)?;
     let presence = match super::presence::spawn_presence(world, origin) {
         Ok(presence) => presence,
         Err(error) => {
@@ -352,7 +350,7 @@ fn spawn_vehicle(
             return Err(error);
         }
     };
-    let number = crate::frame::FrameWorld::from_world(world)
+    let number = world
         .gentity_number(presence)
         .ok_or("vehicle presence has no entity number")?;
     let birthtime = super::players::now_ms(world) as i32;
@@ -382,7 +380,8 @@ fn spawn_campaign_vehicle(world: &mut World, parent: u64, args: &[Value]) -> Res
         .get(1)
         .map(|value| {
             world
-                .round_script.player_client_of(value)
+                .round_script
+                .player_client_of(value)
                 .ok_or("vehicle owner is not a player")
         })
         .transpose()?;
@@ -425,20 +424,19 @@ fn spawn_campaign_vehicle(world: &mut World, parent: u64, args: &[Value]) -> Res
     for (field, value) in fields {
         fields_copy.insert(field, crate::script::runtime::copy_value(world, value)?);
     }
-    let frame = crate::frame::FrameWorld::from_world(world);
-    let motion = frame.vehicle_motion(&definition).ok_or_else(|| {
+    let motion = world.vehicle_motion(&definition).ok_or_else(|| {
         format!("vehicle {definition}: motion and wheel contact inputs are unavailable")
     })?;
     let flight = Heli {
         motion: Some(motion),
-        engine: frame
+        engine: world
             .vehicle_engine(&definition)
             .cloned()
             .map(engine::Engine::new),
         owner,
-        weapon: frame.vehicle_turret_weapon(&definition),
-        compass: frame.vehicle_compass(&definition).cloned(),
-        def_accel: frame.vehicle_accel(&definition).unwrap_or(0.0),
+        weapon: world.vehicle_turret_weapon(&definition),
+        compass: world.vehicle_compass(&definition).cloned(),
+        def_accel: world.vehicle_accel(&definition).unwrap_or(0.0),
         ..Default::default()
     };
     let value = spawn_vehicle(world, &classname, origin, angles, &model, Some(flight))?;
@@ -613,341 +611,328 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     wheels::register(registry);
     engine::register(registry);
     physics::register(registry);
-    registry.register(Method, "vehicle_isphysveh", |world, receiver, _| {
-        let motion = heli(world, receiver)?
-            .motion
-            .ok_or("vehicle motion inputs are unavailable")?;
-        Ok(Value::Int(i32::from(motion.physics_enabled)))
-    });
-    registry.register(Method, "setvehicleteam", |world, receiver, args| {
-        let name = string(args, 0)?.to_ascii_lowercase();
-        let campaign =
-            world.round_script.profile == asset_core::RuntimeProfile::Campaign;
-        let team = if name == "none" && !campaign {
-            0
-        } else {
-            super::spawners::team(&name)?
-        };
-        heli(world, receiver)?.team = Some(team);
-        Ok(Value::Undefined)
-    });
-    registry.register(Function, "getallvehiclenodes", |world, _, _| {
-        vehicle_array(world, Some("info_vehicle_node"))
-    });
-    registry.register(Function, "vehicle_getarray", |world, _, _| {
-        vehicle_array(world, None)
-    });
-    registry.register(Function, "getnumvehicles", |world, _, _| {
-        let runtime = &world.round_script;
-        Ok(Value::Int(
-            runtime
-                .vehicles
-                .keys()
-                .filter(|id| runtime.live(id))
-                .count() as i32,
-        ))
-    });
-    registry.register(Function, "vehicle_getspawnerarray", |world, _, args| {
-        if !args.is_empty()
-            && world.round_script.profile == asset_core::RuntimeProfile::Campaign
-        {
-            return Err("Vehicle_GetSpawnerArray cannot take arguments".into());
-        }
-        vehicle_array(world, Some("script_vehicle"))
-    });
-    registry.register(Method, "getvehicleowner", |world, receiver, _| {
-        let object = super::natives::engine::entity_id(world, receiver)?;
-        let owner = match world.round_script.planes.get(&object) {
-            Some(plane) => Some(plane.owner),
-            None => heli(world, receiver)?.owner,
-        };
-        Ok(owner.map_or(Value::Undefined, |client| {
-            super::players::player_object(world, client)
-        }))
-    });
-    registry.register(Method, "vehicle_getvelocity", |world, receiver, _| {
-        let object = super::natives::engine::entity_id(world, receiver)?;
-        let velocity = match world.round_script.planes.get(&object) {
-            Some(plane) => plane.velocity,
-            None => heli(world, receiver)?.velocity,
-        };
-        Ok(Value::Vector(velocity))
-    });
-    registry.register(Method, "vehicle_getbodyvelocity", |world, receiver, _| {
-        let object = super::natives::engine::entity_id(world, receiver)?;
-        let angles = vec_field(&mut &mut world.round_script, object, "angles");
-        let velocity = if let Some(plane) = world.round_script.planes.get(&object) {
-            physics::world_to_body(plane.velocity, angles)
-        } else {
-            physics::local_velocity(heli(world, receiver)?, angles)
-        };
-        Ok(Value::Vector(velocity))
-    });
-    registry.register(Method, "setacceleration", |world, receiver, args| {
-        let value = float(args, 0)?;
-        if !value.is_finite() || value < 0.0 {
-            return Err("acceleration must be finite and nonnegative".into());
-        }
-        heli(world, receiver)?.accel = value * MPH;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setdeceleration", |world, receiver, args| {
-        let value = float(args, 0)?;
-        if !value.is_finite() || value < 0.0 {
-            return Err("deceleration must be finite and nonnegative".into());
-        }
-        heli(world, receiver)?.decel = value * MPH;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "vehicle_teleport", |world, receiver, args| {
-        let origin = vector(args, 0)?;
-        let angles = vector(args, 1)?;
-        let object = super::natives::engine::entity_id(world, receiver)?;
-        {
-            let runtime = &mut world.round_script;
-            if let Some(plane) = runtime.planes.get_mut(&object) {
-                plane.origin = origin;
-                plane.velocity = [0.0; 3];
+    entity_methods!(registry, result;
+        "vehicle_isphysveh" => |world, receiver, _| {
+            let motion = heli(world, receiver)?
+                .motion
+                .ok_or("vehicle motion inputs are unavailable")?;
+            Ok(Value::Int(i32::from(motion.physics_enabled)))
+        },
+        "setvehicleteam" set => |world, receiver, args| {
+            let name = string(args, 0)?.to_ascii_lowercase();
+            let campaign = world.round_script.profile == asset_core::RuntimeProfile::Campaign;
+            let team = if name == "none" && !campaign {
+                0
             } else {
-                let vehicle = runtime
+                super::spawners::team(&name)?
+            };
+            heli(world, receiver)?.team = Some(team);
+        },
+    );
+    engine_fns!(registry, result;
+        "getallvehiclenodes" => |world, _| vehicle_array(world, Some("info_vehicle_node")),
+        "vehicle_getarray" => |world, _| vehicle_array(world, None),
+        "getnumvehicles" => |world, _| {
+            let runtime = &world.round_script;
+            Ok(Value::Int(
+                runtime
                     .vehicles
-                    .get_mut(&object)
-                    .ok_or("receiver is not a vehicle")?;
-                vehicle.goal = None;
-                vehicle.path_running = false;
-                vehicle.speed = 0.0;
-                vehicle.velocity = [0.0; 3];
-                physics::teleport(vehicle);
-                vehicle.heading = math_iw4::angle_vectors(angles).0;
-                if let Some(hover) = &mut vehicle.hover {
-                    hover.center = None;
-                    hover.velocity = [0.0; 3];
-                }
+                    .keys()
+                    .filter(|id| runtime.live(id))
+                    .count() as i32,
+            ))
+        },
+        "vehicle_getspawnerarray" => |world, args| {
+            if !args.is_empty() && world.round_script.profile == asset_core::RuntimeProfile::Campaign {
+                return Err("Vehicle_GetSpawnerArray cannot take arguments".into());
             }
-            runtime.entities.get_mut(&object).unwrap().linked_to = None;
-            runtime.set_object_field(object, "origin", Value::Vector(origin));
-            runtime.set_object_field(object, "angles", Value::Vector(angles));
-            runtime.set_object_field(object, "veh_speed", Value::Float(0.0));
-        }
-        world.mechanics.cancel(object);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "vehicledriveto", |world, receiver, args| {
-        let goal = vector(args, 0)?;
-        let speed = float(args, 1)?.max(0.0) * MPH;
-        let vehicle = heli(world, receiver)?;
-        vehicle.max_speed = speed;
-        vehicle.accel = vehicle.accel.max(speed);
-        vehicle.decel = vehicle.decel.max(speed);
-        vehicle.path_running = false;
-        set_goal(vehicle, goal, true);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "attachpath", |world, receiver, args| {
-        heli(world, receiver)?;
-        let object = super::natives::engine::entity_id(world, arg(args, 0)?)?;
-        node(&mut &mut world.round_script, object)?;
-        let vehicle = heli(world, receiver)?;
-        vehicle.path_node = Some(object);
-        vehicle.path_running = false;
-        vehicle.goal = None;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "startpath", |world, receiver, args| {
-        let attached = heli(world, receiver)?.path_node;
-        let object = match args.first() {
-            Some(value) => super::natives::engine::entity_id(world, value)?,
-            None => attached.ok_or("vehicle has no attached path")?,
-        };
-        let origin = node(&mut &mut world.round_script, object)?;
-        let vehicle_id = super::natives::engine::entity_id(world, receiver)?;
-        let runtime = &mut world.round_script;
-        if runtime.profile == asset_core::RuntimeProfile::Campaign {
-            apply_path_speed(runtime, object, vehicle_id)?;
-        }
-        let vehicle = runtime
-            .vehicles
-            .get_mut(&vehicle_id)
-            .ok_or("receiver is not a vehicle")?;
-        vehicle.path_node = Some(object);
-        vehicle.path_running = true;
-        set_goal(vehicle, origin, true);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setswitchnode", |world, receiver, args| {
-        heli(world, receiver)?;
-        let vehicle = super::natives::engine::entity_id(world, receiver)?;
-        let from = super::natives::engine::entity_id(world, arg(args, 0)?)?;
-        let to = super::natives::engine::entity_id(world, arg(args, 1)?)?;
-        let runtime = &mut world.round_script;
-        let next = next_node(runtime, from)?;
-        let goal = node(runtime, to)?;
-        let vehicle = runtime.vehicles.get_mut(&vehicle).unwrap();
-        if vehicle.path_node.is_some() && vehicle.path_node == next {
-            vehicle.path_switch = None;
-            vehicle.path_node = Some(to);
-            set_goal(vehicle, goal, true);
-        } else {
-            vehicle.path_switch = Some((from, to));
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "vehicle_dospawn", |world, receiver, args| {
-        let object = super::natives::engine::entity_id(world, receiver)?;
-        if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
-            return spawn_campaign_vehicle(world, object, args);
-        }
-        let definition = string(args, 0)?;
-        let owner = world
-            .round_script.player_client_of(arg(args, 1)?)
-            .ok_or("vehicle owner is not a player")?;
-        let (origin, angles, model) = {
-            let runtime = &mut world.round_script;
-            if !runtime.entities[&object]
-                .classname
-                .starts_with("script_vehicle")
-                || runtime.entities[&object].kind == EntityKind::Vehicle
+            vehicle_array(world, Some("script_vehicle"))
+        },
+    );
+    entity_methods!(registry, result;
+        "getvehicleowner" => |world, receiver, _| @[object = super::natives::engine::entity_id] {
+            let owner = match world.round_script.planes.get(&object) {
+                Some(plane) => Some(plane.owner),
+                None => heli(world, receiver)?.owner,
+            };
+            Ok(owner.map_or(Value::Undefined, |client| {
+                super::players::player_object(world, client)
+            }))
+        },
+        "vehicle_getvelocity" => |world, receiver, _| @[object = super::natives::engine::entity_id] {
+            let velocity = match world.round_script.planes.get(&object) {
+                Some(plane) => plane.velocity,
+                None => heli(world, receiver)?.velocity,
+            };
+            Ok(Value::Vector(velocity))
+        },
+        "vehicle_getbodyvelocity" => |world, receiver, _| @[object = super::natives::engine::entity_id] {
+            let angles = vec_field(&mut &mut world.round_script, object, "angles");
+            let velocity = if let Some(plane) = world.round_script.planes.get(&object) {
+                physics::world_to_body(plane.velocity, angles)
+            } else {
+                physics::local_velocity(heli(world, receiver)?, angles)
+            };
+            Ok(Value::Vector(velocity))
+        },
+    );
+    entity_methods!(registry, set;
+        "setacceleration" => |world, receiver, args| {
+            let value = float(args, 0)?;
+            if !value.is_finite() || value < 0.0 {
+                return Err("acceleration must be finite and nonnegative".into());
+            }
+            heli(world, receiver)?.accel = value * MPH;
+        },
+        "setdeceleration" => |world, receiver, args| {
+            let value = float(args, 0)?;
+            if !value.is_finite() || value < 0.0 {
+                return Err("deceleration must be finite and nonnegative".into());
+            }
+            heli(world, receiver)?.decel = value * MPH;
+        },
+        "vehicle_teleport" => |world, receiver, args| {
+            let origin = vector(args, 0)?;
+            let angles = vector(args, 1)?;
+            let object = super::natives::engine::entity_id(world, receiver)?;
             {
-                return Err("receiver is not a vehicle spawner".into());
+                let runtime = &mut world.round_script;
+                if let Some(plane) = runtime.planes.get_mut(&object) {
+                    plane.origin = origin;
+                    plane.velocity = [0.0; 3];
+                } else {
+                    let vehicle = runtime
+                        .vehicles
+                        .get_mut(&object)
+                        .ok_or("receiver is not a vehicle")?;
+                    vehicle.goal = None;
+                    vehicle.path_running = false;
+                    vehicle.speed = 0.0;
+                    vehicle.velocity = [0.0; 3];
+                    physics::teleport(vehicle);
+                    vehicle.heading = math_iw4::angle_vectors(angles).0;
+                    if let Some(hover) = &mut vehicle.hover {
+                        hover.center = None;
+                        hover.velocity = [0.0; 3];
+                    }
+                }
+                runtime.entities.get_mut(&object).unwrap().linked_to = None;
+                runtime.set_object_field(object, "origin", Value::Vector(origin));
+                runtime.set_object_field(object, "angles", Value::Vector(angles));
+                runtime.set_object_field(object, "veh_speed", Value::Float(0.0));
             }
-            (
-                vec_field(runtime, object, "origin"),
-                vec_field(runtime, object, "angles"),
-                runtime.object_field(object, "model"),
-            )
-        };
-        let Value::String(model) = model else {
-            return Err("vehicle spawner has no model".into());
-        };
-        let frame = crate::frame::FrameWorld::from_world(world);
-        let weapon = frame.vehicle_turret_weapon(&definition);
-        let compass = frame.vehicle_compass(&definition).cloned();
-        let def_accel = frame.vehicle_accel(&definition).unwrap_or(0.0);
-        let motion = frame.vehicle_motion(&definition);
-        spawn_vehicle(
-            world,
-            "script_vehicle",
-            origin,
-            angles,
-            &model,
-            Some(Heli {
-                owner: Some(owner),
-                weapon,
-                compass,
-                def_accel,
-                motion,
-                ..Default::default()
-            }),
-        )
-    });
-    registry.register(Function, "spawnvehicle", |world, _, args| {
-        let model = string(args, 0)?;
-        let targetname = string(args, 1)?;
-        let definition = string(args, 2)?;
-        let origin = vector(args, 3)?;
-        let angles = vector(args, 4)?;
-        let frame = crate::frame::FrameWorld::from_world(world);
-        let weapon = frame.vehicle_turret_weapon(&definition);
-        let compass = frame.vehicle_compass(&definition).cloned();
-        let def_accel = frame.vehicle_accel(&definition).unwrap_or(0.0);
-        let motion = frame.vehicle_motion(&definition);
-        let vehicle = spawn_vehicle(
-            world,
-            "script_vehicle",
-            origin,
-            angles,
-            &model,
-            Some(Heli {
-                weapon,
-                compass,
-                def_accel,
-                motion,
-                ..Default::default()
-            }),
-        )?;
-        if let Value::Object(object) = vehicle {
-            world.round_script.set_object_field(
-                object,
-                "targetname",
-                Value::string(&targetname),
-            );
-        }
-        Ok(vehicle)
-    });
-    registry.register(Function, "spawnhelicopter", |world, _, args| {
-        let owner = world
-            .round_script.player_client_of(arg(args, 0)?)
-            .ok_or("spawnHelicopter owner is not a player")?;
-        let (origin, angles) = (vector(args, 1)?, vector(args, 2)?);
-        let vehicle = string(args, 3)?;
-        let model = string(args, 4)?;
-        let frame = crate::frame::FrameWorld::from_world(world);
-        let weapon = frame.vehicle_turret_weapon(&vehicle);
-        let compass = frame.vehicle_compass(&vehicle).cloned();
-        let def_accel = frame.vehicle_accel(&vehicle).unwrap_or(0.0);
-        let motion = frame.vehicle_motion(&vehicle);
-        spawn_vehicle(
-            world,
-            "script_vehicle",
-            origin,
-            angles,
-            &model,
-            Some(Heli {
-                owner: Some(owner),
-                compass,
-                weapon,
-                def_accel,
-                motion,
-                ..Heli::default()
-            }),
-        )
-    });
-    registry.register(Function, "spawnplane", |world, _, args| {
-        let owner = world
-            .round_script.player_client_of(arg(args, 0)?)
-            .ok_or("spawnPlane owner is not a player")?;
-        let classname = string(args, 1)?;
-        let origin = vector(args, 2)?;
-        let friendly = optional(args, 3, string)?;
-        let enemy = optional(args, 4, string)?;
-        let compass =
-            friendly.map(|friendly| ([friendly.clone(), enemy.unwrap_or(friendly)], [32, 32]));
-        let vehicle = spawn_vehicle(world, &classname, origin, [0.0; 3], "", None)?;
-        if let Value::Object(object) = vehicle {
-            world.round_script.planes.insert(
-                object,
-                Plane {
-                    owner,
-                    origin,
-                    velocity: [0.0; 3],
+            world.mechanics.cancel(object);
+        },
+        "vehicledriveto" => |world, receiver, args| {
+            let goal = vector(args, 0)?;
+            let speed = float(args, 1)?.max(0.0) * MPH;
+            let vehicle = heli(world, receiver)?;
+            vehicle.max_speed = speed;
+            vehicle.accel = vehicle.accel.max(speed);
+            vehicle.decel = vehicle.decel.max(speed);
+            vehicle.path_running = false;
+            set_goal(vehicle, goal, true);
+        },
+        "attachpath" => |world, receiver, args| {
+            heli(world, receiver)?;
+            let object = super::natives::engine::entity_id(world, arg(args, 0)?)?;
+            node(&mut &mut world.round_script, object)?;
+            let vehicle = heli(world, receiver)?;
+            vehicle.path_node = Some(object);
+            vehicle.path_running = false;
+            vehicle.goal = None;
+        },
+        "startpath" => |world, receiver, args| {
+            let attached = heli(world, receiver)?.path_node;
+            let object = match args.first() {
+                Some(value) => super::natives::engine::entity_id(world, value)?,
+                None => attached.ok_or("vehicle has no attached path")?,
+            };
+            let origin = node(&mut &mut world.round_script, object)?;
+            let vehicle_id = super::natives::engine::entity_id(world, receiver)?;
+            let runtime = &mut world.round_script;
+            if runtime.profile == asset_core::RuntimeProfile::Campaign {
+                apply_path_speed(runtime, object, vehicle_id)?;
+            }
+            let vehicle = runtime
+                .vehicles
+                .get_mut(&vehicle_id)
+                .ok_or("receiver is not a vehicle")?;
+            vehicle.path_node = Some(object);
+            vehicle.path_running = true;
+            set_goal(vehicle, origin, true);
+        },
+        "setswitchnode" => |world, receiver, args| {
+            heli(world, receiver)?;
+            let vehicle = super::natives::engine::entity_id(world, receiver)?;
+            let from = super::natives::engine::entity_id(world, arg(args, 0)?)?;
+            let to = super::natives::engine::entity_id(world, arg(args, 1)?)?;
+            let runtime = &mut world.round_script;
+            let next = next_node(runtime, from)?;
+            let goal = node(runtime, to)?;
+            let vehicle = runtime.vehicles.get_mut(&vehicle).unwrap();
+            if vehicle.path_node.is_some() && vehicle.path_node == next {
+                vehicle.path_switch = None;
+                vehicle.path_node = Some(to);
+                set_goal(vehicle, goal, true);
+            } else {
+                vehicle.path_switch = Some((from, to));
+            }
+        },
+    );
+    entity_methods!(registry, result;
+        "vehicle_dospawn" => |world, receiver, args| @[object = super::natives::engine::entity_id] {
+            if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
+                return spawn_campaign_vehicle(world, object, args);
+            }
+            let definition = string(args, 0)?;
+            let owner = world
+                .round_script
+                .player_client_of(arg(args, 1)?)
+                .ok_or("vehicle owner is not a player")?;
+            let (origin, angles, model) = {
+                let runtime = &mut world.round_script;
+                if !runtime.entities[&object]
+                    .classname
+                    .starts_with("script_vehicle")
+                    || runtime.entities[&object].kind == EntityKind::Vehicle
+                {
+                    return Err("receiver is not a vehicle spawner".into());
+                }
+                (
+                    vec_field(runtime, object, "origin"),
+                    vec_field(runtime, object, "angles"),
+                    runtime.object_field(object, "model"),
+                )
+            };
+            let Value::String(model) = model else {
+                return Err("vehicle spawner has no model".into());
+            };
+            let weapon = world.vehicle_turret_weapon(&definition);
+            let compass = world.vehicle_compass(&definition).cloned();
+            let def_accel = world.vehicle_accel(&definition).unwrap_or(0.0);
+            let motion = world.vehicle_motion(&definition);
+            spawn_vehicle(
+                world,
+                "script_vehicle",
+                origin,
+                angles,
+                &model,
+                Some(Heli {
+                    owner: Some(owner),
+                    weapon,
                     compass,
-                },
-            );
-        }
-        Ok(vehicle)
-    });
-    registry.register(Method, "setvehgoalpos", |world, receiver, args| {
-        let goal = vector(args, 0)?;
-        let stop = optional(args, 1, int)?.unwrap_or(0) != 0;
-        let heli = heli(world, receiver)?;
-        heli.path_running = false;
-        set_goal(heli, goal, stop);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "vehicle_setspeed", |world, receiver, args| {
-        let speed = float(args, 0)?.max(0.0) * MPH;
-        let accel = optional(args, 1, float)?.unwrap_or(speed / MPH).max(1.0) * MPH;
-        let decel = optional(args, 2, float)?.map_or(accel, |d| d.max(1.0) * MPH);
-        let heli = heli(world, receiver)?;
-        heli.max_speed = speed;
-        heli.accel = accel;
-        heli.decel = decel;
-        Ok(Value::Undefined)
-    });
-    registry.register(
-        Method,
-        "vehicle_setspeedimmediate",
-        |world, receiver, args| {
+                    def_accel,
+                    motion,
+                    ..Default::default()
+                }),
+            )
+        },
+    );
+    engine_fns!(registry, result;
+        "spawnvehicle" => |world, args| {
+            let model = string(args, 0)?;
+            let targetname = string(args, 1)?;
+            let definition = string(args, 2)?;
+            let origin = vector(args, 3)?;
+            let angles = vector(args, 4)?;
+            let weapon = world.vehicle_turret_weapon(&definition);
+            let compass = world.vehicle_compass(&definition).cloned();
+            let def_accel = world.vehicle_accel(&definition).unwrap_or(0.0);
+            let motion = world.vehicle_motion(&definition);
+            let vehicle = spawn_vehicle(
+                world,
+                "script_vehicle",
+                origin,
+                angles,
+                &model,
+                Some(Heli {
+                    weapon,
+                    compass,
+                    def_accel,
+                    motion,
+                    ..Default::default()
+                }),
+            )?;
+            if let Value::Object(object) = vehicle {
+                world
+                    .round_script
+                    .set_object_field(object, "targetname", Value::string(&targetname));
+            }
+            Ok(vehicle)
+        },
+        "spawnhelicopter" => |world, args| {
+            let owner = world
+                .round_script
+                .player_client_of(arg(args, 0)?)
+                .ok_or("spawnHelicopter owner is not a player")?;
+            let (origin, angles) = (vector(args, 1)?, vector(args, 2)?);
+            let vehicle = string(args, 3)?;
+            let model = string(args, 4)?;
+            let weapon = world.vehicle_turret_weapon(&vehicle);
+            let compass = world.vehicle_compass(&vehicle).cloned();
+            let def_accel = world.vehicle_accel(&vehicle).unwrap_or(0.0);
+            let motion = world.vehicle_motion(&vehicle);
+            spawn_vehicle(
+                world,
+                "script_vehicle",
+                origin,
+                angles,
+                &model,
+                Some(Heli {
+                    owner: Some(owner),
+                    compass,
+                    weapon,
+                    def_accel,
+                    motion,
+                    ..Heli::default()
+                }),
+            )
+        },
+        "spawnplane" => |world, args| {
+            let owner = world
+                .round_script
+                .player_client_of(arg(args, 0)?)
+                .ok_or("spawnPlane owner is not a player")?;
+            let classname = string(args, 1)?;
+            let origin = vector(args, 2)?;
+            let friendly = optional(args, 3, string)?;
+            let enemy = optional(args, 4, string)?;
+            let compass =
+                friendly.map(|friendly| ([friendly.clone(), enemy.unwrap_or(friendly)], [32, 32]));
+            let vehicle = spawn_vehicle(world, &classname, origin, [0.0; 3], "", None)?;
+            if let Value::Object(object) = vehicle {
+                world.round_script.planes.insert(
+                    object,
+                    Plane {
+                        owner,
+                        origin,
+                        velocity: [0.0; 3],
+                        compass,
+                    },
+                );
+            }
+            Ok(vehicle)
+        },
+    );
+    entity_methods!(registry, set;
+        "setvehgoalpos" => |world, receiver, args| {
+            let goal = vector(args, 0)?;
+            let stop = optional(args, 1, int)?.unwrap_or(0) != 0;
+            let heli = heli(world, receiver)?;
+            heli.path_running = false;
+            set_goal(heli, goal, stop);
+        },
+        "vehicle_setspeed" => |world, receiver, args| {
+            let speed = float(args, 0)?.max(0.0) * MPH;
+            let accel = optional(args, 1, float)?.unwrap_or(speed / MPH).max(1.0) * MPH;
+            let decel = optional(args, 2, float)?.map_or(accel, |d| d.max(1.0) * MPH);
+            let heli = heli(world, receiver)?;
+            heli.max_speed = speed;
+            heli.accel = accel;
+            heli.decel = decel;
+        },
+        "vehicle_setspeedimmediate" => |world, receiver, args| {
             let speed = float(args, 0)?.max(0.0) * MPH;
             if !speed.is_finite() {
                 return Err("vehicle speed must be finite".into());
@@ -980,168 +965,140 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             heli.speed = speed;
             heli.accel = heli.accel.max(speed);
             heli.decel = heli.decel.max(speed);
-            Ok(Value::Undefined)
+        },
+        "setwaitspeed" => |world, receiver, args| {
+            let speed = float(args, 0)? * MPH;
+            if !speed.is_finite() || speed < 0.0 {
+                return Err("wait speed must be finite and nonnegative".into());
+            }
+            heli(world, receiver)?.max_speed = speed;
+        },
+        "resumespeed" => |world, receiver, args| {
+            let accel = float(args, 0)?;
+            if !accel.is_finite() || !(accel.max(1.0) * MPH).is_finite() {
+                return Err("resume acceleration must be finite".into());
+            }
+            let vehicle = heli(world, receiver)?;
+            vehicle.max_speed = vehicle.path_speed;
+            vehicle.accel = accel.max(1.0) * MPH;
         },
     );
-    registry.register(Method, "setwaitspeed", |world, receiver, args| {
-        let speed = float(args, 0)? * MPH;
-        if !speed.is_finite() || speed < 0.0 {
-            return Err("wait speed must be finite and nonnegative".into());
-        }
-        heli(world, receiver)?.max_speed = speed;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "resumespeed", |world, receiver, args| {
-        let accel = float(args, 0)?;
-        if !accel.is_finite() || !(accel.max(1.0) * MPH).is_finite() {
-            return Err("resume acceleration must be finite".into());
-        }
-        let vehicle = heli(world, receiver)?;
-        vehicle.max_speed = vehicle.path_speed;
-        vehicle.accel = accel.max(1.0) * MPH;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "vehicle_getspeed", |world, receiver, _| {
-        Ok(Value::Float(heli(world, receiver)?.speed / MPH))
-    });
-    registry.register(Method, "setyawspeed", |world, receiver, args| {
-        let speed = float(args, 0)?.max(0.0);
-        let accel = float(args, 1)?.max(0.0);
-        let decel = optional(args, 2, float)?.map_or(accel, |decel| decel.max(0.0));
-        let overshoot = optional(args, 3, float)?;
-        if overshoot.is_some_and(|value| !(0.0..=1.0).contains(&value)) {
-            return Err("yaw overshoot must be between zero and one".into());
-        }
-        let heli = heli(world, receiver)?;
-        heli.yaw_speed = speed;
-        heli.yaw_accel = accel;
-        heli.yaw_decel = decel;
-        if let Some(overshoot) = overshoot {
-            heli.yaw_overshoot = overshoot;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "settargetyaw", |world, receiver, args| {
-        let yaw = float(args, 0)?;
-        heli(world, receiver)?.target_yaw = Some(yaw);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "cleartargetyaw", |world, receiver, _| {
-        heli(world, receiver)?.target_yaw = None;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setgoalyaw", |world, receiver, args| {
-        let yaw = float(args, 0)?;
-        heli(world, receiver)?.goal_yaw = Some(yaw);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "cleargoalyaw", |world, receiver, _| {
-        heli(world, receiver)?.goal_yaw = None;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setmaxpitchroll", |world, receiver, args| {
-        let (pitch, roll) = (float(args, 0)?.abs(), float(args, 1)?.abs());
-        let heli = heli(world, receiver)?;
-        heli.max_pitch = pitch;
-        heli.max_roll = roll;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setneargoalnotifydist", |world, receiver, args| {
-        let dist = float(args, 0)?.max(0.0);
-        heli(world, receiver)?.near_goal = dist;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setlookatent", |world, receiver, args| {
-        let target = super::natives::engine::entity_id(world, arg(args, 0)?)?;
-        heli(world, receiver)?.look_at = Some(target);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "clearlookatent", |world, receiver, _| {
-        heli(world, receiver)?.look_at = None;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setturningability", |world, receiver, args| {
-        let ability = float(args, 0)?;
-        if !ability.is_finite() || !(0.0..=1.0).contains(&ability) {
-            return Err("turning ability must be between zero and one".into());
-        }
-        heli(world, receiver)?.turning = ability;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "sethoverparams", |world, receiver, args| {
-        let (radius, speed, accel) = (float(args, 0)?, float(args, 1)?, float(args, 2)?);
-        if [radius, speed, accel]
-            .iter()
-            .any(|value| !value.is_finite() || *value < 0.0)
-        {
-            return Err(
-                "hover radius, speed and acceleration must be finite and nonnegative".into(),
-            );
-        }
-        heli(world, receiver)?.hover =
-            (radius > 0.0 && speed > 0.0 && accel > 0.0).then_some(Hover {
-                radius,
-                speed,
-                accel,
-                center: None,
-                velocity: [0.0; 3],
-                phase: 0.0,
-            });
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setdamagestage", |world, receiver, args| {
-        heli(world, receiver)?;
-        if args.len() != 1 {
-            return Err("SetDamageStage expects an integer stage".into());
-        }
-        int(args, 0)?;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "vehicleturretcontrolon", |world, receiver, args| {
-        let client = world
-            .round_script.player_client_of(arg(args, 0)?)
-            .ok_or("parameter 1: not a player")?;
-        let heli = heli(world, receiver)?;
-        heli.gunner = Some(client);
-        heli.on_target = false;
-        Ok(Value::Undefined)
-    });
-    registry.register(
-        Method,
-        "vehicleturretcontroloff",
-        |world, receiver, args| {
+    entity_methods!(registry, result;
+        "vehicle_getspeed" => |world, receiver, _| Ok(Value::Float(heli(world, receiver)?.speed / MPH)),
+    );
+    entity_methods!(registry, set;
+        "setyawspeed" => |world, receiver, args| {
+            let speed = float(args, 0)?.max(0.0);
+            let accel = float(args, 1)?.max(0.0);
+            let decel = optional(args, 2, float)?.map_or(accel, |decel| decel.max(0.0));
+            let overshoot = optional(args, 3, float)?;
+            if overshoot.is_some_and(|value| !(0.0..=1.0).contains(&value)) {
+                return Err("yaw overshoot must be between zero and one".into());
+            }
+            let heli = heli(world, receiver)?;
+            heli.yaw_speed = speed;
+            heli.yaw_accel = accel;
+            heli.yaw_decel = decel;
+            if let Some(overshoot) = overshoot {
+                heli.yaw_overshoot = overshoot;
+            }
+        },
+        "settargetyaw" => |world, receiver, args| {
+            let yaw = float(args, 0)?;
+            heli(world, receiver)?.target_yaw = Some(yaw);
+        },
+        "cleartargetyaw" => |world, receiver, _| heli(world, receiver)?.target_yaw = None,
+        "setgoalyaw" => |world, receiver, args| {
+            let yaw = float(args, 0)?;
+            heli(world, receiver)?.goal_yaw = Some(yaw);
+        },
+        "cleargoalyaw" => |world, receiver, _| heli(world, receiver)?.goal_yaw = None,
+        "setmaxpitchroll" => |world, receiver, args| {
+            let (pitch, roll) = (float(args, 0)?.abs(), float(args, 1)?.abs());
+            let heli = heli(world, receiver)?;
+            heli.max_pitch = pitch;
+            heli.max_roll = roll;
+        },
+        "setneargoalnotifydist" => |world, receiver, args| {
+            let dist = float(args, 0)?.max(0.0);
+            heli(world, receiver)?.near_goal = dist;
+        },
+        "setlookatent" => |world, receiver, args| {
+            let target = super::natives::engine::entity_id(world, arg(args, 0)?)?;
+            heli(world, receiver)?.look_at = Some(target);
+        },
+        "clearlookatent" => |world, receiver, _| heli(world, receiver)?.look_at = None,
+        "setturningability" => |world, receiver, args| {
+            let ability = float(args, 0)?;
+            if !ability.is_finite() || !(0.0..=1.0).contains(&ability) {
+                return Err("turning ability must be between zero and one".into());
+            }
+            heli(world, receiver)?.turning = ability;
+        },
+        "sethoverparams" => |world, receiver, args| {
+            let (radius, speed, accel) = (float(args, 0)?, float(args, 1)?, float(args, 2)?);
+            if [radius, speed, accel]
+                .iter()
+                .any(|value| !value.is_finite() || *value < 0.0)
+            {
+                return Err(
+                    "hover radius, speed and acceleration must be finite and nonnegative".into(),
+                );
+            }
+            heli(world, receiver)?.hover =
+                (radius > 0.0 && speed > 0.0 && accel > 0.0).then_some(Hover {
+                    radius,
+                    speed,
+                    accel,
+                    center: None,
+                    velocity: [0.0; 3],
+                    phase: 0.0,
+                });
+        },
+        "setdamagestage" => |world, receiver, args| {
+            heli(world, receiver)?;
+            if args.len() != 1 {
+                return Err("SetDamageStage expects an integer stage".into());
+            }
+            int(args, 0)?;
+        },
+        "vehicleturretcontrolon" => |world, receiver, args| {
+            let client = world
+                .round_script.player_client_of(arg(args, 0)?)
+                .ok_or("parameter 1: not a player")?;
+            let heli = heli(world, receiver)?;
+            heli.gunner = Some(client);
+            heli.on_target = false;
+        },
+        "vehicleturretcontroloff" => |world, receiver, args| {
             world
                 .round_script.player_client_of(arg(args, 0)?)
                 .ok_or("parameter 1: not a player")?;
             let heli = heli(world, receiver)?;
             heli.gunner = None;
             heli.turret = None;
-            Ok(Value::Undefined)
+        },
+        "setvehweapon" => |world, receiver, args| {
+            let name = string(args, 0)?;
+            let weapon = crate::script_player::weapon_named(
+                &world,
+                &name,
+            )?;
+            heli(world, receiver)?.weapon = Some(weapon);
         },
     );
-    registry.register(Method, "setvehweapon", |world, receiver, args| {
-        let name = string(args, 0)?;
-        let weapon = crate::script_player::weapon_named(
-            &crate::frame::FrameWorld::from_world(world),
-            &name,
-        )?;
-        heli(world, receiver)?.weapon = Some(weapon);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setturrettargetvec", |world, receiver, args| {
-        let point = vector(args, 0)?;
-        aim_turret(world, receiver, Some(TurretAim::Point(point)))
-    });
-    registry.register(Method, "clearturrettarget", |world, receiver, _| {
-        aim_turret(world, receiver, None)
-    });
+    entity_methods!(registry, result;
+        "setturrettargetvec" => |world, receiver, args| {
+            let point = vector(args, 0)?;
+            aim_turret(world, receiver, Some(TurretAim::Point(point)))
+        },
+        "clearturrettarget" => |world, receiver, _| aim_turret(world, receiver, None),
+    );
     registry.register(Method, "fireweapon", fire_weapon);
     // Vehicle turrets here traverse freely, so only the optional sight trace
     // from the muzzle can refuse a point.
-    registry.register(
-        Method,
-        "vehicle_canturrettargetpoint",
-        |world, receiver, args| {
+    entity_methods!(registry, result;
+        "vehicle_canturrettargetpoint" => |world, receiver, args| {
             let Value::Object(id) = *receiver else {
                 return Err("receiver is not a vehicle".into());
             };
@@ -1164,51 +1121,50 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 matches!(outcome, crate::bullet_collision::TraceOutcome::Miss { .. }).into(),
             ))
         },
-    );
-    registry.register(Method, "vehicle_finishdamage", |world, receiver, args| {
-        let Some((object, _)) = world.round_script.entity(receiver) else {
-            return Err("receiver is not a vehicle".into());
-        };
-        let attacker = arg(args, 1)?.clone();
-        let amount = int(args, 2)?;
-        let flags = optional(args, 3, int)?.unwrap_or(0);
-        let means = string(args, 4)?;
-        let weapon = string(args, 5)?;
-        let point = vector(args, 6)?;
-        let dir = vector(args, 7)?;
-        let part = optional(args, 11, string)?.unwrap_or(String::new());
-        let runtime = &mut world.round_script;
-        let before = match runtime.object_field(object, "health") {
-            Value::Int(health) => health,
-            Value::Float(health) => health as i32,
-            _ => 0,
-        };
-        let after = before.saturating_sub(amount);
-        runtime.set_object_field(object, "health", Value::Int(after));
-        let model = runtime.object_field(object, "model");
+        "vehicle_finishdamage" set => |world, receiver, args| {
+            let Some((object, _)) = world.round_script.entity(receiver) else {
+                return Err("receiver is not a vehicle".into());
+            };
+            let attacker = arg(args, 1)?.clone();
+            let amount = int(args, 2)?;
+            let flags = optional(args, 3, int)?.unwrap_or(0);
+            let means = string(args, 4)?;
+            let weapon = string(args, 5)?;
+            let point = vector(args, 6)?;
+            let dir = vector(args, 7)?;
+            let part = optional(args, 11, string)?.unwrap_or(String::new());
+            let runtime = &mut world.round_script;
+            let before = match runtime.object_field(object, "health") {
+                Value::Int(health) => health,
+                Value::Float(health) => health as i32,
+                _ => 0,
+            };
+            let after = before.saturating_sub(amount);
+            runtime.set_object_field(object, "health", Value::Int(after));
+            let model = runtime.object_field(object, "model");
 
-        raise(
-            world,
-            receiver.clone(),
-            "damage",
-            vec![
-                Value::Int(amount),
-                attacker.clone(),
-                Value::Vector(dir),
-                Value::Vector(point),
-                Value::string(&means),
-                model,
-                Value::string(""),
-                Value::string(&part),
-                Value::Int(flags),
-                Value::string(&weapon),
-            ],
-        );
-        if before > 0 && after <= 0 {
-            raise(world, receiver.clone(), "death", vec![attacker]);
-        }
-        Ok(Value::Undefined)
-    });
+            raise(
+                world,
+                receiver.clone(),
+                "damage",
+                vec![
+                    Value::Int(amount),
+                    attacker.clone(),
+                    Value::Vector(dir),
+                    Value::Vector(point),
+                    Value::string(&means),
+                    model,
+                    Value::string(""),
+                    Value::string(&part),
+                    Value::Int(flags),
+                    Value::string(&weapon),
+                ],
+            );
+            if before > 0 && after <= 0 {
+                raise(world, receiver.clone(), "death", vec![attacker]);
+            }
+        },
+    );
 }
 
 pub(crate) fn damage(
@@ -1446,11 +1402,7 @@ pub(crate) fn advance(world: &mut World) {
             plane.origin = origin;
         }
     }
-    let ids: Vec<u64> = world
-        .round_script.vehicles
-        .keys()
-        .copied()
-        .collect();
+    let ids: Vec<u64> = world.round_script.vehicles.keys().copied().collect();
     let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
     for id in ids {
         if !world.round_script.entities.contains_key(&id) {
@@ -1458,20 +1410,18 @@ pub(crate) fn advance(world: &mut World) {
             continue;
         }
         let (gunner, weapon) = world
-            .round_script.vehicles
+            .round_script
+            .vehicles
             .get(&id)
             .map_or((None, None), |heli| (heli.gunner, heli.weapon));
         let control = gunner
             .filter(|client| world.round_script.players.contains_key(client))
             .and_then(|client| gunner_input(world, id, client));
         let fire_ms = weapon
-            .and_then(|weapon| crate::frame::FrameWorld::from_world(world).combat_facts_for(weapon))
+            .and_then(|weapon| world.combat_facts_for(weapon))
             .map_or(100, |facts| facts.fire_time_ms.max(1));
         let before = world.round_script.vehicles[&id].speed;
-        let motion = if world.round_script.vehicles[&id]
-            .physics
-            .is_some()
-        {
+        let motion = if world.round_script.vehicles[&id].physics.is_some() {
             match physics::advance(world, id) {
                 Ok(motion) => motion,
                 Err(message) => {

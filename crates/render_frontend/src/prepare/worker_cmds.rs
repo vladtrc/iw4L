@@ -14,8 +14,6 @@ pub const WORKER_CMD_SPOT_SHADOW_ENT: u8 = 5;
 
 pub const WORKER_CMD_SMODELCACHE: u8 = 0x11;
 
-pub const WORKER_CMD_STRIDE: usize = 0x80;
-
 pub const WORKER_CMD_MAX_DATA_SIZE: usize = 0x4c;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

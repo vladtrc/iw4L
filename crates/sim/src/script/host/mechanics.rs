@@ -1,6 +1,6 @@
+use crate::SimWorld as World;
 use crate::script::runtime::raise;
 use crate::script::{BTreeMap, RoundScript, Value};
-use crate::SimWorld as World;
 
 /// Script-driven entity mechanics: timed moves, launched physics bodies and
 /// entity/player links. They run before the VM each tick and settle native
@@ -238,7 +238,7 @@ fn advance_bodies(world: &mut World) {
             body.velocity[2] -= GRAVITY * TICK_S;
             let start: [f32; 3] = std::array::from_fn(|i| origin[i] + body.offset[i]);
             let end: [f32; 3] = std::array::from_fn(|i| start[i] + body.velocity[i] * TICK_S);
-            let trace = crate::frame::FrameWorld::from_world(world).trace_static_world(
+            let trace = world.trace_static_world(
                 start,
                 end,
                 body.mins,
@@ -286,15 +286,14 @@ fn crush_victims(
     body: &Body,
 ) -> Vec<(crate::ClientId, [f32; 3])> {
     let presence = world.round_script.entities[&object].presence;
-    let frame = crate::frame::FrameWorld::from_world(world);
     let (mins, maxs) = presence
         .and_then(|id| {
-            let row = frame
+            let row = world
                 .entity_collision_capabilities()
                 .iter()
                 .find(|row| row.owner.script_model() == Some(id))?;
             let brush = row.linked_brushes.first()?;
-            let model = frame
+            let model = world
                 .clip_cmodels()
                 .models
                 .get(brush.cmodel_handle as usize)?;
@@ -323,7 +322,7 @@ fn crush_victims(
         crate::bullet_collision::PLAYER_MAXS,
     );
     let mut victims = Vec::new();
-    frame.visit_players(|id, ps| {
+    world.visit_players(|id, ps| {
         if ps.pm_type >= playerstate_iw4::PM_TYPE_DEAD {
             return;
         }
@@ -344,13 +343,10 @@ pub(crate) struct Slide {
 }
 
 pub(crate) fn load_slide_field(world: &World, object: u64, name: &str) -> Option<Value> {
-    (name == "slidevelocity"
-        && world
-            .round_script.entities
-            .contains_key(&object))
-    .then(|| {
+    (name == "slidevelocity" && world.round_script.entities.contains_key(&object)).then(|| {
         world
-            .mechanics.slides
+            .mechanics
+            .slides
             .get(&object)
             .map_or(Value::Vector([0.0; 3]), |slide| {
                 Value::Vector(slide.velocity)
@@ -364,11 +360,7 @@ pub(crate) fn store_slide_field(
     name: &str,
     value: &Value,
 ) -> Result<bool, String> {
-    if name != "slidevelocity"
-        || !world
-            .round_script.entities
-            .contains_key(&object)
-    {
+    if name != "slidevelocity" || !world.round_script.entities.contains_key(&object) {
         return Ok(false);
     }
     let Value::Vector(velocity) = value else {

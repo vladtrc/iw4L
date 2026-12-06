@@ -3,9 +3,10 @@ use super::publication::PublishedRenderFrame;
 use super::residency;
 use super::{CameraWorldPretess, ExactTessBind, NEUTRAL_VERTEX_LIGHTING};
 use crate::drawsurf::smodel_cache_gpu::SmodelCacheGpu;
+use render_contracts::{NativeDevice, NativeQueue};
 use render_frame::{CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE};
 use render_material::MaterialGenerationId;
-use render_contracts::{NativeDevice, NativeQueue};
+use std::sync::Arc;
 use wgpu::Buffer;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{BufferDescriptor, BufferUsages};
@@ -20,7 +21,7 @@ pub(super) struct ExactColourGeometry {
     pub(super) world_index: Option<Buffer>,
     pub(super) world_surface_ranges: Vec<(u32, u32)>,
 
-    pub(super) world_cpu_indices: Vec<u32>,
+    pub(super) world_cpu_indices: Arc<Vec<u32>>,
     pub(super) smodel_vertex: Option<Buffer>,
     pub(super) smodel_vertex_lighting: Option<Buffer>,
     pub(super) smodel_index: Option<Buffer>,
@@ -104,9 +105,7 @@ pub(super) fn upload_exact_geometry(
     if geometry.world_cpu_indices.is_empty()
         && !source.world().static_geometry.world_indices.is_empty()
     {
-        geometry
-            .world_cpu_indices
-            .clone_from(source.world().static_geometry.world_indices.as_ref());
+        geometry.world_cpu_indices = Arc::clone(&source.world().static_geometry.world_indices);
         if geometry.world_surface_ranges.is_empty() {
             geometry
                 .world_surface_ranges
@@ -127,7 +126,7 @@ pub(super) fn upload_exact_geometry(
         geometry.world_layer = None;
         geometry.world_effect = None;
         geometry.world_index = None;
-        geometry.world_cpu_indices.clear();
+        geometry.world_cpu_indices = Arc::default();
         geometry.world_surface_ranges.clear();
         geometry.static_identity.world_vertex_count =
             source.world().static_geometry.world_vertices.len();
@@ -189,9 +188,7 @@ pub(super) fn upload_exact_geometry(
             geometry
                 .world_surface_ranges
                 .clone_from(source.world().static_geometry.world_surface_ranges.as_ref());
-            geometry
-                .world_cpu_indices
-                .clone_from(source.world().static_geometry.world_indices.as_ref());
+            geometry.world_cpu_indices = Arc::clone(&source.world().static_geometry.world_indices);
         }
         if !source.world().static_geometry.world_layer.is_empty() {
             geometry.world_layer = Some(device.wgpu_device().create_buffer_init(

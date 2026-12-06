@@ -13,17 +13,14 @@ use crate::anim::fpv::{
     local_shot_identity,
 };
 use crate::anim::fpv_host::{FpvPoseGenerator, FpvPoseKind};
-use crate::anim::fpv_prepared::{
-    FpvOwnerInputs, FpvWeaponSlot, FpvWeaponTable, FpvWeaponView,
-};
+use crate::anim::fpv_prepared::{FpvOwnerInputs, FpvWeaponSlot, FpvWeaponTable, FpvWeaponView};
 use crate::anim::fpv_rig::{BorrowedAnimation, PreparedFpvRig};
 use crate::anim::scene_submission::AnimDObjSceneSubmission;
 use crate::anim::viewmodel_controller::ViewmodelController;
 use crate::occupancy::third_person::presented_is_third_person;
 use crate::occupancy::view_kick::{
-    apply_cg_gun_offset_view, apply_viewweapon_land_view,
-    iw_view_placement_to_bevy_camera_local, reset_view_kick_on_life_started,
-    sync_camera_from_presented, tick_session_view_kick,
+    apply_cg_gun_offset_view, apply_viewweapon_land_view, iw_view_placement_to_bevy_camera_local,
+    reset_view_kick_on_life_started, sync_camera_from_presented, tick_session_view_kick,
 };
 use crate::{fpv_dobj_skel_radii, viewmodel_lighting_origin};
 use hud_iw4::{
@@ -430,12 +427,7 @@ pub fn occupy_fpv_scene(
     let submissions = &mut anim.scene_submissions;
     let fpv_meshes = owners.meshes();
     if presented.viewweapon_player(local.0).is_none()
-        || presented_is_third_person(
-            presented,
-            local.0,
-            view.in_killcam(),
-            settings.third_person,
-        )
+        || presented_is_third_person(presented, local.0, view.in_killcam(), settings.third_person)
     {
         return;
     }
@@ -484,14 +476,14 @@ pub fn occupy_fpv_scene(
     } else {
         2
     };
-    submissions.write(fpv_occupy_submission(
+    submissions.push(fpv_occupy_submission(
         lighting,
         radius,
         SCENE_VIEWMODEL_ENTNUM,
         model_n,
     ));
     if ps.last_weapon_hand == 1 {
-        submissions.write(fpv_occupy_submission(
+        submissions.push(fpv_occupy_submission(
             lighting,
             radius,
             SCENE_VIEWMODEL_LEFT_ENTNUM,
@@ -529,18 +521,10 @@ pub fn tick_fpv_viewmodel(
     bolts.clear();
     *product = FpvPoseProduct::default();
     if let Some(ps) = presented.viewweapon_player(local.0)
-        && !presented_is_third_person(
-            presented,
-            local.0,
-            view.in_killcam(),
-            settings.third_person,
-        )
+        && !presented_is_third_person(presented, local.0, view.in_killcam(), settings.third_person)
     {
-        product.drawgun = viewweapon_drawgun_value(
-            ps,
-            table,
-            kick.map(|k| k.b_position_to_ads).unwrap_or(true),
-        );
+        product.drawgun =
+            viewweapon_drawgun_value(ps, table, kick.map(|k| k.b_position_to_ads).unwrap_or(true));
     }
     let Some(session) = session_vm.0.as_mut() else {
         product.kind = FpvPoseKind::Hide;
@@ -571,12 +555,8 @@ pub fn tick_fpv_viewmodel(
     }
     // Outside the killcam the hidden viewmodel keeps animating: its notetracks
     // are the player's reload and handling sounds.
-    let hidden = presented_is_third_person(
-        presented,
-        local.0,
-        view.in_killcam(),
-        settings.third_person,
-    );
+    let hidden =
+        presented_is_third_person(presented, local.0, view.in_killcam(), settings.third_person);
     if session.borrowed_animation.is_some()
         && (view.in_killcam() || presented.alive_player(local.0).is_none())
     {
@@ -1047,7 +1027,12 @@ pub fn apply_fpv_placement(
     let Some(ps) = presented.player(local_id) else {
         return;
     };
-    if presented_is_third_person(presented, local_id, view.in_killcam(), settings.third_person) {
+    if presented_is_third_person(
+        presented,
+        local_id,
+        view.in_killcam(),
+        settings.third_person,
+    ) {
         return;
     }
     let Some(table) = prepared.table() else {
@@ -1227,19 +1212,17 @@ pub fn apply_fpv_placement(
         .map(|atlas| &atlas.space);
     let scene_pose = render_scene::place_simulation_transform(
         space,
-        LocalPose(frame::pose::LocalPoseValue {
+        frame::pose::LocalPose {
             translation: Vec3::from_array(pose_origin),
             rotation: Quat::from_array(pose_quat),
             ..Default::default()
-        }),
+        },
     );
     let pose_origin = scene_pose.translation.to_array();
     let pose_quat = scene_pose.rotation.to_array();
-    gfx_scene.scene.store_pose_origin_quat(
-        SCENE_VIEWMODEL_ENTNUM,
-        pose_origin,
-        Some(pose_quat),
-    );
+    gfx_scene
+        .scene
+        .store_pose_origin_quat(SCENE_VIEWMODEL_ENTNUM, pose_origin, Some(pose_quat));
     if ps.last_weapon_hand == 1 {
         gfx_scene.scene.store_pose_origin_quat(
             SCENE_VIEWMODEL_LEFT_ENTNUM,
@@ -1252,11 +1235,11 @@ pub fn apply_fpv_placement(
 
 fn publish_fpv_notetracks(anim: &crate::RenderAnimState, audio: &mut audio::AudioState) {
     if let Some(batch) = &anim.pending_fpv_notetracks.batch {
-        audio.viewmodel_notetracks.write(batch.clone());
+        audio.viewmodel_notetracks.push(batch.clone());
     }
 }
 
-pub(crate) fn run_view_kick_and_screen_effects(
+pub fn run_view_kick_and_screen_effects(
     frame: &mut frame::FrameState,
     net: &net::NetState,
     anim: &mut crate::RenderAnimState,
@@ -1267,7 +1250,7 @@ pub(crate) fn run_view_kick_and_screen_effects(
     tick_session_view_kick(net, anim, assets);
 }
 
-pub(crate) fn run_sync_camera_from_presented(
+pub fn run_sync_camera_from_presented(
     frame: &mut frame::FrameState,
     scene: &mut render_scene::RenderSceneState,
     net: &mut net::NetState,
@@ -1277,7 +1260,7 @@ pub(crate) fn run_sync_camera_from_presented(
     sync_camera_from_presented(frame, scene, net, anim, assets);
 }
 
-pub(crate) fn run_fpv_spawn_tick_place(
+pub fn run_fpv_spawn_tick_place(
     frame: &frame::FrameState,
     scene: &mut render_scene::RenderSceneState,
     net: &mut net::NetState,
@@ -1291,7 +1274,7 @@ pub(crate) fn run_fpv_spawn_tick_place(
     apply_fpv_placement(frame, scene, net, anim);
 }
 
-pub(crate) fn run_fpv_stamp_and_skin(
+pub fn run_fpv_stamp_and_skin(
     scene: &mut render_scene::RenderSceneState,
     audio: &mut audio::AudioState,
     anim: &mut crate::RenderAnimState,
@@ -1302,7 +1285,7 @@ pub(crate) fn run_fpv_stamp_and_skin(
     skin_fpv_geometry(scene, anim, assets);
 }
 
-pub(crate) fn run_fpv_dobj_pose(anim: &mut crate::RenderAnimState) {
+pub fn run_fpv_dobj_pose(anim: &mut crate::RenderAnimState) {
     crate::anim::dobj_pose::begin_dobj_pose_frame(
         &mut anim.host_dobj_pose_frame,
         &mut anim.posed_player_frame,
@@ -1310,7 +1293,7 @@ pub(crate) fn run_fpv_dobj_pose(anim: &mut crate::RenderAnimState) {
     publish_fpv_dobj_pose(anim);
 }
 
-pub(crate) fn run_occupy_fpv_scene(
+pub fn run_occupy_fpv_scene(
     frame: &frame::FrameState,
     scene: &render_scene::RenderSceneState,
     net: &net::NetState,

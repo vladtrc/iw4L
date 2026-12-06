@@ -41,7 +41,7 @@ pub fn place(
     let dyn_ent_brush_n = scene.dyn_ent_brush_n;
     let model_lighting_atlas = if scene.light_grid.is_some() {
         lighting_iw4::model_lighting_atlas_dims(SMODEL_LIGHTING_MAX_CLIENT_VIEWS).map(|dims| {
-            crate::prepare::scene::model_lighting_atlas::WorldModelLightingAtlas::new(
+            crate::prepare::scene::WorldModelLightingAtlas::new(
                 device.wgpu_device(),
                 queue,
                 dims,

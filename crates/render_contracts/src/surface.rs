@@ -4,7 +4,7 @@ use gpu_core::{
     surface::{AcquireFailure, SurfaceFrame, SurfaceSession},
     wgpu,
 };
-use runtime_contracts::window::NativeWindowId;
+use frame::window::NativeWindowId;
 use std::sync::{
     Arc, Mutex,
     atomic::{AtomicBool, Ordering},

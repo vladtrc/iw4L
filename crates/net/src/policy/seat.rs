@@ -59,19 +59,6 @@ impl ActiveKillcams {
         self.sessions.is_empty()
     }
 
-    pub fn expire_clients(&mut self, now_ms: i32) -> Vec<ClientId> {
-        let mut expired = Vec::new();
-        self.sessions.retain(|id, s| {
-            if now_ms < s.ends_at_ms {
-                true
-            } else {
-                expired.push(*id);
-                false
-            }
-        });
-        expired
-    }
-
     pub fn viewers(&self) -> Vec<ClientId> {
         self.sessions.keys().copied().collect()
     }

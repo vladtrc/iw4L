@@ -1,9 +1,8 @@
 use super::args::{arg, int, string, vector};
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::runtime::type_name;
 use crate::script::{Namespace, NativeRegistry, Value};
 use crate::{CompassObjective, ObjectiveMatch, ObjectiveState, ScriptEffect};
-use crate::SimWorld as World;
 use gamemode_iw4::Team;
 
 const MAX_OBJECTIVES: i32 = 32;
@@ -154,10 +153,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             row.campaign.pointer_text = pointer;
             return Ok(Value::Undefined);
         }
-        world
-            .round_script.engine
-            .objectives
-            .remove(&index);
+        world.round_script.engine.objectives.remove(&index);
         Ok(Value::Undefined)
     });
     registry.register(Function, "objective_state", |world, _, args| {
@@ -199,9 +195,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "objective_team", |world, _, args| {
         let index = index(args)?;
-        if let Some(client) = world
-            .round_script.player_client_of(arg(args, 1)?)
-        {
+        if let Some(client) = world.round_script.player_client_of(arg(args, 1)?) {
             let objective = objective(world, index);
             objective.team = Team::Free;
             objective.viewer = Some(client);
@@ -225,7 +219,8 @@ pub(crate) fn publish(world: &mut World) {
     let vehicles = super::vehicles::compass_rows(world);
     let vehicle_targets = super::vehicles::hud_targets(world);
     let rows: Vec<(u8, ScriptObjective)> = world
-        .round_script.engine
+        .round_script
+        .engine
         .objectives
         .iter()
         .map(|(index, row)| (*index, row.clone()))
@@ -240,7 +235,8 @@ pub(crate) fn publish(world: &mut World) {
             data.state = row.state;
             data.entity = row.entity.as_ref().and_then(|value| {
                 world
-                    .round_script.entity(value)
+                    .round_script
+                    .entity(value)
                     .and_then(|(_, entity)| u16::try_from(entity.number).ok())
             });
             campaign.push(data);
@@ -350,13 +346,12 @@ pub(crate) fn publish(world: &mut World) {
         .retain(|id, _| rows.iter().any(|(row, _, _)| row == id));
     runtime.engine.earthquakes.retain(|quake| quake.active(now));
     let earthquakes = runtime.engine.earthquakes.clone();
-    let mut frame = FrameWorld::from_world(world);
     let effects = rows
         .into_iter()
         .filter(|(_, fx, _)| !absent_effects.contains(&fx.name))
         .map(|(id, fx, viewers)| ScriptEffect {
             id: id as u32,
-            effect: frame.effect_name_index(&fx.name),
+            effect: world.effect_name_index(&fx.name),
             origin: fx.origin,
             forward: fx.forward,
             up: fx.up,
@@ -366,7 +361,7 @@ pub(crate) fn publish(world: &mut World) {
             viewers,
         })
         .collect();
-    frame.objectives = ObjectiveMatch {
+    world.objectives = ObjectiveMatch {
         scores,
         compass,
         campaign,

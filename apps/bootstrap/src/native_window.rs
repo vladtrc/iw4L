@@ -2,10 +2,10 @@
 //! migrated, the window adapter publishes their existing input contracts, and
 //! the raw handle is handed to the renderer during startup.
 use frame::input::{
-    InputEvent, KeyboardInputValue, MouseButtonInputValue, MouseMotionValue, MouseScrollUnit,
-    MouseWheelValue,
+    InputEvent, KeyboardInput, MouseButtonInput, MouseMotion, MouseScrollUnit,
+    MouseWheel,
 };
-use frame::window::{CursorGrabMode, Window, WindowMode, WindowPlugin, WindowRuntimeValue};
+use frame::window::{CursorGrabMode, Window, WindowMode, WindowPlugin, WindowRuntime};
 use gpu_core::colour::Rgba;
 use render_scene::camera_state::ClearColor;
 use std::sync::Arc;
@@ -24,7 +24,7 @@ use winit::{
 use crate::engine_state::EngineState;
 
 pub(crate) fn run(mut main: EngineState) -> i32 {
-    crate::native_exit::install();
+    crate::native_render_worker::install_interrupt_handler();
     if main.frame.window.is_none() {
         let mut frames = crate::native_render_worker::NativeFrameLoop::take(&mut main);
         while !frames.exit_requested() {
@@ -46,7 +46,6 @@ fn run_window(state: EngineState, event_loop: EventLoop<()>) -> i32 {
         .window
         .as_ref()
         .expect("window runtime")
-        .value
         .clone();
     let mut runner = NativeWindowRunner {
         runtime,
@@ -83,7 +82,7 @@ impl RuntimeStorage {
 
 struct NativeWindowRunner {
     storage: RuntimeStorage,
-    runtime: WindowRuntimeValue,
+    runtime: WindowRuntime,
     frames: crate::native_render_worker::NativeFrameLoop,
     window: Option<Arc<WinitWindow>>,
     controllers: crate::native_controllers::NativeControllers,
@@ -119,9 +118,9 @@ impl WindowSettings {
 impl NativeWindowRunner {
     fn publish_window(&mut self) {
         if let Some(snapshot) = self.storage.state_mut().frame.window.as_mut()
-            && snapshot.value != self.runtime
+            && *snapshot != self.runtime
         {
-            snapshot.value = self.runtime.clone();
+            *snapshot = self.runtime.clone();
         }
     }
 
@@ -264,7 +263,7 @@ impl NativeWindowRunner {
             window.pre_present_notify();
         }
         let pads = self.controllers.poll().clone();
-        self.storage.state_mut().frame.gamepads.value = pads;
+        self.storage.state_mut().frame.gamepads = pads;
         self.frames.update(self.storage.state_mut());
         let rumble = self.storage.state_mut().frame.rumble_queue.take();
         self.controllers.flush_rumble(rumble);
@@ -329,7 +328,7 @@ impl ApplicationHandler for NativeWindowRunner {
             } => {
                 if !is_synthetic {
                     self.frames
-                        .input_event(InputEvent::Keyboard(KeyboardInputValue {
+                        .input_event(InputEvent::Keyboard(KeyboardInput {
                             key_code: match event.physical_key {
                                 winit::keyboard::PhysicalKey::Code(code) => Some(code),
                                 winit::keyboard::PhysicalKey::Unidentified(_) => None,
@@ -343,7 +342,7 @@ impl ApplicationHandler for NativeWindowRunner {
             }
             WindowEvent::MouseInput { state, button, .. } => {
                 self.frames
-                    .input_event(InputEvent::MouseButton(MouseButtonInputValue {
+                    .input_event(InputEvent::MouseButton(MouseButtonInput {
                         button,
                         state,
                     }));
@@ -356,7 +355,7 @@ impl ApplicationHandler for NativeWindowRunner {
                     }
                 };
                 self.frames
-                    .input_event(InputEvent::MouseWheel(MouseWheelValue {
+                    .input_event(InputEvent::MouseWheel(MouseWheel {
                         unit,
                         x,
                         y,
@@ -371,7 +370,7 @@ impl ApplicationHandler for NativeWindowRunner {
             && let DeviceEvent::MouseMotion { delta } = event
         {
             self.frames
-                .input_event(InputEvent::MouseMotion(MouseMotionValue {
+                .input_event(InputEvent::MouseMotion(MouseMotion {
                     delta: Vec2::new(delta.0 as f32, delta.1 as f32),
                 }));
         }
@@ -416,7 +415,7 @@ pub fn smoke_native_window() {
         atomic::{AtomicUsize, Ordering},
     };
     let mut state = EngineState::new();
-    crate::plugins::init_default_runtime(
+    crate::engine_state::init_default_runtime(
         &mut state,
         WindowPlugin {
             primary_window: Some(Window {

@@ -136,32 +136,13 @@ impl CEntitySlots {
             .and_then(|slot| slot.as_ref().map(|entry| entry.id))
     }
 
-    pub fn entity_for_client(&self, client: ClientId) -> Option<CEntityId> {
-        self.slots
-            .iter()
-            .flatten()
-            .find(|entry| entry.identity.client == Some(client))
-            .map(|entry| entry.id)
-    }
-
     pub fn get_number(&self, number: u16) -> Option<&CEntityEntry> {
         self.slots.get(usize::from(number)).and_then(Option::as_ref)
-    }
-
-    pub fn get_number_mut(&mut self, number: u16) -> Option<&mut CEntityEntry> {
-        self.slots
-            .get_mut(usize::from(number))
-            .and_then(Option::as_mut)
     }
 
     pub fn get_id(&self, id: CEntityId) -> Option<&CEntityEntry> {
         let number = *self.by_id.get(&id)?;
         self.get_number(number)
-    }
-
-    pub fn get_id_mut(&mut self, id: CEntityId) -> Option<&mut CEntityEntry> {
-        let number = *self.by_id.get(&id)?;
-        self.get_number_mut(number)
     }
 
     pub fn contains_id(&self, id: CEntityId) -> bool {

@@ -1183,38 +1183,6 @@ fn decode_brush_models(
     Ok((surfs, bounds))
 }
 
-pub fn brush_model_vertex_centroid(
-    positions: &[[f32; 3]],
-    packed_indices: &[u32],
-    surface_index_ranges: &[(u32, u32)],
-    model: GfxBrushModelSurfs,
-) -> Option<[f32; 3]> {
-    let start = usize::from(model.start_surf);
-    let end = start.saturating_add(usize::from(model.surface_count));
-    let last = end.min(surface_index_ranges.len());
-    let mut acc = [0.0f32; 3];
-    let mut n = 0u32;
-    for (_surf, surface_index_ranges_entry) in
-        surface_index_ranges[..last].iter().enumerate().skip(start)
-    {
-        let (index_start, index_count) = *surface_index_ranges_entry;
-        let begin = index_start as usize;
-        let stop = begin.saturating_add(index_count as usize);
-        for &raw in packed_indices.get(begin..stop)? {
-            let pos = *positions.get(raw as usize)?;
-            acc[0] += pos[0];
-            acc[1] += pos[1];
-            acc[2] += pos[2];
-            n += 1;
-        }
-    }
-    if n == 0 {
-        return None;
-    }
-    let inv = 1.0 / n as f32;
-    Some([acc[0] * inv, acc[1] * inv, acc[2] * inv])
-}
-
 fn decode_lightmaps(
     s: &ZoneStream<'_>,
     geometry: GfxWorldGeometry,

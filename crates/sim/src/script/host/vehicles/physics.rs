@@ -50,12 +50,9 @@ fn vec(args: &[Value], at: usize) -> Result<Vec3, String> {
 
 fn bounds(world: &mut World, id: u64) -> Result<(Vec3, Vec3), String> {
     super::super::presence::settle_collision(world);
-    let model = world
-        .round_script.object_field(id, "model");
+    let model = world.round_script.object_field(id, "model");
     if let Value::String(name) = &model {
-        let retained = crate::frame::FrameWorld::from_world(world)
-            .model_capability(name)
-            .flatten();
+        let retained = world.model_capability(name).flatten();
         if let Some((mid, half)) = retained.and_then(|model| model.physics_bounds.or(model.bounds))
         {
             let mid = Vec3::from_array(mid);
@@ -260,10 +257,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         let (center, half) = bounds(world, id)?;
         let (origin, angles) = {
             let r = &mut world.round_script;
-            (
-                vec_field(r, id, "origin"),
-                vec_field(r, id, "angles"),
-            )
+            (vec_field(r, id, "origin"), vec_field(r, id, "angles"))
         };
         let axis = math_iw4::angles_to_axis(angles).map(Vec3::from_array);
         let com =
@@ -475,13 +469,8 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<Motion, String> {
     if boat {
         let from = at + Vec3::Z * hull.z;
         let to = at - Vec3::Z * hull.z;
-        let water = crate::frame::FrameWorld::from_world(world).trace_static_world(
-            from.to_array(),
-            to.to_array(),
-            [0.0; 3],
-            [0.0; 3],
-            0x20,
-        );
+        let water =
+            world.trace_static_world(from.to_array(), to.to_array(), [0.0; 3], [0.0; 3], 0x20);
         if water.fraction < 1.0 {
             // Independent buoyancy spring about the actual water surface and chassis center.
             let surface = from.z + (to.z - from.z) * water.fraction;
@@ -504,7 +493,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<Motion, String> {
             break;
         }
         let end = at + velocity * left;
-        let trace = crate::frame::FrameWorld::from_world(world).trace_world_box_except(
+        let trace = world.trace_world_box_except(
             movement_iw4::GroundTraceInput {
                 start: at.to_array(),
                 end: end.to_array(),
@@ -598,7 +587,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<Motion, String> {
     if next_angles != angles {
         let rotated_hull =
             next_axis[0].abs() * half.x + next_axis[1].abs() * half.y + next_axis[2].abs() * half.z;
-        let overlap = crate::frame::FrameWorld::from_world(world).trace_world_box_except(
+        let overlap = world.trace_world_box_except(
             movement_iw4::GroundTraceInput {
                 start: at.to_array(),
                 end: at.to_array(),
@@ -618,10 +607,7 @@ pub(super) fn advance(world: &mut World, id: u64) -> Result<Motion, String> {
     if !next.is_finite() || !velocity.is_finite() || !next_angles.into_iter().all(f32::is_finite) {
         return Err("vehicle physics produced non-finite motion".into());
     }
-    let h = world
-        .round_script.vehicles
-        .get_mut(&id)
-        .unwrap();
+    let h = world.round_script.vehicles.get_mut(&id).unwrap();
     if body.wrecked {
         wreck(h);
     }

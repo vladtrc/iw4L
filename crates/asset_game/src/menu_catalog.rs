@@ -15,8 +15,6 @@ use asset_iw4::size as sz;
 use asset_material::{TS_2D, TS_COLOR_MAP, decode_zone_image_rgba};
 use asset_transport::{GamesRoot, ZoneMemory, game_root_for_zone, open_zone};
 
-pub const ITEM_TYPE_BUTTON: i32 = 1;
-
 pub const ITEM_TYPE_TEXT: i32 = 0;
 
 pub const ITEM_TYPE_SLIDER: i32 = 10;

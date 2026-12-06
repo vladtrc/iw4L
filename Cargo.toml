@@ -55,7 +55,6 @@ members = [
     "crates/entity_iw4",
     "crates/fastfile_iw4",
     "crates/frame",
-    "crates/runtime_contracts",
     "crates/fx",
     "crates/fx_iw4",
     "crates/game_family",
@@ -75,7 +74,6 @@ members = [
     "crates/playerstate_iw4",
     "crates/render",
     "crates/render_anim",
-    "crates/render_backend",
     "crates/render_frame",
     "crates/render_frontend",
     "crates/render_fx",
@@ -184,7 +182,6 @@ flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1" }
 frame = { path = "crates/frame" }
 gpu_core = { path = "crates/gpu_core" }
 render_contracts = { path = "crates/render_contracts" }
-runtime_contracts = { path = "crates/runtime_contracts" }
 fx = { path = "crates/fx" }
 fx_iw4 = { path = "crates/fx_iw4" }
 game_family = { path = "crates/game_family" }
@@ -200,7 +197,6 @@ lzokay-native = "0.1"
 marks_iw4 = { path = "crates/marks_iw4" }
 master_protocol = { path = "crates/master_protocol" }
 math_iw4 = { path = "crates/math_iw4" }
-miniz_oxide = "0.8"
 movement_iw4 = { path = "crates/movement_iw4" }
 net = { path = "crates/net" }
 perf = { path = "crates/perf" }
@@ -208,7 +204,6 @@ playerstate_iw4 = { path = "crates/playerstate_iw4" }
 png = "0.18"
 render = { path = "crates/render" }
 render_anim = { path = "crates/render_anim" }
-render_backend = { path = "crates/render_backend" }
 render_frame = { path = "crates/render_frame" }
 render_frontend = { path = "crates/render_frontend" }
 render_fx = { path = "crates/render_fx" }

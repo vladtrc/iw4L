@@ -2,6 +2,7 @@ use crate::ClientId;
 use crate::bullet_collision::{
     BulletTraceQuery, ColliderId, MASK_BULLET_WORLD, PlayerCollisionPose, TraceOutcome,
 };
+pub(crate) use crate::vec3::{add, dot, lerp, sub};
 use crate::world::{SimBrush, SimClipBsp, SimClipCmodels, SimClipMesh};
 
 pub use asset_core::atlas::{PortalClearance, PortalId, PortalTransform, WorldId, WorldLayout};
@@ -75,26 +76,6 @@ pub(crate) fn shifted(pose: &PlayerCollisionPose, offset: [f32; 3]) -> PlayerCol
         bone.center = sub(bone.center, offset);
     }
     pose
-}
-
-pub(crate) fn add(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
-}
-
-pub(crate) fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
-    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
-}
-
-pub(crate) fn dot(a: [f32; 3], b: [f32; 3]) -> f32 {
-    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
-}
-
-pub(crate) fn lerp(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
-    [
-        a[0] + (b[0] - a[0]) * t,
-        a[1] + (b[1] - a[1]) * t,
-        a[2] + (b[2] - a[2]) * t,
-    ]
 }
 
 /// Turns `v` about z by `yaw` radians.

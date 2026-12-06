@@ -9,9 +9,9 @@ pub struct RuntimeLightmapHandles {
     pub primary: Option<TextureHandle>,
     pub secondary: Option<TextureHandle>,
     pub secondary_b: Option<TextureHandle>,
-    pub ambient_diagnostic: TextureHandle,
-    pub directional_diagnostic: TextureHandle,
-    pub sun_mask_diagnostic: TextureHandle,
+    pub ambient_diagnostic: Option<TextureHandle>,
+    pub directional_diagnostic: Option<TextureHandle>,
+    pub sun_mask_diagnostic: Option<TextureHandle>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -64,9 +64,5 @@ impl RuntimeImageHandles {
 
     pub fn ptr_eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.inner, &other.inner)
-    }
-
-    pub fn live_for(&self, expected: MaterialGenerationId) -> Option<&Self> {
-        (self.generation_id == expected).then_some(self)
     }
 }

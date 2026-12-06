@@ -1,5 +1,4 @@
 pub mod drawsurf;
-pub mod pack;
 
 pub fn prepare_static_sun_and_fx(
     scene: &mut render_scene::RenderSceneState,
@@ -81,3 +80,8 @@ pub fn rebuild_draw_lanes(
     frontend.fx_draw_lane = fx_lane;
     frontend.static_draw_lane = static_lane;
 }
+
+pub use render_frame::packing::{
+    HOST_XMODEL_RIGID_TESS_INFO_PACKED_ARM, PackDraw, PackKind, pack_spot_shadow_frontend,
+    pack_sun_shadow_frontend,
+};

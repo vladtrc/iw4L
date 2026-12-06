@@ -18,7 +18,7 @@ fn class_response(class: sim::ClassId) -> Option<String> {
         _ => None,
     }
 }
-fn foreign_weapon(frame: &sim::frame::FrameWorld, slot: usize, _: u32) -> Option<u32> {
+fn foreign_weapon(frame: &sim::SimWorld, slot: usize, _: u32) -> Option<u32> {
     frame.weapon_index_by_script_name(
         ["ak47_mp", "m1911_mp", "frag_grenade_mp", "flash_grenade_mp"][slot],
     )

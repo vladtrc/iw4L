@@ -729,15 +729,6 @@ impl WeaponRegistry {
         catalog.get_at(self.world_model_edge_of(index)?.bound_index()?)
     }
 
-    pub fn world_model_entry_for<'a>(
-        &self,
-        index: u32,
-        camo: u8,
-        catalog: &'a crate::WorldWeaponCatalog,
-    ) -> Option<&'a crate::WorldWeaponEntry> {
-        self.select_appearance(index, camo)?.world_model(catalog)
-    }
-
     pub fn authored_weapon_sound(&self, index: u32, slot: WeaponSoundSlot) -> Option<&str> {
         self.sounds_of(index)?
             .hint(slot)
@@ -1130,13 +1121,6 @@ impl WeaponRegistry {
             .and_then(|row| row.projectile_model.as_deref())
     }
 
-    pub fn ai_scripts(&self) -> impl Iterator<Item = (String, &str)> + '_ {
-        self.rows.iter().filter_map(|row| {
-            let script = row.ai_script.as_deref()?;
-            Some((gsc_weapon_script_name(&row.name), script))
-        })
-    }
-
     pub fn rocket_model_of(&self, index: u32) -> Option<&str> {
         self.rows
             .get(index as usize)
@@ -1172,12 +1156,6 @@ impl WeaponRegistry {
             .is_some_and(|row| row.facts.silenced)
     }
 
-    pub fn thermal_scope_of(&self, index: u32) -> bool {
-        self.rows
-            .get(index as usize)
-            .is_some_and(|row| row.facts.thermal_scope)
-    }
-
     pub fn sounds_of(&self, index: u32) -> Option<&WeaponSoundAliases> {
         self.rows.get(index as usize).map(|row| &row.sounds)
     }
@@ -1210,10 +1188,6 @@ impl WeaponRegistry {
             }
         }
         census
-    }
-
-    pub fn sz_xanims_of(&self, index: u32) -> Option<&[Option<String>; WEAPON_ANIM_SLOTS]> {
-        self.rows.get(index as usize).map(|row| &row.sz_xanims)
     }
 
     pub fn timers_of(&self, index: u32) -> (i32, i32) {

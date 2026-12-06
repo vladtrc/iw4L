@@ -1,8 +1,7 @@
 use super::extensions::RoundExtensions;
-use super::{Builtin, Catalog, NativeRegistry, RoundScript};
-use crate::frame::FrameWorld;
-use asset_core::FamilyId;
+use super::{Builtin, NativeRegistry, RoundScript};
 use crate::SimWorld as World;
+use asset_core::FamilyId;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
 
@@ -10,13 +9,13 @@ pub struct ScriptPolicy {
     pub default_classes: &'static [&'static str],
     pub custom_bot_classes: bool,
     pub native_class_response: Option<fn(crate::ClassId) -> Option<String>>,
-    pub foreign_weapon: fn(&FrameWorld, usize, u32) -> Option<u32>,
+    pub foreign_weapon: fn(&World, usize, u32) -> Option<u32>,
     pub integer_entity_fields: &'static [&'static str],
     pub model_argument: usize,
     pub decode_weapon_model: fn(i32) -> u8,
     pub akimbo_argument: Option<usize>,
 }
-fn iw4_foreign_weapon(frame: &FrameWorld, slot: usize, weapon: u32) -> Option<u32> {
+fn iw4_foreign_weapon(frame: &World, slot: usize, weapon: u32) -> Option<u32> {
     if frame
         .weapon_combat_row(weapon)
         .is_some_and(|facts| facts.weap_type == weapon_iw4::WEAPTYPE_SHIELD)
@@ -88,10 +87,6 @@ pub fn script_family(id: FamilyId) -> Result<&'static ScriptFamily, String> {
         .get()
         .and_then(|families| families.0.get(&id))
         .ok_or_else(|| format!("script family {} is not registered", id.as_str()))
-}
-pub fn catalog_for_family(id: FamilyId) -> Result<Catalog, String> {
-    let family = script_family(id)?;
-    Ok(Catalog::from_list(id, family.catalog))
 }
 pub(crate) fn policy_for_round(round: &RoundScript) -> &'static ScriptPolicy {
     match round.program.as_ref() {

@@ -1,5 +1,5 @@
 pub use render_anim::anim::{
-    body_frustum, dobj_pose, fpv, fpv_host, fpv_pose, pose_types, scene_submission,
+    body_frustum, dobj_pose, fpv, fpv_host, fpv_pose, scene_submission,
     view_kick_state, view_sway, viewmodel_controller, xmodel_pose,
 };
 pub use render_anim::occupancy::{

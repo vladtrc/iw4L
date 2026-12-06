@@ -202,7 +202,7 @@ pub(crate) struct HudElemDisplay<'w> {
     hud_images: HudImageLoader<'w>,
     pass: &'w mut HudTessPass,
     sound_latch: &'w mut crate::hudelem::HudElemSoundLatch,
-    ui_sound: &'w mut frame::UiQueue<UiPlaySound>,
+    ui_sound: &'w mut Vec<UiPlaySound>,
 }
 
 impl HudElemDisplay<'_> {
@@ -388,7 +388,7 @@ impl HudElemDisplay<'_> {
             if let Some(alias) =
                 crate::hudelem::hudelem_pulse_sound(elem, &text, cg_time, &mut self.sound_latch)
             {
-                self.ui_sound.write(frame::UiPlaySoundValue {
+                self.ui_sound.push(frame::UiPlaySound {
                     alias: alias.to_owned(),
                 });
             }

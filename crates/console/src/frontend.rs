@@ -171,7 +171,7 @@ pub(crate) fn route(
             && !state.public
             && services.menus.is_some()
         {
-            menus.write(UiMenuRequest::RestoreLobby);
+            menus.push(UiMenuRequest::RestoreLobby);
             dvars.set("ui_frontend_status", "");
         } else {
             *party = UiPartyState::default();
@@ -188,12 +188,12 @@ pub(crate) fn route(
         state.public = false;
         if !party.is_host {
             *party = UiPartyState::default();
-            menus.write(UiMenuRequest::Close("game_lobby".into()));
+            menus.push(UiMenuRequest::Close("game_lobby".into()));
         }
         dvars.set("ui_frontend_status", reason);
     } else if returned_in_menu && party.in_lobby && party.is_host {
         if !left_session && services.menus.is_some() {
-            menus.write(UiMenuRequest::RestoreLobby);
+            menus.push(UiMenuRequest::RestoreLobby);
         } else {
             *party = UiPartyState::default();
         }
@@ -330,7 +330,7 @@ pub(crate) fn route(
                     party.is_host = true;
                     state.public = false;
                     dvars.set("ui_frontend_status", "");
-                    menus.write(UiMenuRequest::Open("game_lobby".into()));
+                    menus.push(UiMenuRequest::Open("game_lobby".into()));
                 }
                 "ui_leave_lobby" => {
                     if state.public {
@@ -338,7 +338,7 @@ pub(crate) fn route(
                     }
                     *party = UiPartyState::default();
                     state.public = false;
-                    menus.write(UiMenuRequest::Close("game_lobby".into()));
+                    menus.push(UiMenuRequest::Close("game_lobby".into()));
                 }
                 "ui_lobby_privacy" => {
                     if !party.in_lobby || !party.is_host {
@@ -432,7 +432,7 @@ pub(crate) fn route(
                         .ok_or("Invalid singleplayer mode")?;
                     state.sp_page = 0;
                     state.sp_hover = 0;
-                    menus.write(frame::UiMenuRequestValue::Focus {
+                    menus.push(frame::UiMenuRequest::Focus {
                         menu: "singleplayer".into(),
                         item: format!("sp_mode_{}", state.sp_mode),
                     });
@@ -561,7 +561,7 @@ pub(crate) fn route(
                     }
                     dvars.set("ui_mapname", map);
                     dvars.set("ui_gametype", mode.token());
-                    menus.write(UiMenuRequest::Close(
+                    menus.push(UiMenuRequest::Close(
                         if selecting_map {
                             "game_map_select"
                         } else {
@@ -597,7 +597,7 @@ pub(crate) fn route(
                     }
                     state.lobby_password = password;
                     dvars.set("ui_password_input", "");
-                    menus.write(UiMenuRequest::Close("lobby_password_setup".into()));
+                    menus.push(UiMenuRequest::Close("lobby_password_setup".into()));
                 }
                 "ui_password_join" => {
                     let advert = state
@@ -693,7 +693,7 @@ pub(crate) fn route(
                             state.password_advert = Some(advert.clone());
                             dvars.set("ui_password_input", "");
                             dvars.set("ui_password_status", "");
-                            menus.write(UiMenuRequest::Open("lobby_password_join".into()));
+                            menus.push(UiMenuRequest::Open("lobby_password_join".into()));
                             return Ok(());
                         }
                         (advert.id, advert.map.clone(), advert.mode.clone())
@@ -709,7 +709,7 @@ pub(crate) fn route(
                     party.in_lobby = true;
                     party.is_host = false;
                     dvars.set("ui_frontend_status", "Joining lobby...");
-                    menus.write(UiMenuRequest::Open("game_lobby".into()));
+                    menus.push(UiMenuRequest::Open("game_lobby".into()));
                 }
                 _ => {}
             }
@@ -747,15 +747,15 @@ pub(crate) fn route(
                 party.active = true;
                 party.in_lobby = true;
                 party.is_host = false;
-                menus.write(UiMenuRequest::Close("lobby_password_join".into()));
-                menus.write(UiMenuRequest::Open("game_lobby".into()));
+                menus.push(UiMenuRequest::Close("lobby_password_join".into()));
+                menus.push(UiMenuRequest::Open("game_lobby".into()));
             }
             net::MasterBridgeState::Failed { error, .. } => {
                 if error.source.starts_with("Missing game files:") {
                     dvars.set("partyend_reason", &error.source);
                     dvars.set("ui_connection_error", "1");
                     dvars.set("ui_password_pending", "0");
-                    menus.write(UiMenuRequest::Close("lobby_password_join".into()));
+                    menus.push(UiMenuRequest::Close("lobby_password_join".into()));
                 }
                 dvars.set(
                     "ui_password_status",
@@ -978,13 +978,13 @@ pub(crate) fn route(
                 state.browser_page = index / PAGE_SIZE;
                 let row = index % PAGE_SIZE;
                 if focused_row != Some(row) {
-                    menus.write(frame::UiMenuRequestValue::Focus {
+                    menus.push(frame::UiMenuRequest::Focus {
                         menu: "find_lobbies".into(),
                         item: format!("row{row}"),
                     });
                 }
             } else {
-                menus.write(frame::UiMenuRequestValue::Focus {
+                menus.push(frame::UiMenuRequest::Focus {
                     menu: "find_lobbies".into(),
                     item: "back".into(),
                 });

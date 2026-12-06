@@ -6,6 +6,7 @@ license.workspace = true
 description = "Retail IW5 zone container: header, stream, pointer fixup → asset_iw4 IR."
 
 [dependencies]
+fastfile_iw4.workspace = true
 
 [lints]
 workspace = true

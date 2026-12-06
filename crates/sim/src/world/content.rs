@@ -535,13 +535,6 @@ impl SimContentBuilder {
         self.data.shocks = shocks;
     }
 
-    pub fn set_clip_brushes(&mut self, brushes: Vec<SimBrush>) {
-        self.data.clip_brushes = brushes;
-        self.data.clip_bsp = SimClipBsp::default();
-        self.data.clip_mesh = SimClipMesh::default();
-        self.data.clip_cmodels = SimClipCmodels::default();
-    }
-
     pub fn set_collision_complete(&mut self, complete: bool) {
         self.data.collision_complete = complete;
     }

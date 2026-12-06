@@ -214,12 +214,12 @@ pub(crate) fn release_editor(
     frame.ui_pointer_free.0 = false;
     frame.hud_draw.0 = true;
     scene.sim_camera.view_override = None;
-    frame.ui_menu_request.write(frame::UiMenuRequest::Close(
+    frame.ui_menu_request.push(frame::UiMenuRequest::Close(
         "iw4l_theater_background".into(),
     ));
     frame
         .ui_menu_request
-        .write(frame::UiMenuRequest::Open("iw4l_main".into()));
+        .push(frame::UiMenuRequest::Open("iw4l_main".into()));
 }
 
 fn attach_editor(state: &mut EditorState, replay: &mut ReplayState) {
@@ -301,7 +301,7 @@ fn route_commands(
             theater.browser.show();
             frame
                 .ui_menu_request
-                .write(frame::UiMenuRequest::Close("iw4l_main".into()));
+                .push(frame::UiMenuRequest::Close("iw4l_main".into()));
             continue;
         }
         if command.name != "theater" {

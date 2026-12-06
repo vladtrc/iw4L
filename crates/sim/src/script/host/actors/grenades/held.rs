@@ -25,9 +25,7 @@ pub(super) fn find(world: &mut World, id: crate::ProjectileId) -> Option<crate::
 }
 
 pub(super) fn projectile(world: &mut World, actor: u64) -> Option<crate::ProjectileState> {
-    let id = world.round_script.actors[&actor]
-        .grenade_contact
-        .held?;
+    let id = world.round_script.actors[&actor].grenade_contact.held?;
     find(world, id)
 }
 
@@ -41,13 +39,14 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f64 {
 // It is independent of script event-listener registration.
 pub(crate) fn observe(world: &mut World, grenade: &crate::ProjectileState, now: i32) {
     if world
-        .round_script.actors
+        .round_script
+        .actors
         .values()
         .any(|actor| actor.grenade_contact.held == Some(grenade.id))
     {
         return;
     }
-    let Some(facts) = FrameWorld::from_world(world).equipment_facts_for(grenade.weapon) else {
+    let Some(facts) = world.equipment_facts_for(grenade.weapon) else {
         return;
     };
     if facts.weap_type != weapon_iw4::WEAPTYPE_GRENADE || !grenade.live {
@@ -56,22 +55,19 @@ pub(crate) fn observe(world: &mut World, grenade: &crate::ProjectileState, now: 
     let duration = grenade
         .detonate_at_ms
         .map_or(0, |time| time.saturating_sub(now).max(0));
-    let Some(landing) = crate::equipment::predict_projectile(
-        &FrameWorld::from_world(world),
-        *grenade,
-        now,
-        duration,
-    ) else {
+    let Some(landing) = crate::equipment::predict_projectile(&world, *grenade, now, duration)
+    else {
         return;
     };
     let radius = f64::from(facts.explosion_radius.max(0)) + SAFETY_MARGIN_UNITS;
     let ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter(|(_, actor)| actor.alive && actor.grenade_contact.held.is_none())
         .map(|(&id, _)| id)
         .collect();
-    let content = FrameWorld::from_world(world).content();
+    let content = world.content();
     for id in ids {
         let Ok(at) = position(world, id) else {
             continue;
@@ -121,7 +117,8 @@ pub(crate) fn observe(world: &mut World, grenade: &crate::ProjectileState, now: 
             continue;
         }
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&id)
             .unwrap()
             .grenade_contact
@@ -177,8 +174,7 @@ fn attach(
     let axis = math_iw4::angles_to_axis(actor_angles);
     let offset = axis.map(|row| (0..3).map(|i| row[i] * (at[i] - origin[i])).sum());
     let target = super::super::super::guidance::target(world, &Value::Object(actor), offset)?;
-    let mut frame = FrameWorld::from_world(world);
-    let row = frame
+    let row = world
         .projectile_mut_by_number(projectile.entnum)
         .filter(|p| p.id == projectile.id)
         .ok_or("grenade is no longer live")?;
@@ -204,17 +200,15 @@ fn attach(
 
 pub(super) fn pickup(world: &mut World, receiver: &Value, _: &[Value]) -> Result<Value, String> {
     let actor = actor_id(world, receiver)?;
-    let Some(id) = world.round_script.actors[&actor]
-        .grenade_contact
-        .threat
-    else {
+    let Some(id) = world.round_script.actors[&actor].grenade_contact.threat else {
         return Ok(Value::Undefined);
     };
     let Some(projectile) = find(world, id) else {
         return Ok(Value::Undefined);
     };
     if world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .any(|(&other, state)| other != actor && state.grenade_contact.held == Some(id))
     {
@@ -225,32 +219,29 @@ pub(super) fn pickup(world: &mut World, receiver: &Value, _: &[Value]) -> Result
         return Err("attached explosives cannot be returned".into());
     }
     let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
-    if world.round_script.actors[&actor]
-        .grenade_throw
-        .is_none()
-    {
+    if world.round_script.actors[&actor].grenade_throw.is_none() {
         let (origin, _) = hand(world, actor)?;
         let plan = return_plan(world, actor, projectile, origin)?
             .ok_or("no physical grenade return trajectory")?;
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&actor)
             .unwrap()
             .grenade_throw = Some(plan);
     }
     attach(world, actor, projectile, now)?;
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&actor)
         .unwrap()
         .grenade_contact
         .held = Some(id);
     if let Some(object) = world.round_script.missiles.get(&id).copied() {
-        world.round_script.set_object_field(
-            object,
-            "activator",
-            Value::Object(actor),
-        );
+        world
+            .round_script
+            .set_object_field(object, "activator", Value::Object(actor));
     }
     Ok(Value::Undefined)
 }
@@ -264,8 +255,7 @@ pub(super) fn rethrow(
 ) -> Result<(), String> {
     let owner = owner(world, Some(actor))?;
     let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
-    let mut frame = FrameWorld::from_world(world);
-    let row = frame
+    let row = world
         .projectile_mut_by_number(projectile.entnum)
         .filter(|p| p.id == projectile.id && p.live)
         .ok_or("held grenade is no longer live")?;
@@ -298,11 +288,7 @@ pub(crate) fn release(world: &mut World, actor: u64) -> Result<(), String> {
 }
 
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
-    let ids: Vec<_> = world
-        .round_script.actors
-        .keys()
-        .copied()
-        .collect();
+    let ids: Vec<_> = world.round_script.actors.keys().copied().collect();
     for id in ids {
         let state = world.round_script.actors[&id].grenade_contact;
         if let Some(held) = state.held {
@@ -321,7 +307,8 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             && find(world, threat).is_none()
         {
             world
-                .round_script.actors
+                .round_script
+                .actors
                 .get_mut(&id)
                 .unwrap()
                 .grenade_contact
@@ -360,12 +347,13 @@ pub(super) fn return_plan(
     }
     let team = world.round_script.sentients[&actor].team;
     let friends: Vec<_> = world
-        .round_script.sentients
+        .round_script
+        .sentients
         .iter()
         .filter(|(_, state)| state.team == team)
         .map(|(&id, _)| id)
         .collect();
-    let content = FrameWorld::from_world(world).content();
+    let content = world.content();
     for target in targets {
         let mut safe = true;
         for friend in &friends {

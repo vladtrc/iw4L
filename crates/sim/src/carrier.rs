@@ -4,7 +4,7 @@ use core::ops::{Deref, DerefMut};
 use playerstate_iw4::PlayerState;
 
 use crate::frame::{
-    FrameWorld, PayloadStore, collect_dropped_items, collect_players, collect_projectiles,
+    PayloadStore, collect_dropped_items, collect_players, collect_projectiles,
     collect_script_movers, player_ref,
 };
 use crate::gentity::ScriptMoverGentity;
@@ -13,6 +13,7 @@ use crate::input::TickInput;
 use crate::snapshot::Snapshot;
 use crate::world::{ClientId, SimState, Tick};
 
+#[derive(Default)]
 pub struct SimWorld {
     pub(crate) state: SimState,
     pub(crate) payloads: PayloadStore,
@@ -31,31 +32,11 @@ pub struct SimWorld {
     pub(crate) remote_missiles: Option<crate::remote_missile::RemoteMissiles>,
 }
 
-impl Default for SimWorld {
-    fn default() -> Self {
-        Self {
-            state: SimState::default(),
-            payloads: PayloadStore::default(),
-            local_profile: crate::LocalPlayerProfile::default(),
-            local_key_bindings: crate::LocalKeyBindings::default(),
-            persistent_data: crate::PersistentDataStore::default(),
-            match_script: crate::script::MatchScript::default(),
-            round_script: crate::script::RoundScript::default(),
-            mechanics: crate::script::Mechanics::default(),
-            native_registry: crate::script::NativeRegistry::default(),
-            step_request: None,
-            input_program_run: None,
-            pending_input_streaks: None,
-            save_memory: None,
-            campaign_reload: None,
-            remote_missiles: None,
-        }
-    }
-}
-
 impl fmt::Debug for SimWorld {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SimWorld").field("state", &self.state).finish()
+        f.debug_struct("SimWorld")
+            .field("state", &self.state)
+            .finish()
     }
 }
 
@@ -95,21 +76,6 @@ impl SimWorld {
     /// Last committed in-process campaign save, available for a coordinated load.
     pub fn committed_campaign_checkpoint(&self) -> Option<&crate::CampaignCheckpoint> {
         self.save_memory.as_ref()?.checkpoint()
-    }
-
-    /// Capture after a successful frame, when all script threads are parked.
-    pub fn capture_campaign_checkpoint(&self) -> Result<crate::CampaignCheckpoint, String> {
-        crate::CampaignCheckpoint::capture(self)
-    }
-
-    /// Restore an in-process checkpoint from this map session. The caller must
-    /// reset its authority clock to the returned tick and retire client history,
-    /// queued input, and presentation from the abandoned timeline before stepping.
-    pub fn restore_campaign_checkpoint(
-        &mut self,
-        checkpoint: &crate::CampaignCheckpoint,
-    ) -> Result<Tick, String> {
-        checkpoint.restore(self)
     }
 
     pub fn validate_entity_lifetimes(&self) -> Result<(), String> {
@@ -193,10 +159,6 @@ impl SimWorld {
         &self.local_key_bindings
     }
 
-    pub fn frame(&mut self) -> FrameWorld<'_> {
-        FrameWorld::new(self)
-    }
-
     pub fn input_program(&self) -> Option<&crate::input_program::InputProgramRun> {
         self.input_program_run.as_ref()
     }
@@ -204,13 +166,6 @@ impl SimWorld {
     pub fn input_program_owns(&self, client: ClientId) -> bool {
         self.input_program()
             .is_some_and(|run| run.actor(client).is_some())
-    }
-
-    pub fn install_input_program(
-        &mut self,
-        program: crate::input_program::InputProgram,
-    ) -> Result<(), String> {
-        self.install_input_ensemble(program, Vec::new())
     }
 
     pub fn install_input_ensemble(
@@ -484,26 +439,6 @@ impl SimWorld {
         runtime.fault.clone()
     }
 
-    /// Recoverable GSC errors as (source location, message, occurrence count).
-    /// These do not necessarily produce a terminal Fault; headless acceptance
-    /// must inspect them as well as the result of stepping the simulation.
-    pub fn script_runtime_errors(&self) -> Vec<(String, String, u64)> {
-        self.round_script
-            .errors
-            .iter()
-            .map(|((site, message), count)| (site.clone(), message.clone(), *count))
-            .collect()
-    }
-
-    pub fn spawn_script_mover(
-        &mut self,
-        id: ScriptModelId,
-        origin: [f32; 3],
-        angles: [f32; 3],
-    ) -> Result<i32, crate::EntityAllocError> {
-        self.frame().spawn_script_mover(id, origin, angles)
-    }
-
     pub fn spawn_brush_mover(
         &mut self,
         id: ScriptModelId,
@@ -511,9 +446,8 @@ impl SimWorld {
         origin: [f32; 3],
         angles: [f32; 3],
     ) -> Result<i32, crate::EntityAllocError> {
-        let mut frame = self.frame();
-        let number = frame.spawn_script_mover(id, origin, angles)?;
-        if let Some(mover) = frame.script_mover_mut_by_number(number) {
+        let number = self.spawn_script_mover(id, origin, angles)?;
+        if let Some(mover) = self.script_mover_mut_by_number(number) {
             mover.state.index = cmodel as i32;
             mover.state.solid = entity_iw4::SCRIPT_MOVER_BMODEL_SOLID;
         }
@@ -522,44 +456,6 @@ impl SimWorld {
 
     pub fn gentity_number(&self, id: ScriptModelId) -> Option<i32> {
         self.script_mover_by_id(id).map(|mover| mover.state.number)
-    }
-
-    pub fn begin_script_mover_rotate_velocity(
-        &mut self,
-        id: ScriptModelId,
-        speed: [f32; 3],
-        total_time_seconds: f32,
-        level_time_ms: i32,
-    ) -> bool {
-        self.frame().begin_script_mover_rotate_velocity(
-            id,
-            speed,
-            total_time_seconds,
-            level_time_ms,
-        )
-    }
-
-    pub fn begin_script_movers_rotate_velocity_supplied(
-        &mut self,
-        speed: f32,
-        level_time_ms: i32,
-    ) -> usize {
-        self.frame()
-            .begin_script_movers_rotate_velocity_supplied(speed, level_time_ms)
-    }
-
-    pub fn set_script_mover_r_box(
-        &mut self,
-        number: i32,
-        box_mid: [f32; 3],
-        box_half: [f32; 3],
-    ) -> bool {
-        self.frame()
-            .set_script_mover_r_box(number, box_mid, box_half)
-    }
-
-    pub fn set_script_mover_origin(&mut self, number: i32, origin: [f32; 3]) -> bool {
-        self.frame().set_script_mover_origin(number, origin)
     }
 
     pub fn player(&self, id: ClientId) -> Option<&PlayerState> {
@@ -600,21 +496,14 @@ impl SimWorld {
             crate::script::host::players::validate_streak(self, streak)?;
         }
         crate::script::host::players::prepare_card(self, id.0, p.title, p.icon)?;
-        crate::script::host::players::prepare_round_stats(
-            self,
-            id.0,
-            p.score,
-            p.kills,
-            p.deaths,
-        )?;
+        crate::script::host::players::prepare_round_stats(self, id.0, p.score, p.kills, p.deaths)?;
         if let Some(streak) = &p.streak {
             self.pending_input_streaks
                 .get_or_insert_with(Default::default)
                 .0
                 .insert(id, streak.clone());
         }
-        let mut frame = self.frame();
-        let meta = frame.client_meta_mut(id);
+        let meta = self.client_meta_mut(id);
         meta.name = entity_iw4::pack_client_state_name(&p.name);
         meta.rank = p.rank;
         meta.prestige = p.prestige;
@@ -667,124 +556,24 @@ impl SimWorld {
         if self.input_program().is_some() {
             return Err("actor health must be prepared before installing input programs".into());
         }
-        let mut frame = self.frame();
-        if !frame.cheats_enabled() || !frame.is_running() {
+        if !self.cheats_enabled() || !self.is_running() {
             return Err("actor preparation needs an active authority with cheats".into());
         }
         if !(1..=100_000).contains(&health) {
             return Err("actor health must be 1..100000".into());
         }
-        if frame
+        if self
             .client_meta(id)
             .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
-            || frame.player(id).is_none()
+            || self.player(id).is_none()
         {
             return Err("actor must be prepared alive".into());
         }
-        frame.client_meta_mut(id).max_health = health;
-        let ps = frame.player_mut(id).expect("validated actor");
+        self.client_meta_mut(id).max_health = health;
+        let ps = self.player_mut(id).expect("validated actor");
         ps.max_health = health;
         ps.health = health;
         Ok(())
-    }
-
-    /// Carry momentum across a staged input recording handoff.
-    pub fn prepare_input_actor_velocity(
-        &mut self,
-        id: ClientId,
-        velocity: [f32; 3],
-    ) -> Result<(), String> {
-        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
-            return Err("actor velocity must be prepared on an active cheat authority".into());
-        }
-        if velocity.iter().any(|value| !value.is_finite()) {
-            return Err("actor velocity must be finite".into());
-        }
-        let mut frame = self.frame();
-        if frame
-            .client_meta(id)
-            .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
-        {
-            return Err("actor velocity must be prepared alive".into());
-        }
-        let player = frame.player_mut(id).ok_or("actor has no player state")?;
-        player.velocity = velocity;
-        Ok(())
-    }
-
-    /// Set gravity for one actor in a staged input recording.
-    pub fn prepare_input_actor_gravity(
-        &mut self,
-        id: ClientId,
-        gravity: i32,
-    ) -> Result<(), String> {
-        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
-            return Err("actor gravity must be prepared on an active cheat authority".into());
-        }
-        if !(1..=800).contains(&gravity) {
-            return Err("actor gravity must be 1..800".into());
-        }
-        let mut frame = self.frame();
-        if frame
-            .client_meta(id)
-            .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
-        {
-            return Err("actor gravity must be prepared alive".into());
-        }
-        let player = frame.player_mut(id).ok_or("actor has no player state")?;
-        player.gravity = gravity;
-        Ok(())
-    }
-
-    /// Accelerate weapon transitions for a staged actor without changing movement time.
-    pub fn prepare_input_actor_weapon_rate(
-        &mut self,
-        id: ClientId,
-        rate: u8,
-    ) -> Result<(), String> {
-        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
-            return Err("actor weapon rate must be prepared on an active cheat authority".into());
-        }
-        if !(1..=8).contains(&rate) {
-            return Err("actor weapon rate must be 1..8".into());
-        }
-        let mut frame = self.frame();
-        if frame
-            .client_meta(id)
-            .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
-        {
-            return Err("actor weapon rate must be prepared alive".into());
-        }
-        frame.client_meta_mut(id).staged_weapon_rate = rate;
-        Ok(())
-    }
-
-    /// Omit movement collision for a staged actor during an airborne segment.
-    pub fn prepare_input_actor_air_clip(
-        &mut self,
-        id: ClientId,
-        disabled: bool,
-    ) -> Result<(), String> {
-        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
-            return Err("air collision override requires an active cheat authority".into());
-        }
-        let mut frame = self.frame();
-        if frame
-            .client_meta(id)
-            .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
-        {
-            return Err("air collision override requires a live actor".into());
-        }
-        frame.client_meta_mut(id).staged_air_clip_disabled = disabled;
-        Ok(())
-    }
-
-    /// Add a staged weapon using the usual inventory and ammo service.
-    pub fn prepare_input_actor_weapon(&mut self, id: ClientId, weapon: u32) -> Result<(), String> {
-        if self.input_program().is_some() || !self.cheats_enabled() || !self.is_running() {
-            return Err("actor weapon must be prepared on an active cheat authority".into());
-        }
-        crate::script_player::give_weapon(&mut self.frame(), id, weapon, false)
     }
 
     /// Prepare an unarmed actor using the normal inventory removal service.
@@ -792,18 +581,17 @@ impl SimWorld {
         if self.input_program().is_some() {
             return Err("actor inventory must be prepared before installing input programs".into());
         }
-        let mut frame = self.frame();
-        if !frame.cheats_enabled() || !frame.is_running() {
+        if !self.cheats_enabled() || !self.is_running() {
             return Err("actor preparation needs an active authority with cheats".into());
         }
-        if frame
+        if self
             .client_meta(id)
             .is_none_or(|meta| meta.lifecycle != crate::ClientLifecycle::Alive)
-            || frame.player(id).is_none()
+            || self.player(id).is_none()
         {
             return Err("actor must be prepared alive".into());
         }
-        crate::script_player::take_all_weapons(&mut frame, id);
+        crate::script_player::take_all_weapons(self, id);
         Ok(())
     }
 
@@ -819,37 +607,9 @@ impl SimWorld {
         if self.round_script.players.contains_key(&id.0) {
             self.round_script.disconnects.insert(id.0);
         } else {
-            self.frame().retire_client(id);
+            self.retire_client_immediate(id);
             self.persistent_data.unbind(id);
         }
-    }
-
-    pub fn set_origin(&mut self, id: ClientId, origin: [f32; 3]) -> bool {
-        self.frame().set_origin(id, origin)
-    }
-
-    pub fn set_legs_anim(&mut self, id: ClientId, legs_anim: i32) -> bool {
-        self.frame().set_legs_anim(id, legs_anim)
-    }
-
-    pub fn set_viewangles(&mut self, id: ClientId, viewangles: [f32; 3]) -> bool {
-        self.frame().set_viewangles(id, viewangles)
-    }
-
-    pub fn set_e_flags(&mut self, id: ClientId, e_flags: u32) -> bool {
-        self.frame().set_e_flags(id, e_flags)
-    }
-
-    pub fn set_leanf(&mut self, id: ClientId, leanf: f32) -> bool {
-        self.frame().set_leanf(id, leanf)
-    }
-
-    pub fn set_view_height_target(&mut self, id: ClientId, view_height_target: i32) -> bool {
-        self.frame().set_view_height_target(id, view_height_target)
-    }
-
-    pub fn gate_nudge_origin(&mut self, id: ClientId, delta: [f32; 3]) {
-        self.frame().gate_nudge_origin(id, delta);
     }
 
     pub fn snapshot(&self, tick: Tick) -> Snapshot {
@@ -883,7 +643,9 @@ impl SimWorld {
     }
 
     pub fn shutdown_game(&mut self) {
-        self.frame().shutdown_game();
+        self.state = SimState::new();
+        crate::frame::clear_payload_rows(self);
+        self.remote_missiles = None;
         crate::script::reset(self);
         self.persistent_data.clear_bindings();
     }
@@ -897,9 +659,7 @@ impl SimWorld {
         attacker: ClientId,
         current: Tick,
     ) -> crate::bullet_collision::LagcompQuery {
-        SimState::lagcomp_query_for(self, attacker, current, |id| {
-            player_ref(self, id).copied()
-        })
+        SimState::lagcomp_query_for(self, attacker, current, |id| player_ref(self, id).copied())
     }
 }
 

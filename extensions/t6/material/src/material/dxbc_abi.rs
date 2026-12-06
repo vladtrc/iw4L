@@ -11,15 +11,11 @@ use render_material::sm3_abi::{
     ConstantBinding, ConstantSource, PassAbiRefusal, PassProgramAbi, SamplerBinding, SamplerSource,
     SamplerTextureDimension, Semantic, VaryingBinding, VertexAttribute, routed_attributes,
 };
-use render_material::stage::RuntimeShaderStage;
+use render_material::RuntimeShaderStage;
 use render_material::vertex_decl::RuntimeVertexDecl;
 
 // D3D11 binds at most 14 constant buffers, so no shader reads buffer 14.
 const SAMPLE_DECODE_ROW: ConstantRow = ConstantRow { buffer: 14, row: 0 };
-
-pub fn is_dxbc_program(program: &[u8]) -> bool {
-    program.starts_with(b"DXBC")
-}
 
 pub fn dxbc_constant_rows(shader: &Shader) -> Result<Vec<ConstantRow>, PassAbiRefusal> {
     Ok(shader

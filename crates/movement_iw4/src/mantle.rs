@@ -274,14 +274,6 @@ pub fn calc_path(
     ];
 }
 
-pub fn calc_end_pos(
-    results: &mut MantleResults,
-    tracemask: u32,
-    tracer: &mut impl MantleCapsuleTrace,
-) {
-    calc_path(results, tracemask, tracer);
-}
-
 pub fn start_clearance(
     ps: &PlayerState,
     results: &mut MantleResults,
@@ -443,38 +435,6 @@ impl MantleLedgeProbeLog {
     pub fn get(&self, index: usize) -> Option<MantleLedgeProbe> {
         self.slots.get(index).copied().flatten()
     }
-}
-
-#[must_use]
-pub fn find_ledge_recording(
-    ps: &PlayerState,
-    context: MantleFindLedgeContext,
-    results: &mut MantleResults,
-    backend: &mut impl MantleLedgeBackend,
-    log: &mut MantleLedgeProbeLog,
-) -> bool {
-    struct Recording<'a, B: MantleLedgeBackend> {
-        inner: &'a mut B,
-        log: &'a mut MantleLedgeProbeLog,
-    }
-
-    impl<B: MantleLedgeBackend> MantleLedgeBackend for Recording<'_, B> {
-        fn front_probe(&mut self, contentmask: u32) -> Option<([f32; 3], u32)> {
-            self.log.push(MantleLedgeProbe::Front { contentmask });
-            self.inner.front_probe(contentmask)
-        }
-
-        fn height_landing(&mut self, height: f32, results: &mut MantleResults) -> bool {
-            self.log.push(MantleLedgeProbe::HeightLanding { height });
-            self.inner.height_landing(height, results)
-        }
-    }
-
-    let mut wrapped = Recording {
-        inner: backend,
-        log,
-    };
-    find_ledge(ps, context, results, &mut wrapped)
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

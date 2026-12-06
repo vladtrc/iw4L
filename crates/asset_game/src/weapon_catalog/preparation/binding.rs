@@ -318,14 +318,14 @@ impl WeaponPreparationRecipe {
 
     pub(in crate::weapon_catalog) fn bind_anim(
         &mut self,
-        catalog: &crate::XAnimCatalog,
+        lookup: &impl Fn(Option<&str>, FamilyId) -> AssetEdge<XAnimSpace>,
         hint: Option<&str>,
     ) -> AssetEdge<XAnimSpace> {
         let hint = hint.filter(|name| !name.is_empty());
         let edge = match hint
             .and_then(|name| self.candidate_namespace(WeaponComponent::Animation, name))
         {
-            Some(namespace) => catalog.hint_edge(hint, namespace),
+            Some(namespace) => lookup(hint, namespace),
             None if hint.is_none() => AssetEdge::Absent,
             None => AssetEdge::Unresolved(AssetEdgeReason::CatalogMiss),
         };

@@ -1,6 +1,6 @@
 use frame::collections::HashMap;
 
-use super::setup::TechType;
+use super::TechType;
 
 pub use render_frame::{
     SurfaceLightmapId, SurfaceReflectionProbeId, SurfaceSamplerInputs, TextureBindIdentity,
@@ -46,12 +46,12 @@ pub struct RuntimeProgramPort {
     custom_sampler_flags: u8,
     t5_custom_sampler_flags: u8,
     arguments: Vec<RuntimeArgumentBinding>,
-    color_space: super::pass_color_space::PassColorSpace,
+    color_space: super::PassColorSpace,
     hardware_shadow_compare: bool,
-    abi: super::sm3_abi::PassProgramAbi,
+    abi: super::PassProgramAbi,
     module: std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl>,
     lowering: render_material::ProgramLoweringRecipe,
-    wgpu_layout: super::gpu_contract::WgpuPassLayout,
+    wgpu_layout: super::WgpuPassLayout,
 }
 
 impl RuntimeProgramPort {
@@ -83,7 +83,7 @@ impl RuntimeProgramPort {
             module
         };
         diag::wgsl_dump::dump_pass_wgsl(vertex_name, pixel_name, &module.source);
-        let wgpu_layout = super::gpu_contract::derive_wgpu_pass_layout(&abi)
+        let wgpu_layout = super::derive_wgpu_pass_layout(&abi)
             .map_err(ProgramRegistryError::WgpuLayout)?;
         Ok(Self {
             id,
@@ -112,7 +112,7 @@ impl RuntimeProgramPort {
         self.pair
     }
 
-    pub fn abi(&self) -> &super::sm3_abi::PassProgramAbi {
+    pub fn abi(&self) -> &super::PassProgramAbi {
         &self.abi
     }
 
@@ -140,7 +140,7 @@ impl RuntimeProgramPort {
         &self.module
     }
 
-    pub fn wgpu_layout(&self) -> &super::gpu_contract::WgpuPassLayout {
+    pub fn wgpu_layout(&self) -> &super::WgpuPassLayout {
         &self.wgpu_layout
     }
 
@@ -150,73 +150,6 @@ impl RuntimeProgramPort {
             vertex_constant_len: self.module.vertex_constant_len,
             pixel_constant_len: self.module.pixel_constant_len,
         }
-    }
-
-    pub fn bind_surface_samplers(
-        &self,
-        inputs: SurfaceSamplerInputs,
-    ) -> Result<Vec<BoundSurfaceSampler>, &'static str> {
-        let mut bound = Vec::new();
-        for sampler in &self.abi.samplers {
-            let resource = match sampler.source {
-                super::sm3_abi::SamplerSource::SurfaceReflectionProbe => {
-                    BoundSurfaceSampler::ReflectionProbe {
-                        register: sampler.register,
-                        id: inputs.reflection_probe.ok_or_else(|| {
-                            diag::warn_once!(
-                                World,
-                                "missing reflection probe for sampler register {}",
-                                sampler.register
-                            );
-                            "missing reflection probe"
-                        })?,
-                    }
-                }
-                super::sm3_abi::SamplerSource::SurfacePrimaryLightmap => {
-                    BoundSurfaceSampler::PrimaryLightmap {
-                        register: sampler.register,
-                        id: inputs.primary_lightmap.ok_or_else(|| {
-                            diag::warn_once!(
-                                World,
-                                "missing primary lightmap for sampler register {}",
-                                sampler.register
-                            );
-                            "missing primary lightmap"
-                        })?,
-                    }
-                }
-                super::sm3_abi::SamplerSource::SurfaceSecondaryLightmap => {
-                    BoundSurfaceSampler::SecondaryLightmap {
-                        register: sampler.register,
-                        id: inputs.secondary_lightmap.ok_or_else(|| {
-                            diag::warn_once!(
-                                World,
-                                "missing secondary lightmap for sampler register {}",
-                                sampler.register
-                            );
-                            "missing secondary lightmap"
-                        })?,
-                    }
-                }
-                super::sm3_abi::SamplerSource::SurfaceSecondaryBLightmap => {
-                    BoundSurfaceSampler::SecondaryBLightmap {
-                        register: sampler.register,
-                        id: inputs.secondary_lightmap.ok_or_else(|| {
-                            diag::warn_once!(
-                                World,
-                                "missing secondary lightmap for sampler register {}",
-                                sampler.register
-                            );
-                            "missing secondary lightmap"
-                        })?,
-                    }
-                }
-                super::sm3_abi::SamplerSource::MaterialTexture { .. }
-                | super::sm3_abi::SamplerSource::CodeTexture { .. } => continue,
-            };
-            bound.push(resource);
-        }
-        Ok(bound)
     }
 
     pub fn matches(&self, pass: &RuntimePass, vertex_type: u8) -> bool {
@@ -245,13 +178,6 @@ pub struct RuntimeProgramRegistry {
 }
 
 impl RuntimeProgramRegistry {
-    pub fn catalog_unique_pass_indices(
-        catalog: &RuntimeMaterialCatalog,
-        tech_type: TechType,
-    ) -> Vec<(usize, usize)> {
-        Self::catalog_unique_pass_indices_in(catalog, tech_type, None)
-    }
-
     pub fn catalog_unique_pass_indices_in(
         catalog: &RuntimeMaterialCatalog,
         tech_type: TechType,
@@ -344,12 +270,6 @@ impl RuntimeProgramRegistry {
     }
 }
 
-#[derive(Clone, Debug, Default)]
-pub struct CatalogPortCompile {
-    pub ports: Vec<RuntimeProgramPort>,
-    pub refused: Vec<(RuntimeShaderPair, ProgramRegistryError)>,
-}
-
 impl ProgramRegistryError {
     pub fn census_key(&self) -> String {
         match self {
@@ -368,32 +288,12 @@ impl ProgramRegistryError {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum BoundSurfaceSampler {
-    ReflectionProbe {
-        register: u16,
-        id: SurfaceReflectionProbeId,
-    },
-    PrimaryLightmap {
-        register: u16,
-        id: SurfaceLightmapId,
-    },
-    SecondaryBLightmap {
-        register: u16,
-        id: SurfaceLightmapId,
-    },
-    SecondaryLightmap {
-        register: u16,
-        id: SurfaceLightmapId,
-    },
-}
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ProgramRegistryError {
     Preparation(render_material::ProgramAbiRefusal),
     Lowering(render_material::ProgramLoweringError),
     Wgsl(super::shader_wgsl::WgslValidationError),
-    WgpuLayout(super::gpu_contract::WgpuLayoutRefusal),
+    WgpuLayout(super::WgpuLayoutRefusal),
     DuplicatePort {
         pair: RuntimeShaderPair,
     },

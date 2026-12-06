@@ -82,7 +82,7 @@ pub(super) fn update(
     {
         return;
     }
-    let Some(catalog) = inputs.catalog.map(|prepared| &prepared.0) else {
+    let Some(catalog) = inputs.catalog.map(|prepared| prepared.0.as_ref()) else {
         return;
     };
     let at_ms = inputs
@@ -238,7 +238,7 @@ fn actor_eye(
     compose_or_reuse_script_dobj(
         persist,
         id,
-        inputs.catalog.map(|prepared| &prepared.0)?,
+        inputs.catalog.map(|prepared| prepared.0.as_ref())?,
         &owner.dobj_state,
         inputs.prepared,
     )?;

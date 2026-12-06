@@ -447,7 +447,6 @@ pub struct PreparedFpvRig {
     meshes: Arc<FpvMeshCatalog>,
     clips: [Vec<Option<Arc<asset_anim::AnimClip>>>; 2],
     composition: Arc<PreparedFpvComposition>,
-    dual: bool,
     generation: u64,
     parts: PartBits,
     tags: FpvBoltTags,
@@ -678,10 +677,6 @@ impl PreparedFpvRig {
         self.generation
     }
 
-    pub fn is_dual(&self) -> bool {
-        self.dual
-    }
-
     pub(super) fn build(
         composition: Arc<PreparedFpvComposition>,
         dual: bool,
@@ -843,7 +838,6 @@ impl PreparedFpvRig {
             meshes,
             clips,
             composition,
-            dual,
             generation: GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             parts,
             tags,

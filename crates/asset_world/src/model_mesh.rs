@@ -95,13 +95,6 @@ pub struct SurfaceColorCensus {
     pub stats: VertexColorStats,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelColorCensus {
-    pub name: String,
-    pub stats: VertexColorStats,
-    pub surfaces: Vec<SurfaceColorCensus>,
-}
-
 fn rgba_f32_to_u8(rgba: [f32; 4]) -> [u8; 4] {
     [
         (rgba[0].clamp(0.0, 1.0) * 255.0).round() as u8,
@@ -117,90 +110,6 @@ pub fn census_rgba_f32(colors: &[[f32; 4]]) -> VertexColorStats {
         stats.accumulate_rgba_f32(c);
     }
     stats.finish()
-}
-
-pub fn census_mesh_vertex_colors(mesh: &TriangleMesh) -> Option<VertexColorStats> {
-    let colors = mesh.colors.as_deref()?;
-    Some(census_rgba_f32(colors))
-}
-
-pub fn census_model_mesh(model: &ModelMesh) -> ModelColorCensus {
-    let mut surfaces = Vec::with_capacity(model.lod_surfaces[0].len());
-    let mut total = VertexColorStats::empty();
-    for (surface_index, surface) in model.lod_surfaces[0].iter().enumerate() {
-        let stats =
-            census_mesh_vertex_colors(&surface.mesh).unwrap_or_else(VertexColorStats::empty);
-        total.merge(&stats);
-        surfaces.push(SurfaceColorCensus {
-            surface_index,
-            material: surface.material,
-            stats,
-        });
-    }
-    ModelColorCensus {
-        name: model.name.clone(),
-        stats: total.finish(),
-        surfaces,
-    }
-}
-
-pub fn census_skel_vertex_colors(
-    name: impl Into<String>,
-    colors: &[[f32; 4]],
-    surface_vertex_ranges: &[(usize, usize)],
-    surface_materials: &[Option<usize>],
-) -> ModelColorCensus {
-    let mut surfaces = Vec::with_capacity(surface_vertex_ranges.len());
-    let mut total = VertexColorStats::empty();
-    if surface_vertex_ranges.is_empty() {
-        let stats = census_rgba_f32(colors);
-        return ModelColorCensus {
-            name: name.into(),
-            stats,
-            surfaces: vec![SurfaceColorCensus {
-                surface_index: 0,
-                material: surface_materials.first().copied().flatten(),
-                stats,
-            }],
-        };
-    }
-    for (surface_index, &(first, count)) in surface_vertex_ranges.iter().enumerate() {
-        let end = first.saturating_add(count).min(colors.len());
-        let start = first.min(colors.len());
-        let stats = census_rgba_f32(&colors[start..end]);
-        total.merge(&stats);
-        surfaces.push(SurfaceColorCensus {
-            surface_index,
-            material: surface_materials.get(surface_index).copied().flatten(),
-            stats,
-        });
-    }
-    ModelColorCensus {
-        name: name.into(),
-        stats: total.finish(),
-        surfaces,
-    }
-}
-
-pub fn format_vertex_color_stats(stats: &VertexColorStats) -> String {
-    format!(
-        "verts={} white={} alpha0={} min=[{},{},{},{}] max=[{},{},{},{}] sum=[{},{},{},{}]",
-        stats.vertices,
-        stats.white,
-        stats.alpha_zero,
-        stats.min_rgba[0],
-        stats.min_rgba[1],
-        stats.min_rgba[2],
-        stats.min_rgba[3],
-        stats.max_rgba[0],
-        stats.max_rgba[1],
-        stats.max_rgba[2],
-        stats.max_rgba[3],
-        stats.sum_rgba[0],
-        stats.sum_rgba[1],
-        stats.sum_rgba[2],
-        stats.sum_rgba[3],
-    )
 }
 
 #[derive(Clone, Debug)]

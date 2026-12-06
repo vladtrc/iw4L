@@ -1,6 +1,4 @@
-use lighting_iw4::{
-    SMC_BANK_VB_BYTES, SMC_INDEX_U16_N, SMC_VB_BYTES, SmcPatchLock, smc_stream_source_byte_offset,
-};
+use lighting_iw4::{SMC_INDEX_U16_N, SMC_VB_BYTES, SmcPatchLock};
 use render_contracts::{NativeDevice, NativeQueue};
 use wgpu::Buffer;
 use wgpu::{BufferDescriptor, BufferUsages};
@@ -14,7 +12,7 @@ pub struct SmodelCacheGpu {
     ib: Option<Buffer>,
 
     dynamic_ib: Option<Buffer>,
-    uploaded_layout: Option<(runtime_contracts::WorldProducts, u64)>,
+    uploaded_layout: Option<(frame::WorldProducts, u64)>,
     uploaded_index_words: usize,
 }
 
@@ -62,7 +60,7 @@ impl SmodelCacheGpu {
         &mut self,
         queue: &NativeQueue,
         indices: &[u16],
-        world_products: runtime_contracts::WorldProducts,
+        world_products: frame::WorldProducts,
         layout_revision: u64,
     ) -> bool {
         if layout_revision != 0
@@ -91,14 +89,9 @@ impl SmodelCacheGpu {
         false
     }
 
-    pub fn index_upload(&self) -> Option<(runtime_contracts::WorldProducts, u64, usize)> {
+    pub fn index_upload(&self) -> Option<(frame::WorldProducts, u64, usize)> {
         self.uploaded_layout
             .map(|(owner, revision)| (owner, revision, self.uploaded_index_words))
-    }
-
-    pub fn bank_byte_range(cache_index: u16) -> Option<(u64, u64)> {
-        let start = u64::from(smc_stream_source_byte_offset(cache_index)?);
-        Some((start, start + u64::from(SMC_BANK_VB_BYTES)))
     }
 
     pub fn patch(

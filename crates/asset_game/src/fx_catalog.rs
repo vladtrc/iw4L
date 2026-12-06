@@ -276,13 +276,6 @@ pub struct OwnedFxElemDef {
 }
 
 impl OwnedFxElemDef {
-    pub const GAP_RANGES: &'static [(usize, usize, &'static str)] = &[
-        (0x0a8, 0x0b0, "FxElemAtlas before elemType"),
-        (0x0d8, 0x0f4, "effectOn* / emitDist before extended"),
-        (0x0f8, 0x0f9, "byte before lightingFrac"),
-        (0x0fb, 0x0fc, "tail byte after useItemClip"),
-    ];
-
     pub fn runner_child_edge(&self, random_seed: u64) -> Option<FxChildEdge> {
         if self.view.elem_type != elem_type::RUNNER {
             return None;
@@ -565,7 +558,13 @@ impl FxCatalog {
         if let Some(arr) = geometry.elem_defs {
             for i in 0..geometry.elem_def_count {
                 let elem_ptr = arr.at(i * s.layout(sz::FX_ELEM_DEF, 288));
-                match capture_elem(s, elem_ptr, materials, xmodel_names) {
+                match capture_elem(
+                    s,
+                    elem_ptr,
+                    materials,
+                    xmodel_names,
+                    s.layout(sz::FX_ELEM_DEF, 288),
+                ) {
                     Some(elem) => elems.push(elem),
                     None => {
                         self.capture_gaps += 1;
@@ -604,33 +603,6 @@ impl FxCatalog {
             }
         }
         None
-    }
-
-    pub fn bind_named_slot(
-        &mut self,
-        slot: impl Into<asset_material::AssetPointerIdentity>,
-        name: &str,
-    ) {
-        let slot = slot.into();
-        let ns = self
-            .capture_ns
-            .expect("asset capture requires an explicit family");
-        if self.index_in(ns, name).is_none() {
-            self.insert_owned(OwnedFxEffectDef {
-                namespace: ns,
-                name: name.to_owned(),
-                view: FxEffectDefView {
-                    flags: 0,
-                    msec_looping_life: 0,
-                    looping_count: 0,
-                    one_shot_count: 0,
-                    emission_count: 0,
-                },
-                header_raw: Vec::new(),
-                elems: Vec::new(),
-            });
-        }
-        self.links.insert(slot, FxLink::Direct(name.to_owned()));
     }
 }
 
@@ -1191,23 +1163,6 @@ impl FxDefinitions {
         census
     }
 
-    pub fn model_elem_n(&self) -> usize {
-        self.effects()
-            .flat_map(|def| def.elems.iter())
-            .filter(|elem| elem.view.elem_type == elem_type::MODEL)
-            .count()
-    }
-
-    pub fn model_named_n(&self) -> usize {
-        self.effects()
-            .flat_map(|def| def.elems.iter())
-            .flat_map(|elem| elem.visuals.iter())
-            .filter(|vis| {
-                matches!(vis, OwnedFxVisual::Model { hint: Some(name), .. } if !name.is_empty())
-            })
-            .count()
-    }
-
     pub fn model_hints(&self) -> HashSet<(crate::FamilyId, String)> {
         self.effects()
             .flat_map(|def| def.elems.iter().map(move |elem| (def.namespace, elem)))
@@ -1346,16 +1301,61 @@ impl AssetLinkSink for FxCatalog {
     }
 }
 
-fn capture_elem(
-    s: &ZoneStream<'_>,
+/// Read-only zone operations shared by reference-layout FX captures.
+pub trait FxCaptureStream {
+    type Error;
+    fn layout(&self, x86: usize, x64: usize) -> usize;
+    fn pointer_bytes(&self) -> usize;
+    fn slice_at(
+        &self,
+        p: Ptr,
+        offset: usize,
+        len: usize,
+    ) -> std::result::Result<&[u8], Self::Error>;
+    fn ptr_at(&self, p: Ptr, offset: usize) -> std::result::Result<ZonePtr, Self::Error>;
+    fn resolve_alias(&self, p: Ptr) -> Ptr;
+    fn i32_at(&self, p: Ptr, offset: usize) -> std::result::Result<i32, Self::Error>;
+    fn cstr(&self, p: Ptr) -> std::result::Result<&str, Self::Error>;
+}
+
+impl FxCaptureStream for ZoneStream<'_> {
+    type Error = fastfile_iw4::ZoneError;
+    fn layout(&self, x86: usize, x64: usize) -> usize {
+        self.layout(x86, x64)
+    }
+    fn pointer_bytes(&self) -> usize {
+        self.pointer_bytes()
+    }
+    fn slice_at(
+        &self,
+        p: Ptr,
+        offset: usize,
+        len: usize,
+    ) -> std::result::Result<&[u8], Self::Error> {
+        self.slice_at(p, offset, len)
+    }
+    fn ptr_at(&self, p: Ptr, offset: usize) -> std::result::Result<ZonePtr, Self::Error> {
+        self.ptr_at(p, offset)
+    }
+    fn resolve_alias(&self, p: Ptr) -> Ptr {
+        self.resolve_alias(p)
+    }
+    fn i32_at(&self, p: Ptr, offset: usize) -> std::result::Result<i32, Self::Error> {
+        self.i32_at(p, offset)
+    }
+    fn cstr(&self, p: Ptr) -> std::result::Result<&str, Self::Error> {
+        self.cstr(p)
+    }
+}
+
+pub fn capture_elem(
+    s: &impl FxCaptureStream,
     p: Ptr,
     materials: &MaterialCatalog,
     xmodel_names: &HashMap<Ptr, Ptr>,
+    elem_stride: usize,
 ) -> Option<OwnedFxElemDef> {
-    let raw = s
-        .slice_at(p, 0, s.layout(sz::FX_ELEM_DEF, 288))
-        .ok()?
-        .to_vec();
+    let raw = s.slice_at(p, 0, elem_stride).ok()?.to_vec();
     let view = if s.pointer_bytes() == 8 {
         fx_iw4::elem_def_view_x64(&raw)?
     } else {
@@ -1418,7 +1418,7 @@ fn capture_elem(
     })
 }
 
-fn capture_trail_def(s: &ZoneStream<'_>, elem: Ptr) -> Option<OwnedFxTrailDef> {
+fn capture_trail_def(s: &impl FxCaptureStream, elem: Ptr) -> Option<OwnedFxTrailDef> {
     let ZonePtr::Offset(trail) = s.ptr_at(elem, s.layout(0xf4, 272)).ok()? else {
         return None;
     };
@@ -1471,7 +1471,10 @@ fn capture_trail_def(s: &ZoneStream<'_>, elem: Ptr) -> Option<OwnedFxTrailDef> {
     })
 }
 
-fn capture_spark_fountain_def(s: &ZoneStream<'_>, elem: Ptr) -> Option<OwnedFxSparkFountainDef> {
+fn capture_spark_fountain_def(
+    s: &impl FxCaptureStream,
+    elem: Ptr,
+) -> Option<OwnedFxSparkFountainDef> {
     let ZonePtr::Offset(def) = s.ptr_at(elem, s.layout(0xf4, 272)).ok()? else {
         return None;
     };
@@ -1506,7 +1509,7 @@ fn capture_spark_fountain_def(s: &ZoneStream<'_>, elem: Ptr) -> Option<OwnedFxSp
 }
 
 fn capture_visuals(
-    s: &ZoneStream<'_>,
+    s: &impl FxCaptureStream,
     p: Ptr,
     view: &FxElemDefView,
     materials: &MaterialCatalog,
@@ -1676,7 +1679,7 @@ fn model_phys_piece(
 }
 
 fn resolve_material_visual(
-    s: &ZoneStream<'_>,
+    s: &impl FxCaptureStream,
     materials: &MaterialCatalog,
     slot: Ptr,
 ) -> OwnedFxVisual {
@@ -1774,7 +1777,7 @@ pub fn color_decoded_in_catalog(materials: &MaterialDefinitions, material: usize
 }
 
 fn read_xmodel_name(
-    s: &ZoneStream<'_>,
+    s: &impl FxCaptureStream,
     slot: Ptr,
     xmodel_names: &HashMap<Ptr, Ptr>,
 ) -> Option<String> {
@@ -1859,7 +1862,7 @@ impl std::fmt::Display for FxName<'_> {
     }
 }
 
-fn read_name_field(s: &ZoneStream<'_>, p: Ptr, field: usize) -> String {
+fn read_name_field(s: &impl FxCaptureStream, p: Ptr, field: usize) -> String {
     match s.ptr_at(p, field) {
         Ok(ZonePtr::Offset(name)) => s.cstr(s.resolve_alias(name)).ok().unwrap_or("").to_owned(),
         _ => String::new(),
@@ -1867,7 +1870,7 @@ fn read_name_field(s: &ZoneStream<'_>, p: Ptr, field: usize) -> String {
 }
 
 fn copy_ptr_array(
-    s: &ZoneStream<'_>,
+    s: &impl FxCaptureStream,
     parent: Ptr,
     field: usize,
     count: usize,

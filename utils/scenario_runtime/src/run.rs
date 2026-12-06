@@ -26,9 +26,6 @@ impl HeadlessSession {
     pub fn world(&self) -> &SimWorld {
         &self.prepared.world
     }
-    pub fn world_mut(&mut self) -> &mut SimWorld {
-        &mut self.prepared.world
-    }
     pub fn next_tick(&self) -> Tick {
         self.prepared.next_tick
     }
@@ -48,50 +45,6 @@ impl HeadlessSession {
             .persistent_data_mut()
             .admit_temporary(client, account)
             .map_err(|error| format!("actor account: {error:?}"))
-    }
-    pub fn install_program(
-        &mut self,
-        primary: sim::ClientId,
-        program: scenario::author::Program,
-    ) -> Result<(), String> {
-        if !matches!(program.schema_version, 1 | 2)
-            || (program.schema_version == 1 && !program.actors.is_empty())
-        {
-            return Err("invalid input program schema".into());
-        }
-        let convert = |client, tape: scenario::author::Tape| sim::input_program::InputProgram {
-            client,
-            quantum_ms: tape.quantum_ms,
-            first_sequence: sim::CommandSequence(tape.first_sequence),
-            samples: tape
-                .samples
-                .into_iter()
-                .map(|s| playerstate_iw4::UserCmd {
-                    server_time: s.time_ms,
-                    buttons: s.buttons,
-                    angles: s.angles,
-                    weapon: s.weapon,
-                    weapon_mapped: s.weapon_mapped,
-                    off_hand_index: s.off_hand_index,
-                    forwardmove: s.forwardmove,
-                    rightmove: s.rightmove,
-                    remote_control: s.remote_control,
-                    ..playerstate_iw4::UserCmd::default()
-                })
-                .collect(),
-            future_weapons: tape.future_weapons,
-            stop_on_death: tape.stop_on_death,
-            allow_menu_responses: false,
-            scoreboard_window_ms: tape.scoreboard_window_ms,
-        };
-        let actors = program
-            .actors
-            .into_iter()
-            .map(|actor| convert(sim::ClientId(actor.client), actor.tape))
-            .collect();
-        self.prepared
-            .world
-            .install_input_ensemble(convert(primary, program.tape), actors)
     }
     fn pending_tape_commands(&self) -> usize {
         let Some(root) = self.world().input_program() else {
@@ -197,9 +150,6 @@ impl InputContext<'_> {
     }
     pub fn tick(&self) -> Tick {
         self.tick
-    }
-    pub fn drive_bots(&mut self, bots: &mut crate::BotInputs) -> TickInput {
-        bots.input(self.tick, self.world)
     }
 }
 

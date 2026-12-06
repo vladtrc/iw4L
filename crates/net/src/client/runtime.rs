@@ -76,7 +76,7 @@ pub(crate) fn publish_accepted_impacts(net: &mut NetState) {
         if gap.is_some() {
             net.impact_cursor.seen.clear();
             net.impact_cursor.order.clear();
-            net.impact_reconstruction.write(ImpactReconstruction);
+            net.impact_reconstruction.push(ImpactReconstruction);
         }
         if records.is_empty() && net.impact_cursor.replay_tick != Some(snapshot.tick) {
             accepted.extend(
@@ -121,7 +121,7 @@ pub(crate) fn publish_accepted_impacts(net: &mut NetState) {
             net.pending_pellet_fx.0.push(record);
         }
         net.accepted_impacts
-            .write(AcceptedImpact { occurrence, record });
+            .push(AcceptedImpact { occurrence, record });
     }
     let excess = net.pending_pellet_fx.0.len().saturating_sub(8192);
     net.pending_pellet_fx.0.drain(..excess);
@@ -738,13 +738,13 @@ pub fn reconcile_prediction(frame: &FrameState, net: &mut NetState) {
             net.client_prediction.get_mut().0.retire_acks(ack);
         }
         for cmd in tick.frame.svc_sounds {
-            net.svc_local_sounds.write(crate::SvcLocalSound {
+            net.svc_local_sounds.push(crate::SvcLocalSound {
                 stop: cmd.stop,
                 index: cmd.index,
             });
         }
         for cmd in tick.frame.svc_card_slots {
-            net.svc_card_slots.write(crate::SvcCardSlotCmd {
+            net.svc_card_slots.push(crate::SvcCardSlotCmd {
                 client: cmd.client,
                 slot: cmd.slot,
             });
@@ -753,10 +753,10 @@ pub fn reconcile_prediction(frame: &FrameState, net: &mut NetState) {
             net.svc_hud_splashes.write(cmd);
         }
         for cmd in tick.frame.svc_game_notifies {
-            net.svc_game_notifies.write(cmd);
+            net.push_game_notify(cmd);
         }
         for cmd in tick.frame.svc_open_menus {
-            net.svc_open_menus.write(crate::SvcOpenMenuCmd {
+            net.svc_open_menus.push(crate::SvcOpenMenuCmd {
                 cs_index: cmd.cs_index,
             });
         }
@@ -817,25 +817,25 @@ fn apply_reliable_inbound(
                 net.svc_script_audio.write(crate::SvcScriptAudio(cmd.clone()));
             }
             crate::ReliableRow::Objective(cmd) => {
-                net.svc_objectives.write(crate::SvcObjective(cmd.clone()));
+                net.svc_objectives.push(crate::SvcObjective(cmd.clone()));
             }
             crate::ReliableRow::Sound(cmd) => {
                 if !sound_ready(&net.last_adopted, cmd.index) {
                     break;
                 }
-                net.svc_local_sounds.write(crate::SvcLocalSound {
+                net.svc_local_sounds.push(crate::SvcLocalSound {
                     stop: cmd.stop,
                     index: cmd.index,
                 });
             }
             crate::ReliableRow::Card(cmd) => {
-                net.svc_card_slots.write(crate::SvcCardSlotCmd {
+                net.svc_card_slots.push(crate::SvcCardSlotCmd {
                     client: cmd.client,
                     slot: cmd.slot,
                 });
             }
             crate::ReliableRow::Menu(cmd) => {
-                net.svc_open_menus.write(crate::SvcOpenMenuCmd {
+                net.svc_open_menus.push(crate::SvcOpenMenuCmd {
                     cs_index: cmd.cs_index,
                 });
             }
@@ -843,7 +843,7 @@ fn apply_reliable_inbound(
                 net.svc_hud_splashes.write(cmd.clone());
             }
             crate::ReliableRow::Notify(cmd) => {
-                net.svc_game_notifies.write(cmd.clone());
+                net.push_game_notify(cmd.clone());
             }
             crate::ReliableRow::Scores(cmd) => {
                 net.scoreboard.parsed = crate::parse_scoreboard_cmd(cmd);

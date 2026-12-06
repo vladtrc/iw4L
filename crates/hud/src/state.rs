@@ -74,11 +74,7 @@ pub struct HudState {
     pub(crate) blood_life_cursor: JournalCursor,
     pub(crate) flash_life_cursor: JournalCursor,
     pub(crate) damage_dir_life_cursor: JournalCursor,
-    pub(crate) objectives_cursor: JournalCursor,
-    pub(crate) killfeed_notify_cursor: JournalCursor,
-    pub(crate) playercard_slot_cursor: JournalCursor,
     pub(crate) playercard_splash_cursor: JournalCursor,
-    pub(crate) playercard_open_menu_cursor: JournalCursor,
     pub(crate) splash_cursor: JournalCursor,
     pub(crate) menus_transition_cursor: frame::TransitionCursor,
 }

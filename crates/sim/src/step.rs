@@ -1,5 +1,4 @@
 use crate::bg::player_collision::{PlayerBodyClip, PlayerCollision, RootDynamics};
-use crate::frame::FrameWorld;
 
 use crate::SimWorld as World;
 use movement_iw4::{ANGLE2SHORT, SHORT2ANGLE, consume_player_events};
@@ -18,10 +17,11 @@ use crate::{TickEffects, TickResult};
 use playerstate_iw4::PlayerState;
 use playerstate_iw4::buttons;
 
-
 pub(crate) struct StepRequest {
     pub(crate) tick: Tick,
-    pub(crate) input: TickInput,
+    // Action/player callbacks may inspect the active request. Share the input
+    // itself instead of removing it from the world or cloning its vectors.
+    pub(crate) input: std::sync::Arc<TickInput>,
     msec: i32,
     accepted_shots: Vec<crate::combat::AcceptedShot>,
 }
@@ -41,7 +41,7 @@ pub(crate) fn run_frame(
     let clamped_msec = msec.clamp(1, 200);
     ecs.step_request = Some(StepRequest {
         tick,
-        input,
+        input: std::sync::Arc::new(input),
         msec: clamped_msec,
         accepted_shots: Vec::new(),
     });
@@ -96,14 +96,13 @@ fn apply_input_scoreboard(ecs: &mut World) {
             ))
         })
         .collect();
-    let mut frame = frame_world(ecs);
     for (client, [start, end], first) in windows {
         let elapsed = i64::from(tick.0 - first.0 + 1) * 50;
         let down = (i64::from(start)..i64::from(end)).contains(&elapsed);
-        if frame.client_meta(client).is_none() {
+        if ecs.client_meta(client).is_none() {
             continue;
         }
-        let dvars = &mut frame.client_meta_mut(client).client_dvars;
+        let dvars = &mut ecs.client_meta_mut(client).client_dvars;
         let value = if down { "1" } else { "0" };
         if let Some((_, current)) = dvars.iter_mut().find(|(key, _)| key == "iw4l_ui_scores") {
             if current != value {
@@ -115,31 +114,26 @@ fn apply_input_scoreboard(ecs: &mut World) {
     }
 }
 
-fn frame_world(world: &mut World) -> FrameWorld<'_> {
-    crate::frame::FrameWorld::from_world(world)
-}
-
 fn apply_script_signals_system(world: &mut World) {
     let signals = crate::script::take_signals(world);
     if signals.is_empty() {
         return;
     }
-    let mut frame = frame_world(world);
     for signal in signals {
         match &*signal {
             crate::script::EXIT_LEVEL
                 if !matches!(
-                    frame.phase(),
+                    world.phase(),
                     MatchPhase::Intermission | MatchPhase::PostGame
                 ) =>
             {
-                frame.set_phase(MatchPhase::Intermission);
+                world.set_phase(MatchPhase::Intermission);
             }
             crate::script::MAP_RESTART => {
-                let tick = frame.world().step_request.as_ref().expect("step_request").tick;
-                crate::script::restart_level(frame.world(), tick);
+                let tick = world.step_request.as_ref().expect("step_request").tick;
+                crate::script::restart_level(world, tick);
             }
-            name => crate::script::host::iw4_gametype::apply_level_notify(&mut frame, name),
+            name => crate::script::host::iw4_gametype::apply_level_notify(world, name),
         }
     }
 }
@@ -152,7 +146,7 @@ pub fn phase_materialize_entity_dobjs(world: &mut SimState) {
     }
 }
 
-fn phase_animated_map_models(world: &mut FrameWorld, msec: i32) {
+fn phase_animated_map_models(world: &mut World, msec: i32) {
     let dt = msec as f32 / 1000.0;
 
     for capabilities in world.entity_collision_capabilities_mut() {
@@ -164,7 +158,7 @@ fn phase_animated_map_models(world: &mut FrameWorld, msec: i32) {
     }
 }
 
-fn phase_stuck_in_client(world: &mut FrameWorld) {
+fn phase_stuck_in_client(world: &mut World) {
     let mut ids: Vec<ClientId> = world.client_ids_sorted();
     ids.retain(|id| {
         world
@@ -221,42 +215,39 @@ fn stuck_row(ps: &PlayerState) -> gamemode_iw4::StuckClient {
 }
 
 fn advance_time_system(world: &mut World) {
-    let samples = world.step_request.as_ref().expect("step_request").input.shot_samples.clone();
-    frame_world(world).set_lagcomp_commands(samples);
-    let tick;
-    {
-        let request = world.step_request.as_mut().expect("step_request");
-        request.input.canonicalize();
-        tick = request.tick;
-    }
-    let mut frame = frame_world(world);
-    frame.mark_running();
-    frame.begin_entity_frame(tick);
+    let mut request = std::mem::take(&mut world.step_request).expect("step_request");
+    world.set_lagcomp_commands(request.input.shot_samples.iter().copied());
+    std::sync::Arc::get_mut(&mut request.input)
+        .expect("step input still borrowed")
+        .canonicalize();
+    let tick = request.tick;
+    world.step_request = Some(request);
+    world.mark_running();
+    world.begin_entity_frame(tick);
 }
 
 fn expire_transient_events_system(world: &mut World) {
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let mut frame = frame_world(world);
-    frame.enter_kernel_phase(crate::gentity::KernelPhase::ExpireTransientEvents);
-    frame.expire_dying_missiles(tick);
-    frame.clear_tick_events(tick);
+    world.enter_kernel_phase(crate::gentity::KernelPhase::ExpireTransientEvents);
+    world.expire_dying_missiles(tick);
+    world.clear_tick_events(tick);
 }
 
 fn apply_actions_system(world: &mut World) {
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let actions = world.step_request.as_ref().expect("step_request").input.actions.clone();
-    let mut frame = frame_world(world);
-    for (id, action) in &actions {
+    let input = std::sync::Arc::clone(&world.step_request.as_ref().expect("step_request").input);
+    let actions = &input.actions;
+    for (id, action) in actions {
         if action_needs_player_row(action) {
-            let _ = frame.ensure_player(*id);
+            let _ = world.ensure_player(*id);
         } else {
-            let _ = frame.client_meta_mut(*id);
+            let _ = world.client_meta_mut(*id);
         }
     }
 
-    frame.enter_kernel_phase(crate::gentity::KernelPhase::ApplyActions);
-    for (client, action) in &actions {
-        let applied = apply_action(&mut frame, tick, *client, action);
+    world.enter_kernel_phase(crate::gentity::KernelPhase::ApplyActions);
+    for (client, action) in actions {
+        let applied = apply_action(world, tick, *client, action);
         perf::counter!("client_actions_processed", "iw4l.sim", 1.0);
         if applied {
             perf::counter!("client_actions_applied", "iw4l.sim", 1.0);
@@ -270,34 +261,33 @@ fn run_players_system(ecs: &mut World) {
     let _span = perf::span_handle!("sim_players", "iw4l.sim").enter();
     let tick = ecs.step_request.as_ref().expect("step_request").tick;
     let level_time = crate::level_time_ms(tick);
-    let input = ecs.step_request.as_ref().expect("step_request").input.clone();
+    let input = std::sync::Arc::clone(&ecs.step_request.as_ref().expect("step_request").input);
     let campaign_speed = crate::script::host::natives::iw4::saved::movement_speed(ecs);
     let sprint_unlimited = crate::script::host::natives::iw4::saved::sprint_unlimited(ecs);
-    let mut world = frame_world(ecs);
-    world.enter_kernel_phase(crate::gentity::KernelPhase::RunPlayers);
+    ecs.enter_kernel_phase(crate::gentity::KernelPhase::RunPlayers);
 
-    let allow_move = matches!(world.phase(), MatchPhase::Playing | MatchPhase::Warmup);
-    let content = world.content();
-    let original_buttons = world.old_buttons_mut().clone();
-    let original_angles = world.old_cmd_angles_mut().clone();
+    let allow_move = matches!(ecs.phase(), MatchPhase::Playing | MatchPhase::Warmup);
+    let content = ecs.content();
+    let original_buttons = ecs.old_buttons_mut().clone();
+    let original_angles = ecs.old_cmd_angles_mut().clone();
     let mut consumed = Vec::new();
     if allow_move {
-        phase_materialize_entity_dobjs(&mut world);
-        world.refresh_portal_availability();
-        let portal_blocked_exits = world.world_objects().portal_blocked_exits().to_vec();
-        let model_brushes = world.model_movement_brushes();
+        phase_materialize_entity_dobjs(ecs);
+        ecs.refresh_portal_availability();
+        let portal_blocked_exits = ecs.world_objects().portal_blocked_exits().to_vec();
+        let model_brushes = ecs.model_movement_brushes();
         for command in &input.cmds {
             let id = &command.client;
             let cmd = &command.command;
-            world.select_lagcomp_command(*id, cmd.server_time);
-            if !world
+            ecs.select_lagcomp_command(*id, cmd.server_time);
+            if !ecs
                 .client_meta(*id)
                 .is_some_and(|m| m.lifecycle == ClientLifecycle::Alive)
             {
                 continue;
             }
 
-            let Some(ps) = world.player(*id) else {
+            let Some(ps) = ecs.player(*id) else {
                 continue;
             };
 
@@ -307,16 +297,16 @@ fn run_players_system(ecs: &mut World) {
             }
 
             if let Some(speed) = campaign_speed
-                && let Some(ps) = world.player_mut(*id)
+                && let Some(ps) = ecs.player_mut(*id)
             {
                 ps.speed = speed;
             }
-            let old_buttons = world
+            let old_buttons = ecs
                 .old_buttons_mut()
                 .iter()
                 .find(|(c, _)| c == id)
                 .map_or(0, |(_, buttons)| *buttons);
-            let Some(ps) = world.player(*id).copied() else {
+            let Some(ps) = ecs.player(*id).copied() else {
                 continue;
             };
             let facts = content.weapon_combat_facts(ps.weapon);
@@ -324,30 +314,25 @@ fn run_players_system(ecs: &mut World) {
                 &content,
                 &ps,
                 old_buttons,
-                world
-                    .client_meta(*id)
+                ecs.client_meta(*id)
                     .and_then(|m| m.shellshock.as_ref())
                     .is_some_and(|shock| shock.movement),
                 sprint_unlimited,
             );
-            if let Some(slot) = world
-                .world()
-                .round_script.players
-                .get_mut(&id.0)
-            {
+            if let Some(slot) = ecs.round_script.players.get_mut(&id.0) {
                 slot.turret_attack_held = cmd.buttons & buttons::ATTACK != 0;
                 slot.movement_input = [cmd.forwardmove, cmd.rightmove];
             }
-            crate::script::player_commands(world.world(), id.0, cmd.buttons, old_buttons);
+            crate::script::player_commands(ecs, id.0, cmd.buttons, old_buttons);
             let mut cmd = *cmd;
-            crate::script_player::constrain_cmd(&mut world, *id, &mut cmd);
-            crate::script::hold_killcam_viewer(world.world(), *id, &mut cmd);
-            crate::script::select_location(world.world(), id.0, &mut cmd, old_buttons);
-            if world
+            crate::script_player::constrain_cmd(ecs, *id, &mut cmd);
+            crate::script::hold_killcam_viewer(ecs, *id, &mut cmd);
+            crate::script::select_location(ecs, id.0, &mut cmd, old_buttons);
+            if ecs
                 .client_meta(*id)
                 .is_some_and(|m| m.remote_missile.is_some())
             {
-                crate::remote_missile::steer(&mut world, *id, &cmd, delta.min(200));
+                crate::remote_missile::steer(ecs, *id, &cmd, delta.min(200));
                 cmd.forwardmove = 0;
                 cmd.rightmove = 0;
                 cmd.buttons &= playerstate_iw4::buttons::CROUCH | playerstate_iw4::buttons::PRONE;
@@ -359,16 +344,16 @@ fn run_players_system(ecs: &mut World) {
                 cmd.buttons &= !playerstate_iw4::buttons::MELEE_CHARGE;
             }
             let commanded_move = cmd.forwardmove != 0 || cmd.rightmove != 0;
-            world.set_anim_command_buttons(*id, cmd.buttons);
-            let linked_brushes: Vec<LinkedBrushCollisionBrush> = world
+            ecs.set_anim_command_buttons(*id, cmd.buttons);
+            let linked_brushes: Vec<LinkedBrushCollisionBrush> = ecs
                 .entity_collision_capabilities()
                 .iter()
                 .flat_map(|c| c.solid_brushes().iter().cloned())
                 .collect();
-            let bodies = alive_body_clips(&world);
-            let glass_damage = world.world_objects().glass_damage_pairs();
+            let bodies = alive_body_clips(&ecs);
+            let glass_damage = ecs.world_objects().glass_damage_pairs();
             let entity_bodies =
-                crate::entity_body::collision_bodies(world.entity_collision_capabilities());
+                crate::entity_body::collision_bodies(ecs.entity_collision_capabilities());
             let dynamics = RootDynamics {
                 glass_damage: &glass_damage,
                 linked: &linked_brushes,
@@ -378,7 +363,7 @@ fn run_players_system(ecs: &mut World) {
             let objects = if content.atlas().is_some_and(|atlas| {
                 matches!(atlas.space, asset_core::world_frame::SceneSpace::Shared(_))
             }) {
-                world.world_objects().clone()
+                ecs.world_objects().clone()
             } else {
                 crate::world_objects::WorldObjectState::default()
             };
@@ -391,11 +376,11 @@ fn run_players_system(ecs: &mut World) {
                 id.0 as u16,
             );
             backend.disabled = ps.ground_entity_num == playerstate_iw4::ENTITYNUM_NONE
-                && world
+                && ecs
                     .client_meta(*id)
                     .is_some_and(|meta| meta.staged_air_clip_disabled);
-            let script = world.player_anim_script();
-            let mantle = world.xanims();
+            let script = ecs.player_anim_script();
+            let mantle = ecs.xanims();
             let crate::bg::player_step::PlayerMoveOutput {
                 walking,
                 linked_bounds,
@@ -411,9 +396,7 @@ fn run_players_system(ecs: &mut World) {
                 landing_animation,
                 fall_damage,
             } = {
-                let ps = world
-                    .player_mut(*id)
-                    .expect("Alive client has a player row");
+                let ps = ecs.player_mut(*id).expect("Alive client has a player row");
                 crate::bg::player_step::player_step(
                     ps,
                     &mut cmd,
@@ -423,12 +406,11 @@ fn run_players_system(ecs: &mut World) {
                     level_time,
                 )
             };
-            world
-                .client_meta_mut(*id)
+            ecs.client_meta_mut(*id)
                 .input_receipt
                 .record(commanded_move, moved_from, moved_to);
             if let Some(atlas) = content.atlas()
-                && let Some(ps) = world.player_mut(*id)
+                && let Some(ps) = ecs.player_mut(*id)
             {
                 let before = ps.origin;
                 if let Some((portal, from_a, exit_world)) = atlas
@@ -459,32 +441,30 @@ fn run_players_system(ecs: &mut World) {
                     );
                 }
             }
-            if reset_torso && let Some(ps) = world.player_mut(*id) {
+            if reset_torso && let Some(ps) = ecs.player_mut(*id) {
                 crate::player_anim_script::reset_stance_torso(ps);
             }
             if let Some(event) = stance_event {
-                crate::combat::apply_player_anim_event(&mut world, *id, event);
+                crate::combat::apply_player_anim_event(ecs, *id, event);
             }
             for (animation, force) in jump_animations.into_iter().flatten() {
                 let event = match animation {
                     movement_iw4::JumpAnimation::Forward => 3,
                     movement_iw4::JumpAnimation::Backward => 4,
                 };
-                crate::combat::apply_player_anim_event_forced(&mut world, *id, event, force);
+                crate::combat::apply_player_anim_event_forced(ecs, *id, event, force);
             }
             if landing_animation {
-                crate::combat::apply_player_anim_event(&mut world, *id, 5);
+                crate::combat::apply_player_anim_event(ecs, *id, 5);
             }
             if fall_damage > 0 {
-                apply_fall_damage(&mut world, tick, *id, fall_damage, moved_to);
+                apply_fall_damage(ecs, tick, *id, fall_damage, moved_to);
             }
             if let Some(movetype) = anim_movetype {
-                let view_facts = world.combat_facts_for(view_w);
-                let primary_facts = world.combat_facts_for(primary);
-                let previous_movetype = world.last_anim_movetype(*id);
-                let ps = world
-                    .player_mut(*id)
-                    .expect("Alive client has a player row");
+                let view_facts = ecs.combat_facts_for(view_w);
+                let primary_facts = ecs.combat_facts_for(primary);
+                let previous_movetype = ecs.last_anim_movetype(*id);
+                let ps = ecs.player_mut(*id).expect("Alive client has a player row");
                 let strafing =
                     crate::player_anim_script::anim_strafing(ps, cmd.forwardmove, cmd.rightmove);
                 let conds = crate::anim_conditions_from_pmove(
@@ -500,49 +480,43 @@ fn run_players_system(ecs: &mut World) {
                     && let Some(selected) =
                         script.apply(ps, movetype, id.0, &conds, force_movement_anim)
                 {
-                    world.set_anim_movement(*id, selected, strafing);
+                    ecs.set_anim_movement(*id, selected, strafing);
                 }
             }
-            world.set_pmove_walking(*id, walking);
-            world.link_player_area(*id, linked_bounds);
+            ecs.set_pmove_walking(*id, walking);
+            ecs.link_player_area(*id, linked_bounds);
 
-            let shots = advance_weapon_command(
-                &mut world,
-                tick,
-                *id,
-                cmd,
-                delta.min(200),
-                command.sequence,
-            );
+            let shots =
+                advance_weapon_command(ecs, tick, *id, cmd, delta.min(200), command.sequence);
 
             for shot in shots {
-                world
-                    .world()
-                    .step_request.as_mut().expect("step_request").accepted_shots
+                ecs.step_request
+                    .as_mut()
+                    .expect("step_request")
+                    .accepted_shots
                     .push(shot);
-                if let Some(run) = world.world().input_program_run.as_mut()
+                if let Some(run) = ecs.input_program_run.as_mut()
                     && let Some(actor) = run.actor_mut(*id)
                 {
                     actor.shots.push(shot);
                 }
-                crate::missile::fire_accepted_shot(&mut world, tick, &shot);
+                crate::missile::fire_accepted_shot(ecs, tick, &shot);
 
-                world.record_collision_history(tick, 0);
-                world.record_entity_collision_history(tick);
-                let scripted = world
-                    .world()
+                ecs.record_collision_history(tick, 0);
+                ecs.record_entity_collision_history(tick);
+                let scripted = ecs
                     .input_program_run
                     .as_ref()
                     .is_some_and(|run| run.actor(*id).is_some());
                 if scripted {
-                    let targets = world
-                        .hitvol_dump(|client| world.player(client).copied())
+                    let targets = ecs
+                        .hitvol_dump()
                         .into_iter()
                         .filter_map(|row| {
                             let client = row.client?;
                             Some(crate::input_program::InputTargetSample {
                                 client,
-                                player: *world.player(client)?,
+                                player: *ecs.player(client)?,
                                 head: row
                                     .head_x
                                     .zip(row.head_y)
@@ -551,7 +525,7 @@ fn run_players_system(ecs: &mut World) {
                             })
                         })
                         .collect();
-                    if let Some(run) = world.world().input_program_run.as_mut()
+                    if let Some(run) = ecs.input_program_run.as_mut()
                         && let Some(actor) = run.actor_mut(*id)
                     {
                         actor
@@ -563,24 +537,24 @@ fn run_players_system(ecs: &mut World) {
                             });
                     }
                 }
-                let emissions = phase_emit(&world.content(), tick, core::slice::from_ref(&shot));
-                let verdict_start = world.shot_collision_verdicts().len();
-                phase_trace(&mut world, tick, &emissions);
-                let verdicts = world.shot_collision_verdicts()[verdict_start..].to_vec();
-                if let Some(run) = world.world().input_program_run.as_mut()
+                let emissions = phase_emit(&ecs.content(), tick, core::slice::from_ref(&shot));
+                let verdict_start = ecs.shot_collision_verdicts().len();
+                phase_trace(ecs, tick, &emissions);
+                let verdicts = ecs.shot_collision_verdicts()[verdict_start..].to_vec();
+                if let Some(run) = ecs.input_program_run.as_mut()
                     && let Some(actor) = run.actor_mut(*id)
                 {
                     actor.shot_verdicts.extend(verdicts);
                 }
             }
-            crate::equipment::phase_offhand(&mut world, tick, &[(*id, cmd)]);
-            world.set_old_cmd(*id, cmd.buttons, cmd.angles);
+            crate::equipment::phase_offhand(ecs, tick, &[(*id, cmd)]);
+            ecs.set_old_cmd(*id, cmd.buttons, cmd.angles);
             let applied = crate::PlayerCommand {
                 command: cmd,
                 ..*command
             };
-            let receipt_player = world.player(*id).copied();
-            if let Some(run) = world.world().input_program_run.as_mut()
+            let receipt_player = ecs.player(*id).copied();
+            if let Some(run) = ecs.input_program_run.as_mut()
                 && let Some(actor) = run.actor_mut(*id)
                 && let Some(player) = receipt_player
             {
@@ -598,23 +572,26 @@ fn run_players_system(ecs: &mut World) {
         }
     }
 
-    *world.old_buttons_mut() = original_buttons;
-    *world.old_cmd_angles_mut() = original_angles;
+    *ecs.old_buttons_mut() = original_buttons;
+    *ecs.old_cmd_angles_mut() = original_angles;
 
-    crate::script::apply_player_links(world.world());
-    restamp_debug_move_look(&mut world, &input.actions);
+    crate::script::apply_player_links(ecs);
+    restamp_debug_move_look(ecs, &input.actions);
 
     if allow_move {
-        phase_stuck_in_client(&mut world);
+        phase_stuck_in_client(ecs);
     }
 
+    drop(input);
     let request = ecs.step_request.as_mut().expect("step_request");
     if allow_move {
-        request.input.cmds = consumed;
+        std::sync::Arc::get_mut(&mut request.input)
+            .expect("step input still borrowed")
+            .cmds = consumed;
     }
 }
 
-fn apply_fall_damage(world: &mut FrameWorld, tick: Tick, id: ClientId, amount: i32, at: [f32; 3]) {
+fn apply_fall_damage(world: &mut World, tick: Tick, id: ClientId, amount: i32, at: [f32; 3]) {
     let hit = crate::script::ScriptHit {
         piece: None,
         target: crate::script::HitTarget::Player(id),
@@ -635,39 +612,36 @@ fn record_collision_state_system(ecs: &mut World) {
     let _span = perf::span_handle!("sim_collision_history", "iw4l.sim").enter();
     let tick = ecs.step_request.as_ref().expect("step_request").tick;
     let msec = ecs.step_request.as_ref().expect("step_request").msec;
-    let mut world = frame_world(ecs);
-    world.enter_kernel_phase(crate::gentity::KernelPhase::RecordCollisionState);
-    world.record_collision_history(tick, msec);
+    ecs.enter_kernel_phase(crate::gentity::KernelPhase::RecordCollisionState);
+    ecs.record_collision_history(tick, msec);
 }
 
 fn run_entity_types_system(ecs: &mut World) {
     let _span = perf::span_handle!("sim_entity_types", "iw4l.sim").enter();
     let tick = ecs.step_request.as_ref().expect("step_request").tick;
     let msec = ecs.step_request.as_ref().expect("step_request").msec;
-    let mut world = frame_world(ecs);
-    let allow_move = world.phase() == MatchPhase::Playing;
-    world.enter_kernel_phase(crate::gentity::KernelPhase::RunEntityTypes);
+    let allow_move = ecs.phase() == MatchPhase::Playing;
+    ecs.enter_kernel_phase(crate::gentity::KernelPhase::RunEntityTypes);
     if allow_move {
-        phase_materialize_entity_dobjs(&mut world);
+        phase_materialize_entity_dobjs(ecs);
 
-        crate::remote_missile::advance(&mut world, tick);
-        crate::entity_run::phase_run_entity_thinks(&mut world, tick);
-        world.world_objects_mut().glass_update(
+        crate::remote_missile::advance(ecs, tick);
+        crate::entity_run::phase_run_entity_thinks(ecs, tick);
+        ecs.world_objects_mut().glass_update(
             i32::try_from(tick.0.saturating_mul(crate::MATCH_TICK_MS)).unwrap_or(i32::MAX),
         );
-        phase_animated_map_models(&mut world, msec);
+        phase_animated_map_models(ecs, msec);
     } else {
-        crate::entity_run::phase_walk_entity_thinks(&mut world);
+        crate::entity_run::phase_walk_entity_thinks(ecs);
     }
 }
 
 fn dispatch_touches_system(ecs: &mut World, tick: Tick, input: &TickInput) {
     let _span = perf::span_handle!("sim_touches", "iw4l.sim").enter();
-    let mut world = frame_world(ecs);
-    let allow_move = world.phase() == MatchPhase::Playing;
-    world.enter_kernel_phase(crate::gentity::KernelPhase::DispatchTouches);
+    let allow_move = ecs.phase() == MatchPhase::Playing;
+    ecs.enter_kernel_phase(crate::gentity::KernelPhase::DispatchTouches);
     if allow_move {
-        crate::item::phase_touch_items(&mut world, tick);
+        crate::item::phase_touch_items(ecs, tick);
     }
     let command_buttons: Vec<_> = input
         .cmds
@@ -684,64 +658,61 @@ fn dispatch_touches_system(ecs: &mut World, tick: Tick, input: &TickInput) {
         .iter()
         .map(|(id, cmd)| (id.0, cmd.buttons))
         .collect();
-    let old: Vec<(u32, u32)> = world
+    let old: Vec<(u32, u32)> = ecs
         .old_buttons_mut()
         .iter()
         .map(|(id, bits)| (id.0, *bits))
         .collect();
     let presses = crate::collect_use_presses(&command_buttons, &old);
-    world.stamp_use_presses(presses.clone());
+    ecs.stamp_use_presses(presses.clone());
     if allow_move {
-        crate::item::phase_use_items(&mut world, tick, &presses, &cmds);
+        crate::item::phase_use_items(ecs, tick, &presses, &cmds);
     }
 }
 
 fn finalize_system(ecs: &mut World, tick: Tick, input: &TickInput) {
-    let mut world = frame_world(ecs);
-    world.enter_kernel_phase(crate::gentity::KernelPhase::Finalize);
+    ecs.enter_kernel_phase(crate::gentity::KernelPhase::Finalize);
     for command in &input.cmds {
         let (id, cmd) = (command.client, command.command);
-        emit_attack_events(&mut world, tick, &[(id, cmd)]);
-        if world.client_meta(id).is_some() {
-            world.set_old_cmd(id, cmd.buttons, cmd.angles);
+        emit_attack_events(ecs, tick, &[(id, cmd)]);
+        if ecs.client_meta(id).is_some() {
+            ecs.set_old_cmd(id, cmd.buttons, cmd.angles);
         }
     }
 
-    let mut old_buttons = std::mem::take(world.old_buttons_mut());
-    old_buttons.retain(|(id, _)| world.client_meta(*id).is_some());
-    *world.old_buttons_mut() = old_buttons;
-    let mut old_angles = std::mem::take(world.old_cmd_angles_mut());
-    old_angles.retain(|(id, _)| world.client_meta(*id).is_some());
-    *world.old_cmd_angles_mut() = old_angles;
+    let mut old_buttons = std::mem::take(ecs.old_buttons_mut());
+    old_buttons.retain(|(id, _)| ecs.client_meta(*id).is_some());
+    *ecs.old_buttons_mut() = old_buttons;
+    let mut old_angles = std::mem::take(ecs.old_cmd_angles_mut());
+    old_angles.retain(|(id, _)| ecs.client_meta(*id).is_some());
+    *ecs.old_cmd_angles_mut() = old_angles;
 
-    harvest_predictable_events(&mut world, tick);
+    harvest_predictable_events(ecs, tick);
     debug_assert!(
-        world.validate_entity_payloads().is_ok(),
+        ecs.validate_entity_payloads().is_ok(),
         "{:?}",
-        world.validate_entity_payloads()
+        ecs.validate_entity_payloads()
     );
 }
 
 fn publish_snapshot_system(ecs: &mut World, tick: Tick) -> TickResult {
-    let mut world = frame_world(ecs);
-    world.enter_kernel_phase(crate::gentity::KernelPhase::PublishSnapshot);
+    ecs.enter_kernel_phase(crate::gentity::KernelPhase::PublishSnapshot);
 
-    emit_player_ticks(&world, tick);
-    phase_materialize_entity_dobjs(&mut world);
-    world.record_entity_collision_history(tick);
-    world.refresh_portal_availability();
-    let snapshot = world.snapshot(tick);
-    emit_snapshot_events(&world, &snapshot);
+    emit_player_ticks(&ecs, tick);
+    phase_materialize_entity_dobjs(ecs);
+    ecs.record_entity_collision_history(tick);
+    ecs.refresh_portal_availability();
+    let snapshot = ecs.snapshot(tick);
+    emit_snapshot_events(&ecs, &snapshot);
 
-    let mut world = frame_world(ecs);
-    let weapon_script_names = world.weapon_script_names();
-    let pending_final_kill = world.take_pending_final_kill();
+    let weapon_script_names = ecs.weapon_script_names();
+    let pending_final_kill = ecs.take_pending_final_kill();
     let mut effects = TickEffects {
-        prints: world.take_pending_prints(),
-        local_sounds: world.take_pending_local_sounds(),
-        player_cards: world.take_pending_player_cards(),
-        script_audio: world.take_pending_script_audio(),
-        objective_updates: world.take_objective_updates(),
+        prints: ecs.take_pending_prints(),
+        local_sounds: ecs.take_pending_local_sounds(),
+        player_cards: ecs.take_pending_player_cards(),
+        script_audio: ecs.take_pending_script_audio(),
+        objective_updates: ecs.take_objective_updates(),
         kicks: Vec::new(),
     };
 
@@ -758,7 +729,8 @@ fn publish_snapshot_system(ecs: &mut World, tick: Tick) -> TickResult {
     let accepted_shots = std::mem::take(&mut request.accepted_shots);
     TickResult {
         accepted_shots,
-        input: std::mem::take(&mut request.input),
+        input: std::sync::Arc::try_unwrap(std::mem::take(&mut request.input))
+            .expect("step input still borrowed"),
         snapshot,
         effects,
         weapon_script_names,
@@ -769,7 +741,7 @@ fn publish_snapshot_system(ecs: &mut World, tick: Tick) -> TickResult {
     }
 }
 
-fn emit_player_ticks(world: &FrameWorld, tick: Tick) {
+fn emit_player_ticks(world: &World, tick: Tick) {
     if !perf::enabled() {
         return;
     }
@@ -846,7 +818,7 @@ fn lifecycle_label(life: ClientLifecycle) -> &'static str {
     }
 }
 
-fn emit_snapshot_events(world: &FrameWorld, snapshot: &Snapshot) {
+fn emit_snapshot_events(world: &World, snapshot: &Snapshot) {
     if !perf::enabled() {
         return;
     }
@@ -885,7 +857,7 @@ fn emit_snapshot_events(world: &FrameWorld, snapshot: &Snapshot) {
     }
 }
 
-fn harvest_predictable_events(world: &mut FrameWorld, _tick: Tick) {
+fn harvest_predictable_events(world: &mut World, _tick: Tick) {
     world.for_each_player_mut(|_, ps| {
         let mut cursor = ps.old_event_sequence;
         consume_player_events(ps, &mut cursor, |_| {});
@@ -894,7 +866,7 @@ fn harvest_predictable_events(world: &mut FrameWorld, _tick: Tick) {
 }
 
 fn emit_attack_events(
-    world: &mut FrameWorld,
+    world: &mut World,
     tick: Tick,
     cmds: &[(ClientId, playerstate_iw4::UserCmd)],
 ) {
@@ -936,16 +908,16 @@ fn action_needs_player_row(action: &ClientAction) -> bool {
     )
 }
 
-fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &ClientAction) -> bool {
+fn apply_action(world: &mut World, tick: Tick, id: ClientId, action: &ClientAction) -> bool {
     match *action {
         ClientAction::CinematicDone { request_id } => {
-            crate::script::host::natives::cinematic::acknowledge(world.world(), id, request_id)
+            crate::script::host::natives::cinematic::acknowledge(world, id, request_id)
         }
         ClientAction::SoundDone { request_id } => {
-            crate::script::host::audio::waits::acknowledge(world.world(), id, request_id)
+            crate::script::host::audio::waits::acknowledge(world, id, request_id)
         }
         ClientAction::InputCommand { command } => {
-            crate::script::host::commands::execute(world.world(), id.0, command)
+            crate::script::host::commands::execute(world, id.0, command)
         }
         ClientAction::JoinMatch => {
             let meta = world.client_meta_mut(id);
@@ -956,7 +928,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
             true
         }
         ClientAction::ChooseDefaultClass { index } => {
-            crate::script::answer_join(world.world(), id.0);
+            crate::script::answer_join(world, id.0);
             choose_bot_class(world, id, index);
 
             true
@@ -964,17 +936,17 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
         ClientAction::MenuResponse { menu, response } => {
             let menu = crate::menu_response_text(&menu);
             let response = crate::menu_response_text(&response);
-            crate::script::note_team_answer(world.world(), id.0, menu);
+            crate::script::note_team_answer(world, id.0, menu);
             if let Some(outcome) = answer_custom_class(world, id, menu, response) {
                 return outcome;
             } else {
-                crate::script::answer_menu(world.world(), id.0, menu, response);
+                crate::script::answer_menu(world, id.0, menu, response);
             }
 
             true
         }
         ClientAction::LeaveMatch => {
-            world.retire_client(id);
+            world.retire_client_immediate(id);
 
             true
         }
@@ -994,7 +966,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
         }
         ClientAction::UseCopycat | ClientAction::SpawnClient => false,
         ClientAction::ActionSlot { slot } => {
-            crate::script::action_slot_command(world.world(), id.0, slot);
+            crate::script::action_slot_command(world, id.0, slot);
 
             true
         }
@@ -1082,7 +1054,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
             true
         }
         ClientAction::SetProfile { profile, .. } => {
-            crate::script::set_profile(world.world(), id.0, profile)
+            crate::script::set_profile(world, id.0, profile)
         }
         ClientAction::GiveKillstreak { name } => {
             if !world.bootstrap_ref().allow_debug_actions
@@ -1093,7 +1065,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
                 return false;
             }
             let name = crate::menu_response_text(&name);
-            crate::script::give_killstreak(world.world(), id.0, name)
+            crate::script::give_killstreak(world, id.0, name)
         }
         ClientAction::ForceDeath => {
             if !world.bootstrap_ref().allow_debug_actions
@@ -1103,7 +1075,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
             {
                 return false;
             }
-            crate::script::force_death(world.world(), tick, id.0);
+            crate::script::force_death(world, tick, id.0);
 
             true
         }
@@ -1112,7 +1084,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
                 return false;
             }
             if phase == MatchPhase::Playing && world.phase() == MatchPhase::Warmup {
-                if crate::script::host::iw4_gametype::force_match_start(world.world(), tick) {
+                if crate::script::host::iw4_gametype::force_match_start(world, tick) {
                     return true;
                 }
                 crate::score::finish_prematch(world);
@@ -1187,7 +1159,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
         }
         ClientAction::EndGracePeriod => {
             world.bootstrap_ref().allow_debug_actions
-                && crate::script::host::iw4_gametype::end_grace_period(world.world())
+                && crate::script::host::iw4_gametype::end_grace_period(world)
         }
         ClientAction::ToggleProjectileFlight => {
             if !world.bootstrap_ref().allow_debug_actions || world.client_meta(id).is_none() {
@@ -1208,7 +1180,7 @@ fn apply_action(world: &mut FrameWorld, tick: Tick, id: ClientId, action: &Clien
     }
 }
 
-fn apply_force_spawn(world: &mut FrameWorld, id: ClientId, pick: crate::SpawnPick) -> bool {
+fn apply_force_spawn(world: &mut World, id: ClientId, pick: crate::SpawnPick) -> bool {
     if world
         .client_meta(id)
         .is_some_and(|m| m.lifecycle == ClientLifecycle::Alive)
@@ -1221,7 +1193,7 @@ fn apply_force_spawn(world: &mut FrameWorld, id: ClientId, pick: crate::SpawnPic
     }
 }
 
-fn apply_spawn_intermission(world: &mut FrameWorld, id: ClientId) -> bool {
+fn apply_spawn_intermission(world: &mut World, id: ClientId) -> bool {
     let Some(meta) = world.client_meta(id) else {
         return false;
     };
@@ -1249,12 +1221,7 @@ fn apply_spawn_intermission(world: &mut FrameWorld, id: ClientId) -> bool {
     true
 }
 
-fn apply_debug_move(
-    world: &mut FrameWorld,
-    id: ClientId,
-    origin: [f32; 3],
-    angles: [f32; 3],
-) -> bool {
+fn apply_debug_move(world: &mut World, id: ClientId, origin: [f32; 3], angles: [f32; 3]) -> bool {
     if !world.bootstrap_ref().allow_debug_actions {
         return false;
     }
@@ -1299,7 +1266,7 @@ fn packed_look_delta(viewangles: [f32; 3]) -> [f32; 3] {
     ]
 }
 
-fn restamp_debug_move_look(world: &mut FrameWorld, actions: &[(ClientId, ClientAction)]) {
+fn restamp_debug_move_look(world: &mut World, actions: &[(ClientId, ClientAction)]) {
     for (id, action) in actions {
         let ClientAction::Move { angles, .. } = *action else {
             continue;
@@ -1321,7 +1288,7 @@ fn restamp_debug_move_look(world: &mut FrameWorld, actions: &[(ClientId, ClientA
     }
 }
 
-fn apply_debug_damage(world: &mut FrameWorld, tick: Tick, id: ClientId, amount: i32) -> bool {
+fn apply_debug_damage(world: &mut World, tick: Tick, id: ClientId, amount: i32) -> bool {
     if !world.bootstrap_ref().allow_debug_actions {
         return false;
     }
@@ -1360,8 +1327,8 @@ fn configuration_change_ammo(
     (first, second, (total - first - second).min(max_ammo.max(0)))
 }
 
-fn apply_configuration_change(world: &mut FrameWorld, id: ClientId, from: u32, to: u32) -> bool {
-    let reject = |_world: &mut FrameWorld, reason: &'static str| {
+fn apply_configuration_change(world: &mut World, id: ClientId, from: u32, to: u32) -> bool {
+    let reject = |_world: &mut World, reason: &'static str| {
         diag::warn!(
             Sim,
             "configuration change: refused client={} reason={}",
@@ -1596,8 +1563,8 @@ fn apply_configuration_change(world: &mut FrameWorld, id: ClientId, from: u32, t
     true
 }
 
-fn apply_give_weapon(world: &mut FrameWorld, id: ClientId, weapon: u32) -> bool {
-    let reject = |_world: &mut FrameWorld, reason: &'static str| {
+fn apply_give_weapon(world: &mut World, id: ClientId, weapon: u32) -> bool {
+    let reject = |_world: &mut World, reason: &'static str| {
         diag::warn!(Sim, "give: refused client={} reason={}", id.0, reason);
         false
     };
@@ -1736,12 +1703,12 @@ fn apply_give_weapon(world: &mut FrameWorld, id: ClientId, weapon: u32) -> bool 
 }
 
 fn apply_give_offhand(
-    world: &mut FrameWorld,
+    world: &mut World,
     id: ClientId,
     weapon: u32,
     facts: &weapon_iw4::WeaponCombatFacts,
 ) -> bool {
-    let reject = |_world: &mut FrameWorld, reason: &'static str| {
+    let reject = |_world: &mut World, reason: &'static str| {
         diag::warn!(Sim, "give: refused client={} reason={}", id.0, reason);
         false
     };
@@ -1796,26 +1763,24 @@ fn apply_give_offhand(
     true
 }
 
-fn choose_bot_class(world: &mut FrameWorld, id: ClientId, index: u8) {
-    let custom_classes = crate::script::bot_custom_classes_allowed(world.world());
+fn choose_bot_class(world: &mut World, id: ClientId, index: u8) {
+    let custom_classes = crate::script::bot_custom_classes_allowed(world);
     let bot_classes = &world.bootstrap_ref().bot_classes;
     let def = (!bot_classes.is_empty() && custom_classes)
         .then(|| bot_classes[index as usize % bot_classes.len()].clone())
         .filter(|def| !def.locked && validate_class_content(world, def).is_ok())
         .filter(|def| {
-            world
-                .world_ref()
-                .persistent_data.temporary_client(id)
+            world.persistent_data.temporary_client(id)
                 || crate::progression::validate_class(world, id, def).is_ok()
         });
     match def {
-        Some(def) => crate::script::choose_class(world.world(), id.0, &def),
-        None => crate::script::choose_default_class(world.world(), id.0, index),
+        Some(def) => crate::script::choose_class(world, id.0, &def),
+        None => crate::script::choose_default_class(world, id.0, index),
     }
 }
 
 fn answer_custom_class(
-    world: &mut FrameWorld,
+    world: &mut World,
     id: ClientId,
     menu: &str,
     response: &str,
@@ -1827,7 +1792,7 @@ fn answer_custom_class(
         .strip_prefix("custom")
         .and_then(|n| n.parse::<u32>().ok())
         .and_then(|n| n.checked_sub(1))?;
-    let Some(def) = crate::script::personal_class(world.world(), id.0, crate::ClassId(slot)) else {
+    let Some(def) = crate::script::personal_class(world, id.0, crate::ClassId(slot)) else {
         return Some(false);
     };
     if validate_class_content(world, &def)
@@ -1836,12 +1801,12 @@ fn answer_custom_class(
     {
         return Some(false);
     }
-    crate::script::choose_class(world.world(), id.0, &def);
+    crate::script::choose_class(world, id.0, &def);
     Some(true)
 }
 
 fn apply_select_class(
-    world: &mut FrameWorld,
+    world: &mut World,
     id: ClientId,
     class_id: crate::ClassId,
     loadout: crate::PersonalClass,
@@ -1869,8 +1834,8 @@ fn apply_select_class(
             false
         }
         Ok(def) => {
-            crate::script::answer_join(world.world(), id.0);
-            crate::script::choose_class(world.world(), id.0, &def);
+            crate::script::answer_join(world, id.0);
+            crate::script::choose_class(world, id.0, &def);
             let meta = world.client_meta_mut(id);
             meta.equipped_class = Some(class_id);
             meta.class_refusal = None;
@@ -1886,7 +1851,7 @@ fn apply_select_class(
 }
 
 fn validate_class_content(
-    world: &FrameWorld,
+    world: &World,
     def: &crate::ClassDef,
 ) -> Result<(), crate::ClassRejectReason> {
     for (slot, perk) in def.perks.iter().copied().enumerate() {
@@ -1984,7 +1949,7 @@ pub(crate) fn log_forced_spawn(
     }
 }
 
-fn alive_body_clips(world: &FrameWorld) -> Vec<PlayerBodyClip> {
+fn alive_body_clips(world: &World) -> Vec<PlayerBodyClip> {
     world
         .client_ids_sorted()
         .into_iter()
@@ -2055,9 +2020,8 @@ pub(crate) fn script_slide(
         mask &= !(entity.contents as u32);
         parent = entity.linked_to.as_ref().map(|link| link.parent);
     }
-    let frame = FrameWorld::from_world(world);
-    let content = frame.content();
-    let linked_brushes: Vec<_> = frame
+    let content = world.content();
+    let linked_brushes: Vec<_> = world
         .entity_collision_capabilities()
         .iter()
         .filter(|row| {
@@ -2067,20 +2031,20 @@ pub(crate) fn script_slide(
         })
         .flat_map(|row| row.solid_brushes().iter().cloned())
         .collect();
-    let model_brushes = frame.model_movement_brushes_where(|row| {
+    let model_brushes = world.model_movement_brushes_where(|row| {
         !row.owner
             .script_model()
             .is_some_and(|model| excluded_models.contains(&model))
     });
-    let mut bodies = alive_body_clips(&frame);
+    let mut bodies = alive_body_clips(&world);
     bodies.retain(|body| !excluded_clients.contains(&body.entnum));
-    let glass_damage = frame.world_objects().glass_damage_pairs();
+    let glass_damage = world.world_objects().glass_damage_pairs();
     let excluded_owners: Vec<_> = excluded_models
         .iter()
         .copied()
         .map(crate::AuthorityModelOwner::ScriptModel)
         .collect();
-    let entity_bodies = crate::entity_body::collision_bodies(frame.entity_collision_capabilities());
+    let entity_bodies = crate::entity_body::collision_bodies(world.entity_collision_capabilities());
     let dynamics = RootDynamics {
         glass_damage: &glass_damage,
         linked: &linked_brushes,
@@ -2091,7 +2055,7 @@ pub(crate) fn script_slide(
     };
     let backend = PlayerCollision::for_scene(
         &content,
-        frame.world_objects(),
+        world.world_objects(),
         origin,
         dynamics,
         &bodies,
@@ -2100,11 +2064,7 @@ pub(crate) fn script_slide(
     slide.advance(origin, &backend, mask)
 }
 
-pub(crate) fn script_mantle(
-    world: &mut FrameWorld,
-    id: ClientId,
-    force: bool,
-) -> Result<bool, String> {
+pub(crate) fn script_mantle(world: &mut World, id: ClientId, force: bool) -> Result<bool, String> {
     let Some(meta) = world.client_meta(id) else {
         return Err("player has disconnected".into());
     };

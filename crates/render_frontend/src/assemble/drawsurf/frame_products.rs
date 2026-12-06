@@ -1,5 +1,12 @@
-use glam::prelude::*;
+use super::lit_draw_method::{
+    MapPrimaryLightTypes, SpotShadowMapLights, SunShadowMapPresent, SunShadowUnmatchedLights,
+};
+use super::retained_list::{FxDrawLane, StaticDrawLane, SunShadowCasterPlan, XModelDrawLane};
+use super::spot_shadow_casters::SpotShadowCasterPlan;
+use super::tess::{smodel::SmodelGpuPlan, world::WorldDrawGpuPlan, xmodel::XModelDrawPlan};
+use crate::prepare::scene::{smodel_geom_cache::LodRampDvar, world::WorldScene};
 use frame::collections::HashMap;
+use glam::prelude::*;
 use std::sync::Arc;
 
 use super::command_context::LightAttenuationBind;
@@ -9,7 +16,7 @@ use super::material_runtime::{
     RuntimeProgramPort, RuntimeProgramRegistry, SurfaceSamplerInputs,
 };
 use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
-use super::setup::TechType;
+use super::TechType;
 use render_frame::PackedFrontendLists;
 pub use render_frame::{
     FrameProduct, FrameProductKind, FrameProductStatus, FrameProductsSnapshot, MissingProductCause,
@@ -75,7 +82,11 @@ pub struct ProbeCensusRuntime {
 }
 
 impl ProbeCensusRuntime {
-    pub fn update(&mut self, frame_state: &frame::FrameState, frontend: &crate::RenderFrontendState) {
+    pub fn update(
+        &mut self,
+        frame_state: &frame::FrameState,
+        frontend: &crate::RenderFrontendState,
+    ) {
         if !product_log_enabled() || !frame_state.in_match() {
             return;
         }
@@ -1232,16 +1243,6 @@ pub(crate) struct StaticSunCasters {
     visibility_counts: [usize; 4],
 }
 
-pub fn bake_static_sun_shadow_casters(frontend: &mut crate::RenderFrontendState) {
-    let mut casters = std::mem::take(&mut frontend.sun_shadow_caster_plan);
-    let mut staged = std::mem::take(&mut frontend.static_sun_casters);
-    let mut sun_staging = std::mem::take(&mut frontend.sun_shadow_staging);
-    bake_static_sun_shadow_casters_into(frontend, &mut casters, &mut staged, &mut sun_staging);
-    frontend.sun_shadow_caster_plan = casters;
-    frontend.static_sun_casters = staged;
-    frontend.sun_shadow_staging = sun_staging;
-}
-
 pub(crate) fn bake_static_sun_shadow_casters_into(
     frontend: &crate::RenderFrontendState,
     casters: &mut super::SunShadowCasterPlan,
@@ -1395,19 +1396,28 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
     }
 }
 
-pub fn bake_sun_shadow_casters(frontend: &mut crate::RenderFrontendState) {
-    let inputs = &frontend.frame_assembly_inputs;
-    let generation = &frontend.material_generation;
-    let frame = &frontend.material_frame_inputs;
-    let xmodel_plan = Some(&frontend.xmodel_draw_plan);
-    let staged = &mut frontend.static_sun_casters;
-    let casters = &mut frontend.sun_shadow_caster_plan;
-    let present = &mut frontend.sun_shadow_map_present;
+fn bake_sun_shadow_casters(
+    frame_assembly_inputs: &FrameAssemblyInputs,
+    material_generation: &MaterialGeneration,
+    sun_shadow: &Option<super::SunShadowForcedFrame>,
+    portal: &Option<render_frame::PortalView>,
+    xmodel_draw_plan: &XModelDrawPlan,
+    static_sun_casters: &mut StaticSunCasters,
+    sun_shadow_caster_plan: &mut SunShadowCasterPlan,
+    sun_shadow_map_present: &mut SunShadowMapPresent,
+) {
+    let inputs = frame_assembly_inputs;
+    let generation = material_generation;
+
+    let xmodel_plan = Some(xmodel_draw_plan);
+    let staged = static_sun_casters;
+    let casters = sun_shadow_caster_plan;
+    let present = sun_shadow_map_present;
     present.0 = false;
     let Some([mut near, mut far]) = staged.partitions.take() else {
         return;
     };
-    let Some(sun_frame) = frame.sun_shadow else {
+    let Some(sun_frame) = *sun_shadow else {
         return;
     };
     let planes0 = sun_frame.partitions[0].clip_planes;
@@ -1423,9 +1433,9 @@ pub fn bake_sun_shadow_casters(frontend: &mut crate::RenderFrontendState) {
         xmodel_plan,
         &generation.catalog,
         [planes0.as_slice(), planes1.as_slice()],
-        frame.portal.as_ref(),
+        portal.as_ref(),
     );
-    if let Some(portal) = frame.portal.as_ref() {
+    if let Some(portal) = portal.as_ref() {
         ordered0.retain(|item| portal.camera_sun_caster(&item.kind));
         ordered1.retain(|item| portal.camera_sun_caster(&item.kind));
     }
@@ -1502,23 +1512,35 @@ pub fn bake_sun_shadow_casters(frontend: &mut crate::RenderFrontendState) {
     present.0 = !casters.items.is_empty();
 }
 
-pub fn execute_sun_product(frontend: &mut crate::RenderFrontendState) {
-    let inputs = &frontend.frame_assembly_inputs;
-    let generation = &frontend.material_generation;
-    let frame = &frontend.material_frame_inputs;
-    let retained = &frontend.static_draw_lane;
-    let lights = &frontend.map_primary_light_types;
-    let world_plan = frontend.world_draw_gpu_plan.as_ref();
-    let xmodel_plan = &frontend.xmodel_draw_plan;
-    let smodel_plan = frontend.smodel_gpu_plan.as_ref();
-    let present = &frontend.sun_shadow_map_present;
-    let casters = &mut frontend.sun_shadow_caster_plan;
+fn execute_sun_product(
+    frame_assembly_inputs: &FrameAssemblyInputs,
+    material_generation: &MaterialGeneration,
+    sun_shadow: &Option<super::SunShadowForcedFrame>,
+    static_draw_lane: &StaticDrawLane,
+    map_primary_light_types: &MapPrimaryLightTypes,
+    world_draw_gpu_plan: &Option<WorldDrawGpuPlan>,
+    xmodel_draw_plan: &XModelDrawPlan,
+    smodel_gpu_plan: &Option<SmodelGpuPlan>,
+    sun_shadow_map_present: &SunShadowMapPresent,
+    sun_shadow_caster_plan: &mut SunShadowCasterPlan,
+    sun_product: &mut SunProduct,
+) {
+    let inputs = frame_assembly_inputs;
+    let generation = material_generation;
+
+    let retained = static_draw_lane;
+    let lights = map_primary_light_types;
+    let world_plan = world_draw_gpu_plan.as_ref();
+    let xmodel_plan = xmodel_draw_plan;
+    let smodel_plan = smodel_gpu_plan.as_ref();
+    let present = sun_shadow_map_present;
+    let casters = sun_shadow_caster_plan;
     let SunProduct {
         product,
         persist,
         last_stamp,
         last_packed,
-    } = &mut frontend.sun_product;
+    } = sun_product;
     product.begin_fill(SUN_MISSING);
     persist.prepare(inputs.catalog_generation);
     if !present.0 {
@@ -1527,8 +1549,7 @@ pub fn execute_sun_product(frontend: &mut crate::RenderFrontendState) {
     let light_types = lights.types.as_slice();
     let (_, _, _, _, world_run_surfs) = retained.draws();
 
-    let (Some(_), Some(world_plan), Some(smodel_plan)) =
-        (frame.sun_shadow, world_plan, smodel_plan)
+    let (Some(_), Some(world_plan), Some(smodel_plan)) = (*sun_shadow, world_plan, smodel_plan)
     else {
         return;
     };
@@ -1537,7 +1558,7 @@ pub fn execute_sun_product(frontend: &mut crate::RenderFrontendState) {
     }
     let xmodel_ranges = xmodel_plan.range_rows();
     let world_ranges = world_plan.surface_ranges();
-    let world_verts = world_plan.decoded_vertices().len() as u32;
+    let world_verts = world_plan.world_vertex_count;
     let smodel_ranges = smodel_plan.surface_ranges();
     let xmodel_topology = xmodel_plan.topology_revision;
 
@@ -1590,7 +1611,7 @@ pub fn execute_sun_product(frontend: &mut crate::RenderFrontendState) {
             frame::workers::compute_map(vec![&draws[..near_n], &draws[near_n..]], |draws| {
                 let packed_draws = draws
                     .iter()
-                    .map(crate::assemble::pack::PackDraw::from)
+                    .map(crate::assemble::PackDraw::from)
                     .collect::<Vec<_>>();
                 crate::pack_sun_shadow_frontend(
                     &packed_draws,
@@ -1609,29 +1630,40 @@ pub fn execute_sun_product(frontend: &mut crate::RenderFrontendState) {
     *last_stamp = Some(stamp);
 }
 
-pub fn bake_spot_shadow_casters(
-    frontend: &mut crate::RenderFrontendState,
+fn bake_spot_shadow_casters(
+    frame_assembly_inputs: &FrameAssemblyInputs,
+    material_generation: &MaterialGeneration,
+    static_draw_lane: &StaticDrawLane,
+    world_draw_gpu_plan: &Option<WorldDrawGpuPlan>,
+    xmodel_draw_plan: &XModelDrawPlan,
+    smodel_gpu_plan: &Option<SmodelGpuPlan>,
+    lod_ramp_dvar: &LodRampDvar,
+    spot_shadow_caster_plan: &mut SpotShadowCasterPlan,
+    spot_shadow_map_lights: &mut SpotShadowMapLights,
+    portal: &Option<render_frame::PortalView>,
+    spot_receivers: &mut Vec<Option<render_frame::SpotShadowReceiver>>,
+    world_scene: &Option<WorldScene>,
     scene_state: &render_scene::RenderSceneState,
 ) {
-    let inputs = &frontend.frame_assembly_inputs;
-    let generation = &frontend.material_generation;
-    let retained = &frontend.static_draw_lane;
-    let world_plan = frontend.world_draw_gpu_plan.as_ref();
-    let xmodel_plan = Some(&frontend.xmodel_draw_plan);
-    let smodel_plan = frontend.smodel_gpu_plan.as_ref();
-    let lod_ramp = &frontend.lod_ramp_dvar;
+    let inputs = frame_assembly_inputs;
+    let generation = material_generation;
+    let retained = static_draw_lane;
+    let world_plan = world_draw_gpu_plan.as_ref();
+    let xmodel_plan = Some(xmodel_draw_plan);
+    let smodel_plan = smodel_gpu_plan.as_ref();
+    let lod_ramp = lod_ramp_dvar;
     let spot_occ = &scene_state.spot_shadow_occupancy;
     let host_gfx = Some(&scene_state.host_gfx_scene);
     let prepared = Some(&scene_state.prepared_scene_view);
     let sm_enable = &scene_state.sm_enable;
     let sm_sun_enable = &scene_state.sm_sun_enable;
-    let spot_casters = &mut frontend.spot_shadow_caster_plan;
-    let spot_lights = &mut frontend.spot_shadow_map_lights;
-    let mat_frame = &mut frontend.material_frame_inputs;
-    let Some(world) = frontend.world_scene.as_ref() else {
+    let spot_casters = spot_shadow_caster_plan;
+    let spot_lights = spot_shadow_map_lights;
+
+    let Some(world) = world_scene.as_ref() else {
         spot_casters.clear_frame();
         spot_lights.0.clear();
-        mat_frame.spot_receivers.clear();
+        spot_receivers.clear();
         return;
     };
     let (retained_items, _, _, _, world_run_surfs) = retained.draws();
@@ -1646,34 +1678,39 @@ pub fn bake_spot_shadow_casters(
         retained_items,
         world_run_surfs,
         world_plan.map(|p| p.surface_ranges()).unwrap_or(&[]),
-        world_plan
-            .map(|p| p.decoded_vertices().len() as u32)
-            .unwrap_or(0),
+        world_plan.map(|p| p.world_vertex_count).unwrap_or(0),
         smodel_plan.map(|p| p.surface_ranges()).unwrap_or(&[]),
         smodel_plan,
         lod_ramp.args(),
         inputs.frame_id as u32,
         sm_enable.enabled,
         sm_sun_enable.enabled,
-        mat_frame.portal.as_ref(),
+        portal.as_ref(),
     );
     spot_lights.0 = spot_casters.shadowed_light_indices();
-    mat_frame.spot_receivers = spot_casters.receivers_by_light_index();
+    *spot_receivers = spot_casters.receivers_by_light_index();
 }
 
-pub fn execute_spot_product(frontend: &mut crate::RenderFrontendState) {
-    let inputs = &frontend.frame_assembly_inputs;
-    let generation = &frontend.material_generation;
-    let retained = &frontend.static_draw_lane;
-    let lights = &frontend.map_primary_light_types;
-    let spot_casters = &mut frontend.spot_shadow_caster_plan;
+fn execute_spot_product(
+    frame_assembly_inputs: &FrameAssemblyInputs,
+    material_generation: &MaterialGeneration,
+    static_draw_lane: &StaticDrawLane,
+    map_primary_light_types: &MapPrimaryLightTypes,
+    spot_shadow_caster_plan: &mut SpotShadowCasterPlan,
+    spot_product: &mut SpotProduct,
+) {
+    let inputs = frame_assembly_inputs;
+    let generation = material_generation;
+    let retained = static_draw_lane;
+    let lights = map_primary_light_types;
+    let spot_casters = spot_shadow_caster_plan;
     let SpotProduct {
         product,
         persist,
         last_stamp,
         last_pack_id,
         last_packed,
-    } = &mut frontend.spot_product;
+    } = spot_product;
     product.begin_fill(SPOT_MISSING);
     persist.prepare(inputs.catalog_generation);
     let spot_ready = spot_casters.packed.iter().any(|packed| !packed.is_empty());
@@ -1717,25 +1754,37 @@ pub fn execute_spot_product(frontend: &mut crate::RenderFrontendState) {
     *last_stamp = Some(stamp);
 }
 
-pub fn execute_camera_products(
-    frontend: &mut crate::RenderFrontendState,
+fn execute_camera_products(
+    frame_assembly_inputs: &FrameAssemblyInputs,
+    static_draw_lane: &StaticDrawLane,
+    xmodel_draw_lane: &XModelDrawLane,
+    fx_draw_lane: &FxDrawLane,
+    colour_draw_method: &ColourDrawMethod,
+    distortion_settings: &DistortionSettings,
+    material_generation: &MaterialGeneration,
+    map_primary_light_types: &MapPrimaryLightTypes,
+    world_scene: &Option<WorldScene>,
+    sun_shadow_map_present: bool,
+    sun_shadow_unmatched_lights: &SunShadowUnmatchedLights,
+    spot_shadow_map_lights: &SpotShadowMapLights,
+    render_frame_products: &RenderFrameProducts,
+    camera_products: &mut CameraProducts,
     scene_state: &render_scene::RenderSceneState,
 ) {
     let _post_execute = perf::span!("post_execute", "iw4l.render");
-    let inputs = &frontend.frame_assembly_inputs;
-    let retained = &frontend.static_draw_lane;
-    let xmodel_lane = &frontend.xmodel_draw_lane;
-    let fx_lane = &frontend.fx_draw_lane;
-    let draw_method = &frontend.colour_draw_method;
-    let distortion_settings = &frontend.distortion_settings;
-    let generation = &frontend.material_generation;
-    let lights = &frontend.map_primary_light_types;
-    let scene = frontend.world_scene.as_ref();
+    let inputs = frame_assembly_inputs;
+    let retained = static_draw_lane;
+    let xmodel_lane = xmodel_draw_lane;
+    let fx_lane = fx_draw_lane;
+    let draw_method = colour_draw_method;
+    let generation = material_generation;
+    let lights = map_primary_light_types;
+    let scene = world_scene.as_ref();
     let gfx = Some(&scene_state.host_gfx_scene);
-    let sun_present = &frontend.sun_shadow_map_present;
-    let sun_unmatched = &frontend.sun_shadow_unmatched_lights;
-    let spot_lights = &frontend.spot_shadow_map_lights;
-    let published = &frontend.render_frame_products;
+
+    let sun_unmatched = sun_shadow_unmatched_lights;
+    let spot_lights = spot_shadow_map_lights;
+    let published = render_frame_products;
     let (_, static_colour, static_emissive, static_distortion, world_run_surfs) = retained.draws();
     let sort_key_distortion = scene
         .and_then(|scene| scene.cull.as_ref())
@@ -1743,7 +1792,7 @@ pub fn execute_camera_products(
     let map_types = lights.types.as_slice();
     let light_types_owned = super::dlight_receivers::combined_light_types(map_types, inputs);
     let sun_receivers = super::SunShadowReceivers {
-        present: sun_present.0,
+        present: sun_shadow_map_present,
         unmatched: *sun_unmatched,
     };
     let light_types = map_types;
@@ -1773,7 +1822,7 @@ pub fn execute_camera_products(
         emissive_persist,
         light_persist,
         last_fill,
-    } = &mut frontend.camera_products;
+    } = camera_products;
     let payload_hold =
         last_fill.is_some_and(|prev| prev.composition_eq(stamp) && prev.payload_eq(stamp));
     if payload_hold
@@ -2145,4 +2194,107 @@ pub fn publish_frame_products(
                 .len(),
         );
     perf::counter!("draws", "iw4l.render", draws as f64);
+}
+
+/// The camera's receiver policy needs the baked sun-presence flag, but
+/// does not depend on the sun product itself.
+pub fn execute_frame_products(
+    frontend: &mut crate::RenderFrontendState,
+    scene_state: &render_scene::RenderSceneState,
+) {
+    let (sun_ready, camera_sun) = std::sync::mpsc::sync_channel(1);
+    frame::workers::compute_pool().in_place_scope(|scope| {
+        let frame_assembly_inputs = &frontend.frame_assembly_inputs;
+        let material_generation = &frontend.material_generation;
+        let material_frame_inputs_sun_shadow = &frontend.material_frame_inputs.sun_shadow;
+        let material_frame_inputs_portal = &frontend.material_frame_inputs.portal;
+        let xmodel_draw_plan = &frontend.xmodel_draw_plan;
+        let static_sun_casters = &mut frontend.static_sun_casters;
+        let sun_shadow_caster_plan = &mut frontend.sun_shadow_caster_plan;
+        let sun_shadow_map_present = &mut frontend.sun_shadow_map_present;
+        let static_draw_lane = &frontend.static_draw_lane;
+        let map_primary_light_types = &frontend.map_primary_light_types;
+        let world_draw_gpu_plan = &frontend.world_draw_gpu_plan;
+        let smodel_gpu_plan = &frontend.smodel_gpu_plan;
+        let sun_product = &mut frontend.sun_product;
+        let sun_ready = sun_ready;
+        scope.spawn(move |_| {
+            let _s = perf::span!("assemble_sun_shadow", "iw4l.render");
+            bake_sun_shadow_casters(
+                frame_assembly_inputs,
+                material_generation,
+                material_frame_inputs_sun_shadow,
+                material_frame_inputs_portal,
+                xmodel_draw_plan,
+                static_sun_casters,
+                sun_shadow_caster_plan,
+                sun_shadow_map_present,
+            );
+            // Publish only the receiver flag; the sun product stays exclusively
+            // borrowed by this task until the scope joins.
+            sun_ready
+                .send(sun_shadow_map_present.0)
+                .expect("camera receiver");
+            execute_sun_product(
+                frame_assembly_inputs,
+                material_generation,
+                material_frame_inputs_sun_shadow,
+                static_draw_lane,
+                map_primary_light_types,
+                world_draw_gpu_plan,
+                xmodel_draw_plan,
+                smodel_gpu_plan,
+                &*sun_shadow_map_present,
+                sun_shadow_caster_plan,
+                sun_product,
+            );
+        });
+        {
+            let _s = perf::span!("assemble_spot_shadow", "iw4l.render");
+            bake_spot_shadow_casters(
+                &frontend.frame_assembly_inputs,
+                &frontend.material_generation,
+                &frontend.static_draw_lane,
+                &frontend.world_draw_gpu_plan,
+                &frontend.xmodel_draw_plan,
+                &frontend.smodel_gpu_plan,
+                &frontend.lod_ramp_dvar,
+                &mut frontend.spot_shadow_caster_plan,
+                &mut frontend.spot_shadow_map_lights,
+                &frontend.material_frame_inputs.portal,
+                &mut frontend.material_frame_inputs.spot_receivers,
+                &frontend.world_scene,
+                scene_state,
+            );
+        }
+        scope.spawn(|_| {
+            let _s = perf::span!("assemble_spot_shadow", "iw4l.render");
+            execute_spot_product(
+                &frontend.frame_assembly_inputs,
+                &frontend.material_generation,
+                &frontend.static_draw_lane,
+                &frontend.map_primary_light_types,
+                &mut frontend.spot_shadow_caster_plan,
+                &mut frontend.spot_product,
+            );
+        });
+        let sun_present = camera_sun.recv().expect("sun caster bake");
+        execute_camera_products(
+            &frontend.frame_assembly_inputs,
+            &frontend.static_draw_lane,
+            &frontend.xmodel_draw_lane,
+            &frontend.fx_draw_lane,
+            &frontend.colour_draw_method,
+            &frontend.distortion_settings,
+            &frontend.material_generation,
+            &frontend.map_primary_light_types,
+            &frontend.world_scene,
+            sun_present,
+            &frontend.sun_shadow_unmatched_lights,
+            &frontend.spot_shadow_map_lights,
+            &frontend.render_frame_products,
+            &mut frontend.camera_products,
+            scene_state,
+        );
+    });
 }

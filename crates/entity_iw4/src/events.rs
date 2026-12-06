@@ -202,13 +202,6 @@ impl EntityEventKind {
         }
     }
 
-    pub fn taxonomy_name(self) -> Option<&'static str> {
-        Self::TAXONOMY
-            .iter()
-            .find(|fact| fact.event.0 == self.0)
-            .map(|fact| fact.name)
-    }
-
     pub const fn is_landing_pain(self) -> bool {
         self.0 >= Self::LANDING_PAIN_FIRST.0 && self.0 <= Self::LANDING_PAIN_LAST.0
     }

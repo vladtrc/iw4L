@@ -1,8 +1,8 @@
+use crate::SimWorld;
 use crate::bullet_collision::AuthorityDObjState;
-use crate::frame::FrameWorld;
 
 pub(crate) fn bind(
-    frame: &FrameWorld,
+    frame: &SimWorld,
     weapon: u32,
     variant: u8,
 ) -> Result<AuthorityDObjState, String> {
@@ -58,7 +58,7 @@ pub(crate) fn bind(
 }
 
 pub(crate) fn initial_mask(
-    frame: &FrameWorld,
+    frame: &SimWorld,
     weapon: u32,
     variant: u8,
 ) -> [u32; anim_iw4::PartBits::WORDS] {

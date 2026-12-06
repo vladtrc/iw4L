@@ -7,7 +7,7 @@ use super::as_u32;
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
 use crate::drawsurf::gpu_prepare::{ConstantPackRefusal, PassConstantBuffers};
 use crate::drawsurf::gpu_resources::padded_upload_len;
-use runtime_contracts::collections::HashMap;
+use frame::collections::HashMap;
 use render_material::{
     ExecutablePassView, PackedCodeConstantLane, PackedCodeConstants, PortId, RuntimeShaderStage,
 };

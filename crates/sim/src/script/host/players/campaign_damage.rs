@@ -68,8 +68,7 @@ pub(super) fn store_field(
     name: &str,
     value: &Value,
 ) -> Result<bool, String> {
-    if world.round_script.profile != asset_core::RuntimeProfile::Campaign
-        || !FIELDS.contains(&name)
+    if world.round_script.profile != asset_core::RuntimeProfile::Campaign || !FIELDS.contains(&name)
     {
         return Ok(false);
     }
@@ -93,14 +92,14 @@ pub(super) fn store_field(
 pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Namespace::Method, "painvisionon", |world, receiver, _| {
         let client = super::super::natives::player::player(world, receiver)?;
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(ClientId(client)) {
+        if let Some(ps) = world.player_mut(ClientId(client)) {
             ps.other_flags |= playerstate_iw4::other_flags::PAIN_VISION;
         }
         Ok(Value::Undefined)
     });
     registry.register(Namespace::Method, "painvisionoff", |world, receiver, _| {
         let client = super::super::natives::player::player(world, receiver)?;
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(ClientId(client)) {
+        if let Some(ps) = world.player_mut(ClientId(client)) {
             ps.other_flags &= !playerstate_iw4::other_flags::PAIN_VISION;
         }
         Ok(Value::Undefined)
@@ -112,7 +111,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let client = super::super::natives::player::player(world, receiver)?;
             let on = super::super::args::int(args, 0)? != 0;
             world
-                .round_script.players
+                .round_script
+                .players
                 .get_mut(&client)
                 .unwrap()
                 .campaign_damage
@@ -127,7 +127,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let client = super::super::natives::player::player(world, receiver)?;
             let on = super::super::args::int(args, 0)? != 0;
             world
-                .round_script.players
+                .round_script
+                .players
                 .get_mut(&client)
                 .unwrap()
                 .campaign_damage
@@ -140,7 +141,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "enableinvulnerability",
         |world, receiver, _| {
             let client = super::super::natives::player::player(world, receiver)?;
-            if let Some(ps) = FrameWorld::from_world(world).player_mut(ClientId(client)) {
+            if let Some(ps) = world.player_mut(ClientId(client)) {
                 ps.other_flags |= 1;
             }
             Ok(Value::Undefined)
@@ -151,7 +152,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "disableinvulnerability",
         |world, receiver, _| {
             let client = super::super::natives::player::player(world, receiver)?;
-            if let Some(ps) = FrameWorld::from_world(world).player_mut(ClientId(client)) {
+            if let Some(ps) = world.player_mut(ClientId(client)) {
                 ps.other_flags &= !1;
             }
             Ok(Value::Undefined)
@@ -161,7 +162,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
 
 fn dvar(world: &World, name: &str, default: f32) -> f32 {
     world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get(name)
         .and_then(|value| value.parse().ok())
         .unwrap_or(default)
@@ -191,7 +193,7 @@ pub(crate) fn apply(
     {
         return false;
     }
-    let Some(ps) = FrameWorld::from_world(world).player(hit.victim).copied() else {
+    let Some(ps) = world.player(hit.victim).copied() else {
         return false;
     };
     if ps.other_flags & 1 != 0 || ps.pm_type >= playerstate_iw4::PM_TYPE_DEAD {
@@ -218,9 +220,7 @@ pub(crate) fn apply(
         };
     }
     if let Value::Object(attacker) = attacker
-        && world
-            .round_script.player_client(attacker)
-            .is_some()
+        && world.round_script.player_client(attacker).is_some()
     {
         amount = (amount as f32 * dvar(world, "g_friendlyfiredamagescale", 1.0)) as i32;
     }
@@ -241,7 +241,7 @@ pub(crate) fn apply(
         .min(60);
     if hit.direction_present && hit.flags & 4 == 0 && ps.e_flags & 0xc00 == 0 && knockback != 0 {
         let scale = (knockback as f32 * dvar(world, "g_knockback", 1000.0)) / 250.0;
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(hit.victim) {
+        if let Some(ps) = world.player_mut(hit.victim) {
             for (velocity, dir) in ps.velocity.iter_mut().zip(direction) {
                 *velocity += scale * dir;
             }
@@ -262,7 +262,7 @@ pub(crate) fn apply(
             }
         }
     }
-    if crate::script_player::god_mode(&FrameWorld::from_world(world), hit.victim) {
+    if crate::script_player::god_mode(&world, hit.victim) {
         return true;
     }
     state.blood = state.blood.wrapping_add(amount);
@@ -323,7 +323,8 @@ pub(crate) fn apply(
         health = 1;
     }
     world
-        .round_script.players
+        .round_script
+        .players
         .get_mut(&hit.victim.0)
         .unwrap()
         .campaign_damage = state;
@@ -335,7 +336,7 @@ pub(crate) fn apply(
     } else {
         flinch_time
     };
-    if let Some(ps) = FrameWorld::from_world(world).player_mut(hit.victim) {
+    if let Some(ps) = world.player_mut(hit.victim) {
         ps.health = health;
         movement_iw4::update_damage_timer(ps, amount, hit.direction_present.then_some(hit.dir));
         ps.damage_timer = flinch_time;
@@ -344,10 +345,7 @@ pub(crate) fn apply(
     let weapon = if hit.weapon == 0 {
         Value::Undefined
     } else {
-        Value::string(&crate::script_player::weapon_name(
-            &FrameWorld::from_world(world),
-            hit.weapon,
-        ))
+        Value::string(&crate::script_player::weapon_name(&world, hit.weapon))
     };
     let args = vec![
         Value::Int(amount),
@@ -371,17 +369,8 @@ pub(crate) fn apply(
     }
     raise(world, Value::Object(object), "damage", args);
     crate::script::runtime::deliver_external(world, now);
-    if FrameWorld::from_world(world)
-        .player(hit.victim)
-        .is_some_and(|ps| ps.health <= 0)
-    {
-        crate::script_player::kill(
-            &mut FrameWorld::from_world(world),
-            tick,
-            hit.victim,
-            hit.attacker,
-            hit.commit,
-        );
+    if world.player(hit.victim).is_some_and(|ps| ps.health <= 0) {
+        crate::script_player::kill(world, tick, hit.victim, hit.attacker, hit.commit);
         raise(
             world,
             Value::Object(object),
@@ -397,14 +386,10 @@ pub(crate) fn feedback(world: &mut World) {
     if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
         return;
     }
-    let clients: Vec<_> = world
-        .round_script.players
-        .keys()
-        .copied()
-        .collect();
+    let clients: Vec<_> = world.round_script.players.keys().copied().collect();
     for client in clients {
         let id = ClientId(client);
-        let Some(ps) = FrameWorld::from_world(world).player(id).copied() else {
+        let Some(ps) = world.player(id).copied() else {
             continue;
         };
         if ps.pm_type >= playerstate_iw4::PM_TYPE_DEAD {
@@ -418,7 +403,7 @@ pub(crate) fn feedback(world: &mut World) {
         };
         let feedback =
             (state.blood > 0 && ps.max_health > 0).then_some((count, state.from_world, state.from));
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
+        if let Some(ps) = world.player_mut(id) {
             ps.damage_count = 0;
             if let Some((count, from_world, direction)) = feedback {
                 ps.aim_spread_scale = (ps.aim_spread_scale + count as f32).min(255.0);

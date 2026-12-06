@@ -73,6 +73,17 @@ impl PreparedPayload {
         }
     }
 
+    pub(super) fn metadata(&self, wrap: WrapRecipe) -> Arc<TextureData> {
+        Arc::new(match &self.data {
+            PayloadData::Mips(state) => {
+                mip_metadata(&state.lock().unwrap_or_else(|p| p.into_inner()).mips, wrap)
+            }
+            PayloadData::Cubemap { size, .. } => {
+                cubemap_metadata(*size, wrap.use_srgb_reads && !wrap.force_linear)
+            }
+        })
+    }
+
     pub(super) fn bytes(&self) -> u64 {
         match &self.data {
             PayloadData::Mips(state) => {
@@ -248,6 +259,12 @@ pub(super) fn texture_format(storage: MipStorage, linear: bool) -> TextureFormat
 }
 
 pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> TextureData {
+    let mut image = mip_metadata(mips, wrap);
+    image.data = Some(data);
+    image
+}
+
+fn mip_metadata(mips: &DecodedMips, wrap: WrapRecipe) -> TextureData {
     let format = texture_format(mips.layout().storage, wrap.linear());
     let levels = mips.layout().levels;
     let mut image = TextureData::new_uninit(
@@ -261,7 +278,6 @@ pub(super) fn wrap_mips(mips: &DecodedMips, data: Vec<u8>, wrap: WrapRecipe) -> 
         false,
     );
     image.texture_descriptor.mip_level_count = levels;
-    image.data = Some(data);
     image.sampler = Some(sampler_from_iw4(
         wrap.sampler_state,
         levels,
@@ -275,14 +291,19 @@ pub(super) fn pack_material_cubemap(size: u32, faces: &CubemapFaces, srgb: bool)
     for face in faces {
         pixels.extend_from_slice(face);
     }
-    let mut image = TextureData::new(
+    let mut image = cubemap_metadata(size, srgb);
+    image.data = Some(pixels);
+    image
+}
+
+fn cubemap_metadata(size: u32, srgb: bool) -> TextureData {
+    let mut image = TextureData::new_uninit(
         Extent3d {
             width: size,
             height: size,
             depth_or_array_layers: 6,
         },
         TextureDimension::D2,
-        pixels,
         if srgb {
             TextureFormat::Rgba8UnormSrgb
         } else {

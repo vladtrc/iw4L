@@ -20,20 +20,20 @@ pub(crate) fn approve_map_load(frame: &mut FrameState, session: &mut crate::Sess
         .collect();
     let role = frame.role;
     let dvars = &frame.ui_menu_dvars;
-    let server_families = frame.asset_families.as_ref().map(|value| &value.value);
+    let server_families = frame.asset_families.as_ref();
     let mut failures = Vec::new();
     for request in &approved {
-        match assets::resolve_map_load(request, identity, *role, dvars, server_families) {
+        match assets::resolve_map_load(request, identity, role, dvars, server_families) {
             Ok(candidate) => {
                 session.load_runtime.request = Some(candidate);
             }
             Err(error) => {
-                failures.push(MapLoadFailed::wrap(error));
+                failures.push(error);
             }
         }
     }
     for failed in failures {
-        frame.map_load_failed.write(failed);
+        frame.map_load_failed.push(failed);
     }
 }
 
@@ -72,14 +72,14 @@ impl LoadTaskRuntime {
             return;
         };
         if let Some(error) = request.zone_ff.as_ref().err() {
-            let failed = MapLoadFailed::wrap(frame::MapLoadFailedValue {
+            let failed = frame::MapLoadFailed {
                 match_key: request.match_key,
                 zone: request.zone.clone(),
                 error: error.clone(),
-            });
+            };
             session.load_runtime.request = None;
             session.load_runtime.clear_walk();
-            frame.map_load_failed.write(failed);
+            frame.map_load_failed.push(failed);
             return;
         }
         let profile = request.profile;
@@ -104,6 +104,27 @@ impl LoadTaskRuntime {
         session.merged_map = merged.clone();
         let task = assets::spawn_load(async move {
             let sound_path = zone_ff.clone();
+            let expected_profile = profile.unwrap_or_else(|| {
+                if zone.starts_with("mp_") || zone.contains(":mp_") {
+                    asset_core::RuntimeProfile::Multiplayer
+                } else {
+                    asset_core::RuntimeProfile::Campaign
+                }
+            });
+            let sound_task = match (&games, &sound_path) {
+                (Some(games), Ok(path)) => {
+                    let (games, path, families) = (games.clone(), path.clone(), families.clone());
+                    Some(assets::spawn_load(async move {
+                        asset_audio::gather_sound_sources_for_profile(
+                            &games,
+                            &path,
+                            expected_profile,
+                            |ns| families.enabled(ns.as_str()),
+                        )
+                    }))
+                }
+                _ => None,
+            };
             match diag::tag_future(
                 diag::AllocTag::MapAssets,
                 load_prepared_match_with_atlas(
@@ -131,20 +152,25 @@ impl LoadTaskRuntime {
                         return Ok(None);
                     }
                     let atlas = atlas.map_err(|error| {
-                        MapLoadFailed::wrap(frame::MapLoadFailedValue {
+                        frame::MapLoadFailed {
                             match_key,
                             zone: zone.clone(),
                             error,
-                        })
+                        }
                     })?;
                     prepared.sound = Some(match (games, sound_path) {
                         (Some(games), Ok(path)) => {
-                            let sources = asset_audio::gather_sound_sources_for_profile(
-                                &games,
-                                &path,
-                                prepared.profile,
-                                |ns| families.enabled(ns.as_str()),
-                            );
+                            let sources = if prepared.profile == expected_profile {
+                                sound_task.expect("sound gather task").await
+                            } else {
+                                drop(sound_task);
+                                asset_audio::gather_sound_sources_for_profile(
+                                    &games,
+                                    &path,
+                                    prepared.profile,
+                                    |ns| families.enabled(ns.as_str()),
+                                )
+                            };
                             let map = prepared
                                 .sound
                                 .take()
@@ -186,11 +212,11 @@ impl LoadTaskRuntime {
                 }
                 MatchLoadOutcome::Canceled => Ok(None),
                 MatchLoadOutcome::Refused(error) => {
-                    Err(MapLoadFailed::wrap(frame::MapLoadFailedValue {
+                    Err(frame::MapLoadFailed {
                         match_key,
                         zone,
                         error,
-                    }))
+                    })
                 }
             }
         });
@@ -233,7 +259,7 @@ impl LoadTaskRuntime {
             Ok(ready) => ready,
             Err(error) => {
                 session.load_runtime.clear_walk();
-                frame.map_load_failed.write(error);
+                frame.map_load_failed.push(error);
                 return;
             }
         };
@@ -286,9 +312,9 @@ fn walk_panic_failure(task: &MatchLoadTask, panic: &(dyn std::any::Any + Send)) 
         "match load: walk `{}` panicked: {message} — reported as a failed map load",
         task.zone
     );
-    MapLoadFailed::wrap(frame::MapLoadFailedValue {
+    frame::MapLoadFailed {
         match_key: task.match_key,
         zone: task.zone.clone(),
         error: format!("The load stopped on an internal error: {message}"),
-    })
+    }
 }

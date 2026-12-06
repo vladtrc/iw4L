@@ -308,12 +308,11 @@ fn capture_player_animation(
     sources
 }
 
-fn capture_sounds(
-    path: &Path,
-    load: &ext_t6_fastfile::ZoneLoad,
+fn prepare_sound_capture<'a>(
+    path: &'a Path,
+    load: &'a ext_t6_fastfile::ZoneLoad,
     claim: Option<asset_audio::ZoneSoundCapture>,
-    content: &mut T6Content,
-) {
+) -> impl FnOnce(&mut T6Content) + 'a {
     let mut names = std::collections::BTreeSet::new();
     for asset in &load.assets {
         let Some(weapon) = ext_t6_fastfile::weapon::WeaponView::new(load, asset) else {
@@ -326,7 +325,6 @@ fn capture_sounds(
             );
         }
     }
-    names.extend(content.note_sounds.iter().cloned());
     names.extend(
         crate::weapons::weapon_t6::T6_EQUIPMENT_SOUNDS
             .iter()
@@ -335,16 +333,18 @@ fn capture_sounds(
     let (banks, mut report) = crate::sound::t6_sound_banks(path);
     let foley = foley_zone(path, &mut report);
     let code = sound_zone(&path.with_file_name("code_post_gfx_mp.ff"), &mut report);
-    let loads: Vec<&ext_t6_fastfile::ZoneLoad> =
-        std::iter::once(load).chain(&foley).chain(&code).collect();
-    names.extend(
-        crate::sound::t6_sound_names(&loads)
-            .into_iter()
-            .filter(|name| name.starts_with("mus_") || name.starts_with("uin_")),
-    );
-    let (catalog, filled, gaps) =
-        crate::sound::capture_t6_sounds(path, &loads, &banks, names.iter().map(String::as_str));
-    report.push(format!(
+    move |content| {
+        names.extend(content.note_sounds.iter().cloned());
+        let loads: Vec<&ext_t6_fastfile::ZoneLoad> =
+            std::iter::once(load).chain(&foley).chain(&code).collect();
+        names.extend(
+            crate::sound::t6_sound_names(&loads)
+                .into_iter()
+                .filter(|name| name.starts_with("mus_") || name.starts_with("uin_")),
+        );
+        let (catalog, filled, gaps) =
+            crate::sound::capture_t6_sounds(path, &loads, &banks, names.iter().map(String::as_str));
+        report.push(format!(
         "t6 sounds: {} of {} weapon aliases read (+{} secondary layers, {} audio assets) from {} sound banks; {} gaps",
         filled.iter().filter(|name| names.contains(*name)).count(),
         names.len(),
@@ -353,18 +353,19 @@ fn capture_sounds(
         banks.len(),
         gaps.len()
     ));
-    report.extend(gaps.into_iter().take(32));
-    if let Some(mut capture) = claim {
-        capture
-            .native_mut::<crate::sound::policy::T6SoundCapture>()
-            .expect("T6 sound capture")
-            .catalog = Some(catalog);
-        capture.deposit(Ok(()));
-    } else {
-        report.push("t6 sounds: common_mp sound source already claimed".to_owned());
+        report.extend(gaps.into_iter().take(32));
+        if let Some(mut capture) = claim {
+            capture
+                .native_mut::<crate::sound::policy::T6SoundCapture>()
+                .expect("T6 sound capture")
+                .catalog = Some(catalog);
+            capture.deposit(Ok(()));
+        } else {
+            report.push("t6 sounds: common_mp sound source already claimed".to_owned());
+        }
+        content.sound_names = filled.into_iter().collect();
+        content.report.extend(report);
     }
-    content.sound_names = filled.into_iter().collect();
-    content.report.extend(report);
 }
 
 fn patch_zone(common: &Path, report: &mut Vec<String>) -> Option<ext_t6_fastfile::ZoneLoad> {
@@ -533,7 +534,45 @@ fn t6_sampler_state(state: u8) -> u8 {
     (state & !0b111) | filter.min(FILTER_LINEAR)
 }
 
-type DecodedTextures = BTreeMap<String, Arc<TextureData>>;
+/// CAC needs to validate that native textures exist and can be decoded, not
+/// retain their pixel storage. The same decoder supplies that evidence.
+#[derive(Default)]
+struct DecodedTextures {
+    rows: BTreeMap<String, Arc<TextureData>>,
+    metadata_only: bool,
+}
+
+impl std::ops::Deref for DecodedTextures {
+    type Target = BTreeMap<String, Arc<TextureData>>;
+    fn deref(&self) -> &Self::Target {
+        &self.rows
+    }
+}
+
+impl std::ops::DerefMut for DecodedTextures {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.rows
+    }
+}
+
+impl DecodedTextures {
+    fn new() -> Self {
+        Self::default()
+    }
+
+    fn decode(
+        &self,
+        load: &ext_t6_fastfile::ZoneLoad,
+        image: &ext_t6_fastfile::LoadedAsset,
+        ipaks: &[crate::zone::ipak::IPak],
+    ) -> Result<TextureData, String> {
+        let mut texture = decode_map_image(load, image, ipaks)?;
+        if self.metadata_only {
+            texture.data = None;
+        }
+        Ok(texture)
+    }
+}
 
 fn decode_ptr(raw: u32) -> Option<ext_t6_fastfile::Ptr> {
     (raw != 0 && raw < 0xFFFF_FFFE).then(|| ext_t6_fastfile::Ptr {
@@ -832,7 +871,7 @@ impl T6MaterialHeader<'_> {
             let texels = match decoded.get(&image_name) {
                 Some(texels) => texels.clone(),
                 None => {
-                    let texels = decode_map_image(image_load, image, ipaks);
+                    let texels = decoded.decode(image_load, image, ipaks);
                     match texels {
                         Ok(texels) => {
                             let texels = Arc::new(texels);
@@ -1229,6 +1268,7 @@ fn capture_content(
     load: &ext_t6_fastfile::ZoneLoad,
     others: &[ext_t6_fastfile::ZoneLoad],
     ipaks: &[crate::zone::ipak::IPak],
+    shell_only: bool,
 ) -> T6Content {
     use ext_t6_fastfile::weapon::{WeaponView, def};
     let mut content = T6Content {
@@ -1306,26 +1346,33 @@ fn capture_content(
             }
         }
     }
-    for allies in ["seals", "fbi", "isa"] {
-        for axis in ["pla", "pmc", "cd"] {
-            for name in crate::presentation::teams::objective_visuals(Some(allies), Some(axis))
-                .model_names()
-            {
-                if models.contains_key(name) {
-                    wanted.entry(name.to_owned()).or_insert((false, false));
+    if !shell_only {
+        for allies in ["seals", "fbi", "isa"] {
+            for axis in ["pla", "pmc", "cd"] {
+                for name in crate::presentation::teams::objective_visuals(Some(allies), Some(axis))
+                    .model_names()
+                {
+                    if models.contains_key(name) {
+                        wanted.entry(name.to_owned()).or_insert((false, false));
+                    }
                 }
             }
         }
     }
     if !wanted.is_empty() {
         wanted.insert(HANDS_MODEL.to_owned(), (true, true));
-        if let Some(knife) = melee_weapon(load).map(|melee| melee.knife) {
+        if !shell_only && let Some(knife) = melee_weapon(load).map(|melee| melee.knife) {
             wanted.entry(knife).or_insert((true, false));
         }
     }
-    content.melee = melee_weapon(load);
+    if !shell_only {
+        content.melee = melee_weapon(load);
+    }
     let (mut failed, mut decoded, mut missing) = (0usize, 0usize, 0usize);
-    let mut native_textures = DecodedTextures::new();
+    let mut native_textures = DecodedTextures {
+        metadata_only: shell_only,
+        ..Default::default()
+    };
     let wanted: Vec<_> = wanted.into_iter().collect();
     let jobs: Vec<_> = wanted
         .iter()
@@ -1449,8 +1496,10 @@ fn capture_content(
         content.materials.len(),
         ipaks.len()
     ));
-    content.impact_fx = capture_impact_table(&zones);
-    capture_effects(&zones, ipaks, &mut content);
+    if !shell_only {
+        content.impact_fx = capture_impact_table(&zones);
+        capture_effects(&zones, ipaks, &mut content);
+    }
     content
 }
 
@@ -2730,6 +2779,107 @@ impl ZoneLane for T6Lane {
         }
     }
 
+    fn load_shell_zone(
+        &self,
+        path: &Path,
+        image: &ZoneImage,
+        progress: &LoadProgress,
+        startup: bool,
+        material_seed: asset_material::MaterialCatalog,
+    ) -> assets::ShellZoneCapture {
+        if startup {
+            return assets::ShellZoneCapture {
+                material_population: material_seed,
+                ..Default::default()
+            };
+        }
+        let mut report = vec![format!("shell CAC (T6): {}", path.display())];
+        let schema = match schema() {
+            Ok(schema) => schema,
+            Err(error) => {
+                report.push(error);
+                return assets::ShellZoneCapture {
+                    material_population: material_seed,
+                    report,
+                    ..Default::default()
+                };
+            }
+        };
+        let stage = progress.begin_scoped(StageId::CommonAssets, "t6_walk", None);
+        let (load, walked) = ext_t6_fastfile::load_zone(schema, &image.bytes, |_, _| true);
+        stage.done();
+        if let Err(error) = walked {
+            report.push(format!(
+                "common_mp T6 walk: stopped after {} assets — {error:?}",
+                load.assets.len()
+            ));
+        }
+        let mut catalog = asset_game::WeaponCatalog::default();
+        catalog.set_capture_ns(crate::ID);
+        let mut seen = 0;
+        for asset in &load.assets {
+            if asset.ty != ext_t6_fastfile::AssetType::Weapon {
+                continue;
+            }
+            seen += 1;
+            if let Some(view) = ext_t6_fastfile::weapon::WeaponView::new(&load, asset) {
+                catalog.capture_t6(view);
+            }
+        }
+        let captured = catalog.len();
+        let content_stage = progress.begin_scoped(StageId::CommonAssets, "t6_content", None);
+        let ((patch, patch_report), ((ipaks, ipak_report), (hands, hands_report))) = rayon::join(
+            || {
+                let mut r = Vec::new();
+                let z = patch_zone(path, &mut r);
+                (z, r)
+            },
+            || {
+                rayon::join(
+                    || {
+                        let mut r = Vec::new();
+                        let p = open_ipaks(path, &mut r);
+                        (p, r)
+                    },
+                    || {
+                        let mut r = Vec::new();
+                        let h = hands_zone(path, &mut r);
+                        (h, r)
+                    },
+                )
+            },
+        );
+        report.extend(patch_report);
+        report.extend(ipak_report);
+        report.extend(hands_report);
+        let others: Vec<_> = patch.into_iter().chain(hands).collect();
+        let icon_loads: Vec<_> = others.iter().chain(std::iter::once(&load)).collect();
+        let (content, (icons, icon_report)) = rayon::join(
+            || capture_content(path, &load, &others, &ipaks, true),
+            || {
+                let mut r = Vec::new();
+                let icons = capture_weapon_icons(path, &icon_loads, &ipaks, &mut r);
+                (icons, r)
+            },
+        );
+        report.extend(icon_report);
+        content_stage.done();
+        report.extend(content.report.iter().cloned());
+        let weapons = catalog.into_build();
+        report.push(format!(
+            "common_mp T6: walked {} assets; weapons {seen} seen, {captured} with an IW4 stand-in",
+            load.assets.len()
+        ));
+        assets::ShellZoneCapture {
+            ui_images: icons,
+            weapons,
+            material_population: material_seed,
+            report,
+            preparation: Some(Box::new(common_compile::T6ShellCompiler { content })),
+            ..Default::default()
+        }
+    }
+
     fn load_common(
         &self,
         path: &Path,
@@ -2806,12 +2956,34 @@ impl ZoneLane for T6Lane {
         let icon_loads: Vec<_> = others.iter().chain(std::iter::once(&load)).collect();
         let ((content, player_anim_sources, anim_report), (icons, icon_report)) = rayon::join(
             || {
-                let mut r = Vec::new();
-                let mut content = capture_content(path, &load, &others, &ipaks);
-                capture_xanims(&load, &others, &mut content);
-                let player_anim_sources =
-                    capture_player_animation(&load, &others, &mut content.xanims, &mut r);
-                capture_sounds(path, &load, sound_claim, &mut content);
+                let (mut content, (animation, player_anim_sources, r)) = rayon::join(
+                    || capture_content(path, &load, &others, &ipaks, false),
+                    || {
+                        let ((mut animation, player_anim_sources, r), finish_sounds) = rayon::join(
+                            || {
+                                let mut animation = T6Content::default();
+                                let mut r = Vec::new();
+                                capture_xanims(&load, &others, &mut animation);
+                                let player_anim_sources = capture_player_animation(
+                                    &load,
+                                    &others,
+                                    &mut animation.xanims,
+                                    &mut r,
+                                );
+                                (animation, player_anim_sources, r)
+                            },
+                            || prepare_sound_capture(path, &load, sound_claim),
+                        );
+                        // The exact alias set includes notetrack sounds from
+                        // animation capture; finish only after those are known.
+                        finish_sounds(&mut animation);
+                        (animation, player_anim_sources, r)
+                    },
+                );
+                content.xanims = animation.xanims;
+                content.note_sounds = animation.note_sounds;
+                content.sound_names = animation.sound_names;
+                content.report.extend(animation.report);
                 (content, player_anim_sources, r)
             },
             || {

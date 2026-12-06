@@ -1,7 +1,6 @@
 use super::{args::arg, natives::engine::entity_id};
-use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, Value};
 use crate::SimWorld as World;
+use crate::script::{Namespace, NativeRegistry, Value};
 
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Event {
@@ -107,9 +106,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let owner = entity_id(world, receiver)?;
             let event = Event::parse(arg(args, 0)?)?;
-            world
-                .round_script.ai_event_listeners
-                .add(owner, event)?;
+            world.round_script.ai_event_listeners.add(owner, event)?;
             Ok(Value::Undefined)
         },
     );
@@ -119,9 +116,7 @@ pub(super) fn register(registry: &mut NativeRegistry) {
         |world, receiver, args| {
             let owner = entity_id(world, receiver)?;
             let event = args.first().map(Event::parse).transpose()?;
-            world
-                .round_script.ai_event_listeners
-                .remove(owner, event);
+            world.round_script.ai_event_listeners.remove(owner, event);
             Ok(Value::Undefined)
         },
     );
@@ -162,7 +157,8 @@ fn radius(world: &mut World, event: Event, owner: u64, source: Option<u64>) -> f
     let (suffix, normal, occupied) = event.distance();
     let key = format!("ai_{}eventdist{suffix}", if busy { "busy" } else { "" });
     world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get(&key)
         .and_then(|v| v.parse().ok())
         .unwrap_or(if busy { occupied } else { normal })
@@ -234,23 +230,21 @@ fn line(world: &mut World, event: Event, source: u64, start: [f32; 3], end: [f32
             )
         };
         let midpoint = if let Some(client) = player {
-            FrameWorld::from_world(world)
-                .player(crate::ClientId(client))
-                .map_or([0.; 3], |ps| {
-                    [
-                        0.,
-                        0.,
-                        if ps.pm_flags & 1 != 0 {
-                            15.
-                        } else if ps.pm_flags & 2 != 0 {
-                            25.
-                        } else {
-                            35.
-                        },
-                    ]
-                })
+            world.player(crate::ClientId(client)).map_or([0.; 3], |ps| {
+                [
+                    0.,
+                    0.,
+                    if ps.pm_flags & 1 != 0 {
+                        15.
+                    } else if ps.pm_flags & 2 != 0 {
+                        25.
+                    } else {
+                        35.
+                    },
+                ]
+            })
         } else {
-            FrameWorld::from_world(world)
+            world
                 .script_mover_by_number(number)
                 .map_or([0.; 3], |m| m.box_mid)
         };
@@ -272,12 +266,7 @@ pub(crate) fn bullet(
     silenced: bool,
     initial: bool,
 ) {
-    let Some(team) = world
-        .round_script
-        .sentients
-        .get(&shooter)
-        .map(|s| s.team)
-    else {
+    let Some(team) = world.round_script.sentients.get(&shooter).map(|s| s.team) else {
         return;
     };
     let enemies = 0x1e & !(1 << team);
@@ -302,7 +291,8 @@ pub(crate) fn bullet(
         start
     };
     let friendly = world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get("ai_friendlysuppression")
         .is_none_or(|v| v != "0");
     line(

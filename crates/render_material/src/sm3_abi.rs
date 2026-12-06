@@ -4,7 +4,7 @@ use asset_iw4::vertex_decl as vd;
 
 use crate::argument::RuntimeArgumentBinding;
 use crate::sm3::{Sm3InstructionBody, Sm3ProgramIr, Sm3Register, Sm3RegisterFile};
-use crate::stage::RuntimeShaderStage;
+use crate::RuntimeShaderStage;
 use crate::vertex_decl::RuntimeVertexDecl;
 
 const DCL_USAGE_MASK: u32 = 0x0000_000f;
@@ -115,24 +115,6 @@ pub fn format_vertex_semantic(semantic: Semantic) -> String {
         vd::D3DDECLUSAGE_TEXCOORD => format!("TEXCOORD{index}"),
         vd::D3DDECLUSAGE_COLOR => format!("COLOR{index}"),
         other => format!("{other}:{index}"),
-    }
-}
-
-impl PassProgramAbi {
-    pub fn missing_element_semantics(&self) -> Vec<Semantic> {
-        self.vertex_inputs
-            .iter()
-            .filter(|binding| binding.attribute.is_none())
-            .map(|binding| binding.semantic)
-            .collect()
-    }
-
-    pub fn missing_element_census(&self) -> String {
-        self.missing_element_semantics()
-            .into_iter()
-            .map(format_vertex_semantic)
-            .collect::<Vec<_>>()
-            .join(",")
     }
 }
 

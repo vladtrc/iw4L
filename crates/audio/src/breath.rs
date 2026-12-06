@@ -1,5 +1,5 @@
 use asset_core::FamilyId;
-use frame::{EventJournal, FrameState};
+use frame::FrameState;
 use net::NetState;
 use playerstate_iw4::{breath_hold_time_ms, weap_flags};
 
@@ -103,7 +103,7 @@ pub(crate) fn update(
     if audio.breath_audio.holding && !holding && !changed {
         audio.breath_sources.source = None;
         for alias in [cues.inhale, cues.heartbeat] {
-            audio.alias_commands.write(AliasCommand::Stop {
+            audio.alias_commands.push(AliasCommand::Stop {
                 namespace: ns,
                 alias: alias.to_owned(),
                 snd_ent: Some(crate::SND_ENT_LOCAL),
@@ -115,13 +115,13 @@ pub(crate) fn update(
             } else {
                 cues.exhale
             };
-            audio.alias_commands.write(AliasCommand::Play(sound(ns, alias)));
+            audio.alias_commands.push(AliasCommand::Play(sound(ns, alias)));
         }
     }
     if holding && (!audio.breath_audio.holding || changed) {
         audio
             .alias_commands
-            .write(AliasCommand::Play(sound(ns, cues.inhale)));
+            .push(AliasCommand::Play(sound(ns, cues.inhale)));
         audio.breath_audio.heartbeat_at = ps.map_or(0, |p| p.command_time).saturating_add(1000);
     }
     if holding
@@ -174,7 +174,7 @@ pub(crate) fn update(
         } else {
             audio
                 .alias_commands
-                .write(AliasCommand::Play(sound(ns, cues.heartbeat)));
+                .push(AliasCommand::Play(sound(ns, cues.heartbeat)));
             audio.breath_audio.heartbeat_at = ps.command_time.saturating_add(1000);
         }
     }
@@ -184,7 +184,7 @@ pub(crate) fn update(
 }
 
 fn stop_aliases(
-    play: &mut EventJournal<AliasCommand>,
+    play: &mut Vec<AliasCommand>,
     selection: Option<(FamilyId, asset_game::BreathCuePolicy)>,
     client: Option<u32>,
 ) {
@@ -192,7 +192,7 @@ fn stop_aliases(
         return;
     };
     for alias in cues.aliases() {
-        play.write(AliasCommand::Stop {
+        play.push(AliasCommand::Stop {
             namespace,
             alias: alias.to_owned(),
             snd_ent: client,

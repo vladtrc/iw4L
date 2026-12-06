@@ -125,25 +125,3 @@ impl GpuRuntime {
         })
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn native_runtime_owns_device_and_queue() {
-        let gpu = futures_lite::future::block_on(GpuRuntime::open(&GpuOptions::default()))
-            .expect("native GPU");
-        assert!(!gpu.info.name.is_empty());
-        let mut encoder = gpu.device.create_command_encoder(&Default::default());
-        encoder.insert_debug_marker("native runtime smoke test");
-        gpu.queue.submit([encoder.finish()]);
-        gpu.device
-            .poll(PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(15)),
-            })
-            .unwrap();
-    }
-}

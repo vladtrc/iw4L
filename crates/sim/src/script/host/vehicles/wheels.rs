@@ -34,7 +34,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
 
 pub(super) fn update(world: &mut World, id: u64) {
     let Some(motion) = world
-        .round_script.vehicles
+        .round_script
+        .vehicles
         .get(&id)
         .and_then(|vehicle| vehicle.motion)
     else {
@@ -47,7 +48,8 @@ pub(super) fn update(world: &mut World, id: u64) {
     // batch instead of rebuilding every script entity's collision per wheel.
     super::super::presence::settle_collision(world);
     let exclude = world
-        .round_script.entities
+        .round_script
+        .entities
         .get(&id)
         .and_then(|entity| entity.presence)
         .map(crate::AuthorityModelOwner::ScriptModel);
@@ -76,7 +78,7 @@ pub(super) fn update(world: &mut World, id: u64) {
         };
         let start = std::array::from_fn(|i| hub[i] + direction[i] * above);
         let end = std::array::from_fn(|i| hub[i] - direction[i] * below);
-        let hit = crate::frame::FrameWorld::from_world(world).trace_world_except(
+        let hit = world.trace_world_except(
             start,
             end,
             if motion.physics_enabled {

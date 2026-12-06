@@ -40,17 +40,6 @@ impl Deref for NativeAdapter {
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct NativeAdapterInfo(pub wgpu::AdapterInfo);
-
-impl Deref for NativeAdapterInfo {
-    type Target = wgpu::AdapterInfo;
-
-    fn deref(&self) -> &Self::Target {
-        &self.0
-    }
-}
-
 #[derive(Clone)]
 pub struct NativeGpuHandles {
     pub adapter: NativeAdapter,
@@ -65,5 +54,11 @@ impl From<&gpu_core::device::GpuRuntime> for NativeGpuHandles {
             device: NativeDevice(gpu.device.clone()),
             queue: NativeQueue(gpu.queue.clone()),
         }
+    }
+}
+
+impl NativeGpuHandles {
+    pub fn from_runtime(gpu: &gpu_core::device::GpuRuntime) -> Self {
+        Self::from(gpu)
     }
 }

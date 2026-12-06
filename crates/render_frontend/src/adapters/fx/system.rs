@@ -4,10 +4,8 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use asset_game::{FxDefinitions, OwnedFxVisual, lookup_fx_color_image};
-use glam::prelude::*;
 use dpvs_iw4::pack_mark_mesh_draw_surf;
 use entity_iw4::{is_left_hand_fire_event, is_weapon_fire_last_shot_event};
-use frame::ViewSubject;
 use fx::{
     FxMsec, FxSparkCloudInstance, FxSpriteInstance, FxSystemHost, MarkReceiverEnable, PlayResult,
     axis_from_hit_normal,
@@ -17,6 +15,7 @@ use fx_iw4::{
     glass_shatter_fx_fallback, glass_shatter_fx_name, laser_post_light_allows, tail_anchor_origin,
     tail_sprite_axes, tail_sprite_full_extent,
 };
+use glam::prelude::*;
 use net::{PlayerDrawGate, WeaponFirePing};
 
 use render_fx::{
@@ -49,7 +48,7 @@ use crate::{
         MaterialGeneration, tan_half_fov_from_clip,
     },
     prepare::scene::{
-        model_lighting_atlas::WorldModelLightingAtlas,
+        WorldModelLightingAtlas,
         model_lighting_cache::{
             ModelLightingOwner, ModelLightingRequest, ModelLightingRequests,
             WorldModelLightingCache,
@@ -346,7 +345,7 @@ pub(crate) fn tick_fx_non_dependent_update(
         } else {
             glass_break_alias(ev.cause)
         };
-        aliases.write(audio::AliasCommand::Play(audio::PlayAlias {
+        aliases.push(audio::AliasCommand::Play(audio::PlayAlias {
             event: None,
             namespace: asset_core::FamilyId::IW4,
             alias: alias.to_owned(),
@@ -459,7 +458,11 @@ pub(crate) fn tick_fx_remaining_update(
         return;
     };
     let _fx_update = perf::span!("fx_update", "iw4l.fx");
-    let clip_world = net.client_collision.0.has_world_clip().then_some(&net.client_collision.0);
+    let clip_world = net
+        .client_collision
+        .0
+        .has_world_clip()
+        .then_some(&net.client_collision.0);
     let dobj_poses = &anim.host_dobj_pose_frame;
     fx.host_fx_system
         .0
@@ -545,13 +548,15 @@ pub(crate) fn generate_fx_transaction(
         fx_world.as_ref().map(|s| s as &dyn FxScene),
     );
     let scene_view = &scene.prepared_scene_view;
-    let frustum_planes = scene_view.frustum_planes.to_vec();
+    let frustum_plane_count = scene_view.frustum_planes.len();
+    let mut frustum_planes = [[0.0; 4]; 6];
+    frustum_planes[..frustum_plane_count].copy_from_slice(&scene_view.frustum_planes);
     let (out, verts_gaps) = build_fx_verts(
         &mut fx.host_fx_system.0,
         &catalog.0,
         FxDrawCull {
             elem_draw: fx.mark_dvars.fx_cull_elem_draw,
-            planes: &frustum_planes,
+            planes: &frustum_planes[..frustum_plane_count],
         },
         cam_tf.translation.to_array(),
     );
@@ -578,6 +583,7 @@ pub(crate) fn generate_fx_transaction(
             tracers: std::mem::take(&mut fx.tracer_world),
             cam_tf,
             frustum_planes,
+            frustum_plane_count,
             clip_from_world: Some(scene_view.clip_from_world.to_cols_array()),
             tan_half_fov: Some(tan_half_fov_from_clip(scene_view.clip_from_view)),
             world_present: frontend.world_scene.as_ref().is_some_and(|s| s.spawned),
@@ -656,6 +662,7 @@ fn commit_fx_transaction(
         tracers,
         cam_tf,
         frustum_planes,
+        frustum_plane_count,
         clip_from_world,
         tan_half_fov,
         world_present,
@@ -669,7 +676,7 @@ fn commit_fx_transaction(
     let mut zero_half = 0u32;
 
     fill_mark_mesh_plan(&mut host.0, mark_mesh, mark_plan, runtime);
-    let planes = frustum_planes.as_slice();
+    let planes = &frustum_planes[..frustum_plane_count];
     env.fill_model_plan(
         &out.models,
         world_scene,
@@ -1155,10 +1162,10 @@ impl FxPresentEnv<'_> {
             return;
         };
         let scene_atlas = scene.and_then(|world| {
-            Some(WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue {
+            Some(WorldModelLightingAtlas {
                 image: world.model_lighting_image.clone()?,
                 dims: world.model_lighting_dims?,
-            }))
+            })
         });
         let Some(_) = atlas.or(scene_atlas.as_ref()) else {
             plan.skipped_no_lighting = plan.generated;
@@ -1683,7 +1690,7 @@ fn spark_elem_asset_id(
 
 fn fill_mark_mesh_plan(
     host: &mut FxSystemHost,
-    mesh: Option<fx::GfxMarkMesh>,
+    mesh: Option<Arc<fx::GfxMarkMesh>>,
     plan: &mut GfxMarkMeshPlan,
     runtime: &MaterialGeneration,
 ) {
@@ -1700,7 +1707,7 @@ fn fill_mark_mesh_plan(
         plan.publish_share();
         return;
     };
-    plan.vertices = Arc::new(mesh.packed);
+    plan.vertices = Arc::clone(&mesh.packed);
     Arc::make_mut(&mut plan.indices).reserve(mesh.indices.len());
     let mut skip_why = None;
 
@@ -1876,28 +1883,28 @@ fn runtime_material_for_bind<'a>(
 fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
     let spin = Quat::from_rotation_z(sprite.rotation_rad);
     if sprite.elem_type == 0 {
-        LocalPose(frame::pose::LocalPoseValue {
+        frame::pose::LocalPose {
             translation: Vec3::from_array(sprite.origin),
             rotation: cam.rotation * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        })
+        }
     } else if sprite.elem_type == 2 {
         let origin = tail_anchor_origin(sprite.origin, sprite.vel_dir, sprite.size1);
         let cam_o = cam.translation.to_array();
         let Some(axes) = tail_sprite_axes(sprite.vel_dir, cam_o, origin) else {
-            return LocalPose(frame::pose::LocalPoseValue {
+            return frame::pose::LocalPose {
                 translation: Vec3::from_array(origin),
                 rotation: cam.rotation,
                 scale: Vec3::ZERO,
-            });
+            };
         };
 
         let right = Vec3::from_array(axes[0]).normalize_or_zero();
         let up = Vec3::from_array(axes[1]).normalize_or_zero();
         let forward = Vec3::from_array(axes[2]).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        LocalPose(frame::pose::LocalPoseValue {
+        frame::pose::LocalPose {
             translation: Vec3::from_array(origin),
             rotation: Quat::from_mat3(&mat) * spin,
             scale: Vec3::new(
@@ -1905,18 +1912,18 @@ fn sprite_transform(sprite: &FxSpriteInstance, cam: &LocalPose) -> LocalPose {
                 tail_sprite_full_extent(sprite.size1),
                 1.0,
             ),
-        })
+        }
     } else {
         let right = Vec3::from_array(sprite.axis[1]).normalize_or_zero();
         let up = Vec3::from_array(sprite.axis[2]).normalize_or_zero();
         let forward = right.cross(up).normalize_or_zero();
         let mat = Mat3::from_cols(right, up, forward);
-        LocalPose(frame::pose::LocalPoseValue {
+        frame::pose::LocalPose {
             translation: Vec3::from_array(sprite.origin),
             rotation: Quat::from_mat3(&mat) * spin,
 
             scale: Vec3::new(sprite.size0 * 2.0, sprite.size0 * 2.0, 1.0),
-        })
+        }
     }
 }
 
@@ -1949,11 +1956,11 @@ pub fn on_weapon_fire(
     {
         demand.insert(entnum);
     }
-    frontend.weapon_fire_fx.write(WeaponFireFx(*fire));
+    frontend.weapon_fire_fx.push(WeaponFireFx(*fire));
     let eyes = match *view {
-        ViewSubject(frame::ViewSubjectValue::Seat {
+        frame::ViewSubject::Seat {
             focus: Some(focus), ..
-        }) => i32::try_from(focus).unwrap_or(0),
+        } => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let player = if view.in_killcam() {
@@ -1986,7 +1993,7 @@ pub fn on_weapon_fire(
             )
             .is_some()
     {
-        audio.flame_fires.write(audio::FlameFire {
+        audio.flame_fires.push(audio::FlameFire {
             entity: fire.entity,
             weapon: fire.event.payload.weapon,
             player_view,
@@ -2058,7 +2065,7 @@ pub fn on_weapon_fire(
         }) else {
             return;
         };
-        audio.weapon_sounds.write(audio::WeaponSound {
+        audio.weapon_sounds.push(audio::WeaponSound {
             event: Some(audio::AudioEvent::from_entity(fire.entity, &fire.event, 0)),
             namespace: sound_namespace,
             alias: alias.to_owned(),
@@ -2105,11 +2112,7 @@ fn drain_weapon_fire_fx(
     let host = &mut fx.host_fx_system;
     let occurrences = &mut fx.presented_fire_fx;
 
-    for fire in frontend
-        .weapon_fire_fx
-        .read(&mut frontend.weapon_fire_fx_cursor)
-        .map(|record| record.0)
-    {
+    for fire in frontend.weapon_fire_fx.drain(..).map(|record| record.0) {
         let weapons = assets.weapons.map(|weapons| weapons.bound());
         let msec = host.0.msec_now;
         let combat_fx = weapons
@@ -2117,9 +2120,9 @@ fn drain_weapon_fire_fx(
             .and_then(|weapons| weapons.registry().combat_fx_of(fire.event.payload.weapon));
 
         let eyes = match *view {
-            ViewSubject(frame::ViewSubjectValue::Seat {
+            frame::ViewSubject::Seat {
                 focus: Some(focus), ..
-            }) => i32::try_from(focus).unwrap_or(0),
+            } => i32::try_from(focus).unwrap_or(0),
             _ => i32::try_from(local.0.0).unwrap_or(0),
         };
         let gate = PlayerDrawGate {
@@ -2464,7 +2467,7 @@ fn tick_missile_present_state(
             && let Some(sound_namespace) =
                 weapons.component_namespace_of(row.weapon, asset_game::WeaponComponent::Sound)
         {
-            audio.weapon_sounds.write(audio::WeaponSound {
+            audio.weapon_sounds.push(audio::WeaponSound {
                 event: None,
                 namespace: sound_namespace,
                 alias: alias.to_owned(),
@@ -2567,20 +2570,23 @@ pub fn on_explosion(
     }
     let mut sound_submitted = false;
     if explosion.event.event != entity_iw4::EntityEventKind::FLASHBANG_EXPLODE {
-        let surface_sound = weapons.as_ref().zip(sound_bank).and_then(|(weapons, bank)| {
-            let namespace = weapons
-                .registry()
-                .component_namespace_of(payload.weapon, asset_game::WeaponComponent::Sound)?;
-            let resolve = asset_audio::audio_family(namespace)?.explosion_surfaces?;
-            let (alias, fallback) = resolve(impact_type?, payload.surf_type)?;
-            let alias = [alias, fallback]
-                .into_iter()
-                .find(|alias| bank.0.sound_in(namespace, alias).is_some())?;
-            Some((namespace, alias))
-        });
+        let surface_sound = weapons
+            .as_ref()
+            .zip(sound_bank)
+            .and_then(|(weapons, bank)| {
+                let namespace = weapons
+                    .registry()
+                    .component_namespace_of(payload.weapon, asset_game::WeaponComponent::Sound)?;
+                let resolve = asset_audio::audio_family(namespace)?.explosion_surfaces?;
+                let (alias, fallback) = resolve(impact_type?, payload.surf_type)?;
+                let alias = [alias, fallback]
+                    .into_iter()
+                    .find(|alias| bank.0.sound_in(namespace, alias).is_some())?;
+                Some((namespace, alias))
+            });
         if let Some((namespace, alias)) = surface_sound {
             sound_submitted = true;
-            audio.weapon_sounds.write(audio::WeaponSound {
+            audio.weapon_sounds.push(audio::WeaponSound {
                 event: Some(audio::AudioEvent::from_entity(
                     explosion.entity,
                     &explosion.event,
@@ -2593,13 +2599,16 @@ pub fn on_explosion(
             });
         }
     }
-    let alias = weapons.as_ref().zip(sound_bank).and_then(|(weapons, bank)| {
-        weapons.registry().weapon_sound_alias(
-            payload.weapon,
-            asset_game::WeaponSoundSlot::ProjectileExplosion,
-            &bank.0,
-        )
-    });
+    let alias = weapons
+        .as_ref()
+        .zip(sound_bank)
+        .and_then(|(weapons, bank)| {
+            weapons.registry().weapon_sound_alias(
+                payload.weapon,
+                asset_game::WeaponSoundSlot::ProjectileExplosion,
+                &bank.0,
+            )
+        });
     if let Some(alias) = alias {
         let Some(sound_namespace) = weapons.as_ref().and_then(|w| {
             w.registry()
@@ -2607,7 +2616,7 @@ pub fn on_explosion(
         }) else {
             return;
         };
-        audio.weapon_sounds.write(audio::WeaponSound {
+        audio.weapon_sounds.push(audio::WeaponSound {
             event: Some(audio::AudioEvent::from_entity(
                 explosion.entity,
                 &explosion.event,
@@ -2948,7 +2957,7 @@ pub fn on_play_fx(
 }
 
 pub fn on_bullet_hit(hit: &net::EntityBulletHit, frontend: &mut crate::RenderFrontendState) {
-    frontend.bullet_hit_fx.write(BulletHitFx(hit.event));
+    frontend.bullet_hit_fx.push(BulletHitFx(hit.event));
 }
 
 fn maintain_fire_fx(fx: &mut render_fx::RenderFxState) {
@@ -2964,11 +2973,8 @@ fn drain_bullet_hit_fx(
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
-    let hits: Vec<net::DispatchedEntityEvent> = frontend
-        .bullet_hit_fx
-        .read(&mut frontend.bullet_hit_fx_cursor)
-        .map(|h| h.0)
-        .collect();
+    let hits: Vec<net::DispatchedEntityEvent> =
+        frontend.bullet_hit_fx.drain(..).map(|h| h.0).collect();
     if hits.is_empty() {
         return;
     }
@@ -3086,9 +3092,9 @@ pub fn on_melee_blood(
         return;
     };
     let eyes = match *view {
-        ViewSubject(frame::ViewSubjectValue::Seat {
+        frame::ViewSubject::Seat {
             focus: Some(focus), ..
-        }) => i32::try_from(focus).unwrap_or(0),
+        } => i32::try_from(focus).unwrap_or(0),
         _ => i32::try_from(local.0.0).unwrap_or(0),
     };
     let gate = PlayerDrawGate {

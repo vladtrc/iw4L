@@ -24,18 +24,6 @@ pub struct CompassMapUvWindow {
     pub scale_final_t: f32,
 }
 
-impl CompassMapUvWindow {
-    #[must_use]
-    pub fn uv_rect(self) -> [f32; 4] {
-        [
-            self.center[0] - self.half_s,
-            self.center[1] - self.half_t,
-            self.center[0] + self.half_s,
-            self.center[1] + self.half_t,
-        ]
-    }
-}
-
 #[must_use]
 pub fn compass_map_bounds_from_corners(
     upper_left: [f32; 2],

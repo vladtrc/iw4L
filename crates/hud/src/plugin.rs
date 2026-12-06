@@ -29,6 +29,11 @@ pub fn update_surfaces_and_primary(
     assets: HudAssets<'_>,
 ) {
     let live = frame.in_match();
+    if !live {
+        net.svc_card_slots.clear();
+        net.svc_open_menus.clear();
+        net.svc_objectives.clear();
+    }
     hud_surfaces_open(hud);
     crate::surface::update_hud_surface(frame.window.as_ref(), &mut hud.surface);
     if live {
@@ -74,6 +79,8 @@ pub fn update_secondary(
         update_scorebar(frame, scene, net, hud, assets);
         update_splash(frame, scene, net, hud, assets);
         update_killfeed(frame, scene, net, hud, assets);
+    } else {
+        net.svc_game_notifies.clear();
     }
     update_scoreboard(frame, scene, net, hud, assets);
     update_killcam_skip(frame, scene, net, hud, assets);

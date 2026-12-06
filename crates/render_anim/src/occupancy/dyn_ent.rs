@@ -1,11 +1,11 @@
-use frame::pose::LocalPose;
-use glam::prelude::*;
 use dpvs_iw4::{
     Bounds, DpvsPlanes, dyn_ent_cell_bits_len, dyn_ent_client_word_count, dyn_ent_in_cell,
     dyn_ent_primary_light_vis_word_count, filter_dyn_ent_into_cells,
     link_dyn_ent_primary_light_bit, unfilter_dyn_ent_from_cells,
     unlink_dyn_ent_from_primary_lights,
 };
+use frame::pose::LocalPose;
+use glam::prelude::*;
 use render_scene::camera_state::Projection;
 use render_scene::camera_state::SceneVisibility;
 
@@ -147,7 +147,7 @@ impl DynEntPoseProduct {
     }
 }
 
-pub(crate) fn run_dyn_ent_draw(
+pub fn run_dyn_ent_draw(
     scene: &mut render_scene::RenderSceneState,
     anim: &mut crate::RenderAnimState,
     assets: crate::RenderAnimAssets<'_>,
@@ -175,8 +175,12 @@ pub fn fpv_frustum_planes(camera: &ActiveSceneCamera) -> Vec<[f32; 4]> {
         return Vec::new();
     };
     let (fov, near, far, mut aspect) = match projection {
-        Projection(render_scene::camera_state::ProjectionState::Perspective(p)) => (p.fov, p.near, p.far, p.aspect_ratio),
-        Projection(render_scene::camera_state::ProjectionState::Orthographic(_)) => return Vec::new(),
+        Projection(render_scene::camera_state::ProjectionState::Perspective(p)) => {
+            (p.fov, p.near, p.far, p.aspect_ratio)
+        }
+        Projection(render_scene::camera_state::ProjectionState::Orthographic(_)) => {
+            return Vec::new();
+        }
     };
     if aspect < 1e-3
         && let Some(vw) = camera.logical_viewport_size()
@@ -335,7 +339,7 @@ fn link_dyn_ent_cells(
         nodes: &cells.nodes,
         cell_count: cells.cell_count as u32,
     };
-    let catalog = assets.scene_models.map(|prepared| &prepared.0);
+    let catalog = assets.scene_models.map(|prepared| prepared.0.as_ref());
     let client_count = instances
         .iter()
         .map(|entry| entry.instance.index)
@@ -472,7 +476,7 @@ fn cull_dyn_ent_cell_models(
     let instances = &mut scene.dyn_ents;
     let planes = fpv_frustum_planes(cameras);
     let vis = admitted_vis(cell_vis);
-    let catalog = assets.scene_models.map(|prepared| &prepared.0);
+    let catalog = assets.scene_models.map(|prepared| prepared.0.as_ref());
     for entry in instances.iter_mut() {
         let inst = &entry.instance;
         let transform = &entry.pose;
@@ -522,7 +526,7 @@ fn pose_dyn_ents(
         product.last_catalog_rev = catalog_rev;
         product.assets.clear();
     }
-    let Some(catalog) = assets.scene_models.map(|prepared| &prepared.0) else {
+    let Some(catalog) = assets.scene_models.map(|prepared| prepared.0.as_ref()) else {
         product.assets.clear();
         return;
     };
@@ -700,7 +704,9 @@ fn append_dynent_draws(
         let box_half = row
             .radius
             .and_then(|radius| lighting_box_half(&[radius], &[DOBJ_RADIUS_PARENT_ROOT]));
-        let lookup_fallback = scene.dyn_atpoint_lookup.fallback(row.lighting_origin, box_half);
+        let lookup_fallback = scene
+            .dyn_atpoint_lookup
+            .fallback(row.lighting_origin, box_half);
         let pending_lighting = (!row.camera_hidden).then(|| {
             scene.model_lighting_requests.request(ModelLightingRequest {
                 owner: ModelLightingOwner::DynEnt(row.entity),

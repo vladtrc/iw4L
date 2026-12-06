@@ -122,10 +122,8 @@ pub struct SessionState {
     pub(crate) udp_peer_latched: bool,
     pub(crate) master_match_pending: Option<(net::MasterMatchOffer, bool)>,
     pub(crate) install_stage: Option<asset_transport::StageHandle>,
-    pub(crate) exit_level_cursor: frame::JournalCursor,
     pub(crate) campaign_level_cursor: frame::JournalCursor,
     pub(crate) map_load_approved_cursor: frame::JournalCursor,
-    pub(crate) map_load_failed_cursor: frame::JournalCursor,
 }
 
 impl SessionState {
@@ -294,11 +292,11 @@ impl SessionState {
             ctx.arg("zone", zone);
             ctx.arg("has_world", has_world);
         });
-        frame.install_match(frame::InstalledMatch::wrap(frame::InstalledMatchValue {
+        frame.install_match(frame::InstalledMatch {
             match_key: install.match_key,
             zone: install.zone,
             spawn_count: install.spawn_count,
-        }));
+        });
 
         Some(MatchRenderHandoff {
             sim_cam: install.sim_cam,

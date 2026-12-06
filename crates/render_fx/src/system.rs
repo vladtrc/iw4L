@@ -97,7 +97,7 @@ fn play_pending_fx_sounds(
             }
             Some(asset_game::FxBankSound::Silent) => {}
             Some(asset_game::FxBankSound::Play { namespace, alias }) => {
-                audio.alias_commands.write(audio::AliasCommand::Play(audio::PlayAlias {
+                audio.alias_commands.push(audio::AliasCommand::Play(audio::PlayAlias {
                     event: None,
                     namespace,
                     alias: alias.to_owned(),

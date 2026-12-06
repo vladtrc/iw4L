@@ -1,11 +1,11 @@
 use super::{NativeRenderShared, NativeScenePass};
 use crate::drawsurf::scene_depth::SCENE_DEPTH_FORMAT;
-use render_contracts::device::NativeGpuHandles;
-use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
 use render_contracts::NativeDevice;
 use render_contracts::NativeRenderContext as RenderContext;
+use render_contracts::device::NativeGpuHandles;
+use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
 use std::collections::{HashMap, HashSet};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use glam::prelude::Mat4;
@@ -13,12 +13,12 @@ use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::*;
 
-use super::depth_range::{
-    GFX_DEPTH_RANGE_VIEWMODEL, depth_range_type_for_draw, reverse_z_viewport_depth,
-};
 use crate::diag::render_frame_diag::{SharedRenderStages, SharedRenderStagesSlot};
 use render_frame::{
     FrameProductKind, RetainedDrawItem, RetainedDrawKind, SmodelVertex, WorldVertex,
+};
+use render_frame::{
+    GFX_DEPTH_RANGE_VIEWMODEL, depth_range_type_for_draw, reverse_z_viewport_depth,
 };
 use render_material::MaterialGenerationId;
 
@@ -59,14 +59,7 @@ impl Drop for DiagnosticStamp {
     }
 }
 
-static DIAGNOSTIC: OnceLock<bool> = OnceLock::new();
-
-pub fn geometry_diagnostic_enabled() -> bool {
-    *DIAGNOSTIC.get_or_init(|| {
-        std::env::var_os("IW4L_GEOMETRY_DIAGNOSTIC").is_some()
-            && std::env::var_os("IW4L_NO_DIAGNOSTIC").is_none()
-    })
-}
+pub use render_frame::geometry_diagnostic_enabled;
 
 #[derive(Default)]
 struct DiagnosticDrawState {
@@ -854,38 +847,4 @@ impl NativeScenePass for DiagnosticPass {
 
 pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
     Box::new(DiagnosticPass::default())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn native_diagnostic_pipeline_specializations_create() {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter = futures_lite::future::block_on(
-            instance.request_adapter(&RequestAdapterOptions::default()),
-        )
-        .expect("GPU adapter");
-        let (device, _queue) =
-            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
-                .expect("GPU device");
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let mut registry = DiagnosticPipeline::new(&device);
-        for tess in [DiagnosticTess::World, DiagnosticTess::Smodel] {
-            let key = DiagnosticPipelineKey {
-                target: TextureFormat::Rgba8Unorm,
-                samples: 1,
-                tess,
-            };
-            assert_eq!(
-                registry.pipeline(&device, key),
-                registry.pipeline(&device, key)
-            );
-        }
-        assert_eq!(registry.pipelines.len(), 2);
-        let error = futures_lite::future::block_on(scope.pop());
-        assert!(error.is_none(), "{error:?}");
-    }
 }

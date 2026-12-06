@@ -1,6 +1,6 @@
 use glam::prelude::*;
 
-use super::sm3_abi::{SamplerSource, SamplerTextureDimension};
+use super::{SamplerSource, SamplerTextureDimension};
 use super::{
     MaterialGenerationId, MaterialRefusal, PortId, PreparedMaterialTable, RemapResolution,
     RuntimeCodeSources, RuntimeMaterial, RuntimeMaterialCatalog, RuntimeProgramPort,

@@ -154,7 +154,7 @@ pub(crate) fn generate(
                 continue;
             };
             let result = host.marks.append_model_mark(
-                &mut mesh,
+                std::sync::Arc::make_mut(&mut mesh),
                 attachment.handle,
                 matrix
                     .transform_point3(Vec3::from_array(mark.origin))

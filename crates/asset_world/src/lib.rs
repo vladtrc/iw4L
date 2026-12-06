@@ -16,6 +16,7 @@ mod glass_catalog;
 mod map_declarations;
 mod map_entities;
 pub mod model_mesh;
+pub mod native_world;
 mod vision;
 pub mod world_draw;
 pub mod world_mesh;

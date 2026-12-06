@@ -4,6 +4,7 @@ pub mod bg;
 mod collision_scene;
 pub mod projectile_flight;
 pub mod world_graph;
+mod vec3;
 pub use clipmap_iw4::TraceExtents;
 pub use collision_scene::CollisionScene;
 pub mod bullet;

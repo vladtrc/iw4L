@@ -79,13 +79,30 @@ impl UiImageBuild {
     pub fn retain_archives(&mut self, games: &asset_transport::GamesRoot) -> Result<(), String> {
         let trees = asset_transport::NamespaceTrees::discover(games);
         let mut first_error = None;
-        for namespace in asset_core::families().iter().map(|family| family.id()) {
-            if let Some(main) = trees.main_for(namespace) {
-                match asset_transport::IwdIndex::open(main) {
-                    Ok(index) => self.archive_source(namespace, main.to_path_buf(), index),
-                    Err(error) if first_error.is_none() => first_error = Some(error),
-                    Err(_) => {}
-                }
+        let opened = std::thread::scope(|scope| {
+            let jobs = asset_core::families()
+                .iter()
+                .filter_map(|family| {
+                    let namespace = family.id();
+                    let main = trees.main_for(namespace)?;
+                    Some((
+                        namespace,
+                        main,
+                        scope.spawn(move || asset_transport::IwdIndex::open(main)),
+                    ))
+                })
+                .collect::<Vec<_>>();
+            jobs.into_iter()
+                .map(|(namespace, main, job)| {
+                    (namespace, main, job.join().expect("IWD index worker"))
+                })
+                .collect::<Vec<_>>()
+        });
+        for (namespace, main, result) in opened {
+            match result {
+                Ok(index) => self.archive_source(namespace, main.to_path_buf(), index),
+                Err(error) if first_error.is_none() => first_error = Some(error),
+                Err(_) => {}
             }
         }
         first_error.map_or(Ok(()), Err)

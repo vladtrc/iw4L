@@ -42,7 +42,7 @@ impl CapturedXAnim {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct XAnimCatalog {
     entries: Vec<CapturedXAnim>,
 
@@ -62,18 +62,6 @@ pub struct XAnimBuild {
     capture_ns: Option<FamilyId>,
     pub capture_gaps: usize,
     strings: ScriptStrings,
-}
-
-impl Default for XAnimCatalog {
-    fn default() -> Self {
-        Self {
-            entries: Vec::new(),
-            indices: HashMap::new(),
-            order: Vec::new(),
-            zones: Vec::new(),
-            decoded: Mutex::new(Vec::new()),
-        }
-    }
 }
 
 impl Clone for XAnimCatalog {

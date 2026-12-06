@@ -10,8 +10,6 @@ use hud_iw4::{GfxCmdBufSource2d, begin_view, gfx_scene_def_float_time};
 
 pub use crate::prepare::scene::view_parms::{host_clip_from_view, pack_live_view_parms};
 
-pub const FIRST_CODE_MATRIX: u16 = 0x4c;
-
 pub const CODE_LIGHT_POSITION: u16 = lighting_iw4::CONST_SRC_CODE_LIGHT_POSITION;
 
 pub const CODE_LIGHT_DIFFUSE: u16 = lighting_iw4::CONST_SRC_CODE_LIGHT_DIFFUSE;
@@ -98,8 +96,6 @@ pub const CODE_TEXTURE_OUTDOOR_SAMPLER: u8 = 0x62;
 pub const CODE_DEPTH_FROM_CLIP: u16 = 0x49;
 
 pub const CODE_ZNEAR: u16 = 0x21;
-
-pub const R_ZNEAR_DEPTHHACK: f32 = hud_iw4::R_ZNEAR_DEPTHHACK_DEFAULT;
 
 pub const CODE_TEXTURE_MODEL_LIGHTING: u32 = lighting_iw4::TEXTURE_SRC_CODE_MODEL_LIGHTING as u32;
 

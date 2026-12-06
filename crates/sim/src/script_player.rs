@@ -1,5 +1,5 @@
+use crate::SimWorld;
 use crate::damage::{DamageAttempt, DamageOutcome, DeathCommit};
-use crate::frame::FrameWorld;
 use crate::identities::DamageSource;
 use crate::match_state::{ClientLifecycle, EventAudience, SimEvent};
 use crate::step::{arm_held_weapon, seed_ps_ammo_tables};
@@ -16,9 +16,8 @@ pub(crate) fn spectator_lifecycle(team: i32) -> ClientLifecycle {
     }
 }
 
-fn spawn_command_angles(world: &mut FrameWorld, id: ClientId) -> [i32; 3] {
+fn spawn_command_angles(world: &mut SimWorld, id: ClientId) -> [i32; 3] {
     world
-        .world_ref()
         .step_request
         .as_ref()
         .and_then(|request| {
@@ -35,7 +34,7 @@ fn spawn_command_angles(world: &mut FrameWorld, id: ClientId) -> [i32; 3] {
 }
 
 pub(crate) fn spawn(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     id: ClientId,
     origin: [f32; 3],
@@ -161,7 +160,7 @@ pub(crate) struct Hit {
 
 pub(crate) const IDFLAGS_RADIUS: i32 = 1;
 
-fn means_of_death(world: &FrameWorld, intent: &DamageAttempt) -> &'static str {
+fn means_of_death(world: &SimWorld, intent: &DamageAttempt) -> &'static str {
     means(
         world,
         intent.source,
@@ -172,7 +171,7 @@ fn means_of_death(world: &FrameWorld, intent: &DamageAttempt) -> &'static str {
 }
 
 pub(crate) fn means(
-    world: &FrameWorld,
+    world: &SimWorld,
     source: DamageSource,
     weapon: u32,
     hitloc: u8,
@@ -214,7 +213,7 @@ fn normalized(v: [f32; 3]) -> [f32; 3] {
 }
 
 pub(crate) fn damage(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     intent: &DamageAttempt,
     amount: i32,
@@ -257,7 +256,7 @@ pub(crate) fn damage(
         }),
     };
     let commit = hit.commit;
-    crate::script::player_damage(world.world(), tick, &hit);
+    crate::script::player_damage(world, tick, &hit);
     let meta = world.client_meta(intent.target);
     if meta.is_some_and(|m| {
         m.lifecycle == ClientLifecycle::Dead && m.life_sequence == intent.target_life
@@ -269,7 +268,7 @@ pub(crate) fn damage(
     }
 }
 
-pub(crate) fn debug_damage(world: &mut FrameWorld, tick: Tick, id: ClientId, amount: i32) {
+pub(crate) fn debug_damage(world: &mut SimWorld, tick: Tick, id: ClientId, amount: i32) {
     let origin = world.player(id).map_or([0.0; 3], |ps| ps.origin);
     let hit = Hit {
         victim: id,
@@ -286,7 +285,7 @@ pub(crate) fn debug_damage(world: &mut FrameWorld, tick: Tick, id: ClientId, amo
         inflictor: None,
         commit: None,
     };
-    crate::script::player_damage(world.world(), tick, &hit);
+    crate::script::player_damage(world, tick, &hit);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -296,13 +295,13 @@ pub(crate) enum Finish {
     Killed,
 }
 
-pub(crate) fn god_mode(world: &FrameWorld, id: ClientId) -> bool {
+pub(crate) fn god_mode(world: &SimWorld, id: ClientId) -> bool {
     world.bootstrap_ref().allow_debug_actions
         && world.client_meta(id).is_some_and(|meta| meta.god_mode)
 }
 
 pub(crate) fn finish_damage(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     amount: i32,
     dir: Option<[f32; 3]>,
@@ -345,7 +344,7 @@ pub(crate) fn finish_damage(
     Finish::Killed
 }
 
-pub(crate) fn revive(world: &mut FrameWorld, id: ClientId) {
+pub(crate) fn revive(world: &mut SimWorld, id: ClientId) {
     if let Some(ps) = world.player_mut(id) {
         ps.pm_type = 0;
         ps.pm_flags &= !playerstate_iw4::pm_flags::LAST_STAND;
@@ -354,7 +353,7 @@ pub(crate) fn revive(world: &mut FrameWorld, id: ClientId) {
 }
 
 pub(crate) fn kill(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     victim: ClientId,
     attacker: Option<ClientId>,
@@ -373,7 +372,7 @@ pub(crate) fn kill(
         meta.controls.switch_to = 0;
         meta.life_sequence
     };
-    crate::script::host::triggers::release_client_claims(world.world(), victim.0);
+    crate::script::host::triggers::release_client_claims(world, victim.0);
     crate::damage::play_death(world, victim, attacker, commit.as_ref());
     if let Some(ps) = world.player_mut(victim) {
         ps.health = 0;
@@ -397,7 +396,7 @@ pub(crate) fn kill(
 }
 
 pub(crate) fn obituary(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     victim: ClientId,
     attacker: Option<ClientId>,
@@ -429,7 +428,7 @@ pub(crate) fn obituary(
     );
 }
 
-pub(crate) fn clone_corpse(world: &mut FrameWorld, tick: Tick, id: ClientId) -> Option<u8> {
+pub(crate) fn clone_corpse(world: &mut SimWorld, tick: Tick, id: ClientId) -> Option<u8> {
     let ps = world.player(id).copied()?;
     let slot =
         crate::corpse::occupy_player_clone(world, id, &ps, crate::corpse::level_time_ms(tick));
@@ -441,7 +440,7 @@ pub(crate) fn clone_corpse(world: &mut FrameWorld, tick: Tick, id: ClientId) -> 
 }
 
 fn forced_point(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     pick: crate::SpawnPick,
 ) -> Option<([f32; 3], [f32; 3])> {
@@ -458,7 +457,7 @@ fn forced_point(
     report.accepted.map(|d| (d.traced_origin, d.raw_angles))
 }
 
-pub(crate) fn move_to_forced_spawn(world: &mut FrameWorld, id: ClientId, pick: crate::SpawnPick) {
+pub(crate) fn move_to_forced_spawn(world: &mut SimWorld, id: ClientId, pick: crate::SpawnPick) {
     let Some((origin, angles)) = forced_point(world, id, pick) else {
         return;
     };
@@ -478,7 +477,7 @@ pub(crate) fn move_to_forced_spawn(world: &mut FrameWorld, id: ClientId, pick: c
     world.link_player_standing_area(id);
 }
 
-pub fn weapon_named(world: &FrameWorld, name: &str) -> Result<u32, String> {
+pub fn weapon_named(world: &SimWorld, name: &str) -> Result<u32, String> {
     if name == "none" {
         return Ok(0);
     }
@@ -488,7 +487,7 @@ pub fn weapon_named(world: &FrameWorld, name: &str) -> Result<u32, String> {
         .ok_or_else(|| format!("unknown weapon '{name}'"))
 }
 
-pub fn weapon_name(world: &FrameWorld, weapon: u32) -> String {
+pub fn weapon_name(world: &SimWorld, weapon: u32) -> String {
     if weapon == 0 {
         "none".into()
     } else {
@@ -496,7 +495,7 @@ pub fn weapon_name(world: &FrameWorld, weapon: u32) -> String {
     }
 }
 
-fn living(world: &FrameWorld, id: ClientId) -> Result<(), String> {
+fn living(world: &SimWorld, id: ClientId) -> Result<(), String> {
     if world.player(id).is_none() {
         return Err("player has not spawned".into());
     }
@@ -504,7 +503,7 @@ fn living(world: &FrameWorld, id: ClientId) -> Result<(), String> {
 }
 
 pub(crate) fn give_weapon(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     weapon: u32,
     akimbo: bool,
@@ -544,13 +543,13 @@ pub(crate) fn give_weapon(
     Ok(())
 }
 
-pub(crate) fn set_weapon_model(world: &mut FrameWorld, id: ClientId, weapon: u32, model: u8) {
+pub(crate) fn set_weapon_model(world: &mut SimWorld, id: ClientId, weapon: u32, model: u8) {
     if let Some(ps) = world.player_mut(id) {
         weapon_iw4::set_weapon_model_for_held(&ps.weapons, &mut ps.weapon_data, weapon, model);
     }
 }
 
-pub(crate) fn take_weapon(world: &mut FrameWorld, id: ClientId, weapon: u32) {
+pub(crate) fn take_weapon(world: &mut SimWorld, id: ClientId, weapon: u32) {
     let Some(ps) = world.player_mut(id) else {
         return;
     };
@@ -574,7 +573,7 @@ pub(crate) fn take_weapon(world: &mut FrameWorld, id: ClientId, weapon: u32) {
     }
 }
 
-pub(crate) fn take_all_weapons(world: &mut FrameWorld, id: ClientId) {
+pub(crate) fn take_all_weapons(world: &mut SimWorld, id: ClientId) {
     let Some(ps) = world.player_mut(id) else {
         return;
     };
@@ -593,7 +592,7 @@ pub(crate) fn take_all_weapons(world: &mut FrameWorld, id: ClientId) {
 }
 
 pub(crate) fn set_spawn_weapon(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     weapon: u32,
 ) -> Result<(), String> {
@@ -621,7 +620,7 @@ pub(crate) fn set_spawn_weapon(
 }
 
 pub(crate) fn switch_to_weapon_immediate(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     weapon: u32,
 ) -> Result<(), String> {
@@ -654,7 +653,7 @@ pub(crate) fn switch_to_weapon_immediate(
     Ok(())
 }
 
-pub(crate) fn switch_to_weapon(world: &mut FrameWorld, id: ClientId, weapon: u32) {
+pub(crate) fn switch_to_weapon(world: &mut SimWorld, id: ClientId, weapon: u32) {
     if world
         .player(id)
         .is_some_and(|ps| ps.weapons.contains(&(weapon as i32)))
@@ -673,7 +672,7 @@ pub enum WeaponList {
     InventoryTypes(u8),
 }
 
-pub fn weapons(world: &FrameWorld, id: ClientId, list: WeaponList) -> Vec<u32> {
+pub fn weapons(world: &SimWorld, id: ClientId, list: WeaponList) -> Vec<u32> {
     let Some(ps) = world.player(id) else {
         return Vec::new();
     };
@@ -704,14 +703,14 @@ pub fn weapons(world: &FrameWorld, id: ClientId, list: WeaponList) -> Vec<u32> {
     weapons
 }
 
-pub fn has_weapon(world: &FrameWorld, id: ClientId, weapon: u32) -> bool {
+pub fn has_weapon(world: &SimWorld, id: ClientId, weapon: u32) -> bool {
     weapon != 0
         && world
             .player(id)
             .is_some_and(|ps| ps.weapons.contains(&(weapon as i32)))
 }
 
-pub fn ammo_clip(world: &FrameWorld, id: ClientId, weapon: u32) -> i32 {
+pub fn ammo_clip(world: &SimWorld, id: ClientId, weapon: u32) -> i32 {
     let (Some(ps), Some(facts)) = (world.player(id), world.combat_facts_for(weapon)) else {
         return 0;
     };
@@ -719,7 +718,7 @@ pub fn ammo_clip(world: &FrameWorld, id: ClientId, weapon: u32) -> i32 {
     weapon_iw4::get_clip_for_hand(&ps.ammoclip, key, 0)
 }
 
-pub fn ammo_stock(world: &FrameWorld, id: ClientId, weapon: u32) -> i32 {
+pub fn ammo_stock(world: &SimWorld, id: ClientId, weapon: u32) -> i32 {
     let (Some(ps), Some(facts)) = (world.player(id), world.combat_facts_for(weapon)) else {
         return 0;
     };
@@ -727,7 +726,7 @@ pub fn ammo_stock(world: &FrameWorld, id: ClientId, weapon: u32) -> i32 {
     weapon_iw4::get_ammo_not_in_clip(&ps.ammo, key)
 }
 
-pub(crate) fn set_ammo_clip(world: &mut FrameWorld, id: ClientId, weapon: u32, count: i32) {
+pub(crate) fn set_ammo_clip(world: &mut SimWorld, id: ClientId, weapon: u32, count: i32) {
     let Some(facts) = world.combat_facts_for(weapon) else {
         return;
     };
@@ -743,7 +742,7 @@ pub(crate) fn set_ammo_clip(world: &mut FrameWorld, id: ClientId, weapon: u32, c
         .set_ammo(weapon, count, stock);
 }
 
-pub(crate) fn set_ammo_stock(world: &mut FrameWorld, id: ClientId, weapon: u32, count: i32) {
+pub(crate) fn set_ammo_stock(world: &mut SimWorld, id: ClientId, weapon: u32, count: i32) {
     let Some(facts) = world.combat_facts_for(weapon) else {
         return;
     };
@@ -759,7 +758,7 @@ pub(crate) fn set_ammo_stock(world: &mut FrameWorld, id: ClientId, weapon: u32, 
         .set_ammo(weapon, clip, count);
 }
 
-pub(crate) fn give_max_ammo(world: &mut FrameWorld, id: ClientId, weapon: u32) {
+pub(crate) fn give_max_ammo(world: &mut SimWorld, id: ClientId, weapon: u32) {
     let Some(facts) = world.combat_facts_for(weapon) else {
         return;
     };
@@ -773,7 +772,7 @@ pub(crate) fn give_max_ammo(world: &mut FrameWorld, id: ClientId, weapon: u32) {
     set_ammo_stock(world, id, weapon, facts.max_ammo);
 }
 
-pub(crate) fn give_start_ammo(world: &mut FrameWorld, id: ClientId, weapon: u32) {
+pub(crate) fn give_start_ammo(world: &mut SimWorld, id: ClientId, weapon: u32) {
     let Some(facts) = world.combat_facts_for(weapon) else {
         return;
     };
@@ -819,7 +818,7 @@ fn perk_bits(name: &str) -> ([u32; 2], u32) {
     ([perk, perk1], e_flags)
 }
 
-pub(crate) fn set_perk(world: &mut FrameWorld, id: ClientId, name: &str, on: bool) {
+pub(crate) fn set_perk(world: &mut SimWorld, id: ClientId, name: &str, on: bool) {
     let (perks, e_flags) = perk_bits(name);
     if let Some(ps) = world.player_mut(id) {
         for (word, perk) in ps.perks.iter_mut().zip(perks) {
@@ -837,7 +836,7 @@ pub(crate) fn set_perk(world: &mut FrameWorld, id: ClientId, name: &str, on: boo
     }
 }
 
-pub(crate) fn clear_perks(world: &mut FrameWorld, id: ClientId) {
+pub(crate) fn clear_perks(world: &mut SimWorld, id: ClientId) {
     if let Some(ps) = world.player_mut(id) {
         ps.perks = [0; 2];
         ps.perk_slots = [0; 8];
@@ -845,7 +844,7 @@ pub(crate) fn clear_perks(world: &mut FrameWorld, id: ClientId) {
     }
 }
 
-pub(crate) fn stance(world: &FrameWorld, id: ClientId) -> &'static str {
+pub(crate) fn stance(world: &SimWorld, id: ClientId) -> &'static str {
     let flags = world.player(id).map_or(0, |ps| ps.e_flags);
     if flags & playerstate_iw4::eflags::PRONE != 0 {
         "prone"
@@ -856,8 +855,8 @@ pub(crate) fn stance(world: &FrameWorld, id: ClientId) -> &'static str {
     }
 }
 
-pub(crate) fn buttons(world: &mut FrameWorld, id: ClientId) -> u32 {
-    let input = &world.world().step_request.as_ref().expect("step_request").input;
+pub(crate) fn buttons(world: &mut SimWorld, id: ClientId) -> u32 {
+    let input = &world.step_request.as_ref().expect("step_request").input;
     let mut commands = input
         .cmds
         .iter()
@@ -874,7 +873,7 @@ pub(crate) fn buttons(world: &mut FrameWorld, id: ClientId) -> u32 {
 }
 
 pub(crate) fn constrain_cmd(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     cmd: &mut playerstate_iw4::UserCmd,
 ) {

@@ -145,24 +145,6 @@ impl WorldObjectState {
             .collect()
     }
 
-    pub fn apply_glass_damage(
-        &mut self,
-        id: GlassPieceId,
-        damage: u32,
-        at_time_ms: i32,
-        weakened_collapse_time_cs: Option<u16>,
-        shatter_seed: Option<GlassShatterSeed>,
-    ) -> GlassPieceState {
-        self.apply_glass_damage_caused(
-            id,
-            damage,
-            at_time_ms,
-            weakened_collapse_time_cs,
-            shatter_seed,
-            GlassCause::Impact,
-        )
-    }
-
     pub fn apply_glass_damage_caused(
         &mut self,
         id: GlassPieceId,
@@ -339,10 +321,6 @@ impl WorldObjectState {
         lookup_value(&self.glass_panes, id)
     }
 
-    pub fn clone_glass_panes_from(&mut self, other: &Self) {
-        self.glass_panes = other.glass_panes.clone();
-    }
-
     pub fn apply_glass_hit(
         &mut self,
         id: GlassPieceId,
@@ -473,24 +451,6 @@ impl WorldObjectState {
 
     fn glass_native_meta(&self, id: GlassPieceId) -> GlassNativeMeta {
         lookup_value(&self.glass_native, id).unwrap_or_else(GlassNativeMeta::default)
-    }
-
-    pub fn glass_break_record(&self, id: GlassPieceId) -> Option<GlassBreakRecord> {
-        let piece = self.glass_piece(id);
-        if piece.state() != GlassPieceState::Shattered {
-            return None;
-        }
-        let meta = self.glass_native_meta(id);
-        Some(GlassBreakRecord {
-            break_tick: piece.last_state_change_time,
-            deterministic_seed: meta.deterministic_seed,
-            shatter_seed: piece.shatter_seed(),
-            cause: meta.cause,
-        })
-    }
-
-    pub fn glass_revision(&self, id: GlassPieceId) -> u32 {
-        self.glass_native_meta(id).revision
     }
 }
 

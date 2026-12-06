@@ -1,9 +1,9 @@
+use crate::SimWorld;
 use crate::bullet::bullet_damage_at_distance;
 use crate::bullet_collision::{
     BulletTraceQuery, ColliderId, EntityCollisionEpoch, EntityCollisionTraceGeom,
     HistorySampleVerdict, MASK_BULLET_WORLD, glass_piece_from_hit,
 };
-use crate::frame::FrameWorld;
 use crate::identities::{DamageSource, LifeSequence, MatchRng, PelletId, ShotId};
 use crate::match_state::{ClientLifecycle, EventAudience};
 use crate::world::{ClientId, Tick};
@@ -140,7 +140,7 @@ pub struct TracePhaseOutput {
 }
 
 pub(crate) fn advance_weapon_command(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     id: ClientId,
     cmd: playerstate_iw4::UserCmd,
@@ -393,12 +393,12 @@ pub(crate) fn advance_weapon_command(
     accepted
 }
 
-pub(crate) fn apply_player_anim_event(world: &mut FrameWorld, id: ClientId, event: u8) {
+pub(crate) fn apply_player_anim_event(world: &mut SimWorld, id: ClientId, event: u8) {
     apply_player_anim_event_with_target(world, id, event, None);
 }
 
 fn apply_player_anim_event_with_target(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     event: u8,
     next_weapon: Option<u32>,
@@ -413,7 +413,7 @@ fn apply_player_anim_event_with_target(
 }
 
 pub(crate) fn apply_player_anim_event_forced(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     event: u8,
     force: bool,
@@ -422,7 +422,7 @@ pub(crate) fn apply_player_anim_event_forced(
 }
 
 fn apply_player_anim_event_inner(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     id: ClientId,
     event: u8,
     next_weapon: Option<u32>,
@@ -563,7 +563,7 @@ fn segment_is_shield(collider: Option<ColliderId>) -> bool {
 }
 
 pub(crate) fn phase_trace(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     emissions: &[Emission],
 ) -> TracePhaseOutput {
@@ -664,14 +664,13 @@ pub(crate) fn phase_trace(
             let scaled =
                 ((bullet_damage_at_distance(&facts, dist) as f32) * segment.damage_mult) as i32;
             if !exit {
-                let shooter =
-                    crate::script::host::players::player_object(world.world(), em.attacker.0);
+                let shooter = crate::script::host::players::player_object(world, em.attacker.0);
                 if fire_weapon_kind(facts.weap_type, facts.weap_class)
                     == Some(FireWeaponKind::Bullet)
                     && let crate::script::Value::Object(shooter) = shooter
                 {
                     crate::script::host::ai_events::bullet(
-                        world.world(),
+                        world,
                         shooter,
                         segment.start,
                         segment.end,
@@ -683,16 +682,14 @@ pub(crate) fn phase_trace(
                     == Some(FireWeaponKind::Bullet)
                     && let crate::script::Value::Object(shooter) = shooter
                     && let Err(message) = crate::script::host::actors::suppression::bullet_line(
-                        world.world(),
+                        world,
                         shooter,
                         segment.start,
                         segment.end,
                         crate::level_time_ms(tick),
                     )
                 {
-                    world
-                        .world()
-                        .round_script.fault = Some(crate::script::Fault::at(
+                    world.round_script.fault = Some(crate::script::Fault::at(
                         &crate::script::Location {
                             module: "<engine>".into(),
                             function: "actor suppression".into(),
@@ -710,7 +707,7 @@ pub(crate) fn phase_trace(
                     false,
                 );
                 crate::script::host::triggers::damage_line(
-                    world.world(),
+                    world,
                     segment.start,
                     segment.end,
                     scaled,
@@ -889,7 +886,7 @@ pub(crate) fn phase_trace(
                             false,
                         );
                         crate::script::damage_entity(
-                            world.world(),
+                            world,
                             &crate::script::EntityHit {
                                 target,
                                 amount: scaled,
@@ -943,7 +940,7 @@ pub(crate) fn phase_trace(
 }
 
 fn fire_weapon_melee(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     attacker: ClientId,
     attacker_life: LifeSequence,
@@ -1021,7 +1018,7 @@ fn fire_weapon_melee(
             && let Some(segment) = segments.first()
         {
             crate::script::host::triggers::damage_line(
-                world.world(),
+                world,
                 origin,
                 segment.end,
                 facts.melee_damage,
@@ -1063,7 +1060,7 @@ fn fire_weapon_melee(
             | ColliderId::EntityDObjBone { owner, .. }
             | ColliderId::EntityLinkedBrush { owner, .. },
         ) => {
-            let runtime = &world.world_ref().round_script;
+            let runtime = &world.round_script;
             owner
                 .script_model()
                 .and_then(|id| runtime.presented_by(id))
@@ -1175,7 +1172,7 @@ fn fire_weapon_melee(
             });
             if !handled && let Some(target) = owner.script_model() {
                 crate::script::damage_entity(
-                    world.world(),
+                    world,
                     &crate::script::EntityHit {
                         target,
                         amount,

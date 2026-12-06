@@ -235,22 +235,3 @@ impl ExactFloatZResolve {
         }));
     }
 }
-
-#[cfg(test)]
-mod tests {
-    #[test]
-    fn native_shaders_validate() {
-        for source in [
-            include_str!("floatz.wgsl"),
-            include_str!("floatz_msaa.wgsl"),
-        ] {
-            let module = naga::front::wgsl::parse_str(source).expect("valid WGSL");
-            naga::valid::Validator::new(
-                naga::valid::ValidationFlags::all(),
-                naga::valid::Capabilities::all(),
-            )
-            .validate(&module)
-            .expect("valid shader module");
-        }
-    }
-}

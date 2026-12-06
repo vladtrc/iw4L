@@ -2,11 +2,10 @@ pub(crate) mod campaign;
 pub(crate) mod campaign_damage;
 pub(crate) mod links;
 
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::runtime::{raise, run_now};
 use crate::script::{Arc, BTreeMap, Fault, Location, RoundScript, Value, VecDeque};
 use crate::world::ClientId;
-use crate::SimWorld as World;
 
 const CONNECT: &str = "maps/mp/gametypes/_callbacksetup::codecallback_playerconnect";
 const DISCONNECT: &str = "maps/mp/gametypes/_callbacksetup::codecallback_playerdisconnect";
@@ -16,12 +15,14 @@ pub(crate) const LAST_STAND: &str =
     "maps/mp/gametypes/_callbacksetup::codecallback_playerlaststand";
 
 pub fn now_ms(world: &World) -> i64 {
-    i64::from(world.step_request.as_ref().expect("step_request").tick.0) * i64::from(crate::MATCH_TICK_MS)
+    i64::from(world.step_request.as_ref().expect("step_request").tick.0)
+        * i64::from(crate::MATCH_TICK_MS)
 }
 
 pub(crate) fn player_object(world: &World, client: u32) -> Value {
     world
-        .round_script.players
+        .round_script
+        .players
         .get(&client)
         .map_or(Value::Undefined, |slot| Value::Object(slot.object))
 }
@@ -40,7 +41,7 @@ pub(crate) fn player_damage_from(
     if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
         return campaign_damage::apply(world, tick, hit, attacker);
     }
-    if crate::script_player::god_mode(&FrameWorld::from_world(world), hit.victim) {
+    if crate::script_player::god_mode(&world, hit.victim) {
         return true;
     }
     let victim = player_object(world, hit.victim.0);
@@ -61,7 +62,7 @@ pub(crate) fn player_damage_from(
         }
     });
     let weapon = event_weapon(world, hit.attacker.map_or(u32::MAX, |a| a.0), hit.weapon);
-    let weapon = crate::script_player::weapon_name(&FrameWorld::from_world(world), weapon);
+    let weapon = crate::script_player::weapon_name(&world, weapon);
     let hitloc = weapon_iw4::HITLOC_NAMES
         .get(usize::from(hit.hitloc))
         .copied()
@@ -94,10 +95,7 @@ pub(crate) fn player_damage_from(
 
 pub(crate) fn crush_player(world: &mut World, victim: ClientId, pusher: u64, point: [f32; 3]) {
     if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
-        if !world
-            .round_script.entities
-            .contains_key(&pusher)
-        {
+        if !world.round_script.entities.contains_key(&pusher) {
             return;
         }
         let tick = world.step_request.as_ref().expect("step_request").tick;
@@ -123,7 +121,7 @@ pub(crate) fn crush_player(world: &mut World, victim: ClientId, pusher: u64, poi
         );
         return;
     }
-    if crate::script_player::god_mode(&FrameWorld::from_world(world), victim) {
+    if crate::script_player::god_mode(&world, victim) {
         return;
     }
     let target = player_object(world, victim.0);
@@ -154,7 +152,8 @@ pub(crate) fn crush_player(world: &mut World, victim: ClientId, pusher: u64, poi
 
 fn world_entity(world: &World) -> Value {
     world
-        .round_script.engine
+        .round_script
+        .engine
         .world
         .map_or(Value::Undefined, Value::Object)
 }
@@ -175,9 +174,9 @@ pub(crate) fn damage_entity(world: &World, value: Option<&Value>) -> Value {
 fn damage_inflictor(world: &mut World, hit: &crate::script_player::Hit) -> Option<Value> {
     match hit.inflictor? {
         crate::script_player::HitInflictor::Projectile(id) => projectile_entity(world, id, hit),
-        crate::script_player::HitInflictor::ScriptModel(presence) => world
-            .round_script.presented_by(presence)
-            .map(Value::Object),
+        crate::script_player::HitInflictor::ScriptModel(presence) => {
+            world.round_script.presented_by(presence).map(Value::Object)
+        }
     }
 }
 
@@ -227,20 +226,20 @@ pub(crate) fn flashbang(
 
 pub(crate) fn owe(world: &mut World, client: u32, callback: &'static str, args: Vec<Value>) {
     world
-        .round_script.deaths
+        .round_script
+        .deaths
         .push_back((client, callback, args));
 }
 
 pub(crate) fn suicide(world: &mut World, tick: crate::Tick, client: u32) {
     let id = crate::ClientId(client);
-    let mut frame = FrameWorld::from_world(world);
-    if !frame
+    if !world
         .client_meta(id)
         .is_some_and(|m| m.lifecycle == crate::ClientLifecycle::Alive)
     {
         return;
     }
-    crate::script_player::kill(&mut frame, tick, id, Some(id), None);
+    crate::script_player::kill(world, tick, id, Some(id), None);
     let me = player_object(world, client);
     owe(
         world,
@@ -325,8 +324,7 @@ pub(crate) fn prepare_card(
             (vec![Value::string("cardIcon")], Value::string(&icon_name)),
         ],
     )?;
-    let mut frame = FrameWorld::from_world(world);
-    let meta = frame.client_meta_mut(ClientId(client));
+    let meta = world.client_meta_mut(ClientId(client));
     meta.player_card_title = title;
     meta.player_card_icon = icon;
     Ok(())
@@ -545,10 +543,7 @@ pub(crate) fn streak_state(world: &World, client: u32) -> crate::input_program::
 }
 
 pub(crate) fn set_profile(world: &mut World, client: u32, profile: crate::PlayerProfile) -> bool {
-    if FrameWorld::from_world(world)
-        .client_meta(ClientId(client))
-        .is_none()
-    {
+    if world.client_meta(ClientId(client)).is_none() {
         return false;
     }
     let Some(data) = profile_data(world, profile) else {
@@ -557,8 +552,7 @@ pub(crate) fn set_profile(world: &mut World, client: u32, profile: crate::Player
     if super::natives::player::write_class_data(world, client, &data).is_err() {
         return false;
     }
-    let mut frame = FrameWorld::from_world(world);
-    let meta = frame.client_meta_mut(ClientId(client));
+    let meta = world.client_meta_mut(ClientId(client));
     meta.player_card_title = profile.title;
     meta.player_card_icon = profile.emblem;
     true
@@ -594,8 +588,7 @@ pub(crate) fn give_killstreak(world: &mut World, client: u32, name: &str) -> boo
 pub(crate) fn settle_deaths(world: &mut World) {
     let now = now_ms(world);
     loop {
-        let Some((client, callback, args)) = world.round_script.deaths.pop_front()
-        else {
+        let Some((client, callback, args)) = world.round_script.deaths.pop_front() else {
             return;
         };
         let victim = player_object(world, client);
@@ -675,7 +668,8 @@ pub(crate) fn note_team_answer(world: &mut World, client: u32, menu: &str) {
 
 fn push_answer(world: &mut World, client: u32, answer: MenuAnswer) {
     world
-        .round_script.menu_answers
+        .round_script
+        .menu_answers
         .entry(client)
         .or_default()
         .push_back(answer);
@@ -686,9 +680,7 @@ pub(crate) fn bot_custom_classes_allowed(world: &World) -> bool {
 }
 
 pub(crate) fn choose_default_class(world: &mut World, client: u32, index: u8) {
-    world
-        .round_script.selected_classes
-        .remove(&client);
+    world.round_script.selected_classes.remove(&client);
     let policy = crate::script::families::policy_for_world(world);
     let response = policy.default_classes[index as usize % policy.default_classes.len()].to_owned();
     answer_menu(world, client, CLASS_MENU, &response);
@@ -696,17 +688,15 @@ pub(crate) fn choose_default_class(world: &mut World, client: u32, index: u8) {
 
 pub fn stand_in_for(world: &mut World, slot: usize, weapon: u32) -> Option<u32> {
     let realm = world
-        .round_script.program
+        .round_script
+        .program
         .as_ref()
         .map_or(crate::script::FamilyId::IW4, |p| p.rules());
-    let frame = FrameWorld::from_world(world);
-    let setup = frame.weapon_setup(weapon).filter(|_| weapon != 0)?;
+    let setup = world.weapon_setup(weapon).filter(|_| weapon != 0)?;
     if setup.realm == realm {
         return None;
     }
-    (crate::script::families::policy_for_world(frame.world_ref()).foreign_weapon)(
-        &frame, slot, weapon,
-    )
+    (crate::script::families::policy_for_world(world).foreign_weapon)(&world, slot, weapon)
 }
 
 fn bridge_class_weapon(world: &mut World, client: u32, slot: usize, weapon: u32) {
@@ -721,11 +711,11 @@ fn bridge_class_weapon(world: &mut World, client: u32, slot: usize, weapon: u32)
 
 fn offhand_stand_in(world: &mut World, weapon: u32) -> Option<u32> {
     let realm = world
-        .round_script.program
+        .round_script
+        .program
         .as_ref()
         .map_or(crate::script::FamilyId::IW4, |p| p.rules());
-    let frame = FrameWorld::from_world(world);
-    let stand_in = frame
+    let stand_in = world
         .weapon_setup(weapon)
         .filter(|setup| setup.realm != realm)
         .and_then(|setup| {
@@ -736,12 +726,12 @@ fn offhand_stand_in(world: &mut World, weapon: u32) -> Option<u32> {
                     "sticky_grenade" => "semtex_mp",
                     "hatchet" => "throwingknife_mp",
                     "satchel_charge" | "c4death" => "c4_mp",
-                    _ => frame.weapon_script_name(weapon),
+                    _ => world.weapon_script_name(weapon),
                 })
             })
         });
-    frame
-        .weapon_index_by_script_name(stand_in.unwrap_or(frame.weapon_script_name(weapon)))
+    world
+        .weapon_index_by_script_name(stand_in.unwrap_or(world.weapon_script_name(weapon)))
         .filter(|&named| weapon != 0 && named != weapon)
 }
 
@@ -765,8 +755,7 @@ const OWN_T6_EQUIPMENT: [&str; 5] = [
 
 pub(crate) fn event_weapon(world: &mut World, client: u32, weapon: u32) -> u32 {
     let script = script_weapon(world, client, weapon);
-    let frame = FrameWorld::from_world(world);
-    if script != weapon && OWN_T6_EQUIPMENT.contains(&frame.weapon_script_name(weapon)) {
+    if script != weapon && OWN_T6_EQUIPMENT.contains(&world.weapon_script_name(weapon)) {
         weapon
     } else {
         script
@@ -802,7 +791,8 @@ pub(crate) fn insertion_light(
         .iter()
         .find(|(flare, _)| *flare == effect)?;
     world
-        .round_script.insertion_spots
+        .round_script
+        .insertion_spots
         .iter()
         .find(|(spot, _)| {
             spot.iter()
@@ -821,12 +811,13 @@ pub(crate) fn note_insertion_throw(
     native: u32,
     grenade: u64,
 ) {
-    if script == native || FrameWorld::from_world(world).weapon_script_name(script) != INSERTION {
+    if script == native || world.weapon_script_name(script) != INSERTION {
         return;
     }
     let model: Arc<str> = format!("{}{native}", crate::WEAPON_MODEL_PREFIX).into();
     world
-        .round_script.thrown_insertions
+        .round_script
+        .thrown_insertions
         .insert(client, (model, grenade));
 }
 
@@ -834,9 +825,7 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
     if model != INSERTION_GLOW_MODEL {
         return;
     }
-    let origin = match world
-        .round_script.object_field(object, "origin")
-    {
+    let origin = match world.round_script.object_field(object, "origin") {
         Value::Vector(origin) => origin,
         _ => return,
     };
@@ -844,7 +833,8 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
         a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum::<f32>() <= reach * reach
     };
     let placed = world
-        .round_script.insertion_spots
+        .round_script
+        .insertion_spots
         .iter()
         .find(|(spot, _)| near(*spot, origin, 1.0))
         .map(|(_, model)| model.clone());
@@ -852,13 +842,13 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
         Some(model) => model,
         None => {
             let throwers: Vec<u32> = world
-                .round_script.thrown_insertions
+                .round_script
+                .thrown_insertions
                 .keys()
                 .copied()
                 .collect();
-            let frame = FrameWorld::from_world(world);
             let thrower = throwers.into_iter().find(|&client| {
-                frame
+                world
                     .player(ClientId(client))
                     .is_some_and(|ps| near(ps.origin, origin, INSERTION_PLANT_REACH))
             });
@@ -889,12 +879,11 @@ pub(crate) fn dress_insertion_glow(world: &mut World, object: u64, model: &str) 
 }
 
 fn bridge_insertion_carrier(world: &mut World, client: u32, weapon: u32) {
-    let frame = FrameWorld::from_world(world);
-    let Some(carrier) = frame.weapon_index_by_script_name(INSERTION_CARRIER) else {
+    let Some(carrier) = world.weapon_index_by_script_name(INSERTION_CARRIER) else {
         return;
     };
     let stand_in = offhand_stand_in(world, weapon).unwrap_or(weapon);
-    if weapon == 0 || FrameWorld::from_world(world).weapon_script_name(stand_in) != INSERTION {
+    if weapon == 0 || world.weapon_script_name(stand_in) != INSERTION {
         return;
     }
     let runtime = &mut world.match_script;
@@ -908,8 +897,7 @@ fn mark_t6_offhands(world: &mut World, client: u32, class: &crate::ClassDef) {
         let Some(stand_in) = offhand_stand_in(world, weapon) else {
             return Value::Undefined;
         };
-        let frame = FrameWorld::from_world(world);
-        let name = frame.weapon_script_name(stand_in);
+        let name = world.weapon_script_name(stand_in);
         Value::string(if tactical && name == INSERTION {
             INSERTION_CARRIER
         } else {
@@ -932,8 +920,7 @@ pub(crate) fn give_carried_insertion(
     receiver: &Value,
     weapon: u32,
 ) -> Result<(), String> {
-    let frame = FrameWorld::from_world(world);
-    if frame.weapon_script_name(weapon) != INSERTION_CARRIER
+    if world.weapon_script_name(weapon) != INSERTION_CARRIER
         || bridged_weapon(world, client, weapon) == weapon
     {
         return Ok(());
@@ -950,7 +937,8 @@ pub(crate) fn give_carried_insertion(
 
 pub(crate) fn bridged_weapon(world: &World, client: u32, weapon: u32) -> u32 {
     world
-        .match_script.weapon_bridge
+        .match_script
+        .weapon_bridge
         .get(&client)
         .and_then(|bridge| bridge.iter().find(|(from, _)| *from == weapon))
         .map_or(weapon, |(_, native)| *native)
@@ -958,7 +946,8 @@ pub(crate) fn bridged_weapon(world: &World, client: u32, weapon: u32) -> u32 {
 
 pub fn script_weapon(world: &mut World, client: u32, weapon: u32) -> u32 {
     if let Some(stand_in) = world
-        .match_script.weapon_bridge
+        .match_script
+        .weapon_bridge
         .get(&client)
         .and_then(|bridge| bridge.iter().find(|(_, native)| *native == weapon))
         .map(|(stand_in, _)| *stand_in)
@@ -969,25 +958,23 @@ pub fn script_weapon(world: &mut World, client: u32, weapon: u32) -> u32 {
     // setup (for example, camouflage variants). Preserve the class bridge when
     // a script resolves that configuration back through its authored name.
     let bridge = world
-        .match_script.weapon_bridge
+        .match_script
+        .weapon_bridge
         .get(&client)
         .cloned()
         .unwrap_or(Vec::new());
-    let frame = FrameWorld::from_world(world);
-    if let Some(setup) = frame.weapon_setup(weapon)
+    if let Some(setup) = world.weapon_setup(weapon)
         && let Some((stand_in, _)) = bridge
             .iter()
-            .find(|(_, native)| frame.weapon_setup(*native) == Some(setup))
+            .find(|(_, native)| world.weapon_setup(*native) == Some(setup))
     {
         return *stand_in;
     }
-    let needs_lock_bridge = FrameWorld::from_world(world)
+    let needs_lock_bridge = world
         .missile_launch_facts(weapon)
         .is_some_and(|facts| facts.require_lock_to_fire && matches!(facts.missile_guidance, 1 | 3));
     if needs_lock_bridge
-        && world
-            .round_script.players
-            .contains_key(&client)
+        && world.round_script.players.contains_key(&client)
         && let Some(stand_in) = stand_in_for(world, 1, weapon)
     {
         bridge_class_weapon(world, client, 1, weapon);
@@ -1002,7 +989,8 @@ pub fn personal_class(
     class: crate::ClassId,
 ) -> Option<crate::ClassDef> {
     world
-        .match_script.personal_classes
+        .match_script
+        .personal_classes
         .get(&(client, class.0))
         .cloned()
 }
@@ -1010,7 +998,8 @@ pub fn personal_class(
 pub(crate) fn selected_camouflage(world: &World, client: u32, weapon: u32) -> Option<u8> {
     let runtime = &world.round_script;
     let class = world
-        .match_script.personal_classes
+        .match_script
+        .personal_classes
         .get(&(client, *runtime.selected_classes.get(&client)?))?;
     [class.primary, class.secondary]
         .iter()
@@ -1020,14 +1009,14 @@ pub(crate) fn selected_camouflage(world: &World, client: u32, weapon: u32) -> Op
 
 pub(crate) fn choose_class(world: &mut World, client: u32, class: &crate::ClassDef) {
     world
-        .round_script.selected_classes
+        .round_script
+        .selected_classes
         .insert(client, class.id.0);
     world
-        .match_script.personal_classes
+        .match_script
+        .personal_classes
         .insert((client, class.id.0), class.clone());
-    world
-        .match_script.weapon_bridge
-        .remove(&client);
+    world.match_script.weapon_bridge.remove(&client);
     bridge_class_weapon(world, client, 0, class.primary);
     bridge_class_weapon(world, client, 1, class.secondary);
     if let Some(class_response) =
@@ -1065,17 +1054,16 @@ fn class_profile_data(world: &mut World, class: &crate::ClassDef) -> Vec<(Vec<Va
     let lethal = offhand_stand_in(world, class.lethal).unwrap_or(class.lethal);
     let tactical = offhand_stand_in(world, class.tactical).unwrap_or(class.tactical);
     let index = class.id.0 as usize % 10;
-    let frame = FrameWorld::from_world(world);
     let name = |weapon: u32| -> String {
         if weapon == 0 {
             "none".into()
         } else {
-            frame.weapon_script_name(weapon).to_owned()
+            world.weapon_script_name(weapon).to_owned()
         }
     };
     let setup = |weapon: u32| -> (String, [String; 2]) {
         let mut attachments = [String::from("none"), String::from("none")];
-        let Some(setup) = frame.weapon_setup(weapon) else {
+        let Some(setup) = world.weapon_setup(weapon) else {
             let full = name(weapon);
             return (
                 full.strip_suffix("_mp").unwrap_or(&full).to_owned(),
@@ -1370,11 +1358,13 @@ const RADAR_FIELDS: [&str; 3] = ["hasradar", "radarmode", "isradarblocked"];
 
 pub(crate) fn publish_radar(world: &mut World) {
     let constant = world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get(crate::CONSTANT_RADAR_DVAR)
         .is_some_and(|value| value.trim().parse::<i32>().is_ok_and(|on| on != 0));
     let rows: Vec<(u32, bool, crate::RadarMode, bool)> = world
-        .round_script.players
+        .round_script
+        .players
         .iter()
         .map(|(client, slot)| (*client, slot.has_radar, slot.radar_mode, slot.radar_blocked))
         .collect();
@@ -1395,9 +1385,8 @@ pub(crate) fn publish_radar(world: &mut World) {
         } else {
             crate::RadarMode::Off
         };
-        let mut frame = FrameWorld::from_world(world);
-        if frame.client_meta(ClientId(client)).is_some() {
-            let meta = frame.client_meta_mut(ClientId(client));
+        if world.client_meta(ClientId(client)).is_some() {
+            let meta = world.client_meta_mut(ClientId(client));
             meta.radar = radar;
             meta.radar_blocked = blocked || team_blocked;
         }
@@ -1437,16 +1426,14 @@ fn store_seat_field(seat: &mut crate::ScriptSeat, name: &str, value: &Value) -> 
 pub(crate) fn apply_disconnects(world: &mut World) {
     let disconnects = std::mem::take(&mut world.round_script.disconnects);
     for client in disconnects {
-        FrameWorld::from_world(world).retire_client(ClientId(client));
+        world.retire_client_immediate(ClientId(client));
     }
 }
 
 pub(crate) fn disconnect_player(world: &mut World, client: u32) {
     super::triggers::release_client_claims(world, client);
     {
-        world
-            .round_script.selected_classes
-            .remove(&client);
+        world.round_script.selected_classes.remove(&client);
         let runtime = &mut world.match_script;
         runtime
             .personal_classes
@@ -1456,11 +1443,7 @@ pub(crate) fn disconnect_player(world: &mut World, client: u32) {
             runtime.pending_local_dvars.clear();
         }
     }
-    let Some(slot) = world
-        .round_script.players
-        .get(&client)
-        .cloned()
-    else {
+    let Some(slot) = world.round_script.players.get(&client).cloned() else {
         return;
     };
     if world.round_script.profile == asset_core::RuntimeProfile::Multiplayer {
@@ -1473,15 +1456,9 @@ pub(crate) fn disconnect_player(world: &mut World, client: u32) {
             now,
         );
     }
-    world
-        .persistent_data.unbind(crate::ClientId(client));
-    if world
-        .match_script.local_presentation_client
-        == Some(ClientId(client))
-    {
-        world
-            .match_script.pending_local_dvars
-            .clear();
+    world.persistent_data.unbind(crate::ClientId(client));
+    if world.match_script.local_presentation_client == Some(ClientId(client)) {
+        world.match_script.pending_local_dvars.clear();
     }
     let runtime = &mut world.round_script;
     runtime.players.remove(&client);
@@ -1515,12 +1492,11 @@ pub(crate) fn sync_players(world: &mut World) {
         return;
     }
     let clients: Vec<(u32, bool)> = {
-        let frame = FrameWorld::from_world(world);
-        frame
+        world
             .client_ids_sorted()
             .into_iter()
             .map(|id| {
-                let joined = frame
+                let joined = world
                     .client_meta(id)
                     .is_some_and(|m| m.lifecycle != crate::ClientLifecycle::Connecting);
                 (id.0, joined)
@@ -1528,10 +1504,7 @@ pub(crate) fn sync_players(world: &mut World) {
             .collect()
     };
     for (client, joined) in clients {
-        let slot = world
-            .round_script.players
-            .get(&client)
-            .cloned();
+        let slot = world.round_script.players.get(&client).cloned();
         match slot {
             Some(slot) if !slot.begun && joined => {
                 raise(world, Value::Object(slot.object), "begin", Vec::new());
@@ -1564,8 +1537,7 @@ pub(crate) fn sync_players(world: &mut World) {
                     None => super::arrays::new_array(world, Vec::new()),
                 };
                 match pers {
-                    Ok(pers) => world
-                        .round_script.set_object_field(object, "pers", pers),
+                    Ok(pers) => world.round_script.set_object_field(object, "pers", pers),
                     Err(_) => return,
                 }
                 if run_now(world, CONNECT, Value::Object(object), Vec::new(), now).is_err() {
@@ -1595,7 +1567,8 @@ fn client_name(name: &[u8]) -> String {
 pub(crate) fn load_field(world: &mut World, client: u32, name: &str) -> Option<Value> {
     if name == "laststand" {
         return world
-            .round_script.players
+            .round_script
+            .players
             .get(&client)
             .map(|slot| slot.last_stand.map(Value::Int).unwrap_or(Value::Undefined));
     }
@@ -1630,9 +1603,8 @@ pub(crate) fn load_field(world: &mut World, client: u32, name: &str) -> Option<V
             }),
         });
     }
-    let frame = FrameWorld::from_world(world);
-    let ps = frame.player(id);
-    let meta = frame.client_meta(id);
+    let ps = world.player(id);
+    let meta = world.client_meta(id);
     Some(match name {
         "origin" => Value::Vector(ps.map_or([0.0; 3], |ps| ps.origin)),
         "angles" => Value::Vector(ps.map_or([0.0; 3], |ps| ps.viewangles)),
@@ -1662,7 +1634,8 @@ pub fn entity_field(world: &mut World, id: u64, name: &str) -> Value {
 
 pub(crate) fn alive_on_team(world: &mut World, team: &str) -> i32 {
     let clients: Vec<u32> = world
-        .round_script.players
+        .round_script
+        .players
         .iter()
         .filter(|(_, slot)| &*slot.sessionstate == "playing")
         .map(|(client, _)| *client)
@@ -1750,33 +1723,30 @@ pub(crate) fn store_field(
             let Value::Vector(v) = value else {
                 return Err(format!("player field {name} takes a vector"));
             };
-            let mut frame = FrameWorld::from_world(world);
             if name == "origin" {
-                frame.set_origin(id, *v);
+                world.set_origin(id, *v);
             } else {
-                frame.set_viewangles(id, *v);
+                world.set_viewangles(id, *v);
             }
         }
         "health" => {
             let n = int(value)?;
-            if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
+            if let Some(ps) = world.player_mut(id) {
                 ps.health = n;
             }
         }
         "maxhealth" => {
             let n = int(value)?.max(1);
-            let mut frame = FrameWorld::from_world(world);
-            frame.client_meta_mut(id).max_health = n;
-            if let Some(ps) = frame.player_mut(id) {
+            world.client_meta_mut(id).max_health = n;
+            if let Some(ps) = world.player_mut(id) {
                 ps.max_health = n;
                 ps.health = ps.health.min(n);
             }
         }
         "score" | "kills" | "deaths" => {
             let n = int(value)?;
-            let mut frame = FrameWorld::from_world(world);
-            if frame.client_meta(id).is_some() {
-                let meta = frame.client_meta_mut(id);
+            if world.client_meta(id).is_some() {
+                let meta = world.client_meta_mut(id);
                 match name {
                     "score" => meta.score = n,
                     "kills" => meta.kills = n,
@@ -1799,17 +1769,16 @@ pub(crate) fn store_field(
                 _ if name == "team" => return Ok(false),
                 other => return Err(format!("invalid sessionteam '{other}'")),
             };
-            let mut frame = FrameWorld::from_world(world);
             let team = if name == "team"
-                && !frame.bootstrap_ref().kind.is_team()
+                && !world.bootstrap_ref().kind.is_team()
                 && team != entity_iw4::TEAM_SPECTATOR
             {
                 entity_iw4::TEAM_FREE
             } else {
                 team
             };
-            if frame.client_meta(id).is_some() {
-                let meta = frame.client_meta_mut(id);
+            if world.client_meta(id).is_some() {
+                let meta = world.client_meta_mut(id);
                 meta.client_state_team = team;
                 if matches!(
                     meta.lifecycle,
@@ -1861,14 +1830,13 @@ pub(crate) fn link_parent_pose(
 
 pub(crate) fn link_player(world: &mut World, client: u32, link: PlayerLink) {
     let id = ClientId(client);
-    let mut frame = FrameWorld::from_world(world);
-    if frame.client_meta(id).is_some() {
-        frame.client_meta_mut(id).controls.linked = true;
+    if world.client_meta(id).is_some() {
+        world.client_meta_mut(id).controls.linked = true;
         if link.view != LinkView::WeaponDelta {
-            frame.client_meta_mut(id).linked_weapon_view = None;
+            world.client_meta_mut(id).linked_weapon_view = None;
         }
     }
-    if let Some(ps) = frame.player_mut(id) {
+    if let Some(ps) = world.player_mut(id) {
         if ps.pm_type == PM_TYPE_NORMAL {
             ps.pm_type = playerstate_iw4::PM_TYPE_NORMAL_LINKED;
         }
@@ -1888,22 +1856,23 @@ pub(crate) fn link_player(world: &mut World, client: u32, link: PlayerLink) {
 pub(crate) fn unlink_player(world: &mut World, client: u32) {
     let id = ClientId(client);
     let link = world
-        .round_script.players
+        .round_script
+        .players
         .get_mut(&client)
         .and_then(|slot| slot.link.take());
     let upright = link
         .as_ref()
         .is_some_and(|link| link.view != LinkView::WeaponDelta)
         && world
-            .round_script.players
+            .round_script
+            .players
             .get(&client)
             .is_some_and(|slot| slot.ground_reference.entity.is_none());
-    let mut frame = FrameWorld::from_world(world);
-    if frame.client_meta(id).is_some() {
-        frame.client_meta_mut(id).controls.linked = false;
-        frame.client_meta_mut(id).linked_weapon_view = None;
+    if world.client_meta(id).is_some() {
+        world.client_meta_mut(id).controls.linked = false;
+        world.client_meta_mut(id).linked_weapon_view = None;
     }
-    if let Some(ps) = frame.player_mut(id) {
+    if let Some(ps) = world.player_mut(id) {
         ps.link_flags &= !playerstate_iw4::LINK_FLAGS_WEAPON_VIEW_ONLY;
         if ps.pm_type == playerstate_iw4::PM_TYPE_NORMAL_LINKED {
             ps.pm_type = PM_TYPE_NORMAL;
@@ -1934,16 +1903,19 @@ fn scale_rotation(m: [[f32; 3]; 3], fraction: f32) -> [[f32; 3]; 3] {
 /// a `PM_TYPE_NORMAL_LINKED` origin alone.
 pub(crate) fn apply_player_links(world: &mut World) {
     links::refresh_references(world);
-    let now = world.step_request.as_ref()
+    let now = world
+        .step_request
+        .as_ref()
         .map_or(0, |request| i64::from(crate::level_time_ms(request.tick)));
     let links: Vec<(u32, PlayerLink)> = world
-        .round_script.players
+        .round_script
+        .players
         .iter()
         .filter_map(|(client, slot)| Some((*client, slot.link.clone()?)))
         .collect();
     for (client, link) in links {
         let id = ClientId(client);
-        let still_linked = FrameWorld::from_world(world)
+        let still_linked = world
             .client_meta(id)
             .is_some_and(|meta| meta.controls.linked);
         let parent_alive = world.round_script.live(&link.parent);
@@ -1955,9 +1927,7 @@ pub(crate) fn apply_player_links(world: &mut World) {
             unlink_player(world, client);
             continue;
         };
-        let reference = world.round_script.players[&client]
-            .ground_reference
-            .axis;
+        let reference = world.round_script.players[&client].ground_reference.axis;
         let relative_parent = links::relative(axis, reference);
         let fraction = link
             .blend
@@ -1981,14 +1951,14 @@ pub(crate) fn apply_player_links(world: &mut World) {
         });
         let parent = math_iw4::axis_to_angles(relative_parent);
         let entity_num = world
-            .round_script.entities
+            .round_script
+            .entities
             .get(&link.parent)
             .map_or(playerstate_iw4::ENTITYNUM_NONE, |entity| entity.number);
-        let mut frame = FrameWorld::from_world(world);
         if link.view != LinkView::WeaponDelta {
-            frame.set_origin(id, origin);
+            world.set_origin(id, origin);
         }
-        let Some(mut view) = frame.player(id).map(|ps| ps.viewangles) else {
+        let Some(mut view) = world.player(id).map(|ps| ps.viewangles) else {
             continue;
         };
         let mut relative_view =
@@ -2038,7 +2008,7 @@ pub(crate) fn apply_player_links(world: &mut World) {
             math_iw4::angles_to_axis(relative_view),
             reference,
         ));
-        if let Some(ps) = frame.player_mut(id) {
+        if let Some(ps) = world.player_mut(id) {
             for (i, view_entry) in view[..3].iter().enumerate() {
                 ps.delta_angles[i] += angle_delta(*view_entry, ps.viewangles[i]);
             }
@@ -2053,7 +2023,7 @@ pub(crate) fn apply_player_links(world: &mut World) {
                 transpose(link_axis),
             ));
             let angles = [view[0], view[1], -relative[2]];
-            frame.client_meta_mut(id).linked_weapon_view = Some(crate::LinkedWeaponView {
+            world.client_meta_mut(id).linked_weapon_view = Some(crate::LinkedWeaponView {
                 entity_num,
                 origin,
                 angles,

@@ -19,7 +19,10 @@ pub(crate) struct CampaignReload {
 
 pub(crate) fn reset(world: &mut SimWorld) {
     world.campaign_reload = Some(CampaignReload::default());
-    world.match_script.dvars.insert("g_reloading".into(), "0".into());
+    world
+        .match_script
+        .dvars
+        .insert("g_reloading".into(), "0".into());
 }
 
 pub(crate) fn request(world: &mut SimWorld, cause: CampaignReloadCause) -> Result<(), String> {
@@ -45,7 +48,10 @@ pub(crate) fn request(world: &mut SimWorld, cause: CampaignReloadCause) -> Resul
         .as_mut()
         .expect("campaign reload resource")
         .request = Some(CampaignReloadRequest { cause, delay_ms });
-    world.match_script.dvars.insert("g_reloading".into(), "1".into());
+    world
+        .match_script
+        .dvars
+        .insert("g_reloading".into(), "1".into());
     world.round_script.engine.slow_motion = Some(crate::ScriptSlowMotion {
         from: 1.0,
         to: 0.1,
@@ -59,8 +65,7 @@ pub(crate) fn check_death(world: &mut SimWorld, tick: crate::Tick) {
     if world.campaign_reload.is_none() {
         return;
     }
-    let frame = crate::frame::FrameWorld::from_world(world);
-    let expired = frame.client_meta(crate::ClientId(0)).is_some_and(|meta| {
+    let expired = world.client_meta(crate::ClientId(0)).is_some_and(|meta| {
         meta.lifecycle == crate::ClientLifecycle::Dead
             && meta.dead_since_tick.is_some_and(|died| {
                 tick.0

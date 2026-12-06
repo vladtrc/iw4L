@@ -75,37 +75,16 @@ impl NativeMaterialCatalog for MaterialCatalog {
         let slot = link_address(slot);
         let insert_slot = insert_slot.map(link_address);
         let (map, index) = match ty {
-            T5::Image => {
-                let Some(geometry) = s.latest_image() else {
-                    self.capture_gaps += 1;
-                    return;
-                };
-                let Some(index) = self.capture_image_t5(s, geometry) else {
-                    self.capture_gaps += 1;
-                    return;
-                };
-                (LinkKind::Image, index)
-            }
-            T5::Material => {
-                let Some(index) = self.capture_material_t5(s) else {
-                    self.capture_gaps += 1;
-                    return;
-                };
-                (LinkKind::Material, index)
-            }
-            T5::TechniqueSet => {
-                let Some(index) = self.capture_technique_set_t5(s) else {
-                    self.capture_gaps += 1;
-                    return;
-                };
-                (LinkKind::Techset, index)
-            }
+            T5::Image => (
+                LinkKind::Image,
+                s.latest_image()
+                    .and_then(|geometry| self.capture_image_t5(s, geometry)),
+            ),
+            T5::Material => (LinkKind::Material, self.capture_material_t5(s)),
+            T5::TechniqueSet => (LinkKind::Techset, self.capture_technique_set_t5(s)),
             _ => return,
         };
-        self.links_mut().bind_direct(map, slot, index);
-        if let Some(insert_slot) = insert_slot {
-            self.links_mut().bind_direct(map, insert_slot, index);
-        }
+        bind_captured_material(self, map, slot, insert_slot, index);
     }
 
     fn t5_alias(
@@ -120,17 +99,10 @@ impl NativeMaterialCatalog for MaterialCatalog {
         let map = match ty {
             T5::Image => LinkKind::Image,
             T5::Material => LinkKind::Material,
-            T5::TechniqueSet => {
-                let selection = self
-                    .links()
-                    .resolve(LinkKind::Techset, target)
-                    .and_then(|index| self.technique_set_facts().get(index).cloned());
-                self.links_mut().select_techset(selection);
-                LinkKind::Techset
-            }
+            T5::TechniqueSet => LinkKind::Techset,
             _ => return,
         };
-        self.links_mut().bind_alias(map, slot, target);
+        bind_captured_material_alias(self, map, slot, target);
     }
 
     fn t5_nested_shader(
@@ -213,7 +185,7 @@ impl NativeMaterialCatalog for MaterialCatalog {
             .name
             .and_then(|name| s.cstr(name).ok())
             .map(AssetRef::decode)?;
-        let payload = if geometry.source_len == 0 {
+        let payload = if self.shell_metadata() || geometry.source_len == 0 {
             Vec::new()
         } else {
             s.source_slice(geometry.source_offset, geometry.source_len)
@@ -256,46 +228,26 @@ impl NativeMaterialCatalog for MaterialCatalog {
             });
         }
         let technique_set = self.links_mut().take_techset()?;
-        let mut textures = Vec::with_capacity(geometry.texture_count);
-        if let Some(table) = geometry.textures {
-            for i in 0..geometry.texture_count {
-                let texture = table.at(i * 16);
-                let semantic = s.u8_at(texture, 7).ok()?;
-                textures.push(MaterialTextureBinding {
-                    name_hash: s.u32_at(texture, 0).ok()?,
-                    name_start: s.u8_at(texture, 4).ok()?,
-                    name_end: s.u8_at(texture, 5).ok()?,
-                    sampler_state: s.u8_at(texture, 6).ok()?,
-                    semantic,
-                    image: (semantic != 11)
-                        .then(|| {
-                            self.links()
-                                .resolve(LinkKind::Image, link_address(texture.at(12)))
-                        })
-                        .flatten(),
-                });
-            }
-        }
-        let mut constants = Vec::with_capacity(geometry.constant_count);
-        if let Some(table) = geometry.constants {
-            for i in 0..geometry.constant_count {
-                let constant = table.at(i * 32);
-                let mut name = [0; 12];
-                for (offset, byte) in name.iter_mut().enumerate() {
-                    *byte = s.u8_at(constant, 4 + offset).ok()?;
-                }
-                constants.push(MaterialConstant {
-                    name_hash: s.u32_at(constant, 0).ok()?,
-                    name,
-                    literal: [
-                        s.f32_at(constant, 16).ok()?,
-                        s.f32_at(constant, 20).ok()?,
-                        s.f32_at(constant, 24).ok()?,
-                        s.f32_at(constant, 28).ok()?,
-                    ],
-                });
-            }
-        }
+        let textures = capture_material_textures(
+            geometry.textures,
+            geometry.texture_count,
+            16,
+            |p, o| p.at(o),
+            |p, o| s.u8_at(p, o).ok(),
+            |p, o| s.u32_at(p, o).ok(),
+            |p| {
+                self.links()
+                    .resolve(LinkKind::Image, link_address(p.at(12)))
+            },
+        )?;
+        let constants = capture_material_constants(
+            geometry.constants,
+            geometry.constant_count,
+            |p, o| p.at(o),
+            |p, o| s.u8_at(p, o).ok(),
+            |p, o| s.u32_at(p, o).ok(),
+            |p, o| s.f32_at(p, o).ok(),
+        )?;
         Some(
             self.take_material_slot(AuthoredMaterial {
                 name,
@@ -387,115 +339,63 @@ impl NativeMaterialCatalog for MaterialCatalog {
         let flags_by_slot = crate::material::t5_tech_map::remap_technique_flags_by_slot(
             &geometry.technique_flags_by_slot,
         );
-        let mut slots = Vec::with_capacity(asset_iw4::size::TECHNIQUE_SLOT_COUNT);
-        for (iw4_slot, flags_by_slot_entry) in flags_by_slot
-            [..asset_iw4::size::TECHNIQUE_SLOT_COUNT]
-            .iter()
-            .enumerate()
-        {
-            if slots_bits & (1u64 << iw4_slot) == 0 {
-                slots.push(None);
-                continue;
-            }
-            let mut passes = Vec::new();
-            for row in graph.iter_rows() {
-                if crate::material::t5_tech_map::iw4_slot_to_t5(iw4_slot)
-                    != Some(usize::from(row.tech_slot))
-                {
-                    continue;
-                }
-                let authored = graph.arguments_for(row);
-                let prim_n = usize::from(row.per_prim_arg_count);
-                let obj_n = usize::from(row.per_obj_arg_count);
-                let mut arguments = Vec::with_capacity(authored.len());
-                let mut per_prim_arg_count = 0u8;
-                let mut per_obj_arg_count = 0u8;
-                let mut stable_arg_count = 0u8;
-                for (index, argument) in authored.iter().enumerate() {
-                    match take_t5_pass_argument(
-                        argument.raw,
-                        argument.literal_words,
-                        argument.literal_present,
-                    ) {
-                        Some(owned) => {
-                            arguments.push(owned);
-                            if index < prim_n {
-                                per_prim_arg_count = per_prim_arg_count.saturating_add(1);
-                            } else if index < prim_n.saturating_add(obj_n) {
-                                per_obj_arg_count = per_obj_arg_count.saturating_add(1);
-                            } else {
-                                stable_arg_count = stable_arg_count.saturating_add(1);
-                            }
-                        }
-                        None => self.note_leftover_t5_arg(argument.raw),
-                    }
-                }
-                let vertex_decl_slot = link_address(row.vertex_decl_slot);
-                let vertex_shader_slot = link_address(row.vertex_shader_slot);
-                let pixel_shader_slot = link_address(row.pixel_shader_slot);
-                passes.push(OwnedMaterialPass {
-                    pass_index: row.pass_index,
-                    vertex_decl_identity: vertex_decl_slot.into(),
-                    vertex_decl: self.links().resolve(LinkKind::VertexDecl, vertex_decl_slot),
-                    vertex_shader: OwnedShaderRef {
-                        pointer_identity: vertex_shader_slot.into(),
-                        shader: self
-                            .links()
-                            .resolve(LinkKind::VertexShader, vertex_shader_slot),
-                    },
-                    pixel_shader: OwnedShaderRef {
-                        pointer_identity: pixel_shader_slot.into(),
-                        shader: self
-                            .links()
-                            .resolve(LinkKind::PixelShader, pixel_shader_slot),
-                    },
-                    per_prim_arg_count,
-                    per_obj_arg_count,
-                    stable_arg_count,
-                    custom_sampler_flags:
-                        crate::material::t5_code_remap::remap_t5_custom_sampler_flags(
-                            row.custom_sampler_flags,
-                        ),
-                    t5_custom_sampler_flags: row.custom_sampler_flags,
-                    arguments,
-                    arguments_truncated: row.arguments_truncated,
-                });
-            }
-            let scanned = scanned_bits & (1u64 << iw4_slot) != 0;
-            let t5_slot = crate::material::t5_tech_map::iw4_slot_to_t5(iw4_slot);
-            let technique = if scanned {
-                Some(OwnedTechnique {
-                    source_selection: None,
-                    flags: (*flags_by_slot_entry),
-                    passes,
-                    body_scanned: true,
-                })
-            } else {
-                t5_slot
+        let slots = capture_technique_slots(
+            self,
+            slots_bits,
+            scanned_bits,
+            &flags_by_slot,
+            |slot| {
+                crate::material::t5_tech_map::iw4_slot_to_t5(slot)
                     .and_then(|slot| geometry.technique_body_by_slot.get(slot).copied().flatten())
-                    .and_then(|body| self.links().technique(link_address(body)))
-            };
-            if let (Some(slot), Some(technique)) = (t5_slot, &technique)
-                && let Some(body) = geometry.technique_body_by_slot.get(slot).copied().flatten()
-            {
-                self.links_mut()
-                    .remember_technique(link_address(body), technique.clone());
-            }
-            slots.push(technique);
-        }
-        TechniqueTable {
-            slots: slots_bits,
-            scanned: scanned_bits,
-            technique0_flags: geometry.technique0_flags,
-            model_lighting_const: Some(graph_slots_bind_model_lighting_const(&slots)),
-            max_pass_count: geometry.max_pass_count,
+                    .map(link_address)
+            },
+            |catalog, slot| {
+                graph
+                    .iter_rows()
+                    .filter(|row| {
+                        crate::material::t5_tech_map::iw4_slot_to_t5(slot)
+                            == Some(usize::from(row.tech_slot))
+                    })
+                    .map(|row| {
+                        capture_material_pass(
+                            catalog,
+                            CapturedPassHeader {
+                                pass_index: row.pass_index,
+                                links: [
+                                    link_address(row.vertex_decl_slot),
+                                    link_address(row.vertex_shader_slot),
+                                    link_address(row.pixel_shader_slot),
+                                ],
+                                argument_counts: [row.per_prim_arg_count, row.per_obj_arg_count],
+                                sampler_flags: [
+                                    crate::material::t5_code_remap::remap_t5_custom_sampler_flags(
+                                        row.custom_sampler_flags,
+                                    ),
+                                    row.custom_sampler_flags,
+                                ],
+                                arguments_truncated: row.arguments_truncated,
+                            },
+                            graph
+                                .arguments_for(row)
+                                .iter()
+                                .map(|arg| (arg.raw, arg.literal_words, arg.literal_present)),
+                            take_t5_pass_argument,
+                            |catalog, raw| catalog.note_leftover_t5_arg(raw),
+                        )
+                    })
+                    .collect()
+            },
+        );
+        captured_technique_table(
+            slots_bits,
+            scanned_bits,
+            geometry.technique0_flags,
+            geometry.max_pass_count,
             pass_count_by_slot,
-            graph: Some(OwnedTechniqueGraph {
-                slots,
-                rows_truncated: graph.rows_truncated,
-                arguments_truncated: graph.arguments_truncated,
-            }),
-        }
+            slots,
+            graph.rows_truncated,
+            graph.arguments_truncated,
+        )
     }
 
     fn capture_shader_t5(
@@ -509,12 +409,12 @@ impl NativeMaterialCatalog for MaterialCatalog {
             .and_then(|name| s.cstr(name).ok())
             .map(AssetRef::decode)
             .unwrap_or_else(|| AssetRef::Real(String::new()));
-        let mut bytes = Vec::with_capacity(geometry.program_words * 4);
-        if let Some(program) = geometry.program {
-            for i in 0..geometry.program_words {
-                bytes.extend_from_slice(&s.u32_at(program, i * 4).ok()?.to_le_bytes());
-            }
-        }
+        let bytes = capture_shader_program(
+            self.shell_metadata(),
+            geometry.program,
+            geometry.program_words,
+            |p, o| s.u32_at(p, o).ok(),
+        )?;
         Some(self.take_shader_slot(AuthoredShader {
             namespace: self.capture_ns(),
             name,
@@ -525,12 +425,7 @@ impl NativeMaterialCatalog for MaterialCatalog {
 
     fn capture_vertex_decl_t5(&mut self, s: &ext_t5_fastfile::ZoneStream<'_>) -> Option<usize> {
         let geometry = s.latest_vertex_decl()?;
-        let mut routing = [[0u8; 2]; asset_iw4::vertex_decl::ROUTING_COUNT];
-        for (index, pair) in geometry.routing.iter().enumerate() {
-            if let Some(slot) = routing.get_mut(index) {
-                *slot = *pair;
-            }
-        }
+        let routing = capture_vertex_routing(&geometry.routing);
         Some(self.take_vertex_decl_slot(AuthoredVertexDecl {
             layout: crate::material::vertex_layout::LAYOUT,
             name: AssetRef::default(),

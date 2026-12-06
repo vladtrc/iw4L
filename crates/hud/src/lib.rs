@@ -13,7 +13,9 @@ mod draw2d;
 mod emp_static;
 mod expr_cache;
 mod flash;
-mod font_overlay;
+mod font_overlay {
+    pub(crate) const HUD_SMALL_FONT: &str = "fonts/hudsmallfont";
+}
 mod gpu_list;
 mod hud_elems;
 mod hudelem;

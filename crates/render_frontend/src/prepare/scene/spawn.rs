@@ -954,7 +954,7 @@ pub fn check_skin_support(
 
 pub fn transfer_world(
     frontend: &mut crate::RenderFrontendState,
-    device: &render_scene::NativeDeviceValue,
+    device: &render_scene::NativeDevice,
 ) -> bool {
     super::world_gpu::extract_images_ready(frontend, device);
     frontend

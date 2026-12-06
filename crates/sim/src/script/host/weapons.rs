@@ -1,13 +1,12 @@
 use super::args::{arg, string, vector};
 use super::entities::EntityKind;
 use crate::ProjectileId;
+use crate::SimWorld as World;
 use crate::equipment::WeaponNote;
-use crate::frame::FrameWorld;
 use crate::script::Namespace::{Function, Method};
 use crate::script::runtime::raise;
 use crate::script::{Arc, NativeRegistry, Value};
 use crate::world::ClientId;
-use crate::SimWorld as World;
 pub(crate) use weapon_iw4::WEAPTYPE_PROJECTILE;
 use weapon_iw4::{WEAPTYPE_GRENADE, WeaponState};
 
@@ -32,7 +31,7 @@ fn dropping(state: i32) -> bool {
 }
 
 fn weapon_name(world: &mut World, weapon: u32) -> Value {
-    Value::String(crate::script_player::weapon_name(&FrameWorld::from_world(world), weapon).into())
+    Value::String(crate::script_player::weapon_name(&world, weapon).into())
 }
 
 fn now_ms(world: &World) -> i32 {
@@ -55,18 +54,14 @@ pub(crate) fn adopt(
     classname: &str,
 ) -> Result<u64, String> {
     let now = now_ms(world);
-    let model =
-        Value::string(FrameWorld::from_world(world).weapon_projectile_model(projectile.weapon));
-    let facts = FrameWorld::from_world(world).equipment_facts_for(projectile.weapon);
-    if let Some(object) = world
-        .round_script.missiles
-        .get(&projectile.id)
-        .copied()
-    {
+    let model = Value::string(world.weapon_projectile_model(projectile.weapon));
+    let facts = world.equipment_facts_for(projectile.weapon);
+    if let Some(object) = world.round_script.missiles.get(&projectile.id).copied() {
         return Ok(object);
     }
     let object = world
-        .round_script.create_entity(EntityKind::Missile(projectile.id), classname)?;
+        .round_script
+        .create_entity(EntityKind::Missile(projectile.id), classname)?;
     let presence = if facts.is_some_and(|facts| !facts.timed_detonation && facts.stickiness != 0) {
         match super::presence::spawn_presence(world, projectile.origin) {
             Ok(presence) => Some(presence),
@@ -112,14 +107,7 @@ pub(crate) fn launch(
     end: [f32; 3],
 ) -> Result<Value, String> {
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    let projectile = crate::missile::magic_bullet(
-        &mut FrameWorld::from_world(world),
-        tick,
-        owner,
-        weapon,
-        start,
-        end,
-    )?;
+    let projectile = crate::missile::magic_bullet(world, tick, owner, weapon, start, end)?;
     let object = adopt(world, &projectile, "rocket")?;
     Ok(Value::Object(object))
 }
@@ -155,16 +143,10 @@ pub(crate) fn launch_actor(
         origin,
         angles: math_iw4::vect_to_angles(direction),
         owner_velocity: velocity,
-        combat_seed: FrameWorld::from_world(world).combat_rng_mut().next_u32(),
+        combat_seed: world.combat_rng_mut().next_u32(),
     };
-    let projectile = crate::missile::launch_owned(
-        &mut FrameWorld::from_world(world),
-        owner,
-        weapon,
-        launch,
-        0.0,
-    )?;
-    let grenade = FrameWorld::from_world(world)
+    let projectile = crate::missile::launch_owned(world, owner, weapon, launch, 0.0)?;
+    let grenade = world
         .equipment_facts_for(weapon)
         .is_some_and(|facts| facts.weap_type == WEAPTYPE_GRENADE);
     let object = match adopt(
@@ -174,7 +156,7 @@ pub(crate) fn launch_actor(
     ) {
         Ok(object) => object,
         Err(error) => {
-            let _ = FrameWorld::from_world(world).finish_projectile(projectile.entnum, None);
+            let _ = world.finish_projectile(projectile.entnum, None);
             return Err(error);
         }
     };
@@ -199,11 +181,10 @@ pub(crate) fn launch_actor(
 
 fn query_facts(world: &mut World, args: &[Value]) -> Result<weapon_iw4::WeaponCombatFacts, String> {
     let name = string(args, 0)?;
-    let frame = FrameWorld::from_world(world);
-    let weapon = frame
+    let weapon = world
         .weapon_index_by_script_name(&name)
         .ok_or("unknown weapon")?;
-    frame
+    world
         .combat_facts_for(weapon)
         .ok_or_else(|| "weapon combat facts are unavailable".into())
 }
@@ -233,9 +214,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Function, "getweaponclipmodel", |world, _, args| {
         let name = string(args, 0)?;
-        let frame = FrameWorld::from_world(world);
-        let model = match frame.weapon_index_by_script_name(&name) {
-            Some(weapon) => frame.weapon_clip_model(weapon),
+        let model = match world.weapon_index_by_script_name(&name) {
+            Some(weapon) => world.weapon_clip_model(weapon),
             None => {
                 if !name.is_empty() && !name.eq_ignore_ascii_case("none") {
                     diag::warn!(Sim, "GetWeaponClipModel: unknown weapon {name}");
@@ -276,20 +256,20 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "predictgrenade", |world, receiver, _| {
         let (_, id, number) = missile_of(world, receiver)?;
         let now = now_ms(world);
-        let frame = FrameWorld::from_world(world);
-        let position = frame
+        let position = world
             .projectile_by_number(number)
             .filter(|p| p.id == id && p.live)
-            .and_then(|p| crate::equipment::predict_projectile(&frame, p, now, 3000));
+            .and_then(|p| crate::equipment::predict_projectile(&world, p, now, 3000));
         Ok(Value::Vector(position.unwrap_or([0.0; 3])))
     });
     registry.register(Function, "magicbullet", |world, _, args| {
         let name = string(args, 0)?;
-        let weapon = crate::script_player::weapon_named(&FrameWorld::from_world(world), &name)?;
+        let weapon = crate::script_player::weapon_named(&world, &name)?;
         let (start, end) = (vector(args, 1)?, vector(args, 2)?);
         let owner = match args.get(3) {
             Some(value) => world
-                .round_script.player_client_of(value)
+                .round_script
+                .player_client_of(value)
                 .map(ClientId)
                 .ok_or("MagicBullet owner is not a player")?,
             None => return Err("MagicBullet needs an owning player".into()),
@@ -299,8 +279,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(Method, "detonate", |world, receiver, _| {
         let (_, id, number) = missile_of(world, receiver)?;
         let now = now_ms(world);
-        let mut frame = FrameWorld::from_world(world);
-        if let Some(projectile) = frame
+        if let Some(projectile) = world
             .projectile_mut_by_number(number)
             .filter(|p| p.id == id && p.live)
         {
@@ -313,31 +292,29 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let client = super::natives::player::player(world, receiver)?;
         let (_, id, number) = missile_of(world, arg(args, 0)?)?;
         let now = now_ms(world);
-        let mut frame = FrameWorld::from_world(world);
-        let Some(projectile) = frame.projectile_by_number(number).filter(|p| p.id == id) else {
+        let Some(projectile) = world.projectile_by_number(number).filter(|p| p.id == id) else {
             return Ok(Value::Undefined);
         };
         let angles = entity_iw4::evaluate_trajectory(&projectile.apos, now);
-        if frame.client_meta(ClientId(client)).is_some() {
-            frame.client_meta_mut(ClientId(client)).remote_missile = Some(crate::RemoteMissile {
+        if world.client_meta(ClientId(client)).is_some() {
+            world.client_meta_mut(ClientId(client)).remote_missile = Some(crate::RemoteMissile {
                 projectile: id,
                 entnum: number,
                 angles,
                 ..Default::default()
             });
-            crate::remote_missile::mark_remote(frame.world(), id);
+            crate::remote_missile::mark_remote(world, id);
         }
         Ok(Value::Undefined)
     });
     registry.register(Method, "controlsunlink", |world, receiver, _| {
         let client = super::natives::player::player(world, receiver)?;
         let now = now_ms(world);
-        let mut frame = FrameWorld::from_world(world);
-        if let Some(link) = frame
+        if let Some(link) = world
             .client_meta(ClientId(client))
             .and_then(|m| m.remote_missile)
         {
-            frame.client_meta_mut(ClientId(client)).remote_missile = Some(crate::RemoteMissile {
+            world.client_meta_mut(ClientId(client)).remote_missile = Some(crate::RemoteMissile {
                 unlink_at_ms: Some(now),
                 ..link
             });
@@ -348,23 +325,23 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         let client = super::natives::player::player(world, receiver)?;
         super::natives::engine::entity_id(world, arg(args, 0)?)?;
         world
-            .round_script.players
+            .round_script
+            .players
             .get(&client)
             .ok_or("player has disconnected")?;
         Ok(Value::Undefined)
     });
     registry.register(Method, "cameraunlink", |world, receiver, _| {
         let client = super::natives::player::player(world, receiver)?;
-        let mut frame = FrameWorld::from_world(world);
-        if frame.client_meta(ClientId(client)).is_some() {
-            frame.client_meta_mut(ClientId(client)).remote_missile = None;
+        if world.client_meta(ClientId(client)).is_some() {
+            world.client_meta_mut(ClientId(client)).remote_missile = None;
         }
         Ok(Value::Undefined)
     });
 }
 
 pub(crate) fn sync_engine_events(world: &mut World) {
-    let notes = std::mem::take(&mut FrameWorld::from_world(world).weapon_notes);
+    let notes = std::mem::take(&mut world.weapon_notes);
     let runtime = &world.round_script;
     if runtime.program.is_none() || runtime.fault.is_some() || !runtime.started {
         return;
@@ -404,15 +381,13 @@ pub(crate) fn sync_engine_events(world: &mut World) {
 
 fn notify_weapon_changes(world: &mut World) {
     let slots: Vec<(u32, u64, u32, bool)> = world
-        .round_script.players
+        .round_script
+        .players
         .iter()
         .map(|(client, slot)| (*client, slot.object, slot.weapon, slot.switching))
         .collect();
     for (client, object, last, was_switching) in slots {
-        let Some(ps) = FrameWorld::from_world(world)
-            .player(ClientId(client))
-            .copied()
-        else {
+        let Some(ps) = world.player(ClientId(client)).copied() else {
             continue;
         };
         let switching = dropping(ps.weaponstate_primary);
@@ -445,7 +420,8 @@ pub(crate) fn publish_projectile_launches(world: &mut World) {
 
 fn adopt_fired(world: &mut World) {
     let touches = world
-        .round_script.grenade_touches
+        .round_script
+        .grenade_touches
         .iter()
         .map(|touch| touch.projectile)
         .collect::<Vec<_>>();
@@ -463,7 +439,7 @@ fn adopt_fired(world: &mut World) {
             projectile.owner.client(),
             projectile.owner.entity(),
         );
-        let weap_type = FrameWorld::from_world(world)
+        let weap_type = world
             .equipment_facts_for(projectile.weapon)
             .map_or(-1, |facts| facts.weap_type);
         let (classname, notify) = match weap_type {
@@ -519,7 +495,7 @@ fn settle_items(world: &mut World) {
             })
             .collect()
     };
-    let pickups = FrameWorld::from_world(world).unpublished_pickups();
+    let pickups = world.unpublished_pickups();
     for pickup in pickups {
         let Some((object, _, classname)) = items
             .iter()
@@ -545,7 +521,7 @@ fn settle_items(world: &mut World) {
             raise(world, receiver.clone(), "trigger", vec![player, swapped]);
         }
     }
-    FrameWorld::from_world(world).mark_pickups_raised();
+    world.mark_pickups_raised();
     // Retire only after every pickup is raised: a death between two triggers on one
     // item ends the script thread still waiting on it.
     let retired = world.round_script.take_retired_items();
@@ -564,23 +540,20 @@ fn retire(world: &mut World, object: u64) {
 fn settle_projectiles(world: &mut World, notes: &[WeaponNote]) {
     let now = now_ms(world);
     let tracked: Vec<(ProjectileId, u64)> = world
-        .round_script.missiles
+        .round_script
+        .missiles
         .iter()
         .map(|(id, object)| (*id, *object))
         .collect();
     for (id, object) in tracked {
-        let Some(number) = world
-            .round_script.entities
-            .get(&object)
-            .map(|e| e.number)
-        else {
+        let Some(number) = world.round_script.entities.get(&object).map(|e| e.number) else {
             world.round_script.missiles.remove(&id);
             if let Some(number) = crate::frame::collect_projectiles(world)
                 .iter()
                 .find(|p| p.id == id)
                 .map(|p| p.entnum)
             {
-                FrameWorld::from_world(world).despawn_projectile(number);
+                world.despawn_projectile(number);
             }
             continue;
         };
@@ -591,7 +564,7 @@ fn settle_projectiles(world: &mut World, notes: &[WeaponNote]) {
         let stuck = notes
             .iter()
             .any(|note| matches!(*note, WeaponNote::Stuck { id: at } if at == id));
-        let flying = FrameWorld::from_world(world)
+        let flying = world
             .projectile_by_number(number)
             .filter(|p| p.id == id && p.live);
         let receiver = Value::Object(object);
@@ -609,7 +582,7 @@ fn settle_projectiles(world: &mut World, notes: &[WeaponNote]) {
                     Value::Vector(entity_iw4::evaluate_trajectory(&projectile.apos, now)),
                 );
                 let _ = runtime;
-                let facts = FrameWorld::from_world(world).equipment_facts_for(projectile.weapon);
+                let facts = world.equipment_facts_for(projectile.weapon);
                 if let Some(facts) = facts
                     && (facts.weap_type != WEAPTYPE_GRENADE || facts.offhand_class != 0)
                 {
@@ -649,7 +622,8 @@ fn settle_projectiles(world: &mut World, notes: &[WeaponNote]) {
                 }
                 if lingers {
                     world
-                        .round_script.lingering
+                        .round_script
+                        .lingering
                         .push((i64::from(now) + GRENADE_LINGER_MS, object));
                 } else {
                     raise(world, receiver, "death", Vec::new());
@@ -667,10 +641,7 @@ fn settle_projectiles(world: &mut World, notes: &[WeaponNote]) {
         due.into_iter().map(|(_, object)| object).collect()
     };
     for object in due {
-        if world
-            .round_script.entities
-            .contains_key(&object)
-        {
+        if world.round_script.entities.contains_key(&object) {
             raise(world, Value::Object(object), "death", Vec::new());
             world.round_script.request_delete(object);
         }

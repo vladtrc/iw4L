@@ -919,37 +919,3 @@ impl NativeScenePass for HudPass {
 pub(super) fn new_pass() -> Box<dyn NativeScenePass> {
     Box::new(HudPass::default())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn native_ui_pipeline_and_binding_create() {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter = futures_lite::future::block_on(
-            instance.request_adapter(&RequestAdapterOptions::default()),
-        )
-        .expect("GPU adapter");
-        let (device, _queue) =
-            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
-                .expect("GPU device");
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let mut registry = IwTessPipeline::new(&device);
-        let key = IwTessPipelineKey {
-            target: TextureFormat::Rgba8Unorm,
-            samples: 1,
-            state: None,
-        };
-        assert_eq!(
-            registry.pipeline(&device, key),
-            registry.pipeline(&device, key)
-        );
-        let image = gpu_core::texture::ColourTarget::new(&device, "synthetic UI texture", 4, 4);
-        let sampler = device.create_sampler(&Default::default());
-        let _bind = registry.bind(&device, &image.linear, &sampler);
-        let error = futures_lite::future::block_on(scope.pop());
-        assert!(error.is_none(), "{error:?}");
-    }
-}

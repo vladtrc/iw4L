@@ -8,14 +8,6 @@ pub const SCENE_DOBJ_FLAG30_CAP: u32 = 8;
 
 pub const SCENE_BRUSH_CAP: u32 = 0x200;
 
-pub const SCENE_MODEL_STRIDE: u32 = 0x48;
-
-pub const SCENE_DOBJ_STRIDE: u32 = 0x78;
-
-pub const SCENE_BRUSH_STRIDE: u32 = 0x28;
-
-pub const SCENE_GFX_ENT_STRIDE: u32 = 8;
-
 pub const SCENE_MODEL_ARM_NUM_MODELS: u8 = 1;
 
 pub const SCENE_MODEL_ARM_FLAG_MASK: u32 = 0x34;
@@ -23,52 +15,6 @@ pub const SCENE_MODEL_ARM_FLAG_MASK: u32 = 0x34;
 pub const SCENE_DOBJ_FLAG30_MASK: u32 = 0x30;
 
 pub const SCENE_GFX_ENT_FLAG_BIT: u32 = 2;
-
-pub const SCENE_MODEL_OFF_XMODEL: u32 = 0x00;
-
-pub const SCENE_MODEL_OFF_DOBJ: u32 = 0x04;
-
-pub const SCENE_MODEL_OFF_QUAT: u32 = 0x08;
-
-pub const SCENE_MODEL_OFF_ORIGIN: u32 = 0x18;
-
-pub const SCENE_MODEL_OFF_SCALE: u32 = 0x24;
-
-pub const SCENE_MODEL_OFF_INFO: u32 = 0x28;
-
-pub const SCENE_MODEL_OFF_RADIUS: u32 = 0x2c;
-
-pub const SCENE_MODEL_OFF_UNREAD: u32 = 0x30;
-
-pub const SCENE_MODEL_OFF_LIGHTING: u32 = 0x34;
-
-pub const SCENE_MODEL_OFF_LOD_HINT: u32 = 0x45;
-
-pub const SCENE_DOBJ_OFF_LIGHTING: u32 = 0x00;
-
-pub const SCENE_DOBJ_OFF_QUAT: u32 = 0x0c;
-
-pub const SCENE_DOBJ_OFF_ORIGIN: u32 = 0x1c;
-
-pub const SCENE_DOBJ_OFF_TYPE3_GATE: u32 = 0x28;
-
-pub const SCENE_DOBJ_OFF_ORIGIN_DUP: u32 = 0x2c;
-
-pub const SCENE_DOBJ_OFF_RADIUS: u32 = 0x38;
-
-pub const SCENE_DOBJ_OFF_INFO: u32 = 0x68;
-
-pub const SCENE_DOBJ_OFF_DOBJ: u32 = 0x6c;
-
-pub const SCENE_DOBJ_OFF_POSE: u32 = 0x70;
-
-pub const SCENE_GFX_ENT_OFF_FLAGS2: u32 = 0;
-pub const SCENE_GFX_ENT_OFF_MATERIAL_TIME: u32 = 4;
-
-pub const SCENE_BRUSH_OFF_SURF_FROM_BMODEL: i32 = -2;
-pub const SCENE_BRUSH_OFF_QUAT_FROM_BMODEL: u32 = 4;
-
-pub const SCENE_BRUSH_OFF_LIGHTING_FROM_BMODEL: u32 = 0x14;
 
 pub const SCENE_INDEX_EMPTY: u16 = 0xffff;
 
@@ -457,23 +403,6 @@ impl GfxScene {
             .copied()
             .filter(|slot| *slot != SCENE_INDEX_EMPTY)?;
         self.scene_dobjs.get_mut(usize::from(slot))
-    }
-
-    pub fn store_posed_bounds(&mut self, entnum: u32, bounds: dpvs_iw4::Bounds) {
-        let i = entnum as usize;
-        if let Some(&slot) = self.scene_dobj_index.get(i)
-            && slot != SCENE_INDEX_EMPTY
-            && let Some(dobj) = self.scene_dobjs.get_mut(usize::from(slot))
-        {
-            dobj.posed_bounds = Some(bounds);
-            return;
-        }
-        if let Some(&slot) = self.scene_model_index.get(i)
-            && slot != SCENE_INDEX_EMPTY
-            && let Some(model) = self.scene_models.get_mut(usize::from(slot))
-        {
-            model.posed_bounds = Some(bounds);
-        }
     }
 }
 

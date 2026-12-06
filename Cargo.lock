@@ -307,7 +307,6 @@ dependencies = [
  "diag",
  "fastfile_iw4",
  "flate2",
- "miniz_oxide",
  "zip",
 ]
 
@@ -351,13 +350,13 @@ dependencies = [
  "diag",
  "dpvs_iw4",
  "fastfile_iw4",
+ "frame",
  "futures-lite",
  "glam",
  "lighting_iw4",
  "mwmatching",
  "png",
  "rayon",
- "runtime_contracts",
  "serde",
  "serde_json",
  "structured_data_iw4",
@@ -625,10 +624,8 @@ dependencies = [
  "asset_audio",
  "asset_core",
  "asset_game",
- "asset_iw4",
  "asset_material",
  "asset_transport",
- "asset_world",
  "assets",
  "async-task",
  "audio",
@@ -637,7 +634,6 @@ dependencies = [
  "ctrlc",
  "desktop",
  "diag",
- "dpvs_iw4",
  "ext_iw5",
  "ext_t5",
  "ext_t6",
@@ -650,7 +646,6 @@ dependencies = [
  "hud",
  "libc",
  "master_protocol",
- "movement_iw4",
  "net",
  "perf",
  "render",
@@ -666,7 +661,6 @@ dependencies = [
  "sha2",
  "sim",
  "theater",
- "tracing",
  "tracing-subscriber",
  "ui",
  "winit",
@@ -928,11 +922,11 @@ dependencies = [
  "bots",
  "diag",
  "dpvs_iw4",
+ "frame",
  "futures-lite",
  "glam",
  "movement_iw4",
  "net",
- "runtime_contracts",
  "serde_json",
  "serde_yaml_ng",
  "session",
@@ -1190,6 +1184,7 @@ dependencies = [
 name = "diag"
 version = "0.1.0"
 dependencies = [
+ "libc",
  "mimalloc",
  "serde",
  "serde_json",
@@ -1403,6 +1398,9 @@ dependencies = [
 [[package]]
 name = "ext_iw5_fastfile"
 version = "0.1.0"
+dependencies = [
+ "fastfile_iw4",
+]
 
 [[package]]
 name = "ext_iw5_gameplay"
@@ -1533,6 +1531,9 @@ dependencies = [
 [[package]]
 name = "ext_t5_fastfile"
 version = "0.1.0"
+dependencies = [
+ "fastfile_iw4",
+]
 
 [[package]]
 name = "ext_t5_gameplay"
@@ -1884,9 +1885,15 @@ name = "frame"
 version = "0.1.0"
 dependencies = [
  "asset_core",
+ "async-task",
+ "diag",
+ "foldhash",
  "glam",
+ "hashbrown 0.16.1",
+ "libc",
  "master_protocol",
- "runtime_contracts",
+ "rayon",
+ "winit",
 ]
 
 [[package]]
@@ -2851,6 +2858,10 @@ dependencies = [
 [[package]]
 name = "master_protocol"
 version = "0.1.0"
+dependencies = [
+ "quinn",
+ "tokio",
+]
 
 [[package]]
 name = "matchers"
@@ -3973,7 +3984,6 @@ checksum = "d6f6ff9a378485b298a5286656da665ba74413d36db0979633275d2e708145d4"
 name = "render"
 version = "0.1.0"
 dependencies = [
- "assets",
  "diag",
  "frame",
  "fx",
@@ -3981,7 +3991,6 @@ dependencies = [
  "gpu_core",
  "hud",
  "image",
- "naga",
  "net",
  "perf",
  "render_anim",
@@ -4029,24 +4038,10 @@ dependencies = [
  "render_frame",
  "render_material",
  "render_scene",
- "runtime_contracts",
  "serde_json",
  "sim",
  "weapon_iw4",
  "xmodel_runtime",
-]
-
-[[package]]
-name = "render_backend"
-version = "0.1.0"
-dependencies = [
- "asset_iw4",
- "dpvs_iw4",
- "fx_iw4",
- "glam",
- "lighting_iw4",
- "render_frame",
- "render_material",
 ]
 
 [[package]]
@@ -4056,13 +4051,13 @@ dependencies = [
  "ab_glyph",
  "asset_world",
  "diag",
+ "frame",
  "glam",
  "gpu_core",
  "hud_iw4",
  "lighting_iw4",
  "render_frame",
  "render_material",
- "runtime_contracts",
 ]
 
 [[package]]
@@ -4098,7 +4093,6 @@ dependencies = [
  "audio",
  "bytemuck",
  "d3d9_sm3",
- "d3d9_state",
  "diag",
  "dpvs_iw4",
  "entity_iw4",
@@ -4161,9 +4155,7 @@ dependencies = [
 name = "render_gpu"
 version = "0.1.0"
 dependencies = [
- "asset_core",
  "asset_iw4",
- "asset_material",
  "asset_transport",
  "asset_world",
  "async-task",
@@ -4172,19 +4164,17 @@ dependencies = [
  "d3d9_state",
  "diag",
  "dpvs_iw4",
+ "frame",
  "futures-lite",
  "fx_iw4",
  "glam",
  "gpu_core",
  "hud_iw4",
  "lighting_iw4",
- "naga",
  "perf",
- "render_backend",
  "render_contracts",
  "render_frame",
  "render_material",
- "runtime_contracts",
  "wgpu",
 ]
 
@@ -4211,7 +4201,6 @@ dependencies = [
  "asset_model",
  "asset_world",
  "assets",
- "diag",
  "dpvs_iw4",
  "frame",
  "fx_iw4",
@@ -4360,22 +4349,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f1964b10c76125c36f8afe190065a4bf9a87bf324842c05701330bba9f1cacbb"
 dependencies = [
  "memchr",
-]
-
-[[package]]
-name = "runtime_contracts"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "async-task",
- "diag",
- "foldhash",
- "glam",
- "hashbrown 0.16.1",
- "libc",
- "master_protocol",
- "rayon",
- "winit",
 ]
 
 [[package]]
@@ -4548,12 +4521,10 @@ dependencies = [
  "asset_game",
  "asset_transport",
  "assets",
- "bots",
+ "frame",
  "futures-lite",
  "game_family",
  "net",
- "playerstate_iw4",
- "runtime_contracts",
  "scenario",
  "serde",
  "serde_json",
@@ -4715,7 +4686,6 @@ dependencies = [
  "render_frame",
  "render_frontend",
  "render_fx",
- "runtime_contracts",
  "serde_json",
  "sim",
  "weapon_iw4",

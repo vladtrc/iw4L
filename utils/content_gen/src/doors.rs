@@ -199,13 +199,13 @@ pub fn load_map(
         Ok(found.path),
         common_mp,
         asset_transport::LoadProgress::default(),
-        runtime_contracts::AssetFamilies::from_inventory(
+        frame::AssetFamilies::from_inventory(
             &net::content_inventory(
                 NamespaceTrees::discover(games)
                     .present()
                     .map(|(id, _)| id.as_str()),
             ),
-            &runtime_contracts::UiMenuDvars::default(),
+            &frame::UiMenuDvars::default(),
         )?,
     )) {
         assets::MatchLoadOutcome::Ready(prepared) => *prepared,

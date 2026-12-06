@@ -108,26 +108,6 @@ pub struct ClipMeshRef<'a> {
     pub aabb_roots: &'a [u16],
 }
 
-impl<'a> ClipMeshRef<'a> {
-    pub fn from_linear(
-        verts: &'a [[f32; 3]],
-        tri_indices: &'a [u16],
-        tri_surface_flags: &'a [u32],
-    ) -> Self {
-        Self {
-            verts,
-            tri_indices,
-            tri_edge_is_walkable: &[],
-            tri_surface_flags,
-            tri_content_flags: &[],
-            aabb_trees: &[],
-            partitions: &[],
-            borders: &[],
-            aabb_roots: &[],
-        }
-    }
-}
-
 pub fn aabb_forest_roots(trees: &[ClipAabbNode]) -> Vec<u16> {
     let n = trees.len();
     let mut is_child = alloc::vec![false; n];

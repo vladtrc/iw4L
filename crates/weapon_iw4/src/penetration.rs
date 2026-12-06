@@ -87,15 +87,9 @@ impl BulletPenFacts {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
 pub struct PenetrationDepthTable {
     depths: [[f32; PEN_SURF_TYPE_COUNT]; PENETRATE_TYPE_COUNT],
-}
-
-impl Default for PenetrationDepthTable {
-    fn default() -> Self {
-        Self::empty()
-    }
 }
 
 impl PenetrationDepthTable {

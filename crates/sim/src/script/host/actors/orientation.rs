@@ -1,5 +1,4 @@
 use super::*;
-use crate::frame::FrameWorld;
 use math_iw4::angle_normalize_360 as normalize;
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -118,8 +117,7 @@ fn body_angle(world: &mut World, id: u64, yaw: f32) -> Result<(), String> {
         runtime.entities[&id].number
     };
     if world.round_script.actors[&id].physics_initialized {
-        let mut frame = FrameWorld::from_world(world);
-        let mover = frame
+        let mover = world
             .script_mover_mut_by_number(number)
             .ok_or("actor presence is missing")?;
         entity_iw4::set_angle(&mut mover.state, angles);
@@ -222,7 +220,8 @@ fn should_face_motion(
 pub(crate) fn advance(world: &mut World) -> Result<(), String> {
     let _span = perf::span_handle!("actor_orientation", "iw4l.sim").enter();
     let mut ids: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter(|(_, a)| (a.alive || a.death.is_some()) && a.physics_initialized)
         .map(|(&id, a)| (a.slot, id))
@@ -239,11 +238,8 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
         {
             continue;
         }
-        if super::anim_mode::effective(&world.round_script.actors[&id])
-            .uses_root_motion()
-            && !world.round_script.actors[&id]
-                .traversal
-                .pending()
+        if super::anim_mode::effective(&world.round_script.actors[&id]).uses_root_motion()
+            && !world.round_script.actors[&id].traversal.pending()
         {
             let delta = super::anim_mode::delta(world, id)?.yaw();
             if delta != 0. {
@@ -265,9 +261,7 @@ pub(crate) fn advance(world: &mut World) -> Result<(), String> {
                 body_angle(world, id, yaw)?;
             }
         }
-        let mode = world.round_script.actors[&id]
-            .orientation
-            .active_mode();
+        let mode = world.round_script.actors[&id].orientation.active_mode();
         let target = if matches!(mode, 3 | 4) {
             targeting::facing_point(world, id)?
         } else {

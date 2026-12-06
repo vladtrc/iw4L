@@ -5,13 +5,8 @@ use crate::client::predict::CmdSeq;
 use frame::{CampaignLevelCalled, ExitLevelCalled, FrameState};
 use sim::{ClientId, ClientLifecycle, DamageSource, SimEvent};
 
+#[derive(Default)]
 pub struct AuthorityWorld(pub sim::SimWorld);
-
-impl Default for AuthorityWorld {
-    fn default() -> Self {
-        Self(sim::SimWorld::new())
-    }
-}
 
 #[derive(Debug, Default)]
 pub struct ClientShotSamples(pub HashMap<(ClientId, i32), sim::ShotSampleProvenance>);
@@ -395,7 +390,7 @@ pub(crate) fn step_authority(frame: &mut FrameState, net: &mut NetState) {
                 "fault",
                 &format!(" fault=\"{}\"", fault.message.replace('"', "'")),
             );
-            frame.exit_level_called.write(ExitLevelCalled);
+            frame.exit_level_called.push(ExitLevelCalled);
         }
         return;
     };
@@ -478,7 +473,7 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
         }
     }
     if tick.script_exit_level {
-        frame.exit_level_called.write(ExitLevelCalled);
+        frame.exit_level_called.push(ExitLevelCalled);
         diag::info!(Sim, "exitLevel: called by the match scripts");
     }
     if let Some(level) = &tick.campaign_level {

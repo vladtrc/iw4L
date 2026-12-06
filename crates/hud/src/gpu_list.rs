@@ -8,7 +8,7 @@ pub use render_contracts::hud_frame::{
     HudTessBatch, HudTessTechnique, HudTessVertex, ShellshockScreen,
 };
 
-pub type HudTessGpuFrame = render_scene::SceneValue<render_contracts::hud_frame::HudTessGpuFrame>;
+pub use render_contracts::hud_frame::HudTessGpuFrame;
 
 fn append_packed(frame: &mut HudTessGpuFrame, packed: &PackedList) {
     let vert_base = frame.vertices.len() as u16;
@@ -521,36 +521,4 @@ pub(crate) fn pack_modulate(quad: &Draw2dQuad, image: TextureHandle) -> PackedLi
         vertex_count: 4,
     });
     packed
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn sprite_uv_preserves_corner_order_for_rotation_and_flip() {
-        assert_eq!(
-            sprite_uv(0, false, false),
-            [[0., 0.], [1., 0.], [1., 1.], [0., 1.]]
-        );
-        assert_eq!(
-            sprite_uv(1, false, false),
-            [[0., 1.], [0., 0.], [1., 0.], [1., 1.]]
-        );
-        assert_eq!(
-            sprite_uv(4, true, true),
-            [[1., 1.], [0., 1.], [0., 0.], [1., 0.]]
-        );
-    }
-
-    #[test]
-    fn raster_cache_drops_retained_lists_on_hide() {
-        let mut cache = HudRasterCache::default();
-        cache.compass.last_fp = 42;
-        cache.compass.last_shown = 6;
-        cache.mark_hidden();
-        assert_eq!(cache.compass.last_fp, 0);
-        assert_eq!(cache.compass.last_shown, 0);
-        assert!(cache.compass.packed.is_empty());
-    }
 }

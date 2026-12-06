@@ -13,7 +13,7 @@ pub(crate) fn workload(zone: &str, demo: Option<&str>, role: &str) {
 
 static PIPELINED: OnceLock<bool> = OnceLock::new();
 
-pub(crate) fn scheduling(config: &crate::plugins::RuntimeConfig) {
+pub(crate) fn scheduling(config: &crate::engine_state::RuntimeConfig) {
     let _ = PIPELINED.set(config.pipelined_rendering);
 }
 
@@ -50,7 +50,7 @@ pub(crate) fn collect(state: &EngineState) {
         return;
     }
     let cameras = all_cameras(state);
-    let adapter = state.scene.adapter_info();
+    let adapter = state.scene.adapter().map(|adapter| adapter.get_info());
     let device = state.scene.device();
     let windows = state.frame.window.as_ref();
     let facts = RuntimeFacts {
@@ -92,7 +92,7 @@ pub(crate) fn collect(state: &EngineState) {
         pools: pools(),
         pipelined_rendering: PIPELINED.get().copied(),
         compute_threads: frame::workers::compute_threads(),
-        frame_latency_requested: crate::plugins::frame_latency(),
+        frame_latency_requested: crate::engine_state::frame_latency(),
     };
     let _ = FACTS.set(facts);
 }
@@ -102,7 +102,7 @@ pub(crate) fn announce(done: &mut bool, state: &EngineState) {
         return;
     }
     let cameras = all_cameras(state);
-    let adapter = state.scene.adapter_info();
+    let adapter = state.scene.adapter().map(|adapter| adapter.get_info());
     let windows = state.frame.window.as_ref();
     let Some(target) = cameras
         .iter()

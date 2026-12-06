@@ -1,4 +1,3 @@
-use frame::pose::LocalPose;
 use glam::prelude::*;
 use render_scene::camera_state::SceneVisibility;
 
@@ -81,7 +80,7 @@ pub struct MissileEffectsStore {
     pub by_entity: std::collections::HashMap<net::CEntityId, MissileEffects>,
 }
 
-pub(crate) fn run_occupy_missile_scene_ents(
+pub fn run_occupy_missile_scene_ents(
     scene: &render_scene::RenderSceneState,
     net: &net::NetState,
     anim: &mut crate::RenderAnimState,
@@ -90,7 +89,7 @@ pub(crate) fn run_occupy_missile_scene_ents(
     occupy_missile_scene_ents(scene, net, anim, assets);
 }
 
-pub(crate) fn run_pose_and_append_missiles(
+pub fn run_pose_and_append_missiles(
     scene: &mut render_scene::RenderSceneState,
     anim: &mut crate::RenderAnimState,
     assets: crate::RenderAnimAssets<'_>,
@@ -99,7 +98,7 @@ pub(crate) fn run_pose_and_append_missiles(
     append_missile_draws(scene, anim, assets);
 }
 
-pub(crate) fn run_publish_missile_dobj_poses(anim: &mut crate::RenderAnimState) {
+pub fn run_publish_missile_dobj_poses(anim: &mut crate::RenderAnimState) {
     publish_missile_dobj_poses(anim);
 }
 
@@ -213,7 +212,7 @@ fn occupy_missile_scene_ents(
         let (origin, angles) = (pose.origin, pose.angles);
         let entnum = entnum.map(u32::from);
         if let Some(entnum) = entnum {
-            scene_submissions.write(AnimDObjSceneSubmission {
+            scene_submissions.push(AnimDObjSceneSubmission {
                 render_fx_flags: 0,
                 has_tree: false,
                 origin,
@@ -278,7 +277,7 @@ fn occupy_missile_scene_ents(
         let (yaw, pitch, roll) = transform.rotation.to_euler(EulerRot::ZYX);
         let angles = [pitch, yaw, roll].map(f32::to_degrees);
         let lighting_origin = missile_lighting_origin(origin);
-        scene_submissions.write(AnimDObjSceneSubmission {
+        scene_submissions.push(AnimDObjSceneSubmission {
             render_fx_flags: 0,
             has_tree: false,
             origin,
@@ -461,7 +460,9 @@ fn append_missile_draws(
             .skel
             .radius
             .and_then(|radius| lighting_box_half(&[radius], &[DOBJ_RADIUS_PARENT_ROOT]));
-        let lookup_fallback = scene.dyn_atpoint_lookup.fallback(row.lighting_origin, box_half);
+        let lookup_fallback = scene
+            .dyn_atpoint_lookup
+            .fallback(row.lighting_origin, box_half);
         let pending_lighting = Some(scene.model_lighting_requests.request(ModelLightingRequest {
             owner: row.lighting_owner,
             origin: row.lighting_origin,
@@ -510,7 +511,7 @@ fn append_missile_draws(
 
 pub(crate) fn missile_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Mat4 {
     let [pitch, yaw, roll] = angles;
-    LocalPose(frame::pose::LocalPoseValue {
+    frame::pose::LocalPose {
         translation: Vec3::from_array(origin),
         rotation: Quat::from_euler(
             EulerRot::ZYX,
@@ -519,6 +520,6 @@ pub(crate) fn missile_world_from_local(origin: [f32; 3], angles: [f32; 3]) -> Ma
             roll.to_radians(),
         ),
         scale: Vec3::ONE,
-    })
+    }
     .to_matrix()
 }

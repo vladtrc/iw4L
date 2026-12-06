@@ -86,8 +86,7 @@ pub(crate) fn handoff(world: &mut World, id: u64, now: i32) -> Result<(), String
         (number, presence)
     };
     if let Some(presence) = presence {
-        let mut frame = crate::frame::FrameWorld::from_world(world);
-        let mover = frame
+        let mover = world
             .script_mover_mut_by_number(number)
             .ok_or("actor corpse presence missing")?;
         if mover.id != presence {
@@ -130,7 +129,7 @@ fn eviction_rank(at: [f32; 3], observers: &[([f32; 3], [f32; 3])]) -> (u8, f32) 
 
 fn reclaim_slot(world: &mut World) -> Result<usize, String> {
     let mut observers = Vec::new();
-    crate::frame::FrameWorld::from_world(world).visit_players(|_, player| {
+    world.visit_players(|_, player| {
         let mut eye = player.origin;
         eye[2] += player.view_height_current;
         observers.push((eye, math_iw4::angles_to_axis(player.viewangles)[0]));
@@ -179,7 +178,8 @@ fn reclaim_slot(world: &mut World) -> Result<usize, String> {
 pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
     let _span = perf::span_handle!("actor_corpses", "iw4l.sim").enter();
     let requested = world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get("ai_corpsecount")
         .and_then(|value| value.parse::<usize>().ok())
         .unwrap_or(MAX_CORPSES)
@@ -209,15 +209,12 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
         .flatten()
         .filter(|corpse| corpse.remove_at != 0 && corpse.remove_at <= now)
     {
-        let Value::Vector(at) = world
-            .round_script.object_field(corpse.object, "origin")
-        else {
+        let Value::Vector(at) = world.round_script.object_field(corpse.object, "origin") else {
             return Err("corpse origin is not a vector".into());
         };
         let players = {
-            let frame = crate::frame::FrameWorld::from_world(world);
             let mut players = Vec::new();
-            frame.visit_players(|client, player| {
+            world.visit_players(|client, player| {
                 players.push((
                     client.0,
                     player.origin,
@@ -238,7 +235,8 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             let forward = math_iw4::angles_to_axis(angles)[0];
             if forward[0] * delta[0] + forward[1] * delta[1] > 0. {
                 let ignore = world
-                    .round_script.players
+                    .round_script
+                    .players
                     .get(&client)
                     .map(|slot| slot.object);
                 let hit = super::super::trace::sight(world, eye, at, 0x801, ignore.as_slice());
@@ -249,15 +247,9 @@ pub(crate) fn advance(world: &mut World, now: i32) -> Result<(), String> {
             }
         }
         if removable {
-            world
-                .round_script.delete_entity(corpse.object);
+            world.round_script.delete_entity(corpse.object);
         } else {
-            for entry in world
-                .round_script.actor_corpses
-                .slots
-                .iter_mut()
-                .flatten()
-            {
+            for entry in world.round_script.actor_corpses.slots.iter_mut().flatten() {
                 if entry.object == corpse.object {
                     entry.remove_at = now + 500;
                 }
@@ -287,7 +279,8 @@ pub(super) fn register(registry: &mut NativeRegistry) {
     });
     registry.register(Namespace::Function, "getcorpsearray", |world, _, _| {
         let values = world
-            .round_script.actor_corpses
+            .round_script
+            .actor_corpses
             .slots
             .iter()
             .flatten()

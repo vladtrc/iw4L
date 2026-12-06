@@ -9,6 +9,7 @@ use crate::host::{
 use crate::model_draw::{FxModelDrawPlan, FxModelStaging, PreparedFxModelGeometry};
 use crate::tracer::{PreparedTracers, TracerDrawGate, TracerWorld};
 
+#[derive(Default)]
 pub struct RenderFxState {
     // App-scoped
     pub mark_dvars: FxMarkDvars,
@@ -48,44 +49,6 @@ pub struct RenderFxState {
     pub staged_impact_fx: Option<PreparedImpactFx>,
     pub prepared_tracers: Option<PreparedTracers>,
     pub staged_tracers: Option<PreparedTracers>,
-}
-
-impl Default for RenderFxState {
-    fn default() -> Self {
-        Self {
-            mark_dvars: FxMarkDvars::default(),
-            laser_dvars: LaserDvars::default(),
-            last_half_res_particles: None,
-            journal_cursor: FxJournalCursor::default(),
-            host_fx_system: HostFxSystem::default(),
-            host_fx_dlights: HostFxDlights::default(),
-            host_fx_post_lights: HostFxPostLights::default(),
-            tracer_draw_gate: TracerDrawGate::default(),
-            tracer_world: TracerWorld::default(),
-            entity_marks: EntityMarks::default(),
-            presented_fire_fx: PresentedFireFx::default(),
-            model_staging: FxModelStaging::default(),
-            code_mesh_plan: FxCodeMeshPlan::default(),
-            particle_cloud_plan: FxParticleCloudPlan::default(),
-            mark_mesh_plan: GfxMarkMeshPlan::default(),
-            combat_fx_dump: CombatFxDump::default(),
-            prepared_elem_infos: PreparedFxElemInfos::default(),
-            camera_origin: FxCameraOrigin::default(),
-            world_color_images: FxWorldColorImages::default(),
-            dump_request: FxDumpRequest::default(),
-            presented_vehicle_fx: PresentedVehicleFx::default(),
-            model_draw_plan: FxModelDrawPlan::default(),
-            prepared_model_geometry: None,
-            prepared_catalog: None,
-            staged_catalog: None,
-            prepared_models: None,
-            staged_models: None,
-            prepared_impact_fx: None,
-            staged_impact_fx: None,
-            prepared_tracers: None,
-            staged_tracers: None,
-        }
-    }
 }
 
 impl RenderFxState {

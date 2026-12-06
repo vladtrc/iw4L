@@ -34,7 +34,7 @@ pub struct PreparedWorld {
     pub map_content: Arc<asset_core::MapContentDefinition>,
 
     pub impact_fx: Option<asset_game::OwnedFxImpactTable>,
-    pub family_impact_fx: Vec<asset_game::OwnedFxImpactTable>,
+    pub family_impact_fx: std::sync::Arc<Vec<asset_game::OwnedFxImpactTable>>,
     pub reflection_probe_images: Vec<Option<asset_material::TextureData>>,
     pub intermission_view: Option<IntermissionView>,
 

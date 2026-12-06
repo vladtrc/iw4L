@@ -224,13 +224,13 @@ fn open_class_setup(
     state: &mut ClassMenuState,
     store: &mut SessionClassStore,
     player_data: &sim::LocalPlayerData,
-    menus: &mut frame::UiQueue<UiMenuRequest>,
+    menus: &mut Vec<UiMenuRequest>,
 ) {
     if !player_data.custom_class_available(store.selected) {
         store.selected = 0;
     }
     *state = ClassMenuState::default();
-    menus.write(UiMenuRequest::Open("class_setup".into()));
+    menus.push(UiMenuRequest::Open("class_setup".into()));
 }
 
 struct ClassEditor<'a> {
@@ -289,7 +289,7 @@ fn route_with(
         .map(|state| &state.strings)
         .map_or(&shell.strings, |strings| &strings.0);
     if !loading && menu_state.is_some_and(|menus| menus.is_open("class_loading")) {
-        menus.write(UiMenuRequest::Close("class_loading".into()));
+        menus.push(UiMenuRequest::Close("class_loading".into()));
         if let Some(reason) = editor.catalog.progression_lock("cac", editor.player_data) {
             editor.dvars.set("ui_class_status", &reason);
             echo.write(format!("menu: {reason}"));
@@ -302,7 +302,7 @@ fn route_with(
         .filter(|command| command.name.starts_with("ui_class_"))
     {
         if command.name == "ui_class_setup" && loading {
-            menus.write(UiMenuRequest::Open("class_loading".into()));
+            menus.push(UiMenuRequest::Open("class_loading".into()));
             continue;
         }
         let result = (|| -> Result<(), String> {
@@ -330,7 +330,7 @@ fn route_with(
                         samples: true,
                         ..Default::default()
                     };
-                    menus.write(UiMenuRequest::Open("class_samples_picker".into()));
+                    menus.push(UiMenuRequest::Open("class_samples_picker".into()));
                 }
                 "ui_class_hover" => editor.state.hover = index(command)?.min(PAGE_SIZE - 1),
                 "ui_class_preview_slot" => {
@@ -355,7 +355,7 @@ fn route_with(
                     editor.dvars.set("ui_class_name", &slot.name);
                     editor.store.selected = selected;
                     *editor.state = ClassMenuState::default();
-                    menus.write(UiMenuRequest::Open("class_editor".into()));
+                    menus.push(UiMenuRequest::Open("class_editor".into()));
                 }
                 "ui_class_edit" | "ui_class_attachments" => {
                     let row = ClassEditRow::ALL
@@ -381,7 +381,7 @@ fn route_with(
                         } else {
                             "class_picker"
                         };
-                    menus.write(UiMenuRequest::Open(menu.into()));
+                    menus.push(UiMenuRequest::Open(menu.into()));
                 }
                 "ui_class_camo" => {
                     let row = match index(command)? {
@@ -402,7 +402,7 @@ fn route_with(
                         camo: true,
                         ..Default::default()
                     };
-                    menus.write(UiMenuRequest::Open("class_picker".into()));
+                    menus.push(UiMenuRequest::Open("class_picker".into()));
                 }
                 "ui_class_game" => {
                     let games = editor.state.games(&editor.catalog);
@@ -414,9 +414,9 @@ fn route_with(
                     let folders = editor.state.folders(&editor.catalog);
                     if folders.len() == 1 && folders[0].category.is_none() {
                         editor.state.folder = Some(folders[0]);
-                        menus.write(UiMenuRequest::Open("class_picker".into()));
+                        menus.push(UiMenuRequest::Open("class_picker".into()));
                     } else {
-                        menus.write(UiMenuRequest::Open("class_categories".into()));
+                        menus.push(UiMenuRequest::Open("class_categories".into()));
                     }
                 }
                 "ui_class_category" => {
@@ -429,7 +429,7 @@ fn route_with(
                     );
                     editor.state.page = 0;
                     editor.state.hover = 0;
-                    menus.write(UiMenuRequest::Open("class_picker".into()));
+                    menus.push(UiMenuRequest::Open("class_picker".into()));
                 }
                 "ui_class_page" => {
                     let len = editor.state.choices(&editor.catalog, &editor.store).len();
@@ -467,7 +467,7 @@ fn route_with(
                     editor
                         .dvars
                         .set("ui_class_name", &editor.store.slots[selected].name);
-                    menus.write(UiMenuRequest::Close("class_samples_picker".into()));
+                    menus.push(UiMenuRequest::Close("class_samples_picker".into()));
                     *editor.state = ClassMenuState::default();
                 }
                 "ui_class_pick" => {
@@ -584,7 +584,7 @@ fn route_with(
                         ));
                     }
                     for menu in ["class_picker", "class_categories", "class_games"] {
-                        menus.write(UiMenuRequest::Close(menu.into()));
+                        menus.push(UiMenuRequest::Close(menu.into()));
                     }
                     let has_camo = !camo_names(&editor.catalog, slot.row_value(row)).is_empty();
                     if !editor.state.attachments
@@ -594,13 +594,13 @@ fn route_with(
                         editor.state.attachments = true;
                         editor.state.page = 0;
                         editor.state.hover = 0;
-                        menus.write(UiMenuRequest::Open("class_picker".into()));
+                        menus.push(UiMenuRequest::Open("class_picker".into()));
                     } else if editor.state.attachments && has_camo {
                         editor.state.attachments = false;
                         editor.state.camo = true;
                         editor.state.page = 0;
                         editor.state.hover = 0;
-                        menus.write(UiMenuRequest::Open("class_picker".into()));
+                        menus.push(UiMenuRequest::Open("class_picker".into()));
                     }
                 }
                 "ui_class_reset" => {
@@ -660,7 +660,7 @@ fn route_with(
                         .get_mut(selected)
                         .ok_or("Class is unavailable")?
                         .name = name;
-                    menus.write(UiMenuRequest::Close("class_rename".into()));
+                    menus.push(UiMenuRequest::Close("class_rename".into()));
                 }
                 _ => {}
             }

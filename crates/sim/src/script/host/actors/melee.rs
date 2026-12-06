@@ -1,6 +1,5 @@
 use super::*;
 use crate::bullet_collision::{ColliderId, MASK_SHOT, TraceOutcome};
-use crate::frame::FrameWorld;
 use crate::script::host::entity_damage::{ObjectHit, apply_object_hit};
 use crate::script::host::natives::engine::{collider_entity, entity_trace, trace_ignore};
 
@@ -45,9 +44,7 @@ fn direction(
         delta
     } else {
         let forward = explicit.unwrap_or_else(|| {
-            let look = world.round_script.actors[&id]
-                .motion
-                .look_angles;
+            let look = world.round_script.actors[&id].motion.look_angles;
             super::super::presence::tag_world(world, id, "tag_eye").map_or_else(
                 || math_iw4::angles_to_axis([look[0], look[1], 0.0])[0],
                 |(_, axis)| axis[0],
@@ -79,7 +76,7 @@ fn impact(
     });
     let surface_flags = surface_flags(collider);
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    FrameWorld::from_world(world).push_entity_event(
+    world.push_entity_event(
         tick,
         crate::EventAudience::All,
         if flesh {
@@ -116,16 +113,13 @@ fn melee(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         return Ok(Value::Undefined);
     }
     let weapon = combat::weapon(world, id).ok_or("actor has no registered melee weapon")?;
-    let facts = FrameWorld::from_world(world)
+    let facts = world
         .weapon_combat_row(weapon)
         .ok_or("actor melee weapon has no damage facts")?;
     if facts.melee_damage < 0 {
         return Err("actor melee damage cannot be negative".into());
     }
-    if world.round_script.entities[&id]
-        .presence
-        .is_none()
-    {
+    if world.round_script.entities[&id].presence.is_none() {
         return Err("actor has no physical melee presence".into());
     }
     let (from, _) = perception::eye(world, id)?;
@@ -134,7 +128,7 @@ fn melee(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
     }
     let aim = direction(world, id, from, explicit)?;
     let end = std::array::from_fn(|i| from[i] + aim[i] * REACH_UNITS);
-    if !FrameWorld::from_world(world).collision_complete() {
+    if !world.collision_complete() {
         return Err("melee collision data is unavailable".into());
     }
     let hit = entity_trace(
@@ -151,7 +145,8 @@ fn melee(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
         TraceOutcome::Invalid { reason } => return Err(format!("melee trace failed: {reason:?}")),
     };
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&id)
         .unwrap()
         .last_attack_ms = Some(now);
@@ -186,9 +181,8 @@ fn melee(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
     if let ColliderId::World { glass_encoded, .. } = collider
         && let Some(piece) = glass_encoded.checked_sub(1)
     {
-        let mut frame = FrameWorld::from_world(world);
-        let mut random = *frame.stuck_holdrand_mut();
-        frame.world_objects_mut().apply_glass_hit(
+        let mut random = *world.stuck_holdrand_mut();
+        world.world_objects_mut().apply_glass_hit(
             u32::from(piece),
             u32::from(crate::world_objects::GLASS_MELEE_DAMAGE),
             now as i32,
@@ -198,10 +192,9 @@ fn melee(world: &mut World, receiver: &Value, args: &[Value]) -> Result<Value, S
             },
             &mut || crate::item::random_unit(&mut random),
         );
-        *frame.stuck_holdrand_mut() = random;
+        *world.stuck_holdrand_mut() = random;
     }
-    let Some(target) =
-        target.filter(|target| world.round_script.entities[target].can_damage)
+    let Some(target) = target.filter(|target| world.round_script.entities[target].can_damage)
     else {
         return Ok(Value::Undefined);
     };

@@ -164,14 +164,6 @@ pub fn unpack_film_vision(vars: hud_iw4::VisionSetVars) -> asset_world::FilmVisi
 }
 
 #[must_use]
-pub fn presented_film_vision(
-    view_ready: bool,
-    map_vision: Option<asset_world::FilmVision>,
-) -> Option<asset_world::FilmVision> {
-    if view_ready { map_vision } else { None }
-}
-
-#[must_use]
 pub fn presented_film_vision_with_glow_tweaks(
     view_ready: bool,
     map_vision: Option<asset_world::FilmVision>,

@@ -217,24 +217,21 @@ fn commands(
 
 fn display(
     frame: &FrameState,
-    net: &net::NetState,
+    net: &mut net::NetState,
     session: &session::SessionState,
     ui: &mut ui::UiState,
     console: &mut ConsoleDomain,
 ) {
     let Some(state) = console.chat.as_mut() else {
-        net.svc_game_notifies
-            .read(&mut console.chat_svc_cursor)
-            .for_each(drop);
+        net.svc_chat_notifies.clear();
         ui.native_ui.set(ui::native_ui::UiCanvasSlot::Chat, None);
         return;
     };
     let now = frame.time_real.elapsed_secs_f64();
     let strings = session.session_presentation.as_ref();
     for msg in net
-        .svc_game_notifies
-        .read(&mut console.chat_svc_cursor)
-        .filter(|m| m.tag == net::SVC_CHAT)
+        .svc_chat_notifies
+        .drain(..)
     {
         let (name, body) = msg
             .name

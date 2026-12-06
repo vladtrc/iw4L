@@ -5,7 +5,9 @@ use super::super::{
 use super::*;
 
 fn time(world: &World) -> i32 {
-    world.step_request.as_ref()
+    world
+        .step_request
+        .as_ref()
         .map_or(0, |request| crate::level_time_ms(request.tick))
 }
 
@@ -25,12 +27,9 @@ pub(super) fn normal(world: &mut World, receiver: &Value, args: &[Value]) -> Res
 }
 
 fn visible_to_player(world: &mut World, parent: u64) -> Result<bool, String> {
-    let Value::Vector(origin) = world
-        .round_script.object_field(parent, "origin")
-    else {
+    let Value::Vector(origin) = world.round_script.object_field(parent, "origin") else {
         return Err("AI spawner has no origin".into());
     };
-    let frame = crate::frame::FrameWorld::from_world(world);
     let checks = [
         [0.0, 0.0, 0.6],
         [0.0, 0.0, 0.0],
@@ -44,8 +43,8 @@ fn visible_to_player(world: &mut World, parent: u64) -> Result<bool, String> {
         [-1.0, 1.0, -1.0],
         [-1.0, -1.0, -1.0],
     ];
-    for client in frame.client_ids_sorted() {
-        let Some(player) = frame.player(client) else {
+    for client in world.client_ids_sorted() {
+        let Some(player) = world.player(client) else {
             continue;
         };
         let eye = [
@@ -59,7 +58,7 @@ fn visible_to_player(world: &mut World, parent: u64) -> Result<bool, String> {
                 origin[1] + point[1] * 15.0,
                 origin[2] + 36.0 + point[2] * 36.0,
             ];
-            let hit = frame.trace_clip(eye, end, [0.0; 3], [0.0; 3], 0x1801);
+            let hit = world.trace_clip(eye, end, [0.0; 3], [0.0; 3], 0x1801);
             if hit.startsolid == 0 && hit.fraction == 1.0 {
                 return Ok(true);
             }
@@ -124,7 +123,8 @@ fn spawn(
         copied.insert(field, crate::script::runtime::copy_value(world, value)?);
     }
     let child = world
-        .round_script.create_entity(EntityKind::Actor, &classname)?;
+        .round_script
+        .create_entity(EntityKind::Actor, &classname)?;
     {
         let runtime = &mut world.round_script;
         runtime.objects.insert(child, copied);
@@ -150,14 +150,15 @@ fn spawn(
     })();
     if let Err(error) = result {
         let number = world
-            .round_script.entities
+            .round_script
+            .entities
             .get(&child)
             .filter(|entity| entity.presence.is_some())
             .map(|entity| entity.number);
         crate::script::runtime::raise(world, Value::Object(child), "death", vec![]);
         world.round_script.delete_entity(child);
         if let Some(number) = number {
-            crate::frame::FrameWorld::from_world(world).remove_script_mover_by_number(number);
+            world.remove_script_mover_by_number(number);
         }
         return Err(error);
     }

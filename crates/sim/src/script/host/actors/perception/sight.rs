@@ -1,5 +1,4 @@
 use super::*;
-use crate::frame::FrameWorld;
 
 const MASK_SIGHT: u32 = 0x0280_d803;
 const MASK_SIGHT_NEAR: u32 = 0x0280_d801;
@@ -109,7 +108,7 @@ pub(in super::super) fn eye_settled(
 ) -> Result<([f32; 3], [f32; 3]), String> {
     let client = world.round_script.player_client(id);
     if let Some(client) = client {
-        let ps = FrameWorld::from_world(world)
+        let ps = world
             .player(crate::ClientId(client))
             .copied()
             .ok_or("sight player has no physical state")?;
@@ -136,7 +135,7 @@ pub(in super::super) fn eye_settled(
         return Ok((at, math_iw4::angles_to_axis([look[0], look[1], 0.])[0]));
     }
     let number = world.round_script.entities[&id].number;
-    if let Some(mover) = FrameWorld::from_world(world).script_mover_by_number(number) {
+    if let Some(mover) = world.script_mover_by_number(number) {
         for (v, mid) in at.iter_mut().zip(mover.box_mid) {
             *v += mid;
         }
@@ -161,8 +160,7 @@ fn vehicle_target(
     let entity = &world.round_script.entities[&target];
     let number = entity.number;
     let presence = entity.presence.ok_or("sight vehicle has no model owner")?;
-    let frame = FrameWorld::from_world(world);
-    let row = frame
+    let row = world
         .entity_collision_capabilities()
         .iter()
         .find(|row| row.owner.script_model() == Some(presence))
@@ -174,7 +172,7 @@ fn vehicle_target(
         .body
         .map(|body| (body.bounds.midpoint, body.bounds.half_size))
         .or_else(|| {
-            frame
+            world
                 .script_mover_by_number(number)
                 .filter(|mover| mover.box_half.iter().any(|&v| v > 0.0))
                 .map(|mover| (mover.box_mid, mover.box_half))
@@ -385,11 +383,10 @@ fn can_see_internal(
     let (cosine, _) = fov(world, id, target, now);
     let mut visible = in_range(from, to, forward, cosine, maximum);
     if visible {
-        let ignore_close = world.round_script.actors[&id]
-            .sight
-            .ignore_close_foliage;
+        let ignore_close = world.round_script.actors[&id].sight.ignore_close_foliage;
         let distance = world
-            .match_script.dvars
+            .match_script
+            .dvars
             .get("ai_foliageseethroughdist")
             .and_then(|v| v.parse::<f32>().ok())
             .unwrap_or(128.);
@@ -454,10 +451,7 @@ pub(in super::super) fn register(registry: &mut NativeRegistry) {
         let latency = if args.len() > 1 {
             super::super::super::args::int(args, 1)?
         } else {
-            world.round_script.actors[&id]
-                .sight
-                .latency
-                .max(250)
+            world.round_script.actors[&id].sight.latency.max(250)
         };
         Ok(Value::Int(i32::from(can_see(world, id, target, latency)?)))
     });

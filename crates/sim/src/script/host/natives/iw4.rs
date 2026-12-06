@@ -1,21 +1,22 @@
+use crate::script::host::registry::{engine_fns, entity_methods};
 pub(crate) mod saved;
 mod saves;
 
 use super::super::args::string;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
 use crate::SimWorld as World;
+use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
-    registry.register(Namespace::Method, "playersetstreamorigin", |_, _, _| {
-        perf::instant!("gsc_platform_hint", "iw4l.sim",
-            "native" => "playersetstreamorigin", "policy" => "eager_scene_residency");
-        Ok(Value::Undefined)
-    });
-    registry.register(Namespace::Method, "playerclearstreamorigin", |_, _, _| {
-        perf::instant!("gsc_platform_hint", "iw4l.sim",
-            "native" => "playerclearstreamorigin", "policy" => "eager_scene_residency");
-        Ok(Value::Undefined)
-    });
+    entity_methods!(registry, result;
+        "playersetstreamorigin" set => |_, _, _| {
+            perf::instant!("gsc_platform_hint", "iw4l.sim",
+                "native" => "playersetstreamorigin", "policy" => "eager_scene_residency");
+        },
+        "playerclearstreamorigin" set => |_, _, _| {
+            perf::instant!("gsc_platform_hint", "iw4l.sim",
+                "native" => "playerclearstreamorigin", "policy" => "eager_scene_residency");
+        },
+    );
     registry.register(Function, "settimescale", |world, receiver, args| {
         if args.len() != 1 {
             return Err("settimescale expects one positive scale".into());
@@ -31,79 +32,65 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     });
     use Namespace::Function;
     saves::register(registry);
-    registry.register(Function, "precachenightvisioncodeassets", |world, _, _| {
-        if !world.round_script.loading {
-            return Err(
-                "PrecacheNightvisionCodeAssets must be called before any wait statements".into(),
-            );
-        }
-        world
-            .round_script.engine
-            .night_vision_assets = true;
-        Ok(Value::Undefined)
-    });
-    registry.register(Function, "notifyoncommand", |world, _, args| {
-        super::super::commands::register(world, None, args)
-    });
-    registry.register(Function, "getdvar", |world, _, args| {
-        Ok(Value::String(dvar(world, args)?.into()))
-    });
-    registry.register(Function, "getdvarint", |world, _, args| {
-        Ok(Value::Int(atoi(&dvar(world, args)?)))
-    });
-    registry.register(Function, "getdvarfloat", |world, _, args| {
-        Ok(Value::Float(atof(&dvar(world, args)?) as f32))
-    });
-    registry.register(Function, "getdvarvector", |world, _, args| {
-        let text = dvar(world, args)?;
-        let mut parts = text.split_ascii_whitespace().map(|p| atof(p) as f32);
-        Ok(Value::Vector(std::array::from_fn(|_| {
-            parts.next().unwrap_or(0.0)
-        })))
-    });
-    registry.register(Function, "setsaveddvar", |world, _, args| {
-        saved::set(world, args)
-    });
-    registry.register(Function, "setdvar", |world, _, args| {
-        let name = dvar_name(args)?;
-        let value = dvar_value(args)?;
-        set_script_dvar(world, &name, &value);
-        Ok(Value::Undefined)
-    });
-    registry.register(Function, "setdvarifuninitialized", |world, _, args| {
-        if args.len() != 2 {
-            return Err("wrong number of parameters".into());
-        }
-        let name = dvar_name(args)?;
-        let value = dvar_value(args)?;
-        let runtime = &mut world.match_script;
-        let slot = runtime.dvars.entry(name).or_default();
-        if slot.is_empty() {
-            *slot = value;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Function, "isstring", |_, _, args| {
-        let value = args.first().ok_or("parameter 1 does not exist")?;
-        Ok(Value::Int(matches!(value, Value::String(_)).into()))
-    });
-    registry.register(Function, "issplitscreen", |_, _, _| Ok(Value::Int(0)));
-    registry.register(Function, "tolower", |_, _, args| {
-        Ok(Value::byte_string(
-            &super::super::args::byte_string(args, 0)?
-                .as_bytes()
-                .to_ascii_lowercase(),
-        ))
-    });
-    registry.register(Function, "precachestring", |world, _, args| {
-        let Some(Value::LocalizedString(text)) = args.first() else {
-            return Err("parameter 1 is not a localized string".into());
-        };
-        if !text.is_empty() {
-            precache(world, "string", text.to_string())?;
-        }
-        Ok(Value::Undefined)
-    });
+    engine_fns!(registry, result;
+        "precachenightvisioncodeassets" set => |world, _| {
+            if !world.round_script.loading {
+                return Err(
+                    "PrecacheNightvisionCodeAssets must be called before any wait statements".into(),
+                );
+            }
+            world.round_script.engine.night_vision_assets = true;
+        },
+        "notifyoncommand" => |world, args| super::super::commands::register(world, None, args),
+        "getdvar" => |world, args| Ok(Value::String(dvar(world, args)?.into())),
+        "getdvarint" => |world, args| Ok(Value::Int(atoi(&dvar(world, args)?))),
+        "getdvarfloat" => |world, args| Ok(Value::Float(atof(&dvar(world, args)?) as f32)),
+        "getdvarvector" => |world, args| {
+            let text = dvar(world, args)?;
+            let mut parts = text.split_ascii_whitespace().map(|p| atof(p) as f32);
+            Ok(Value::Vector(std::array::from_fn(|_| {
+                parts.next().unwrap_or(0.0)
+            })))
+        },
+        "setsaveddvar" => |world, args| saved::set(world, args),
+        "setdvar" set => |world, args| {
+            let name = dvar_name(args)?;
+            let value = dvar_value(args)?;
+            set_script_dvar(world, &name, &value);
+        },
+        "setdvarifuninitialized" set => |world, args| {
+            if args.len() != 2 {
+                return Err("wrong number of parameters".into());
+            }
+            let name = dvar_name(args)?;
+            let value = dvar_value(args)?;
+            let runtime = &mut world.match_script;
+            let slot = runtime.dvars.entry(name).or_default();
+            if slot.is_empty() {
+                *slot = value;
+            }
+        },
+        "isstring" => |_, args| {
+            let value = args.first().ok_or("parameter 1 does not exist")?;
+            Ok(Value::Int(matches!(value, Value::String(_)).into()))
+        },
+        "issplitscreen" => |_, _| Ok(Value::Int(0)),
+        "tolower" => |_, args| {
+            Ok(Value::byte_string(
+                &super::super::args::byte_string(args, 0)?
+                    .as_bytes()
+                    .to_ascii_lowercase(),
+            ))
+        },
+        "precachestring" set => |world, args| {
+            let Some(Value::LocalizedString(text)) = args.first() else {
+                return Err("parameter 1 is not a localized string".into());
+            };
+            if !text.is_empty() {
+                precache(world, "string", text.to_string())?;
+            }
+        },
+    );
     macro_rules! precache_by_name {
         ($($name:literal => $kind:literal),* $(,)?) => {$(
             registry.register(Function, $name, |world, _, args| {
@@ -126,57 +113,48 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "precachelocationselector" => "locationselector",
     }
     registry.register(Function, "setexpfog", super::scene_effects::set_exp_fog);
-    registry.register(Function, "setthermalbodymaterial", |world, _, args| {
-        let material = string(args, 0)?;
-        if material.len() > u16::MAX as usize {
-            return Err("thermal body material exceeds snapshot text capacity".into());
-        }
-        runtime(world).engine.thermal_body_material = material;
-        Ok(Value::Undefined)
-    });
-    registry.register(Function, "getmapcustom", |world, _, args| {
-        let key = string(args, 0)?;
-        Ok(Value::string(
-            crate::frame::FrameWorld::from_world(world).map_custom(&key),
-        ))
-    });
-    registry.register(Function, "loadfx", |world, _, args| {
-        let name = string(args, 0)?;
-        if name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("fx/")) {
-            return Err("effect name should start after the 'fx' folder.".into());
-        }
-        if !crate::frame::FrameWorld::from_world(world).script_fx_available(&name) {
-            return Err(format!("effect capability unavailable: {name}"));
-        }
-        precache(world, "fx", name).map(Value::Int)
-    });
-    registry.register(Function, "makedvarserverinfo", |world, _, args| {
-        let name = string(args, 0)?.to_ascii_lowercase();
-        let value = if args.len() > 1 {
-            dvar_value(args)?
-        } else {
-            String::new()
-        };
-        world
-            .round_script.server_info
-            .insert(name.clone());
-        let runtime = &mut world.match_script;
-        if let std::collections::btree_map::Entry::Vacant(entry) = runtime.dvars.entry(name.clone())
-        {
-            entry.insert(value.clone());
-            world
-                .round_script.server_info_defaults
-                .insert(name, value);
-        }
-        Ok(Value::Undefined)
-    });
+    engine_fns!(registry, result;
+        "setthermalbodymaterial" set => |world, args| {
+            let material = string(args, 0)?;
+            if material.len() > u16::MAX as usize {
+                return Err("thermal body material exceeds snapshot text capacity".into());
+            }
+            runtime(world).engine.thermal_body_material = material;
+        },
+        "getmapcustom" => |world, args| {
+            let key = string(args, 0)?;
+            Ok(Value::string(world.map_custom(&key)))
+        },
+        "loadfx" => |world, args| {
+            let name = string(args, 0)?;
+            if name.get(..3).is_some_and(|p| p.eq_ignore_ascii_case("fx/")) {
+                return Err("effect name should start after the 'fx' folder.".into());
+            }
+            if !world.script_fx_available(&name) {
+                return Err(format!("effect capability unavailable: {name}"));
+            }
+            precache(world, "fx", name).map(Value::Int)
+        },
+        "makedvarserverinfo" set => |world, args| {
+            let name = string(args, 0)?.to_ascii_lowercase();
+            let value = if args.len() > 1 {
+                dvar_value(args)?
+            } else {
+                String::new()
+            };
+            world.round_script.server_info.insert(name.clone());
+            let runtime = &mut world.match_script;
+            if let std::collections::btree_map::Entry::Vacant(entry) = runtime.dvars.entry(name.clone())
+            {
+                entry.insert(value.clone());
+                world.round_script.server_info_defaults.insert(name, value);
+            }
+        },
+    );
 }
 
 pub(crate) fn precache(world: &mut World, kind: &'static str, name: String) -> Result<i32, String> {
-    if let Some(&index) = world
-        .match_script.precached
-        .get(&(kind, name.clone()))
-    {
+    if let Some(&index) = world.match_script.precached.get(&(kind, name.clone())) {
         return Ok(index);
     }
     let loading = world.round_script.loading;
@@ -261,19 +239,11 @@ fn set_dvar_source(world: &mut World, name: &str, value: &str, script: bool) {
 }
 
 pub(crate) fn deliver_local_presentation_dvars(world: &mut World) {
-    let Some(client) = world
-        .match_script.local_presentation_client
-    else {
+    let Some(client) = world.match_script.local_presentation_client else {
         return;
     };
-    let commands = std::mem::take(
-        &mut world
-            .match_script.pending_local_dvars,
-    );
-    if crate::frame::FrameWorld::from_world(world)
-        .client_meta(client)
-        .is_none()
-    {
+    let commands = std::mem::take(&mut world.match_script.pending_local_dvars);
+    if world.client_meta(client).is_none() {
         return;
     }
     // Targeted commands run after script globals, then become the local current values.
@@ -281,13 +251,13 @@ pub(crate) fn deliver_local_presentation_dvars(world: &mut World) {
         set_dvar(world, setting.name(), &value);
     }
     let values: Vec<_> = world
-        .match_script.dvars
+        .match_script
+        .dvars
         .iter()
         .filter(|(name, _)| crate::TargetBoxDvar::named(name).is_some())
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect();
-    let mut frame = crate::frame::FrameWorld::from_world(world);
-    let dvars = &mut frame.client_meta_mut(client).client_dvars;
+    let dvars = &mut world.client_meta_mut(client).client_dvars;
     for (name, value) in values {
         match dvars
             .iter_mut()
@@ -311,7 +281,8 @@ fn dvar(world: &mut World, args: &[Value]) -> Result<String, String> {
     };
     let name = string(args, 0)?.to_ascii_lowercase();
     Ok(world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get(&name)
         .cloned()
         .unwrap_or(fallback))
@@ -396,7 +367,8 @@ pub(crate) fn campaign_shared_dvars(world: &World) -> Vec<(String, String)> {
         return Vec::new();
     }
     world
-        .match_script.dvars
+        .match_script
+        .dvars
         .iter()
         .map(|(name, value)| (name.clone(), value.clone()))
         .collect()

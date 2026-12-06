@@ -4,12 +4,102 @@ use core::{fmt, str::FromStr};
 
 pub mod budget;
 
+// Shared QUIC stream framing and relay transfer operations. The wire codec
+// remains usable without a transport runtime.
+#[cfg(feature = "quinn-stream")]
+pub mod stream {
+    use super::{
+        ControlFrame, MAX_BOOTSTRAP_STREAM_BYTES, decode_stream_payload, encode_stream_frame,
+        stream_frame_len,
+    };
+    use core::time::Duration;
+
+    type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+    pub async fn read_transfer(
+        recv: &mut quinn::RecvStream,
+        progress: Duration,
+    ) -> Result<Vec<u8>> {
+        let mut bytes = Vec::new();
+        loop {
+            let chunk =
+                tokio::time::timeout(progress, recv.read_chunk(16 * 1024, true))
+                    .await
+                    .map_err(|_| "transfer progress deadline")??;
+            let Some(chunk) = chunk else {
+                return Ok(bytes);
+            };
+            if chunk.bytes.is_empty() || bytes.len() + chunk.bytes.len() > MAX_BOOTSTRAP_STREAM_BYTES {
+                return Err("transfer byte budget exceeded".into());
+            }
+            bytes.extend_from_slice(&chunk.bytes);
+        }
+    }
+
+    pub async fn write_transfer(
+        send: &mut quinn::SendStream,
+        bytes: &[u8],
+        progress: Duration,
+    ) -> Result<()> {
+        let mut offset = 0;
+        while offset < bytes.len() {
+            let end = (offset + 16 * 1024).min(bytes.len());
+            let written =
+                tokio::time::timeout(progress, send.write(&bytes[offset..end]))
+                    .await
+                    .map_err(|_| "transfer progress deadline")??;
+            if written == 0 {
+                return Err("transfer made no progress".into());
+            }
+            offset += written;
+        }
+        send.finish()?;
+        if let Some(code) = tokio::time::timeout(progress, send.stopped())
+            .await
+            .map_err(|_| "transfer acknowledgement deadline")??
+        {
+            return Err(format!("transfer refused with code {code}").into());
+        }
+        Ok(())
+    }
+
+    pub async fn read_owned_frame(
+        mut recv: quinn::RecvStream,
+    ) -> (quinn::RecvStream, Result<ControlFrame>) {
+        let frame = read_frame(&mut recv).await;
+        (recv, frame)
+    }
+
+    pub async fn read_frame(recv: &mut quinn::RecvStream) -> Result<ControlFrame> {
+        let mut header = [0_u8; 4];
+        recv.read_exact(&mut header).await?;
+        let len = stream_frame_len(header)?;
+        let mut body = vec![0_u8; len];
+        recv.read_exact(&mut body).await?;
+        Ok(decode_stream_payload(&body)?)
+    }
+
+    pub async fn write_frame(
+        send: &mut quinn::SendStream,
+        frame: &ControlFrame,
+        deadline: Option<Duration>,
+    ) -> Result<()> {
+        let encoded = encode_stream_frame(frame)?;
+        if let Some(deadline) = deadline {
+            tokio::time::timeout(deadline, send.write_all(&encoded))
+                .await
+                .map_err(|_| "control write deadline")??;
+        } else {
+            send.write_all(&encoded).await?;
+        }
+        Ok(())
+    }
+}
+
 pub const PROTOCOL_VERSION: u16 = 12;
 pub const ALPN: &[u8] = b"iw4l-master/12";
 pub const MAX_CONTROL_BYTES: usize = 16 * 1024;
 pub const MAX_OPAQUE_PAYLOAD: usize = 1100;
-
-pub const MAX_RELAY_STREAM_BYTES: usize = 2 + 16 + MAX_OPAQUE_PAYLOAD;
 
 pub const MAX_BOOTSTRAP_PAYLOAD: usize = 256 * 1024;
 pub const MAX_BOOTSTRAP_STREAM_BYTES: usize = 2 + 16 + MAX_BOOTSTRAP_PAYLOAD;
@@ -99,8 +189,6 @@ macro_rules! id_type {
 
 id_type!(AdvertId, 16);
 id_type!(MemberId, 16);
-
-pub type RoomId = AdvertId;
 
 /// Canonical family tokens, independent of the games installed on the service.
 /// Private storage keeps locally constructed and decoded inventories bounded.
@@ -746,26 +834,12 @@ pub fn encode_request(request: &ControlRequest) -> Result<Vec<u8>, ProtocolError
     )
 }
 
-pub fn decode_request(bytes: &[u8]) -> Result<ControlRequest, ProtocolError> {
-    match decode_control_frame(bytes)? {
-        ControlFrame::Request(request) => Ok(request),
-        _ => Err(ProtocolError::InvalidBody),
-    }
-}
-
 pub fn encode_response(response: &ControlResponse) -> Result<Vec<u8>, ProtocolError> {
     encode_message(
         KIND_RESPONSE,
         response.request_id,
         encode_response_body(&response.body)?,
     )
-}
-
-pub fn decode_response(bytes: &[u8]) -> Result<ControlResponse, ProtocolError> {
-    match decode_control_frame(bytes)? {
-        ControlFrame::Response(response) => Ok(response),
-        _ => Err(ProtocolError::InvalidBody),
-    }
 }
 
 pub fn encode_control_frame(frame: &ControlFrame) -> Result<Vec<u8>, ProtocolError> {

@@ -1,26 +1,64 @@
 use super::super::args::{arg, float, int, kind, optional, string, vector};
 use super::super::arrays::new_array;
-use super::super::players::{LinkView, PlayerLink};
+use super::super::hud;
+use super::super::players;
 use super::super::tables::perk_slot_code;
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::Namespace::Method;
+use crate::script::host::registry::{engine_fns, entity_methods};
 use crate::script::{Arc, NativeRegistry, Value, runtime};
 use crate::script_player;
 use crate::world::ClientId;
-use crate::SimWorld as World;
+use players::{LinkView, PlayerLink};
+
+macro_rules! player_methods {
+    ($registry:expr, $resolve:ident, $world:ident, $client:ident; $($name:literal => |$args:pat_param| $body:expr),* $(,)?) => {
+        $($registry.register(Method, $name, |$world, receiver, $args| {
+            let $client = $resolve($world, receiver)?;
+            $body
+        });)*
+    };
+}
+macro_rules! player_setters {
+    ($registry:expr, $resolve:ident, $world:ident, $client:ident; $($name:literal => |$args:pat_param| $body:expr),* $(,)?) => {
+        $($registry.register(Method, $name, |$world, receiver, $args| {
+            let $client = $resolve($world, receiver)?;
+            { $body; Ok(Value::Undefined) }
+        });)*
+    };
+}
+macro_rules! player_getters {
+    ($registry:expr, $resolve:ident, $world:ident, $client:ident; $($name:literal => |$args:pat_param| $body:expr),* $(,)?) => {
+        $($registry.register(Method, $name, |$world, receiver, $args| {
+            let $client = $resolve($world, receiver)?;
+            Ok($body)
+        });)*
+    };
+}
+
+macro_rules! player_predicates {
+    ($registry:expr; $($name:literal => $predicate:expr),* $(,)?) => {$(
+        $registry.register(Method, $name, |world, receiver, _| {
+            let id = client_of(world, receiver)?;
+            Ok(Value::Int(world.player(id).is_some_and($predicate).into()))
+        });
+    )*};
+}
 
 pub fn player(world: &World, receiver: &Value) -> Result<u32, String> {
     match receiver {
         Value::Object(id) => world
-            .round_script.player_client(*id)
+            .round_script
+            .player_client(*id)
             .ok_or_else(|| "receiver is not a player".into()),
         _ => Err("receiver is not a player".into()),
     }
 }
 
-fn slot(world: &mut World, client: u32) -> Result<&mut super::super::players::PlayerSlot, String> {
+fn slot(world: &mut World, client: u32) -> Result<&mut players::PlayerSlot, String> {
     world
-        .round_script.players
+        .round_script
+        .players
         .get_mut(&client)
         .ok_or_else(|| "player has disconnected".into())
 }
@@ -76,11 +114,10 @@ fn publish_client_dvar(world: &mut World, client: u32, name: &str, value: String
     } else {
         value
     };
-    let mut frame = FrameWorld::from_world(world);
-    if frame.client_meta(ClientId(client)).is_none() {
+    if world.client_meta(ClientId(client)).is_none() {
         return;
     }
-    let dvars = &mut frame.client_meta_mut(ClientId(client)).client_dvars;
+    let dvars = &mut world.client_meta_mut(ClientId(client)).client_dvars;
     match dvars.iter_mut().find(|(key, _)| key == name) {
         Some(row) => row.1 = value,
         None => dvars.push((name.to_owned(), value)),
@@ -88,11 +125,10 @@ fn publish_client_dvar(world: &mut World, client: u32, name: &str, value: String
 }
 
 pub(crate) fn send_menu_command(world: &mut World, client: u32, kind: crate::MenuCommandKind) {
-    let mut frame = FrameWorld::from_world(world);
-    if frame.client_meta(ClientId(client)).is_none() {
+    if world.client_meta(ClientId(client)).is_none() {
         return;
     }
-    frame
+    world
         .client_meta_mut(ClientId(client))
         .push_menu_command(kind);
 }
@@ -181,14 +217,16 @@ fn data_error(error: crate::PersistentDataError) -> String {
 
 pub(crate) fn check_data_write(world: &World) -> Result<(), String> {
     if world
-        .round_script.program
+        .round_script
+        .program
         .as_ref()
         .is_some_and(|program| program.has_impure_scripts())
     {
         return Err("player data cannot be changed after loading external scripts".into());
     }
     if world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get("developer_script")
         .and_then(|value| value.parse::<i32>().ok())
         .is_some_and(|value| value != 0)
@@ -200,10 +238,7 @@ pub(crate) fn check_data_write(world: &World) -> Result<(), String> {
 
 fn data_client(world: &mut World, client: u32) -> Result<ClientId, String> {
     slot(world, client)?;
-    if FrameWorld::from_world(world)
-        .client_meta(ClientId(client))
-        .is_none()
-    {
+    if world.client_meta(ClientId(client)).is_none() {
         return Err("player has disconnected".into());
     }
     Ok(ClientId(client))
@@ -240,79 +275,68 @@ pub(crate) fn write_class_data(
         .map(|(keys, value)| (keys.as_slice(), value))
         .collect::<Vec<_>>();
     world
-        .persistent_data.write_many(ClientId(client), &writes)
+        .persistent_data
+        .write_many(ClientId(client), &writes)
         .map_err(data_error)?;
     Ok(())
 }
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
-    registry.register(Method, "getnormalizedmovement", |world, receiver, _| {
-        let client = player(world, receiver)?;
-        let axes = slot(world, client)?.movement_input;
-        let scale = i8::MAX as f32;
-        Ok(Value::Vector([
-            f32::from(axes[0]) / scale,
-            f32::from(axes[1]) / scale,
-            0.0,
-        ]))
-    });
-    super::super::players::campaign_damage::register(registry);
-    super::super::players::links::register(registry);
-    registry.register(Method, "ishost", |world, receiver, _| {
-        let client = player(world, receiver)?;
-        Ok(Value::Int((client == 0).into()))
-    });
-    registry.register(Method, "getguid", |world, receiver, _| {
-        let client = player(world, receiver)?;
-        Ok(Value::String(
-            format!("{:016x}", u64::from(client) + 1).into(),
-        ))
-    });
-    registry.register(Method, "getxuid", |world, receiver, _| {
-        let client = player(world, receiver)?;
-        Ok(Value::String(format!("{:x}", u64::from(client) + 1).into()))
-    });
-    registry.register(Method, "isusingonlinedataoffline", |world, receiver, _| {
-        player(world, receiver)?;
-        Ok(Value::Int(0))
-    });
-    registry.register(Method, "getrestedtime", |world, receiver, _| {
-        player(world, receiver)?;
-        Ok(Value::Int(0))
-    });
-    registry.register(Method, "setclientdvar", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let name: Arc<str> = string(args, 0)?.to_ascii_lowercase().into();
-        let value = text(arg(args, 1)?)?;
-        let sent = client_dvar_value(arg(args, 1)?, &args[2..])?;
-        slot(world, client)?.dvars.insert(name.clone(), value);
-        publish_client_dvar(world, client, &name, sent);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setclientdvars", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        if args.len() % 2 != 0 {
-            return Err("setclientdvars takes name/value pairs".into());
-        }
-        let mut pairs: Vec<(Arc<str>, Arc<str>)> = Vec::new();
-        let mut sent = Vec::new();
-        for i in (0..args.len()).step_by(2) {
-            let name: Arc<str> = string(args, i)?.to_ascii_lowercase().into();
-            sent.push((name.clone(), client_dvar_value(&args[i + 1], &[])?));
-            pairs.push((name, text(&args[i + 1])?));
-        }
-        slot(world, client)?.dvars.extend(pairs);
-        for (name, value) in sent {
-            publish_client_dvar(world, client, &name, value);
-        }
-        Ok(Value::Undefined)
-    });
+    entity_methods!(registry, result;
+        "getnormalizedmovement" => |world, receiver, _| @[client = player] {
+            let axes = slot(world, client)?.movement_input;
+            let scale = i8::MAX as f32;
+            Ok(Value::Vector([
+                f32::from(axes[0]) / scale,
+                f32::from(axes[1]) / scale,
+                0.0,
+            ]))
+        },
+    );
+    players::campaign_damage::register(registry);
+    players::links::register(registry);
+    player_getters!(registry, player, world, client;
+        "ishost" => |_| Value::Int((client == 0).into()),
+        "getguid" => |_| Value::String(format!("{:016x}", u64::from(client) + 1).into()),
+        "getxuid" => |_| Value::String(format!("{:x}", u64::from(client) + 1).into()),
+    );
+    for name in ["isusingonlinedataoffline", "getrestedtime"] {
+        registry.register(Method, name, |world, receiver, _| {
+            player(world, receiver)?;
+            Ok(Value::Int(0))
+        });
+    }
+    player_setters!(registry, player, world, client;
+        "setclientdvar" => |args| {
+            let name: Arc<str> = string(args, 0)?.to_ascii_lowercase().into();
+            let value = text(arg(args, 1)?)?;
+            let sent = client_dvar_value(arg(args, 1)?, &args[2..])?;
+            slot(world, client)?.dvars.insert(name.clone(), value);
+            publish_client_dvar(world, client, &name, sent);
+        },
+        "setclientdvars" => |args| {
+            if args.len() % 2 != 0 {
+                return Err("setclientdvars takes name/value pairs".into());
+            }
+            let mut pairs: Vec<(Arc<str>, Arc<str>)> = Vec::new();
+            let mut sent = Vec::new();
+            for i in (0..args.len()).step_by(2) {
+                let name: Arc<str> = string(args, i)?.to_ascii_lowercase().into();
+                sent.push((name.clone(), client_dvar_value(&args[i + 1], &[])?));
+                pairs.push((name, text(&args[i + 1])?));
+            }
+            slot(world, client)?.dvars.extend(pairs);
+            for (name, value) in sent {
+                publish_client_dvar(world, client, &name, value);
+            }
+        },
+    );
     for name in ["openmenu", "openpopupmenu", "openmenunomouse"] {
         registry.register(Method, name, |world, receiver, args| {
             let client = player(world, receiver)?;
             let menu: Arc<str> = string(args, 0)?.to_ascii_lowercase().into();
             if let Some(cs_index) = hud_iw4::script_menu_cs_index(&menu) {
-                FrameWorld::from_world(world).push_player_card_open(ClientId(client), cs_index);
+                world.push_player_card_open(ClientId(client), cs_index);
             } else {
                 send_menu_command(
                     world,
@@ -324,42 +348,38 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             Ok(Value::Int(1))
         });
     }
-    registry.register(Method, "setcarddisplayslot", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let source = player(world, arg(args, 0)?)?;
-        let card = int(args, 1)?;
-        if !(0..hud_iw4::PLAYER_CARD_SCRIPT_SLOT_COUNT as i32).contains(&card) {
-            return Err(format!("card display slot {card} is out of range"));
-        }
-        FrameWorld::from_world(world).push_player_card_slot(
-            ClientId(client),
-            ClientId(source),
-            card,
-        );
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "showhudsplash", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let splash = string(args, 0)?;
-        let splash_slot = int(args, 1)?;
-        if !(0..5).contains(&splash_slot) {
-            return Err(format!("hud splash slot {splash_slot} is out of range"));
-        }
-        let optional_number = optional(args, 2, int)?.unwrap_or(0);
-        FrameWorld::from_world(world).push_hud_splash(
-            ClientId(client),
-            splash,
-            splash_slot,
-            optional_number,
-        );
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "closepopupmenu", |world, receiver, _| {
-        let client = player(world, receiver)?;
-        send_menu_command(world, client, crate::MenuCommandKind::ClosePopup);
-        slot(world, client)?.menu = None;
-        Ok(Value::Undefined)
-    });
+    player_setters!(registry, player, world, client;
+        "setcarddisplayslot" => |args| {
+            let source = player(world, arg(args, 0)?)?;
+            let card = int(args, 1)?;
+            if !(0..hud_iw4::PLAYER_CARD_SCRIPT_SLOT_COUNT as i32).contains(&card) {
+                return Err(format!("card display slot {card} is out of range"));
+            }
+            world.push_player_card_slot(
+                ClientId(client),
+                ClientId(source),
+                card,
+            );
+        },
+        "showhudsplash" => |args| {
+            let splash = string(args, 0)?;
+            let splash_slot = int(args, 1)?;
+            if !(0..5).contains(&splash_slot) {
+                return Err(format!("hud splash slot {splash_slot} is out of range"));
+            }
+            let optional_number = optional(args, 2, int)?.unwrap_or(0);
+            world.push_hud_splash(
+                ClientId(client),
+                splash,
+                splash_slot,
+                optional_number,
+            );
+        },
+        "closepopupmenu" => |_| {
+            send_menu_command(world, client, crate::MenuCommandKind::ClosePopup);
+            slot(world, client)?.menu = None;
+        },
+    );
     for name in ["closemenu", "closeingamemenu"] {
         registry.register(Method, name, |world, receiver, _| {
             let client = player(world, receiver)?;
@@ -368,83 +388,79 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             Ok(Value::Undefined)
         });
     }
-    registry.register(Method, "getplayerdata", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let client = data_client(world, client)?;
-        let store = &world.persistent_data;
-        let converted = cast_data_keys(store, client, args)?;
-        let keys = data_keys(&converted)?;
-        if let Some((index, false)) = store.enum_index(client, &keys).map_err(data_error)? {
-            diag::warn!(
-                Sim,
-                "gsc: invalid player data enum index {index}; using index zero"
-            );
-        }
-        use structured_data_iw4::Value as V;
-        Ok(match store.read(client, &keys).map_err(data_error)? {
-            V::Int(n) => Value::Int(n),
-            V::Bool(n) => Value::Int(n.into()),
-            V::Float(n) => Value::Float(n),
-            V::String(s) => Value::string(s),
-            V::Bytes(s) => Value::byte_string(s),
-        })
-    });
-    registry.register(Method, "setplayerdata", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        check_data_write(world)?;
-        let client = data_client(world, client)?;
-        let (value, keys) = args
-            .split_last()
-            .ok_or("setplayerdata needs a key and a value")?;
-        let converted =
-            cast_data_keys(&world.persistent_data, client, keys)?;
-        let keys = data_keys(&converted)?;
-        let ty = world
-            .persistent_data.field_type(client, &keys)
-            .map_err(data_error)?;
-        let value = if matches!(
-            ty,
-            structured_data_iw4::DataType::String(_) | structured_data_iw4::DataType::Enum(_)
-        ) {
-            Value::String(super::super::args::byte_string(args, args.len() - 1)?)
-        } else {
-            value.clone()
-        };
-        let value = data_value(ty, &value)?;
-        world
-            .persistent_data.write(client, &keys, value)
-            .map_err(data_error)?;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "notifyonplayercommand", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
-            return super::super::commands::register(world, Some(client), args);
-        }
-        let notify: Arc<str> = super::super::args::byte_string(args, 0)?.symbol_key();
-        let command: Arc<str> = string(args, 1)?.to_ascii_lowercase().into();
-        let slot = slot(world, client)?;
-        if !slot
-            .commands
-            .iter()
-            .any(|(c, n)| *c == command && *n == notify)
-        {
-            slot.commands.push((command, notify));
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setrank", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let rank = int(args, 0)?;
-        let prestige = optional(args, 1, int)?.unwrap_or(0);
-        let mut frame = FrameWorld::from_world(world);
-        if frame.client_meta(ClientId(client)).is_some() {
-            let meta = frame.client_meta_mut(ClientId(client));
-            meta.rank = rank;
-            meta.prestige = prestige;
-        }
-        Ok(Value::Undefined)
-    });
+    entity_methods!(registry, result;
+        "getplayerdata" => |world, receiver, args| @[client = player] {
+            let client = data_client(world, client)?;
+            let store = &world.persistent_data;
+            let converted = cast_data_keys(store, client, args)?;
+            let keys = data_keys(&converted)?;
+            if let Some((index, false)) = store.enum_index(client, &keys).map_err(data_error)? {
+                diag::warn!(
+                    Sim,
+                    "gsc: invalid player data enum index {index}; using index zero"
+                );
+            }
+            use structured_data_iw4::Value as V;
+            Ok(match store.read(client, &keys).map_err(data_error)? {
+                V::Int(n) => Value::Int(n),
+                V::Bool(n) => Value::Int(n.into()),
+                V::Float(n) => Value::Float(n),
+                V::String(s) => Value::string(s),
+                V::Bytes(s) => Value::byte_string(s),
+            })
+        },
+    );
+    player_setters!(registry, player, world, client;
+        "setplayerdata" => |args| {
+            check_data_write(world)?;
+            let client = data_client(world, client)?;
+            let (value, keys) = args
+                .split_last()
+                .ok_or("setplayerdata needs a key and a value")?;
+            let converted =
+                cast_data_keys(&world.persistent_data, client, keys)?;
+            let keys = data_keys(&converted)?;
+            let ty = world
+                .persistent_data.field_type(client, &keys)
+                .map_err(data_error)?;
+            let value = if matches!(
+                ty,
+                structured_data_iw4::DataType::String(_) | structured_data_iw4::DataType::Enum(_)
+            ) {
+                Value::String(super::super::args::byte_string(args, args.len() - 1)?)
+            } else {
+                value.clone()
+            };
+            let value = data_value(ty, &value)?;
+            world
+                .persistent_data.write(client, &keys, value)
+                .map_err(data_error)?;
+        },
+        "notifyonplayercommand" => |args| {
+            if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
+                return super::super::commands::register(world, Some(client), args);
+            }
+            let notify: Arc<str> = super::super::args::byte_string(args, 0)?.symbol_key();
+            let command: Arc<str> = string(args, 1)?.to_ascii_lowercase().into();
+            let slot = slot(world, client)?;
+            if !slot
+                .commands
+                .iter()
+                .any(|(c, n)| *c == command && *n == notify)
+            {
+                slot.commands.push((command, notify));
+            }
+        },
+        "setrank" => |args| {
+            let rank = int(args, 0)?;
+            let prestige = optional(args, 1, int)?.unwrap_or(0);
+            if world.client_meta(ClientId(client)).is_some() {
+                let meta = world.client_meta_mut(ClientId(client));
+                meta.rank = rank;
+                meta.prestige = prestige;
+            }
+        },
+    );
     for name in ["updatescores", "updatedmscores"] {
         registry.register(Method, name, |world, receiver, _| {
             player(world, receiver)?;
@@ -457,23 +473,19 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
     register_shield(registry);
     register_death(registry);
 
-    registry.register(Method, "sayall", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        super::super::hud::chat(world, client, false, args)
-    });
-    registry.register(Method, "sayteam", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        super::super::hud::chat(world, client, true, args)
-    });
+    player_methods!(registry, player, world, client;
+        "sayall" => |args| hud::chat(world, client, false, args),
+        "sayteam" => |args| hud::chat(world, client, true, args),
+    );
 
-    macro_rules! presented {
+    macro_rules! present_methods {
         ($($name:literal),* $(,)?) => {$(
             registry.register(Method, $name, |world, receiver, args| {
                 present(world, receiver, $name, args)
             });
         )*};
     }
-    presented!(
+    present_methods!(
         "setcardtitle",
         "setcardicon",
         "setcardnameplate",
@@ -484,120 +496,110 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "forceusehintoff",
         "predictstreampos",
     );
-    registry.register(Method, "getviewmodel", |world, receiver, args| {
-        if !args.is_empty() {
-            return Err("getviewmodel expects no arguments".into());
-        }
-        let client = client_of(world, receiver)?;
-        if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
-            return Ok(FrameWorld::from_world(world)
-                .client_meta(client)
-                .and_then(|meta| meta.viewmodel.as_deref())
-                .map_or(Value::Undefined, Value::string));
-        }
-        Ok(slot(world, client.0)?
-            .presented
-            .get("setviewmodel")
-            .and_then(|args| args.first())
-            .cloned()
-            .unwrap_or(Value::Undefined))
-    });
-    registry.register(Method, "setviewmodel", |world, receiver, args| {
-        if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
-            return present(world, receiver, "setviewmodel", args);
-        }
-        let client = client_of(world, receiver)?;
-        let name = string(args, 0)?.to_ascii_lowercase();
-        if name.is_empty() {
-            return Err("setviewmodel requires a nonempty model name".into());
-        }
-        FrameWorld::from_world(world).set_script_viewmodel(client, name)?;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "isitemunlocked", |world, receiver, args| {
-        let client = data_client(world, player(world, receiver)?)?;
-        let name = string(args, 0)?;
-        let tables = &world.round_script.tables;
-        let table = super::super::tables::table(tables, "mp/unlockTable.csv")
-            .ok_or("unlock.missing_table")?;
-        let Some(row) = super::super::tables::table_search(table, 0, &name) else {
-            return Ok(Value::Int(1));
-        };
-        let requirement = gamemode_iw4::progression::UnlockRequirement::capture(
-            table.cell(row, 2).unwrap_or(""),
-            table.cell(row, 3).unwrap_or(""),
-        )?;
-        Ok(Value::Int(
-            crate::progression::unlocked(world, client, &requirement)
-                .map_err(data_error)?
-                .into(),
-        ))
-    });
-    registry.register(Method, "playerhide", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let mut frame = FrameWorld::from_world(world);
-        if let Some(ps) = frame.player_mut(id) {
-            ps.e_flags |= playerstate_iw4::eflags::NODRAW;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "playerforcedeathanim", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let inflictor = match args.first() {
-            Some(Value::Object(obj)) if world.round_script.live(obj) => {
-                match super::super::players::entity_field(world, *obj, "origin") {
-                    Value::Vector(v) => Some(v),
-                    _ => None,
-                }
+    entity_methods!(registry, result;
+        "getviewmodel" => |world, receiver, args| {
+            if !args.is_empty() {
+                return Err("getviewmodel expects no arguments".into());
             }
-            _ => None,
-        };
-        let means = optional(args, 1, string)?;
-        let weapon = optional(args, 2, string)?;
-        let hitloc = optional(args, 3, string)?;
-        let v_dir = optional(args, 4, vector)?;
-        let explosive_mod = matches!(
-            means.as_deref(),
-            Some(
-                "MOD_EXPLOSIVE_BULLET"
-                    | "MOD_GRENADE"
-                    | "MOD_GRENADE_SPLASH"
-                    | "MOD_PROJECTILE"
-                    | "MOD_PROJECTILE_SPLASH"
-                    | "MOD_EXPLOSIVE"
-            )
-        );
-        let hitloc = hitloc
-            .and_then(|name| weapon_iw4::HITLOC_NAMES.iter().position(|n| *n == name))
-            .map_or(0, |i| i as u8);
-        let mut frame = FrameWorld::from_world(world);
-        let weapon = weapon.and_then(|name| frame.weapon_index_by_script_name(&name));
-        crate::damage::force_death_anim(
-            &mut frame,
-            id,
-            weapon,
-            explosive_mod,
-            inflictor,
-            hitloc,
-            v_dir.unwrap_or([0.0; 3]),
-        );
-        Ok(Value::Int(0))
-    });
-    registry.register(Method, "isusingturret", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        let using = frame.player(id).is_some_and(|ps| {
-            ps.e_flags
-                & (playerstate_iw4::eflags::TURRET_ACTIVE_PRONE
-                    | playerstate_iw4::eflags::TURRET_ACTIVE_DUCK)
-                != 0
-        });
-        Ok(Value::Int(using.into()))
-    });
-    registry.register(
-        Method,
-        "getthirdpersoncrosshairoffset",
-        |world, receiver, _| {
+            let client = client_of(world, receiver)?;
+            if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
+                return Ok(world
+                    .client_meta(client)
+                    .and_then(|meta| meta.viewmodel.as_deref())
+                    .map_or(Value::Undefined, Value::string));
+            }
+            Ok(slot(world, client.0)?
+                .presented
+                .get("setviewmodel")
+                .and_then(|args| args.first())
+                .cloned()
+                .unwrap_or(Value::Undefined))
+        },
+        "setviewmodel" set => |world, receiver, args| {
+            if world.round_script.profile != asset_core::RuntimeProfile::Campaign {
+                return present(world, receiver, "setviewmodel", args);
+            }
+            let client = client_of(world, receiver)?;
+            let name = string(args, 0)?.to_ascii_lowercase();
+            if name.is_empty() {
+                return Err("setviewmodel requires a nonempty model name".into());
+            }
+            world.set_script_viewmodel(client, name)?;
+        },
+        "isitemunlocked" => |world, receiver, args| {
+            let client = data_client(world, player(world, receiver)?)?;
+            let name = string(args, 0)?;
+            let tables = &world.round_script.tables;
+            let table = super::super::tables::table(tables, "mp/unlockTable.csv")
+                .ok_or("unlock.missing_table")?;
+            let Some(row) = super::super::tables::table_search(table, 0, &name) else {
+                return Ok(Value::Int(1));
+            };
+            let requirement = gamemode_iw4::progression::UnlockRequirement::capture(
+                table.cell(row, 2).unwrap_or(""),
+                table.cell(row, 3).unwrap_or(""),
+            )?;
+            Ok(Value::Int(
+                crate::progression::unlocked(world, client, &requirement)
+                    .map_err(data_error)?
+                    .into(),
+            ))
+        },
+        "playerhide" set => |world, receiver, _| @[id = client_of] {
+            if let Some(ps) = world.player_mut(id) {
+                ps.e_flags |= playerstate_iw4::eflags::NODRAW;
+            }
+        },
+        "playerforcedeathanim" => |world, receiver, args| @[id = client_of] {
+            let inflictor = match args.first() {
+                Some(Value::Object(obj)) if world.round_script.live(obj) => {
+                    match players::entity_field(world, *obj, "origin") {
+                        Value::Vector(v) => Some(v),
+                        _ => None,
+                    }
+                }
+                _ => None,
+            };
+            let means = optional(args, 1, string)?;
+            let weapon = optional(args, 2, string)?;
+            let hitloc = optional(args, 3, string)?;
+            let v_dir = optional(args, 4, vector)?;
+            let explosive_mod = matches!(
+                means.as_deref(),
+                Some(
+                    "MOD_EXPLOSIVE_BULLET"
+                        | "MOD_GRENADE"
+                        | "MOD_GRENADE_SPLASH"
+                        | "MOD_PROJECTILE"
+                        | "MOD_PROJECTILE_SPLASH"
+                        | "MOD_EXPLOSIVE"
+                )
+            );
+            let hitloc = hitloc
+                .and_then(|name| weapon_iw4::HITLOC_NAMES.iter().position(|n| *n == name))
+                .map_or(0, |i| i as u8);
+            let weapon = weapon.and_then(|name| world.weapon_index_by_script_name(&name));
+            crate::damage::force_death_anim(
+                world,
+                id,
+                weapon,
+                explosive_mod,
+                inflictor,
+                hitloc,
+                v_dir.unwrap_or([0.0; 3]),
+            );
+            Ok(Value::Int(0))
+        },
+        "isusingturret" => |world, receiver, _| @[id = client_of] {
+            let using = world.player(id).is_some_and(|ps| {
+                ps.e_flags
+                    & (playerstate_iw4::eflags::TURRET_ACTIVE_PRONE
+                        | playerstate_iw4::eflags::TURRET_ACTIVE_DUCK)
+                    != 0
+            });
+            Ok(Value::Int(using.into()))
+        },
+        "getthirdpersoncrosshairoffset" => |world, receiver, _| {
             player(world, receiver)?;
             Ok(Value::Vector([0.0; 3]))
         },
@@ -612,9 +614,7 @@ fn tick(world: &World) -> crate::Tick {
 
 fn maybe_player(world: &World, args: &[Value], index: usize) -> Option<ClientId> {
     match args.get(index) {
-        Some(Value::Object(id)) => world
-            .round_script.player_client(*id)
-            .map(ClientId),
+        Some(Value::Object(id)) => world.round_script.player_client(*id).map(ClientId),
         _ => None,
     }
 }
@@ -627,7 +627,8 @@ fn entity_kind(
         return None;
     };
     world
-        .round_script.entities
+        .round_script
+        .entities
         .get(id)
         .map(|e| (*id, e.kind.clone()))
 }
@@ -676,7 +677,7 @@ pub(crate) fn animation_clip_or_branch(
         }
         other => return Err(format!("{} is not an animation", kind(other))),
     };
-    FrameWorld::from_world(world)
+    world
         .player_anim_clip_named(&name)
         .map(Some)
         .ok_or_else(|| format!("animation '{name}' is not loaded in the simulation"))
@@ -698,7 +699,7 @@ pub(crate) fn new_item_entity(
     number: i32,
     classname: &str,
 ) -> Result<Value, String> {
-    let origin = FrameWorld::from_world(world)
+    let origin = world
         .dropped_item_by_number(number)
         .map_or([0.0; 3], |i| i.origin);
     let runtime = &mut world.round_script;
@@ -709,166 +710,145 @@ pub(crate) fn new_item_entity(
 }
 
 fn register_death(registry: &mut NativeRegistry) {
-    registry.register(Method, "finishplayerdamage", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let now = super::super::players::now_ms(world);
-        if slot(world, client)?
-            .last_stand_until_ms
-            .is_some_and(|until| now < until)
-        {
-            return Ok(Value::Undefined);
-        }
-        let id = ClientId(client);
-        let attacker = maybe_player(world, args, 1);
-        let inflictor_entity = super::super::players::damage_entity(world, args.first());
-        let attacker_entity = super::super::players::damage_entity(world, args.get(1));
-        let amount = int(args, 2)?;
-        if args
-            .get(8)
-            .is_some_and(|value| matches!(value, Value::String(s) if s.as_ref() == "shield"))
-        {
-            return Ok(Value::Undefined);
-        }
-        let dir = match args.get(7) {
-            Some(Value::Vector(v)) => Some(*v),
-            _ => None,
-        };
-        let commit = world
-            .round_script.current_hit
-            .as_ref()
-            .filter(|hit| hit.victim == id)
-            .and_then(|hit| hit.commit);
-        let tick = tick(world);
-        let owed = || -> Vec<Value> {
-            let at = |i: usize| args.get(i).cloned().unwrap_or(Value::Undefined);
-            vec![
-                inflictor_entity.clone(),
-                attacker_entity.clone(),
-                at(2),
-                at(4),
-                at(5),
-                at(7),
-                at(8),
-                at(9),
-                Value::Int(0),
-            ]
-        };
-        let finish = {
-            let mut frame = FrameWorld::from_world(world);
-            let finish = script_player::finish_damage(&mut frame, id, amount, dir);
-            if finish == script_player::Finish::Killed {
-                script_player::kill(&mut frame, tick, id, attacker, commit);
+    player_setters!(registry, player, world, client;
+        "finishplayerdamage" => |args| {
+            let now = players::now_ms(world);
+            if slot(world, client)?
+                .last_stand_until_ms
+                .is_some_and(|until| now < until)
+            {
+                return Ok(Value::Undefined);
             }
-            finish
-        };
-        match finish {
-            script_player::Finish::Hurt => {}
-            script_player::Finish::LastStand => {
-                slot(world, client)?.last_stand_until_ms = Some(now + 500);
-                super::super::players::owe(world, client, super::super::players::LAST_STAND, owed())
+            let id = ClientId(client);
+            let attacker = maybe_player(world, args, 1);
+            let inflictor_entity = players::damage_entity(world, args.first());
+            let attacker_entity = players::damage_entity(world, args.get(1));
+            let amount = int(args, 2)?;
+            if args
+                .get(8)
+                .is_some_and(|value| matches!(value, Value::String(s) if s.as_ref() == "shield"))
+            {
+                return Ok(Value::Undefined);
             }
-            script_player::Finish::Killed => {
-                super::super::players::owe(world, client, super::super::players::KILLED, owed())
+            let dir = match args.get(7) {
+                Some(Value::Vector(v)) => Some(*v),
+                _ => None,
+            };
+            let commit = world
+                .round_script.current_hit
+                .as_ref()
+                .filter(|hit| hit.victim == id)
+                .and_then(|hit| hit.commit);
+            let tick = tick(world);
+            let owed = || -> Vec<Value> {
+                let at = |i: usize| args.get(i).cloned().unwrap_or(Value::Undefined);
+                vec![
+                    inflictor_entity.clone(),
+                    attacker_entity.clone(),
+                    at(2),
+                    at(4),
+                    at(5),
+                    at(7),
+                    at(8),
+                    at(9),
+                    Value::Int(0),
+                ]
+            };
+            let finish = {
+                let finish = script_player::finish_damage(world, id, amount, dir);
+                if finish == script_player::Finish::Killed {
+                    script_player::kill(world, tick, id, attacker, commit);
+                }
+                finish
+            };
+            match finish {
+                script_player::Finish::Hurt => {}
+                script_player::Finish::LastStand => {
+                    slot(world, client)?.last_stand_until_ms = Some(now + 500);
+                    players::owe(world, client, players::LAST_STAND, owed())
+                }
+                script_player::Finish::Killed => {
+                    players::owe(world, client, players::KILLED, owed())
+                }
             }
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "suicide", |world, receiver, _| {
-        let client = player(world, receiver)?;
-        let tick = tick(world);
-        super::super::players::suicide(world, tick, client);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "laststandrevive", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        slot(world, id.0)?.last_stand_until_ms = None;
-        script_player::revive(&mut FrameWorld::from_world(world), id);
-        Ok(Value::Undefined)
-    });
-    registry.register(
-        crate::script::Namespace::Function,
-        "obituary",
-        |world, _, args| {
+        },
+        "suicide" => |_| {
+            let tick = tick(world);
+            players::suicide(world, tick, client);
+        },
+    );
+    entity_methods!(registry, result;
+        "laststandrevive" set => |world, receiver, _| @[id = client_of] {
+            slot(world, id.0)?.last_stand_until_ms = None;
+            script_player::revive(world, id);
+        },
+    );
+    engine_fns!(registry, result;
+        "obituary" set => |world, args| {
             let Some(victim) = maybe_player(world, args, 0) else {
                 return Err("obituary victim is not a player".into());
             };
             let attacker = maybe_player(world, args, 1);
             let weapon = weapon_arg(world, args, 2)?;
             let weapon = attacker.map_or(weapon, |attacker| {
-                super::super::players::bridged_weapon(world, attacker.0, weapon)
+                players::bridged_weapon(world, attacker.0, weapon)
             });
             let means = string(args, 3)?;
             let tick = tick(world);
-            script_player::obituary(
-                &mut FrameWorld::from_world(world),
-                tick,
-                victim,
-                attacker,
-                weapon,
-                &means,
-            );
-            Ok(Value::Undefined)
+            script_player::obituary(world, tick, victim, attacker, weapon, &means);
         },
     );
-    registry.register(Method, "cloneplayer", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let tick = tick(world);
-        let mut frame = FrameWorld::from_world(world);
-        let Some(ps) = frame.player(id).copied() else {
-            return Ok(Value::Undefined);
-        };
-        let anim = frame
-            .player_anim_clip(ps.legs_anim)
-            .map(|clip| Arc::<str>::from(clip.name.as_str()));
-        let Some(slot) = script_player::clone_corpse(&mut frame, tick, id) else {
-            return Ok(Value::Undefined);
-        };
-        let corpse = frame.corpses().slots[usize::from(slot)];
-        let generation = frame
-            .entity_kernel()
-            .reserved_generation(corpse.entnum)
-            .ok_or("cloned corpse has no reserved entity identity")?;
-        let runtime = &mut world.round_script;
-        let body = runtime.create_entity(
-            super::super::entities::EntityKind::Corpse {
-                slot,
-                anim,
-                entnum: corpse.entnum,
-                generation,
-            },
-            "player_corpse",
-        )?;
-        runtime.entities.get_mut(&body).unwrap().number = corpse.entnum;
-        runtime.set_object_field(body, "origin", Value::Vector(corpse.origin));
-        runtime.set_object_field(body, "angles", Value::Vector(corpse.viewangles));
-        Ok(Value::Object(body))
-    });
-    registry.register(Method, "getcorpseanim", |world, receiver, _| {
-        let name = corpse_anim(world, receiver)?.ok_or("the corpse has no death animation")?;
-        Ok(Value::Animation {
-            tree: PLAYER_ANIM_TREE.into(),
-            name,
-        })
-    });
-    registry.register(Method, "isragdoll", |world, receiver, _| {
-        let object = super::engine::entity_id(world, receiver)?;
-        Ok(Value::Int(i32::from(super::super::entities::is_ragdoll(
-            world, object,
-        ))))
-    });
-    registry.register(Method, "startragdoll", |world, receiver, _| {
-        corpse_anim(world, receiver)?;
-        Ok(Value::Undefined)
-    });
-    registry.register(
-        crate::script::Namespace::Function,
-        "getanimlength",
-        |world, _, args| Ok(Value::Float(anim_clip(world, args, 0)?.duration())),
+    entity_methods!(registry, result;
+        "cloneplayer" => |world, receiver, _| @[id = client_of] {
+            let tick = tick(world);
+            let Some(ps) = world.player(id).copied() else {
+                return Ok(Value::Undefined);
+            };
+            let anim = world
+                .player_anim_clip(ps.legs_anim)
+                .map(|clip| Arc::<str>::from(clip.name.as_str()));
+            let Some(slot) = script_player::clone_corpse(world, tick, id) else {
+                return Ok(Value::Undefined);
+            };
+            let corpse = world.corpses().slots[usize::from(slot)];
+            let generation = world
+                .entity_kernel()
+                .reserved_generation(corpse.entnum)
+                .ok_or("cloned corpse has no reserved entity identity")?;
+            let runtime = &mut world.round_script;
+            let body = runtime.create_entity(
+                super::super::entities::EntityKind::Corpse {
+                    slot,
+                    anim,
+                    entnum: corpse.entnum,
+                    generation,
+                },
+                "player_corpse",
+            )?;
+            runtime.entities.get_mut(&body).unwrap().number = corpse.entnum;
+            runtime.set_object_field(body, "origin", Value::Vector(corpse.origin));
+            runtime.set_object_field(body, "angles", Value::Vector(corpse.viewangles));
+            Ok(Value::Object(body))
+        },
+        "getcorpseanim" => |world, receiver, _| {
+            let name = corpse_anim(world, receiver)?.ok_or("the corpse has no death animation")?;
+            Ok(Value::Animation {
+                tree: PLAYER_ANIM_TREE.into(),
+                name,
+            })
+        },
+        "isragdoll" => |world, receiver, _| @[object = super::engine::entity_id] {
+            Ok(Value::Int(i32::from(super::super::entities::is_ragdoll(
+                world, object,
+            ))))
+        },
     );
-    registry.register(
-        crate::script::Namespace::Function,
-        "animhasnotetrack",
-        |world, _, args| {
+    entity_methods!(registry, set;
+        "startragdoll" => |world, receiver, _| corpse_anim(world, receiver)?,
+    );
+    engine_fns!(registry, result;
+        "getanimlength" => |world, args| Ok(Value::Float(anim_clip(world, args, 0)?.duration())),
+        "animhasnotetrack" => |world, args| {
             let clip = anim_clip(world, args, 0)?;
             let note = string(args, 1)?;
             Ok(Value::Int(
@@ -878,11 +858,7 @@ fn register_death(registry: &mut NativeRegistry) {
                     .into(),
             ))
         },
-    );
-    registry.register(
-        crate::script::Namespace::Function,
-        "getnotetracktimes",
-        |world, _, args| {
+        "getnotetracktimes" => |world, args| {
             let clip = anim_clip(world, args, 0)?;
             let note = string(args, 1)?;
             let times: Vec<Value> = clip
@@ -894,45 +870,44 @@ fn register_death(registry: &mut NativeRegistry) {
             new_array(world, times)
         },
     );
-    registry.register(Method, "dropitem", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        let tick = tick(world);
-        match crate::item::drop_weapon(&mut FrameWorld::from_world(world), tick, id, weapon) {
-            Some(number) => new_item_entity(world, number, "weapon_item"),
-            None => Ok(Value::Undefined),
-        }
-    });
+    entity_methods!(registry, result;
+        "dropitem" => |world, receiver, args| @[id = client_of] {
+            let weapon = player_weapon(world, id, args, 0)?;
+            let tick = tick(world);
+            match crate::item::drop_weapon(world, tick, id, weapon) {
+                Some(number) => new_item_entity(world, number, "weapon_item"),
+                None => Ok(Value::Undefined),
+            }
+        },
+    );
     for name in ["dropscavengerbag", "dropscavengeritem"] {
         registry.register(Method, name, |world, receiver, args| {
             let id = client_of(world, receiver)?;
             let weapon = player_weapon(world, id, args, 0)?;
             let tick = tick(world);
-            let mut frame = FrameWorld::from_world(world);
-            match crate::item::drop_scavenger_item(&mut frame, tick, id, weapon) {
+            match crate::item::drop_scavenger_item(world, tick, id, weapon) {
                 Some(number) => new_item_entity(world, number, SCAVENGER_ITEM_CLASS),
                 None => Ok(Value::Undefined),
             }
         });
     }
-    registry.register(Method, "itemweaponsetammo", |world, receiver, args| {
-        let number = item_number(world, receiver)?;
-        if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
-            return super::super::weapons::items::set_ammo(world, number, args);
-        }
-        let clip = int(args, 0)?;
-        let stock = int(args, 1)?;
-        let clip_l = optional(args, 2, int)?;
-        let mut frame = FrameWorld::from_world(world);
-        if let Some(item) = frame.dropped_item_mut_by_number(number) {
-            item.clip_r = clip.max(0);
-            item.stock = stock.max(0);
-            if let Some(clip_l) = clip_l {
-                item.clip_l = clip_l.max(0);
+    entity_methods!(registry, result;
+        "itemweaponsetammo" set => |world, receiver, args| @[number = item_number] {
+            if world.round_script.profile == asset_core::RuntimeProfile::Campaign {
+                return super::super::weapons::items::set_ammo(world, number, args);
             }
-        }
-        Ok(Value::Undefined)
-    });
+            let clip = int(args, 0)?;
+            let stock = int(args, 1)?;
+            let clip_l = optional(args, 2, int)?;
+            if let Some(item) = world.dropped_item_mut_by_number(number) {
+                item.clip_r = clip.max(0);
+                item.stock = stock.max(0);
+                if let Some(clip_l) = clip_l {
+                    item.clip_l = clip_l.max(0);
+                }
+            }
+        },
+    );
 }
 
 const OFFHAND_CLASSES: [&str; 6] = ["none", "frag", "smoke", "flash", "throwingknife", "other"];
@@ -947,13 +922,10 @@ fn offhand_class(name: &str) -> i32 {
 
 fn offhand_class_of(world: &mut World, name: &str) -> i32 {
     match offhand_class(name) {
-        0 => {
-            let frame = FrameWorld::from_world(world);
-            frame
-                .weapon_index_by_script_name(name)
-                .and_then(|weapon| frame.offhand_loadout_row(weapon))
-                .map_or(0, |facts| facts.offhand_class)
-        }
+        0 => world
+            .weapon_index_by_script_name(name)
+            .and_then(|weapon| world.offhand_loadout_row(weapon))
+            .map_or(0, |facts| facts.offhand_class),
         class => class,
     }
 }
@@ -970,14 +942,11 @@ pub(crate) fn link_to(
 ) -> Result<Value, String> {
     let client = player(world, receiver)?;
     let parent = super::engine::entity_id(world, arg(args, 0)?)?;
-    if FrameWorld::from_world(world)
-        .player(ClientId(client))
-        .is_some_and(|ps| {
-            let mask = playerstate_iw4::pm_flags::SCRIPT_NO_STAND
-                | playerstate_iw4::pm_flags::SCRIPT_NO_CROUCH;
-            ps.pm_flags & mask == mask
-        })
-    {
+    if world.player(ClientId(client)).is_some_and(|ps| {
+        let mask = playerstate_iw4::pm_flags::SCRIPT_NO_STAND
+            | playerstate_iw4::pm_flags::SCRIPT_NO_CROUCH;
+        ps.pm_flags & mask == mask
+    }) {
         return Err("cannot link a player with standing and crouching disabled".into());
     }
     if world.round_script.player_client(parent) == Some(client) {
@@ -998,21 +967,21 @@ pub(crate) fn link_to(
         .then(|| -> Result<[f32; 4], String> { Ok([-arc(5)?, arc(6)?, -arc(3)?, arc(4)?]) })
         .transpose()?;
     let child = world
-        .round_script.players
+        .round_script
+        .players
         .get(&client)
         .ok_or("player has disconnected")?
         .object;
-    super::super::players::links::validate_parent(world, child, parent)?;
-    let (base, axis) = super::super::players::link_parent_pose(world, parent, tag.as_deref())?;
+    players::links::validate_parent(world, child, parent)?;
+    let (base, axis) = players::link_parent_pose(world, parent, tag.as_deref())?;
     let reference = world
-        .round_script.players
+        .round_script
+        .players
         .get(&client)
         .ok_or("player has disconnected")?
         .ground_reference
         .axis;
-    let origin = FrameWorld::from_world(world)
-        .player(ClientId(client))
-        .map_or(base, |ps| ps.origin);
+    let origin = world.player(ClientId(client)).map_or(base, |ps| ps.origin);
     let delta: [f32; 3] = std::array::from_fn(|i| origin[i] - base[i]);
     let local = if view == LinkView::WeaponDelta {
         [0.0; 3]
@@ -1021,18 +990,14 @@ pub(crate) fn link_to(
     };
     let use_tag_angles = optional(args, 7, int)?.is_some_and(|value| value != 0);
     let restore_view = (view == LinkView::WeaponDelta)
-        .then(|| {
-            FrameWorld::from_world(world)
-                .player(ClientId(client))
-                .map(|ps| ps.viewangles)
-        })
+        .then(|| world.player(ClientId(client)).map(|ps| ps.viewangles))
         .flatten();
     let campaign = world.round_script.profile == asset_core::RuntimeProfile::Campaign;
     let view_fraction = optional(args, 2, float)?.unwrap_or(if campaign { 0.0 } else { 1.0 });
     if !view_fraction.is_finite() {
         return Err("player link view fraction must be finite".into());
     }
-    super::super::players::link_player(
+    players::link_player(
         world,
         client,
         PlayerLink {
@@ -1043,7 +1008,7 @@ pub(crate) fn link_to(
             use_offset: !campaign,
             view,
             clamp,
-            parent_axis: super::super::players::links::relative(axis, reference),
+            parent_axis: players::links::relative(axis, reference),
             view_fraction: view_fraction.clamp(0.0, 1.0),
             use_tag_angles,
             link_axis: if use_tag_angles {
@@ -1065,7 +1030,7 @@ fn flag(args: &[Value], index: usize) -> Result<bool, String> {
 
 fn weapon_arg(world: &mut World, args: &[Value], index: usize) -> Result<u32, String> {
     let name = string(args, index)?;
-    script_player::weapon_named(&FrameWorld::from_world(world), &name)
+    script_player::weapon_named(&world, &name)
 }
 
 fn campaign_weapon_activity(
@@ -1077,29 +1042,26 @@ fn campaign_weapon_activity(
         return Err("weapon-state query requires the campaign native contract".into());
     }
     let client = client_of(world, receiver)?;
-    let active = FrameWorld::from_world(world)
-        .player(client)
-        .is_some_and(|ps| {
-            let is_melee = |state| {
-                (weapon_iw4::WeaponState::MeleeInit as i32
-                    ..=weapon_iw4::WeaponState::MeleeEnd as i32)
-                    .contains(&state)
-            };
-            if melee {
-                is_melee(ps.weaponstate_primary)
-            } else {
-                [ps.weaponstate_primary, ps.weaponstate_secondary]
-                    .into_iter()
-                    .any(|state| {
-                        is_melee(state)
-                            || matches!(
-                                weapon_iw4::WeaponState::from_i32(state),
-                                Ok(weapon_iw4::WeaponState::Firing
-                                    | weapon_iw4::WeaponState::Rechambering)
-                            )
-                    })
-            }
-        });
+    let active = world.player(client).is_some_and(|ps| {
+        let is_melee = |state| {
+            (weapon_iw4::WeaponState::MeleeInit as i32..=weapon_iw4::WeaponState::MeleeEnd as i32)
+                .contains(&state)
+        };
+        if melee {
+            is_melee(ps.weaponstate_primary)
+        } else {
+            [ps.weaponstate_primary, ps.weaponstate_secondary]
+                .into_iter()
+                .any(|state| {
+                    is_melee(state)
+                        || matches!(
+                            weapon_iw4::WeaponState::from_i32(state),
+                            Ok(weapon_iw4::WeaponState::Firing
+                                | weapon_iw4::WeaponState::Rechambering)
+                        )
+                })
+        }
+    });
     Ok(Value::Int(active.into()))
 }
 
@@ -1117,21 +1079,20 @@ fn ammo_fraction(
     if weapon == 0 {
         return Err("unknown weapon 'none'".into());
     }
-    let frame = FrameWorld::from_world(world);
-    if !script_player::has_weapon(&frame, client, weapon) {
+    if !script_player::has_weapon(&world, client, weapon) {
         return Ok(Value::Float(1.0));
     }
-    let facts = frame
+    let facts = world
         .combat_facts_for(weapon)
         .ok_or("weapon ammunition facts are unavailable")?;
     let (amount, denominator) = if maximum && facts.clip_only {
         (
-            script_player::ammo_clip(&frame, client, weapon),
+            script_player::ammo_clip(&world, client, weapon),
             facts.clip_size,
         )
     } else {
         (
-            script_player::ammo_stock(&frame, client, weapon),
+            script_player::ammo_stock(&world, client, weapon),
             if maximum {
                 facts.max_ammo
             } else {
@@ -1155,12 +1116,11 @@ fn player_weapon(
     index: usize,
 ) -> Result<u32, String> {
     let weapon = weapon_arg(world, args, index)?;
-    let native = super::super::players::bridged_weapon(world, id.0, weapon);
-    let frame = FrameWorld::from_world(world);
-    if frame
+    let native = players::bridged_weapon(world, id.0, weapon);
+    if world
         .weapon_combat_row(native)
         .is_some_and(|facts| facts.weap_type == weapon_iw4::WEAPTYPE_SHIELD)
-        && let Some(ps) = frame.player(id)
+        && let Some(ps) = world.player(id)
         && !ps.weapons.contains(&(native as i32))
         && let Some(owned) = ps
             .weapons
@@ -1168,7 +1128,7 @@ fn player_weapon(
             .copied()
             .filter_map(|weapon| u32::try_from(weapon).ok())
             .find(|weapon| {
-                frame
+                world
                     .weapon_combat_row(*weapon)
                     .is_some_and(|facts| facts.weap_type == weapon_iw4::WEAPTYPE_SHIELD)
             })
@@ -1179,7 +1139,7 @@ fn player_weapon(
 }
 
 fn weapon_value(world: &mut World, weapon: u32) -> Value {
-    Value::String(script_player::weapon_name(&FrameWorld::from_world(world), weapon).into())
+    Value::String(script_player::weapon_name(&world, weapon).into())
 }
 
 fn inventory_types(args: &[Value]) -> Result<script_player::WeaponList, String> {
@@ -1213,13 +1173,12 @@ fn weapon_list_value(
     id: ClientId,
     list: script_player::WeaponList,
 ) -> Result<Value, String> {
-    let frame = FrameWorld::from_world(world);
-    frame.player(id).ok_or("player has disconnected")?;
-    let weapons = script_player::weapons(&frame, id, list);
+    world.player(id).ok_or("player has disconnected")?;
+    let weapons = script_player::weapons(&world, id, list);
     let names = weapons
         .into_iter()
         .map(|weapon| {
-            let weapon = super::super::players::script_weapon(world, id.0, weapon);
+            let weapon = players::script_weapon(world, id.0, weapon);
             weapon_value(world, weapon)
         })
         .collect();
@@ -1232,8 +1191,7 @@ fn controls(
     set: impl FnOnce(&mut crate::match_state::ScriptControls),
 ) -> Result<Value, String> {
     let id = client_of(world, receiver)?;
-    let mut frame = FrameWorld::from_world(world);
-    set(&mut frame.client_meta_mut(id).controls);
+    set(&mut world.client_meta_mut(id).controls);
     Ok(Value::Undefined)
 }
 
@@ -1245,8 +1203,7 @@ fn allow_stance<const BIT: u32>(
     use playerstate_iw4::pm_flags;
     let id = client_of(world, receiver)?;
     let allow = int(args, 0)? != 0;
-    let mut frame = FrameWorld::from_world(world);
-    let ps = frame.player_mut(id).ok_or("player has not spawned")?;
+    let ps = world.player_mut(id).ok_or("player has not spawned")?;
     let flags = if allow {
         ps.pm_flags & !BIT
     } else {
@@ -1283,112 +1240,75 @@ fn register_body(registry: &mut NativeRegistry) {
         "allowprone",
         allow_stance::<{ pm_flags::SCRIPT_NO_PRONE }>,
     );
-    registry.register(Method, "getplayerviewheight", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        let ps = frame.player(id).ok_or("player has not spawned")?;
-        Ok(Value::Float(ps.view_height_current))
-    });
-    registry.register(Method, "spawn", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let origin = vector(args, 0)?;
-        let angles = vector(args, 1)?;
-        let state = slot(world, client)?.sessionstate.clone();
-        slot(world, client)?.last_stand_until_ms = None;
-        let tick = world.step_request.as_ref().expect("step_request").tick;
-        script_player::spawn(
-            &mut FrameWorld::from_world(world),
-            tick,
-            ClientId(client),
-            origin,
-            angles,
-            &state,
-        );
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "freezecontrols", |world, receiver, args| {
-        let on = flag(args, 0)?;
-        controls(world, receiver, |c| c.frozen = on)
-    });
-    registry.register(Method, "allowjump", |world, receiver, args| {
-        let on = flag(args, 0)?;
-        controls(world, receiver, |c| c.jump_disabled = !on)
-    });
-    registry.register(Method, "canmantle", |world, receiver, args| {
-        if !args.is_empty() {
-            return Err("CanMantle expects no arguments".into());
-        }
-        let id = client_of(world, receiver)?;
-        Ok(Value::Int(
-            crate::step::script_mantle(&mut FrameWorld::from_world(world), id, false)?.into(),
-        ))
-    });
-    registry.register(Method, "forcemantle", |world, receiver, args| {
-        if !args.is_empty() {
-            return Err("ForceMantle expects no arguments".into());
-        }
-        let id = client_of(world, receiver)?;
-        if !crate::step::script_mantle(&mut FrameWorld::from_world(world), id, true)? {
-            return Err("player cannot mantle the current ledge".into());
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "allowads", |world, receiver, args| {
-        let allow = flag(args, 0)?;
-        let id = client_of(world, receiver)?;
-        let mut frame = FrameWorld::from_world(world);
-        let ps = frame.player_mut(id).ok_or("player has not spawned")?;
-        if allow {
-            ps.weap_flags &= !playerstate_iw4::weap_flags::NO_ADS;
-        } else {
-            ps.weap_flags |= playerstate_iw4::weap_flags::NO_ADS;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "allowmelee", |world, receiver, args| {
-        let allow = int(args, 0)? != 0;
-        let client = client_of(world, receiver)?;
-        let mut frame = FrameWorld::from_world(world);
-        let ps = frame.player_mut(client).ok_or("player has not spawned")?;
-        if allow {
-            ps.pm_flags &= !playerstate_iw4::pm_flags::SCRIPT_NO_MELEE;
-        } else {
-            ps.pm_flags |= playerstate_iw4::pm_flags::SCRIPT_NO_MELEE;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "allowlean", |world, receiver, args| {
-        let allow = int(args, 0)? != 0;
-        let client = client_of(world, receiver)?;
-        let mut frame = FrameWorld::from_world(world);
-        let ps = frame.player_mut(client).ok_or("player has not spawned")?;
-        if allow {
-            ps.pm_flags &= !playerstate_iw4::pm_flags::SCRIPT_NO_LEAN;
-        } else {
-            ps.pm_flags |= playerstate_iw4::pm_flags::SCRIPT_NO_LEAN;
-            ps.leanf = 0.;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "allowsprint", |world, receiver, args| {
-        let allow = flag(args, 0)?;
-        let id = client_of(world, receiver)?;
-        let mut frame = FrameWorld::from_world(world);
-        let ps = frame.player_mut(id).ok_or("player has not spawned")?;
-        if allow {
-            ps.pm_flags &= !playerstate_iw4::pm_flags::SPRINT_BLOCKED;
-        } else {
-            ps.pm_flags |= playerstate_iw4::pm_flags::SPRINT_BLOCKED;
-            movement_iw4::end_sprint(
-                ps,
-                &playerstate_iw4::UserCmd {
-                    server_time: ps.command_time,
-                    ..Default::default()
-                },
-            );
-        }
-        Ok(Value::Undefined)
-    });
+    entity_methods!(registry, result;
+        "getplayerviewheight" => |world, receiver, _| @[id = client_of] {
+            let ps = world.player(id).ok_or("player has not spawned")?;
+            Ok(Value::Float(ps.view_height_current))
+        },
+        "spawn" set => |world, receiver, args| @[client = player] {
+            let origin = vector(args, 0)?;
+            let angles = vector(args, 1)?;
+            let state = slot(world, client)?.sessionstate.clone();
+            slot(world, client)?.last_stand_until_ms = None;
+            let tick = world.step_request.as_ref().expect("step_request").tick;
+            script_player::spawn(world, tick, ClientId(client), origin, angles, &state);
+        },
+        "freezecontrols" => |world, receiver, args| {
+            let on = flag(args, 0)?;
+            controls(world, receiver, |c| c.frozen = on)
+        },
+        "allowjump" => |world, receiver, args| {
+            let on = flag(args, 0)?;
+            controls(world, receiver, |c| c.jump_disabled = !on)
+        },
+        "canmantle" => |world, receiver, args| {
+            if !args.is_empty() {
+                return Err("CanMantle expects no arguments".into());
+            }
+            let id = client_of(world, receiver)?;
+            Ok(Value::Int(
+                crate::step::script_mantle(world, id, false)?.into(),
+            ))
+        },
+    );
+    entity_methods!(registry, set;
+        "forcemantle" => |world, receiver, args| {
+            if !args.is_empty() {
+                return Err("ForceMantle expects no arguments".into());
+            }
+            let id = client_of(world, receiver)?;
+            if !crate::step::script_mantle(world, id, true)? {
+                return Err("player cannot mantle the current ledge".into());
+            }
+        },
+    );
+    macro_rules! allow_flags {
+        ($($name:literal => |$args:ident| $allow:expr, $field:ident, $mask:expr, |$ps:ident| $blocked:expr);* $(;)?) => {$(
+            registry.register(Method, $name, |world, receiver, $args| {
+                let allow = $allow;
+                let client = client_of(world, receiver)?;
+                let $ps = world.player_mut(client).ok_or("player has not spawned")?;
+                if allow {
+                    $ps.$field &= !$mask;
+                } else {
+                    $ps.$field |= $mask;
+                    $blocked;
+                }
+                Ok(Value::Undefined)
+            });
+        )*};
+    }
+    allow_flags!(
+        "allowads" => |args| flag(args, 0)?, weap_flags, playerstate_iw4::weap_flags::NO_ADS, |ps| ();
+        "allowmelee" => |args| int(args, 0)? != 0, pm_flags, pm_flags::SCRIPT_NO_MELEE, |ps| ();
+        "allowlean" => |args| int(args, 0)? != 0, pm_flags, pm_flags::SCRIPT_NO_LEAN, |ps| ps.leanf = 0.;
+        "allowsprint" => |args| flag(args, 0)?, pm_flags, pm_flags::SPRINT_BLOCKED, |ps| {
+            movement_iw4::end_sprint(ps, &playerstate_iw4::UserCmd {
+                server_time: ps.command_time,
+                ..Default::default()
+            });
+        };
+    );
     macro_rules! control {
         ($($name:literal => $field:ident = $value:literal),* $(,)?) => {$(
             registry.register(Method, $name, |world, receiver, _| {
@@ -1408,112 +1328,72 @@ fn register_body(registry: &mut NativeRegistry) {
         "disableusability" => usability_disabled = true,
         "enableusability" => usability_disabled = false,
     );
-    registry.register(Method, "setmovespeedscale", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let scale = float(args, 0)?;
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
-            ps.move_speed_scale_multiplier = scale;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setnormalhealth", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let fraction = float(args, 0)?.clamp(0.0, 1.0);
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
-            ps.health = ((ps.max_health as f32 * fraction) as i32).max(1);
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "getplayerangles", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        Ok(Value::Vector(
-            FrameWorld::from_world(world)
-                .player(id)
-                .map_or([0.0; 3], |ps| ps.viewangles),
-        ))
-    });
-    registry.register(Method, "setvelocity", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let velocity = vector(args, 0)?;
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
-            ps.velocity = velocity;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setplayerangles", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let angles = vector(args, 0)?;
-        if !angles.into_iter().all(f32::is_finite) {
-            return Err("setplayerangles requires finite angles".into());
-        }
-        super::super::players::links::write_view(world, id.0, angles);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "getstance", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        Ok(Value::string(script_player::stance(
-            &FrameWorld::from_world(world),
-            id,
-        )))
-    });
-    registry.register(Method, "setstance", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let stance = string(args, 0)?;
-        let mut frame = FrameWorld::from_world(world);
-        if let Some(ps) = frame.player_mut(id) {
-            use playerstate_iw4::eflags::{DUCK, PRONE};
-            ps.e_flags &= !(DUCK | PRONE);
-            ps.e_flags |= match stance.as_str() {
-                "crouch" => DUCK,
-                "prone" => PRONE,
-                _ => 0,
-            };
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "isonground", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        Ok(Value::Int(
-            frame
-                .player(id)
-                .is_some_and(|ps| ps.ground_entity_num != playerstate_iw4::ENTITYNUM_NONE)
-                .into(),
-        ))
-    });
-    registry.register(Method, "isonladder", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        Ok(Value::Int(
-            frame
-                .player(id)
-                .is_some_and(|ps| ps.pm_flags & playerstate_iw4::pm_flags::LADDER != 0)
-                .into(),
-        ))
-    });
-    registry.register(Method, "ismantling", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        Ok(Value::Int(
-            frame
-                .player(id)
-                .is_some_and(|ps| ps.mantle_flags & playerstate_iw4::mantle_flags::ACTIVE != 0)
-                .into(),
-        ))
-    });
-    registry.register(Method, "playerads", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        Ok(Value::Float(
-            FrameWorld::from_world(world)
-                .player(id)
-                .map_or(0.0, |ps| ps.f_weapon_pos_frac),
-        ))
-    });
+    macro_rules! frame_setters {
+        ($($name:literal => $field:ident : $parser:ident),* $(,)?) => {$(
+            registry.register(Method, $name, |world, receiver, args| {
+                let id = client_of(world, receiver)?;
+                let value = $parser(args, 0)?;
+                if let Some(ps) = world.player_mut(id) {
+                    ps.$field = value;
+                }
+                Ok(Value::Undefined)
+            });
+        )*};
+    }
+    frame_setters!("setmovespeedscale" => move_speed_scale_multiplier: float);
+    entity_methods!(registry, result;
+        "setnormalhealth" set => |world, receiver, args| @[id = client_of] {
+            let fraction = float(args, 0)?.clamp(0.0, 1.0);
+            if let Some(ps) = world.player_mut(id) {
+                ps.health = ((ps.max_health as f32 * fraction) as i32).max(1);
+            }
+        },
+    );
+    macro_rules! frame_getter {
+        ($name:literal, $kind:ident, $field:ident, $default:expr) => {
+            registry.register(Method, $name, |world, receiver, _| {
+                let id = client_of(world, receiver)?;
+                Ok(Value::$kind(
+                    world.player(id).map_or($default, |ps| ps.$field),
+                ))
+            });
+        };
+    }
+    frame_getter!("getplayerangles", Vector, viewangles, [0.0; 3]);
+    frame_setters!("setvelocity" => velocity: vector);
+    entity_methods!(registry, result;
+        "setplayerangles" set => |world, receiver, args| @[id = client_of] {
+            let angles = vector(args, 0)?;
+            if !angles.into_iter().all(f32::is_finite) {
+                return Err("setplayerangles requires finite angles".into());
+            }
+            players::links::write_view(world, id.0, angles);
+        },
+        "getstance" => |world, receiver, _| @[id = client_of] Ok(Value::string(script_player::stance(&world, id))),
+        "setstance" set => |world, receiver, args| @[id = client_of] {
+            let stance = string(args, 0)?;
+            if let Some(ps) = world.player_mut(id) {
+                use playerstate_iw4::eflags::{DUCK, PRONE};
+                ps.e_flags &= !(DUCK | PRONE);
+                ps.e_flags |= match stance.as_str() {
+                    "crouch" => DUCK,
+                    "prone" => PRONE,
+                    _ => 0,
+                };
+            }
+        },
+    );
+    player_predicates!(registry;
+        "isonground" => |ps| ps.ground_entity_num != playerstate_iw4::ENTITYNUM_NONE,
+        "isonladder" => |ps| ps.pm_flags & playerstate_iw4::pm_flags::LADDER != 0,
+        "ismantling" => |ps| ps.mantle_flags & playerstate_iw4::mantle_flags::ACTIVE != 0,
+    );
+    frame_getter!("playerads", Float, f_weapon_pos_frac, 0.0);
     macro_rules! button {
         ($($name:literal => $mask:expr),* $(,)?) => {$(
             registry.register(Method, $name, |world, receiver, _| {
                 let id = client_of(world, receiver)?;
-                let held = script_player::buttons(&mut FrameWorld::from_world(world), id);
+                let held = script_player::buttons(world, id);
                 Ok(Value::Int((held & ($mask) != 0).into()))
             });
         )*};
@@ -1530,103 +1410,85 @@ fn register_body(registry: &mut NativeRegistry) {
             "jumpbuttonpressed" => JUMP,
         );
     }
-    registry.register(Method, "buttonpressed", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let key = string(args, 0)?.to_ascii_lowercase();
-        let mask = crate::script::command_buttons(&key);
-        let held = script_player::buttons(&mut FrameWorld::from_world(world), id);
-        Ok(Value::Int((held & mask != 0).into()))
-    });
-    registry.register(Method, "playerlinkto", |world, receiver, args| {
-        link_to(world, receiver, args, LinkView::Free)
-    });
-    registry.register(Method, "playerlinktodelta", |world, receiver, args| {
-        link_to(world, receiver, args, LinkView::Delta)
-    });
-    registry.register(
-        Method,
-        "playerlinkweaponviewtodelta",
-        |world, receiver, args| link_to(world, receiver, args, LinkView::WeaponDelta),
+    entity_methods!(registry, result;
+        "buttonpressed" => |world, receiver, args| @[id = client_of] {
+            let key = string(args, 0)?.to_ascii_lowercase();
+            let mask = crate::script::command_buttons(&key);
+            let held = script_player::buttons(world, id);
+            Ok(Value::Int((held & mask != 0).into()))
+        },
+        "playerlinkto" => |world, receiver, args| link_to(world, receiver, args, LinkView::Free),
+        "playerlinktodelta" => |world, receiver, args| link_to(world, receiver, args, LinkView::Delta),
+        "playerlinkweaponviewtodelta" => |world, receiver, args| link_to(world, receiver, args, LinkView::WeaponDelta),
+        "playerlinktoabsolute" => |world, receiver, args| link_to(world, receiver, args, LinkView::Absolute),
     );
-    registry.register(Method, "playerlinktoabsolute", |world, receiver, args| {
-        link_to(world, receiver, args, LinkView::Absolute)
-    });
-    registry.register(Method, "setactionslot", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let index = int(args, 0)?;
-        let slot = usize::try_from(index - 1)
-            .ok()
-            .filter(|slot| *slot < 4)
-            .ok_or_else(|| format!("action slot {index} is out of range 1..4"))?;
-        let kind = string(args, 1)?.to_ascii_lowercase();
-        let (kind, param) = match kind.as_str() {
-            "" | "none" => (0, 0),
-            "weapon" => (1, weapon_arg(world, args, 2)? as i32),
-            "altmode" => (2, 0),
-            "nightvision" => (3, 0),
-            other => return Err(format!("invalid action slot type '{other}'")),
-        };
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
-            ps.action_slot_type[slot] = kind;
-            ps.action_slot_param[slot] = param;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "shellshock", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let name = string(args, 0)?.to_ascii_lowercase();
-        let seconds = float(args, 1)?;
-        if seconds < 0.0 {
-            return Err(format!("shellshock duration {seconds} is negative"));
-        }
-        let index = *world
-            .match_script.precached
-            .get(&("shellshock", name.clone()))
-            .ok_or_else(|| format!("shellshock '{name}' was not precached"))?;
-        let mut frame = FrameWorld::from_world(world);
-        let shock = frame
-            .shock(&name)
-            .cloned()
-            .ok_or_else(|| format!("no shock file for shellshock '{name}'"))?;
-        let now = crate::level_time_ms(frame.world().step_request.as_ref().expect("step_request").tick);
-        let Some(ps) = frame.player_mut(id) else {
-            return Ok(Value::Undefined);
-        };
-        ps.shellshock_index = index;
-        ps.shellshock_time = now;
-        ps.shellshock_duration = (seconds * 1000.0) as i32;
-        let alive = ps.health > 0;
-        if alive {
-            ps.pm_flags |= playerstate_iw4::pm_flags::SHELLSHOCKED;
-        }
-        frame.client_meta_mut(id).shellshock = Some(shock);
-        if alive {
-            crate::combat::apply_player_anim_event(&mut frame, id, 20);
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "stopshellshock", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
-            ps.shellshock_duration = 0;
-            ps.pm_flags &= !playerstate_iw4::pm_flags::SHELLSHOCKED;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "radarjamon", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
-            ps.e_flags |= playerstate_iw4::eflags::RADAR_JAM;
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "radarjamoff", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
-            ps.e_flags &= !playerstate_iw4::eflags::RADAR_JAM;
-        }
-        Ok(Value::Undefined)
-    });
+    player_setters!(registry, client_of, world, id;
+        "setactionslot" => |args| {
+            let index = int(args, 0)?;
+            let slot = usize::try_from(index - 1)
+                .ok()
+                .filter(|slot| *slot < 4)
+                .ok_or_else(|| format!("action slot {index} is out of range 1..4"))?;
+            let kind = string(args, 1)?.to_ascii_lowercase();
+            let (kind, param) = match kind.as_str() {
+                "" | "none" => (0, 0),
+                "weapon" => (1, weapon_arg(world, args, 2)? as i32),
+                "altmode" => (2, 0),
+                "nightvision" => (3, 0),
+                other => return Err(format!("invalid action slot type '{other}'")),
+            };
+            if let Some(ps) = world.player_mut(id) {
+                ps.action_slot_type[slot] = kind;
+                ps.action_slot_param[slot] = param;
+            }
+        },
+        "shellshock" => |args| {
+            let name = string(args, 0)?.to_ascii_lowercase();
+            let seconds = float(args, 1)?;
+            if seconds < 0.0 {
+                return Err(format!("shellshock duration {seconds} is negative"));
+            }
+            let index = *world
+                .match_script.precached
+                .get(&("shellshock", name.clone()))
+                .ok_or_else(|| format!("shellshock '{name}' was not precached"))?;
+            let shock = world
+                .shock(&name)
+                .cloned()
+                .ok_or_else(|| format!("no shock file for shellshock '{name}'"))?;
+            let now = crate::level_time_ms(world.step_request.as_ref().expect("step_request").tick);
+            let Some(ps) = world.player_mut(id) else {
+                return Ok(Value::Undefined);
+            };
+            ps.shellshock_index = index;
+            ps.shellshock_time = now;
+            ps.shellshock_duration = (seconds * 1000.0) as i32;
+            let alive = ps.health > 0;
+            if alive {
+                ps.pm_flags |= playerstate_iw4::pm_flags::SHELLSHOCKED;
+            }
+            world.client_meta_mut(id).shellshock = Some(shock);
+            if alive {
+                crate::combat::apply_player_anim_event(world, id, 20);
+            }
+        },
+        "stopshellshock" => |_| {
+            if let Some(ps) = world.player_mut(id) {
+                ps.shellshock_duration = 0;
+                ps.pm_flags &= !playerstate_iw4::pm_flags::SHELLSHOCKED;
+            }
+        },
+        "radarjamon" => |_| {
+            if let Some(ps) = world.player_mut(id) {
+                ps.e_flags |= playerstate_iw4::eflags::RADAR_JAM;
+            }
+        },
+        "radarjamoff" => |_| {
+            if let Some(ps) = world.player_mut(id) {
+                ps.e_flags &= !playerstate_iw4::eflags::RADAR_JAM;
+            }
+        },
+    );
 }
 
 fn shield_tag(args: &[Value], index: usize) -> Result<bool, String> {
@@ -1637,7 +1499,7 @@ fn shield_tag(args: &[Value], index: usize) -> Result<bool, String> {
     }
 }
 
-fn shield_weapon(frame: &FrameWorld, id: ClientId, model: &str) -> Option<u32> {
+fn shield_weapon(frame: &World, id: ClientId, model: &str) -> Option<u32> {
     let attached = frame
         .client_meta(id)
         .and_then(|meta| meta.shield)
@@ -1647,73 +1509,58 @@ fn shield_weapon(frame: &FrameWorld, id: ClientId, model: &str) -> Option<u32> {
 }
 
 fn register_shield(registry: &mut NativeRegistry) {
-    registry.register(Method, "attachshieldmodel", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let model = string(args, 0)?;
-        let on_back = shield_tag(args, 1)?;
-        let mut frame = FrameWorld::from_world(world);
-        let weapon = shield_weapon(&frame, id, &model)
-            .ok_or_else(|| format!("shield model '{model}' unavailable"))?;
-        frame.client_meta_mut(id).shield = Some(crate::ShieldAttachment { weapon, on_back });
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "moveshieldmodel", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let model = string(args, 0)?;
-        let from = shield_tag(args, 1)?;
-        let on_back = shield_tag(args, 2)?;
-        let mut frame = FrameWorld::from_world(world);
-        let weapon = shield_weapon(&frame, id, &model)
-            .ok_or_else(|| format!("shield model '{model}' unavailable"))?;
-        let attachment = &mut frame.client_meta_mut(id).shield;
-        if *attachment
-            == Some(crate::ShieldAttachment {
-                weapon,
-                on_back: from,
-            })
-        {
-            *attachment = Some(crate::ShieldAttachment { weapon, on_back });
-        }
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "detachshieldmodel", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let model = string(args, 0)?;
-        let on_back = shield_tag(args, 1)?;
-        let mut frame = FrameWorld::from_world(world);
-        let weapon = shield_weapon(&frame, id, &model);
-        let attachment = &mut frame.client_meta_mut(id).shield;
-        if attachment.is_some_and(|s| Some(s.weapon) == weapon && s.on_back == on_back) {
-            *attachment = None;
-        }
-        Ok(Value::Undefined)
-    });
+    player_setters!(registry, client_of, world, id;
+        "attachshieldmodel" => |args| {
+            let model = string(args, 0)?;
+            let on_back = shield_tag(args, 1)?;
+            let weapon = shield_weapon(&world, id, &model)
+                .ok_or_else(|| format!("shield model '{model}' unavailable"))?;
+            world.client_meta_mut(id).shield = Some(crate::ShieldAttachment { weapon, on_back });
+        },
+        "moveshieldmodel" => |args| {
+            let model = string(args, 0)?;
+            let from = shield_tag(args, 1)?;
+            let on_back = shield_tag(args, 2)?;
+            let weapon = shield_weapon(&world, id, &model)
+                .ok_or_else(|| format!("shield model '{model}' unavailable"))?;
+            let attachment = &mut world.client_meta_mut(id).shield;
+            if *attachment
+                == Some(crate::ShieldAttachment {
+                    weapon,
+                    on_back: from,
+                })
+            {
+                *attachment = Some(crate::ShieldAttachment { weapon, on_back });
+            }
+        },
+        "detachshieldmodel" => |args| {
+            let model = string(args, 0)?;
+            let on_back = shield_tag(args, 1)?;
+            let weapon = shield_weapon(&world, id, &model);
+            let attachment = &mut world.client_meta_mut(id).shield;
+            if attachment.is_some_and(|s| Some(s.weapon) == weapon && s.on_back == on_back) {
+                *attachment = None;
+            }
+        },
+    );
 }
 
 fn register_inventory(registry: &mut NativeRegistry) {
-    registry.register(
-        crate::script::Namespace::Function,
-        "getweaponmodel",
-        |world, _, args| {
+    engine_fns!(registry, result;
+        "getweaponmodel" => |world, args| {
             let weapon = weapon_arg(world, args, 0)?;
-            let frame = FrameWorld::from_world(world);
-            let model = frame
+            let model = world
                 .weapon_world_model(weapon)
                 .map_or("", |(model, _)| model);
             Ok(Value::String(model.into()))
         },
-    );
-    registry.register(
-        crate::script::Namespace::Function,
-        "getweaponhidetags",
-        |world, _, args| {
+        "getweaponhidetags" => |world, args| {
             let weapon = weapon_arg(world, args, 0)?;
-            let frame = FrameWorld::from_world(world);
-            let tags: Vec<Value> = frame
+            let tags: Vec<Value> = world
                 .weapon_world_model(weapon)
                 .and_then(|(model, tags)| {
                     Some((
-                        frame
+                        world
                             .model_capability(&model.to_ascii_lowercase())
                             .flatten()?,
                         tags,
@@ -1735,157 +1582,106 @@ fn register_inventory(registry: &mut NativeRegistry) {
             new_array(world, tags)
         },
     );
-    registry.register(Method, "giveweapon", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let named = weapon_arg(world, args, 0)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        let policy = crate::script::families::policy_for_world(world);
-        let model =
-            (policy.decode_weapon_model)(optional(args, policy.model_argument, int)?.unwrap_or(0));
-        let model = if named != weapon {
-            super::super::players::selected_camouflage(world, id.0, weapon).unwrap_or(model)
-        } else {
-            model
-        };
-        let akimbo = match policy.akimbo_argument {
-            Some(index) => optional(args, index, int)?.unwrap_or(0) != 0,
-            None => false,
-        };
-        script_player::give_weapon(&mut FrameWorld::from_world(world), id, weapon, akimbo)?;
-        script_player::set_weapon_model(&mut FrameWorld::from_world(world), id, weapon, model);
-        super::super::players::give_carried_insertion(world, id.0, receiver, named)?;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "takeweapon", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        script_player::take_weapon(&mut FrameWorld::from_world(world), id, weapon);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "takeallweapons", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        script_player::take_all_weapons(&mut FrameWorld::from_world(world), id);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "hasweapon", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        Ok(Value::Int(
-            script_player::has_weapon(&FrameWorld::from_world(world), id, weapon).into(),
-        ))
-    });
-    registry.register(Method, "setspawnweapon", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        script_player::set_spawn_weapon(&mut FrameWorld::from_world(world), id, weapon)?;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "switchtoweapon", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        script_player::switch_to_weapon(&mut FrameWorld::from_world(world), id, weapon);
-        Ok(Value::Undefined)
-    });
-    registry.register(
-        Method,
-        "switchtoweaponimmediate",
-        |world, receiver, args| {
-            let id = client_of(world, receiver)?;
+    entity_methods!(registry, result;
+        "giveweapon" set => |world, receiver, args| @[id = client_of] {
+            let named = weapon_arg(world, args, 0)?;
             let weapon = player_weapon(world, id, args, 0)?;
-            script_player::switch_to_weapon_immediate(
-                &mut FrameWorld::from_world(world),
-                id,
-                weapon,
-            )?;
-            Ok(Value::Undefined)
+            let policy = crate::script::families::policy_for_world(world);
+            let model =
+                (policy.decode_weapon_model)(optional(args, policy.model_argument, int)?.unwrap_or(0));
+            let model = if named != weapon {
+                players::selected_camouflage(world, id.0, weapon).unwrap_or(model)
+            } else {
+                model
+            };
+            let akimbo = match policy.akimbo_argument {
+                Some(index) => optional(args, index, int)?.unwrap_or(0) != 0,
+                None => false,
+            };
+            script_player::give_weapon(world, id, weapon, akimbo)?;
+            script_player::set_weapon_model(world, id, weapon, model);
+            players::give_carried_insertion(world, id.0, receiver, named)?;
         },
     );
-    registry.register(Method, "getcurrentweaponclipammo", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        let weapon = frame.player(id).map_or(0, |ps| ps.weapon);
-        Ok(Value::Int(script_player::ammo_clip(&frame, id, weapon)))
-    });
-    registry.register(Method, "ismeleeing", |world, receiver, _| {
-        campaign_weapon_activity(world, receiver, true)
-    });
-    registry.register(Method, "isfiring", |world, receiver, _| {
-        campaign_weapon_activity(world, receiver, false)
-    });
-    registry.register(Method, "isthrowinggrenade", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let throwing = FrameWorld::from_world(world).player(id).is_some_and(|ps| {
-            (weapon_iw4::WeaponState::OffhandInit as i32
-                ..=weapon_iw4::WeaponState::OffhandEnd as i32)
+    macro_rules! weapon_setters {
+        ($($name:literal => $operation:ident $( [$fallible:tt] )?),* $(,)?) => {$(
+            registry.register(Method, $name, |world, receiver, args| {
+                let id = client_of(world, receiver)?;
+                let weapon = player_weapon(world, id, args, 0)?;
+                script_player::$operation(world, id, weapon)$($fallible)?;
+                Ok(Value::Undefined)
+            });
+        )*};
+    }
+    weapon_setters!("takeweapon" => take_weapon);
+    player_setters!(registry, client_of, world, id;
+        "takeallweapons" => |_| script_player::take_all_weapons(world, id),
+    );
+    entity_methods!(registry, result;
+        "hasweapon" => |world, receiver, args| @[id = client_of] {
+            let weapon = player_weapon(world, id, args, 0)?;
+            Ok(Value::Int(
+                script_player::has_weapon(&world, id, weapon).into(),
+            ))
+        },
+    );
+    weapon_setters!(
+        "setspawnweapon" => set_spawn_weapon [?],
+        "switchtoweapon" => switch_to_weapon,
+        "switchtoweaponimmediate" => switch_to_weapon_immediate [?],
+    );
+    entity_methods!(registry, result;
+        "getcurrentweaponclipammo" => |world, receiver, _| @[id = client_of] {
+            let weapon = world.player(id).map_or(0, |ps| ps.weapon);
+            Ok(Value::Int(script_player::ammo_clip(&world, id, weapon)))
+        },
+        "ismeleeing" => |world, receiver, _| campaign_weapon_activity(world, receiver, true),
+        "isfiring" => |world, receiver, _| campaign_weapon_activity(world, receiver, false),
+    );
+    player_predicates!(registry;
+        "isthrowinggrenade" => |ps| {
+            (weapon_iw4::WeaponState::OffhandInit as i32..=weapon_iw4::WeaponState::OffhandEnd as i32)
                 .contains(&ps.weaponstate_primary)
-        });
-        Ok(Value::Int(i32::from(throwing)))
-    });
-    registry.register(Method, "isreloading", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        let reloading = frame.player(id).is_some_and(|ps| {
-            [ps.weaponstate_primary, ps.weaponstate_secondary]
-                .into_iter()
-                .any(|state| {
-                    weapon_iw4::WeaponState::from_i32(state)
-                        .is_ok_and(|state| state.is_reload_family())
-                })
-        });
-        Ok(Value::Int(reloading.into()))
-    });
-    registry.register(Method, "isswitchingweapon", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        let switching = frame.player(id).is_some_and(|ps| {
-            [ps.weaponstate_primary, ps.weaponstate_secondary]
-                .into_iter()
-                .any(super::super::weapons::is_changing_weapon)
-        });
-        Ok(Value::Int(switching.into()))
-    });
-    registry.register(Method, "isdualwielding", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let frame = FrameWorld::from_world(world);
-        let dual = frame.player(id).is_some_and(|ps| {
-            weapon_iw4::num_hands_for_held(&ps.weapons, &ps.weapon_data, ps.weapon) != 0
-        });
-        Ok(Value::Int(dual.into()))
-    });
-    registry.register(Method, "nightvisionforceoff", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        FrameWorld::from_world(world)
-            .player_mut(id)
-            .ok_or("player has disconnected")?
-            .weap_flags &= !playerstate_iw4::weap_flags::NIGHT_VISION;
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "getcurrentweapon", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let weapon = FrameWorld::from_world(world)
-            .player(id)
-            .map_or(0, |ps| ps.weapon);
-        let weapon = super::super::players::script_weapon(world, id.0, weapon);
-        Ok(weapon_value(world, weapon))
-    });
-    registry.register(Method, "getcurrentoffhand", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let weapon = FrameWorld::from_world(world)
-            .player(id)
-            .ok_or("player has disconnected")?
-            .off_hand_index;
-        let weapon = u32::try_from(weapon).unwrap_or(0);
-        let weapon = super::super::players::script_weapon(world, id.0, weapon);
-        Ok(weapon_value(world, weapon))
-    });
-    registry.register(Method, "getcurrentprimaryweapon", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let weapon = FrameWorld::from_world(world)
-            .player(id)
-            .map_or(0, |ps| ps.weapon_primary);
-        let weapon = super::super::players::script_weapon(world, id.0, weapon);
-        Ok(weapon_value(world, weapon))
-    });
+        },
+        "isreloading" => |ps| {
+            [ps.weaponstate_primary, ps.weaponstate_secondary].into_iter().any(|state| {
+                weapon_iw4::WeaponState::from_i32(state).is_ok_and(|state| state.is_reload_family())
+            })
+        },
+        "isswitchingweapon" => |ps| [ps.weaponstate_primary, ps.weaponstate_secondary].into_iter().any(super::super::weapons::is_changing_weapon),
+        "isdualwielding" => |ps| weapon_iw4::num_hands_for_held(&ps.weapons, &ps.weapon_data, ps.weapon) != 0,
+    );
+    entity_methods!(registry, result;
+        "nightvisionforceoff" set => |world, receiver, _| @[id = client_of] {
+            world
+                .player_mut(id)
+                .ok_or("player has disconnected")?
+                .weap_flags &= !playerstate_iw4::weap_flags::NIGHT_VISION;
+        },
+    );
+    macro_rules! current_weapon {
+        ($name:literal => $field:ident) => {
+            registry.register(Method, $name, |world, receiver, _| {
+                let id = client_of(world, receiver)?;
+                let weapon = world.player(id).map_or(0, |ps| ps.$field);
+                let weapon = players::script_weapon(world, id.0, weapon);
+                Ok(weapon_value(world, weapon))
+            });
+        };
+    }
+    current_weapon!("getcurrentweapon" => weapon);
+    entity_methods!(registry, result;
+        "getcurrentoffhand" => |world, receiver, _| @[id = client_of] {
+            let weapon = world
+                .player(id)
+                .ok_or("player has disconnected")?
+                .off_hand_index;
+            let weapon = u32::try_from(weapon).unwrap_or(0);
+            let weapon = players::script_weapon(world, id.0, weapon);
+            Ok(weapon_value(world, weapon))
+        },
+    );
+    current_weapon!("getcurrentprimaryweapon" => weapon_primary);
     macro_rules! weapon_list {
         ($($name:literal => $list:ident),* $(,)?) => {$(
             registry.register(Method, $name, |world, receiver, _| {
@@ -1902,150 +1698,133 @@ fn register_inventory(registry: &mut NativeRegistry) {
         "getweaponslistitems" => Items,
         "getweaponslistexclusives" => Exclusives,
     );
-    registry.register(Method, "getweaponslist", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        weapon_list_value(world, id, inventory_types(args)?)
-    });
-    registry.register(Method, "getweaponammoclip", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        Ok(Value::Int(script_player::ammo_clip(
-            &FrameWorld::from_world(world),
-            id,
-            weapon,
-        )))
-    });
-    registry.register(Method, "getfractionstartammo", |world, receiver, args| {
-        ammo_fraction(world, receiver, args, false)
-    });
-    registry.register(Method, "getfractionmaxammo", |world, receiver, args| {
-        ammo_fraction(world, receiver, args, true)
-    });
-    registry.register(Method, "getammocount", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        let frame = FrameWorld::from_world(world);
-        Ok(Value::Int(
-            script_player::ammo_clip(&frame, id, weapon)
-                + script_player::ammo_stock(&frame, id, weapon),
-        ))
-    });
-    registry.register(Method, "ischangingweapon", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let state = FrameWorld::from_world(world)
-            .player(id)
-            .map_or(0, |ps| ps.weaponstate_primary);
-        Ok(Value::Int(
-            super::super::weapons::is_changing_weapon(state).into(),
-        ))
-    });
-    registry.register(Method, "getweaponammostock", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        Ok(Value::Int(script_player::ammo_stock(
-            &FrameWorld::from_world(world),
-            id,
-            weapon,
-        )))
-    });
-    registry.register(Method, "setweaponammoclip", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        let count = int(args, 1)?;
-        script_player::set_ammo_clip(&mut FrameWorld::from_world(world), id, weapon, count);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "setweaponammostock", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        let count = int(args, 1)?;
-        script_player::set_ammo_stock(&mut FrameWorld::from_world(world), id, weapon, count);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "givemaxammo", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        script_player::give_max_ammo(&mut FrameWorld::from_world(world), id, weapon);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "givestartammo", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        script_player::give_start_ammo(&mut FrameWorld::from_world(world), id, weapon);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "anyammoforweaponmodes", |world, receiver, args| {
-        let id = client_of(world, receiver)?;
-        let weapon = player_weapon(world, id, args, 0)?;
-        let frame = FrameWorld::from_world(world);
-        let any = script_player::ammo_clip(&frame, id, weapon) > 0
-            || script_player::ammo_stock(&frame, id, weapon) > 0;
-        Ok(Value::Int(any.into()))
-    });
-    registry.register(Method, "setperk", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let name: Arc<str> = string(args, 0)?.into();
-        script_player::set_perk(
-            &mut FrameWorld::from_world(world),
-            ClientId(client),
-            &name,
-            true,
-        );
-        if let Some((index, code)) = perk_slot_code(world, &name)
-            && let Some(ps) = FrameWorld::from_world(world).player_mut(ClientId(client))
-        {
-            ps.perk_slots[index] = code;
-        }
-        slot(world, client)?.perks.insert(name);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "unsetperk", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let name: Arc<str> = string(args, 0)?.into();
-        script_player::set_perk(
-            &mut FrameWorld::from_world(world),
-            ClientId(client),
-            &name,
-            false,
-        );
-        if let Some((index, code)) = perk_slot_code(world, &name)
-            && let Some(ps) = FrameWorld::from_world(world).player_mut(ClientId(client))
-            && ps.perk_slots[index] == code
-        {
-            ps.perk_slots[index] = 0;
-        }
-        slot(world, client)?.perks.remove(&name);
-        Ok(Value::Undefined)
-    });
-    registry.register(Method, "hasperk", |world, receiver, args| {
-        let client = player(world, receiver)?;
-        let name = string(args, 0)?;
-        Ok(Value::Int(
-            slot(world, client)?.perks.contains(name.as_str()).into(),
-        ))
-    });
-    registry.register(Method, "clearperks", |world, receiver, _| {
-        let client = player(world, receiver)?;
-        script_player::clear_perks(&mut FrameWorld::from_world(world), ClientId(client));
-        slot(world, client)?.perks.clear();
-        Ok(Value::Undefined)
-    });
+    player_methods!(registry, client_of, world, id;
+        "getweaponslist" => |args| weapon_list_value(world, id, inventory_types(args)?),
+        "getweaponammoclip" => |args| {
+            let weapon = player_weapon(world, id, args, 0)?;
+            Ok(Value::Int(script_player::ammo_clip(
+                &world,
+                id,
+                weapon,
+            )))
+        },
+    );
+    entity_methods!(registry, result;
+        "getfractionstartammo" => |world, receiver, args| ammo_fraction(world, receiver, args, false),
+        "getfractionmaxammo" => |world, receiver, args| ammo_fraction(world, receiver, args, true),
+    );
+    player_methods!(registry, client_of, world, id;
+        "getammocount" => |args| {
+            let weapon = player_weapon(world, id, args, 0)?;
+            Ok(Value::Int(
+                script_player::ammo_clip(&world, id, weapon)
+                    + script_player::ammo_stock(&world, id, weapon),
+            ))
+        },
+        "ischangingweapon" => |_| {
+            let state = world
+                .player(id)
+                .map_or(0, |ps| ps.weaponstate_primary);
+            Ok(Value::Int(
+                super::super::weapons::is_changing_weapon(state).into(),
+            ))
+        },
+        "getweaponammostock" => |args| {
+            let weapon = player_weapon(world, id, args, 0)?;
+            Ok(Value::Int(script_player::ammo_stock(
+                &world,
+                id,
+                weapon,
+            )))
+        },
+    );
+    macro_rules! ammo_setters {
+        ($($name:literal => $operation:ident),* $(,)?) => {$(
+            registry.register(Method, $name, |world, receiver, args| {
+                let id = client_of(world, receiver)?;
+                let weapon = player_weapon(world, id, args, 0)?;
+                let count = int(args, 1)?;
+                script_player::$operation(world, id, weapon, count);
+                Ok(Value::Undefined)
+            });
+        )*};
+    }
+    ammo_setters!(
+        "setweaponammoclip" => set_ammo_clip,
+        "setweaponammostock" => set_ammo_stock,
+    );
+    weapon_setters!(
+        "givemaxammo" => give_max_ammo,
+        "givestartammo" => give_start_ammo,
+    );
+    entity_methods!(registry, result;
+        "anyammoforweaponmodes" => |world, receiver, args| @[id = client_of] {
+            let weapon = player_weapon(world, id, args, 0)?;
+            let any = script_player::ammo_clip(&world, id, weapon) > 0
+                || script_player::ammo_stock(&world, id, weapon) > 0;
+            Ok(Value::Int(any.into()))
+        },
+    );
+    player_setters!(registry, player, world, client;
+        "setperk" => |args| {
+            let name: Arc<str> = string(args, 0)?.into();
+            script_player::set_perk(
+                world,
+                ClientId(client),
+                &name,
+                true,
+            );
+            if let Some((index, code)) = perk_slot_code(world, &name)
+                && let Some(ps) = world.player_mut(ClientId(client))
+            {
+                ps.perk_slots[index] = code;
+            }
+            slot(world, client)?.perks.insert(name);
+        },
+        "unsetperk" => |args| {
+            let name: Arc<str> = string(args, 0)?.into();
+            script_player::set_perk(
+                world,
+                ClientId(client),
+                &name,
+                false,
+            );
+            if let Some((index, code)) = perk_slot_code(world, &name)
+                && let Some(ps) = world.player_mut(ClientId(client))
+                && ps.perk_slots[index] == code
+            {
+                ps.perk_slots[index] = 0;
+            }
+            slot(world, client)?.perks.remove(&name);
+        },
+    );
+    entity_methods!(registry, result;
+        "hasperk" => |world, receiver, args| @[client = player] {
+            let name = string(args, 0)?;
+            Ok(Value::Int(
+                slot(world, client)?.perks.contains(name.as_str()).into(),
+            ))
+        },
+        "clearperks" set => |world, receiver, _| @[client = player] {
+            script_player::clear_perks(world, ClientId(client));
+            slot(world, client)?.perks.clear();
+        },
+    );
     macro_rules! offhand_class {
         ($($name:literal => $field:ident),* $(,)?) => {$(
             registry.register(Method, $name, |world, receiver, args| {
                 let id = client_of(world, receiver)?;
                 let mut class = offhand_class_of(world, &string(args, 0)?);
                 if let Some(bridge) = world.match_script.weapon_bridge.get(&id.0).cloned() {
-                    let frame = FrameWorld::from_world(world);
                     if let Some(native_class) = bridge.iter().find_map(|(stand_in, native)| {
-                        let source = frame.equipment_facts_for(*stand_in)?;
-                        let target = frame.equipment_facts_for(*native)?;
+                        let source = world.equipment_facts_for(*stand_in)?;
+                        let target = world.equipment_facts_for(*native)?;
                         (source.offhand_class == class).then_some(target.offhand_class)
                     }) {
                         class = native_class;
                     }
                 }
-                if let Some(ps) = FrameWorld::from_world(world).player_mut(id) {
+                if let Some(ps) = world.player_mut(id) {
                     ps.$field = class;
                 }
                 let name = OFFHAND_CLASSES.get(class as usize).copied().unwrap_or("none");
@@ -2058,27 +1837,23 @@ fn register_inventory(registry: &mut NativeRegistry) {
         "setoffhandsecondaryclass" => offhand_secondary,
         "switchtooffhand" => offhand_primary,
     );
-    registry.register(Method, "getoffhandprimaryclass", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let class = FrameWorld::from_world(world)
-            .player(id)
-            .map_or(0, |ps| ps.offhand_primary);
-        Ok(Value::string(
-            OFFHAND_CLASSES
-                .get(class as usize)
-                .copied()
-                .unwrap_or("none"),
-        ))
-    });
-    registry.register(Method, "getoffhandsecondaryclass", |world, receiver, _| {
-        let id = client_of(world, receiver)?;
-        let class = FrameWorld::from_world(world)
-            .player(id)
-            .map_or(0, |ps| ps.offhand_secondary);
-        Ok(Value::string(match class {
-            2 => "smoke",
-            3 => "flash",
-            _ => "none",
-        }))
-    });
+    entity_methods!(registry, result;
+        "getoffhandprimaryclass" => |world, receiver, _| @[id = client_of] {
+            let class = world.player(id).map_or(0, |ps| ps.offhand_primary);
+            Ok(Value::string(
+                OFFHAND_CLASSES
+                    .get(class as usize)
+                    .copied()
+                    .unwrap_or("none"),
+            ))
+        },
+        "getoffhandsecondaryclass" => |world, receiver, _| @[id = client_of] {
+            let class = world.player(id).map_or(0, |ps| ps.offhand_secondary);
+            Ok(Value::string(match class {
+                2 => "smoke",
+                3 => "flash",
+                _ => "none",
+            }))
+        },
+    );
 }

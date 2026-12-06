@@ -6,7 +6,6 @@ use render_contracts::camera_state::{
 };
 use render_contracts::device::NativeGpuHandles;
 use render_contracts::layers::{NativeFrameLayers, NativeLayerFrame};
-use render_contracts::native_camera::NativeViewId;
 use render_contracts::native_camera::order_frame_cameras;
 use render_contracts::native_outputs::prepare_native_outputs;
 use render_contracts::native_view_alloc::prepare_native_view_targets;
@@ -16,7 +15,7 @@ use render_contracts::{NativeCommands, NativeTimingRecorder, NativeTimingResults
 use render_contracts::{NativeDevice, NativeQueue};
 use render_contracts::ViewKind;
 
-pub type NativeFrameState = render_contracts::NativeFrameState<NativeViewId, Option<u64>>;
+pub use render_contracts::NativeFrameState;
 
 #[derive(Default)]
 pub struct NativeRenderer {
@@ -70,15 +69,13 @@ impl NativeRenderer {
     pub fn capture_requests(&self) -> crate::native_capture::NativeCaptureRequests {
         self.capture_requests.clone()
     }
-    pub fn capture_completions(
-        &self,
-    ) -> render_contracts::capture::CaptureCompletions<Option<u64>> {
+    pub fn capture_completions(&self) -> render_contracts::capture::CaptureCompletions {
         self.state.capture_completions.clone()
     }
     pub fn transfer_pending_captures(&mut self) {
         self.capture_requests.transfer(&mut self.state);
     }
-    pub fn apply_scope_boundaries(&mut self, boundaries: runtime_contracts::scope::ScopeBoundaries) {
+    pub fn apply_scope_boundaries(&mut self, boundaries: frame::scope::ScopeBoundaries) {
         if boundaries.live_scope {
             self.shared.reset_live_scope();
             if let Some(scene) = self.passes.scene.as_mut() {
@@ -152,7 +149,7 @@ fn execute_owned_frame(
     }
     metrics.prepare_assets = stage.elapsed().as_secs_f32() * 1000.0;
     let stage = std::time::Instant::now();
-    order_frame_cameras(&mut state.views, &mut state.camera_order, |id| id.0);
+    order_frame_cameras(&mut state.views, &mut state.camera_order);
     metrics.create_views = stage.elapsed().as_secs_f32() * 1000.0;
     let stage = std::time::Instant::now();
     state.outputs.clear();

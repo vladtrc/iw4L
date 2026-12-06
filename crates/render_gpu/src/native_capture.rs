@@ -8,7 +8,7 @@ use render_contracts::capture::{
 pub use gpu_core::readback::RgbaFrame;
 
 #[derive(Clone, Default)]
-pub struct NativeCaptureRequests(CaptureRequests<Option<u64>>);
+pub struct NativeCaptureRequests(CaptureRequests);
 
 impl NativeCaptureRequests {
     pub fn enqueue(&self, callback: impl FnOnce(CaptureResult) + Send + Sync + 'static) {

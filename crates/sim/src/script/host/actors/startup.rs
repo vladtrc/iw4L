@@ -36,35 +36,28 @@ fn run_entry(world: &mut World, id: u64, entry: &str, now: i64) -> Result<(), St
 
 pub(crate) fn start_type(world: &mut World, id: u64, now: i32) -> Result<(), String> {
     let actor = world
-        .round_script.actors
+        .round_script
+        .actors
         .get(&id)
         .ok_or("entity is not an actor")?;
     if actor.type_started {
         return Ok(());
     }
-    super::super::animations::initialize_actor_tree(
-        &mut world.round_script,
-        id,
-    );
+    super::super::animations::initialize_actor_tree(&mut world.round_script, id);
     if !world.round_script.actors[&id].physics_initialized {
         super::spatial::initialize_physics(world, id)?;
     }
-    let module = super::super::spawners::aitype_module(
-        &world.round_script.entities[&id].classname,
-    )
-    .ok_or("actor has no authored type module")?;
+    let module = super::super::spawners::aitype_module(&world.round_script.entities[&id].classname)
+        .ok_or("actor has no authored type module")?;
     run_entry(world, id, &format!("{module}::main"), i64::from(now))?;
-    world
-        .round_script.actors
-        .get_mut(&id)
-        .unwrap()
-        .type_started = true;
+    world.round_script.actors.get_mut(&id).unwrap().type_started = true;
     Ok(())
 }
 
 pub(crate) fn start_animation(world: &mut World, id: u64, now: i32) -> Result<(), String> {
     let actor = world
-        .round_script.actors
+        .round_script
+        .actors
         .get(&id)
         .ok_or("entity is not an actor")?;
     if actor.script_initialized {
@@ -107,14 +100,15 @@ pub(crate) fn initialize(world: &mut World, id: u64, now: i32) -> Result<(), Str
     let result = start_type(world, id, now).and_then(|()| start_animation(world, id, now));
     if result.is_err() {
         let number = world
-            .round_script.entities
+            .round_script
+            .entities
             .get(&id)
             .filter(|entity| entity.presence.is_some())
             .map(|entity| entity.number);
         crate::script::runtime::raise(world, Value::Object(id), "death", vec![]);
         world.round_script.delete_entity(id);
         if let Some(number) = number {
-            crate::frame::FrameWorld::from_world(world).remove_script_mover_by_number(number);
+            world.remove_script_mover_by_number(number);
         }
     }
     result

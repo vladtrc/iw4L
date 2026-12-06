@@ -23,7 +23,7 @@ use ui::{
 
 use crate::args::{AcceptanceLaunch, LaunchMode};
 use crate::engine_state::EngineState;
-use crate::plugins::{add_runtime_plugins, add_runtime_plugins_with_role};
+use crate::engine_state::{add_runtime_plugins, add_runtime_plugins_with_role};
 use crate::run_manifest;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,8 +60,8 @@ fn launch_report(
     zone: String,
     common_mp: Result<PathBuf, String>,
     zone_ff: Result<PathBuf, String>,
-) -> frame::LaunchReportValue {
-    frame::LaunchReportValue {
+) -> frame::LaunchReport {
+    frame::LaunchReport {
         zone,
         common_mp,
         zone_ff,
@@ -226,11 +226,18 @@ fn install_class_catalog(state: &mut EngineState) {
     strings.absorb(common.strings);
     state.ui.class_catalog.set(class_catalog);
     state.shell_common_task = None;
+    drop(common.player_defaults_config);
+    drop(common.challenges);
+    drop(common.player_schemas);
+    drop(common.tables);
+    drop(common.report);
+    drop(perk_table);
+    diag::trim_allocator_memory();
     state.frame.frontend_content_loading = false;
 }
 
-fn launch_identity(config: &LaunchConfig) -> frame::LaunchIdentityValue {
-    frame::LaunchIdentityValue {
+fn launch_identity(config: &LaunchConfig) -> frame::LaunchIdentity {
+    frame::LaunchIdentity {
         role_label: format!("{:?}", config.role),
         games_root: config.games_root.clone(),
         artifacts: config.artifacts.clone(),
@@ -388,7 +395,7 @@ fn run_export_gltf(games: asset_transport::GamesRoot, artifacts: PathBuf, zone_a
                 &content_inventory(&NamespaceTrees::discover(&games)),
                 &frame::UiMenuDvars::default(),
             )
-            .unwrap_or_else(|error| fatal(&error)).value,
+            .unwrap_or_else(|error| fatal(&error)),
             atlas,
             None,
         )) {
@@ -539,7 +546,7 @@ fn run_menu(
         })
     };
     state.net.master_launch_intent = master_intent;
-    crate::plugins::init_default_runtime(
+    crate::engine_state::init_default_runtime(
         &mut state,
         WindowPlugin {
             primary_window: Some(Window {
@@ -591,9 +598,7 @@ fn run_menu(
         let clips = audio::ClipStore::start(std::sync::Arc::clone(&bank), Some(menu_iwd));
         state.audio.frontend_audio = Some(audio::FrontendAudio { bank, clips });
     }
-    state.frame.launch_identity = Some(frame::Tracked::new(frame::LaunchIdentity::wrap(
-        launch_identity(&config),
-    )));
+    state.frame.launch_identity = Some(frame::Tracked::new(launch_identity(&config)));
     state.session.host_cheats = cheats;
     state.ui.menu_maps = MenuMapList(maps);
     state.frame.screen = AppScreen::MainMenu;
@@ -792,7 +797,7 @@ fn run_map(
         assets::prewarm_match_common(
             zone_ff.as_ref().ok().cloned(),
             common_mp.as_ref().ok().cloned(),
-            families.value.clone(),
+            families.clone(),
         );
     }
     let (mut menus, menu_report) = load_ui_menu_catalog(&games);
@@ -817,7 +822,7 @@ fn run_map(
     if dedicated {
         state.frame.headless = true;
     }
-    crate::plugins::init_default_runtime(
+    crate::engine_state::init_default_runtime(
         &mut state,
         WindowPlugin {
             primary_window: (!dedicated).then(|| Window {
@@ -844,11 +849,9 @@ fn run_map(
         });
     }
     let ui_games_root = asset_game::ui_games_root(&games).ok().map(|root| root.0);
-    state.frame.launch_identity = Some(frame::Tracked::new(frame::LaunchIdentity::wrap(
-        launch_identity(&config),
-    )));
+    state.frame.launch_identity = Some(frame::Tracked::new(launch_identity(&config)));
     state.session.host_cheats = cheats;
-    state.frame.launch_report.set(frame::LaunchReport::wrap(probe));
+    state.frame.launch_report.set(probe);
     state.session.frontend_content = Some(assets::FrontendContent {
         menus,
         ..Default::default()
@@ -860,7 +863,7 @@ fn run_map(
         zone_ff,
         common_mp,
         progress: progress.clone(),
-        families: families.value,
+        families: families,
         merged,
     });
     state.session.loading_screen = Some(

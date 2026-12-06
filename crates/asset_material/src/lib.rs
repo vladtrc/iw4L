@@ -16,7 +16,9 @@ pub mod material_draw;
 pub mod material_images;
 mod ui_material_images;
 pub use ui_material_images::{UiImageBuild, UiImagePublication};
-pub mod vertex_layout;
+pub mod vertex_layout {
+    pub use render_material::{IW4_VERTEX_LAYOUT, VertexLayout, WORLD_LAYER_HOST_STRIDE};
+}
 pub use vertex_layout::*;
 
 pub use asset_core::*;
@@ -38,3 +40,6 @@ pub use material_compile::compile_material_state;
 
 mod texture_data;
 pub use texture_data::{TextureData, linear_sampler};
+
+mod native_capture;
+pub use native_capture::*;

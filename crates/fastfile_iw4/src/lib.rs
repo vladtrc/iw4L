@@ -2,12 +2,12 @@
 #![forbid(unsafe_code)]
 
 mod asset_type;
-mod content;
-mod envelope;
+pub mod content;
+pub mod envelope;
 mod load;
 mod stream;
-mod wire;
-mod zone;
+pub mod wire;
+pub mod zone;
 
 pub use wire::{Iw4WireFormat, WireAssetTable, WirePointer, WireTableError, read_wire_asset_table};
 

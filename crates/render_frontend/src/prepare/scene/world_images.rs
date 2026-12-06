@@ -143,16 +143,19 @@ fn image_bytes(image: &TextureData) -> u64 {
         .unwrap_or(0)
 }
 
-/// Every image one lightmap page hands over, summed. A page is six `add`s, and
-/// `handed_bytes`, `bytes_total` and the budget that paces the overlay frames
-/// are all owed all six of them.
+/// Sum only the uploads that will actually occur, including debug images
+/// when the diagnostic renderer is enabled.
 fn lightmap_page_bytes(page: &super::world::WorldLightmap) -> u64 {
     page.primary_image.as_ref().map_or(0, image_bytes)
         + page.secondary_image.as_ref().map_or(0, image_bytes)
         + page.secondary_b_image.as_ref().map_or(0, image_bytes)
-        + image_bytes(&page.ambient_image)
-        + image_bytes(&page.directional_image)
-        + image_bytes(&page.sun_mask_image)
+        + if render_frame::geometry_diagnostic_enabled() {
+            image_bytes(&page.ambient_image)
+                + image_bytes(&page.directional_image)
+                + image_bytes(&page.sun_mask_image)
+        } else {
+            0
+        }
 }
 
 /// GPU images of the common set, by variant, for as long as the common profile
@@ -233,6 +236,7 @@ pub struct WorldImageUpload {
     exact_handles: Vec<Option<TextureHandle>>,
     exact_common: Vec<bool>,
     common_profile_id: u64,
+    common_texels_released: bool,
     exact_at: usize,
     probes: Vec<Option<TextureData>>,
     probe_handles: Vec<Option<TextureHandle>>,
@@ -310,6 +314,7 @@ impl WorldImageUpload {
         self.exact_common = std::mem::take(&mut scene.exact_material_common);
         self.exact_common.resize(self.exact_images.len(), false);
         self.common_profile_id = scene.common_profile_id;
+        self.common_texels_released = false;
         self.exact_variants = std::mem::take(&mut scene.exact_material_variants);
         self.exact_variants.resize(self.exact_images.len(), None);
         self.exact_by_variant.clear();
@@ -473,7 +478,7 @@ impl WorldImageUpload {
                 // the same sampler, and a second `add` is a second texture.
                 let Some(variant) = variant else {
                     let weak = Arc::downgrade(&image);
-                    let handle = upload_native_image(device, queue, self.take_texels(image));
+                    let handle = upload_shared_image(device, queue, image);
                     self.exact_by_image.insert(identity, (weak, handle.clone()));
                     return handle;
                 };
@@ -505,7 +510,7 @@ impl WorldImageUpload {
                     return handle;
                 }
                 let weak = Arc::downgrade(&image);
-                let handle = upload_native_image(device, queue, self.take_texels(image));
+                let handle = upload_shared_image(device, queue, image);
                 self.exact_by_image.insert(identity, (weak, handle.clone()));
                 if common_owned && self.common_profile_id != 0 {
                     common.by_variant.insert(variant, handle.clone());
@@ -569,23 +574,16 @@ impl WorldImageUpload {
                     secondary_b: lightmap
                         .secondary_b_image
                         .map(|image| upload_native_image(device, queue, image)),
-                    ambient_diagnostic: upload_native_image(device, queue, lightmap.ambient_image),
-                    directional_diagnostic: upload_native_image(
-                        device,
-                        queue,
-                        lightmap.directional_image,
-                    ),
-                    sun_mask_diagnostic: upload_native_image(
-                        device,
-                        queue,
-                        lightmap.sun_mask_image,
-                    ),
+                    ambient_diagnostic: render_frame::geometry_diagnostic_enabled()
+                        .then(|| upload_native_image(device, queue, lightmap.ambient_image)),
+                    directional_diagnostic: render_frame::geometry_diagnostic_enabled()
+                        .then(|| upload_native_image(device, queue, lightmap.directional_image)),
+                    sun_mask_diagnostic: render_frame::geometry_diagnostic_enabled()
+                        .then(|| upload_native_image(device, queue, lightmap.sun_mask_image)),
                 }
             });
-            // One lightmap page is six adds and they cannot be split, so the
-            // page is the indivisible unit here, not the image — and its bytes
-            // are the six summed, which is what the budget has to be told
-            // about even though it cannot stop in the middle of them.
+            // A lightmap page is the indivisible budget unit. Account for
+            // its active uploads, not the skipped diagnostic textures.
             self.handed_bytes += bytes;
             self.note_step(step.elapsed(), bytes);
             if self.lightmap_handles[self.lightmap_at].is_some() {
@@ -595,23 +593,28 @@ impl WorldImageUpload {
             stepped = true;
             self.sync_stage();
         }
+        if !self.common_texels_released && self.common_profile_id != 0 {
+            self.common_texels_released = true;
+            let uploaded = common
+                .by_variant
+                .iter()
+                .filter(|(_, handle)| handle.belongs_to(device.wgpu_device()))
+                .map(|(&variant, _)| variant)
+                .collect();
+            let freed = assets::release_common_uploaded_texels(self.common_profile_id, &uploaded);
+            diag::trim_allocator_memory();
+            diag::info!(
+                World,
+                "common GPU images: released {:.1}MiB CPU texels",
+                freed as f64 / (1024.0 * 1024.0)
+            );
+        }
         if let Some(stage) = self.upload_stage.take() {
             stage.set_completed(u64::from(self.done));
             stage.set_bytes(self.handed_bytes);
             stage.done();
         }
         true
-    }
-
-    /// The texels themselves when this slot holds the last reference, which a
-    /// map-owned image does once the scene is built; a copy only when someone
-    /// else still holds them (the common set, or a second slot of this map).
-    fn take_texels(&mut self, image: Arc<TextureData>) -> TextureData {
-        Arc::try_unwrap(image).unwrap_or_else(|shared| {
-            self.copied = self.copied.saturating_add(1);
-            self.copied_bytes = self.copied_bytes.saturating_add(image_bytes(&shared));
-            (*shared).clone()
-        })
     }
 
     fn sync_stage(&self) {
@@ -659,6 +662,38 @@ fn upload_native_image(
             data_order: texture.data_order,
             view: texture.texture_view_descriptor,
             sampler: texture.sampler,
+            retain_cpu: texture.retain_cpu || std::env::var_os("IW4L_FILM_CAPTURE").is_some(),
+        },
+    )
+}
+
+// Keep the original image alive only for CPU consumers (e.g. film capture).
+// The GPU upload reads its bytes directly, including when common assets share it.
+struct SharedImageTexels(Arc<TextureData>);
+
+impl AsRef<[u8]> for SharedImageTexels {
+    fn as_ref(&self) -> &[u8] {
+        self.0.data.as_deref().expect("shared image has texels")
+    }
+}
+
+fn upload_shared_image(
+    device: &NativeDevice,
+    queue: &NativeQueue,
+    texture: Arc<TextureData>,
+) -> TextureHandle {
+    gpu_core::texture::NativeTexture::upload_shared(
+        device.wgpu_device(),
+        queue,
+        gpu_core::texture::TextureUpload {
+            descriptor: texture.texture_descriptor.clone(),
+            data: texture
+                .data
+                .as_ref()
+                .map(|_| SharedImageTexels(texture.clone())),
+            data_order: texture.data_order,
+            view: texture.texture_view_descriptor.clone(),
+            sampler: texture.sampler.clone(),
             retain_cpu: texture.retain_cpu || std::env::var_os("IW4L_FILM_CAPTURE").is_some(),
         },
     )

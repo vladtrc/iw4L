@@ -122,7 +122,7 @@ pub(crate) fn update_shellshock_tinnitus(
         };
         audio
             .alias_commands
-            .write(crate::AliasCommand::Play(PlayAlias {
+            .push(crate::AliasCommand::Play(PlayAlias {
                 event: None,
                 namespace: FamilyId::IW4,
                 alias: alias.to_owned(),

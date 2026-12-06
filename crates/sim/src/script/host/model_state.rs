@@ -1,8 +1,7 @@
 use super::args::{int, string};
 use super::entities::EntityKind;
-use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
 use crate::SimWorld as World;
+use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
 
 pub(crate) mod player_appearance;
 pub(crate) mod player_models;
@@ -13,7 +12,7 @@ fn capability(
     args: &[Value],
 ) -> Result<std::sync::Arc<xmodel_runtime::RetainedModelCapability>, String> {
     let model = string(args, 0)?;
-    FrameWorld::from_world(world)
+    world
         .model_capability(&model.to_ascii_lowercase())
         .flatten()
         .ok_or_else(|| format!("model '{model}' has no retained bone data"))
@@ -57,7 +56,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let client = runtime.player_client(object);
             let kind = runtime.entities[&object].kind.clone();
             if let Some(client) = client {
-                FrameWorld::from_world(world)
+                world
                     .player_mut(crate::ClientId(client))
                     .ok_or("DontInterpolate player is disconnected")?
                     .e_flags ^= playerstate_iw4::eflags::TELEPORT;
@@ -68,11 +67,10 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 ..
             } = kind
             {
-                let mut frame = FrameWorld::from_world(world);
-                if frame.entity_kernel().reserved_generation(entnum) != Some(generation) {
+                if world.entity_kernel().reserved_generation(entnum) != Some(generation) {
                     return Err("DontInterpolate corpse identity is no longer live".into());
                 }
-                let corpse = frame
+                let corpse = world
                     .corpses_mut()
                     .slots
                     .get_mut(usize::from(slot))
@@ -80,7 +78,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                     .ok_or("DontInterpolate corpse is no longer live")?;
                 corpse.e_flags ^= playerstate_iw4::eflags::TELEPORT;
             } else if let EntityKind::Item(number) = kind {
-                FrameWorld::from_world(world)
+                world
                     .dropped_item_mut_by_number(number)
                     .ok_or("DontInterpolate item is no longer live")?
                     .state

@@ -985,10 +985,6 @@ pub enum ExitClipMode {
     FragmentDiscard,
 }
 
-pub fn lower_pass(abi: &PassAbi, vertex: &Shader, pixel: &Shader) -> Result<String, WgslError> {
-    lower_pass_with_exit_clip(abi, vertex, pixel, None)
-}
-
 pub fn lower_pass_with_exit_clip(
     abi: &PassAbi,
     vertex: &Shader,

@@ -55,11 +55,6 @@ impl IwiHeader {
     }
 
     #[inline]
-    pub fn no_mipmaps(self) -> bool {
-        self.flags & IWI_FLAG_NO_MIPMAPS != 0
-    }
-
-    #[inline]
     pub fn is_skybox(self) -> bool {
         self.usage == IWI_USAGE_SKYBOX_A || self.usage == IWI_USAGE_SKYBOX_B
     }

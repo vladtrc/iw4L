@@ -392,7 +392,7 @@ pub struct FxSystemHost {
 
     pub last_mark_lmap_page_n: Option<u32>,
 
-    pub last_mark_mesh: Option<crate::GfxMarkMesh>,
+    pub last_mark_mesh: Option<std::sync::Arc<crate::GfxMarkMesh>>,
 
     pub last_decal_color: Option<u32>,
 
@@ -656,22 +656,6 @@ impl FxSystemHost {
         self.play_release_ownership(handle);
     }
 
-    pub fn kill_def_newer_than(&mut self, def_name: &str, msec_begin: i32) {
-        let slots: Vec<_> = self
-            .effects
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, effect)| {
-                (effect.ring_resident
-                    && effect.has_refs()
-                    && effect.def_name == def_name
-                    && effect.msec_begin >= msec_begin)
-                    .then_some(slot)
-            })
-            .collect();
-        self.kill_slots(slots);
-    }
-
     pub fn kill_bolted(&mut self, dobj: u32) {
         let slots = self
             .effects
@@ -841,12 +825,12 @@ impl FxSystemHost {
             self.stamp_empty_world_mark_mesh();
             return;
         }
-        let mesh = self.marks.generate_world_mark_verts();
+        let mesh = self.marks.cached_world_mark_mesh();
         self.last_mark_mesh = Some(mesh);
     }
 
     fn stamp_empty_world_mark_mesh(&mut self) {
-        let mesh = crate::GfxMarkMesh::default();
+        let mesh = std::sync::Arc::new(crate::GfxMarkMesh::default());
         self.last_mark_mesh = Some(mesh);
     }
 

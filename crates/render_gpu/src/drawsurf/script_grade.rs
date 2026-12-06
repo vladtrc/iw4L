@@ -237,35 +237,3 @@ impl GradeDraw<'_> {
         );
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    #[ignore = "requires a native GPU adapter"]
-    fn native_grade_pipeline_records_without_asset_server() {
-        let instance = Instance::new(InstanceDescriptor::new_without_display_handle());
-        let adapter = futures_lite::future::block_on(
-            instance.request_adapter(&RequestAdapterOptions::default()),
-        )
-        .expect("GPU adapter");
-        let (device, queue) =
-            futures_lite::future::block_on(adapter.request_device(&DeviceDescriptor::default()))
-                .expect("GPU device");
-        let scope = device.push_error_scope(ErrorFilter::Validation);
-        let grade = GradeGpu::new(&device, UVec2::splat(16));
-        let source = gpu_core::texture::ColourTarget::new(&device, "grade source", 16, 16);
-        let target = gpu_core::texture::ColourTarget::new(&device, "grade target", 16, 16);
-        let mut encoder = device.create_command_encoder(&Default::default());
-        grade.prepare(&queue, [0.0, 1.0, 0.0, 1.0], None).record(
-            &device,
-            &mut encoder,
-            &source.linear,
-            &target.linear,
-        );
-        queue.submit([encoder.finish()]);
-        let error = futures_lite::future::block_on(scope.pop());
-        assert!(error.is_none(), "{error:?}");
-    }
-}

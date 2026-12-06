@@ -776,11 +776,11 @@ pub(crate) fn iw_view_placement_to_bevy_camera_local(
 ) -> LocalPose {
     let [fwd, right, up] = origin;
     let translation = Vec3::new(right, up, -fwd);
-    LocalPose(frame::pose::LocalPoseValue {
+    frame::pose::LocalPose {
         translation,
         rotation: crate::anim::fpv_pose::placement_angles_to_bevy_camera_quat(angles_deg),
         ..Default::default()
-    })
+    }
 }
 
 fn earthquake_pose(

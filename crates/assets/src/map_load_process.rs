@@ -11,7 +11,7 @@ use std::time::Instant;
 use asset_transport::progress::{LoadProgress, StageHandle, StageId};
 
 pub struct MapLoadProcess {
-    pub match_key: runtime_contracts::MatchKey,
+    pub match_key: frame::MatchKey,
     pub zone: String,
     pub progress: LoadProgress,
     requested_at: Instant,
@@ -23,7 +23,7 @@ pub struct MapLoadProcess {
 
 impl MapLoadProcess {
     pub fn new(
-        match_key: runtime_contracts::MatchKey,
+        match_key: frame::MatchKey,
         zone: impl Into<String>,
         progress: LoadProgress,
     ) -> Self {

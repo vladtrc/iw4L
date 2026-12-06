@@ -5,23 +5,6 @@ pub mod xmodel;
 
 pub use render_fx::drawsurf::tess::{fx, mark, particle_cloud};
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum TessKind {
-    World,
-
-    Smodel,
-
-    XModel,
-
-    CodeMesh,
-
-    ParticleCloud,
-
-    MarkMesh,
-
-    Glass,
-}
-
 pub use glass::{GfxGlassMeshPlan, GlassTable};
 pub use render_fx::drawsurf::tess::mark::GfxMarkSubKey;
 pub use render_fx::drawsurf::tess::mark::mark_mesh_surface_samplers;

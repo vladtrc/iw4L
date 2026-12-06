@@ -1,9 +1,8 @@
 use super::args::{arg, float, int, optional, vector};
 use super::entities::EntityKind;
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::script::Namespace::{Function, Method};
 use crate::script::{NativeRegistry, Value};
-use crate::SimWorld as World;
 use glam::Vec3;
 
 pub(crate) const ATTRACTOR_SLOTS: usize = 32;
@@ -37,10 +36,9 @@ pub(crate) fn target(
         .ok_or("target is not an entity or vector")?;
     let number = entity.number;
     let client = runtime.player_client_of(value);
-    let frame = FrameWorld::from_world(world);
     if let Some(client) = client {
         let client = crate::ClientId(client);
-        let life = frame
+        let life = world
             .client_meta(client)
             .ok_or("target player disconnected")?
             .life_sequence;
@@ -50,7 +48,7 @@ pub(crate) fn target(
             offset,
         });
     }
-    let entity = frame
+    let entity = world
         .entity_kernel()
         .current_ref(number)
         .map_err(|_| "target entity is not live")?;
@@ -71,8 +69,7 @@ fn guide(
         return Err("receiver is not a missile".into());
     };
     let number = entity.number;
-    let mut frame = FrameWorld::from_world(world);
-    let missile = frame
+    let missile = world
         .projectile_mut_by_number(number)
         .filter(|p| p.id == id && p.live)
         .ok_or("missile is not live")?;
@@ -177,7 +174,8 @@ pub(crate) use crate::missile_guidance::turn_toward;
 
 fn attract(world: &mut World, now: i32) {
     let slots: Vec<Attractor> = world
-        .round_script.engine
+        .round_script
+        .engine
         .attractors
         .iter()
         .flatten()
@@ -203,8 +201,7 @@ fn attract(world: &mut World, now: i32) {
             continue;
         }
         let steered = projectile.guide.target.is_some();
-        let mut frame = FrameWorld::from_world(world);
-        let rocket = frame
+        let rocket = world
             .combat_facts_for(projectile.weapon)
             .is_some_and(|facts| facts.weap_type == super::weapons::WEAPTYPE_PROJECTILE);
         if steered || !rocket {
@@ -257,7 +254,7 @@ fn attract(world: &mut World, now: i32) {
             continue;
         };
         let delta = entity_iw4::truncated_tr_delta((dir * speed).to_array());
-        if let Some(projectile) = frame.projectile_mut_by_number(projectile.entnum) {
+        if let Some(projectile) = world.projectile_mut_by_number(projectile.entnum) {
             projectile.velocity = delta;
             projectile.pos = entity_iw4::Trajectory {
                 tr_time: now,

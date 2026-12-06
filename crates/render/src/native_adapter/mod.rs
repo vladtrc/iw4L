@@ -1,5 +1,4 @@
 mod native_camera_extract;
-mod native_window_frame;
 
 use frame::FrameState;
 use frame::render_runtime::ScopeBoundaries;
@@ -44,7 +43,7 @@ impl RenderTransfer {
         self.renderer.capture_requests()
     }
 
-    pub fn capture_completions(&self) -> CaptureCompletions<Option<u64>> {
+    pub fn capture_completions(&self) -> CaptureCompletions {
         self.renderer.capture_completions()
     }
 
@@ -84,14 +83,14 @@ impl RenderTransfer {
         {
             let state = self.renderer.frame_mut();
             state.clear = render_contracts::camera_state::ClearColor(scene.clear_color.0);
-            state.manual_views = scene.texture_views.0.clone();
+            state.manual_views = scene.texture_views.clone();
             state.source = render.surface_source.clone();
             if let Some(source) = state.source.as_ref() {
                 if let Err(error) = source.refresh() {
                     diag::error!(World, "native surface recreation: {error}");
                 }
             }
-            native_window_frame::extract_native_window(frame, state);
+            extract_native_window(frame, state);
             native_camera_extract::extract_native_cameras(frame, scene, &mut state.views);
         }
         self.renderer.transfer_pending_captures();
@@ -102,7 +101,7 @@ impl RenderTransfer {
             self.renderer.gpu_device(),
         );
         self.renderer.set_world_ready(ready);
-        crate::plugin::transfer_products(frontend, render, self.renderer.shared_mut());
+        transfer_products(frontend, render, self.renderer.shared_mut());
         self.scaled_target.update(render, scene);
         finish_transfer(stages.as_ref(), started.elapsed().as_secs_f32() * 1000.0);
     }
@@ -110,4 +109,54 @@ impl RenderTransfer {
     pub fn execute(&mut self, layers: &mut NativeFrameLayers) {
         self.renderer.execute_frame(layers);
     }
+}
+
+pub(crate) fn transfer_products(
+    frontend: &mut RenderFrontendState,
+    render_state: &mut RenderState,
+    render: &mut render_gpu::NativeRenderShared,
+) {
+    extract_gpu_load_progress(frontend, render_state, render);
+    crate::extract::extract_exact_colour(render_state, render);
+    crate::extract::extract_image_handles(frontend, render);
+    crate::extract::extract_postfx(frontend, render_state, render);
+    if render_gpu::geometry_diagnostic_enabled() {
+        crate::extract::extract_geometry(frontend, render);
+    }
+}
+
+fn extract_gpu_load_progress(
+    frontend: &mut RenderFrontendState,
+    render_state: &mut RenderState,
+    render: &render_gpu::NativeRenderShared,
+) {
+    let working_set = &render.working_set;
+    let warmup = &render.warmup;
+    let skin_failure = &render.skin_failure;
+    let present_ack = &render.present_ack;
+    use render_frontend::prepare::scene::world_gpu::OverlayWarmup;
+
+    render_state.colour_working_set = *working_set;
+    let progress = &mut frontend.gpu_load_progress;
+    progress.skin_failure = skin_failure.reason;
+    progress.presented_at = present_ack.at;
+    progress.waiting_n = warmup.total.saturating_sub(warmup.ready);
+    progress.pipeline_n = warmup.total;
+    progress.warmup = OverlayWarmup {
+        initialized: warmup.initialized,
+        total: warmup.total,
+        ready: warmup.ready,
+    };
+    progress.working_hits = working_set.hits;
+    progress.working_not_ready = working_set.pipeline_not_ready;
+}
+
+use render_contracts::window_frame::update_window_frame;
+use render_gpu::NativeFrameState;
+
+pub fn extract_native_window(frame: &FrameState, state: &mut NativeFrameState) {
+    update_window_frame(
+        &mut state.window,
+        frame.window.as_ref(),
+    );
 }

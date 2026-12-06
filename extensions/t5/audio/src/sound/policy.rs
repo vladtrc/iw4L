@@ -72,6 +72,7 @@ pub const POLICY: AudioFamily = AudioFamily {
     decoder: &super::decode::T5AudioDecoder,
     capture: |path, _| Box::new(super::T5SoundCapture::for_zone(path)),
     walk: super::load_sound_catalog_t5,
+    common_walk_only: false,
     common_zones: &["code_post_gfx_mp", "common_mp", "localized_common_mp"],
     accept_partial_walk: true,
     finalize_catalog,

@@ -59,14 +59,6 @@ impl SmodelGrid {
         self.occupied_n
     }
 
-    pub fn spill_n(&self) -> u32 {
-        self.spill.len() as u32
-    }
-
-    pub fn cell_size(&self) -> f32 {
-        self.cell
-    }
-
     pub fn build(models: impl IntoIterator<Item = SmodelBounds>) -> Self {
         let bounds: Vec<SmodelBounds> = models.into_iter().collect();
         if bounds.is_empty() || bounds.len() > u16::MAX as usize {

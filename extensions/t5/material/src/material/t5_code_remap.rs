@@ -500,10 +500,6 @@ pub const T5_CODE_CUSTOMWIND_CENTER: u16 = 0xc0;
 
 pub const T5_CODE_CUSTOMWIND_SPRING: u16 = 0xc1;
 
-pub const T5_CUSTOM_SAMPLER_DEST: [u16; 4] = [15, 12, 13, 14];
-
-pub const IW4_CUSTOM_SAMPLER_DEST: [u16; 3] = [1, 2, 3];
-
 #[must_use]
 pub fn remap_t5_custom_sampler_flags(_t5: u8) -> u8 {
     0

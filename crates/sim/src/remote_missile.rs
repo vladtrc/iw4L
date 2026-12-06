@@ -1,8 +1,7 @@
 use crate::ProjectileId;
 use crate::bullet_collision::{CONTENTS_SKY, ColliderId, MASK_BULLET_WORLD, TraceOutcome};
-use crate::frame::FrameWorld;
-use crate::match_state::ClientLifecycle;
 use crate::carrier::SimWorld;
+use crate::match_state::ClientLifecycle;
 use crate::world::{ClientId, Tick};
 
 const PITCH_RANGE: [f32; 2] = [1.0, 87.0];
@@ -20,22 +19,23 @@ const SKY_CEILING_MIN_NORMAL_Z: f32 = 0.7;
 pub(crate) struct RemoteMissiles(Vec<ProjectileId>);
 
 pub(crate) fn mark_remote(world: &mut SimWorld, id: ProjectileId) {
-    let marked = world.remote_missiles.get_or_insert_with(RemoteMissiles::default);
+    let marked = world
+        .remote_missiles
+        .get_or_insert_with(RemoteMissiles::default);
     if !marked.0.contains(&id) {
         marked.0.push(id);
     }
 }
 
-pub(crate) fn is_remote(world: &FrameWorld, id: ProjectileId) -> bool {
+pub(crate) fn is_remote(world: &SimWorld, id: ProjectileId) -> bool {
     world
-        .world_ref()
         .remote_missiles
         .as_ref()
         .is_some_and(|marked| marked.0.contains(&id))
 }
 
-fn forget_gone_missiles(world: &mut FrameWorld) {
-    let marked = match world.world_ref().remote_missiles.as_ref() {
+fn forget_gone_missiles(world: &mut SimWorld) {
+    let marked = match world.remote_missiles.as_ref() {
         Some(marked) if !marked.0.is_empty() => marked.0.clone(),
         _ => return,
     };
@@ -46,12 +46,7 @@ fn forget_gone_missiles(world: &mut FrameWorld) {
         }
     });
     if flying.len() != marked.len() {
-        world
-            .world()
-            .remote_missiles
-            .as_mut()
-            .expect("remote missiles")
-            .0 = flying;
+        world.remote_missiles.as_mut().expect("remote missiles").0 = flying;
     }
 }
 
@@ -99,12 +94,7 @@ fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
     (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt()
 }
 
-pub(crate) fn steer(
-    world: &mut FrameWorld,
-    id: ClientId,
-    cmd: &playerstate_iw4::UserCmd,
-    msec: i32,
-) {
+pub(crate) fn steer(world: &mut SimWorld, id: ClientId, cmd: &playerstate_iw4::UserCmd, msec: i32) {
     let Some(mut link) = world
         .client_meta(id)
         .and_then(|m| m.remote_missile)
@@ -132,7 +122,7 @@ pub(crate) fn steer(
     world.client_meta_mut(id).remote_missile = Some(link);
 }
 
-pub(crate) fn advance(world: &mut FrameWorld, tick: Tick) {
+pub(crate) fn advance(world: &mut SimWorld, tick: Tick) {
     forget_gone_missiles(world);
     let now = crate::level_time_ms(tick);
     for id in world.client_ids_sorted() {

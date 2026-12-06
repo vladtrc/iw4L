@@ -1,14 +1,15 @@
 use super::args::{string, vector};
 use super::natives::engine::entity_id;
-use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, Value};
 use crate::SimWorld as World;
+use crate::script::host::registry::{engine_fns, entity_methods};
+use crate::script::{NativeRegistry, Value};
 use entity_iw4::EntityEventKind;
 
 fn alias_index(world: &World, args: &[Value]) -> Result<i32, String> {
     let name = string(args, 0)?;
     world
-        .match_script.precached
+        .match_script
+        .precached
         .get(&("rumble", name.clone()))
         .copied()
         .ok_or_else(|| format!("rumble {name} was not precached"))
@@ -16,7 +17,7 @@ fn alias_index(world: &World, args: &[Value]) -> Result<i32, String> {
 
 fn emit(world: &mut World, kind: EntityEventKind, number: i32, origin: [f32; 3], index: i32) {
     let tick = world.step_request.as_ref().expect("step_request").tick;
-    FrameWorld::from_world(world).push_entity_event(
+    world.push_entity_event(
         tick,
         crate::EventAudience::All,
         kind,
@@ -49,79 +50,43 @@ fn entity_change(
     Ok(Value::Undefined)
 }
 
+fn position_change(world: &mut World, args: &[Value], message: &str) -> Result<Value, String> {
+    if args.len() != 2 {
+        return Err(message.into());
+    }
+    let index = alias_index(world, args)?;
+    let origin = vector(args, 1)?;
+    if origin.iter().any(|v| !v.is_finite()) {
+        return Err("rumble position must be finite".into());
+    }
+    emit(
+        world,
+        EntityEventKind::PLAY_RUMBLE_ON_POS,
+        i32::from(trace_iw4::ENTITYNUM_WORLD),
+        origin,
+        index,
+    );
+    Ok(Value::Undefined)
+}
+
 pub(crate) fn register(registry: &mut NativeRegistry) {
-    registry.register(
-        Namespace::Method,
-        "playrumbleonentity",
-        |world, receiver, args| {
-            entity_change(world, receiver, args, EntityEventKind::PLAY_RUMBLE_ON_ENT)
-        },
+    entity_methods!(registry, result;
+        "playrumbleonentity" => |world, receiver, args| entity_change(world, receiver, args, EntityEventKind::PLAY_RUMBLE_ON_ENT),
+        "playrumblelooponentity" => |world, receiver, args| entity_change(world, receiver, args, EntityEventKind::PLAY_RUMBLE_ON_ENT),
+        "stoprumble" => |world, receiver, args| entity_change(world, receiver, args, EntityEventKind::STOP_RUMBLE),
+        "vibrate" => |_world, _receiver, _args| Ok(Value::Undefined),
     );
-    registry.register(
-        Namespace::Method,
-        "playrumblelooponentity",
-        |world, receiver, args| {
-            entity_change(world, receiver, args, EntityEventKind::PLAY_RUMBLE_ON_ENT)
-        },
-    );
-    registry.register(Namespace::Method, "stoprumble", |world, receiver, args| {
-        entity_change(world, receiver, args, EntityEventKind::STOP_RUMBLE)
-    });
-    registry.register(Namespace::Method, "vibrate", |_world, _receiver, _args| {
-        Ok(Value::Undefined)
-    });
-    registry.register(
-        Namespace::Function,
-        "playrumbleonposition",
-        |world, _, args| {
-            if args.len() != 2 {
-                return Err("playRumbleOnPosition requires a name and position".into());
-            }
-            let index = alias_index(world, args)?;
-            let origin = vector(args, 1)?;
-            if origin.iter().any(|v| !v.is_finite()) {
-                return Err("rumble position must be finite".into());
-            }
+    engine_fns!(registry, result;
+        "playrumbleonposition" => |world, args| position_change(world, args, "playRumbleOnPosition requires a name and position"),
+        "playrumblelooponposition" => |world, args| position_change(world, args, "playRumbleLoopOnPosition requires a name and position"),
+        "stopallrumbles" set => |world, _| {
             emit(
                 world,
-                EntityEventKind::PLAY_RUMBLE_ON_POS,
+                EntityEventKind::STOP_RUMBLE,
                 i32::from(trace_iw4::ENTITYNUM_WORLD),
-                origin,
-                index,
+                [0.0; 3],
+                0,
             );
-            Ok(Value::Undefined)
         },
     );
-    registry.register(
-        Namespace::Function,
-        "playrumblelooponposition",
-        |world, _, args| {
-            if args.len() != 2 {
-                return Err("playRumbleLoopOnPosition requires a name and position".into());
-            }
-            let index = alias_index(world, args)?;
-            let origin = vector(args, 1)?;
-            if origin.iter().any(|v| !v.is_finite()) {
-                return Err("rumble position must be finite".into());
-            }
-            emit(
-                world,
-                EntityEventKind::PLAY_RUMBLE_ON_POS,
-                i32::from(trace_iw4::ENTITYNUM_WORLD),
-                origin,
-                index,
-            );
-            Ok(Value::Undefined)
-        },
-    );
-    registry.register(Namespace::Function, "stopallrumbles", |world, _, _| {
-        emit(
-            world,
-            EntityEventKind::STOP_RUMBLE,
-            i32::from(trace_iw4::ENTITYNUM_WORLD),
-            [0.0; 3],
-            0,
-        );
-        Ok(Value::Undefined)
-    });
 }

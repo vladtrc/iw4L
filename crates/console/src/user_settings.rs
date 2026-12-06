@@ -152,7 +152,7 @@ pub(crate) fn consume_menu_binding(
     };
     let wheel_direction = input.take_wheel();
     let mut began = false;
-    for intent in frame.ui_bind_requests.read() {
+    for intent in frame.ui_bind_requests.drain(..) {
         if let Some(id) = input_iw4::command_id_lookup(&intent.command) {
             capture.command = Some(intent.command.clone());
             pending.id = Some(id);
@@ -592,7 +592,7 @@ pub(crate) fn native_menu_settings(
                 if value == "1" {
                     frame
                         .test_controller_rumble
-                        .write(frame::TestControllerRumble);
+                        .push(frame::TestControllerRumble);
                 }
             }
             "ui_pad_vibration" => settings.pad_vibration = value == "1",

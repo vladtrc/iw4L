@@ -1,5 +1,4 @@
 use super::*;
-use crate::frame::FrameWorld;
 use crate::script::host::{args, players};
 
 mod held;
@@ -75,18 +74,17 @@ fn owner(world: &World, actor: Option<u64>) -> Result<crate::ProjectileOwner, St
 }
 
 fn weapon(world: &mut World, actor: u64) -> Result<u32, String> {
-    let name = world
-        .round_script.object_field(actor, "grenadeweapon");
+    let name = world.round_script.object_field(actor, "grenadeweapon");
     let Value::String(name) = name else {
         return Err("actor has no grenade weapon".into());
     };
-    FrameWorld::from_world(world)
+    world
         .weapon_index_by_script_name(&name)
         .ok_or("actor grenade weapon is unknown".into())
 }
 
 fn facts(world: &mut World, weapon: u32) -> Result<crate::EquipmentRuntimeFacts, String> {
-    let facts = FrameWorld::from_world(world)
+    let facts = world
         .equipment_facts_for(weapon)
         .ok_or("grenade equipment facts are unavailable")?;
     if facts.weap_type != weapon_iw4::WEAPTYPE_GRENADE || !facts.is_usable() {
@@ -102,9 +100,7 @@ fn facts(world: &mut World, weapon: u32) -> Result<crate::EquipmentRuntimeFacts,
 }
 
 fn ammo(world: &mut World, actor: u64) -> i32 {
-    match world
-        .round_script.object_field(actor, "grenadeammo")
-    {
+    match world.round_script.object_field(actor, "grenadeammo") {
         Value::Int(n) => n,
         Value::Float(n) => n as i32,
         _ => 0,
@@ -138,23 +134,20 @@ fn methods(args: &[Value], first: usize) -> Result<Vec<Method>, String> {
 fn enemy_target(world: &mut World, actor: u64) -> Result<Option<Target>, String> {
     let target = world.round_script.sentients[&actor]
         .target
-        .filter(|target| {
-            world
-                .round_script.sentients
-                .contains_key(target)
-        });
+        .filter(|target| world.round_script.sentients.contains_key(target));
     let Some(target) = target else {
         return Ok(None);
     };
     let position = position(world, target)?;
     let client = world.round_script.player_client(target);
     let velocity = if let Some(client) = client {
-        FrameWorld::from_world(world)
+        world
             .player(crate::ClientId(client))
             .map_or([0.; 3], |ps| ps.velocity)
     } else {
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get(&target)
             .map_or([0.; 3], |state| state.motion.velocity)
     };
@@ -204,7 +197,7 @@ fn launch(
     let tick = world.step_request.as_ref().expect("step_request").tick;
     let now = crate::level_time_ms(tick);
     let projectile = crate::equipment::spawn_script_grenade(
-        &mut FrameWorld::from_world(world),
+        world,
         owner,
         weapon,
         tick,
@@ -215,11 +208,11 @@ fn launch(
     let object = match super::super::weapons::adopt(world, &projectile, "grenade") {
         Ok(object) => object,
         Err(error) => {
-            FrameWorld::from_world(world).finish_projectile(projectile.entnum, None);
+            world.finish_projectile(projectile.entnum, None);
             return Err(error);
         }
     };
-    let name = crate::script_player::weapon_name(&FrameWorld::from_world(world), weapon);
+    let name = crate::script_player::weapon_name(&world, weapon);
     {
         let runtime = &mut world.round_script;
         runtime.set_object_field(object, "weaponname", Value::string(&name));
@@ -305,7 +298,8 @@ fn check(
         .as_ref()
         .map_or(Value::Undefined, |plan| Value::Vector(plan.velocity));
     world
-        .round_script.actors
+        .round_script
+        .actors
         .get_mut(&actor)
         .unwrap()
         .grenade_throw = plan;
@@ -314,8 +308,7 @@ fn check(
 
 fn throw(world: &mut World, receiver: &Value, _: &[Value]) -> Result<Value, String> {
     let actor = actor_id(world, receiver)?;
-    let health = world
-        .round_script.object_field(actor, "health");
+    let health = world.round_script.object_field(actor, "health");
     let health = match health {
         Value::Int(n) => n,
         Value::Float(n) => n as i32,
@@ -324,7 +317,8 @@ fn throw(world: &mut World, receiver: &Value, _: &[Value]) -> Result<Value, Stri
     if health <= 0 {
         held::release(world, actor)?;
         world
-            .round_script.actors
+            .round_script
+            .actors
             .get_mut(&actor)
             .unwrap()
             .grenade_throw = None;
@@ -420,7 +414,7 @@ fn magic(
         weapon(world, actor)?
     } else {
         let name = args::string(args, 0)?;
-        FrameWorld::from_world(world)
+        world
             .weapon_index_by_script_name(&name)
             .ok_or("unknown grenade weapon")?
     };
@@ -477,12 +471,13 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             };
             let team = world.round_script.sentients[&actor].team;
             let friends: Vec<_> = world
-                .round_script.sentients
+                .round_script
+                .sentients
                 .iter()
                 .filter(|(_, state)| state.team == team)
                 .map(|(&id, _)| id)
                 .collect();
-            let content = FrameWorld::from_world(world).content();
+            let content = world.content();
             for friend in friends {
                 let Some(pose) = content.simulation_pose_in(position(world, friend)?, at) else {
                     continue;

@@ -1,4 +1,4 @@
-use crate::frame::FrameWorld;
+use crate::SimWorld;
 use crate::{ClientId, ClientLifecycle, PendingPrint};
 
 pub const CHAT_BYTES: usize = 150;
@@ -26,12 +26,12 @@ pub fn payload(text: &str) -> [u8; CHAT_BYTES] {
     bytes
 }
 
-pub(crate) fn send(world: &mut FrameWorld, sender: ClientId, team_only: bool, text: &str) -> bool {
+pub(crate) fn send(world: &mut SimWorld, sender: ClientId, team_only: bool, text: &str) -> bool {
     send_text(world, sender, team_only, text, false)
 }
 
 pub(crate) fn send_localized(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     sender: ClientId,
     team_only: bool,
     key: &str,
@@ -40,7 +40,7 @@ pub(crate) fn send_localized(
 }
 
 fn send_text(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     sender: ClientId,
     team_only: bool,
     text: &str,
@@ -67,7 +67,6 @@ fn send_text(
     }
     let line = format!("{name}{}: {text}", crate::HUD_PRINT_ARG_SEPARATOR);
     let dead_chat = world
-        .world_ref()
         .match_script
         .dvars
         .get("g_deadChat")

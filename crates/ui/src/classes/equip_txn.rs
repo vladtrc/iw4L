@@ -174,7 +174,7 @@ pub fn sync_class_equip_state(net: &NetState, ui: &mut UiState) {
     }
 }
 
-pub(crate) fn run_class_availability(
+pub fn run_class_availability(
     frame: &mut FrameState,
     net: &NetState,
     session: &session::SessionState,
@@ -185,7 +185,7 @@ pub(crate) fn run_class_availability(
     publish_class_availability(frame, session, ui);
 }
 
-pub(crate) fn run_class_equip(
+pub fn run_class_equip(
     frame: &FrameState,
     net: &mut NetState,
     session: &session::SessionState,
@@ -227,7 +227,8 @@ fn publish_class_availability(
         ui.class_catalog.rev(),
         session.local_player_data.rev(),
     );
-    if ui.last_avail_revs == Some(revs) && frame.ui_menu_dvars.get("ui_class_unavailable_0").is_some()
+    if ui.last_avail_revs == Some(revs)
+        && frame.ui_menu_dvars.get("ui_class_unavailable_0").is_some()
     {
         return;
     }

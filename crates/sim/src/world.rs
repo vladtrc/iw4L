@@ -15,10 +15,7 @@ pub use events::{PendingLocalSound, PendingPlayerCardEvent, PendingPlayerCardKin
 use anim_iw4::{PLAYER_ANIM_RAW_MASK, PlayerAnimValue};
 use playerstate_iw4::{AnimPair, PlayerState};
 
-use crate::bullet_collision::{
-    CollisionHistory, EntityCollisionCapabilities, EntityCollisionHistory,
-    LinkedBrushCollisionBrush,
-};
+use crate::bullet_collision::{EntityCollisionCapabilities, LinkedBrushCollisionBrush};
 use crate::equipment::{EquipmentRuntimeFacts, ProjectileImpact, ProjectileState};
 use crate::identities::{
     EventSequence, MatchPhase, MatchRng, ProjectileId, RngDomain, ScriptModelId, ShotId,
@@ -385,16 +382,6 @@ impl SimState {
         self.client_meta(id).map(|meta| meta.client_state_team)
     }
 
-    pub fn gsc_pers_team(&self, client: u32) -> Option<u8> {
-        let meta = self.client_meta(ClientId(client))?;
-        match meta.client_state_team {
-            entity_iw4::TEAM_AXIS => Some(1),
-            entity_iw4::TEAM_ALLIES => Some(0),
-            entity_iw4::TEAM_SPECTATOR => None,
-            _ => meta.ffa_team,
-        }
-    }
-
     pub fn game_win_winner(&self) -> Option<ClientId> {
         self.game_win_winner
     }
@@ -723,10 +710,6 @@ impl SimState {
         }
     }
 
-    pub fn penetration_table(&self) -> &weapon_iw4::PenetrationDepthTable {
-        &self.content.weapons().pen_table
-    }
-
     pub(crate) fn bullet_pen_facts_for(&self, weapon: u32) -> weapon_iw4::BulletPenFacts {
         self.content
             .weapons()
@@ -1028,24 +1011,12 @@ impl SimState {
             .copied()
     }
 
-    pub fn weapon_ai_accuracy(&self, weapon: u32) -> Option<&weapon_iw4::AiAccuracyGraphs> {
-        self.content.weapons().ai_accuracy.get(weapon as usize)
-    }
-
     pub fn weapon_silenced(&self, weapon: u32) -> bool {
         self.content
             .weapons()
             .weapon_silenced
             .get(weapon as usize)
             .is_some_and(|silenced| *silenced)
-    }
-
-    pub fn weapon_thermal_scope(&self, weapon: u32) -> bool {
-        self.content
-            .weapons()
-            .weapon_thermal_scopes
-            .get(weapon as usize)
-            .is_some_and(|thermal| *thermal)
     }
 
     pub fn content_digest(&self) -> u64 {
@@ -1589,14 +1560,6 @@ impl SimState {
         movement_iw4::CollisionBackend::penetrations(&backend, input, contacts)
     }
 
-    pub fn collision_history(&self) -> &CollisionHistory {
-        &self.collision_runtime.players
-    }
-
-    pub fn entity_collision_history(&self) -> &EntityCollisionHistory {
-        &self.collision_runtime.entities
-    }
-
     fn lagcomp_plan(&self, attacker: ClientId, current: Tick) -> LagcompPlan {
         self.collision_runtime.plan(attacker, current)
     }
@@ -1608,19 +1571,6 @@ impl SimState {
     }
     pub(crate) fn select_lagcomp_command(&mut self, client: ClientId, command_time: i32) {
         self.collision_runtime.select_command(client, command_time);
-    }
-    pub fn set_lagcomp_sample(
-        &mut self,
-        client: ClientId,
-        sample: crate::bullet_collision::ShotSampleProvenance,
-    ) {
-        self.collision_runtime.set_sample(client, sample);
-    }
-    pub fn lagcomp_sample(
-        &self,
-        client: ClientId,
-    ) -> Option<crate::bullet_collision::ShotSampleProvenance> {
-        self.collision_runtime.sample(client)
     }
 
     pub fn lagcomp_query_for(

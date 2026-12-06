@@ -1,12 +1,9 @@
-use core::ops::{Deref, DerefMut};
-
 use playerstate_iw4::PlayerState;
 
 use crate::carrier::SimWorld;
 use crate::gentity::{EntityRunKind, ScriptMoverGentity};
 use crate::identities::ScriptModelId;
 use crate::item::DroppedItem;
-use crate::snapshot::Snapshot;
 use crate::world::{ClientId, SimState, Tick, blank_player_state};
 use crate::{ClientLifecycle, ProjectileState};
 
@@ -46,10 +43,6 @@ impl FrameCheckpoint {
         })
     }
 
-    pub(crate) fn content(&self) -> std::sync::Arc<crate::SimContent> {
-        self.state.content()
-    }
-
     pub(crate) fn restore(&self, world: &mut SimWorld) {
         clear_payload_rows(world);
         world.state = self.state.clone();
@@ -68,62 +61,26 @@ impl FrameCheckpoint {
     }
 }
 
-pub struct FrameWorld<'w> {
-    sim: &'w mut SimWorld,
-}
-
-impl<'w> FrameWorld<'w> {
-    pub fn from_world(sim: &'w mut SimWorld) -> Self {
-        Self { sim }
-    }
-
-    pub(crate) fn new(sim: &'w mut SimWorld) -> Self {
-        Self { sim }
-    }
-}
-
-impl Deref for FrameWorld<'_> {
-    type Target = SimState;
-
-    fn deref(&self) -> &Self::Target {
-        &self.sim.state
-    }
-}
-
-impl DerefMut for FrameWorld<'_> {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.sim.state
-    }
-}
-
-impl FrameWorld<'_> {
+impl SimWorld {
     pub(crate) fn missile_collision_models(&self, id: crate::ProjectileId) -> Vec<ScriptModelId> {
-        self.sim.round_script.missile_collision_models(id)
+        self.round_script.missile_collision_models(id)
     }
 
     pub(crate) fn emit_script_entity_trace(&self) {
         if perf::enabled() {
             crate::script::host::trace::entities(
-                &self.sim.round_script,
+                &self.round_script,
                 self.entity_collision_capabilities(),
             );
         }
     }
 
-    pub fn world_ref(&self) -> &SimWorld {
-        self.sim
-    }
-
-    pub fn world(&mut self) -> &mut SimWorld {
-        self.sim
-    }
-
     pub(crate) fn projectile_by_number(&self, entnum: i32) -> Option<ProjectileState> {
-        projectile_ref(self.sim, entnum).copied()
+        projectile_ref(self, entnum).copied()
     }
 
     pub(crate) fn projectile_mut_by_number(&mut self, entnum: i32) -> Option<&mut ProjectileState> {
-        match payload_mut_by_number(self.sim, entnum)? {
+        match payload_mut_by_number(self, entnum)? {
             DynamicPayload::Projectile(projectile) => Some(projectile),
             _ => None,
         }
@@ -171,7 +128,7 @@ impl FrameWorld<'_> {
             .resolve(reference)
             .expect("live entity generation");
         let number = reference.number();
-        let payload = take_payload_by_number(self.sim, number).expect("live entity payload");
+        let payload = take_payload_by_number(self, number).expect("live entity payload");
         let mover = match payload {
             DynamicPayload::ScriptMover(row) => Some(row.id),
             _ => None,
@@ -186,7 +143,7 @@ impl FrameWorld<'_> {
             "entity payload does not match its slot"
         );
         if slot.kind == EntityRunKind::Item {
-            self.sim.round_script.retire_item_payload(number);
+            self.round_script.retire_item_payload(number);
         }
         if let Some(id) = mover {
             self.remove_collision_owner(id);
@@ -202,25 +159,21 @@ impl FrameWorld<'_> {
     }
 
     pub(crate) fn validate_entity_payloads(&self) -> Result<(), String> {
-        validate_entity_payloads(self.sim)
+        validate_entity_payloads(self)
     }
 
     pub(crate) fn push_projectile(&mut self, projectile: ProjectileState) {
-        spawn_projectile(self.sim, projectile);
+        spawn_projectile(self, projectile);
     }
 
     pub(crate) fn script_mover_mut_by_number(
         &mut self,
         number: i32,
     ) -> Option<&mut ScriptMoverGentity> {
-        match payload_mut_by_number(self.sim, number)? {
+        match payload_mut_by_number(self, number)? {
             DynamicPayload::ScriptMover(mover) => Some(mover),
             _ => None,
         }
-    }
-
-    pub(crate) fn script_mover_by_number(&self, number: i32) -> Option<ScriptMoverGentity> {
-        script_mover_by_number(self.sim, number)
     }
 
     pub(crate) fn remove_script_mover_by_number(&mut self, number: i32) -> bool {
@@ -235,14 +188,6 @@ impl FrameWorld<'_> {
         true
     }
 
-    pub(crate) fn visit_script_movers(&self, visit: impl FnMut(&ScriptMoverGentity)) {
-        visit_script_movers(self.sim, visit);
-    }
-
-    pub(crate) fn visit_projectiles(&self, visit: impl FnMut(&ProjectileState)) {
-        visit_projectiles(self.sim, visit);
-    }
-
     pub fn spawn_script_mover(
         &mut self,
         id: ScriptModelId,
@@ -250,10 +195,6 @@ impl FrameWorld<'_> {
         angles: [f32; 3],
     ) -> Result<i32, crate::EntityAllocError> {
         spawn_script_mover(self, id, origin, angles)
-    }
-
-    pub fn gentity_number(&self, id: ScriptModelId) -> Option<i32> {
-        gentity_number(self.sim, id)
     }
 
     pub fn begin_script_mover_rotate_velocity(
@@ -272,30 +213,6 @@ impl FrameWorld<'_> {
         level_time_ms: i32,
     ) -> usize {
         begin_script_movers_rotate_velocity_supplied(self, speed, level_time_ms)
-    }
-
-    pub fn set_script_mover_r_box(
-        &mut self,
-        number: i32,
-        box_mid: [f32; 3],
-        box_half: [f32; 3],
-    ) -> bool {
-        let Some(mover) = self.script_mover_mut_by_number(number) else {
-            return false;
-        };
-        mover.box_mid = box_mid;
-        mover.box_half = box_half;
-        true
-    }
-
-    pub fn set_script_mover_origin(&mut self, number: i32, origin: [f32; 3]) -> bool {
-        let Some(mover) = self.script_mover_mut_by_number(number) else {
-            return false;
-        };
-        mover.state.tr_type = entity_iw4::TR_STATIONARY;
-        mover.state.tr_delta = [0.0; 3];
-        mover.state.tr_base = origin;
-        true
     }
 
     // Clients evaluate the trajectory between snapshots; a bare base write draws as a 20 Hz step.
@@ -346,11 +263,11 @@ impl FrameWorld<'_> {
     }
 
     pub(crate) fn dropped_item_numbers_sorted(&self) -> Vec<i32> {
-        dropped_item_numbers_sorted(self.sim)
+        dropped_item_numbers_sorted(self)
     }
 
     pub(crate) fn push_dropped_item(&mut self, item: DroppedItem) {
-        spawn_dropped_item(self.sim, item);
+        spawn_dropped_item(self, item);
     }
 
     pub(crate) fn despawn_dropped_item(&mut self, number: i32) -> Option<DroppedItem> {
@@ -364,48 +281,39 @@ impl FrameWorld<'_> {
     }
 
     pub(crate) fn dropped_item_mut_by_number(&mut self, number: i32) -> Option<&mut DroppedItem> {
-        match payload_mut_by_number(self.sim, number)? {
+        match payload_mut_by_number(self, number)? {
             DynamicPayload::DroppedItem(item) => Some(item),
             _ => None,
         }
     }
 
     pub(crate) fn dropped_item_by_number(&self, number: i32) -> Option<DroppedItem> {
-        dropped_item_by_number(self.sim, number)
+        dropped_item_by_number(self, number)
     }
 
     pub(crate) fn ensure_player(&mut self, id: ClientId) -> &mut PlayerState {
         {
             let _ = self.client_meta_mut(id);
         }
-        if player_ref(self.sim, id).is_none() {
+        if player_ref(self, id).is_none() {
             self.entity_kernel_mut().occupy_reserved(id.0 as i32);
             let mut ps = blank_player_state();
 
             ps.corpse_index = -1;
-            spawn_player_row(self.sim, id, ps);
+            spawn_player_row(self, id, ps);
         }
         self.player_mut(id)
             .expect("ensure_player just inserted the row")
     }
 
-    pub fn player(&self, id: ClientId) -> Option<&PlayerState> {
-        player_ref(self.sim, id)
-    }
-
-    pub(crate) fn visit_players(&self, visit: impl FnMut(ClientId, &PlayerState)) {
-        visit_players(self.sim, visit);
-    }
-
-    pub(crate) fn retire_client(&mut self, id: ClientId) {
-        crate::script::disconnect_player(self.sim, id.0);
-        self.deref_mut().forget_client_membership(id);
-        unbind_client(self.sim, id);
+    pub(crate) fn retire_client_immediate(&mut self, id: ClientId) {
+        crate::script::disconnect_player(self, id.0);
+        self.state.forget_client_membership(id);
+        unbind_client(self, id);
     }
 
     pub(crate) fn player_mut(&mut self, id: ClientId) -> Option<&mut PlayerState> {
-        self.sim
-            .payloads
+        self.payloads
             .by_client
             .iter_mut()
             .find(|(client, _)| *client == id)
@@ -420,7 +328,7 @@ impl FrameWorld<'_> {
         let Some(origin) = self.player(id).map(|ps| ps.origin) else {
             return false;
         };
-        self.deref_mut()
+        self.state
             .link_player_area(id, origin, bounds.mins, bounds.maxs)
     }
 
@@ -428,7 +336,7 @@ impl FrameWorld<'_> {
         let Some(origin) = self.player(id).map(|ps| ps.origin) else {
             return false;
         };
-        self.deref_mut().link_player_area(
+        self.state.link_player_area(
             id,
             origin,
             crate::bullet_collision::PLAYER_MINS,
@@ -437,14 +345,14 @@ impl FrameWorld<'_> {
     }
 
     pub(crate) fn unlink_player_area(&mut self, id: ClientId) -> bool {
-        self.deref_mut().unlink_player_area(id)
+        self.state.unlink_player_area(id)
     }
 
     pub(crate) fn for_each_player_mut(
         &mut self,
         mut visit: impl FnMut(ClientId, &mut PlayerState),
     ) {
-        for (client, state) in &mut self.sim.payloads.by_client {
+        for (client, state) in &mut self.payloads.by_client {
             visit(*client, state);
         }
     }
@@ -470,47 +378,11 @@ impl FrameWorld<'_> {
         true
     }
 
-    pub fn set_legs_anim(&mut self, id: ClientId, legs_anim: i32) -> bool {
-        let Some(ps) = self.player_mut(id) else {
-            return false;
-        };
-        ps.legs_anim = legs_anim;
-        true
-    }
-
     pub fn set_viewangles(&mut self, id: ClientId, viewangles: [f32; 3]) -> bool {
         let Some(ps) = self.player_mut(id) else {
             return false;
         };
         ps.viewangles = viewangles;
-        true
-    }
-
-    pub fn set_e_flags(&mut self, id: ClientId, e_flags: u32) -> bool {
-        let Some(ps) = self.player_mut(id) else {
-            return false;
-        };
-        ps.e_flags = e_flags;
-        true
-    }
-
-    pub fn set_leanf(&mut self, id: ClientId, leanf: f32) -> bool {
-        let Some(ps) = self.player_mut(id) else {
-            return false;
-        };
-        ps.leanf = if ps.pm_flags & playerstate_iw4::pm_flags::SCRIPT_NO_LEAN != 0 {
-            0.
-        } else {
-            leanf
-        };
-        true
-    }
-
-    pub fn set_view_height_target(&mut self, id: ClientId, view_height_target: i32) -> bool {
-        let Some(ps) = self.player_mut(id) else {
-            return false;
-        };
-        ps.view_height_target = view_height_target;
         true
     }
 
@@ -526,14 +398,14 @@ impl FrameWorld<'_> {
     pub(crate) fn alive_collision_poses(
         &self,
     ) -> Vec<crate::bullet_collision::PlayerCollisionPose> {
-        SimState::alive_collision_poses(self, |id| player_ref(self.sim, id).copied())
+        SimState::alive_collision_poses(self, |id| player_ref(self, id).copied())
     }
 
     pub(crate) fn current_sensor_trace(
         &self,
         query: crate::bullet_collision::BulletTraceQuery,
     ) -> crate::bullet_collision::TraceOutcome {
-        let moved = self.player_poses_since_record(|id| player_ref(self.sim, id).copied());
+        let moved = self.player_poses_since_record(|id| player_ref(self, id).copied());
         self.bullet_trace(query, moved.as_deref())
     }
 
@@ -541,7 +413,7 @@ impl FrameWorld<'_> {
         let ids = self.client_ids_sorted();
         let copies: Vec<(ClientId, PlayerState)> = ids
             .into_iter()
-            .filter_map(|id| player_ref(self.sim, id).copied().map(|ps| (id, ps)))
+            .filter_map(|id| player_ref(self, id).copied().map(|ps| (id, ps)))
             .collect();
         SimState::record_collision_history(self, tick, msec, |id| {
             copies
@@ -549,16 +421,6 @@ impl FrameWorld<'_> {
                 .find(|(client, _)| *client == id)
                 .map(|(_, ps)| *ps)
         });
-    }
-
-    pub fn lagcomp_query_for(
-        &self,
-        attacker: ClientId,
-        current: Tick,
-    ) -> crate::bullet_collision::LagcompQuery {
-        SimState::lagcomp_query_for(self, attacker, current, |id| {
-            player_ref(self.sim, id).copied()
-        })
     }
 
     pub(crate) fn alive_origins(&self) -> Vec<[f32; 3]> {
@@ -570,16 +432,6 @@ impl FrameWorld<'_> {
             })
             .filter_map(|id| self.player(id).map(|ps| ps.origin))
             .collect()
-    }
-
-    pub fn snapshot(&self, tick: Tick) -> Snapshot {
-        self.sim.snapshot(tick)
-    }
-
-    pub fn shutdown_game(&mut self) {
-        *self.deref_mut() = SimState::new();
-        clear_payload_rows(self.sim);
-        self.sim.remote_missiles = None;
     }
 }
 
@@ -654,7 +506,10 @@ pub(crate) fn script_mover_by_number(world: &SimWorld, number: i32) -> Option<Sc
     }
 }
 
-pub(crate) fn script_mover_by_id(world: &SimWorld, id: ScriptModelId) -> Option<ScriptMoverGentity> {
+pub(crate) fn script_mover_by_id(
+    world: &SimWorld,
+    id: ScriptModelId,
+) -> Option<ScriptMoverGentity> {
     for number in script_mover_numbers_sorted(world) {
         if let Some(mover) = script_mover_by_number(world, number)
             && mover.id == id
@@ -796,12 +651,8 @@ pub(crate) fn player_ref(world: &SimWorld, id: ClientId) -> Option<&PlayerState>
         .map(|(_, state)| state)
 }
 
-fn gentity_number(world: &SimWorld, id: ScriptModelId) -> Option<i32> {
-    script_mover_by_id(world, id).map(|mover| mover.state.number)
-}
-
 fn spawn_script_mover(
-    world: &mut FrameWorld<'_>,
+    world: &mut SimWorld,
     id: ScriptModelId,
     origin: [f32; 3],
     angles: [f32; 3],
@@ -817,7 +668,7 @@ fn spawn_script_mover(
         state,
         ..Default::default()
     };
-    spawn_script_mover_row(world.sim, mover);
+    spawn_script_mover_row(world, mover);
     let content = world.content();
     if let Some(row) = world.collision_owner_mut(id) {
         crate::presence::follow_mover(row, &mover, state.tr_time, &content);
@@ -831,7 +682,7 @@ fn spawn_script_mover(
 }
 
 fn begin_script_mover_rotate_velocity(
-    world: &mut FrameWorld<'_>,
+    world: &mut SimWorld,
     id: ScriptModelId,
     speed: [f32; 3],
     total_time_seconds: f32,
@@ -853,7 +704,7 @@ fn begin_script_mover_rotate_velocity(
 }
 
 fn begin_script_movers_rotate_velocity_supplied(
-    world: &mut FrameWorld<'_>,
+    world: &mut SimWorld,
     speed: f32,
     level_time_ms: i32,
 ) -> usize {

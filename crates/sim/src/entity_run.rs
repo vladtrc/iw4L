@@ -1,5 +1,5 @@
+use crate::SimWorld;
 use crate::Tick;
-use crate::frame::FrameWorld;
 use crate::gentity::{EntityRunKind, ThinkEnter, apos_from_entity_state, pos_from_entity_state};
 use entity_iw4::{
     evaluate_trajectory, link_entity_needs_rotated_radius, link_entity_world_bounds,
@@ -7,7 +7,7 @@ use entity_iw4::{
 };
 use math_iw4::snap_angles;
 
-pub(crate) fn phase_run_entity_thinks(world: &mut FrameWorld, tick: Tick) {
+pub(crate) fn phase_run_entity_thinks(world: &mut SimWorld, tick: Tick) {
     let time_ms = crate::corpse::level_time_ms(tick);
     crate::corpse::phase_run_corpse_move(world, time_ms);
     crate::corpse::phase_sync_corpse_info(world);
@@ -16,7 +16,7 @@ pub(crate) fn phase_run_entity_thinks(world: &mut FrameWorld, tick: Tick) {
     world.stamp_think_dispatch(dispatch);
 }
 
-pub(crate) fn phase_walk_entity_thinks(world: &mut FrameWorld) {
+pub(crate) fn phase_walk_entity_thinks(world: &mut SimWorld) {
     let WalkedThinks { order, .. } = walk_thinks(world, Tick(0), 0, false);
     world.stamp_think_order_rows(order);
     world.stamp_think_dispatch(Vec::new());
@@ -36,7 +36,7 @@ struct WalkCtx<'a> {
 }
 
 fn walk_thinks(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     tick: Tick,
     time_ms: i32,
     dispatch_machines: bool,
@@ -60,7 +60,7 @@ fn walk_thinks(
     WalkedThinks { order, dispatch }
 }
 
-fn run_think(world: &mut FrameWorld, number: i32, ctx: &mut WalkCtx<'_>) {
+fn run_think(world: &mut SimWorld, number: i32, ctx: &mut WalkCtx<'_>) {
     let entered = match world.entity_kernel_mut().begin_think(number) {
         Ok(ThinkEnter::Run {
             entity,
@@ -109,7 +109,7 @@ fn run_think(world: &mut FrameWorld, number: i32, ctx: &mut WalkCtx<'_>) {
     }
 }
 
-fn think_player_corpse(world: &mut FrameWorld, entity: crate::EntityRef) {
+fn think_player_corpse(world: &mut SimWorld, entity: crate::EntityRef) {
     let number = entity.number();
     let entnums = world.corpses().entnums();
     if !entity_iw4::corpse_info::entnum_matched(&entnums, number) {
@@ -122,7 +122,7 @@ fn think_player_corpse(world: &mut FrameWorld, entity: crate::EntityRef) {
     think_scheduled_or_refuse(world, entity);
 }
 
-fn think_scheduled_or_refuse(world: &mut FrameWorld, entity: crate::EntityRef) {
+fn think_scheduled_or_refuse(world: &mut SimWorld, entity: crate::EntityRef) {
     let due = world
         .entity_kernel_mut()
         .take_due_think(entity)
@@ -132,7 +132,7 @@ fn think_scheduled_or_refuse(world: &mut FrameWorld, entity: crate::EntityRef) {
     }
 }
 
-fn think_script_mover(world: &mut FrameWorld, tick: Tick, entity: crate::EntityRef) {
+fn think_script_mover(world: &mut SimWorld, tick: Tick, entity: crate::EntityRef) {
     let time_ms = crate::corpse::level_time_ms(tick);
     let Ok(view) = world.entity_kernel().resolve(entity) else {
         return;
@@ -151,7 +151,7 @@ fn think_script_mover(world: &mut FrameWorld, tick: Tick, entity: crate::EntityR
     }
 }
 
-fn think_parent_link(world: &mut FrameWorld, time_ms: i32, entity: crate::EntityRef) {
+fn think_parent_link(world: &mut SimWorld, time_ms: i32, entity: crate::EntityRef) {
     let Ok(view) = world.entity_kernel().resolve(entity) else {
         return;
     };
@@ -180,7 +180,7 @@ fn think_parent_link(world: &mut FrameWorld, time_ms: i32, entity: crate::Entity
 }
 
 fn parent_world_pose(
-    world: &FrameWorld,
+    world: &SimWorld,
     parent: crate::EntityRef,
     time_ms: i32,
 ) -> Option<([f32; 3], [f32; 3])> {
@@ -208,7 +208,7 @@ fn parent_world_pose(
 }
 
 fn apply_parent_link_pose(
-    world: &mut FrameWorld,
+    world: &mut SimWorld,
     number: i32,
     kind: EntityRunKind,
     origin: [f32; 3],

@@ -66,10 +66,6 @@ impl<'a> MsbBits<'a> {
     pub fn count_ones(&self) -> u32 {
         self.words.iter().map(|w| w.count_ones()).sum()
     }
-
-    pub fn iter_set(&self, bit_count: usize) -> MsbBitIter<'_> {
-        msb_iter(self.words, bit_count)
-    }
 }
 
 #[inline]

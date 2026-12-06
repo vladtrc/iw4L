@@ -240,7 +240,7 @@ pub(crate) fn prepare_fx_model_geometry(
         );
         return plan.into();
     };
-    let atlas = super::model_lighting_atlas::WorldModelLightingAtlas::wrap(render_scene::model_lighting_atlas::WorldModelLightingAtlasValue { image, dims });
+    let atlas = super::WorldModelLightingAtlas { image, dims };
     let (mut prepared, mut refused, mut lods_prepared, mut lods_refused) = (0u32, 0u32, 0u32, 0u32);
     for index in 0..models.len() {
         let Some(entry) = models.get_at(index) else {

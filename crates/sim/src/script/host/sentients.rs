@@ -3,7 +3,8 @@ use super::{
     entities::EntityKind,
     natives::engine::entity_id,
 };
-use crate::script::{Namespace, NativeRegistry, RoundScript, Value};
+use crate::script::host::registry::{engine_fns, entity_methods};
+use crate::script::{NativeRegistry, RoundScript, Value};
 
 pub(crate) mod nearest;
 
@@ -250,44 +251,40 @@ impl ThreatGroups {
 }
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
-    registry.register(Namespace::Function, "setignoremegroup", |world, _, args| {
-        if args.len() != 2 {
-            return Err("setignoremegroup expects the ignored and observing group names".into());
-        }
-        let ignored = string(args, 0)?;
-        let observing = string(args, 1)?;
-        let groups = &mut world.round_script.threat_groups;
-        let key = (groups.require(&ignored)?, groups.require(&observing)?);
-        groups.biases.insert(key, IGNORE_GROUP_BIAS);
-        Ok(Value::Undefined)
-    });
-    registry.register(Namespace::Function, "getthreatbias", |world, _, args| {
-        if args.len() != 2 {
-            return Err("getthreatbias expects two group names".into());
-        }
-        let from = string(args, 0)?;
-        let to = string(args, 1)?;
-        let groups = &world.round_script.threat_groups;
-        Ok(Value::Int(
-            groups.bias(groups.require(&from)?, groups.require(&to)?),
-        ))
-    });
-    registry.register(Namespace::Function, "setthreatbias", |world, _, args| {
-        if args.len() != 3 {
-            return Err("setthreatbias expects two group names and an integer bias".into());
-        }
-        let from = string(args, 0)?;
-        let to = string(args, 1)?;
-        let bias = int(args, 2)?;
-        let groups = &mut world.round_script.threat_groups;
-        let key = (groups.require(&from)?, groups.require(&to)?);
-        groups.biases.insert(key, bias);
-        Ok(Value::Undefined)
-    });
-    registry.register(
-        Namespace::Function,
-        "setthreatbiasagainstall",
-        |world, _, args| {
+    engine_fns!(registry, result;
+        "setignoremegroup" set => |world, args| {
+            if args.len() != 2 {
+                return Err("setignoremegroup expects the ignored and observing group names".into());
+            }
+            let ignored = string(args, 0)?;
+            let observing = string(args, 1)?;
+            let groups = &mut world.round_script.threat_groups;
+            let key = (groups.require(&ignored)?, groups.require(&observing)?);
+            groups.biases.insert(key, IGNORE_GROUP_BIAS);
+        },
+        "getthreatbias" => |world, args| {
+            if args.len() != 2 {
+                return Err("getthreatbias expects two group names".into());
+            }
+            let from = string(args, 0)?;
+            let to = string(args, 1)?;
+            let groups = &world.round_script.threat_groups;
+            Ok(Value::Int(
+                groups.bias(groups.require(&from)?, groups.require(&to)?),
+            ))
+        },
+        "setthreatbias" set => |world, args| {
+            if args.len() != 3 {
+                return Err("setthreatbias expects two group names and an integer bias".into());
+            }
+            let from = string(args, 0)?;
+            let to = string(args, 1)?;
+            let bias = int(args, 2)?;
+            let groups = &mut world.round_script.threat_groups;
+            let key = (groups.require(&from)?, groups.require(&to)?);
+            groups.biases.insert(key, bias);
+        },
+        "setthreatbiasagainstall" set => |world, args| {
             if args.len() != 2 {
                 return Err(
                     "setthreatbiasagainstall expects a group name and an integer bias".into(),
@@ -298,26 +295,24 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             let groups = &mut world.round_script.threat_groups;
             let from = groups.require(&from)?;
             groups.set_all(from, bias);
-            Ok(Value::Undefined)
         },
     );
-    registry.register(Namespace::Method, "isindoor", |world, receiver, _| {
-        let id = entity_id(world, receiver)?;
-        if !world.round_script.sentients.contains_key(&id) {
-            return Err("entity is not a sentient".into());
-        }
-        let origin = super::natives::engine::origin_of(world, receiver)?;
-        let node = super::actors::navigation::nearest(world, id, origin);
-        let runtime = &world.round_script;
-        Ok(Value::Int(i32::from(
-            node.and_then(|node| runtime.path_nodes.at(node))
-                .is_some_and(|node| node.spawnflags & 0x2000 != 0),
-        )))
-    });
-    registry.register(
-        Namespace::Function,
-        "createthreatbiasgroup",
-        |world, _, args| {
+    entity_methods!(registry, result;
+        "isindoor" => |world, receiver, _| @[id = entity_id] {
+            if !world.round_script.sentients.contains_key(&id) {
+                return Err("entity is not a sentient".into());
+            }
+            let origin = super::natives::engine::origin_of(world, receiver)?;
+            let node = super::actors::navigation::nearest(world, id, origin);
+            let runtime = &world.round_script;
+            Ok(Value::Int(i32::from(
+                node.and_then(|node| runtime.path_nodes.at(node))
+                    .is_some_and(|node| node.spawnflags & 0x2000 != 0),
+            )))
+        },
+    );
+    engine_fns!(registry, result;
+        "createthreatbiasgroup" set => |world, args| {
             if args.len() != 1 {
                 return Err("createthreatbiasgroup expects one name".into());
             }
@@ -325,13 +320,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             world
                 .round_script.threat_groups
                 .create(name);
-            Ok(Value::Undefined)
         },
-    );
-    registry.register(
-        Namespace::Function,
-        "threatbiasgroupexists",
-        |world, _, args| {
+        "threatbiasgroupexists" => |world, args| {
             if args.len() != 1 {
                 return Err("threatbiasgroupexists expects one name".into());
             }
@@ -344,11 +334,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             )))
         },
     );
-    registry.register(
-        Namespace::Method,
-        "setthreatbiasgroup",
-        |world, receiver, args| {
-            let id = entity_id(world, receiver)?;
+    entity_methods!(registry, result;
+        "setthreatbiasgroup" set => |world, receiver, args| @[id = entity_id] {
             let runtime = &mut world.round_script;
             if !runtime.sentients.contains_key(&id) {
                 return Err("entity is not a sentient".into());
@@ -363,14 +350,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 0
             };
             runtime.sentients.get_mut(&id).unwrap().threat_group = group;
-            Ok(Value::Undefined)
         },
-    );
-    registry.register(
-        Namespace::Method,
-        "getthreatbiasgroup",
-        |world, receiver, _| {
-            let id = entity_id(world, receiver)?;
+        "getthreatbiasgroup" => |world, receiver, _| @[id = entity_id] {
             let runtime = &world.round_script;
             let sentient = runtime
                 .sentients
@@ -380,53 +361,50 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 runtime.threat_groups.name(sentient.threat_group),
             ))
         },
+        "isbadguy" => |world, receiver, _| @[id = entity_id] {
+            let runtime = &world.round_script;
+            let sentient = runtime
+                .sentients
+                .get(&id)
+                .ok_or("entity is not a sentient")?;
+            Ok(Value::Int(i32::from((1 << sentient.team) & 0x0a != 0)))
+        },
     );
-
-    registry.register(Namespace::Method, "isbadguy", |world, receiver, _| {
-        let id = entity_id(world, receiver)?;
-        let runtime = &world.round_script;
-        let sentient = runtime
-            .sentients
-            .get(&id)
-            .ok_or("entity is not a sentient")?;
-        Ok(Value::Int(i32::from((1 << sentient.team) & 0x0a != 0)))
-    });
-    registry.register(Namespace::Function, "isenemyteam", |_, _, args| {
-        if args.len() != 2 {
-            return Err("isenemyteam expects two team strings".into());
-        }
-        let (Value::String(first), Value::String(second)) = (&args[0], &args[1]) else {
-            return Err("teams must be strings".into());
-        };
-        if &**first == "dead" || &**second == "dead" {
-            return Ok(Value::Int(0));
-        }
-        let a = super::spawners::team(first)?;
-        let b = super::spawners::team(second)?;
-        let masks = [0, 0x0c, 0x0a, 0x06, 0, 0];
-        Ok(Value::Int(i32::from(masks[a as usize] & (1 << b) != 0)))
-    });
-    registry.register(Namespace::Function, "isai", |world, _, args| {
-        let value = arg(args, 0)?;
-        let runtime = &world.round_script;
-        Ok(Value::Int(i32::from(runtime.entity(value).is_some_and(
-            |(id, e)| {
-                runtime.live(&id) && e.kind == EntityKind::Actor && runtime.actors.contains_key(&id)
-            },
-        ))))
-    });
-    registry.register(Namespace::Function, "issentient", |world, _, args| {
-        let value = arg(args, 0)?;
-        let runtime = &world.round_script;
-        Ok(Value::Int(i32::from(runtime.entity(value).is_some_and(
-            |(id, _)| runtime.live(&id) && runtime.sentients.contains_key(&id),
-        ))))
-    });
-    registry.register(
-        Namespace::Method,
-        "makeentitysentient",
-        |world, receiver, args| {
-            let id = entity_id(world, receiver)?;
+    engine_fns!(registry, result;
+        "isenemyteam" => |_, args| {
+            if args.len() != 2 {
+                return Err("isenemyteam expects two team strings".into());
+            }
+            let (Value::String(first), Value::String(second)) = (&args[0], &args[1]) else {
+                return Err("teams must be strings".into());
+            };
+            if &**first == "dead" || &**second == "dead" {
+                return Ok(Value::Int(0));
+            }
+            let a = super::spawners::team(first)?;
+            let b = super::spawners::team(second)?;
+            let masks = [0, 0x0c, 0x0a, 0x06, 0, 0];
+            Ok(Value::Int(i32::from(masks[a as usize] & (1 << b) != 0)))
+        },
+        "isai" => |world, args| {
+            let value = arg(args, 0)?;
+            let runtime = &world.round_script;
+            Ok(Value::Int(i32::from(runtime.entity(value).is_some_and(
+                |(id, e)| {
+                    runtime.live(&id) && e.kind == EntityKind::Actor && runtime.actors.contains_key(&id)
+                },
+            ))))
+        },
+        "issentient" => |world, args| {
+            let value = arg(args, 0)?;
+            let runtime = &world.round_script;
+            Ok(Value::Int(i32::from(runtime.entity(value).is_some_and(
+                |(id, _)| runtime.live(&id) && runtime.sentients.contains_key(&id),
+            ))))
+        },
+    );
+    entity_methods!(registry, result;
+        "makeentitysentient" => |world, receiver, args| @[id = entity_id] {
             if protected(&world.round_script, id) {
                 return Err("cannot use makeentitysentient on a player or actor".into());
             }
@@ -448,12 +426,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             )?;
             Ok(Value::Int(1))
         },
-    );
-    registry.register(
-        Namespace::Method,
-        "freeentitysentient",
-        |world, receiver, _| {
-            let id = entity_id(world, receiver)?;
+        "freeentitysentient" set => |world, receiver, _| @[id = entity_id] {
             if protected(&world.round_script, id) {
                 return Err("do not use freeentitysentient on players or actors".into());
             }
@@ -461,7 +434,6 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             super::actors::suppression::dissociate(runtime, id);
             super::actors::targeting::dissociate(runtime, id);
             runtime.sentients.remove(&id);
-            Ok(Value::Undefined)
         },
     );
 }

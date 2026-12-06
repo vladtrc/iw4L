@@ -1,6 +1,5 @@
 use super::*;
 use crate::EntityBodyBounds;
-use crate::frame::FrameWorld;
 
 const PLAYER_FLOOR_MASK: u32 = 0x810011;
 const ACTOR_FLOOR_MASK: u32 = 0x820015;
@@ -20,8 +19,7 @@ pub(crate) fn floor_position(
         return Err("floor origin must be finite".into());
     }
     let (height, mask) = if let Some(client) = client {
-        let frame = FrameWorld::from_world(world);
-        let ps = frame
+        let ps = world
             .player(crate::ClientId(client))
             .ok_or("sentient player has no physical state")?;
         let height = if ps.pm_flags & 1 != 0 {
@@ -72,18 +70,17 @@ pub(crate) fn initialize_physics(world: &mut World, id: u64) -> Result<(), Strin
     };
     let origin = floor_position(world, origin, None)?.unwrap_or(origin);
     let presence = super::super::presence::spawn_presence(world, origin)?;
-    let mut frame = FrameWorld::from_world(world);
-    let number = frame
+    let number = world
         .gentity_number(presence)
         .ok_or("actor presence has no entity number")?;
-    let mover = frame
+    let mover = world
         .script_mover_mut_by_number(number)
         .ok_or("actor presence is missing")?;
     mover.body = Some(ACTOR_BOUNDS);
     mover.box_mid = ACTOR_BOUNDS.midpoint;
     mover.box_half = ACTOR_BOUNDS.half_size;
     mover.state.apos_tr_base = angles;
-    frame.insert_collision_owner(crate::entity_body::owner_pose(
+    world.insert_collision_owner(crate::entity_body::owner_pose(
         presence,
         ACTOR_BOUNDS,
         origin,
@@ -112,7 +109,8 @@ pub(crate) fn initialize_physics(world: &mut World, id: u64) -> Result<(), Strin
 
 pub(crate) fn initialize_pending(world: &mut World) -> Result<(), String> {
     let pending: Vec<_> = world
-        .round_script.actors
+        .round_script
+        .actors
         .iter()
         .filter(|(_, actor)| !actor.physics_initialized)
         .map(|(&id, _)| id)
@@ -139,13 +137,12 @@ pub(super) fn register(registry: &mut NativeRegistry) {
             }
             let origin = if args.is_empty() {
                 if let Some(client) = client {
-                    FrameWorld::from_world(world)
+                    world
                         .player(crate::ClientId(client))
                         .ok_or("sentient player has no physical state")?
                         .origin
                 } else {
-                    let Value::Vector(origin) = world
-                        .round_script.object_field(id, "origin")
+                    let Value::Vector(origin) = world.round_script.object_field(id, "origin")
                     else {
                         return Err("sentient origin is not a vector".into());
                     };

@@ -1,9 +1,8 @@
 use super::args::{arg, kind, string};
 use super::natives::engine::entity_id;
-use crate::bullet_collision::{BulletTraceQuery, ColliderId, TraceOutcome};
-use crate::frame::FrameWorld;
-use crate::script::{Namespace, NativeRegistry, Value};
 use crate::SimWorld as World;
+use crate::bullet_collision::{BulletTraceQuery, ColliderId, TraceOutcome};
+use crate::script::{Namespace, NativeRegistry, Value};
 
 pub(crate) fn register(registry: &mut NativeRegistry) {
     registry.register(
@@ -19,9 +18,7 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         "setvehiclelookattext",
         |world, receiver, args| {
             let id = entity_id(world, receiver)?;
-            if world.round_script.entities[&id].kind
-                != super::entities::EntityKind::Vehicle
-            {
+            if world.round_script.entities[&id].kind != super::entities::EntityKind::Vehicle {
                 return Err("receiver is not a vehicle".into());
             }
             set_text(world, id, args, true)
@@ -65,16 +62,15 @@ pub(crate) fn update(world: &mut World) {
         return;
     }
     let name_distance = world
-        .match_script.dvars
+        .match_script
+        .dvars
         .get("g_friendlynamedist")
         .and_then(|v| v.parse::<f32>().ok())
         .unwrap_or(15000.0);
-    let clients = FrameWorld::from_world(world).client_ids_sorted();
+    let clients = world.client_ids_sorted();
     for client in clients {
         let overlay = select(world, client, name_distance);
-        FrameWorld::from_world(world)
-            .client_meta_mut(client)
-            .actor_overlay = overlay;
+        world.client_meta_mut(client).actor_overlay = overlay;
     }
 }
 

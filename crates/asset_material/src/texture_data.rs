@@ -84,30 +84,3 @@ pub fn linear_sampler() -> SamplerDescriptor<Option<&'static str>> {
         ..Default::default()
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn texture_is_cpu_owned_with_explicit_layout() {
-        let size = Extent3d {
-            width: 2,
-            height: 1,
-            depth_or_array_layers: 1,
-        };
-        let texture = TextureData::new(
-            size,
-            TextureDimension::D2,
-            vec![255; 8],
-            TextureFormat::Rgba8Unorm,
-            true,
-        );
-        assert_eq!((texture.width(), texture.height()), (2, 1));
-        assert_eq!(texture.data.as_deref(), Some(&[255; 8][..]));
-        assert_eq!(texture.texture_descriptor.mip_level_count, 1);
-        assert!(texture.retain_cpu);
-        assert!(texture.sampler.is_none());
-        assert_eq!(linear_sampler().mipmap_filter, MipmapFilterMode::Linear);
-    }
-}

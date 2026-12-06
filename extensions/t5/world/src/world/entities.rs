@@ -66,7 +66,7 @@ pub fn map_ents_entity_string_t5<'a>(s: &'a ext_t5_fastfile::ZoneStream<'_>) -> 
 
 fn entity_string_t5<'a>(s: &'a ext_t5_fastfile::ZoneStream<'_>) -> Option<&'a str> {
     let map_ents = s.map_ents()?;
-    let ptr = map_ents.entity_string?;
-    let bytes = s.slice_at(ptr, 0, map_ents.entity_chars).ok()?;
-    core::str::from_utf8(bytes).ok()
+    read_native_entity_string(map_ents.entity_string, map_ents.entity_chars, |p, len| {
+        s.slice_at(p, 0, len).ok()
+    })
 }

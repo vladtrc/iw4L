@@ -46,19 +46,6 @@ pub enum AdsOverlayMaterialSlot {
     OverlayMaterialEmpLowRes,
 }
 
-impl AdsOverlayMaterialSlot {
-    #[must_use]
-    pub fn material_handle(self, weap: &WeaponAdsOverlayFacts) -> u32 {
-        match self {
-            Self::None => 0,
-            Self::OverlayMaterial => weap.overlay_material,
-            Self::OverlayMaterialLowRes => weap.overlay_material_low_res,
-            Self::OverlayMaterialEmp => weap.overlay_material_emp,
-            Self::OverlayMaterialEmpLowRes => weap.overlay_material_emp_low_res,
-        }
-    }
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ReticleZoom {
     pub active: bool,

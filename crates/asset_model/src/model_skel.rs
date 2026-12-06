@@ -28,31 +28,6 @@ pub fn lod_surface_range(span: [(u16, u16); 4], total: usize, lod: u8) -> core::
     start..end
 }
 
-pub fn xmodel_lod_for_dist(num_lods: u8, lod_dist: [f32; 4], dist: f32) -> Option<u8> {
-    if num_lods == 0 {
-        return Some(0);
-    }
-    let n = usize::from(num_lods).min(4);
-    for (lod, lod_dist_entry) in lod_dist[..n].iter().enumerate() {
-        let d = *lod_dist_entry;
-        if d == 0.0 || d > dist {
-            return Some(lod as u8);
-        }
-    }
-    None
-}
-
-pub fn has_lod_for_dist(submodels: impl IntoIterator<Item = (u8, [f32; 4])>, dist: f32) -> bool {
-    let mut saw = false;
-    for (num_lods, lod_dist) in submodels {
-        saw = true;
-        if xmodel_lod_for_dist(num_lods, lod_dist, dist).is_some() {
-            return true;
-        }
-    }
-    !saw
-}
-
 #[derive(Clone, Debug)]
 pub struct ModelSkel {
     pub name: String,
@@ -197,22 +172,6 @@ impl ModelSkel {
     pub fn surfaces_for_lod(&self, lod: u8) -> core::ops::Range<usize> {
         lod_surface_range(self.lod_surf_span, self.surface_vertex_ranges.len(), lod)
     }
-
-    #[must_use]
-    pub fn posed_bounds_part_bits(&self, lod: u8) -> [u32; 6] {
-        if let Some(rows) = self.lod_part_bits {
-            return rows[usize::from(lod).min(3)];
-        }
-        let mut local = [0u32; 6];
-        for surf in self.surfaces_for_lod(lod) {
-            if let Some(bits) = self.surface_part_bits.get(surf) {
-                for (dst, src) in local.iter_mut().zip(bits.iter()) {
-                    *dst |= *src;
-                }
-            }
-        }
-        local
-    }
 }
 
 pub type FpvSkel = ModelSkel;
@@ -291,13 +250,6 @@ impl VertSkin {
 pub struct BoneBind {
     pub quat: [f32; 4],
     pub trans: [f32; 3],
-}
-
-impl BoneBind {
-    pub fn to_mat4(self) -> glam::Mat4 {
-        let q = Quat::from_xyzw(self.quat[0], self.quat[1], self.quat[2], self.quat[3]);
-        glam::Mat4::from_rotation_translation(q, Vec3::from_array(self.trans))
-    }
 }
 
 impl From<BoneBind> for TagViewBind {

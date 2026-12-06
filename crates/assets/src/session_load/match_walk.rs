@@ -6,7 +6,7 @@ pub async fn load_prepared_match(
     zone_ff: Result<PathBuf, String>,
     common_mp: Result<PathBuf, String>,
     progress: LoadProgress,
-    families: runtime_contracts::AssetFamilies,
+    families: frame::AssetFamilies,
 ) -> MatchLoadOutcome {
     load_prepared_match_with_atlas(
         zone_ff,
@@ -25,7 +25,7 @@ pub async fn load_prepared_match_with_atlas(
     zone_ff: Result<PathBuf, String>,
     common_mp: Result<PathBuf, String>,
     progress: LoadProgress,
-    families: runtime_contracts::AssetFamilies,
+    families: frame::AssetFamilies,
     atlas: atlas_worlds::AtlasLoad,
     expected_profile: Option<asset_core::RuntimeProfile>,
 ) -> MatchLoadOutcome {
@@ -442,11 +442,14 @@ pub async fn load_prepared_match_with_atlas(
     weapons.resolve_sz_xanim_edges(&xanims);
     let weapon_clip_indices = weapons.bound_weapon_xanim_indices();
     let clip_prewarm_started = std::time::Instant::now();
-    let failed_weapon_clips: Vec<_> = weapon_clip_indices
-        .iter()
-        .copied()
-        .filter(|&index| xanims.clip_at(index).is_none())
-        .collect();
+    let failed_weapon_clips: Vec<_> = load_pool().install(|| {
+        use rayon::prelude::*;
+        weapon_clip_indices
+            .par_iter()
+            .copied()
+            .filter(|&index| xanims.clip_at(index).is_none())
+            .collect()
+    });
     report.push(format!(
         "weapon XAnim CPU prewarm: linked={} decoded={} failed={} elapsed_ms={:.1}",
         weapon_clip_indices.len(),
@@ -544,7 +547,7 @@ pub async fn load_prepared_match_with_atlas(
         family,
         materials,
         mut scene,
-    } in material_donors
+    } in material_donors.iter().cloned()
     {
         let linked = global.absorb_asset_population_host_materials_win(materials);
         material_donor_linked += linked.len();
@@ -676,13 +679,14 @@ pub async fn load_prepared_match_with_atlas(
             .started()
             .finished()
             .joined();
-        merge_image_batch(
-            &mut global,
-            kept.label,
-            kept.batch.share(),
-            job,
-            &mut report,
-        );
+        merge_image_batch(&mut global, kept.label, kept.share(), job, &mut report);
+    }
+    if let Some(held) = &common_images {
+        common
+            .retained
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .apply_uploaded(&held.plan, &mut global);
     }
     if let Some(held) = common_images
         && let Some(pending) = held.prune_then_enqueue(&mut global, &progress, &mut report)
@@ -937,7 +941,7 @@ pub async fn load_prepared_match_with_atlas(
     } else {
         report.push("impactfx handoff: missing — combat play_oriented will miss cells".into());
     }
-    for table in &world.family_impact_fx {
+    for table in world.family_impact_fx.iter() {
         report.push(format!(
             "impactfx family table: {:?}:`{}` rows={}",
             table.namespace,

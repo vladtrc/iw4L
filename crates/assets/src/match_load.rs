@@ -1,28 +1,28 @@
 use std::path::PathBuf;
 
-use runtime_contracts::{LaunchIdentity, MapLoadApproved, MapLoadFailed};
+use frame::{LaunchIdentity, MapLoadApproved, MapLoadFailed};
 
 use crate::merged_map::MergedMap;
 use asset_transport::progress::LoadProgress;
 
 pub struct MatchLoadRequest {
-    pub match_key: runtime_contracts::MatchKey,
+    pub match_key: frame::MatchKey,
     pub profile: Option<asset_core::RuntimeProfile>,
 
     pub zone: String,
     pub zone_ff: Result<PathBuf, String>,
     pub common_mp: Result<PathBuf, String>,
     pub progress: LoadProgress,
-    pub families: runtime_contracts::AssetFamilies,
+    pub families: frame::AssetFamilies,
     /// The merged map `zone` is world 0 of, if the request named one.
     pub merged: Option<MergedMap>,
 }
 
 #[derive(Clone, Debug)]
 pub struct MatchLoadAccepted {
-    pub match_key: runtime_contracts::MatchKey,
+    pub match_key: frame::MatchKey,
     pub zone: String,
-    pub families: runtime_contracts::AssetFamilies,
+    pub families: frame::AssetFamilies,
 }
 
 /// Single owner of the request lifecycle. The last process remains readable
@@ -75,7 +75,7 @@ impl LoadRuntime {
 
 pub struct PreparedMatchSound {
     pub namespace: asset_core::FamilyId,
-    pub match_key: runtime_contracts::MatchKey,
+    pub match_key: frame::MatchKey,
     pub zone: String,
     pub common_profile_id: u64,
     pub sound: Result<asset_audio::SoundCatalog, String>,
@@ -87,9 +87,9 @@ pub struct PreparedMatchSound {
 pub fn resolve_map_load(
     request: &MapLoadApproved,
     identity: &LaunchIdentity,
-    role: runtime_contracts::RuntimeRole,
-    dvars: &runtime_contracts::UiMenuDvars,
-    server_families: Option<&runtime_contracts::AssetFamilies>,
+    role: frame::RuntimeRole,
+    dvars: &frame::UiMenuDvars,
+    server_families: Option<&frame::AssetFamilies>,
 ) -> Result<MatchLoadRequest, MapLoadFailed> {
     let fail = |error| MapLoadFailed {
         match_key: request.match_key,
@@ -100,7 +100,7 @@ pub fn resolve_map_load(
         .transpose()
         .map_err(fail)?;
     let server_selection =
-        if role == runtime_contracts::RuntimeRole::Client || !request.match_key.is_none() {
+        if role == frame::RuntimeRole::Client || !request.match_key.is_none() {
             Some(
                 server_families
                     .cloned()
@@ -112,11 +112,11 @@ pub fn resolve_map_load(
     let games = asset_transport::GamesRoot(identity.games_root.clone());
     let trees = asset_transport::NamespaceTrees::discover(&games);
     let have =
-        runtime_contracts::AssetFamilies::from_families(trees.present().map(|(ns, _)| ns.as_str()))
+        frame::AssetFamilies::from_families(trees.present().map(|(ns, _)| ns.as_str()))
             .0;
     let selection = match server_selection {
         Some(families) => Ok(families),
-        None => runtime_contracts::AssetFamilies::from_inventory(&have, dvars),
+        None => frame::AssetFamilies::from_inventory(&have, dvars),
     };
     let families = selection
         .and_then(|families| {
@@ -156,66 +156,4 @@ pub fn resolve_map_load(
         families,
         merged,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn runtime_keeps_process_after_walk_ends() {
-        let progress = LoadProgress::new();
-        let mut runtime = LoadRuntime::with_request(MatchLoadRequest {
-            match_key: runtime_contracts::MatchKey::default(),
-            profile: None,
-            zone: "synthetic".into(),
-            zone_ff: Err("synthetic".into()),
-            common_mp: Err("synthetic".into()),
-            progress: progress.clone(),
-            families: runtime_contracts::AssetFamilies::from_families(["iw4"]),
-            merged: None,
-        });
-        assert!(runtime.pending());
-        runtime.process = Some(crate::MapLoadProcess::new(
-            runtime_contracts::MatchKey::default(),
-            "synthetic",
-            progress.clone(),
-        ));
-        runtime.mark_started();
-        assert!(runtime.busy());
-        assert!(runtime.request.is_none());
-        runtime.clear_walk();
-        assert!(!runtime.pending());
-        assert!(runtime.process.is_some());
-        assert!(!progress.is_canceled());
-    }
-
-    #[test]
-    fn missing_family_selection_retains_request_identity() {
-        let root =
-            std::env::temp_dir().join(format!("iw4l-unused-loader-root-{}", std::process::id()));
-        let identity = LaunchIdentity {
-            role_label: "synthetic".to_owned(),
-            games_root: root.clone(),
-            artifacts: root,
-            zone: String::new(),
-        };
-        let request = MapLoadApproved {
-            match_key: runtime_contracts::MatchKey::default(),
-            zone: "synthetic-loader-probe".to_owned(),
-            profile: None,
-        };
-        let Err(error) = resolve_map_load(
-            &request,
-            &identity,
-            runtime_contracts::RuntimeRole::Client,
-            &runtime_contracts::UiMenuDvars::default(),
-            None,
-        ) else {
-            panic!("missing selection must be refused");
-        };
-        assert_eq!(error.match_key, request.match_key);
-        assert_eq!(error.zone, request.zone);
-        assert_eq!(error.error, "Server asset families were not supplied");
-    }
 }

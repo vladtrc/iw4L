@@ -199,16 +199,6 @@ impl RetainedModelCapability {
         geom_collision_models(&[(self, None)], request, world_from_model, contentmask)
     }
 
-    pub fn bounds_collision_bone(&self, world_from_model: Mat4) -> Option<CollisionBone> {
-        let (mid, half) = match self.bounds {
-            Some((mid, half)) if half.iter().any(|&h| h > 0.0) => (mid, half),
-            _ => {
-                let radius = self.radius.filter(|&r| r.is_finite() && r > 0.0)?;
-                ([0.0; 3], [radius, radius, radius])
-            }
-        };
-        collision_bone_from_local_box(0, mid, half, world_from_model)
-    }
 }
 
 pub fn collision_bone_from_local_box(

@@ -248,10 +248,6 @@ impl RenderShared {
         }
     }
 
-    pub fn render(&self, output: &mut [[f32; 2]; QUANTUM]) -> bool {
-        self.render_for(output, None)
-    }
-
     pub fn render_for(&self, output: &mut [[f32; 2]; QUANTUM], device: Option<bool>) -> bool {
         output.fill([0.0; 2]);
         if self

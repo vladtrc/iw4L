@@ -1,5 +1,5 @@
 use frame::{
-    AppScreen, ClassSelectHandoff, FrameState, MapLoadApproved, MatchKey, RuntimeRole,
+    AppScreen, ClassSelectHandoff, FrameState, MatchKey, RuntimeRole,
     TeardownReason,
 };
 use net::{NetState, PresentedSnapshot};
@@ -315,11 +315,11 @@ fn occupy_swap(
             );
             frame
                 .map_load_approved
-                .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
+                .write(frame::MapLoadApproved {
                     match_key: match_key_for_swap(bridge),
                     zone: zone.clone(),
                     profile: *profile,
-                }));
+                });
             pending.phase = SessionSwapPhase::WaitingForInstall;
             None
         }
@@ -327,11 +327,11 @@ fn occupy_swap(
             stamp_role(frame, RuntimeRole::Replay);
             frame
                 .map_load_approved
-                .write(MapLoadApproved::wrap(frame::MapLoadApprovedValue {
+                .write(frame::MapLoadApproved {
                     match_key: match_key_for_swap(bridge),
                     zone: zone.clone(),
                     profile: None,
-                }));
+                });
             pending.phase = SessionSwapPhase::WaitingForInstall;
             None
         }
@@ -345,7 +345,7 @@ pub(crate) fn run_session_swap(
 ) {
     let failure = frame
         .map_load_failed
-        .read(&mut session.map_load_failed_cursor)
+        .drain(..)
         .last()
         .filter(|_| session.session_swap_request.can_install())
         .map(|fact| (fact.zone.clone(), fact.error.clone()));
@@ -435,10 +435,10 @@ pub(crate) fn run_session_swap(
     }
 }
 
-pub(crate) fn run_exit_level(frame: &FrameState, session: &mut crate::SessionState) {
+pub(crate) fn run_exit_level(frame: &mut FrameState, session: &mut crate::SessionState) {
     if frame
         .exit_level_called
-        .read(&mut session.exit_level_cursor)
+        .drain(..)
         .next()
         .is_none()
     {

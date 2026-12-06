@@ -419,10 +419,6 @@ impl WeaponCombatFacts {
         }
     }
 
-    pub fn test_fixture(_reason: &'static str, facts: Self) -> Self {
-        facts
-    }
-
     pub fn try_from_captured(input: CapturedCombatInput) -> Result<Self, MissingCombatFacts> {
         if input.fire_time_ms <= 0
             && input.raise_time_ms <= 0
@@ -583,10 +579,6 @@ impl WeaponCombatFacts {
 
     pub fn burst_cooldown(self) -> i32 {
         self.burst_cooldown_ms
-    }
-
-    pub fn shells_per_reload_add(self) -> i32 {
-        self.reload_ammo_add
     }
 
     pub fn bullet_range(self) -> f32 {

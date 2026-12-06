@@ -10,7 +10,7 @@ use render_fx::RenderFxState;
 use render_gpu::diag::render_frame_diag::ExtractColourStats;
 use render_gpu::{
     ExtractedRenderFrameProducts, ExtractedRuntimeImageHandles, InstalledRenderWorld,
-    PublishedRenderFrame,
+    PublishedRenderFrame, SamplerTable,
 };
 use render_scene::RenderSceneState;
 
@@ -28,19 +28,16 @@ type OverlaySmodelSharesOutput = (
     Arc<Vec<(u32, u32)>>,
 );
 
-fn take_published<T>(share: Option<&Arc<Vec<T>>>) -> (Arc<Vec<T>>, u32) {
-    match share {
-        Some(rows) => (Arc::clone(rows), 1),
-        None => (Arc::new(Vec::new()), 0),
-    }
+fn take_published<T>(share: Option<&Arc<Vec<T>>>) -> Arc<Vec<T>> {
+    share.cloned().unwrap_or_default()
 }
 
 fn overlay_world_shares(plan: Option<&WorldDrawGpuPlan>) -> OverlayWorldSharesOutput {
     match plan {
         Some(plan) => (
-            take_published(plan.decoded_share.as_ref()).0,
-            take_published(plan.index_share.as_ref()).0,
-            take_published(plan.range_share.as_ref()).0,
+            take_published(plan.decoded_share.as_ref()),
+            take_published(plan.index_share.as_ref()),
+            take_published(plan.range_share.as_ref()),
         ),
         None => (
             Arc::new(Vec::new()),
@@ -53,9 +50,9 @@ fn overlay_world_shares(plan: Option<&WorldDrawGpuPlan>) -> OverlayWorldSharesOu
 fn overlay_smodel_shares(plan: Option<&SmodelGpuPlan>) -> OverlaySmodelSharesOutput {
     match plan {
         Some(plan) => (
-            take_published(plan.decoded_share.as_ref()).0,
-            take_published(plan.index_share.as_ref()).0,
-            take_published(plan.range_share.as_ref()).0,
+            take_published(plan.decoded_share.as_ref()),
+            take_published(plan.index_share.as_ref()),
+            take_published(plan.range_share.as_ref()),
         ),
         None => (
             Arc::new(Vec::new()),
@@ -67,9 +64,9 @@ fn overlay_smodel_shares(plan: Option<&SmodelGpuPlan>) -> OverlaySmodelSharesOut
 
 fn overlay_xmodel_shares(plan: &XModelDrawPlan) -> OverlaySmodelSharesOutput {
     (
-        take_published(plan.decoded_share.as_ref()).0,
-        take_published(plan.index_share.as_ref()).0,
-        take_published(plan.range_share.as_ref()).0,
+        take_published(plan.decoded_share.as_ref()),
+        take_published(plan.index_share.as_ref()),
+        take_published(plan.range_share.as_ref()),
     )
 }
 
@@ -142,7 +139,6 @@ pub struct RenderProductRuntime {
     enabled: bool,
     live: bool,
     installed: InstalledRenderWorld,
-    frame: PublishedRenderFrame,
 }
 
 impl RenderProductRuntime {
@@ -167,7 +163,7 @@ impl RenderProductRuntime {
         }
         let live = frame.in_match();
         if boundaries.live_scope || self.live != live {
-            clear_colour(&mut self.installed, &mut self.frame);
+            clear_colour(&mut self.installed, &mut render.published_render_frame);
         }
         if live {
             seal_render_frame(
@@ -175,13 +171,10 @@ impl RenderProductRuntime {
                 scene,
                 frontend,
                 fx,
-                render,
+                render.sampler_table.as_ref(),
                 &mut self.installed,
-                &mut self.frame,
+                &mut render.published_render_frame,
             );
-        }
-        if live || self.live || boundaries.live_scope {
-            render.published_render_frame = self.frame.clone();
         }
         self.live = live;
     }
@@ -192,7 +185,7 @@ fn seal_render_frame(
     scene: &RenderSceneState,
     frontend: &RenderFrontendState,
     fx_state: &RenderFxState,
-    render_state: &RenderState,
+    samplers: Option<&SamplerTable>,
     existing_world: &mut InstalledRenderWorld,
     existing_frame: &mut PublishedRenderFrame,
 ) {
@@ -207,15 +200,12 @@ fn seal_render_frame(
     let retained = &frontend.static_draw_lane;
     let world_products = frame
         .world_products
-        .as_ref()
-        .map(|products| products.value)
-        .unwrap_or(frame::WorldProductsValue(None));
+        .unwrap_or(frame::WorldProducts(None));
     let xmodel = &frontend.xmodel_draw_plan;
     let fx = &fx_state.code_mesh_plan;
     let particle_cloud = &fx_state.particle_cloud_plan;
     let mark_mesh = &fx_state.mark_mesh_plan;
     let glass_mesh = &frontend.glass_mesh_plan;
-    let samplers = render_state.sampler_table.as_ref();
     let images = frontend.runtime_image_handles.as_ref();
     let spawn_job = &frontend.gpu_submit_demand;
     let sun_def = frontend.map_sun_effects.def;
@@ -292,10 +282,10 @@ fn seal_render_frame(
             match world.as_ref() {
                 Some(plan) => match plan.exact_packed_vertices() {
                     Ok(_) => {
-                        let (verts, _) = take_published(plan.vertex_share.as_ref());
-                        let (layer, _) = take_published(plan.layer_share.as_ref());
-                        let (inds, _) = take_published(plan.index_share.as_ref());
-                        let (ranges, _) = take_published(plan.range_share.as_ref());
+                        let verts = take_published(plan.vertex_share.as_ref());
+                        let layer = take_published(plan.layer_share.as_ref());
+                        let inds = take_published(plan.index_share.as_ref());
+                        let ranges = take_published(plan.range_share.as_ref());
                         (verts, layer, inds, ranges, None)
                     }
                     Err(cause) => {
@@ -329,11 +319,11 @@ fn seal_render_frame(
         match smodel.as_ref() {
             Some(plan) => match plan.exact_packed_vertices() {
                 Ok(_) => {
-                    let (verts, _) = take_published(plan.packed_share.as_ref());
-                    let (inds, _) = take_published(plan.index_share.as_ref());
-                    let (ranges, _) = take_published(plan.range_share.as_ref());
-                    let (cached, _) = take_published(plan.cached_share.as_ref());
-                    let (vert_ranges, _) = take_published(plan.vert_range_share.as_ref());
+                    let verts = take_published(plan.packed_share.as_ref());
+                    let inds = take_published(plan.index_share.as_ref());
+                    let ranges = take_published(plan.range_share.as_ref());
+                    let cached = take_published(plan.cached_share.as_ref());
+                    let vert_ranges = take_published(plan.vert_range_share.as_ref());
                     (verts, inds, ranges, None, cached, vert_ranges)
                 }
                 Err(cause) => {
@@ -346,7 +336,7 @@ fn seal_render_frame(
     };
     let smodel_vertex_lighting = match smodel.as_ref() {
         Some(plan) if !skip_world_smodel && smodel_vertex_refusal.is_none() => {
-            take_published(plan.vertex_lighting_share.as_ref()).0
+            take_published(plan.vertex_lighting_share.as_ref())
         }
         _ => Arc::new(Vec::new()),
     };
@@ -367,24 +357,18 @@ fn seal_render_frame(
         xmodel_indices,
         xmodel_surface_ranges,
         xmodel_vertex_refusal,
-        _xmodel_arc,
-        _xmodel_i_arc,
-        _xmodel_r_arc,
     ) = match xmodel.exact_packed_vertices() {
         Ok(_) => {
-            let (verts, packed_arc) = take_published(xmodel.packed_share.as_ref());
-            let (inds, i_arc) = take_published(xmodel.index_share.as_ref());
-            let (ranges, r_arc) = take_published(xmodel.range_share.as_ref());
-            (verts, inds, ranges, None, packed_arc, i_arc, r_arc)
+            let verts = take_published(xmodel.packed_share.as_ref());
+            let inds = take_published(xmodel.index_share.as_ref());
+            let ranges = take_published(xmodel.range_share.as_ref());
+            (verts, inds, ranges, None)
         }
         Err(cause) => (
             Arc::new(Vec::new()),
             Arc::new(Vec::new()),
             Arc::new(Vec::new()),
             Some(cause),
-            0u32,
-            1u32,
-            1u32,
         ),
     };
     let xmodel_revision = xmodel.revision;
@@ -395,15 +379,12 @@ fn seal_render_frame(
         fx_surface_ranges,
         fx_vertex_refusal,
         fx_revision,
-        _fx_v_arc,
-        _fx_i_arc,
-        _fx_r_arc,
     ) = match fx.exact_packed_vertices() {
         Ok(_) => {
             let verts = Arc::clone(&fx.vertices);
             let inds = Arc::clone(&fx.indices);
-            let (ranges, r_arc) = take_published(fx.range_share.as_ref());
-            (verts, inds, ranges, None, fx.revision, 1u32, 1u32, r_arc)
+            let ranges = take_published(fx.range_share.as_ref());
+            (verts, inds, ranges, None, fx.revision)
         }
         Err(cause) => (
             Arc::new(Vec::new()),
@@ -411,9 +392,6 @@ fn seal_render_frame(
             Arc::new(Vec::new()),
             Some(cause),
             fx.revision,
-            1u32,
-            1u32,
-            1u32,
         ),
     };
     let (
@@ -422,16 +400,14 @@ fn seal_render_frame(
         particle_cloud_surface_ranges,
         particle_cloud_template,
         particle_cloud_revision,
-        _particle_r_arc,
     ) = {
-        let (ranges, r_arc) = take_published(particle_cloud.range_share.as_ref());
+        let ranges = take_published(particle_cloud.range_share.as_ref());
         (
             Arc::clone(&particle_cloud.vertices),
             Arc::clone(&particle_cloud.indices),
             ranges,
             particle_cloud.template_counts(),
             particle_cloud.revision,
-            r_arc,
         )
     };
     let (
@@ -439,14 +415,11 @@ fn seal_render_frame(
         mark_mesh_indices,
         mark_mesh_surface_ranges,
         mark_mesh_revision,
-        _mark_v_arc,
-        _mark_i_arc,
-        _mark_r_arc,
     ) = {
         let verts = Arc::clone(&mark_mesh.vertices);
         let inds = Arc::clone(&mark_mesh.indices);
-        let (ranges, r_arc) = take_published(mark_mesh.range_share.as_ref());
-        (verts, inds, ranges, mark_mesh.revision, 1u32, 1u32, r_arc)
+        let ranges = take_published(mark_mesh.range_share.as_ref());
+        (verts, inds, ranges, mark_mesh.revision)
     };
     let (
         glass_mesh_vertices,
@@ -454,15 +427,12 @@ fn seal_render_frame(
         glass_mesh_surface_ranges,
         glass_mesh_vertex_refusal,
         glass_mesh_revision,
-        _glass_v_arc,
-        _glass_i_arc,
-        _glass_r_arc,
     ) = match glass_mesh.exact_packed_vertices() {
         Ok(_) => {
             let verts = Arc::clone(&glass_mesh.vertices);
             let inds = Arc::clone(&glass_mesh.indices);
-            let (ranges, r_arc) = take_published(glass_mesh.range_share.as_ref());
-            (verts, inds, ranges, None, glass_mesh.revision, 1u32, 1u32, r_arc)
+            let ranges = take_published(glass_mesh.range_share.as_ref());
+            (verts, inds, ranges, None, glass_mesh.revision)
         }
         Err(cause) => (
             Arc::new(Vec::new()),
@@ -470,15 +440,9 @@ fn seal_render_frame(
             Arc::new(Vec::new()),
             Some(cause),
             glass_mesh.revision,
-            1u32,
-            1u32,
-            1u32,
         ),
     };
-    let image_handles = images
-        .as_ref()
-        .map(|handles| handles.0.clone())
-        .unwrap_or_else(render_gpu::RuntimeImageHandles::default);
+    let image_handles = images.cloned().unwrap_or_default();
 
     let mut exec_frame = existing_frame.exec_frame.clone();
     render_frontend::assemble::drawsurf::material_exec::refresh(
@@ -645,7 +609,7 @@ pub fn extract_image_handles(
     };
     let started = Instant::now();
     let extract_images_arc = 1;
-    let next = handles.0.clone();
+    let next = handles.clone();
     render.image_handles.handles = next;
     if let Some(slot) = slot {
         slot.stamp_extract_images(started.elapsed().as_secs_f32() * 1000.0, extract_images_arc);
@@ -767,11 +731,11 @@ pub fn extract_geometry(
     let generation = runtime.catalog.generation_id();
     let world_v = world
         .as_ref()
-        .map_or(0, |plan| plan.decoded_vertices().len());
+        .map_or(0, |plan| plan.world_vertex_count as usize);
     let world_i = world.as_ref().map_or(0, |plan| plan.indices().len());
     let smodel_v = smodel
         .as_ref()
-        .map_or(0, |plan| plan.decoded_vertices().len());
+        .map_or(0, |plan| plan.smodel_vertex_count as usize);
     let smodel_i = smodel.as_ref().map_or(0, |plan| plan.indices().len());
     let overlay_gpu_wait = spawn_job.overlay_gpu_wait;
     let skip_world_smodel = overlay_gpu_wait
@@ -788,8 +752,8 @@ pub fn extract_geometry(
             }
             return;
         }
-        let (_, _, world_ranges) = overlay_world_shares(world);
-        let (_, _, smodel_ranges) = overlay_smodel_shares(smodel);
+        let world_ranges = take_published(world.and_then(|plan| plan.range_share.as_ref()));
+        let smodel_ranges = take_published(smodel.and_then(|plan| plan.range_share.as_ref()));
         let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges) =
             overlay_xmodel_shares(xmodel);
         existing.world_surface_ranges = world_ranges;

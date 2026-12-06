@@ -11,7 +11,7 @@ use wgpu::{
     ShaderModule, ShaderModuleDescriptor, ShaderSource, VertexState,
 };
 
-use super::sm3_wgsl::{PASS_VERTEX_ENTRY, ValidatedPassWgsl};
+use super::{PASS_VERTEX_ENTRY, ValidatedPassWgsl};
 use render_material::PortId;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
@@ -67,6 +67,11 @@ pub(super) struct ExactPipelineRegistry {
     slots: Vec<SlotState>,
     by_key: HashMap<super::colour_submit::ExactColourPipelineKey, ExactPipelineSlot>,
     modules_built: usize,
+    pipeline_cache: Option<wgpu::PipelineCache>,
+    pipeline_cache_key: Option<String>,
+    pipeline_cache_dirty: bool,
+    pipeline_cache_saved_once: bool,
+    pipeline_cache_write_done: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 
     queued: HashMap<
         ModuleKey,
@@ -192,11 +197,28 @@ impl ExactPipelineRegistry {
             return;
         }
 
+        let gpu = device.wgpu_device();
+        if self.pipeline_cache.is_none() && gpu.features().contains(wgpu::Features::PIPELINE_CACHE)
+        {
+            let key = "exact_v1".to_owned();
+            let bytes = asset_transport::cache_get("vk_pipeline_cache", &key);
+            // SAFETY: cache bytes are from wgpu's get_data; wgpu validates the backend header.
+            self.pipeline_cache = Some(unsafe {
+                gpu.create_pipeline_cache(&wgpu::PipelineCacheDescriptor {
+                    label: Some("iw4_exact_pipeline_cache"),
+                    data: bytes.as_deref(),
+                    fallback: true,
+                })
+            });
+            self.pipeline_cache_key = Some(key);
+        }
         for (module, (source, plans)) in self.queued.drain() {
+            let cache = self.pipeline_cache.clone();
             let device = device.wgpu_device().clone();
-            self.jobs.push(runtime_contracts::workers::spawn_load(async move {
-                build_port(&device, module, source, plans)
-            }));
+            self.jobs
+                .push(frame::workers::spawn_load(async move {
+                    build_port(&device, module, source, plans, cache.as_ref())
+                }));
         }
     }
 
@@ -210,9 +232,33 @@ impl ExactPipelineRegistry {
 
             drop(self.jobs.swap_remove(index));
             self.modules_built += 1;
+            self.pipeline_cache_dirty = true;
             for (slot, pipeline) in build.pipelines {
                 self.slots[slot.0 as usize] = SlotState::Ready(pipeline);
             }
+        }
+    }
+
+    pub fn persist_pipeline_cache(&mut self) {
+        if self.pipeline_cache_saved_once || !self.pipeline_cache_dirty {
+            return;
+        }
+        self.pipeline_cache_saved_once = true;
+        if let (Some(cache), Some(key)) = (&self.pipeline_cache, &self.pipeline_cache_key)
+            && let Some(data) = cache.get_data()
+        {
+            let key = key.clone();
+            let (done, completion) = std::sync::mpsc::channel();
+            *self
+                .pipeline_cache_write_done
+                .get_mut()
+                .expect("cache write completion") = Some(completion);
+            // Runtime persistence never waits for the filesystem. Keep only a
+            // completion receiver so shutdown can order its final cache write.
+            std::thread::spawn(move || {
+                let _ = asset_transport::cache_put("vk_pipeline_cache", &key, &data);
+                let _ = done.send(());
+            });
         }
     }
 
@@ -225,11 +271,32 @@ impl ExactPipelineRegistry {
     }
 }
 
+impl Drop for ExactPipelineRegistry {
+    fn drop(&mut self) {
+        // Do not let an older warmup snapshot overwrite the final cache.
+        if let Some(done) = self
+            .pipeline_cache_write_done
+            .get_mut()
+            .expect("cache write completion")
+            .take()
+        {
+            let _ = done.recv();
+        }
+        if self.pipeline_cache_dirty
+            && let (Some(cache), Some(key)) = (&self.pipeline_cache, &self.pipeline_cache_key)
+            && let Some(data) = cache.get_data()
+        {
+            let _ = asset_transport::cache_put("vk_pipeline_cache", key, &data);
+        }
+    }
+}
+
 fn build_port(
     device: &wgpu::Device,
     module: ModuleKey,
     source: ExactModuleSource,
     plans: Vec<(ExactPipelineSlot, ExactPipelinePlan)>,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> PortBuild {
     let label = format!(
         "iw4_exact_colour/{:016x}/{}{}",
@@ -251,7 +318,7 @@ fn build_port(
         let _alloc = diag::alloc_scope(diag::AllocTag::Pipelines);
         plans
             .into_iter()
-            .map(|(slot, plan)| (slot, build_pipeline(device, &shader, &plan)))
+            .map(|(slot, plan)| (slot, build_pipeline(device, &shader, &plan, cache)))
             .collect()
     };
     // Drop `shader` immediately: `wgpu::RenderPipeline` does not need the
@@ -265,7 +332,9 @@ fn build_port(
 /// retaining a full `naga::Module` + `ModuleInfo` (~500 KiB per module) inside
 /// every live `RenderPipeline` for the entire duration of the match.
 fn create_exact_shader_module(device: &wgpu::Device, label: &str, wgsl: &str) -> ShaderModule {
-    if device.features().contains(wgpu::Features::PASSTHROUGH_SHADERS)
+    if device
+        .features()
+        .contains(wgpu::Features::PASSTHROUGH_SHADERS)
         && let Some((words, entry_points)) = compile_wgsl_to_spirv(wgsl)
     {
         let eps: Vec<wgpu::PassthroughShaderEntryPoint<'_>> = entry_points
@@ -386,6 +455,7 @@ fn build_pipeline(
     device: &wgpu::Device,
     shader: &ShaderModule,
     plan: &ExactPipelinePlan,
+    cache: Option<&wgpu::PipelineCache>,
 ) -> wgpu::RenderPipeline {
     let mut layouts = vec![Some(&plan.constants_layout), Some(&plan.textures_layout)];
     if let Some(exit) = plan.exit_clip_layout.as_ref() {
@@ -424,6 +494,6 @@ fn build_pipeline(
         depth_stencil: Some(plan.depth_stencil.clone()),
         multisample: plan.multisample,
         multiview_mask: None,
-        cache: None,
+        cache,
     })
 }

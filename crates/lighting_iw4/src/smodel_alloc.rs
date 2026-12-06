@@ -171,22 +171,6 @@ impl<'a> SModelLightingGlob<'a> {
         self.counters.any_new_lighting
     }
 
-    #[inline]
-    pub fn owner_of_entry(&self, entry: u32) -> Option<u16> {
-        if entry >= self.counters.assigned_count {
-            return None;
-        }
-        self.smodel_index.get(entry as usize).copied()
-    }
-
-    #[inline]
-    pub fn is_dirty(&self, smodel_index: u32) -> bool {
-        let (word, mask) = smodel_lighting_bits_mask(smodel_index);
-        self.lighting_bits
-            .get(word)
-            .is_some_and(|bits| bits & mask != 0)
-    }
-
     pub fn clear_dirty_bits(&mut self) {
         let words = smodel_lighting_bits_words(self.smodel_count);
         for word in self.lighting_bits.iter_mut().take(words) {

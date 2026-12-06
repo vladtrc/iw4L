@@ -75,11 +75,6 @@ impl SceneEntSkinEntry {
     }
 
     #[must_use]
-    pub fn skinned_base(self) -> Option<u32> {
-        u32::try_from(self.tag).ok()
-    }
-
-    #[must_use]
     pub fn rigid_placements(self) -> Option<u32> {
         if self.tag < SCENE_ENT_SKIN_HIDDEN_TAG {
             u32::try_from(SCENE_ENT_SKIN_HIDDEN_TAG - self.tag).ok()
@@ -91,11 +86,6 @@ impl SceneEntSkinEntry {
     #[must_use]
     pub fn cmd_bytes(self) -> u32 {
         scene_ent_skin_cmd_bytes(self.tag)
-    }
-
-    #[must_use]
-    pub fn fills_skinned_cache(self) -> bool {
-        scene_ent_skin_cmd_fills_cache(self.tag)
     }
 }
 

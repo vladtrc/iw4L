@@ -14,18 +14,16 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             return Err("local player profile unavailable".into());
         }
         let number = int(args, 0)?;
-        Ok(Value::Int(i32::from(
-            world
-                .local_profile.intel_is_found(number),
-        )))
+        Ok(Value::Int(
+            world.local_profile.intel_is_found(number).into(),
+        ))
     });
     registry.register(Method, "setplayerintelfound", |world, receiver, args| {
         if player(world, receiver)? != 0 {
             return Err("local player profile unavailable".into());
         }
         let number = int(args, 0)?;
-        world
-            .local_profile.set_intel_found(number);
+        world.local_profile.set_intel_found(number);
         Ok(Value::Undefined)
     });
     registry.register(Method, "getplayersetting", |world, receiver, args| {
@@ -34,7 +32,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         if name.to_ascii_lowercase().starts_with("gameskill") {
             let key = format!("g_gameskill_player_{}", client + 1);
             return world
-                .match_script.dvars
+                .match_script
+                .dvars
                 .get(&key)
                 .map(|value| Value::String(value.as_str().into()))
                 .ok_or_else(|| format!("missing player setting dvar {key}"));
@@ -50,7 +49,8 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             }
             let name = string(args, 0)?;
             world
-                .local_profile.get_int(&name)
+                .local_profile
+                .get_int(&name)
                 .map(Value::Int)
                 .ok_or_else(|| format!("unknown local player profile field {name}"))
         },
@@ -66,18 +66,14 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 return Err("setlocalplayerprofiledata expects at least two arguments".into());
             }
             let name = string(args, 0)?;
-            if world
-                .local_profile.get_int(&name)
-                .is_none()
-            {
+            if world.local_profile.get_int(&name).is_none() {
                 return Err(format!("unknown local player profile field {name}"));
             }
             let value = match arg(args, 1)? {
                 Value::Int(value) => *value,
                 other => return Err(format!("parameter 2 is {}, not an int", kind(other))),
             };
-            world
-                .local_profile.set_int(&name, value);
+            world.local_profile.set_int(&name, value);
             Ok(Value::Undefined)
         },
     );

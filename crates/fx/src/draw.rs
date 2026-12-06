@@ -327,6 +327,56 @@ fn draw_effect_sprites(
     }
 }
 
+fn elem_draw_context<'a>(
+    effect: &'a crate::system::FxEffectSlot,
+    elem: &crate::elem::FxElemSlot,
+    handle: u16,
+    age: i32,
+    origin: [f32; 3],
+    cull_reach: f32,
+) -> FxDrawElemContext<'a> {
+    FxDrawElemContext {
+        def_name: effect.def_name.as_str(),
+        catalog_index: effect.catalog_index,
+        def_index: elem.def_index,
+        elem_type: elem.elem_type,
+        origin,
+        cull_reach,
+        axis: effect.axis,
+        norm_time: elem_norm_time(age, elem.life_span_msec),
+        age_msec: age,
+        life_msec: elem.life_span_msec,
+        elem_random_seed: elem.random_seed,
+        sequence: elem.sequence,
+        base_vel: elem.base_vel,
+        flags: elem.flags,
+        at_rest_fraction: elem.at_rest_fraction,
+        packed_lighting: effect.packed_lighting,
+        packed_lighting_src: effect.packed_lighting_src,
+        elem_handle: handle,
+    }
+}
+
+fn world_elem_draw_context<'a>(
+    effect: &'a crate::system::FxEffectSlot,
+    elem: &crate::elem::FxElemSlot,
+    handle: u16,
+    age: i32,
+) -> FxDrawElemContext<'a> {
+    elem_draw_context(
+        effect,
+        elem,
+        handle,
+        age,
+        elem.world_origin(&effect.frame_now(), &effect.frame_when_played()),
+        0.0,
+    )
+}
+
+fn cloud_has_size(cloud: &fx_iw4::GfxParticleCloud) -> bool {
+    cloud.placement_scale != 0.0 && cloud.size0 != 0.0
+}
+
 fn draw_one_elem(
     host: &FxSystemHost,
     effect_slot: usize,
@@ -364,6 +414,7 @@ fn draw_one_elem(
         out.skipped_null_handler = out.skipped_null_handler.saturating_add(1);
         return;
     }
+    let age = host.msec_now.wrapping_sub(elem.msec_begin);
     if !matches!(
         elem_ty,
         FxElemType::Billboard | FxElemType::Oriented | FxElemType::Tail
@@ -373,32 +424,9 @@ fn draw_one_elem(
                 Some(e) => e,
                 None => return,
             };
-            let age = host.msec_now.wrapping_sub(elem.msec_begin);
-            let norm = elem_norm_time(age, elem.life_span_msec);
-            let elem_random_seed = elem.random_seed;
-            let origin = elem.world_origin(&effect.frame_now(), &effect.frame_when_played());
-            let ctx = FxDrawElemContext {
-                def_name: effect.def_name.as_str(),
-                catalog_index: effect.catalog_index,
-                def_index: elem.def_index,
-                elem_type: elem.elem_type,
-                origin,
-                cull_reach: 0.0,
-                axis: effect.axis,
-                norm_time: norm,
-                age_msec: age,
-                life_msec: elem.life_span_msec,
-                elem_random_seed,
-                sequence: elem.sequence,
-                base_vel: elem.base_vel,
-                flags: elem.flags,
-                at_rest_fraction: elem.at_rest_fraction,
-                packed_lighting: effect.packed_lighting,
-                packed_lighting_src: effect.packed_lighting_src,
-                elem_handle: handle,
-            };
+            let ctx = world_elem_draw_context(effect, elem, handle, age);
             match resolver.cloud(ctx) {
-                Some(inst) if inst.cloud.placement_scale != 0.0 && inst.cloud.size0 != 0.0 => {
+                Some(inst) if cloud_has_size(&inst.cloud) => {
                     out.clouds.push(inst);
                 }
                 _ => {
@@ -415,7 +443,6 @@ fn draw_one_elem(
                     Some(e) => e,
                     None => return,
                 };
-                let age = host.msec_now.wrapping_sub(elem.msec_begin);
                 let norm = elem_norm_time(age, elem.life_span_msec);
                 let seed = elem.random_seed;
                 let Some(size1) = resolver.spark_size1(FxSparkDrawQuery {
@@ -460,39 +487,16 @@ fn draw_one_elem(
                     Some(e) => e,
                     None => return,
                 };
-                let age = host.msec_now.wrapping_sub(elem.msec_begin);
-                let norm = elem_norm_time(age, elem.life_span_msec);
-                let elem_random_seed = elem.random_seed;
                 let Some((origin, cull_reach)) =
                     crate::spark_fountain::spark_fountain_reach(host, elem.spark_cloud_handle, age)
                 else {
                     out.skipped_spark_fountain = out.skipped_spark_fountain.saturating_add(1);
                     return;
                 };
-                let ctx = FxDrawElemContext {
-                    def_name: effect.def_name.as_str(),
-                    catalog_index: effect.catalog_index,
-                    def_index: elem.def_index,
-                    elem_type: elem.elem_type,
-                    origin,
-                    cull_reach,
-                    axis: effect.axis,
-                    norm_time: norm,
-                    age_msec: age,
-                    life_msec: elem.life_span_msec,
-                    elem_random_seed,
-                    sequence: elem.sequence,
-                    base_vel: elem.base_vel,
-                    flags: elem.flags,
-                    at_rest_fraction: elem.at_rest_fraction,
-                    packed_lighting: effect.packed_lighting,
-                    packed_lighting_src: effect.packed_lighting_src,
-                    elem_handle: handle,
-                };
+                let ctx = elem_draw_context(effect, elem, handle, age, origin, cull_reach);
                 match resolver.cloud(ctx) {
                     Some(inst)
-                        if inst.cloud.placement_scale != 0.0
-                            && inst.cloud.size0 != 0.0
+                        if cloud_has_size(&inst.cloud)
                             && inst.cloud.flags & fx_iw4::FX_PARTICLE_CLOUD_FLAG_SPARK == 0 =>
                     {
                         let cells = crate::spark_fountain::emit_spark_fountain_custom_cells(
@@ -525,30 +529,7 @@ fn draw_one_elem(
                     Some(e) => e,
                     None => return,
                 };
-                let age = host.msec_now.wrapping_sub(elem.msec_begin);
-                let norm = elem_norm_time(age, elem.life_span_msec);
-                let elem_random_seed = elem.random_seed;
-                let origin = elem.world_origin(&effect.frame_now(), &effect.frame_when_played());
-                let ctx = FxDrawElemContext {
-                    def_name: effect.def_name.as_str(),
-                    catalog_index: effect.catalog_index,
-                    def_index: elem.def_index,
-                    elem_type: elem.elem_type,
-                    origin,
-                    cull_reach: 0.0,
-                    axis: effect.axis,
-                    norm_time: norm,
-                    age_msec: age,
-                    life_msec: elem.life_span_msec,
-                    elem_random_seed,
-                    sequence: elem.sequence,
-                    base_vel: elem.base_vel,
-                    flags: elem.flags,
-                    at_rest_fraction: elem.at_rest_fraction,
-                    packed_lighting: effect.packed_lighting,
-                    packed_lighting_src: effect.packed_lighting_src,
-                    elem_handle: handle,
-                };
+                let ctx = world_elem_draw_context(effect, elem, handle, age);
                 match resolver.model(ctx) {
                     Some(model) if model.scale != 0.0 => out.models.push(model),
                     _ => out.skipped_model = out.skipped_model.saturating_add(1),
@@ -559,30 +540,7 @@ fn draw_one_elem(
                     Some(e) => e,
                     None => return,
                 };
-                let age = host.msec_now.wrapping_sub(elem.msec_begin);
-                let norm = elem_norm_time(age, elem.life_span_msec);
-                let elem_random_seed = elem.random_seed;
-                let origin = elem.world_origin(&effect.frame_now(), &effect.frame_when_played());
-                let ctx = FxDrawElemContext {
-                    def_name: effect.def_name.as_str(),
-                    catalog_index: effect.catalog_index,
-                    def_index: elem.def_index,
-                    elem_type: elem.elem_type,
-                    origin,
-                    cull_reach: 0.0,
-                    axis: effect.axis,
-                    norm_time: norm,
-                    age_msec: age,
-                    life_msec: elem.life_span_msec,
-                    elem_random_seed,
-                    sequence: elem.sequence,
-                    base_vel: elem.base_vel,
-                    flags: elem.flags,
-                    at_rest_fraction: elem.at_rest_fraction,
-                    packed_lighting: effect.packed_lighting,
-                    packed_lighting_src: effect.packed_lighting_src,
-                    elem_handle: handle,
-                };
+                let ctx = world_elem_draw_context(effect, elem, handle, age);
                 match resolver.light(ctx) {
                     Some(inst) if inst.is_spot => out.spot_lights.push(inst),
                     Some(inst) => out.omni_lights.push(inst),
@@ -605,30 +563,7 @@ fn draw_one_elem(
         Some(e) => e,
         None => return,
     };
-    let age = host.msec_now.wrapping_sub(elem.msec_begin);
-    let norm = elem_norm_time(age, elem.life_span_msec);
-    let elem_random_seed = elem.random_seed;
-    let origin = elem.world_origin(&effect.frame_now(), &effect.frame_when_played());
-    let ctx = FxDrawElemContext {
-        def_name: effect.def_name.as_str(),
-        catalog_index: effect.catalog_index,
-        def_index: elem.def_index,
-        elem_type: elem.elem_type,
-        origin,
-        cull_reach: 0.0,
-        axis: effect.axis,
-        norm_time: norm,
-        age_msec: age,
-        life_msec: elem.life_span_msec,
-        elem_random_seed,
-        sequence: elem.sequence,
-        base_vel: elem.base_vel,
-        flags: elem.flags,
-        at_rest_fraction: elem.at_rest_fraction,
-        packed_lighting: effect.packed_lighting,
-        packed_lighting_src: effect.packed_lighting_src,
-        elem_handle: handle,
-    };
+    let ctx = world_elem_draw_context(effect, elem, handle, age);
     match resolver.sprite(ctx) {
         Some(mut sprite) => {
             let dobj = fx_iw4::bolt_dobj(effect.bolt_packed);
@@ -850,15 +785,23 @@ fn generate_trail_verts(
                 if last_norm >= 1.0 {
                     let alpha = (1.0 - last_norm) / (norm_time - last_norm);
                     let lerped = lerp_segment_state(&prev, &state, alpha);
-                    emit_segment_into(&trail_def.verts, &lerped, &mut mesh.verts);
-                    segment_count = segment_count.saturating_add(1);
+                    emit_segment_into(
+                        &trail_def.verts,
+                        &lerped,
+                        &mut mesh.verts,
+                        &mut segment_count,
+                    );
                 }
                 if sample_handle == last_elem {
                     state.color_rgba[3] = 0;
                 }
             }
-            emit_segment_into(&trail_def.verts, &state, &mut mesh.verts);
-            segment_count = segment_count.saturating_add(1);
+            emit_segment_into(
+                &trail_def.verts,
+                &state,
+                &mut mesh.verts,
+                &mut segment_count,
+            );
         }
 
         last_norm = norm_time;
@@ -915,6 +858,7 @@ fn emit_segment_into(
     verts: &[FxTrailVertex],
     state: &FxTrailSegmentDrawState,
     out: &mut Vec<FxTrailEmittedVert>,
+    segment_count: &mut u16,
 ) {
     let start = out.len();
     out.resize(
@@ -930,4 +874,5 @@ fn emit_segment_into(
         },
     );
     trail_emit_segment_verts(verts, state, &mut out[start..]);
+    *segment_count = segment_count.saturating_add(1);
 }

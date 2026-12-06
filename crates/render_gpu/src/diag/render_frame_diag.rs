@@ -1,4 +1,4 @@
-use runtime_contracts::window::WindowRuntime;
+use frame::window::WindowRuntime;
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -303,14 +303,8 @@ impl std::ops::DerefMut for SharedRenderStages {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 pub struct SharedRenderStagesSlot(pub(crate) Arc<Mutex<SharedRenderStages>>);
-
-impl Default for SharedRenderStagesSlot {
-    fn default() -> Self {
-        Self(Arc::new(Mutex::new(SharedRenderStages::default())))
-    }
-}
 
 #[derive(Debug)]
 pub struct ExtractColourStats {

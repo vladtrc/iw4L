@@ -364,11 +364,11 @@ fn present_fires(
             continue;
         }
         let frac = (now_ms - fire.birth_ms) as f32 / (fire.death_ms - fire.birth_ms).max(1) as f32;
-        let transform = LocalPose(frame::pose::LocalPoseValue {
+        let transform = frame::pose::LocalPose {
             translation: fire.pos,
             rotation: cam.rotation * Quat::from_rotation_z(fire.rot.to_radians()),
             scale: Vec3::new(2.0 * fire.size, 2.0 * fire.size, 1.0),
-        });
+        };
         if !plan.push_quad(transform, [255; 4], atlas_frame(atlas, frac)) {
             break;
         }

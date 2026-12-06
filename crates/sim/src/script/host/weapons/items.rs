@@ -1,9 +1,8 @@
 use super::super::args::int;
 use super::super::entities::EntityKind;
-use crate::frame::FrameWorld;
+use crate::SimWorld as World;
 use crate::item::{DroppedItem, ItemWeaponAmmo};
 use crate::script::Value;
-use crate::SimWorld as World;
 use playerstate_iw4::ENTITYNUM_NONE;
 
 fn draw(seed: &mut u32, min: i32, max: i32) -> i32 {
@@ -64,7 +63,8 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
         return Ok(());
     }
     let objects: Vec<_> = world
-        .round_script.entities
+        .round_script
+        .entities
         .iter()
         .filter(|(_, entity)| {
             entity.kind == EntityKind::Map && entity.classname.starts_with("weapon_")
@@ -92,12 +92,11 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
             };
             (origin, angles, flags, clipmask)
         };
-        let mut frame = FrameWorld::from_world(world);
         let mut ground = ENTITYNUM_NONE;
         if flags & 1 == 0 {
             let mut start = origin;
             let end = [origin[0], origin[1], origin[2] - 4096.0];
-            let trace = |start| frame.trace_clip(start, end, [0.0; 3], [1.0; 3], clipmask);
+            let trace = |start| world.trace_clip(start, end, [0.0; 3], [1.0; 3], clipmask);
             let mut hit = trace(start);
             if hit.startsolid != 0 {
                 start[2] -= 15.0;
@@ -121,19 +120,19 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
                 angles[2] += 90.0;
             }
         }
-        let weapon = frame
+        let weapon = world
             .weapon_index_by_script_name(&classname[7..])
             .filter(|weapon| *weapon != 0)
             .ok_or_else(|| format!("{classname}: weapon index is unavailable"))?;
-        let facts = frame
+        let facts = world
             .weapon_item_facts(weapon)
             .ok_or_else(|| format!("{classname}: native weapon item facts are unavailable"))?;
-        let mut seed = frame.anim_event_seed();
+        let mut seed = world.anim_event_seed();
         let primary = random_ammo(weapon, facts, flags, &mut seed)?;
         let alternate = if facts.alternate == 0 {
             None
         } else {
-            let alt = frame.weapon_item_facts(facts.alternate).ok_or_else(|| {
+            let alt = world.weapon_item_facts(facts.alternate).ok_or_else(|| {
                 format!("{classname}: alternate weapon item facts are unavailable")
             })?;
             if alt.ammo.shared_ammo {
@@ -142,13 +141,12 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
                 Some(random_ammo(facts.alternate, alt, flags, &mut seed)?)
             }
         };
-        frame.set_anim_event_seed(seed);
+        world.set_anim_event_seed(seed);
         prepared.push((object, origin, angles, ground, primary, alternate));
     }
     let count = prepared.len();
     for (object, origin, angles, ground, primary, alternate) in prepared {
-        let mut frame = FrameWorld::from_world(world);
-        let number = frame
+        let number = world
             .allocate_dynamic_entity(crate::gentity::EntityRunKind::Item)
             .map_err(|error| format!("map weapon item allocation: {error:?}"))?
             .number();
@@ -167,7 +165,7 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
             ENTITYNUM_NONE,
         );
         state.ground_entity_num = ground;
-        frame.push_dropped_item(DroppedItem {
+        world.push_dropped_item(DroppedItem {
             state,
             origin,
             falling: false,
@@ -180,7 +178,7 @@ pub(crate) fn initialize_map(world: &mut World) -> Result<(), String> {
             dual_wield: primary.dual_wield,
             alternate,
             hide_part_bits: crate::item::model::initial_mask(
-                &frame,
+                &world,
                 primary.weapon,
                 state.weapon_model,
             ),
@@ -202,16 +200,15 @@ pub(crate) fn drop_ammo(
     world: &mut World,
     weapon: u32,
 ) -> Result<(ItemWeaponAmmo, Option<ItemWeaponAmmo>), String> {
-    let mut frame = FrameWorld::from_world(world);
-    let facts = frame
+    let facts = world
         .weapon_item_facts(weapon)
         .ok_or("weapon item ammo facts are unavailable")?;
-    let mut seed = frame.anim_event_seed();
+    let mut seed = world.anim_event_seed();
     let primary = random_ammo(weapon, facts, 0, &mut seed)?;
     let alternate = if facts.alternate == 0 {
         None
     } else {
-        let alt = frame
+        let alt = world
             .weapon_item_facts(facts.alternate)
             .ok_or("alternate item ammo facts are unavailable")?;
         if alt.ammo.shared_ammo {
@@ -220,7 +217,7 @@ pub(crate) fn drop_ammo(
             Some(random_ammo(facts.alternate, alt, 0, &mut seed)?)
         }
     };
-    frame.set_anim_event_seed(seed);
+    world.set_anim_event_seed(seed);
     Ok((primary, alternate))
 }
 
@@ -235,8 +232,7 @@ pub(crate) fn set_ammo(world: &mut World, number: i32, args: &[Value]) -> Result
     if !(0..=1).contains(&slot) {
         return Err("weapon item ammo slot must be 0 or 1".into());
     }
-    let mut frame = FrameWorld::from_world(world);
-    let item = frame
+    let item = world
         .dropped_item_by_number(number)
         .ok_or("weapon item has been removed")?;
     let weapon = if slot == 0 {
@@ -247,12 +243,12 @@ pub(crate) fn set_ammo(world: &mut World, number: i32, args: &[Value]) -> Result
         };
         alt.weapon
     };
-    let limit = frame
+    let limit = world
         .weapon_item_facts(weapon)
         .ok_or("native item clip size unavailable")?
         .ammo
         .clip_size;
-    let item = frame.dropped_item_mut_by_number(number).unwrap();
+    let item = world.dropped_item_mut_by_number(number).unwrap();
     if slot == 0 {
         item.clip_r = clip.min(limit);
         item.stock = stock;

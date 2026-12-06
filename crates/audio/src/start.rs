@@ -88,9 +88,6 @@ impl From<crate::clip_store::ClipError> for StartFailure {
 }
 
 impl StartOutcome {
-    pub fn is_terminal_success(&self) -> bool {
-        matches!(self, Self::Submitted)
-    }
 
     pub fn allows_binding_fallback(&self) -> bool {
         matches!(

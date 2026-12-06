@@ -50,11 +50,11 @@ pub fn transform_from_iw_view(view: WorldCameraPose) -> LocalPose {
     let forward = Vec3::new(cp * cy, cp * sy, -sp);
     let right = Vec3::new(-sr * sp * cy + cr * sy, -sr * sp * sy - cr * cy, -sr * cp);
     let up = Vec3::new(cr * sp * cy + sr * sy, cr * sp * sy - sr * cy, cr * cp);
-    LocalPose(frame::pose::LocalPoseValue {
+    frame::pose::LocalPose {
         translation: Vec3::from_array(view.origin),
         rotation: Quat::from_mat3(&Mat3::from_cols(right, up, -forward)),
         ..Default::default()
-    })
+    }
 }
 
 #[derive(Clone, Copy, Debug)]

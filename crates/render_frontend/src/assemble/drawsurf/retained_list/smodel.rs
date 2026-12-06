@@ -131,16 +131,9 @@ pub(super) struct SmodelBucketEmitSource {
     pub(super) pass: SmodelDestinationPass,
 }
 
+#[derive(Default)]
 pub(super) struct SmodelBucketEmitQueues {
     rows: [Vec<SmodelBucketEmitSource>; lighting_iw4::SMODEL_BUCKET_LIST_N],
-}
-
-impl Default for SmodelBucketEmitQueues {
-    fn default() -> Self {
-        Self {
-            rows: std::array::from_fn(|_| Vec::new()),
-        }
-    }
 }
 
 #[derive(Clone, Copy, Debug)]

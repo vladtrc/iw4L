@@ -1,23 +1,19 @@
-use asset_material::TextureData;
-use asset_model::{normalize_or_up, unpack_color, unpack_unit_vec};
-use dpvs_iw4::{AabbNodeView, Bounds, CPlane, SurfRange};
+use dpvs_iw4::{Bounds, SurfRange};
 use ext_iw5_fastfile::size as sz;
 use ext_iw5_fastfile::{
     GfxImageGeometry, GfxWorldGeometry, MAX_LIGHTMAP_PAGES, ZonePtr, ZoneStream,
 };
-use glam::UVec2;
-use wgpu_types::{Extent3d, TextureDimension, TextureFormat};
+use wgpu_types::TextureFormat;
 
 use asset_material::MaterialCatalog;
+use asset_world::native_world;
 use asset_world::world_draw::{
     CameraRangeKind, CameraSurfRange, CameraSurfRanges, CapturedLightDef, DpvsWorldData,
-    OwnedPortal, SurfaceDrawFields, WorldDraw, WorldLightRegionHull, WorldLightmap,
-    WorldLightmapGap, WorldPrimaryLight, WorldReflectionProbe, WorldVertexPayload,
-    make_material_batches, primary_mask_payload, scatter_vertex_layer_type3,
+    OwnedPortal, WorldDraw, WorldLightRegionHull, WorldLightmap, WorldLightmapGap,
+    WorldPrimaryLight, WorldReflectionProbe, primary_mask_payload, scatter_vertex_layer_type3,
     secondary_page_payloads,
 };
-use asset_world::world_mesh::{WorldMeshError, WorldMeshStats};
-use asset_world::{SurfaceCastsSunShadow, world_capture_from_casters};
+use asset_world::world_mesh::WorldMeshError;
 
 fn iw4_ptr(p: ext_iw5_fastfile::Ptr) -> fastfile_iw4::Ptr {
     fastfile_iw4::Ptr {
@@ -38,149 +34,41 @@ pub fn build_iw5_world_draw(
         return Err(WorldMeshError::NoGeometry);
     };
 
-    let mut packed_vertices = Vec::with_capacity(geometry.vertex_count);
-    let mut positions = Vec::with_capacity(geometry.vertex_count);
-    let mut normals = Vec::with_capacity(geometry.vertex_count);
-    let mut tangents = Vec::with_capacity(geometry.vertex_count);
-    let mut colors = Vec::with_capacity(geometry.vertex_count);
-    let mut texture_uvs = Vec::with_capacity(geometry.vertex_count);
-    let mut lightmap_uvs = Vec::with_capacity(geometry.vertex_count);
-    let mut min = [f32::INFINITY; 3];
-    let mut max = [f32::NEG_INFINITY; 3];
+    let native_vertices = native_world::capture_vertices(
+        geometry.vertex_count,
+        |row, off| s.u8_at(vertices.at(row), off).map_err(native_error),
+        |row, off| s.u32_at(vertices.at(row), off).map_err(native_error),
+        |row, off| s.f32_at(vertices.at(row), off).map_err(native_error),
+    )?;
 
-    for i in 0..geometry.vertex_count {
-        let v = vertices.at(i * sz::GFX_WORLD_VERTEX);
-        let mut packed = [0u8; sz::GFX_WORLD_VERTEX];
-        for (offset, byte) in packed.iter_mut().enumerate() {
-            *byte = s.u8_at(v, offset).map_err(native_error)?;
-        }
-        packed_vertices.push(packed);
-        let xyz = [
-            s.f32_at(v, 0).map_err(native_error)?,
-            s.f32_at(v, 4).map_err(native_error)?,
-            s.f32_at(v, 8).map_err(native_error)?,
-        ];
-        for axis in 0..3 {
-            min[axis] = min[axis].min(xyz[axis]);
-            max[axis] = max[axis].max(xyz[axis]);
-        }
-        positions.push(xyz);
-        normals.push(normalize_or_up(unpack_unit_vec(
-            s.u32_at(v, 36).map_err(native_error)?,
-        )));
-        let tangent = normalize_or_up(unpack_unit_vec(s.u32_at(v, 40).map_err(native_error)?));
-        tangents.push([
-            tangent[0],
-            tangent[1],
-            tangent[2],
-            s.f32_at(v, 12).map_err(native_error)?,
-        ]);
-        colors.push(unpack_color(s.u32_at(v, 16).map_err(native_error)?));
-        texture_uvs.push([
-            s.f32_at(v, 20).map_err(native_error)?,
-            s.f32_at(v, 24).map_err(native_error)?,
-        ]);
-        lightmap_uvs.push([
-            s.f32_at(v, 28).map_err(native_error)?,
-            s.f32_at(v, 32).map_err(native_error)?,
-        ]);
-    }
-
-    let mut packed_indices: Vec<u32> = Vec::new();
-    let mut surface_index_ranges = Vec::with_capacity(geometry.surface_count);
-    let mut authored_lightmapped = Vec::with_capacity(geometry.surface_count);
-    let mut surface_lightmap_indices = Vec::with_capacity(geometry.surface_count);
-    let mut surface_materials = Vec::with_capacity(geometry.surface_count);
-    let mut surface_primary_lights = Vec::with_capacity(geometry.surface_count);
-    let mut surface_reflection_probes = Vec::with_capacity(geometry.surface_count);
-    let mut surface_casts_sun_shadow = SurfaceCastsSunShadow::with_len(geometry.surface_count);
-    let mut surface_vertex_layer = Vec::with_capacity(geometry.surface_count);
-    let mut surface_first_vertex = Vec::with_capacity(geometry.surface_count);
-    let mut surface_vertex_count = Vec::with_capacity(geometry.surface_count);
-    let mut surface_draw_fields = Vec::with_capacity(geometry.surface_count);
-    let mut skipped_surfaces = 0usize;
-    let mut skipped_sky_surfaces = 0usize;
-    let mut skipped_shadowcaster_surfaces = 0usize;
-    let mut unrouted_surfaces = 0usize;
-    let mut undecided_state_bits_surfaces = 0usize;
-
-    for i in 0..geometry.surface_count {
-        let surface = surfaces.at(i * s.layout(sz::GFX_SURFACE, 32));
-        let laf = s.layout(20, 24);
-        let vertex_layer_data = s.i32_at(surface, 0).map_err(native_error)?;
-        let first_vertex = s.u32_at(surface, 4).map_err(native_error)? as usize;
-        let vertex_count = s.u16_at(surface, 8).map_err(native_error)? as usize;
-        let tri_count = s.u16_at(surface, 10).map_err(native_error)? as usize;
-        let base_index = s.u32_at(surface, 12).map_err(native_error)? as usize;
-        let lightmap_index = s.u8_at(surface, laf).map_err(native_error)? as usize;
-        let material = materials.material_index(iw4_ptr(surface.at(16)));
-        let authored = material.and_then(|index| materials.materials.get(index.get()));
-        let pass = asset_world::world_draw::surface_pass(authored);
-        let is_sky = pass.sky;
-        let is_shadowcaster = pass.shadow_only;
-        if is_sky {
-            skipped_sky_surfaces += 1;
-        }
-        unrouted_surfaces += usize::from(pass.unrouted);
-        undecided_state_bits_surfaces += usize::from(pass.state_bits_undecided);
-        authored_lightmapped
-            .push(lightmap_index < geometry.lightmap_count && pass.takes_lightmap());
-        surface_lightmap_indices.push(lightmap_index.min(255) as u8);
-        surface_materials.push(material.map(|i| i.get()));
-        surface_primary_lights.push(s.u8_at(surface, laf + 2).map_err(native_error)?);
-        surface_reflection_probes.push(s.u8_at(surface, laf + 1).map_err(native_error)?);
-
-        if s.u8_at(surface, laf + 3).map_err(native_error)? != 0 {
-            surface_casts_sun_shadow.set(i);
-        }
-        surface_vertex_layer.push(vertex_layer_data);
-        surface_first_vertex.push(first_vertex as u32);
-        surface_vertex_count.push(vertex_count as u32);
-        surface_draw_fields.push(SurfaceDrawFields {
-            first_vertex: first_vertex as u32,
-            tri_count: tri_count as u16,
-            base_index: base_index as u32,
-            lightmap_index: lightmap_index.min(255) as u8,
-            reflection_probe_index: s.u8_at(surface, laf + 1).map_err(native_error)?,
-            primary_light_index: s.u8_at(surface, laf + 2).map_err(native_error)?,
-        });
-        let range_start = packed_indices.len() as u32;
-
-        if is_shadowcaster {
-            skipped_shadowcaster_surfaces += 1;
-            surface_index_ranges.push((range_start, 0));
-            continue;
-        }
-
-        if first_vertex + vertex_count > geometry.vertex_count
-            || base_index + tri_count * 3 > geometry.index_count
-        {
-            skipped_surfaces += 1;
-            surface_index_ranges.push((range_start, 0));
-            continue;
-        }
-
-        let mut ok = true;
-        for t in 0..tri_count * 3 {
-            let local = s
-                .u16_at(indices, (base_index + t) * 2)
-                .map_err(native_error)? as usize;
-            let absolute = first_vertex + local;
-            if absolute >= geometry.vertex_count {
-                skipped_surfaces += 1;
-                ok = false;
-                break;
-            }
-            packed_indices.push(absolute as u32);
-        }
-        let count = if ok {
-            packed_indices.len() as u32 - range_start
-        } else {
-            packed_indices.truncate(range_start as usize);
-            0
-        };
-        surface_index_ranges.push((range_start, count));
-    }
+    let laf = s.layout(20, 24);
+    let mut native_surfaces = native_world::capture_surfaces(
+        geometry.surface_count,
+        geometry.vertex_count,
+        geometry.index_count,
+        geometry.lightmap_count,
+        native_world::NativeSurfaceLayout {
+            stride: s.layout(sz::GFX_SURFACE, 32),
+            vertex_layer: 0,
+            first_vertex: 4,
+            vertex_count: 8,
+            tri_count: 10,
+            base_index: 12,
+            material: 16,
+            lightmap: laf,
+            reflection_probe: laf + 1,
+            primary_light: laf + 2,
+            flags: laf + 3,
+        },
+        native_world::NativeSurfacePolicy::Iw5,
+        &materials,
+        |row, off| iw4_ptr(surfaces.at(row).at(off)),
+        |row, off| s.i32_at(surfaces.at(row), off).map_err(native_error),
+        |row, off| s.u8_at(surfaces.at(row), off).map_err(native_error),
+        |row, off| s.u16_at(surfaces.at(row), off).map_err(native_error),
+        |row, off| s.u32_at(surfaces.at(row), off).map_err(native_error),
+        |off| s.u16_at(indices, off).map_err(native_error),
+    )?;
 
     let packed_layer = match (geometry.vertex_layer, geometry.vertex_layer_size) {
         (Some(ptr), n) if n > 0 => s.slice_at(ptr, 0, n).map_err(native_error)?.to_vec(),
@@ -189,57 +77,17 @@ pub fn build_iw5_world_draw(
     let vertex_layer = scatter_vertex_layer_type3(
         &packed_layer,
         geometry.vertex_count,
-        &surface_first_vertex,
-        &surface_vertex_count,
-        &surface_vertex_layer,
+        &native_surfaces.surface_first_vertex,
+        &native_surfaces.surface_vertex_count,
+        &native_surfaces.surface_vertex_layer,
     );
 
-    let stats = WorldMeshStats {
-        vertices: positions.len(),
-        triangles: packed_indices.len() / 3,
-        surfaces: geometry.surface_count,
-        skipped_surfaces: skipped_surfaces + skipped_shadowcaster_surfaces,
-        sky_surfaces: skipped_sky_surfaces,
-
-        sky_material: None,
-        unrouted_surfaces,
-        undecided_state_bits_surfaces,
-        min,
-        max,
-
-        bounds: geometry.bounds.map(|bits| bits.map(f32::from_bits)),
-    };
+    let stats = native_surfaces.stats(&native_vertices, geometry.bounds);
 
     let lightmap = decode_lightmaps(s, geometry);
-    let surface_lightmapped: Vec<bool> = match &lightmap {
-        Ok(pages) => authored_lightmapped
-            .into_iter()
-            .zip(surface_lightmap_indices.iter().copied())
-            .map(|(authored, index)| {
-                authored && pages.get(index as usize).and_then(|p| p.as_ref()).is_some()
-            })
-            .collect(),
-        Err(_) => vec![false; geometry.surface_count],
-    };
-    let (batches, surface_batch_ranges) = make_material_batches(
-        asset_world::world_draw::WorldVertexStreams {
-            positions: &positions,
-            normals: &normals,
-            tangents: &tangents,
-            colors: &colors,
-            texture_uvs: &texture_uvs,
-            lightmap_uvs: &lightmap_uvs,
-        },
-        &packed_indices,
-        asset_world::world_draw::WorldSurfaceStreams {
-            index_ranges: &surface_index_ranges,
-            materials: &surface_materials,
-            lightmapped: &surface_lightmapped,
-            lightmap_indices: &surface_lightmap_indices,
-            primary_lights: &surface_primary_lights,
-            reflection_probes: &surface_reflection_probes,
-        },
-    );
+    let surface_lightmapped = native_surfaces.lightmapped(&lightmap);
+    let batches = native_surfaces.batches(&native_vertices, &surface_lightmapped);
+
     let primary_lights = extract_primary_lights(s, geometry.sun_primary_light_count)?;
     let light_defs = capture_iw5_light_defs(s, &materials);
     let light_region_hulls = extract_iw5_light_regions(s, geometry)?;
@@ -255,59 +103,28 @@ pub fn build_iw5_world_draw(
         })
     });
     Ok((
-        WorldDraw {
-            space: Default::default(),
-            sky_model: None,
-            batches,
-            lightmap,
+        native_world::assemble_draw(
+            crate::ID,
+            native_vertices,
+            native_surfaces,
             stats,
-            packed_vertices: WorldVertexPayload::Captured {
-                family: crate::ID,
-                rows: packed_vertices,
-            },
             vertex_layer,
-            surface_first_vertex,
-            surface_draw_fields,
-            positions,
-            normals,
-            tangents,
-            colors,
-            texture_uvs,
-            lightmap_uvs,
-            packed_indices,
-            surface_index_ranges,
-            surface_batch_ranges,
+            lightmap,
             surface_lightmapped,
-            surface_lightmap_indices,
-            surface_reflection_probes,
-            surface_primary_lights,
-            sort_key_distortion: None,
-            capture: world_capture_from_casters(surface_casts_sun_shadow),
-            brush_models: Vec::new(),
-            brush_model_bounds: Vec::new(),
-            surface_materials,
-            primary_lights,
-            light_defs,
-            sun_primary_light_count: geometry.sun_primary_light_count as u32,
-            sun_stages: super::entities::sun_stages_iw5(s),
-            light_region_hulls,
-            shadow_geometry: Vec::new(),
-            reflection_probes,
+            batches,
             dpvs,
-            atlas_layers: Vec::new(),
-            atlas_doors: Vec::new(),
-            outdoor_image_name,
-            outdoor_image: None,
-            outdoor_lookup: geometry.outdoor_lookup,
-            sun_effects: None,
-            t6_exposure: None,
-            t5_sun_parse_exposure: None,
-            sky_dynamic_intensity: None,
-            t5_sun_light: None,
-            t5_tree_scatter_intensity: None,
-            t5_tree_scatter_amount: None,
-            t5_exposure_volume_count: 0,
-        },
+            native_world::NativeWorldLighting {
+                primary_lights,
+                light_defs,
+                sun_primary_light_count: geometry.sun_primary_light_count as u32,
+                sun_stages: super::entities::sun_stages_iw5(s),
+                light_region_hulls,
+                reflection_probes,
+                outdoor_image_name,
+                outdoor_lookup: geometry.outdoor_lookup,
+                ..Default::default()
+            },
+        ),
         materials,
     ))
 }
@@ -359,34 +176,22 @@ fn extract_iw5_dpvs(
     out.static_surface_count = g.static_surface_count;
     out.static_surface_count_no_decal = g.static_surface_count_no_decal;
 
-    if let (Some(planes_ptr), Some(nodes_ptr)) = (g.planes, g.nodes) {
-        out.planes.reserve(g.plane_count);
-        for i in 0..g.plane_count {
-            let p = planes_ptr.at(i * sz::CPLANE);
-            out.planes.push(CPlane {
-                normal: [
-                    s.f32_at(p, 0).map_err(native_error)?,
-                    s.f32_at(p, 4).map_err(native_error)?,
-                    s.f32_at(p, 8).map_err(native_error)?,
-                ],
-                dist: s.f32_at(p, 12).map_err(native_error)?,
-                r#type: s.u8_at(p, 16).map_err(native_error)?,
-            });
-        }
-        out.nodes.reserve(g.node_count);
-        for i in 0..g.node_count {
-            out.nodes
-                .push(s.u16_at(nodes_ptr, i * 2).map_err(native_error)?);
-        }
-    }
-
+    native_world::capture_bsp(
+        &mut out,
+        g.planes,
+        g.nodes,
+        g.plane_count,
+        g.node_count,
+        |ptr, row, off| s.f32_at(ptr.at(row), off).map_err(native_error),
+        |ptr, row, off| s.u8_at(ptr.at(row), off).map_err(native_error),
+        |ptr, off| s.u16_at(ptr, off).map_err(native_error),
+    )?;
     if let Some(sorted_ptr) = g.sorted_surf_index {
-        let n = g.static_surface_count + g.static_surface_count_no_decal;
-        out.sorted_surf_index.reserve(n);
-        for i in 0..n {
-            out.sorted_surf_index
-                .push(s.u16_at(sorted_ptr, i * 2).map_err(native_error)?);
-        }
+        native_world::capture_sorted_surfaces(
+            &mut out,
+            g.static_surface_count + g.static_surface_count_no_decal,
+            |off| s.u16_at(sorted_ptr, off).map_err(native_error),
+        )?;
     }
 
     if let Some(bounds_ptr) = g.surfaces_bounds {
@@ -433,51 +238,29 @@ fn extract_iw5_dpvs(
                 ZonePtr::Offset(p) => p,
                 _ => continue,
             };
-            out.cell_roots[i] = SurfRange {
-                start: s.u16_at(tree, 28).map_err(native_error)?,
-                count: s.u16_at(tree, 26).map_err(native_error)?,
-            };
-            let mut nodes = Vec::with_capacity(count);
-            let mut smodel_indices: Vec<u16> = Vec::with_capacity(count);
-            for j in 0..count {
-                let n = tree.at(j * s.layout(sz::GFX_AABB_TREE, 56));
-                let smodel_count = s.u16_at(n, 34).map_err(native_error)? as usize;
-                let smodel_index_start = smodel_indices.len() as u32;
-                let mut smodel_index_count = 0u16;
-                if let ZonePtr::Offset(indexes) =
-                    s.ptr_at(n, s.layout(36, 40)).map_err(native_error)?
-                {
-                    for k in 0..smodel_count {
-                        smodel_indices.push(s.u16_at(indexes, k * 2).map_err(native_error)?);
-                        smodel_index_count += 1;
-                    }
-                }
-                nodes.push(AabbNodeView {
-                    bounds: Bounds::from_mid_half(
-                        [
-                            s.f32_at(n, 0).map_err(native_error)?,
-                            s.f32_at(n, 4).map_err(native_error)?,
-                            s.f32_at(n, 8).map_err(native_error)?,
-                        ],
-                        [
-                            s.f32_at(n, 12).map_err(native_error)?,
-                            s.f32_at(n, 16).map_err(native_error)?,
-                            s.f32_at(n, 20).map_err(native_error)?,
-                        ],
-                    ),
-                    child_count: s.u16_at(n, 24).map_err(native_error)?,
-                    children_offset: aabb_children_offset(s, n)?,
-                    start_surf: s.u16_at(n, 28).map_err(native_error)?,
-                    surface_count: s.u16_at(n, 26).map_err(native_error)?,
-
-                    start_surf_no_decal: 0,
-                    surface_count_no_decal: 0,
-                    smodel_index_start,
-                    smodel_index_count,
-                });
-            }
-            out.aabb_trees[i] = nodes;
-            out.aabb_smodel_indices[i] = smodel_indices;
+            native_world::capture_aabb_tree(
+                &mut out,
+                i,
+                count,
+                s.layout(sz::GFX_AABB_TREE, 56),
+                34,
+                false,
+                |row, off| s.u16_at(tree.at(row), off).map_err(native_error),
+                |row| {
+                    Ok(
+                        match s
+                            .ptr_at(tree.at(row), s.layout(36, 40))
+                            .map_err(native_error)?
+                        {
+                            ZonePtr::Offset(indices) => Some(indices),
+                            _ => None,
+                        },
+                    )
+                },
+                |indices, off| s.u16_at(indices, off).map_err(native_error),
+                |row| read_bounds(s, tree.at(row)),
+                |row| aabb_children_offset(s, tree.at(row)),
+            )?;
         }
     }
 
@@ -497,12 +280,9 @@ fn extract_iw5_dpvs(
                 for j in 0..portal_count {
                     let portal = arr.at(j * s.layout(sz::GFX_PORTAL, 80));
                     let plane_off = s.layout(12, 24);
-                    let plane = [
-                        s.f32_at(portal, plane_off).map_err(native_error)?,
-                        s.f32_at(portal, plane_off + 4).map_err(native_error)?,
-                        s.f32_at(portal, plane_off + 8).map_err(native_error)?,
-                        s.f32_at(portal, plane_off + 12).map_err(native_error)?,
-                    ];
+                    let plane = native_world::read_vec4(|off| {
+                        s.f32_at(portal, plane_off + off).map_err(native_error)
+                    })?;
                     let neighbor = s.u16_at(portal, s.layout(32, 48)).map_err(native_error)?;
                     let vertex_count =
                         s.u8_at(portal, s.layout(0x22, 50)).map_err(native_error)? as usize;
@@ -510,20 +290,16 @@ fn extract_iw5_dpvs(
                     if let ZonePtr::Offset(verts) =
                         s.ptr_at(portal, s.layout(0x1c, 40)).map_err(native_error)?
                     {
-                        for k in 0..vertex_count {
-                            let v = verts.at(k * 12);
-                            out.portal_verts.push([
-                                s.f32_at(v, 0).map_err(native_error)?,
-                                s.f32_at(v, 4).map_err(native_error)?,
-                                s.f32_at(v, 8).map_err(native_error)?,
-                            ]);
-                        }
+                        native_world::append_portal_vertices(
+                            &mut out.portal_verts,
+                            vertex_count,
+                            |row, off| s.f32_at(verts.at(row), off).map_err(native_error),
+                        )?;
                     }
                     let axis_off = s.layout(sz::GFX_PORTAL_HULL_AXIS, 52);
-                    let mut hull_axis = [[0.0f32; 3]; 2];
-                    for (i, value) in hull_axis.as_flattened_mut().iter_mut().enumerate() {
-                        *value = s.f32_at(portal, axis_off + i * 4).map_err(native_error)?;
-                    }
+                    let hull_axis = native_world::read_hull_axis(|off| {
+                        s.f32_at(portal, axis_off + off).map_err(native_error)
+                    })?;
                     cell_portals.push(OwnedPortal {
                         plane,
                         neighbor,
@@ -552,16 +328,8 @@ fn extract_iw5_dpvs(
 
 fn read_bounds(s: &ZoneStream<'_>, p: ext_iw5_fastfile::Ptr) -> Result<Bounds, WorldMeshError> {
     Ok(Bounds::from_mid_half(
-        [
-            s.f32_at(p, 0).map_err(native_error)?,
-            s.f32_at(p, 4).map_err(native_error)?,
-            s.f32_at(p, 8).map_err(native_error)?,
-        ],
-        [
-            s.f32_at(p, 12).map_err(native_error)?,
-            s.f32_at(p, 16).map_err(native_error)?,
-            s.f32_at(p, 20).map_err(native_error)?,
-        ],
+        native_world::read_vec3(|off| s.f32_at(p, off).map_err(native_error))?,
+        native_world::read_vec3(|off| s.f32_at(p, 12 + off).map_err(native_error))?,
     ))
 }
 
@@ -576,20 +344,11 @@ fn extract_iw5_reflection_probes(
     ) else {
         return Ok(Vec::new());
     };
-    let mut probes = Vec::with_capacity(geometry.reflection_probe_count);
-    for i in 0..geometry.reflection_probe_count {
-        let origin = origins.at(i * 12);
-        probes.push(WorldReflectionProbe {
-            image: materials.image_index(iw4_ptr(images.at(i * s.pointer_bytes()))),
-            lighting_sh: None,
-            origin: [
-                s.f32_at(origin, 0).map_err(native_error)?,
-                s.f32_at(origin, 4).map_err(native_error)?,
-                s.f32_at(origin, 8).map_err(native_error)?,
-            ],
-        });
-    }
-    Ok(probes)
+    native_world::capture_reflection_probes(
+        geometry.reflection_probe_count,
+        |i| materials.image_index(iw4_ptr(images.at(i * s.pointer_bytes()))),
+        |i, off| s.f32_at(origins.at(i * 12), off).map_err(native_error),
+    )
 }
 
 fn decode_lightmaps(
@@ -662,45 +421,13 @@ fn decode_lightmap_images(
             have: image.source_len,
         })?;
     let (ambient_rgba, directional_rgba) = secondary_page_payloads(source, row_bytes, page_height)?;
-    let mut secondary_rgba = Vec::with_capacity(needed);
-    secondary_rgba.extend_from_slice(&ambient_rgba);
-    secondary_rgba.extend_from_slice(&directional_rgba);
-    let mut secondary_image = TextureData::new(
-        Extent3d {
-            width: u32::from(image.width),
-            height: u32::from(image.height),
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        secondary_rgba,
-        TextureFormat::Rgba8Unorm,
-        true,
-    );
-    secondary_image.sampler = Some(asset_material::linear_sampler());
-    let mut ambient_image = TextureData::new(
-        Extent3d {
-            width: u32::from(image.width),
-            height: page_height as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        ambient_rgba,
-        TextureFormat::Rgba8Unorm,
-        true,
-    );
-    ambient_image.sampler = Some(asset_material::linear_sampler());
-    let mut directional_image = TextureData::new(
-        Extent3d {
-            width: u32::from(image.width),
-            height: page_height as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        directional_rgba,
-        TextureFormat::Rgba8Unorm,
-        true,
-    );
-    directional_image.sampler = Some(asset_material::linear_sampler());
+    let (secondary_image, ambient_image, directional_image) =
+        native_world::secondary_lightmap_textures(
+            image.width,
+            image.height,
+            ambient_rgba,
+            directional_rgba,
+        );
     let ambient_source_name = image
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -709,21 +436,13 @@ fn decode_lightmap_images(
     if primary.format != 50 {
         return Err(WorldLightmapGap::UnsupportedPrimaryFormat(primary.format));
     }
-    if primary.width == 0 || primary.height == 0 || primary.depth != 1 {
-        return Err(WorldLightmapGap::InvalidDimensions {
-            width: primary.width,
-            height: primary.height,
-            depth: primary.depth,
-        });
-    }
-    let primary_size = UVec2::new(u32::from(primary.width), u32::from(primary.height));
-    let secondary_size = UVec2::new(u32::from(image.width), page_height as u32);
-    if primary_size.x * secondary_size.y != primary_size.y * secondary_size.x {
-        return Err(WorldLightmapGap::MismatchedAspectRatio {
-            primary: primary_size,
-            secondary: secondary_size,
-        });
-    }
+    let (primary_size, secondary_size) = native_world::lightmap_sizes(
+        primary.width,
+        primary.height,
+        primary.depth,
+        image.width,
+        page_height,
+    )?;
     let mask_source = s
         .source_slice(primary.source_offset, primary.source_len)
         .map_err(|_| WorldLightmapGap::Truncated {
@@ -731,18 +450,12 @@ fn decode_lightmap_images(
             have: primary.source_len,
         })?;
     let mask_source = primary_mask_payload(mask_source, primary.width, primary.height)?;
-    let mut primary_image = TextureData::new(
-        Extent3d {
-            width: u32::from(primary.width),
-            height: u32::from(primary.height),
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        mask_source.to_vec(),
+    let primary_image = native_world::lightmap_texture(
+        u32::from(primary.width),
+        u32::from(primary.height),
         TextureFormat::R8Unorm,
-        true,
+        mask_source.to_vec(),
     );
-    primary_image.sampler = Some(asset_material::linear_sampler());
     let sun_mask_image = primary_image.clone();
     let sun_mask_source_name = primary
         .name
@@ -877,47 +590,13 @@ fn extract_primary_lights(
     let mut output = Vec::with_capacity(world.primary_light_count);
     for index in 0..world.primary_light_count {
         let light = lights.at(index * s.layout(sz::COM_PRIMARY_LIGHT, 88));
-        output.push(WorldPrimaryLight {
-            is_sun: index != 0 && index <= sun_primary_light_count,
-            light_type: s.u8_at(light, 0).map_err(native_error)?,
-            can_cast_shadow: s.u8_at(light, 1).map_err(native_error)? != 0,
-            exponent: s.u8_at(light, 2).map_err(native_error)?,
-            color: [
-                s.f32_at(light, 4).map_err(native_error)?,
-                s.f32_at(light, 8).map_err(native_error)?,
-                s.f32_at(light, 12).map_err(native_error)?,
-            ],
-            direction: [
-                s.f32_at(light, 16).map_err(native_error)?,
-                s.f32_at(light, 20).map_err(native_error)?,
-                s.f32_at(light, 24).map_err(native_error)?,
-            ],
-
-            origin: [
-                s.f32_at(light, 40).map_err(native_error)?,
-                s.f32_at(light, 44).map_err(native_error)?,
-                s.f32_at(light, 48).map_err(native_error)?,
-            ],
-            radius: s.f32_at(light, 52).map_err(native_error)?,
-            cos_outer: s.f32_at(light, 56).map_err(native_error)?,
-            cos_inner: s.f32_at(light, 60).map_err(native_error)?,
-
-            cos_half_fov_expanded: 0.0,
-            def_name: def_name_from_light(s, light),
-            falloff_image_width: None,
-            lmap_lookup_start: 0,
-            attenuation_image: None,
-            attenuation_sampler: 0,
-            t5_attenuation: None,
-            t5_falloff: None,
-            t5_a_ab_b: None,
-            t5_angle: None,
-            t5_cookie0: None,
-            t5_cookie1: None,
-            t5_cookie2: None,
-            t5_diffuse_color: None,
-            t5_specular_color: None,
-        });
+        output.push(native_world::capture_primary_light(
+            index != 0 && index <= sun_primary_light_count,
+            [4, 16, 40, 52, 56, 60],
+            |off| s.u8_at(light, off).map_err(native_error),
+            |off| s.f32_at(light, off).map_err(native_error),
+            || def_name_from_light(s, light),
+        )?);
     }
     Ok(output)
 }
