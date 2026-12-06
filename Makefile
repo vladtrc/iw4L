@@ -106,7 +106,7 @@ CLASS ?= rust_sniper
 ARENA_ZONE ?= mp_rust
 
 arena: require-games
-	cd $(ROOT) && IW4L_PERF=1 IW4L_FAST_TICK=1 IW4L_BOT_CLASS=$(CLASS) IW4L_BOT_SEED=$(SEED) IW4L_SCRIPT_DVARS="set scr_dm_scorelimit $(SCORE); set scr_dm_timelimit $(TIME_MIN)" $(CARGO) run $(PROFILE_ARG) -p launcher -- --gametype dm serve $(ARENA_ZONE) --cmds 'wait world; force_match_start; bot add 1 brain=$(A) name=$(NAME_A); bot add 1 brain=$(B) name=$(NAME_B); wait match_end; bot stats; quit'
+	cd $(ROOT) && IW4L_PERF=1 IW4L_FAST_TICK=1 IW4L_BOT_CLASS=$(CLASS) IW4L_BOT_SEED=$(SEED) IW4L_SCRIPT_DVARS="set scr_dm_scorelimit $(SCORE); set scr_dm_timelimit $(TIME_MIN); set scr_game_allowkillcam 0" $(CARGO) run $(PROFILE_ARG) -p launcher -- --gametype dm serve $(ARENA_ZONE) --cmds 'wait world; force_match_start; bot add 1 brain=$(A) name=$(NAME_A); bot add 1 brain=$(B) name=$(NAME_B); wait match_end; bot stats; quit'
 	cd $(ROOT) && cargo run -q -p xtask -- query arena_bots.sql
 	cd $(ROOT) && cargo run -q -p xtask -- query arena_notes.sql
 

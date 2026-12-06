@@ -8,7 +8,7 @@ pub(super) const SHOWCASE: &[ClassPreset] = &[
         secondary: "iw4:weapon/coltanaconda_mp",
         secondary_attachments: &["tactical"],
         lethal: "iw4:weapon/throwingknife_mp",
-        tactical: "iw4:weapon/flash_grenade_mp",
+        tactical: "iw4:weapon/concussion_grenade_mp",
         perks: [
             "specialty_fastreload",
             "specialty_bulletdamage",
