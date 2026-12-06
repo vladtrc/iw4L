@@ -1,3 +1,5 @@
+mod kestrel;
+
 use crate::brain::BotBrain;
 use crate::controller::HostController;
 
@@ -21,11 +23,18 @@ fn build_default(seed: u64) -> Box<dyn BotBrain> {
 /// Contestants add their own module under `crates/bots/src/brains/<slug>.rs`
 /// (or `<slug>/mod.rs`) implementing [`BotBrain`], and register one `BrainSpec`
 /// entry here.
-pub const REGISTRY: &[BrainSpec] = &[BrainSpec {
-    id: DEFAULT_BRAIN,
-    summary: "Built-in IW4L HostController baseline",
-    build: build_default,
-}];
+pub const REGISTRY: &[BrainSpec] = &[
+    BrainSpec {
+        id: DEFAULT_BRAIN,
+        summary: "Built-in IW4L HostController baseline",
+        build: build_default,
+    },
+    BrainSpec {
+        id: "kestrel",
+        summary: "Rust duel controller with exposure-aware aim",
+        build: |seed| Box::new(kestrel::Kestrel::new(seed)),
+    },
+];
 
 /// Instantiate a registered brain by identifier (case-insensitive).
 pub fn create_brain(id: &str, seed: u64) -> Option<Box<dyn BotBrain>> {
