@@ -1,13 +1,13 @@
-use render_anim::geometry::install_retained_packed;
+use crate::presentation_anim::geometry::install_retained_packed;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 use glam::prelude::*;
 
-use super::smodel::{PackedVertexRefusal, SmodelPassMaterial, SmodelVertex};
+use super::smodel::{PackedVertexRefusal, SmodelPassMaterial};
 
-pub use render_anim::{
+pub use crate::presentation_anim::{
     BODY_PACKED_UNAVAILABLE, DynEntAssetDraw, DynEntDrawPlan, DynEntOwnerDraw,
     FPV_PACKED_EMPTY_PLAN, FPV_PACKED_UNAVAILABLE, FpvDrawPlan, FpvSurfaceDraw, ItemAssetDraw,
     ItemDrawPlan, ItemOwnerDraw, MissileDrawPlan, MissileOwnerDraw, RemoteBodyDrawPlan,
@@ -15,23 +15,22 @@ pub use render_anim::{
     XMODEL_OBJECT_ID_BODY_BASE, XMODEL_OBJECT_ID_DYNENT_BASE, XMODEL_OBJECT_ID_ITEM_BASE,
     XMODEL_OBJECT_ID_MISSILE_BASE, XMODEL_PACKED_EMPTY_PLAN, XMODEL_PACKED_UNAVAILABLE,
 };
-pub use render_anim::{
+pub use crate::presentation_anim::{
     BodyPackedSession, append_dynent_asset, append_dynent_surfaces, append_item_surfaces,
     append_missile_surfaces, append_remote_body_cpu_blob, append_script_model_asset,
     authored_lit_xmodel_pass_material, body_lit_pass_material, bound_lit_xmodel_pass_material,
     finish_remote_body_draw_plan, install_body_packed_session, push_remote_body_cpu_draw,
     retain_script_model_assets, take_body_packed_session,
 };
-pub use render_fx::append_fx_model_asset;
+pub use crate::presentation_fx::append_fx_model_asset;
 
 pub use render_frame::XMODEL_OBJECT_ID_VIEWMODEL;
-pub use render_fx::{FxModelAssetDraw, FxModelDrawPlan, XMODEL_OBJECT_ID_FX_BASE};
-pub use render_scene::{XModelColourRefusal, XModelSurfaceDraw};
+pub use crate::presentation_fx::{FxModelAssetDraw, FxModelDrawPlan, XMODEL_OBJECT_ID_FX_BASE};
+pub use crate::scene::{XModelColourRefusal, XModelSurfaceDraw};
 
 #[derive(Clone, Debug, Default)]
 pub struct XModelDrawPlan {
     pub skin_jobs: Vec<render_frame::skinning::PackedSkinJob>,
-    pub vertices: Vec<SmodelVertex>,
 
     pub decoded_n: usize,
     pub indices: Vec<u32>,
@@ -52,7 +51,6 @@ pub struct XModelDrawPlan {
 
     pub index_share: Option<Arc<Vec<u32>>>,
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
-    pub decoded_share: Option<Arc<Vec<SmodelVertex>>>,
     packed_banks: super::ShareBanks<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
     index_banks: super::ShareBanks<u32>,
     range_banks: super::ShareBanks<(u32, u32)>,
@@ -66,7 +64,6 @@ pub struct XModelDrawPlan {
 impl XModelDrawPlan {
     pub fn clear(&mut self) {
         self.skin_jobs.clear();
-        self.vertices.clear();
         self.decoded_n = 0;
         self.indices.clear();
         self.surface_ranges.clear();
@@ -76,7 +73,6 @@ impl XModelDrawPlan {
         self.packed_share = None;
         self.index_share = None;
         self.range_share = None;
-        self.decoded_share = None;
         self.last_input = None;
         self.last_topology = None;
         self.concat_layout = false;
@@ -124,11 +120,7 @@ impl XModelDrawPlan {
                 return Err(PackedVertexRefusal::ForeignLayout { source_layout });
             }
         };
-        let decoded = if self.vertices.is_empty() {
-            self.decoded_n
-        } else {
-            self.vertices.len()
-        };
+        let decoded = self.decoded_n;
         if vertices.len() != decoded {
             return Err(PackedVertexRefusal::VertexCountMismatch {
                 packed: vertices.len(),
@@ -710,7 +702,6 @@ impl<'a> XModelProducers<'a> {
         );
         publish_packed_payload(merged, prev_packed, payload, key);
         merged.publish_topology_shares(prev_index, prev_range);
-        publish_decoded_share(merged);
         merged.last_input = Some(stamp);
         merged.last_topology = Some(stamp.topology);
         publish_skin_jobs(merged, fpv, bodies, scripts);
@@ -1098,14 +1089,6 @@ fn publish_packed_payload(
     }
 }
 
-fn publish_decoded_share(merged: &mut XModelDrawPlan) {
-    if merged.vertices.is_empty() {
-        merged.decoded_share = None;
-        return;
-    }
-    merged.decoded_share = Some(Arc::new(std::mem::take(&mut merged.vertices)));
-}
-
 fn packed_row_count(payload: &asset_world::PackedVertexPayload) -> usize {
     match payload {
         asset_world::PackedVertexPayload::Iw4(rows) => rows.len(),
@@ -1331,8 +1314,8 @@ fn append_source_plan(
 }
 
 pub fn apply_resolved_xmodel_lighting(
-    anim: &mut render_anim::RenderAnimState,
-    scene_state: &render_scene::RenderSceneState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let resolved = &scene_state.resolved_model_lighting;
     let _ = anim.script_model_draw_plan.finalize_lighting(resolved);
@@ -1343,8 +1326,8 @@ pub fn apply_resolved_xmodel_lighting(
 }
 
 pub fn apply_resolved_fx_model_lighting(
-    fx: &mut render_fx::RenderFxState,
-    scene_state: &render_scene::RenderSceneState,
+    fx: &mut crate::presentation_fx::RenderFxState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     fx.model_draw_plan
         .finalize_lighting(&scene_state.resolved_model_lighting);

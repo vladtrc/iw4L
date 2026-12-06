@@ -6,7 +6,7 @@ pub fn decode_zone(bytes: &[u8]) -> Result<ZoneImage, ZoneOpenError> {
     Ok(ZoneImage {
         game: FamilyId::new("t6"),
         version: image.header.version,
-        bytes: image.bytes,
+        bytes: image.bytes.into(),
         iw4_wire_format: None,
     })
 }

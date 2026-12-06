@@ -51,7 +51,6 @@ pub enum PostFxAdmissionRefusal {
     TechniqueMissing,
     PassCount { actual: usize },
     Execute(MaterialRefusal),
-    StableShellMissing,
     PortMissing { port: PortId },
     StateBitsMismatch { actual: [u32; 2] },
     AlphaTestEnabled,
@@ -64,7 +63,7 @@ pub struct RuntimePostFx {
     pub name: &'static str,
     pub generation: MaterialGenerationId,
     pub port: RuntimeProgramPort,
-    pub shell: StableMaterialShell,
+    pub shell: std::sync::Arc<StableMaterialShell>,
 }
 
 #[derive(Clone, Debug)]
@@ -160,7 +159,7 @@ pub fn film_sources(
             1.0 / height as f32,
         ])],
     );
-    render_scene::film::set_film_vision(&mut sources, vision);
+    crate::scene::film::set_film_vision(&mut sources, vision);
     sources
         .set_texture(CODE_TEXTURE_RESOLVED_SCENE, RESOLVED_SCENE_SAMPLER)
         .map_err(|cause| format!("postfx code source: {cause:?}"))?;
@@ -289,16 +288,7 @@ fn admit_unlit_2d(
     let Some(port) = programs.get(pass.port).cloned() else {
         return Err(PostFxAdmissionRefusal::PortMissing { port: pass.port });
     };
-    let Some(shell) = super::capture_stable_shell(
-        catalog,
-        prepared,
-        packed,
-        TechType(POSTFX_TECH_TYPE),
-        POSTFX_VERTEX_TYPE,
-        &execution,
-    ) else {
-        return Err(PostFxAdmissionRefusal::StableShellMissing);
-    };
+    let shell = execution.shell_arc().clone();
     Ok(RuntimePostFx {
         name: material_name,
         generation: catalog.generation_id(),

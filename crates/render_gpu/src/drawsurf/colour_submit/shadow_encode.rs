@@ -1,4 +1,4 @@
-use super::encode::{RecordCensus, RecordMesh};
+use super::encode::RecordMesh;
 use super::{ExactTessBind, PreparedExactDraw};
 use crate::drawsurf::backend::{D3dScissorRect, SHADOWMAP_CLEAR_Z};
 use crate::drawsurf::exact_pipeline::ExactPipelineRegistry;
@@ -14,7 +14,6 @@ use wgpu::{
 pub(super) struct ShadowGeometry<'a> {
     pub(super) world: RecordMesh<'a>,
     pub(super) smodel: RecordMesh<'a>,
-    pub(super) cached: RecordMesh<'a>,
     pub(super) skinned: RecordMesh<'a>,
     pub(super) xmodel: RecordMesh<'a>,
     pub(super) smodel_index_epochs: &'a [Buffer],
@@ -28,7 +27,6 @@ impl<'a> ShadowGeometry<'a> {
         let mut mesh = match tess {
             ExactTessBind::World => self.world,
             ExactTessBind::Smodel => self.smodel,
-            ExactTessBind::SmodelCached => self.cached,
             ExactTessBind::SmodelSkinned => self.skinned,
             ExactTessBind::XModel => self.xmodel,
             _ => return None,
@@ -58,7 +56,6 @@ pub(super) struct ShadowPassInputs<'a> {
 #[derive(Default)]
 pub(super) struct ShadowRecordResult {
     pub(super) indexed: u32,
-    pub(super) bindings: RecordCensus,
 }
 
 pub(super) fn record_shadowmap_draws<'a>(
@@ -137,10 +134,6 @@ pub(super) fn record_shadowmap_draws<'a>(
         pass.set_pipeline(pipeline);
         pass.draw(0..3, 0..1);
     }
-    let mut record_n = RecordCensus {
-        state: u32::from(sw > 0 && sh > 0),
-        ..RecordCensus::default()
-    };
     let mut bound_pipeline = None;
     let mut bound_tess = None;
     let mut bound_epoch = None;
@@ -181,15 +174,12 @@ pub(super) fn record_shadowmap_draws<'a>(
             {
                 pass.set_vertex_buffer(2, effect.slice(..));
             }
-            record_n.state = record_n.state.saturating_add(2);
             if draw.tess == ExactTessBind::World
                 && let Some(layer) = geometry.world_layer
             {
                 pass.set_vertex_buffer(1, layer.slice(..));
-                record_n.state = record_n.state.saturating_add(1);
             }
             pass.set_index_buffer(index.slice(..), IndexFormat::Uint32);
-            record_n.state = record_n.state.saturating_add(1);
             bound_pipeline = Some(draw.pipeline);
             bound_tess = Some(draw.tess);
             bound_epoch = Some(draw.ring_epoch);
@@ -205,7 +195,6 @@ pub(super) fn record_shadowmap_draws<'a>(
                 draw.depth_max,
             );
             bound_depth = Some((draw.depth_min, draw.depth_max));
-            record_n.state = record_n.state.saturating_add(1);
         }
         let slice = draw.slice_clip.as_deref();
         if bound_slice != slice {
@@ -218,8 +207,6 @@ pub(super) fn record_shadowmap_draws<'a>(
             pass.set_bind_group(0, Some(constants_bind), &[]);
             pass.set_bind_group(1, Some(textures_bind), &[]);
             constants_bound = true;
-            record_n.group0 = record_n.group0.saturating_add(1);
-            record_n.group1 = record_n.group1.saturating_add(1);
         }
         pass.draw_indexed(
             draw.start..draw.start.saturating_add(draw.count),
@@ -230,7 +217,6 @@ pub(super) fn record_shadowmap_draws<'a>(
     }
     drop(pass);
     result.indexed = indexed;
-    result.bindings = record_n;
     result
 }
 

@@ -1,4 +1,4 @@
-use render_contracts::NativeDevice;
+use render_frame::NativeDevice;
 use wgpu::*;
 
 pub(super) const EFFECT_DEPTH_FORMAT: TextureFormat = TextureFormat::R32Float;

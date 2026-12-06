@@ -16,7 +16,7 @@ pub struct AdmittedPortFacts {
     pub pixel_constant_len: usize,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum ExecutableArgumentBinding {
     MaterialTexture {
         destination: u16,
@@ -70,13 +70,13 @@ pub enum PackedCodeArg {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PreparedArgSlice {
     pub local: Vec<Option<ExecutableArgumentBinding>>,
     pub code: Vec<PackedCodeArg>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct PreparedArgBelts {
     pub per_prim: PreparedArgSlice,
     pub per_obj: PreparedArgSlice,
@@ -340,24 +340,21 @@ impl PreparedTechnique {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PreparedMaterial {
-    pub tech: Vec<Option<PreparedTechnique>>,
+    tech: crate::catalog::TechniqueRows<PreparedTechnique>,
+}
+
+impl PreparedMaterial {
+    pub fn technique(&self, ty: TechType) -> Option<&PreparedTechnique> {
+        self.tech.get(ty)
+    }
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct PreparedMaterialTable {
     generation_id: crate::MaterialGenerationId,
     materials: Vec<PreparedMaterial>,
-
-    census: PreparedTableCensus,
-}
-
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct PreparedTableCensus {
-    pub port_slot_n: usize,
-    pub local_bank_n: usize,
-    pub local_sampler_n: usize,
 }
 
 impl PreparedMaterialTable {
@@ -384,11 +381,9 @@ impl PreparedMaterialTable {
                 local
             })
             .collect();
-        let census = count_prepared_table(&materials);
         Self {
             generation_id: catalog.generation_id(),
             materials,
-            census,
         }
     }
 
@@ -405,10 +400,7 @@ impl PreparedMaterialTable {
         id: MaterialAssetId,
         tech_type: TechType,
     ) -> Option<&PreparedTechnique> {
-        self.material(id)?
-            .tech
-            .get(usize::from(tech_type.0))?
-            .as_ref()
+        self.material(id)?.technique(tech_type)
     }
 
     pub fn port(
@@ -435,10 +427,7 @@ impl PreparedMaterialTable {
             .iter()
             .enumerate()
             .filter_map(move |(index, material)| {
-                material
-                    .tech
-                    .get(usize::from(tech.0))
-                    .and_then(Option::as_ref)
+                material.technique(tech)
                     .map(|technique| (MaterialAssetId(index as u16), technique))
             })
             .flat_map(|(id, technique)| technique.passes.iter().map(move |pass| (id, pass)))
@@ -452,39 +441,6 @@ impl PreparedMaterialTable {
         self.materials.is_empty()
     }
 
-    pub fn port_slot_n(&self) -> usize {
-        self.census.port_slot_n
-    }
-
-    pub fn local_bank_n(&self) -> usize {
-        self.census.local_bank_n
-    }
-
-    pub fn local_sampler_n(&self) -> usize {
-        self.census.local_sampler_n
-    }
-}
-
-fn count_prepared_table(materials: &[PreparedMaterial]) -> PreparedTableCensus {
-    let passes = || {
-        materials
-            .iter()
-            .flat_map(|material| material.tech.iter().flatten())
-            .flat_map(|technique| technique.passes.iter())
-    };
-    PreparedTableCensus {
-        port_slot_n: passes()
-            .flat_map(|pass| pass.port.iter())
-            .filter(|port| port.is_some())
-            .count(),
-        local_bank_n: passes()
-            .flat_map(|pass| pass.local_banks.iter())
-            .filter(|bank| bank.is_some())
-            .count(),
-        local_sampler_n: passes()
-            .filter(|pass| pass.local_samplers.is_some())
-            .count(),
-    }
 }
 
 type BankRow = [Option<Arc<PackedLocalBanks>>; VERTEX_TYPE_COUNT];
@@ -492,12 +448,46 @@ type BankRow = [Option<Arc<PackedLocalBanks>>; VERTEX_TYPE_COUNT];
 #[derive(Default)]
 struct SharedPacks {
     banks: std::collections::HashSet<Arc<PackedLocalBanks>>,
+    belts: std::collections::HashSet<Arc<PreparedArgBelts>>,
+    belt_banks: std::collections::HashMap<(usize, usize, usize), Option<Arc<PackedLocalBanks>>>,
+    belt_samplers: std::collections::HashMap<usize, Arc<PackedLocalSamplers>>,
     samplers: std::collections::HashSet<Arc<PackedLocalSamplers>>,
     ports: std::collections::HashSet<Arc<[Option<PortId>; VERTEX_TYPE_COUNT]>>,
     bank_rows: std::collections::HashMap<[Option<usize>; VERTEX_TYPE_COUNT], Arc<BankRow>>,
 }
 
 impl SharedPacks {
+    fn belts(&mut self, belts: PreparedArgBelts) -> Arc<PreparedArgBelts> {
+        if let Some(shared) = self.belts.get(&belts) {
+            return Arc::clone(shared);
+        }
+        let belts = Arc::new(belts);
+        self.belts.insert(Arc::clone(&belts));
+        belts
+    }
+
+    fn local_bank(
+        &mut self, belts: &Arc<PreparedArgBelts>, vertex_len: usize, pixel_len: usize,
+    ) -> Option<Arc<PackedLocalBanks>> {
+        let key = (Arc::as_ptr(belts) as usize, vertex_len, pixel_len);
+        if let Some(hit) = self.belt_banks.get(&key) {
+            return hit.clone();
+        }
+        let bank = pack_local_banks(vertex_len, pixel_len, belts).map(|bank| self.bank(bank));
+        self.belt_banks.insert(key, bank.clone());
+        bank
+    }
+
+    fn local_samplers(&mut self, belts: &Arc<PreparedArgBelts>) -> Arc<PackedLocalSamplers> {
+        let key = Arc::as_ptr(belts) as usize;
+        if let Some(hit) = self.belt_samplers.get(&key) {
+            return Arc::clone(hit);
+        }
+        let samplers = self.samplers(pack_local_samplers(belts));
+        self.belt_samplers.insert(key, Arc::clone(&samplers));
+        samplers
+    }
+
     fn bank(&mut self, bank: PackedLocalBanks) -> Arc<PackedLocalBanks> {
         if let Some(shared) = self.banks.get(&bank) {
             return Arc::clone(shared);
@@ -541,21 +531,21 @@ fn prepare_one_material(
     shared: &mut SharedPacks,
     material: &RuntimeMaterial,
 ) -> PreparedMaterial {
-    let mut tech = vec![None; TECHNIQUE_SLOT_COUNT];
+    let mut prepared = PreparedMaterial::default();
     let set_id = match material.remap {
         RemapResolution::SelfSet => material.local_technique_set,
         RemapResolution::Resolved(set) => set,
         RemapResolution::Missing { .. } | RemapResolution::Cycle { .. } => {
-            return PreparedMaterial { tech };
+            return prepared;
         }
     };
     let Some(set) = catalog.parts().technique_sets.get(set_id.0 as usize) else {
-        return PreparedMaterial { tech };
+        return prepared;
     };
     let Some(entries) = material.state_bits_entry.as_ref() else {
-        return PreparedMaterial { tech };
+        return prepared;
     };
-    for (slot, tech_entry) in tech[..TECHNIQUE_SLOT_COUNT].iter_mut().enumerate() {
+    for slot in 0..TECHNIQUE_SLOT_COUNT {
         let tech_type = TechType(u8::try_from(slot).unwrap_or(u8::MAX));
         let Some(technique) = set.technique(tech_type) else {
             continue;
@@ -588,20 +578,19 @@ fn prepare_one_material(
                     }
                 }
             }
-            let belts = PreparedArgBelts::from_pass(material, pass).map(Arc::new);
+            let belts = PreparedArgBelts::from_pass(material, pass).map(|belts| shared.belts(belts));
             let mut local_banks = [const { None }; VERTEX_TYPE_COUNT];
             if let Some(belts) = belts.as_ref() {
                 for (vertex_type, lens) in bank_lens.iter().copied().enumerate() {
                     let Some((vertex_len, pixel_len)) = lens else {
                         continue;
                     };
-                    local_banks[vertex_type] = pack_local_banks(vertex_len, pixel_len, belts)
-                        .map(|bank| shared.bank(bank));
+                    local_banks[vertex_type] = shared.local_bank(belts, vertex_len, pixel_len);
                 }
             }
             let local_samplers = belts
                 .as_ref()
-                .map(|belts| shared.samplers(pack_local_samplers(belts)));
+                .map(|belts| shared.local_samplers(belts));
             passes.push(PreparedPass {
                 port: shared.ports(port),
                 shader_pair: pass.shader_pair,
@@ -616,7 +605,7 @@ fn prepare_one_material(
         }
         if !passes.is_empty() {
             let code_sampler_mask = code_sampler_mask_from_passes(&passes);
-            (*tech_entry) = Some(PreparedTechnique {
+            prepared.tech.insert(slot, PreparedTechnique {
                 source_selection: technique.source_selection,
                 flags: technique.flags,
                 passes,
@@ -624,27 +613,24 @@ fn prepare_one_material(
             });
         }
     }
-    PreparedMaterial { tech }
+    prepared
 }
 
 struct HashWalk {
     tex: usize,
     kst: usize,
-    cmp: u32,
 }
 
 fn hashed_lookup<T: Copy>(
     table: &[(u32, T)],
     cursor: &mut usize,
     name_hash: u32,
-    cmp: &mut u32,
 ) -> Option<T> {
     // Remapped code samplers can request hashes outside the authored walk order.
     if table.get(*cursor).is_none_or(|(hash, _)| *hash > name_hash) {
         *cursor = 0;
     }
     while *cursor < table.len() {
-        *cmp = cmp.saturating_add(1);
         let hash = table[*cursor].0;
         if hash == name_hash {
             return Some(table[*cursor].1);
@@ -664,7 +650,7 @@ fn bind_material_texture_cursor(
     name_hash: u32,
 ) -> Option<ExecutableArgumentBinding> {
     let texture =
-        hashed_lookup(&material.textures, &mut walk.tex, name_hash, &mut walk.cmp).flatten()?;
+        hashed_lookup(&material.textures, &mut walk.tex, name_hash).flatten()?;
     Some(ExecutableArgumentBinding::MaterialTexture {
         destination,
         name_hash,
@@ -679,7 +665,7 @@ fn bind_material_constant_cursor(
     destination: u16,
     name_hash: u32,
 ) -> Option<ExecutableArgumentBinding> {
-    let words = hashed_lookup(&material.constants, &mut walk.kst, name_hash, &mut walk.cmp)?;
+    let words = hashed_lookup(&material.constants, &mut walk.kst, name_hash)?;
     Some(ExecutableArgumentBinding::MaterialConstant {
         stage,
         destination,
@@ -727,7 +713,6 @@ fn prebind_local_slice(
     let mut walk = HashWalk {
         tex: 0,
         kst: 0,
-        cmp: 0,
     };
     let mut i = 0usize;
     let mut take_type = |ty: u16, walk: &mut HashWalk, i: &mut usize| {
@@ -807,4 +792,39 @@ fn code_sampler_mask_from_passes(passes: &[PreparedPass]) -> u64 {
         }
     }
     mask
+}
+
+#[cfg(test)]
+mod compact_prepared_tests {
+    use super::*;
+
+    #[test]
+    fn dense_techniques_preserve_sparse_retail_slots() {
+        let mut rows = crate::catalog::TechniqueRows::default();
+        rows.insert(2, "lit");
+        rows.insert(47, "late");
+        assert_eq!(rows.get(TechType(0)), None);
+        assert_eq!(rows.get(TechType(2)), Some(&"lit"));
+        assert_eq!(rows.get(TechType(47)), Some(&"late"));
+        assert_eq!(rows.get(TechType(48)), None);
+        assert_eq!(rows.iter().copied().collect::<Vec<_>>(), ["lit", "late"]);
+    }
+
+    #[test]
+    fn repeated_argument_belts_share_packed_banks() {
+        let slice = PreparedArgSlice { local: Vec::new(), code: Vec::new() };
+        let belts = PreparedArgBelts {
+            per_prim: slice.clone(), per_obj: slice.clone(), stable: slice,
+        };
+        let mut shared = SharedPacks::default();
+        let a = shared.belts(belts.clone());
+        let b = shared.belts(belts);
+        assert!(Arc::ptr_eq(&a, &b));
+        let first = shared.local_bank(&a, 4, 6).unwrap();
+        let second = shared.local_bank(&b, 4, 6).unwrap();
+        assert!(Arc::ptr_eq(&first, &second));
+        let different = shared.local_bank(&a, 5, 6).unwrap();
+        assert_eq!(different.vertex.len(), 5);
+        assert!(!Arc::ptr_eq(&first, &different));
+    }
 }

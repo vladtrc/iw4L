@@ -1,4 +1,4 @@
-pub use render_scene::{
+pub use crate::scene::{
     ActiveSceneCamera, FlyCamera, SimCamera, WorldCameraPose, transform_from_iw_view,
 };
 
@@ -8,7 +8,7 @@ use frame::input::KeyCode;
 pub fn fly_camera(
     frame: &mut frame::FrameState,
     net: &net::NetState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     let time = &frame.time;
     let input = &frame.input_frame;

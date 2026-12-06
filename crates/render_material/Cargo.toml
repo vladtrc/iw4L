@@ -6,6 +6,7 @@ license.workspace = true
 description = "Pure material execution rules: material setup, pass ABI, SM3 decode, vertex family routing, runtime catalog, prepared tables, frame code bank."
 
 [dependencies]
+serde.workspace = true
 asset_core.workspace = true
 asset_iw4.workspace = true
 d3d9_sm3.workspace = true

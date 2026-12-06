@@ -1,5 +1,5 @@
 use gpu_core::texture::NativeTexture;
-use render_contracts::NativeDevice;
+use render_frame::NativeDevice;
 use render_material::{MaterialGenerationId, MaterialRefusal, rebind_stable_material};
 use wgpu::*;
 
@@ -105,7 +105,7 @@ impl BloodPortGpu {
         });
         let shader = device.create_shader_module(ShaderModuleDescriptor {
             label: Some("iw4_blood"),
-            source: ShaderSource::Wgsl(port.module().source.as_str().into()),
+            source: ShaderSource::Wgsl(port.module().source().into()),
         });
         let buffers: Vec<_> = vertex_layouts
             .iter()

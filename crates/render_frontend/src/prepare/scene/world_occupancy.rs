@@ -1,9 +1,9 @@
 use frame::pose::LocalPose;
 use glam::prelude::*;
-use render_scene::NativeMsaa;
-use render_scene::TextureHandle;
-use render_scene::camera_state::SceneVisibility;
-use render_scene::camera_state::{Camera3d, PerspectiveProjection, Projection};
+use crate::scene::NativeMsaa;
+use crate::scene::TextureHandle;
+use crate::scene::camera_state::SceneVisibility;
+use crate::scene::camera_state::{Camera3d, PerspectiveProjection, Projection};
 
 use crate::assemble::drawsurf::RuntimeLightmapHandles;
 use crate::prepare::scene::camera::{FlyCamera, transform_from_iw_view};
@@ -19,7 +19,7 @@ pub(crate) fn camera_far_inches(radius: f32) -> f32 {
 pub fn place(
     frame: &mut frame::FrameState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
     exact_material_handles: Vec<Option<TextureHandle>>,
     reflection_probe_handles: Vec<Option<TextureHandle>>,
     lightmap_handles: Vec<Option<RuntimeLightmapHandles>>,
@@ -159,9 +159,6 @@ pub fn place(
             );
         }
 
-        frontend.world_static_model_cache =
-            Some(crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache::new(slot_count));
-
         diag::info!(
             World,
             "static models: {} authored slots ({} unresolved); tess left for assemble",
@@ -169,6 +166,7 @@ pub fn place(
             unresolved_slots,
         );
         if let Some(cull) = scene.cull.as_mut() {
+            cull.static_visibility_hold = None;
             cull.static_model_present = present;
             cull.static_model_cull_dists = cull_dists;
             cull.smodel_vis.resize(slot_count, 0);
@@ -180,7 +178,7 @@ pub fn place(
     let mut script_ready = 0usize;
     let mut script_unavailable = 0usize;
     let mut script_gameobject_tagged = 0usize;
-    let mut script_model_store = render_scene::WorldScriptModelStore::default();
+    let mut script_model_store = crate::scene::WorldScriptModelStore::default();
     for instance in script_model_instances {
         match map_xmodel_scene_assets.get(&instance.current_model) {
             Some(asset_world::MapXModelSceneAsset::Captured { .. }) => script_ready += 1,
@@ -206,7 +204,7 @@ pub fn place(
 
     let mut dyn_ready = 0usize;
     let mut dyn_unavailable = 0usize;
-    let mut dyn_ent_store = render_scene::WorldDynEntStore::default();
+    let mut dyn_ent_store = crate::scene::WorldDynEntStore::default();
     for instance in dyn_ent_instances {
         match map_xmodel_scene_assets.get(&instance.current_model) {
             Some(asset_world::MapXModelSceneAsset::Captured { .. }) => dyn_ready += 1,
@@ -271,7 +269,7 @@ pub fn place(
     let near = CAMERA_NEAR_INCHES;
     let far = camera_far_inches(scene.radius);
 
-    let mut cam = render_scene::MatchSceneCamera {
+    let mut cam = crate::scene::MatchSceneCamera {
         host_pose: transform,
         fly: FlyCamera {
             yaw,
@@ -282,12 +280,12 @@ pub fn place(
                 scene.radius * 0.25
             },
         },
-        world: render_scene::CameraWorld::default(),
+        world: crate::scene::CameraWorld::default(),
         lens_pose: LocalPose::IDENTITY,
         lens_world_pose: frame::pose::WorldPose::IDENTITY,
-        camera: render_scene::camera_state::Camera::default(),
+        camera: crate::scene::camera_state::Camera::default(),
         camera3d: Camera3d::default(),
-        projection: Projection(render_scene::camera_state::ProjectionState::Perspective(
+        projection: Projection(crate::scene::camera_state::ProjectionState::Perspective(
             PerspectiveProjection {
                 fov: horizontal_to_vertical_fov_deg(CG_FOV_DEFAULT).to_radians(),
                 near,
@@ -300,6 +298,6 @@ pub fn place(
     };
     cam.recompute_world_pose();
     let listener_pose = cam.host_pose;
-    scene_state.active_camera = render_scene::ActiveSceneCamera(Some(cam));
+    scene_state.active_camera = crate::scene::ActiveSceneCamera(Some(cam));
     frame.audio_listener_pose = frame::AudioListenerPose(Some(listener_pose));
 }

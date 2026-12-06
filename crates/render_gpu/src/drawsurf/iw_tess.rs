@@ -1,12 +1,12 @@
-use render_contracts::NativeRenderContext as RenderContext;
-use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
-use render_contracts::{NativeDevice, NativeQueue};
+use render_frame::NativeRenderContext as RenderContext;
+use render_frame::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
+use render_frame::{NativeDevice, NativeQueue};
 use std::num::NonZeroU64;
 
 use super::{NativeRenderShared, NativeScenePass};
 use hud_iw4::{cmd_buf_set_2d_projection, set_2d_clip_coeffs};
-use render_contracts::device::NativeGpuHandles;
-use render_contracts::hud_frame::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
+use render_frame::device::NativeGpuHandles;
+use render_frame::hud_frame::{HudTessBatch, HudTessGpuFrame, HudTessTechnique, HudTessVertex};
 use std::collections::HashMap;
 use wgpu::*;
 
@@ -100,7 +100,7 @@ struct ExtractedTessFrame {
     surface_h: f32,
     visible: bool,
     saved_screen_sequence: u64,
-    shellshock_screen: Option<render_contracts::hud_frame::ShellshockScreen>,
+    shellshock_screen: Option<render_frame::hud_frame::ShellshockScreen>,
 }
 
 #[derive(Default)]

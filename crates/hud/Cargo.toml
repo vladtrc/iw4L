@@ -6,9 +6,9 @@ license.workspace = true
 description = "Draws what hud_iw4 computes / Snapshot presents."
 
 [dependencies]
-render_contracts.workspace = true
+render_frame.workspace = true
 glam.workspace = true
-render_scene.workspace = true
+render_frontend.workspace = true
 gpu_core.workspace = true
 ab_glyph = "0.2.32"
 resvg = { version = "0.48.1", default-features = false }

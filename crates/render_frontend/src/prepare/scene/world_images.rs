@@ -1,5 +1,5 @@
-use render_scene::TextureHandle;
-use render_scene::{NativeDevice, NativeQueue};
+use crate::scene::TextureHandle;
+use crate::scene::{NativeDevice, NativeQueue};
 use std::collections::HashSet;
 use std::sync::Arc;
 
@@ -111,8 +111,6 @@ struct BackgroundUploadResult {
     handed_bytes: u64,
     largest_step_ns: u64,
     largest_step_bytes: u64,
-    handoff_ns: u64,
-    steps: u64,
     elapsed_ms: f64,
 }
 
@@ -133,8 +131,6 @@ pub struct WorldImageUpload {
     /// whether the budget was ignored or was never keepable.
     pub largest_step_ns: u64,
     pub largest_step_bytes: u64,
-    pub handoff_ns: u64,
-    pub steps: u64,
 
     pub skipped: u32,
 
@@ -148,10 +144,6 @@ pub struct WorldImageUpload {
     pub reused_handle_bytes: u64,
     pub reused_common_handles: u32,
     pub reused_common_bytes: u64,
-    /// Handed images that had to be copied because the `Arc` was shared; the
-    /// rest of `handed_bytes` was moved.
-    pub copied: u32,
-    pub copied_bytes: u64,
     exact_handles: Vec<Option<TextureHandle>>,
     exact_tail_only: Vec<bool>,
     high_mip_sources: std::collections::HashMap<u32, HighMipSource>,
@@ -246,8 +238,6 @@ impl WorldImageUpload {
         self.exact_variants.resize(self.exact_images.len(), None);
         self.reused_handles = 0;
         self.reused_handle_bytes = 0;
-        self.copied = 0;
-        self.copied_bytes = 0;
         self.exact_handles = vec![None; self.exact_images.len()];
         self.exact_tail_only = vec![false; self.exact_images.len()];
         self.high_mip_sources.clear();
@@ -436,13 +426,9 @@ impl WorldImageUpload {
                 let mut handed_bytes: u64 = 0;
                 let mut largest_step_ns: u64 = 0;
                 let mut largest_step_bytes: u64 = 0;
-                let mut handoff_ns: u64 = 0;
-                let mut steps: u64 = 0;
 
                 let mut note = |took: std::time::Duration, bytes: u64| {
                     let ns = u64::try_from(took.as_nanos()).unwrap_or(u64::MAX);
-                    steps = steps.saturating_add(1);
-                    handoff_ns = handoff_ns.saturating_add(ns);
                     if ns > largest_step_ns {
                         largest_step_ns = ns;
                         largest_step_bytes = bytes;
@@ -625,8 +611,6 @@ impl WorldImageUpload {
                     handed_bytes,
                     largest_step_ns,
                     largest_step_bytes,
-                    handoff_ns,
-                    steps,
                     elapsed_ms: started.elapsed().as_secs_f64() * 1000.0,
                 }
             });
@@ -673,8 +657,6 @@ impl WorldImageUpload {
         self.handed_bytes = res.handed_bytes;
         self.largest_step_ns = res.largest_step_ns;
         self.largest_step_bytes = res.largest_step_bytes;
-        self.handoff_ns = res.handoff_ns;
-        self.steps = res.steps;
         let gib_s = if res.elapsed_ms > 0.0 {
             (res.handed_bytes as f64 / (1024.0 * 1024.0 * 1024.0)) / (res.elapsed_ms / 1000.0)
         } else {
@@ -714,7 +696,7 @@ impl WorldImageUpload {
         {
             return false;
         }
-        let requested = render_scene::drain_requested_material_images();
+        let requested = crate::scene::drain_requested_material_images();
         for slot in requested {
             if self.deferred_exact.contains_key(&slot) || self.high_mip_sources.contains_key(&slot)
             {

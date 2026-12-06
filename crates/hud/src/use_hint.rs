@@ -325,7 +325,7 @@ impl UseHintPainter<'_> {
 
 pub(crate) fn update(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

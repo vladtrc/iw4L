@@ -78,7 +78,6 @@ pub struct PreparedMatch {
     pub tracers: asset_game::TracerDefinitions,
 
     pub strings: LocalizeCatalog,
-    pub report: Vec<String>,
 
     pub prepared_map: PreparedMap,
 
@@ -86,7 +85,6 @@ pub struct PreparedMatch {
     pub pen_table_loaded: bool,
     pub lochit_table: Option<[f32; weapon_iw4::HITLOC_COUNT]>,
 
-    pub xmodel_walk: crate::PreparedXModelWalkCensus,
 
     pub sound: Option<Result<asset_audio::SoundCatalog, String>>,
     pub sound_gaps: usize,

@@ -1,6 +1,6 @@
 use crate::native_view::NativeFrameState;
-use render_contracts::NativeDevice;
-use render_contracts::capture::{
+use render_frame::NativeDevice;
+use render_frame::capture::{
     CaptureRequests, CaptureResult, finish_capture, prepare_capture, resolve_capture,
 };
 

@@ -1,7 +1,7 @@
 use frame::window::Window;
 use frame::window::WindowPlugin;
 use gpu_core::colour::Rgba;
-use render_scene::camera_state::ClearColor;
+use render_frontend::scene::camera_state::ClearColor;
 use std::path::PathBuf;
 
 use asset_audio::load_mp_sound_bank;
@@ -62,7 +62,6 @@ fn launch_report(
         zone_ff,
         sim_gap: "map loading has not reached clipmap yet".into(),
         prediction_metrics: None,
-        world_report: vec!["queued background zone load".into()],
     }
 }
 

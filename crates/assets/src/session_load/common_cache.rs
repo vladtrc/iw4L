@@ -50,22 +50,8 @@ impl std::fmt::Display for CommonKey {
     }
 }
 
-#[derive(Clone, Copy)]
-pub(super) struct CommonCounts {
-    pub(super) startup_count: usize,
-    pub(super) seed_mat_count: usize,
-    pub(super) seed_reuse_mat: usize,
-    pub(super) seed_xanim_n: usize,
-    pub(super) foreign_count: usize,
-    pub(super) seed_mat: usize,
-    pub(super) seed_img: usize,
-    pub(super) common_reuse_mat: usize,
-    pub(super) common_reuse_img: usize,
-}
-
 #[derive(Clone)]
 pub(super) struct CommonMaterialDonor {
-    pub(super) family: asset_core::FamilyId,
     pub(super) materials: MaterialCatalog,
     pub(super) scene: asset_world::MapXModelSceneCatalog,
 }
@@ -82,8 +68,6 @@ pub(super) struct CommonProducts {
     pub(super) pen_table_loaded: bool,
     pub(super) lochit_table: Option<[f32; weapon_iw4::HITLOC_COUNT]>,
     pub(super) tracers: asset_game::TracerCatalog,
-    pub(super) xmodel_walk: crate::PreparedXModelWalkCensus,
-    pub(super) s1_common_bytes: usize,
     pub(super) teamsets: Arc<std::collections::HashMap<String, asset_game::MapTeamSettings>>,
     pub(super) film_visions: Arc<
         std::collections::BTreeMap<
@@ -104,21 +88,15 @@ pub(super) struct CommonProducts {
     pub(super) seed_impact_fx: Arc<Vec<asset_game::OwnedFxImpactTable>>,
     pub(super) material_donors: Arc<Vec<CommonMaterialDonor>>,
     pub(super) strings: LocalizeCatalog,
-    pub(super) counts: CommonCounts,
-    pub(super) report: Vec<String>,
-    pub(super) localize_report: Vec<String>,
 }
 
 pub struct CommonSet {
     pub(super) ui_images: asset_material::UiImagePublication,
     pub(super) id: u64,
-    pub(super) key: CommonKey,
     pub(super) products: CommonProducts,
     donor_started: std::sync::atomic::AtomicBool,
     donor_plans: Vec<(&'static str, HeldImagePlan)>,
     pub(super) fpv_plan: Option<ImageDemandPlan>,
-    pub(super) prepared_ms: f32,
-    pub(super) ready_at: std::time::Instant,
 }
 
 impl CommonSet {
@@ -750,8 +728,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     let campaign_hud_walk = {
         let anchor = anchor.clone();
         spawn_load(async move {
-            let mut report = Vec::new();
-            let catalog = if profile == asset_core::RuntimeProfile::Campaign {
+            if profile == asset_core::RuntimeProfile::Campaign {
                 anchor.as_deref().map(|path| {
                     let mut catalog = asset_game::MenuCatalog::default();
                     for name in [
@@ -764,53 +741,35 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                         let Ok(found) = find_zone_for_tree(path, name) else {
                             continue;
                         };
-                        match asset_game::load_menu_catalog(&found.path) {
-                            Ok(part) => {
-                                report.push(format!(
-                                    "campaign HUD: {name} {} menus, {} fonts",
-                                    part.menus.len(),
-                                    part.fonts.len()
-                                ));
-                                catalog.absorb(part);
-                            }
-                            Err(error) => report.push(format!("campaign HUD gap: {name}: {error}")),
+                        if let Ok(part) = asset_game::load_menu_catalog(&found.path) {
+                            catalog.absorb(part);
                         }
                     }
                     crate::CampaignHudCatalog(Arc::new(catalog))
                 })
             } else {
                 None
-            };
-            (catalog, report)
+            }
         })
     };
     let (
         material_seed,
-        mut common_report,
+        mut _common_report,
         runtime_startup_tables,
         startup_light_defs,
         startup_scripts,
         startup_xanims,
     ) = startup_walk.await;
-    let startup_count = material_seed.materials.len();
     let SeededCommonProducts {
         materials: mut material_seed,
         sources: seeded_sources,
         tables: mut supplemental_tables,
         images: seed_images,
-        report,
     } = walk_seeded_common(seeded_prep.await, &progress, material_seed);
-    common_report.extend(report);
-    let seed_reuse_mat = material_seed.link_reused_materials;
-    let seed_mat_count = material_seed
-        .materials
-        .len()
-        .saturating_sub(startup_count)
-        .saturating_add(seed_reuse_mat);
+
 
     let mut runtime_family = None;
     let mut runtime = crate::CommonCensus::default();
-    let mut foreign_count = 0;
     let mut donor_plans = Vec::new();
     let ordinary_sources;
 
@@ -832,27 +791,26 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                         );
                         material_seed = std::mem::take(&mut runtime.material_population);
                     }
-                    None => common_report
-                        .push(format!("zone lane not installed: {}", image.game.as_str())),
+                    None => {},
                 },
-                Err(error) => common_report.push(format!("common_mp models: open zone: {error}")),
+                Err(_) => {},
             }
         }
         let SupplementalCommonProducts {
             sources,
             images,
-            report,
+            report: _,
         } = supplemental_walk.await;
         ordinary_sources = sources;
-        common_report.extend(report);
+
         donor_plans.extend(images);
     } else {
         let SupplementalCommonProducts {
             mut sources,
             images,
-            report,
+            report: _,
         } = supplemental_walk.await;
-        common_report.extend(report);
+
 
         // One common capture supplies both a material seed and weapon products when
         // the requested donor path is already among the supplemental sources.
@@ -865,7 +823,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             {
                 if let Some(census) = &mut source.census {
                     let materials = std::mem::take(&mut census.material_population);
-                    foreign_count = materials.materials.len();
                     let linked = material_seed.absorb_asset_population(materials);
                     census.scene_models.remap_walk_materials(&linked);
                 }
@@ -875,11 +832,10 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                 "material donor common",
                 "material donor common",
                 &progress,
-                &mut common_report,
+                &mut _common_report,
             ) {
-                foreign_count = census.material_population.materials.len();
                 material_seed.absorb_asset_population(census.material_population);
-                common_report.extend(census.report);
+
                 if let Some(plan) = hold_image_plan(
                     "material donor common",
                     census.pending_images.take(),
@@ -907,14 +863,13 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                         );
                         material_seed = std::mem::take(&mut runtime.material_population);
                     }
-                    None => common_report
-                        .push(format!("zone lane not installed: {}", image.game.as_str())),
+                    None => {},
                 },
-                Err(error) => common_report.push(format!("common_mp models: open zone: {error}")),
+                Err(_) => {},
             }
         }
     }
-    common_report.append(&mut runtime.report);
+
     let fpv_plan = runtime
         .pending_images
         .take()
@@ -928,8 +883,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     let common_pen_loaded = runtime.pen_table_loaded;
     let common_lochit_table = runtime.lochit_table;
     let common_tracers = runtime.tracers;
-    let xmodel_walk = runtime.xmodel_walk;
-    let s1_common_bytes = runtime.s1_common_bytes;
     let runtime_teamsets = runtime.teamsets;
     let mut teamsets = std::collections::HashMap::new();
     let mut weapons = runtime.weapons;
@@ -938,10 +891,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     let mut world_weapons = runtime.world_weapons;
     let mut projectile_meshes = runtime.projectile_meshes;
     let mut xanims = runtime.xanims;
-    let startup_anim_added = xanims.absorb(startup_xanims);
-    common_report.push(format!(
-        "startup animation keys retained: {startup_anim_added}"
-    ));
+    xanims.absorb(startup_xanims);
     let mut common_fx = runtime.fx;
     let mut common_fx_models = runtime.fx_models;
     let common_impact = runtime.impact_fx;
@@ -1003,7 +953,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             } else {
                 census.material_population.mark_images_common_owned();
                 material_donors.push(CommonMaterialDonor {
-                    family,
                     materials: census.material_population,
                     scene: census.scene_models,
                 });
@@ -1018,7 +967,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     runtime_animations.compile();
     map_payloads.insert_animations(runtime_animations);
     scene_models.push(runtime.scene_models);
-    let seed_xanim_n = seed_xanims.len();
     for compiler in compilers {
         let prepared = compiler.compile(crate::CommonPreparationProducts {
             weapons,
@@ -1030,15 +978,9 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             fx: common_fx,
             report: Vec::new(),
         });
-        common_report.extend(
-            prepared
-                .refusals
-                .into_iter()
-                .map(|cause| format!("common family preparation refused: {cause}")),
-        );
         seed_impact_fx.extend(prepared.impact_fx);
         let products = prepared.products;
-        common_report.extend(products.report);
+
         (
             weapons,
             material_seed,
@@ -1057,10 +999,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             products.fx,
         );
     }
-    let common_reuse_mat = material_seed.link_reused_materials;
-    let common_reuse_img = material_seed.link_reused_images;
-    let seed_mat = material_seed.materials.len();
-    let seed_img = material_seed.images.len();
     supplemental_tables.sort_by_key(|source| {
         source.owner().map(|family| {
             (
@@ -1086,12 +1024,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                 *ns == namespace && table.name.eq_ignore_ascii_case(model.table)
             })
         {
-            let dressed =
-                weapons.prepare_model_camouflages(namespace, table, &material_seed, &fpv_meshes);
-            common_report.push(format!(
-                "{}: {dressed} weapon configurations prepared",
-                model.label
-            ));
+            weapons.prepare_model_camouflages(namespace, table, &material_seed, &fpv_meshes);
         }
         if let Some(material) = policy.camouflage.materials {
             let options = cac_tables
@@ -1101,7 +1034,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                 .iter()
                 .find(|(ns, t)| *ns == namespace && t.name.eq_ignore_ascii_case(material.choices));
             if let (Some((_, options)), Some((_, choices))) = (options, choices) {
-                let dressed = weapons.prepare_material_camouflages(
+                weapons.prepare_material_camouflages(
                     namespace,
                     options,
                     choices,
@@ -1109,10 +1042,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
                     &fpv_meshes,
                     &world_weapons,
                 );
-                common_report.push(format!(
-                    "{}: {dressed} weapon configurations prepared",
-                    material.label
-                ));
                 let keys: Vec<_> = (1..=weapons.len() as u32)
                     .flat_map(|id| {
                         weapons
@@ -1142,21 +1071,12 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     }
 
     weapons.set_family_tables(cac_tables.clone());
-    let configuration_results = weapons.prepare_configurations();
+    weapons.prepare_configurations();
     weapons.resolve_fpv_mesh_edges(&fpv_meshes);
     weapons.resolve_world_model_edges(&world_weapons);
 
-    for (family, prepared) in configuration_results {
-        common_report.push(format!(
-            "{} configurations: prepared={} refused={} {:?}",
-            family.as_str(),
-            prepared.prepared,
-            prepared.refused.len(),
-            prepared.refused
-        ));
-    }
-    let (strings, localize_report) = localize_walk.await;
-    common_report.extend(progress.timing_report());
+    let (strings, _) = localize_walk.await;
+
     let prepared_ms = started.elapsed().as_secs_f32() * 1000.0;
     diag::info!(
         World,
@@ -1165,10 +1085,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
 
     let tail_started = std::time::Instant::now();
     material_seed.mark_images_common_owned();
-    let (mut ui_images, ui_err) = ui_archives.await;
-    if let Some(err) = ui_err {
-        common_report.push(err);
-    }
+    let (mut ui_images, _) = ui_archives.await;
     let after_archives_ms = tail_started.elapsed().as_secs_f32() * 1000.0;
     ui_images.retain_materials(&material_seed);
     for donor in &material_donors {
@@ -1183,7 +1100,7 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
     for (namespace, family_image, hud_image) in &preview_icons {
         ui_images.preview_fallback(*namespace, family_image, hud_image);
     }
-    let (campaign_hud, hud_report) = campaign_hud_walk.await;
+    let campaign_hud = campaign_hud_walk.await;
     let tail_ms = tail_started.elapsed().as_secs_f32() * 1000.0;
     diag::info!(
         World,
@@ -1191,11 +1108,10 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
         after_retain_ms - after_archives_ms,
         after_editor_ms - after_retain_ms
     );
-    common_report.extend(hud_report);
+
     Arc::new(CommonSet {
         ui_images: ui_images.publish(),
         id: NEXT_COMMON_PROFILE_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
-        key,
         products: CommonProducts {
             campaign_hud,
             scripts,
@@ -1207,8 +1123,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             pen_table_loaded: common_pen_loaded,
             lochit_table: common_lochit_table,
             tracers: common_tracers,
-            xmodel_walk,
-            s1_common_bytes,
             teamsets: Arc::new(teamsets),
             film_visions: Arc::new(common_film_visions),
             weapons,
@@ -1224,19 +1138,6 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             seed_impact_fx: Arc::new(seed_impact_fx),
             material_donors: Arc::new(material_donors),
             strings,
-            counts: CommonCounts {
-                startup_count,
-                seed_mat_count,
-                seed_reuse_mat,
-                seed_xanim_n,
-                foreign_count,
-                seed_mat,
-                seed_img,
-                common_reuse_mat,
-                common_reuse_img,
-            },
-            report: common_report,
-            localize_report,
         },
         donor_started: std::sync::atomic::AtomicBool::new(false),
         donor_plans: seed_images
@@ -1245,7 +1146,5 @@ async fn prepare_common(key: CommonKey) -> Arc<CommonSet> {
             .chain(donor_plans)
             .collect(),
         fpv_plan,
-        prepared_ms,
-        ready_at: std::time::Instant::now(),
     })
 }

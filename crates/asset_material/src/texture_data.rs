@@ -5,46 +5,68 @@ use wgpu_types::{
     TextureDimension, TextureFormat, TextureUsages, TextureViewDescriptor,
 };
 
-/// Shared contiguous texels. Keep the original Vec allocation on disk-cache hits;
-/// converting a Vec into Arc<[u8]> would copy its contents.
-#[derive(Clone, Debug, Default)]
+/// Shared contiguous texels. Cooked hits borrow the immutable mapped payload;
+/// transformations that genuinely change texels detach just that slice.
+#[derive(Clone, Debug)]
+enum TexelBacking {
+    Owned(Arc<Vec<u8>>),
+    Mapped(asset_transport::cooked_bundle::MappedCache),
+    Cooked(asset_transport::cooked_bundle::CookedRows<u8>),
+}
+
+#[derive(Clone, Debug)]
 pub struct SharedTexels {
-    buf: Arc<Vec<u8>>,
+    backing: TexelBacking,
     offset: usize,
 }
 
+impl Default for SharedTexels {
+    fn default() -> Self { Vec::new().into() }
+}
+
 impl SharedTexels {
-    pub(crate) fn with_offset(buf: Vec<u8>, offset: usize) -> Self {
-        assert!(offset <= buf.len());
-        Self {
-            buf: Arc::new(buf),
-            offset,
-        }
+    pub fn from_cooked(rows: asset_transport::cooked_bundle::CookedRows<u8>) -> Self {
+        Self { backing: TexelBacking::Cooked(rows), offset: 0 }
+    }
+
+    pub(crate) fn from_mapped(
+        map: asset_transport::cooked_bundle::MappedCache,
+        offset: usize,
+    ) -> Option<Self> {
+        (offset <= map.len()).then_some(Self { backing: TexelBacking::Mapped(map), offset })
     }
 }
 
 impl From<Vec<u8>> for SharedTexels {
     fn from(buf: Vec<u8>) -> Self {
-        Self::with_offset(buf, 0)
+        Self { backing: TexelBacking::Owned(Arc::new(buf)), offset: 0 }
     }
 }
 
 impl AsRef<[u8]> for SharedTexels {
-    fn as_ref(&self) -> &[u8] {
-        self
-    }
+    fn as_ref(&self) -> &[u8] { self }
 }
 
 impl std::ops::Deref for SharedTexels {
     type Target = [u8];
     fn deref(&self) -> &[u8] {
-        &self.buf[self.offset..]
+        let bytes: &[u8] = match &self.backing {
+            TexelBacking::Owned(buf) => buf,
+            TexelBacking::Mapped(map) => map,
+            TexelBacking::Cooked(rows) => rows,
+        };
+        &bytes[self.offset..]
     }
 }
 
 impl std::ops::DerefMut for SharedTexels {
     fn deref_mut(&mut self) -> &mut [u8] {
-        &mut Arc::make_mut(&mut self.buf)[self.offset..]
+        if !matches!(self.backing, TexelBacking::Owned(_)) {
+            self.backing = TexelBacking::Owned(Arc::new(self.to_vec()));
+            self.offset = 0;
+        }
+        let TexelBacking::Owned(buf) = &mut self.backing else { unreachable!() };
+        &mut Arc::make_mut(buf)[self.offset..]
     }
 }
 

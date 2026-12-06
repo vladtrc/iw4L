@@ -1,6 +1,6 @@
 use crate::RuntimeShaderStage;
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RuntimeArgumentBinding {
     MaterialTexture {
         destination: u16,

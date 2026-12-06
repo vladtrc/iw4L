@@ -13,6 +13,7 @@ mod drawsurf;
 mod dynent;
 mod emit;
 mod material_key;
+pub mod marks;
 mod portal;
 mod portal_heap;
 mod scene_ent;
@@ -127,7 +128,7 @@ pub use xmodel_lod::{
     FLOAT64_ONE, xmodel_get_lod_for_dist, xmodel_lod_camera_dist, xmodel_lod_scaled_dists,
 };
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct CPlane {
     pub normal: [f32; 3],
     pub dist: f32,

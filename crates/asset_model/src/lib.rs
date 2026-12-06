@@ -36,3 +36,25 @@ pub mod dobj {
 
 mod native_capture;
 pub use native_capture::*;
+
+/// Native families share the catalog insertion protocol while supplying their
+/// own model decoder and, where necessary, model-selection predicate.
+#[macro_export]
+macro_rules! impl_native_model_catalog {
+    ($family:literal, $method:ident, $stream:path, $strings:path;
+        $trait_name:ident for $build:ty => |$s:ident, $g:ident, $st:ident, $m:ident| $decode:block
+    ) => {
+        pub trait $trait_name {
+            fn $method(&mut self, stream: &$stream, strings: &$strings,
+                materials: &asset_material::MaterialCatalog);
+        }
+        impl $trait_name for $build {
+            fn $method(&mut self, $s: &$stream, $st: &$strings,
+                $m: &asset_material::MaterialCatalog) {
+                let Some($g) = $s.latest_xmodel() else { return; };
+                let Some(model) = $decode else { return; };
+                self.insert_in(asset_core::FamilyId::new($family), model, Some($m));
+            }
+        }
+    };
+}

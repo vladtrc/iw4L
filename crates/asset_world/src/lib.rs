@@ -8,6 +8,8 @@ pub use portal_trim::{GeneratedSurfaceCells, PortalClearance, PortalDoorTrim, Po
 pub mod capture;
 pub mod caster;
 mod clip_collision;
+mod clip_collision_cache;
+pub use clip_collision_cache::build_clip_collision_cached;
 mod compass_map;
 mod createart;
 mod draw_policy;

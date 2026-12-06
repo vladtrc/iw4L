@@ -14,5 +14,6 @@ pub use asset_material as material;
 pub use asset_model as model;
 pub use asset_transport as transport;
 pub use asset_transport::cooked_vault;
+pub use asset_transport::cooked_bundle::CookedBundle;
 pub use asset_world as world;
 pub use assets as session_load;

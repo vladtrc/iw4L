@@ -1,4 +1,4 @@
-pub use render_contracts::SkinSupport;
+pub use render_frame::SkinSupport;
 pub mod diag;
 pub mod drawsurf;
 
@@ -20,16 +20,16 @@ pub use drawsurf::{
     SHADOWMAP_SPOT_DEPTH_FORMAT, SHADOWMAP_SPOT_RT10_LABEL, SHADOWMAP_SPOT_RT11_LABEL,
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, SHADOWMAP_SUN_LABEL,
     SUN_SHADOW_CASTER_TECH, SUN_SHADOW_PARTITION_COUNT, SamplerRendererInputs, SamplerSource,
-    SamplerTable, SamplerTableBuildRefusal, SamplerTextureDimension, SmodelCacheGpu,
+    SamplerTable, SamplerTableBuildRefusal, SamplerTextureDimension,
     StaticGeometryIdentity, SurfaceSamplerInputs, TEXTURE_TABLE_2D_CAPACITY,
     TEXTURE_TABLE_3D_CAPACITY, TEXTURE_TABLE_CUBE_CAPACITY, TEXTURE_TABLE_SAMPLER_CAPACITY,
     TechType, TextureBindRefusal, UPLOAD_GRANULE, UploadedTextureBind, UploadedTextureIdentity,
     UploadedTextureView, UploadedViewRefusal, ValidatedPassWgsl, WgpuBindLayoutEntry,
     WgpuBindingKind, WgpuLayoutRefusal, WgpuPassLayout, WgpuShaderVisibility, WgpuVertexAttribute,
     WgpuVertexBufferLayout, WgpuVertexFormat, WorldPipelineWarmup, alpha_test_fragment_entry,
-    bind_group_layout_from_entries, cached_lighting_port_variant, code_transpose_matrix_row4,
+    bind_group_layout_from_entries, code_transpose_matrix_row4,
     code_transpose_matrix_rows, colour_ports_static, derive_wgpu_pass_layout,
-    dump_shader_program_names, dump_sorted_material_names,
+
     gpu_contract, overlay_packed_code_on_banks, padded_upload_len, require_image_generation,
     scissor_xywh, split_bind_layout, surface_bounds, surface_bounds_and_aabbs,
     texture_table_bind_entries,
@@ -48,7 +48,7 @@ pub use native_capture::{NativeCaptureRequests, RgbaFrame};
 mod native_surface;
 pub use native_surface::{NativePresentedFrames, NativeSurfaceSource};
 
-pub use render_contracts::NativeTimingResults;
+pub use render_frame::NativeTimingResults;
 
 
 

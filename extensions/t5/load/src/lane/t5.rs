@@ -11,13 +11,12 @@ use asset_core::FamilyId;
 use asset_material::decode_material_color_maps;
 use asset_transport::ZoneImage;
 use asset_transport::progress::{LoadProgress, StageId};
-use asset_world::MASK_PLAYER_SOLID;
 use assets::PreparedWorld;
 use assets::{CommonCensus, LoadedWorld, ZoneLane};
 use assets::{LaneStatus, PreparedCapability};
 use assets::{
-    decode_reflection_probes, report_dpvs, report_ffa_spawns, report_intermission,
-    report_map_models, report_world_batches, smodel_lighting_samples,
+    decode_reflection_probes,
+    smodel_lighting_samples,
 };
 
 fn load_characters(
@@ -119,7 +118,6 @@ impl ZoneLane for T5Lane {
         material_seed: asset_material::MaterialCatalog,
         common_film_visions: &assets::FilmVisionCatalog,
     ) -> LoadedWorld {
-        let mut report = vec![format!("game: T5 ({})", path.display())];
         let stage = progress.begin_scoped(StageId::MapAssets, "header", None);
         let header = match image.t5_header() {
             Ok(h) => {
@@ -138,12 +136,6 @@ impl ZoneLane for T5Lane {
         };
 
         let stage = progress.begin_scoped(StageId::MapAssets, "memory", None);
-        report.push(asset_transport::xfile_arena_row(
-            "zone arenas map",
-            &header.block_size,
-            ext_t5_fastfile::XFILE_BLOCK_TEMP,
-            ext_t5_fastfile::XFILE_BLOCK_VIRTUAL,
-        ));
         let mut memory = T5ZoneMemory::for_header(&header);
         let mut stream = match memory.stream(&image.bytes) {
             Ok(s) => {
@@ -192,84 +184,34 @@ impl ZoneLane for T5Lane {
                             material_seed = donor.materials;
                             sink.map_xmodels = donor.map_xmodels;
                             sink.map_xmodels.begin_zone();
-                            report.push(format!(
-                                "localized map models: {}",
-                                localized.path.display()
-                            ));
                         }
-                        Err(error) => {
-                            report.push(format!("localized map model population failed: {error}"))
-                        }
+                        Err(_) => {}
                     }
                 }
                 Ok(None) => {}
-                Err(error) => report.push(format!("localized map model discovery failed: {error}")),
+                Err(_) => {},
             }
         }
         sink.seed_materials(material_seed);
         let (walked, mut map_sound) =
             assets::native_map_walk!(path, sink, stream, ext_t5_fastfile::load_zone, crate::ID);
         if let Some(Ok(catalog)) = map_sound.as_mut() {
-            report.push(absorb_localized_map_sound(path, catalog));
+            absorb_localized_map_sound(path, catalog);
         }
-        assets::shared_lane::report_map_walk(&mut report, &stage, sink.walked, &walked);
-        report.push(format!(
-            "pointer drift: {} unsettled offsets",
-            stream.unsettled_offsets()
-        ));
-        let runtime_overrun = stream.block_overrun(ext_t5_fastfile::XFILE_BLOCK_RUNTIME as u8);
-        report.push(format!("block overrun: runtime +{runtime_overrun} bytes"));
+        stage.set_completed(sink.walked as u64);
 
         let clip = if let Some(geometry) = stream.clip_map() {
-            report.push(format!(
-                "clipmap: planes={} brushes={} leaves={} nodes={} cmodels={} verts={} tris={}",
-                geometry.plane_count,
-                geometry.brush_count,
-                geometry.leaf_count,
-                geometry.node_count,
-                geometry.cmodel_count,
-                geometry.vert_count,
-                geometry.tri_count
-            ));
             match build_t5_clip_collision(&stream, geometry).and_then(|mut clip| {
                 sink.map_xmodels
                     .attach_t5_clip_models(&stream, geometry, &mut clip)?;
                 Ok(clip)
             }) {
                 Ok(clip) => {
-                    let solid = clip
-                        .brushes
-                        .iter()
-                        .filter(|b| b.contents & MASK_PLAYER_SOLID != 0)
-                        .count();
-                    let dropped = geometry.brush_count.saturating_sub(clip.brushes.len());
-                    report.push(format!(
-                        "clip brushes extracted: {} ({} player-solid by contents mask)",
-                        clip.brushes.len(),
-                        solid
-                    ));
-                    if dropped > 0 {
-                        report.push(format!(
-                            "t5 clip: dropped {dropped} map-sized player-solid volumes \
-                             (IW4 pmove startsolid inside the playable box)"
-                        ));
-                    }
-                    report.push(format!(
-                        "t5 clip mesh: verts={} tris={} (walk verts={} tris={})",
-                        clip.mesh.verts.len(),
-                        clip.mesh.tri_indices.len() / 3,
-                        geometry.vert_count,
-                        geometry.tri_count
-                    ));
                     Some(clip)
                 }
-                Err(e) => {
-                    report.push(format!("clip brushes: extract failed — {e}"));
-                    None
-                }
+                Err(_) => None,
             }
         } else {
-            report.push("clipmap: not reached".into());
             None
         };
 
@@ -281,72 +223,24 @@ impl ZoneLane for T5Lane {
         if let Some(entities) = crate::world::entities::map_ents_entity_string_t5(&stream) {
             scripts.set_entities(entities.to_owned());
         }
-        match (&createart_name, exp_fog) {
-            (Some(name), Some(fog)) => report.push(format!(
-                "t5 createart: {name} fog=ready start={:.1} half={:.1}",
-                fog.start_dist, fog.halfway_dist
-            )),
-            (Some(name), None) => {
-                report.push(format!("t5 createart: {name} fog=unparsed"));
-            }
-            (None, _) => report
-                .push("t5 createart: none (RawFile not captured or walk aborted first)".into()),
-        }
-        report.push(match t5_teamset.as_deref() {
-            Some(name) => format!("t5 teamset: {name} (map GSC _teamset_*::level_init)"),
-            None => {
-                "t5 teamset: none (map GSC missing, packed decode failed, or no level_init)".into()
-            }
-        });
-
         stage.finish_from(&walked);
         let stage = progress.begin_scoped(StageId::Images, "map", None);
         let compass = std::mem::take(&mut sink.compass).resolve(&sink.materials);
-        report.push(format!("compass: {:?}", compass));
         let mut materials = std::mem::take(&mut sink.materials);
-        let absorbed = materials.absorb_technique_set_tables(&seeded_techsets);
-        let promoted = materials.promote_fallback_tables();
-        let t5_alias = materials.absorb_feature_variant_donors();
-        let stub_routed = materials.reroute_stub_materials();
-        report.push(format!(
-            "material route (pre-decode): absorbed_techsets={absorbed} iw5_promoted={promoted} t5_tech_alias={t5_alias} \
-             stub_routed={stub_routed} unrouted={}",
-            materials.unrouted_material_count()
-        ));
+        materials.absorb_technique_set_tables(&seeded_techsets);
+        materials.promote_fallback_tables();
+        materials.absorb_feature_variant_donors();
+        materials.reroute_stub_materials();
         let map_xmodels = std::mem::take(&mut sink.map_xmodels);
         let bodies = std::mem::take(&mut sink.bodies);
         let fpv_meshes = std::mem::take(&mut sink.fpv_meshes);
         let mut trees = asset_transport::NamespaceTrees::default();
         trees.adopt_zone(path);
-        match decode_material_color_maps(
-            &trees,
-            &mut materials,
-            &stage,
-            assets::session_load::load_pool(),
-        ) {
-            Ok(stats) => {
-                report.push(format!(
-                "IWD color/normal maps: {}/{} decoded, {} missing, {} unsupported from {} archives",
-                stats.decoded, stats.requested, stats.missing, stats.unsupported, stats.archives
-            ));
-                if let Some(gap) = stats.first_gap {
-                    report.push(format!("IWD material-map gap: {gap}"));
-                }
-            }
-            Err(error) => report.push(format!("IWD material-map gap: {error}")),
-        }
-        report.push(format!(
-            "material catalog: {} materials, {} images, {} capture gaps",
-            materials.materials.len(),
-            materials.images.len(),
-            materials.capture_gaps
-        ));
-
+        let _ = decode_material_color_maps(&trees, &mut materials, &stage, assets::session_load::load_pool());
         stage.done();
         let stage = progress.begin_scoped(StageId::MapAssets, "geometry", None);
         let Some(geometry) = stream.gfx_world() else {
             stage.fail();
-            report.push("no GfxWorld retained — nothing to draw".into());
             let dm_spawns = dm_spawn_points_t5(&stream);
             let mut loaded = LoadedWorld {
                 weapon_assets: Default::default(),
@@ -367,7 +261,7 @@ impl ZoneLane for T5Lane {
                     script_sound: script_sound.clone(),
                     ..Default::default()
                 },
-                report,
+
                 ..LoadedWorld::empty(crate::world::policy::POLICY.draw)
             };
             loaded.push_gap(
@@ -377,15 +271,6 @@ impl ZoneLane for T5Lane {
             );
             return loaded;
         };
-        report.push(format!(
-            "gfx retained: verts={} indices={} surfaces={} lightmaps={} cells={} smodels={}",
-            geometry.vertex_count,
-            geometry.index_count,
-            geometry.surface_count,
-            geometry.lightmap_count,
-            geometry.cell_count,
-            geometry.smodel_count
-        ));
 
         let world_draw = build_t5_world_draw(&stream, geometry, materials);
         stage.finish_from(&world_draw);
@@ -394,13 +279,9 @@ impl ZoneLane for T5Lane {
                 let mut map_xmodels = map_xmodels;
                 if let Some(name) = geometry.sky_box_model.and_then(|p| stream.cstr(p).ok()) {
                     draw.sky_model = map_xmodels.take_named_mesh(name);
-                    report.push(format!(
-                        "skybox model: {name} captured={}",
-                        draw.sky_model.is_some()
-                    ));
                 }
                 let map_models = super::build_t5_static_model_draw(&stream, geometry, map_xmodels);
-                report_map_models(&mut report, &map_models, geometry.smodel_count);
+
                 let asset_world::PreparedMapModels {
                     static_draw:
                         asset_world::StaticModelDraw {
@@ -419,74 +300,16 @@ impl ZoneLane for T5Lane {
                 let minimap_corners = minimap_corners_t5(&stream);
                 let north_yaw = crate::world::entities::worldspawn_north_yaw_t5(&stream);
                 let dm_spawns = dm_spawn_points_t5(&stream);
-                report_ffa_spawns(&mut report, &dm_spawns);
-                report_intermission(&mut report, intermission_view.as_ref());
-                report.push(format!(
-                    "world mesh: {} vertices, {} triangles, {} surfaces ({} skipped)",
-                    draw.stats.vertices,
-                    draw.stats.triangles,
-                    draw.stats.surfaces,
-                    draw.stats.skipped_surfaces
-                ));
-                report_world_batches(&mut report, &draw);
-                let material_surfaces = draw
-                    .surface_materials
-                    .iter()
-                    .filter(|material| material.is_some())
-                    .count();
-                report.push(format!(
-                    "material surfaces: {material_surfaces}/{}, {} compact batches",
-                    draw.surface_materials.len(),
-                    draw.batches.len()
-                ));
-                report.push(format!(
-                    "primary lights: {} (sun index ≤ {})",
-                    draw.primary_lights.len(),
-                    geometry.sun_primary_light_index
-                ));
-                report.push(
-                    "draw path: T5 materials + lightmaps + clip + DPVS + lights/probes/sky".into(),
-                );
-                match &draw.lightmap {
-                    Ok(pages) => {
-                        let decoded = pages.iter().flatten().count();
-                        let exact = pages
-                            .iter()
-                            .flatten()
-                            .filter(|p| p.primary_image.is_some() && p.secondary_image.is_some())
-                            .count();
-                        let names: Vec<&str> = pages
-                            .iter()
-                            .flatten()
-                            .map(|p| p.ambient_source_name.as_str())
-                            .collect();
-                        report.push(format!(
-                            "lightmap: {decoded}/{} pages decoded exact={exact}/{} ({})",
-                            pages.len(),
-                            pages.len(),
-                            names.join(", ")
-                        ));
-                    }
-                    Err(gap) => report.push(format!("lightmap gap: {gap}")),
-                }
+
+
                 let reflection_probe_images =
-                    decode_reflection_probes(&mut report, &draw, &map_materials);
-                report_dpvs(&mut report, &draw);
+                    decode_reflection_probes(&draw, &map_materials);
+
                 let light_grid =
                     crate::model::lighting::capture_light_grid(&stream, geometry.light_grid);
                 let smodel_lighting_samples = match &light_grid {
                     Some(grid) => {
-                        report.push(format!(
-                            "t5 light_grid: READY rows={} entries={} colors={} row_axis={} col_axis={} regions={}",
-                            grid.row_data_start.len() / 2,
-                            grid.entries.len() / 4,
-                            grid.color_count,
-                            grid.row_axis,
-                            grid.col_axis,
-                            u8::from(grid.has_light_regions)
-                        ));
                         smodel_lighting_samples(
-                            &mut report,
                             grid,
                             crate::model::lighting::collect_t5_smodel_lighting_origins(
                                 &stream, geometry,
@@ -496,13 +319,6 @@ impl ZoneLane for T5Lane {
                         )
                     }
                     None => {
-                        report.push(format!(
-                            "t5 light_grid: none (missing tables or rowAxis/colAxis not 0..2; row={} col={} entries={} colors={})",
-                            geometry.light_grid.row_axis,
-                            geometry.light_grid.col_axis,
-                            geometry.light_grid.entry_count,
-                            geometry.light_grid.color_count
-                        ));
                         Vec::new()
                     }
                 };
@@ -561,12 +377,11 @@ impl ZoneLane for T5Lane {
                         script_sound: script_sound.clone(),
                         ..Default::default()
                     },
-                    report,
+
                     ..LoadedWorld::empty(crate::world::policy::POLICY.draw)
                 }
             }
             Err(e) => {
-                report.push(format!("T5 world mesh: {e}"));
                 let dm_spawns = dm_spawn_points_t5(&stream);
                 let mut loaded = LoadedWorld {
                     weapon_assets: Default::default(),
@@ -587,7 +402,7 @@ impl ZoneLane for T5Lane {
                         script_sound: script_sound.clone(),
                         ..Default::default()
                     },
-                    report,
+
                     ..LoadedWorld::empty(crate::world::policy::POLICY.draw)
                 };
                 loaded.push_gap(

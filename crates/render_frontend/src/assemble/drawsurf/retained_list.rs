@@ -8,25 +8,23 @@ pub(crate) use common::{mix_draw_membership, retained_draw_order_tie};
 pub use fx_lane::FxDrawLane;
 pub(crate) use fx_lane::rebuild_fx_draw_lane_into;
 use smodel::{
-    SmodelBucketEmitQueues, SmodelBucketEmitSource, SmodelDestinationPass, SmodelDestinationRecord,
-    SmodelDestinationWriter, SmodelPretessBuilder, packed_lighting_dword_nonzero,
-    push_smodel_surf_bucket, smodel_cache_index_u16, smodel_lod_is_rigid, smodel_lod_smc_flag,
+    SmodelBucketEmitSource, SmodelDestinationPass, SmodelDestinationRecord,
+    SmodelDestinationWriter, smodel_lod_path,
 };
 pub(crate) use static_lane::rebuild_static_draw_lane_into;
-pub use static_lane::{RetainedRebuildCensus, StaticDrawLane};
+pub use static_lane::StaticDrawLane;
 pub use xmodel_lane::XModelDrawLane;
 pub(crate) use xmodel_lane::rebuild_xmodel_draw_lane_into;
 
 use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, SmodelPlacement, smodel_camera_lod};
 use super::tess::xmodel::{XMODEL_OBJECT_ID_VIEWMODEL, XModelDrawPlan};
-use crate::prepare::scene::smodel_geom_cache::WorldStaticModelCache;
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use common::world_surface_rank;
 use dpvs_iw4::{GfxDrawSurf, pack_xmodel_rigid_skinned_draw_surf};
 use glam::prelude::*;
 use std::collections::HashSet;
 
-pub use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind, SmodelPretessRange};
+pub use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 
 #[derive(Clone, Debug, Default)]
 pub struct SunShadowCasterPlan {
@@ -66,38 +64,6 @@ pub struct SunShadowCasterPlan {
 
     pub sun_near_n: usize,
 
-    pub smodel_surf_lists: lighting_iw4::SmodelSurfBucketLists,
-    pub smodel_bucket_flush_n: u32,
-    pub smodel_bucket_rigid_n: u32,
-    pub smodel_bucket_skinned_n: u32,
-    pub smodel_bucket_cached_n: u32,
-    pub smodel_bucket_unread_n: u32,
-    pub smodel_bucket_consume_n: u32,
-    pub smodel_bucket_context_refused_n: u32,
-    pub smodel_pretess_indices: Vec<u16>,
-}
-
-impl SunShadowCasterPlan {
-    fn note_smodel_bucket(&mut self, bucket: Option<i32>, full: bool) {
-        let Some(bucket) = bucket else {
-            self.smodel_bucket_unread_n = self.smodel_bucket_unread_n.saturating_add(1);
-            return;
-        };
-        match bucket & 3 {
-            lighting_iw4::SMODEL_BUCKET_CACHED => {
-                self.smodel_bucket_cached_n = self.smodel_bucket_cached_n.saturating_add(1);
-            }
-            lighting_iw4::SMODEL_BUCKET_SKINNED => {
-                self.smodel_bucket_skinned_n = self.smodel_bucket_skinned_n.saturating_add(1);
-            }
-            _ => {
-                self.smodel_bucket_rigid_n = self.smodel_bucket_rigid_n.saturating_add(1);
-            }
-        }
-        if full {
-            self.smodel_bucket_flush_n = self.smodel_bucket_flush_n.saturating_add(1);
-        }
-    }
 }
 
 #[must_use]
@@ -331,8 +297,6 @@ pub struct SunShadowBake<'a> {
     custom_skip: HashSet<u32>,
     destination_sources: Vec<u32>,
     destinations: Vec<SmodelDestinationRecord>,
-    pretess: SmodelPretessBuilder,
-    queues: SmodelBucketEmitQueues,
     plan: SunShadowCasterPlan,
 }
 
@@ -349,8 +313,6 @@ impl<'a> SunShadowBake<'a> {
             generation_id: catalog.generation_id(),
             ..Default::default()
         };
-        let queues = SmodelBucketEmitQueues::default();
-        let pretess = SmodelPretessBuilder::new(buckets.pretess_enable);
         let destinations = Vec::new();
         let destination_sources = Vec::new();
         let custom_skip = HashSet::new();
@@ -364,8 +326,6 @@ impl<'a> SunShadowBake<'a> {
             custom_skip,
             destination_sources,
             destinations,
-            pretess,
-            queues,
             plan,
         }
     }
@@ -385,7 +345,6 @@ impl<'a> SunShadowBake<'a> {
         let world_plan = pass.world_plan;
         let smodel_plan = pass.smodel_plan;
         let catalog = pass.catalog;
-        let buckets = pass.buckets;
         if let Some(vis) = world_vis {
             emit_world_sun_shadow_from_vis(vis, cull, world_plan, catalog, &mut pass.plan, bsp_ids);
         } else {
@@ -447,30 +406,6 @@ impl<'a> SunShadowBake<'a> {
                 }
             }
         }
-        let consumed = SmodelDestinationWriter {
-            smodel_plan,
-            catalog,
-            out: &mut pass.destinations,
-        }
-        .consume_tail(
-            &mut pass.plan.smodel_surf_lists,
-            &mut pass.queues,
-            buckets.cache,
-            &mut pass.pretess,
-            Some(&mut pass.custom_skip),
-        );
-        pass.plan.smodel_bucket_consume_n = pass
-            .plan
-            .smodel_bucket_consume_n
-            .saturating_add(consumed.buckets);
-        pass.plan.smodel_bucket_context_refused_n = pass
-            .plan
-            .smodel_bucket_context_refused_n
-            .saturating_add(consumed.context_refused);
-        pass.plan.smodel_no_custom = pass
-            .plan
-            .smodel_no_custom
-            .saturating_add(consumed.skipped_custom);
         if !pass.destination_sources.is_empty() {
             let mut seen_dest = vec![false; smodel_plan.placements.len()];
             for record in &pass.destinations {
@@ -488,7 +423,6 @@ impl<'a> SunShadowBake<'a> {
                     .count() as u32,
             );
         }
-        pass.plan.smodel_pretess_indices = pass.pretess.finish();
         pass.plan.items.extend(
             pass.destinations
                 .into_iter()
@@ -511,8 +445,6 @@ impl<'a> SunShadowBake<'a> {
         let catalog = self.catalog;
         let buckets = self.buckets;
         let plan = &mut self.plan;
-        let queues = &mut self.queues;
-        let pretess = &mut self.pretess;
         let destinations = &mut self.destinations;
         let custom_skip = &mut self.custom_skip;
 
@@ -547,88 +479,27 @@ impl<'a> SunShadowBake<'a> {
                     .and_then(|l| l.packed_lighting_for_slot(slot))
             })
         });
-        let Some(smodel_index) = u16::try_from(placement.lighting_slot.unwrap_or(placement_i)).ok()
-        else {
-            plan.smodel_bucket_context_refused_n =
-                plan.smodel_bucket_context_refused_n.saturating_add(1);
-            return None;
-        };
+        u16::try_from(placement.lighting_slot.unwrap_or(placement_i)).ok()?;
         let source = SmodelBucketEmitSource {
             placement: placement_i as u32,
             lod,
-            payload: 0,
             world_from_local: placement.world_from_local,
             lighting_handle: 0,
             packed_lighting: packed,
             pass: SmodelDestinationPass::SunShadow,
         };
-
-        let lighting_nonzero = packed_lighting_dword_nonzero(packed);
-        let lod_smc_flag = smodel_lod_smc_flag(mesh, lod_i);
-        let cache_index = smodel_cache_index_u16(buckets.cache, placement.lighting_slot, lod_i);
-        let selected_bucket = smodel_lod_is_rigid(mesh, lod_i).map(|lod_is_rigid| {
-            lighting_iw4::add_static_model_surf_to_bucket(
-                i32::from(lod),
-                false,
-                lighting_nonzero,
-                lod_smc_flag,
-                cache_index,
-                lod_is_rigid,
-            )
-        });
-        let (bucket, full) = push_smodel_surf_bucket(
-            &mut plan.smodel_surf_lists,
-            queues,
-            selected_bucket,
-            cache_index,
-            smodel_index,
-            source,
-        );
-        plan.note_smodel_bucket(bucket, full);
-        if bucket.is_none() {
-            let stats = SmodelDestinationWriter {
-                smodel_plan,
-                catalog,
-                out: destinations,
-            }
-            .expand(source, None, Some(custom_skip));
-            plan.smodel_no_custom = plan.smodel_no_custom.saturating_add(stats.skipped_custom);
-        } else if full
-            && let Some(mask) = bucket
-                .and_then(|bucket| u8::try_from(bucket).ok())
-                .and_then(lighting_iw4::smodel_bucket_mask)
-        {
-            let consumed = SmodelDestinationWriter {
-                smodel_plan,
-                catalog,
-                out: destinations,
-            }
-            .consume_buckets(
-                &mut plan.smodel_surf_lists,
-                queues,
-                mask,
-                buckets.cache,
-                pretess,
-                Some(custom_skip),
-            );
-            plan.smodel_bucket_consume_n = plan
-                .smodel_bucket_consume_n
-                .saturating_add(consumed.buckets);
-            plan.smodel_bucket_context_refused_n = plan
-                .smodel_bucket_context_refused_n
-                .saturating_add(consumed.context_refused);
-            plan.smodel_no_custom = plan
-                .smodel_no_custom
-                .saturating_add(consumed.skipped_custom);
-        }
+        let stats = SmodelDestinationWriter {
+            smodel_plan,
+            catalog,
+            out: destinations,
+        }.expand(source, smodel_lod_path(mesh, lod_i), Some(custom_skip));
+        plan.smodel_no_custom = plan.smodel_no_custom.saturating_add(stats.skipped_custom);
         Some(source.placement)
     }
 }
 
 #[derive(Clone, Copy, Default)]
 pub struct SmodelBucketBakeSrc<'a> {
-    pub pretess_enable: bool,
-    pub cache: Option<&'a WorldStaticModelCache>,
     pub lighting: Option<&'a WorldSmodelLighting>,
 }
 
@@ -671,7 +542,7 @@ pub(crate) fn fill_smodel_draw_inst_shadow(
 /// every caster before the bound existed.
 struct DynamicSunCaster {
     item: RetainedDrawItem,
-    bound: Option<render_scene::XModelCasterBound>,
+    bound: Option<crate::scene::XModelCasterBound>,
 }
 
 /// The dynamic casters a partition keeps, in the order `merge_presorted_retained`
@@ -693,7 +564,7 @@ fn partition_dynamic_casters(
 /// and the producer that states nothing each widen the volume rather than
 /// dropping a shadow.
 fn dynamic_caster_kept(
-    bound: Option<render_scene::XModelCasterBound>,
+    bound: Option<crate::scene::XModelCasterBound>,
     planes: &[[f32; 4]],
 ) -> bool {
     if planes.is_empty() {
@@ -841,12 +712,12 @@ fn xmodel_shadow_draw(
 // The partition planes are in atlas space. Test the carried sphere, never the
 // source-world sphere, before admitting a cloned caster to a cascade.
 pub(super) fn portal_caster_bound(
-    bound: Option<render_scene::XModelCasterBound>,
+    bound: Option<crate::scene::XModelCasterBound>,
     source: Mat4,
     destination: Mat4,
-) -> Option<render_scene::XModelCasterBound> {
+) -> Option<crate::scene::XModelCasterBound> {
     let carry = destination.as_dmat4() * source.as_dmat4().inverse();
-    bound.map(|b| render_scene::XModelCasterBound {
+    bound.map(|b| crate::scene::XModelCasterBound {
         origin: carry
             .transform_point3(glam::DVec3::from_array(b.origin.map(f64::from)))
             .as_vec3()

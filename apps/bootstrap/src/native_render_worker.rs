@@ -3,7 +3,7 @@
 use frame::render_runtime::ScopeBoundaries;
 use gpu_core::worker::FrameWorker;
 use render::RenderTransfer;
-use render_contracts::layers::NativeFrameLayers;
+use render_frame::layers::NativeFrameLayers;
 
 use crate::engine_state::EngineState;
 
@@ -84,7 +84,7 @@ pub(crate) struct NativeFrameLoop {
     custom_update: Option<Box<dyn FnMut(&mut EngineState) + Send + Sync>>,
     clocks: Option<frame::clock::ClockRuntime>,
     input: frame::input::InputRuntime,
-    projection: render_scene::ProjectionRuntime,
+    projection: render_frontend::scene::ProjectionRuntime,
     lifecycle: frame::scope::LifecycleRuntime,
     gpu: Option<crate::engine_state::NativeGpuOwner>,
     manifest: crate::run_manifest::ManifestRuntime,
@@ -264,7 +264,7 @@ impl NativeFrameLoop {
             .update(&main.frame, &mut main.scene, &mut main.render);
         self.spans.begin_postupdate();
         self.projection.publish(&mut main.frame, &mut main.scene);
-        render_anim::occupancy::capture_film_frame(&main.scene, &main.net, &mut main.anim);
+        render_frontend::presentation_anim::occupancy::capture_film_frame(&main.scene, &main.net, &mut main.anim);
         self.overlay_screen
             .update(&main.frame, &main.net, &mut main.ui);
         self.audio_submission

@@ -7,7 +7,7 @@ use asset_transport::{
 };
 use assets::LoadingPreviewSource;
 use frame::{AppScreen, FrameState, LaunchReport};
-use render_scene::RenderSceneState;
+use render_frontend::scene::RenderSceneState;
 
 use crate::UiState;
 use crate::loading::{LoadingScreen, dismiss_loading_overlay};
@@ -30,7 +30,6 @@ fn launch_report(
         zone_ff,
         sim_gap: "map loading has not reached clipmap yet".into(),
         prediction_metrics: None,
-        world_report: vec!["queued background zone walk".into()],
     }
 }
 

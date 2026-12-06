@@ -7,7 +7,6 @@ use decode::{
     DecodedMips, PixelFormat, compressed_mip_bytes, decode_blocks, decode_gfx_image,
     decode_iwi_cubemap, decode_iwi_mips, decode_iwi_mips_with, take_rgba,
 };
-pub use disk_cache::mip_cache_cost;
 use materialization::{
     PreparedPayload, WrapRecipe, image_bytes, pack_material_cubemap, resident_payload_bytes,
     share_or_decode, texture_format, wrap_mips, wrap_payload,
@@ -903,16 +902,6 @@ pub fn decode_map_preview(
 
 pub fn game_main_for_zone(zone_ff: &Path) -> Result<PathBuf, String> {
     asset_transport::game_main_for_zone(zone_ff)
-}
-
-pub fn iwd_read_cost() -> (f64, u64, f64) {
-    asset_transport::iwd_read_cost()
-}
-
-/// Archive entries inflated whole, and entries inflated only far enough to
-/// read the thirty-two byte IWI header.
-pub fn iwd_entry_reads() -> (u64, u64) {
-    asset_transport::iwd_entry_reads()
 }
 
 pub fn decode_iwi_texture_native(

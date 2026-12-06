@@ -13,10 +13,10 @@ use super::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
 use crate::diag::render_frame_diag::GPU_SPAN_POSTFX;
 use glam::prelude::*;
 use gpu_core::timing::RecordDiagnostics;
-use render_contracts::NativeRenderContext as RenderContext;
-use render_contracts::device::NativeGpuHandles;
-use render_contracts::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
-use render_contracts::{NativeDevice, NativeQueue};
+use render_frame::NativeRenderContext as RenderContext;
+use render_frame::device::NativeGpuHandles;
+use render_frame::native_camera::{FrameCamera, NativeFrameViews, NativeViewId};
+use render_frame::{NativeDevice, NativeQueue};
 use render_frame::water_sheeting::{WATER_SHEETING_MATERIAL, WaterSheetingFrame};
 use render_material::{
     ExecutablePassView, MaterialGenerationId, MaterialRefusal, PortId, RuntimeCodeSources,
@@ -32,7 +32,7 @@ pub struct ExtractedFilm {
     pub generation: MaterialGenerationId,
     pub catalog: std::sync::Arc<render_material::RuntimeMaterialCatalog>,
     pub port: AdmittedExactPort,
-    pub shell: StableMaterialShell,
+    pub shell: std::sync::Arc<StableMaterialShell>,
 }
 
 #[derive(Clone, Debug)]
@@ -542,7 +542,7 @@ fn build_postfx_pipeline(
     });
     let shader = device.create_shader_module(ShaderModuleDescriptor {
         label: Some("iw4_postfx_film"),
-        source: ShaderSource::Wgsl(film.port.module().source.as_str().into()),
+        source: ShaderSource::Wgsl(film.port.module().source().into()),
     });
     let buffers: Vec<_> = vertex_layouts
         .iter()

@@ -1,5 +1,5 @@
 use frame::pose::LocalPose;
-use render_scene::TextureHandle;
+use crate::scene::TextureHandle;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -14,19 +14,19 @@ use fx_iw4::{
 use glam::prelude::*;
 use net::{PlayerDrawGate, WeaponFirePing};
 
-use render_fx::{
+use crate::presentation_fx::{
     FireFxOccurrence, FireFxOutcome, FireFxRequest, FxFrameOutcome, FxGeneratedFrame,
     FxJournalCursor, FxUnavailableCause, FxWorldColorImages, HostFxDlights, HostFxPostLights,
     LaserDvars, PreparedFxModels, clear_fx_owned_plans, publish_empty_fx_owned_plans,
     tick_tracer_beams,
 };
 
-use render_fx::combat::{
+use crate::presentation_fx::combat::{
     IDENTITY_AXIS, PelletFxPresentation, ShellEjectRequest, explosion_fx_names,
     missile_bolt_target, present_weapon_fx_bolted, sync_combat_dump, try_play_weapon_fx_at_origin,
     try_play_weapon_fx_bolted,
 };
-use render_fx::fire_weapon_fx_should_client_trace;
+use crate::presentation_fx::fire_weapon_fx_should_client_trace;
 
 use crate::{
     adapters::fx::{
@@ -48,7 +48,7 @@ use crate::{
             ModelLightingOwner, ModelLightingRequest, ModelLightingRequests,
             WorldModelLightingCache,
         },
-        smodel_geom_cache::LodRampSkinnedDvar,
+        lod_settings::LodRampSkinnedDvar,
         world::WorldScene,
     },
 };
@@ -65,11 +65,11 @@ pub(crate) struct FxFrameTransaction {
 
 pub(crate) fn run_fx_and_glass_update(
     frame: &frame::FrameState,
-    _scene: &render_scene::RenderSceneState,
+    _scene: &crate::scene::RenderSceneState,
     net: &mut net::NetState,
     audio: &mut audio::AudioState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -89,8 +89,8 @@ pub(crate) fn run_fx_and_glass_update(
 
 pub(crate) fn run_tick_fx_remaining_update(
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
     tick_fx_remaining_update(net, anim, fx, frontend);
@@ -98,11 +98,11 @@ pub(crate) fn run_tick_fx_remaining_update(
 
 pub(crate) fn finish_fx_transaction(
     tx: FxFrameTransaction,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     commit_fx_transaction(tx, scene, fx, frontend);
@@ -112,8 +112,8 @@ pub(crate) fn finish_fx_transaction(
 pub(crate) fn run_tick_missile_present_state(
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -128,8 +128,8 @@ pub(crate) struct TrackerLight {
 
 fn present_tracker_light(
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let presented = &net.presented;
@@ -166,7 +166,7 @@ fn present_tracker_light(
     let world_scene = frontend.world_scene.as_ref();
     let view = FrontendFxScene::wrap(world_scene, &fx.entity_marks);
     fx.prepared_elem_infos.0.sync(&catalog.0);
-    if render_fx::present::play_named_bolted_in_world(
+    if crate::presentation_fx::present::play_named_bolted_in_world(
         &mut fx.host_fx_system.0,
         &catalog.0,
         &fx.prepared_elem_infos.0,
@@ -229,7 +229,7 @@ impl TagLaserLights<'_> {
 fn boot_createfx_oneshots(
     net: &net::NetState,
     audio: &audio::AudioState,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
     let emitters = audio.createfx_oneshot_emitters.as_ref();
@@ -290,7 +290,7 @@ fn boot_createfx_oneshots(
 pub(crate) fn tick_fx_non_dependent_update(
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
     let dvars = fx.mark_dvars;
@@ -429,8 +429,8 @@ impl fx::GlassWorldTrace for ClientGlassTrace<'_> {
 
 pub(crate) fn tick_fx_remaining_update(
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
     let msec = fx.host_fx_system.0.msec_now;
@@ -474,17 +474,17 @@ struct FxPresentEnv<'w> {
     dlights: &'w mut HostFxDlights,
     post_lights: &'w mut HostFxPostLights,
     models: Option<&'w PreparedFxModels>,
-    model_geometry: Option<&'w render_fx::PreparedFxModelGeometry>,
+    model_geometry: Option<&'w crate::presentation_fx::PreparedFxModelGeometry>,
     atlas: Option<&'w WorldModelLightingAtlas>,
-    atpoint: &'w render_scene::DynAtPointLookup,
+    atpoint: &'w crate::scene::DynAtPointLookup,
     lod_skinned: &'w LodRampSkinnedDvar,
-    staged_models: &'w mut render_fx::FxModelStaging,
+    staged_models: &'w mut crate::presentation_fx::FxModelStaging,
 }
 
 pub(crate) fn generate_fx_transaction(
-    scene: &render_scene::RenderSceneState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    scene: &crate::scene::RenderSceneState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) -> FxFrameTransaction {
@@ -577,8 +577,8 @@ pub(crate) fn generate_fx_transaction(
 
 fn commit_fx_transaction(
     transaction: FxFrameTransaction,
-    scene: &mut render_scene::RenderSceneState,
-    fx: &mut render_fx::RenderFxState,
+    scene: &mut crate::scene::RenderSceneState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
     let _commit_span = perf::span!("fx_commit", "iw4l.fx");
@@ -1125,7 +1125,7 @@ impl FxPresentEnv<'_> {
     ) {
         let models = self.models.map(|prepared| &prepared.0);
         let atlas = self.atlas;
-        let atpoint: &render_scene::DynAtPointLookup = self.atpoint;
+        let atpoint: &crate::scene::DynAtPointLookup = self.atpoint;
         let lod_ramp = self.lod_skinned.args();
         let plan = &mut self.staged_models.0;
         plan.generated = u32::try_from(instances.len()).unwrap_or(u32::MAX);
@@ -1217,7 +1217,7 @@ impl FxPresentEnv<'_> {
             let caster_bound = entry
                 .skel
                 .radius
-                .map(|radius| render_scene::XModelCasterBound {
+                .map(|radius| crate::scene::XModelCasterBound {
                     origin: instance.origin,
                     radius: (radius * instance.scale.abs()).max(1.0),
                 });
@@ -1270,7 +1270,7 @@ fn spark_elem_asset_id(
     catalog_index: u16,
     def_index: u8,
 ) -> Option<usize> {
-    let effect = render_fx::present::catalog_lookup(catalog, catalog_index)?;
+    let effect = crate::presentation_fx::present::catalog_lookup(catalog, catalog_index)?;
     let elem = effect.elems.get(def_index as usize)?;
     elem.visuals.iter().find_map(OwnedFxVisual::bound_index)
 }
@@ -1368,7 +1368,7 @@ fn fill_mark_mesh_plan(
     let mut none_n = 0u32;
     let mut page_n = 0u32;
     for draw in &plan.draws {
-        if draw.sub_key.lmap == marks_iw4::GFX_SURFACE_LIGHTMAP_NONE {
+        if draw.sub_key.lmap == dpvs_iw4::marks::GFX_SURFACE_LIGHTMAP_NONE {
             none_n = none_n.saturating_add(1);
         } else {
             page_n = page_n.saturating_add(1);
@@ -1519,8 +1519,8 @@ pub fn on_weapon_fire(
     frame: &frame::FrameState,
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -1661,8 +1661,8 @@ pub fn on_weapon_fire(
 fn drain_weapon_fire_fx(
     frame: &frame::FrameState,
     net: &mut net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -1868,8 +1868,8 @@ pub fn on_eject_brass(
     brass: &net::EntityEjectBrass,
     frame: &frame::FrameState,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -1943,8 +1943,8 @@ pub fn on_eject_brass(
 fn tick_missile_present_state(
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -2053,7 +2053,7 @@ fn tick_missile_present_state(
 pub fn on_explosion(
     explosion: &net::EntityExplosion,
     audio: &mut audio::AudioState,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -2205,7 +2205,7 @@ pub fn on_explosion(
 }
 
 pub(crate) fn reset_timeline_fx(
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     world_scene: Option<&WorldScene>,
 ) {
     if let Some(glass) = world_scene.and_then(|scene| scene.fx_glass.as_ref()) {
@@ -2243,7 +2243,7 @@ fn axis(forward: [f32; 3], up: [f32; 3]) -> [[f32; 3]; 3] {
 
 fn sync_script_fx(
     net: &net::NetState,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let adopted = &net.last_adopted;
@@ -2367,8 +2367,8 @@ struct TagFxRequest {
 const TAG_FX_POSE_WAIT: u8 = 8;
 
 fn drain_tag_fx(
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let Some(catalog) = fx.prepared_catalog.as_ref() else {
@@ -2413,7 +2413,7 @@ fn drain_tag_fx(
             });
         match resolved {
             Some(target) => {
-                render_fx::present::play_named_bolted_in_world(
+                crate::presentation_fx::present::play_named_bolted_in_world(
                     &mut fx.host_fx_system.0,
                     &catalog.0,
                     &fx.prepared_elem_infos.0,
@@ -2446,8 +2446,8 @@ fn drain_tag_fx(
 pub fn on_play_fx(
     play: &net::EntityPlayFx,
     net: &net::NetState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let Some(catalog) = fx.prepared_catalog.as_ref() else {
@@ -2488,7 +2488,7 @@ pub fn on_play_fx(
         if let Some(owner) = owner {
             fx.presented_vehicle_fx.by_id.insert(
                 owner,
-                render_fx::PresentedVehicleFxRow {
+                crate::presentation_fx::PresentedVehicleFxRow {
                     fx_spawn: Some("miss_cs"),
                     fx_spawn_def: None,
                 },
@@ -2518,7 +2518,7 @@ pub fn on_play_fx(
     if let Some(owner) = owner {
         fx.presented_vehicle_fx.by_id.insert(
             owner,
-            render_fx::PresentedVehicleFxRow {
+            crate::presentation_fx::PresentedVehicleFxRow {
                 fx_spawn: Some(spawn),
                 fx_spawn_def: Some(def_name),
             },
@@ -2530,7 +2530,7 @@ pub fn on_bullet_hit(hit: &net::EntityBulletHit, frontend: &mut crate::RenderFro
     frontend.bullet_hit_fx.push(BulletHitFx(hit.event));
 }
 
-fn maintain_fire_fx(fx: &mut render_fx::RenderFxState) {
+fn maintain_fire_fx(fx: &mut crate::presentation_fx::RenderFxState) {
     let now = fx.host_fx_system.0.msec_now;
     fx.presented_fire_fx.maintain(now);
     fx.tracer_draw_gate.maintain(now);
@@ -2538,8 +2538,8 @@ fn maintain_fire_fx(fx: &mut render_fx::RenderFxState) {
 
 fn drain_bullet_hit_fx(
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -2611,8 +2611,8 @@ fn drain_bullet_hit_fx(
 
 fn drain_pellet_fx(
     net: &mut net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -2646,8 +2646,8 @@ pub fn on_melee_blood(
     hit: &net::EntityMeleeBlood,
     frame: &frame::FrameState,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
     let remote_bodies = &anim.remote_bodies;
@@ -2706,6 +2706,6 @@ pub fn on_melee_blood(
     fx.journal_cursor.impact_played = fx.journal_cursor.impact_played.saturating_add(played);
 }
 
-pub fn on_centity_retired(event: &net::CEntityRetired, fx: &mut render_fx::RenderFxState) {
+pub fn on_centity_retired(event: &net::CEntityRetired, fx: &mut crate::presentation_fx::RenderFxState) {
     fx.host_fx_system.0.kill_bolted(u32::from(event.number));
 }

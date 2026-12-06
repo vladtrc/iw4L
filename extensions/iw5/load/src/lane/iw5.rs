@@ -11,12 +11,11 @@ use asset_core::FamilyId;
 use asset_model::BodyMeshBuild;
 use asset_transport::ZoneImage;
 use asset_transport::progress::{LoadProgress, StageId};
-use asset_world::MASK_PLAYER_SOLID;
 use assets::PreparedWorld;
 use assets::{CommonCensus, LaneGap, LoadedWorld, ZoneLane};
 use assets::{LaneStatus, PreparedCapability};
 use assets::{
-    decode_reflection_probes, report_ffa_spawns, report_intermission, report_map_models,
+    decode_reflection_probes,
     smodel_lighting_samples,
 };
 
@@ -77,21 +76,8 @@ impl Iw5Lane {
                             Some(settings.axis_charset.as_deref().unwrap_or(IW5_DEFAULT_AXIS)),
                         );
                 }
-                match (
-                    loaded.facts.team_settings.allies.as_ref(),
-                    loaded.facts.team_settings.axis.as_ref(),
-                ) {
-                    (Some(a), Some(x)) => loaded.report.push(format!(
-                        "team icons: iw5 arena allies={a} axis={x} zone={stem}"
-                    )),
-                    _ => loaded.report.push(format!(
-                        "team icons gap: IW5 code_post_gfx_mp arena/table missed zone={stem}"
-                    )),
-                }
             }
-            Err(error) => loaded.report.push(format!(
-                "team icons gap: IW5 same-tree code_post_gfx_mp: {error}"
-            )),
+            Err(_) => {}
         }
     }
 
@@ -110,9 +96,6 @@ impl Iw5Lane {
                 loaded
                     .scripts
                     .insert_source(&format!("maps/mp/{map}"), stand_in.clone());
-                loaded.report.push(format!(
-                    "map script: maps/mp/{map} written from the zone's declarations"
-                ));
             }
         }
         loaded
@@ -137,7 +120,6 @@ impl ZoneLane for Iw5Lane {
         material_seed: asset_material::MaterialCatalog,
         common_film_visions: &assets::FilmVisionCatalog,
     ) -> LoadedWorld {
-        let mut report = vec![format!("game: IW5 ({})", path.display())];
         let stage = progress.begin_scoped(StageId::MapAssets, "header", None);
         let header = match image.iw5_header() {
             Ok(h) => {
@@ -160,12 +142,6 @@ impl ZoneLane for Iw5Lane {
         };
 
         let stage = progress.begin_scoped(StageId::MapAssets, "memory", None);
-        report.push(asset_transport::xfile_arena_row(
-            "zone arenas map",
-            &header.block_size,
-            ext_iw5_fastfile::XFILE_BLOCK_TEMP,
-            ext_iw5_fastfile::XFILE_BLOCK_VIRTUAL,
-        ));
         let mut memory = Iw5ZoneMemory::for_header(&header);
         let mut stream = match memory.stream(&image.bytes) {
             Ok(s) => {
@@ -194,29 +170,14 @@ impl ZoneLane for Iw5Lane {
         sink.map_xmodels.shared_surfaces = shared_surfaces;
         let (walked, map_sound) =
             assets::native_map_walk!(path, sink, stream, ext_iw5_fastfile::load_zone, crate::ID);
-        assets::shared_lane::report_map_walk(&mut report, &stage, sink.walked, &walked);
+        stage.set_completed(sink.walked as u64);
         let mut film_visions = common_film_visions.clone();
         film_visions.extend(std::mem::take(&mut sink.film_visions));
         let vision_name = path
             .file_stem()
             .and_then(|name| name.to_str())
             .map(|name| format!("vision/{}.vision", name.to_ascii_lowercase()));
-        let film_vision = vision_name
-            .as_ref()
-            .and_then(|name| match film_visions.get(name) {
-                Some(Ok(vision)) => {
-                    report.push(format!("film vision: ready {name}"));
-                    Some(*vision)
-                }
-                Some(Err(error)) => {
-                    report.push(format!("film vision: refused {name}: {error:?}"));
-                    None
-                }
-                None => {
-                    report.push(format!("film vision: missing {name}"));
-                    None
-                }
-            });
+        let film_vision = vision_name.as_ref().and_then(|name| film_visions.get(name)).and_then(|vision| vision.as_ref().ok()).copied();
         let exp_fog = sink.exp_fog.take();
         let script_sound = std::mem::take(&mut sink.script_sound).finish();
         let createart_name = sink.createart_name.take();
@@ -227,48 +188,11 @@ impl ZoneLane for Iw5Lane {
                     (!sink.iw5_map.is_empty()).then(|| sink.iw5_map.map_script(&entities));
                 (entities, stand_in)
             });
-        report.push(match &exp_fog {
-            Some(fog) => format!(
-                "createart fog: READY start={:.3} half={:.3} maxOpacity={:.3} sun={} name={}",
-                fog.start_dist,
-                fog.halfway_dist,
-                fog.max_opacity,
-                fog.sun.is_some(),
-                createart_name.as_deref().unwrap_or("?")
-            ),
-            None => match createart_name.as_deref() {
-                Some(name) => {
-                    format!("createart fog: RED {name} walked but setExpFog did not parse")
-                }
-                None => "createart fog: RED missing maps/createart/<map>_art|_fog setExpFog".into(),
-            },
-        });
-        report.push(format!(
-            "serialization: {} ({} B pointers)",
-            stream.wire_format().name(),
-            stream.pointer_bytes()
-        ));
-        report.push(format!(
-            "pointer drift: {} unsettled offsets",
-            stream.unsettled_offsets()
-        ));
-        report.push(format!(
-            "materials: {} authored ({} images, {} capture gaps)",
-            sink.materials.materials.len(),
-            sink.materials.images.len(),
-            sink.materials.capture_gaps
-        ));
         let compass = std::mem::take(&mut sink.compass).resolve(&sink.materials);
-        report.push(format!("compass: {:?}", compass));
         let mut materials = sink.materials;
-        let absorbed = materials.absorb_technique_set_tables(&seeded_techsets);
-        let promoted = materials.promote_fallback_tables();
-        let stub_routed = materials.reroute_stub_materials();
-        report.push(format!(
-            "material route (pre-draw): absorbed_techsets={absorbed} iw5_promoted={promoted} stub_routed={stub_routed} \
-         unrouted={}",
-            materials.unrouted_material_count()
-        ));
+        materials.absorb_technique_set_tables(&seeded_techsets);
+        materials.promote_fallback_tables();
+        materials.reroute_stub_materials();
         stage.finish_from(&walked);
         let clip_stage = progress.begin_scoped(StageId::MapAssets, "collision", None);
         let map_xmodels = std::mem::take(&mut sink.map_xmodels);
@@ -278,54 +202,15 @@ impl ZoneLane for Iw5Lane {
         let mut map_fx = std::mem::take(&mut sink.fx);
 
         let clip = if let Some(geometry) = stream.clip_map() {
-            report.push(format!(
-                "clipmap: planes={} brushes={} leaves={} nodes={} cmodels={} verts={} tris={}",
-                geometry.plane_count,
-                geometry.brush_count,
-                geometry.leaf_count,
-                geometry.node_count,
-                geometry.cmodel_count,
-                geometry.vert_count,
-                geometry.tri_count
-            ));
             match build_iw5_clip_collision(&stream, geometry) {
                 Ok(mut clip) => {
                     attach_iw5_static_models(&stream, geometry, &sink.xmodel_coll, &mut clip);
                     clip.trigger_models = crate::world::entities::trigger_models_iw5(&stream);
-                    report.push(format!(
-                        "trigger models: {} ({} with hulls)",
-                        clip.trigger_models.len(),
-                        clip.trigger_models.iter().filter(|h| !h.is_empty()).count()
-                    ));
-                    let solid = clip
-                        .brushes
-                        .iter()
-                        .filter(|b| b.contents & MASK_PLAYER_SOLID != 0)
-                        .count();
-                    report.push(format!(
-                        "clip brushes extracted: {} ({} player-solid by contents mask)",
-                        clip.brushes.len(),
-                        solid
-                    ));
-                    report.push(format!(
-                        "clip mesh extracted: verts={} tris={} nodes={} leaves={} aabb={} cmodels={} smodels={}",
-                        clip.mesh.verts.len(),
-                        clip.mesh.tri_indices.len() / 3,
-                        clip.nodes.len(),
-                        clip.leaves.len(),
-                        clip.mesh.aabb_trees.len(),
-                        clip.cmodels.len(),
-                        clip.static_models.len()
-                    ));
                     Some(clip)
                 }
-                Err(e) => {
-                    report.push(format!("clip brushes: extract failed — {e}"));
-                    None
-                }
+                Err(_) => None,
             }
         } else {
-            report.push("clipmap: not reached".into());
             None
         };
 
@@ -333,8 +218,6 @@ impl ZoneLane for Iw5Lane {
         let stage = progress.begin_scoped(StageId::MapAssets, "geometry", None);
         let Some(geometry) = stream.gfx_world() else {
             stage.fail();
-            report.push("no GfxWorld retained — nothing to draw".into());
-            report.push("bodies: empty (no GfxWorld; XModel bone capture not reached)".into());
             let dm_spawns = dm_spawn_points_iw5(&stream);
             return Self::finish_loaded(
                 scripts.as_ref(),
@@ -353,7 +236,7 @@ impl ZoneLane for Iw5Lane {
                     bodies: BodyMeshBuild::default(),
                     fpv_meshes,
                     xanims: XAnimBuild::default(),
-                    report,
+
                     gaps: vec![LaneGap {
                         capability: PreparedCapability::PreparedWorld,
                         reason: "no GfxWorld retained — nothing to draw".into(),
@@ -363,31 +246,13 @@ impl ZoneLane for Iw5Lane {
                 },
             );
         };
-        report.push(format!(
-        "gfx retained: verts={} indices={} surfaces={} lightmaps={} cells={} smodels={} sun_lights={}",
-        geometry.vertex_count,
-        geometry.index_count,
-        geometry.surface_count,
-        geometry.lightmap_count,
-        geometry.cell_count,
-        geometry.smodel_count,
-        geometry.sun_primary_light_count
-    ));
-        if let Some(com) = stream.com_world() {
-            report.push(format!(
-                "com_world: {} primary lights retained",
-                com.primary_light_count
-            ));
-        } else {
-            report.push("com_world: not retained".into());
-        }
 
         let world_draw = build_iw5_world_draw(&stream, geometry, materials);
         stage.finish_from(&world_draw);
         match world_draw {
             Ok((draw, map_materials)) => {
                 let map_models = super::build_iw5_static_model_draw(&stream, geometry, map_xmodels);
-                report_map_models(&mut report, &map_models, geometry.smodel_count);
+
                 let asset_world::PreparedMapModels {
                     static_draw:
                         asset_world::StaticModelDraw {
@@ -407,93 +272,13 @@ impl ZoneLane for Iw5Lane {
                 let north_yaw = crate::world::entities::worldspawn_north_yaw_iw5(&stream);
                 let airstrike_height = crate::world::entities::airstrike_height_iw5(&stream);
                 let dm_spawns = dm_spawn_points_iw5(&stream);
-                report_ffa_spawns(&mut report, &dm_spawns);
-                report_intermission(&mut report, intermission_view.as_ref());
-                report.push(format!(
-                    "world mesh: {} vertices, {} triangles, {} surfaces ({} skipped), {} batches, sky_surfs={} sky_start={}",
-                    draw.stats.vertices,
-                    draw.stats.triangles,
-                    draw.stats.surfaces,
-                    draw.stats.skipped_surfaces,
-                    draw.batches.len(),
-                    draw.stats.sky_surfaces,
-                    draw.dpvs.sky_start_surfs.len()
-                ));
-                report.push(format!(
-                    "materials in draw: {}; primary lights: {}; named_defs={}; recorded_light_defs={}",
-                    map_materials.materials.len(),
-                    draw.primary_lights.len(),
-                    draw.primary_lights
-                        .iter()
-                        .filter(|light| light.def_name.is_some())
-                        .count(),
-                    draw.light_defs.len()
-                ));
-                report.push(match &draw.light_region_hulls {
-                    None => "light_region_hulls: not retained".into(),
-                    Some(lists) => {
-                        let hulls: usize = lists.iter().map(Vec::len).sum();
-                        format!("light_region_hulls: {} lights, {hulls} hulls", lists.len())
-                    }
-                });
-                match &draw.lightmap {
-                    Ok(pages) => {
-                        let ok = pages.iter().filter(|p| p.is_some()).count();
-                        let exact = pages
-                            .iter()
-                            .flatten()
-                            .filter(|page| {
-                                page.primary_image.is_some() && page.secondary_image.is_some()
-                            })
-                            .count();
-                        report.push(format!(
-                            "lightmaps: {ok}/{} pages decoded exact={exact}/{}",
-                            pages.len(),
-                            pages.len()
-                        ));
-                    }
-                    Err(e) => report.push(format!("lightmaps: {e}")),
-                }
+
                 let reflection_probe_images =
-                    decode_reflection_probes(&mut report, &draw, &map_materials);
-                let portal_count: usize = draw.dpvs.portals_per_cell.iter().map(|c| c.len()).sum();
-                let aabb_nodes: usize = draw.dpvs.aabb_trees.iter().map(|t| t.len()).sum();
-                report.push(format!(
-                "dpvs: planes={} nodes={} cells={} portals={} aabb_nodes={} sorted_surfs={} lit_opaque=[{},{}) surfaces_bounds={} smodel_bounds={} cleared_boxes={}",
-                draw.dpvs.planes.len(),
-                draw.dpvs.nodes.len(),
-                draw.dpvs.cell_count,
-                portal_count,
-                aabb_nodes,
-                draw.dpvs.sorted_surf_index.len(),
-                draw.dpvs.lit_opaque_begin,
-                draw.dpvs.lit_opaque_end,
-                draw.dpvs.surface_bounds.len(),
-                draw.dpvs.smodel_bounds.len(),
-                draw.dpvs.cleared_boxes
-            ));
+                    decode_reflection_probes(&draw, &map_materials);
                 let light_grid =
                     crate::model::lighting::capture_light_grid(&stream, geometry.light_grid);
-                match &light_grid {
-                    Some(owned) => report.push(format!(
-                        "light_grid: rows={} entries={} colors={} has_light_regions={} sun_primary={}",
-                        owned.row_data_start.len() / 2,
-                        owned.entries.len() / 4,
-                        owned.color_count,
-                        owned.has_light_regions,
-                        owned.sun_primary_light_index,
-                    )),
-                    None => report.push(format!(
-                        "light_grid: none (row_axis={} col_axis={} entries={} colors={})",
-                        geometry.light_grid.row_axis,
-                        geometry.light_grid.col_axis,
-                        geometry.light_grid.entry_count,
-                        geometry.light_grid.color_count,
-                    )),
-                }
                 let smodel_lighting_samples = match &light_grid {
                     Some(grid) => smodel_lighting_samples(
-                        &mut report,
                         grid,
                         crate::model::lighting::collect_iw5_smodel_lighting_origins(
                             &stream, geometry,
@@ -502,33 +287,9 @@ impl ZoneLane for Iw5Lane {
                         clip.as_ref(),
                     ),
                     None => {
-                        report.push("smodel lighting: none (no owned light-grid tables)".into());
                         Vec::new()
                     }
                 };
-                match &light_grid {
-                    Some(grid) => report.push(format!(
-                        "light grid: retained entries={} colors={} row_axis={} col_axis={}",
-                        grid.entries.len() / 4,
-                        grid.color_count,
-                        grid.row_axis,
-                        grid.col_axis
-                    )),
-                    None => report.push(
-                        "light grid: none (missing tables or colAxis sandwich not 0..2)".into(),
-                    ),
-                }
-                report.push("draw path: IW5 materials+lightmaps+lights+DPVS+static models".into());
-                let body_lines = bodies.report_lines();
-                if body_lines.is_empty() {
-                    report.push(format!(
-                        "bodies: 0 soldier XModels captured (decoder wired, {} map XModels walked)",
-                        map_xmodel_scene_assets.len()
-                    ));
-                } else {
-                    report.extend(body_lines);
-                }
-                report.push(format!("map xanims: {}", map_xanims.len()));
                 Self::finish_loaded(
                     scripts.as_ref(),
                     path,
@@ -573,13 +334,12 @@ impl ZoneLane for Iw5Lane {
                             compass,
                             ..Default::default()
                         },
-                        report,
+
                         ..LoadedWorld::empty(crate::world::policy::POLICY.draw)
                     },
                 )
             }
             Err(e) => {
-                report.push(format!("world draw: {e}"));
                 let dm_spawns = dm_spawn_points_iw5(&stream);
                 Self::finish_loaded(
                     scripts.as_ref(),
@@ -601,7 +361,7 @@ impl ZoneLane for Iw5Lane {
                         bodies,
                         fpv_meshes,
                         xanims: map_xanims,
-                        report,
+
                         gaps: vec![LaneGap {
                             capability: PreparedCapability::PreparedWorld,
                             reason: format!("world draw: {e}"),

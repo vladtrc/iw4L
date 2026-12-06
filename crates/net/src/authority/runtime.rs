@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use crate::NetState;
 use crate::client::predict::CmdSeq;
 use frame::{CampaignLevelCalled, ExitLevelCalled, FrameState};
-use sim::{ClientId, ClientLifecycle, DamageSource, SimEvent};
+use sim::{ClientId, ClientLifecycle};
 
 #[derive(Default)]
 pub struct AuthorityWorld(pub sim::SimWorld);
@@ -65,114 +65,8 @@ fn authority_toc_span(slot: usize) -> perf::Span {
 
 #[derive(Debug, Clone, Default)]
 pub struct ListenFanoutCensus {
-    pub tick: Option<u32>,
-    pub world_origin: Option<[f32; 3]>,
-    pub snapshot_origin: Option<[f32; 3]>,
-    pub sent_origin: Option<[f32; 3]>,
     pub seat_applied: Option<i32>,
-    pub world_other_flags: Option<i32>,
-    pub sent_other_flags: Option<i32>,
-    pub sent_delta_time: Option<i32>,
-
-    pub seat_archivetime_ms: Option<i32>,
-
-    pub seat_focus_client: Option<i32>,
-
     pub seat_lookup_tick: Option<i32>,
-
-    pub seat_attained_ms: Option<i32>,
-
-    pub seat_rebase_ms: Option<i32>,
-
-    pub seat_focus_live_origin: Option<[f32; 3]>,
-
-    pub seat_focus_lifecycle: Option<&'static str>,
-
-    pub seat_world_archived: Option<i32>,
-}
-
-#[derive(Debug, Clone, Default)]
-pub struct DumpDeathLog {
-    pub rows: Vec<DumpDeathRow>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct DumpDeathRow {
-    pub tick: u32,
-    pub victim: u32,
-    pub attacker: Option<u32>,
-    pub weapon: u32,
-    pub suicide: i32,
-    pub source: &'static str,
-
-    pub life_sequence: u32,
-
-    pub attacker_life: Option<u32>,
-
-    pub killcam_entity_start_time: i32,
-}
-
-impl DumpDeathLog {
-    fn push_journal(&mut self, journal: &[sim::EventRecord]) {
-        for rec in journal {
-            let SimEvent::Died {
-                victim,
-                attacker,
-                weapon,
-                source,
-                life_sequence,
-                attacker_life,
-                killcam_entity_start_time,
-            } = &rec.event
-            else {
-                continue;
-            };
-            if self
-                .rows
-                .iter()
-                .any(|row| row.tick == rec.tick.0 && row.victim == victim.0)
-            {
-                continue;
-            }
-            let suicide = match attacker {
-                None => 1,
-                Some(a) if a == victim => 1,
-                Some(_) => 0,
-            };
-            let source_s = match source {
-                Some(DamageSource::Shot(_)) => "shot",
-                Some(DamageSource::Projectile(_)) => "projectile",
-                Some(DamageSource::Radius(_)) => "radius",
-                Some(DamageSource::Melee) => "melee",
-                None => "none",
-            };
-            self.rows.push(DumpDeathRow {
-                tick: rec.tick.0,
-                victim: victim.0,
-                attacker: attacker.map(|a| a.0),
-                weapon: *weapon,
-                suicide,
-                source: source_s,
-                life_sequence: life_sequence.0,
-                attacker_life: attacker_life.map(|life| life.0),
-                killcam_entity_start_time: *killcam_entity_start_time,
-            });
-        }
-    }
-}
-
-fn player_origin_flags(
-    players: &[(ClientId, playerstate_iw4::PlayerState)],
-    id: ClientId,
-) -> Option<([f32; 3], i32, i32, i32)> {
-    players.iter().find(|(c, _)| *c == id).map(|(_, ps)| {
-        (
-            ps.origin,
-            ps.e_flags as i32,
-            ps.other_flags as i32,
-            ps.delta_time,
-        )
-    })
 }
 
 fn client_lifecycle_dump_label(life: ClientLifecycle) -> &'static str {
@@ -479,12 +373,12 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
             .campaign_level_called
             .write(CampaignLevelCalled(level.clone()));
     }
-    net.dump_death_log.push_journal(&tick.snapshot.meta.journal);
 
     let runs_client = frame.role.runs_client();
     let local_id = runs_client.then_some(net.local_present_client.0);
     let mut listen_snapshot = tick.snapshot.clone();
     let mut seat_applied = 0i32;
+    let mut seat_lookup_tick = None;
     if let Some(local) = local_id {
         let (out, sample) = crate::policy::seat::snapshot_and_sample_for_viewer(
             &net.frame_archive,
@@ -496,46 +390,13 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
         listen_snapshot = out;
         if let Some(sample) = sample {
             seat_applied = 1;
-            let session = net.active_killcams.get(local);
-            net.listen_fanout_census.seat_archivetime_ms = session.map(|s| s.archivetime_ms);
-            net.listen_fanout_census.seat_focus_client = session.map(|s| s.focus_client.0 as i32);
-            net.listen_fanout_census.seat_lookup_tick = sample.lookup.tick.map(|t| t.0 as i32);
-            net.listen_fanout_census.seat_attained_ms = Some(sample.lookup.attained_ms);
-            net.listen_fanout_census.seat_rebase_ms = Some(sample.rebase_ms);
-            net.listen_fanout_census.seat_world_archived =
-                Some(i32::from(sample.lookup.tick.is_some()));
-            let focus = session.map(|s| s.focus_client);
-            net.listen_fanout_census.seat_focus_live_origin =
-                focus.and_then(|f| player_origin_flags(&tick.snapshot.players, f).map(|row| row.0));
-            net.listen_fanout_census.seat_focus_lifecycle = focus.and_then(|f| {
-                tick.snapshot
-                    .meta
-                    .for_client(f)
-                    .map(|m| client_lifecycle_dump_label(m.lifecycle))
-            });
+            seat_lookup_tick = sample.lookup.tick.map(|t| t.0 as i32);
         }
     }
-    let world_row = local_id.and_then(|id| player_origin_flags(&tick.snapshot.players, id));
-    let snap_row = local_id.and_then(|id| player_origin_flags(&tick.snapshot.players, id));
-    let sent_row = local_id.and_then(|id| player_origin_flags(&listen_snapshot.players, id));
-    net.listen_fanout_census.tick = Some(tick.snapshot.tick.0);
-    net.listen_fanout_census.world_origin = world_row.map(|r| r.0);
-    net.listen_fanout_census.snapshot_origin = snap_row.map(|r| r.0);
-    net.listen_fanout_census.sent_origin = sent_row.map(|r| r.0);
-    net.listen_fanout_census.seat_applied = Some(seat_applied);
-    net.listen_fanout_census.world_other_flags = world_row.map(|r| r.2);
-    net.listen_fanout_census.sent_other_flags = sent_row.map(|r| r.2);
-    net.listen_fanout_census.sent_delta_time = sent_row.map(|r| r.3);
-    if seat_applied == 0 {
-        net.listen_fanout_census.seat_archivetime_ms = None;
-        net.listen_fanout_census.seat_focus_client = None;
-        net.listen_fanout_census.seat_lookup_tick = None;
-        net.listen_fanout_census.seat_attained_ms = None;
-        net.listen_fanout_census.seat_rebase_ms = None;
-        net.listen_fanout_census.seat_focus_live_origin = None;
-        net.listen_fanout_census.seat_focus_lifecycle = None;
-        net.listen_fanout_census.seat_world_archived = None;
-    }
+    net.listen_fanout_census = ListenFanoutCensus {
+        seat_applied: Some(seat_applied),
+        seat_lookup_tick,
+    };
     let local_life = local_id.and_then(|local| {
         tick.snapshot
             .meta
@@ -554,7 +415,7 @@ pub(crate) fn fanout_loopback(frame: &mut FrameState, net: &mut NetState) {
             local_life,
             Some(seat_applied),
             net.listen_fanout_census.seat_lookup_tick,
-            net.listen_fanout_census.sent_delta_time,
+            local_id.and_then(|id| listen_snapshot.players.iter().find(|(client, _)| *client == id).map(|(_, ps)| ps.delta_time)),
         );
         ctx.arg("time_ms", i64::from(time_ms));
         ctx.arg("lifecycle", lifecycle);

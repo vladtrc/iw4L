@@ -18,7 +18,7 @@ pub const TECHNIQUE_LIT_MASK: u64 = (1 << 37) | (1 << 38) | (1 << 39);
 
 pub const TECHNIQUE_UNIVERSAL_MASK: u64 = (1 << 4) | (1 << 44);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum MaterialPass {
     ShadowOnly,
 
@@ -29,7 +29,7 @@ pub enum MaterialPass {
     Unlit,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct MaterialDrawRoute {
     pub primary_sort_key: u8,
 

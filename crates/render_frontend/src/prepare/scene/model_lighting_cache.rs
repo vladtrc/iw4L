@@ -11,7 +11,7 @@ use lighting_iw4::{
 use crate::prepare::scene::WorldModelLightingAtlas;
 use crate::prepare::scene::world::WorldScene;
 
-pub use render_scene::{
+pub use crate::scene::{
     ModelLightingAtlasTileWrites, ModelLightingOwner, ModelLightingRequest, ModelLightingRequests,
     ResolvedModelLighting, ResolvedModelLightingTable,
 };
@@ -414,7 +414,7 @@ pub fn viewmodel_lighting_origin(
 pub fn begin_dyn_model_lighting_frame(
     frontend: &mut crate::RenderFrontendState,
     net: &net::NetState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let requests = &mut scene_state.model_lighting_requests;
     let resolved = &mut scene_state.resolved_model_lighting;
@@ -500,9 +500,9 @@ fn light_grid_tweaks(dvars: &[(String, String)]) -> Option<lighting_iw4::LightGr
 
 pub fn enqueue_fpv_model_lighting(
     assets: crate::RenderFrontendAssets<'_>,
-    anim: &render_anim::RenderAnimState,
+    anim: &crate::presentation_anim::RenderAnimState,
     net: &net::NetState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let session_vm = &anim.session_viewmodel;
     if session_vm.0.is_none() {
@@ -550,28 +550,28 @@ pub fn enqueue_fpv_model_lighting(
 
 pub fn update_dirty_model_lighting(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     drain_model_lighting_requests(frontend, scene_state, false);
 }
 
 pub fn update_glass_dyn_lighting(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     drain_model_lighting_requests(frontend, scene_state, true);
 }
 
 pub fn update_fx_dyn_lighting(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     drain_model_lighting_requests(frontend, scene_state, false);
 }
 
 fn drain_model_lighting_requests(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
     prune_glass: bool,
 ) {
     let _perf_scope = perf::span!("present_dyn_model_lighting", "iw4l.render");

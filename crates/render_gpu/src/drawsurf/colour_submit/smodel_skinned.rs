@@ -1,4 +1,4 @@
-use render_contracts::{NativeDevice, NativeQueue};
+use render_frame::{NativeDevice, NativeQueue};
 use std::sync::Arc;
 use wgpu::Buffer;
 

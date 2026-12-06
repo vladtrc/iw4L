@@ -1,8 +1,8 @@
 //! Native scaled render target and fullscreen presentation. The camera bridge
 //! only publishes a view of the texture to the current camera implementation.
 use frame::FrameState;
-use render_contracts::layers::{NativeFrameLayer, NativeLayerFrame};
-use render_contracts::native_camera::NativeViewId;
+use render_frame::layers::{NativeFrameLayer, NativeLayerFrame};
+use render_frame::native_camera::NativeViewId;
 use glam::prelude::*;
 use gpu_core::colour::Rgba;
 use gpu_core::wgpu as rr;
@@ -10,11 +10,11 @@ use gpu_core::{
     blit::Blitter,
     texture::{NativeTexture, TextureHandle, TextureUpload},
 };
-use render_scene::FrameViewTarget as ViewTarget;
-use render_scene::camera_state::{
+use render_frontend::scene::FrameViewTarget as ViewTarget;
+use render_frontend::scene::camera_state::{
     CameraOutputMode, ClearColorConfig, ManualTextureViewHandle, RenderTarget,
 };
-use render_scene::{
+use render_frontend::scene::{
     NativeDevice, NativeQueue, NativeTextureView, OverlayCameraSlot, RenderSceneState,
     VIEW_ID_PRESENT,
 };
@@ -169,7 +169,7 @@ impl ResolutionRuntime {
         self.scaled = Some(ScaledFrame { size, texture });
         if scene.cameras.present.is_none() {
             scene.cameras.present = Some(OverlayCameraSlot::overlay_2d(
-                render_scene::camera_state::CameraState {
+                render_frontend::scene::camera_state::CameraState {
                     order: 1,
                     clear_color: ClearColorConfig::Custom(Rgba::BLACK),
                     ..Default::default()

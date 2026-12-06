@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 #[derive(Clone, Debug)]
@@ -27,7 +27,7 @@ impl IwdFile {
     }
 
     pub fn read(&self) -> Result<Vec<u8>, String> {
-        ENTRY_PAYLOAD_READS.fetch_add(1, Ordering::Relaxed);
+
         read_indexed_entry(self, None)
     }
 
@@ -37,7 +37,7 @@ impl IwdFile {
     /// asking whether an image is a cubemap costs the first block of it, not
     /// the megabyte behind it.
     pub fn read_header(&self, limit: usize) -> Result<Vec<u8>, String> {
-        ENTRY_HEADER_READS.fetch_add(1, Ordering::Relaxed);
+
         read_indexed_entry(self, Some(limit))
     }
 }
@@ -273,13 +273,12 @@ impl ArchiveLease {
                 archive: Some(archive),
             });
         }
-        let opened_at = std::time::Instant::now();
         let disk = std::fs::File::open(path)
             .map_err(|error| format!("cannot open {}: {error}", path.display()))?;
         let archive = zip::ZipArchive::new(std::io::BufReader::new(disk))
             .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-        IWD_DIRECTORY_NS.fetch_add(opened_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
-        IWD_DIRECTORY_OPENS.fetch_add(1, Ordering::Relaxed);
+
+
         Ok(Self {
             path: path.to_path_buf(),
             archive: Some(archive),
@@ -306,19 +305,13 @@ impl Drop for ArchiveLease {
     }
 }
 
-static ENTRY_PAYLOAD_READS: AtomicU64 = AtomicU64::new(0);
-static ENTRY_HEADER_READS: AtomicU64 = AtomicU64::new(0);
 
-static IWD_DIRECTORY_NS: AtomicU64 = AtomicU64::new(0);
-static IWD_DIRECTORY_OPENS: AtomicU64 = AtomicU64::new(0);
-static IWD_INFLATE_NS: AtomicU64 = AtomicU64::new(0);
 
 fn read_indexed_entry(file: &IwdFile, limit: Option<usize>) -> Result<Vec<u8>, String> {
     let mut archive = file
         .reader
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let inflate_at = std::time::Instant::now();
     let mut entry = archive.by_name(&file.entry).map_err(|error| {
         format!(
             "cannot read {} in {}: {error}",
@@ -330,7 +323,7 @@ fn read_indexed_entry(file: &IwdFile, limit: Option<usize>) -> Result<Vec<u8>, S
         return Err("archive changed during its publication lifetime".into());
     }
     let bytes = read_entry_bytes(&mut entry, limit)?;
-    IWD_INFLATE_NS.fetch_add(inflate_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+
     Ok(bytes)
 }
 
@@ -344,14 +337,13 @@ fn read_pooled_entry(
         .archive
         .as_mut()
         .expect("lease holds its reader until drop");
-    let inflate_at = std::time::Instant::now();
     let mut entry = archive.by_name(entry_name).map_err(|error| {
         format!("cannot open IWD entry {entry_name} in {archive_path:?}: {error}")
     })?;
     let bytes = read_entry_bytes(&mut entry, limit).map_err(|error| {
         format!("cannot read IWD entry {entry_name} in {archive_path:?}: {error}")
     })?;
-    IWD_INFLATE_NS.fetch_add(inflate_at.elapsed().as_nanos() as u64, Ordering::Relaxed);
+
     Ok(bytes)
 }
 
@@ -397,23 +389,6 @@ fn read_entry_bytes<R: Read>(
         }
     }
     Ok(bytes)
-}
-
-/// Entries inflated whole, and entries inflated only far enough to read a
-/// header.
-pub fn iwd_entry_reads() -> (u64, u64) {
-    (
-        ENTRY_PAYLOAD_READS.load(Ordering::Relaxed),
-        ENTRY_HEADER_READS.load(Ordering::Relaxed),
-    )
-}
-
-pub fn iwd_read_cost() -> (f64, u64, f64) {
-    (
-        IWD_DIRECTORY_NS.load(Ordering::Relaxed) as f64 / 1.0e6,
-        IWD_DIRECTORY_OPENS.load(Ordering::Relaxed),
-        IWD_INFLATE_NS.load(Ordering::Relaxed) as f64 / 1.0e6,
-    )
 }
 
 pub fn game_main_for_zone(zone_ff: &Path) -> Result<PathBuf, String> {

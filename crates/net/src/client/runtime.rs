@@ -526,16 +526,6 @@ pub fn advance_cg_frame_clock(frame: &FrameState, net: &mut NetState) {
         net.frame_clock
             .advance_listen(frame.time.delta_secs(), net.game_active.0, server_time);
     }
-    if net.frame_clock.started() && !was_started {
-        net.game_join_census.latch(
-            server_time.map(ServerTime::ms).unwrap_or(0),
-            local_authority
-                .map(|c| c.tick)
-                .or_else(|| adopted_tick.map(|t| t.0))
-                .unwrap_or(0),
-            (frame.time.elapsed_secs() * 1000.0) as i32,
-        );
-    }
     net.client_prediction
         .get_mut()
         .0

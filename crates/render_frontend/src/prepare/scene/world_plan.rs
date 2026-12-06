@@ -1,8 +1,8 @@
-use render_scene::TextureHandle;
+use crate::scene::TextureHandle;
 use std::collections::HashMap;
 
 use glam::prelude::*;
-use render_fx::{FxWorldColorImages, PreparedFxCatalog, PreparedTracers};
+use crate::presentation_fx::{FxWorldColorImages, PreparedFxCatalog, PreparedTracers};
 
 use crate::assemble::drawsurf::{RuntimeImageHandles, RuntimeMaterial};
 
@@ -195,7 +195,7 @@ pub(crate) fn world_color_images(
             .materials
             .iter()
             .find(|material| material.name == name)?;
-        Some(render_fx::drawsurf::tess::fx::FxPassMaterial {
+        Some(crate::presentation_fx::drawsurf::tess::fx::FxPassMaterial {
             color: fx_color_by_name.get(name).cloned(),
             sort_key: material
                 .baked_draw_surf
@@ -216,9 +216,9 @@ pub(crate) fn world_color_images(
 
 pub(crate) fn prepare_fx_model_geometry(
     scene: &WorldScene,
-    models: Option<&render_fx::PreparedFxModels>,
-) -> render_fx::PreparedFxModelGeometry {
-    let mut plan = render_fx::FxModelDrawPlan::default();
+    models: Option<&crate::presentation_fx::PreparedFxModels>,
+) -> crate::presentation_fx::PreparedFxModelGeometry {
+    let mut plan = crate::presentation_fx::FxModelDrawPlan::default();
     plan.generation = scene.runtime_material_catalog.generation_id().get();
     let Some(models) = models else {
         diag::info!(
@@ -267,7 +267,7 @@ pub(crate) fn prepare_fx_model_geometry(
             .lod
             .map_or(1, |selector| selector.num_lods().clamp(0, 4) as u8)
         {
-            let Some(lod_surfaces) = render_anim::anim::xmodel_pose::skin_model_filtered(
+            let Some(lod_surfaces) = crate::presentation_anim::anim::xmodel_pose::skin_model_filtered(
                 &entry.skel,
                 |bone| skin[bone],
                 &[],
@@ -279,7 +279,7 @@ pub(crate) fn prepare_fx_model_geometry(
                     )
                 },
                 |surface| {
-                    render_anim::anim::xmodel_pose::stream_lod_surface_rigid(
+                    crate::presentation_anim::anim::xmodel_pose::stream_lod_surface_rigid(
                         &entry.skel,
                         lod,
                         &[],
@@ -297,7 +297,7 @@ pub(crate) fn prepare_fx_model_geometry(
                 continue;
             };
             if let Some((surface, packed, decoded)) =
-                render_fx::fx_model_packed_mismatch(&lod_surfaces)
+                crate::presentation_fx::fx_model_packed_mismatch(&lod_surfaces)
             {
                 diag::warn!(
                     World,
@@ -324,7 +324,7 @@ pub(crate) fn prepare_fx_model_geometry(
                 lods_refused += 1;
                 continue;
             }
-            render_fx::append_fx_model_asset(&mut plan, index, lod, &lod_surfaces, &materials);
+            crate::presentation_fx::append_fx_model_asset(&mut plan, index, lod, &lod_surfaces, &materials);
             lods_prepared += 1;
         }
         if lods_prepared > lods_before {
@@ -345,7 +345,7 @@ pub(crate) fn prepare_fx_model_geometry(
 pub fn install(
     scene: &WorldScene,
     uploaded: &WorldImageUpload,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     runtime_image_handles: &mut Option<RuntimeImageHandles>,
 ) {
     let exact_material_handles = uploaded.exact_handles();

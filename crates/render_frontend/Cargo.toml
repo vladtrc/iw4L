@@ -3,9 +3,12 @@ name = "render_frontend"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
-description = "R_* construction: pack drawsurf lists, worker-cmd ring, GfxScene occupancy."
+description = "Retained draw construction, visibility, and scene occupancy."
 
 [dependencies]
+wgpu = { version = "30", default-features = false, features = ["std"] }
+asset_anim.workspace = true
+serde_json.workspace = true
 glam.workspace = true
 gpu_core.workspace = true
 async-task.workspace = true
@@ -32,17 +35,13 @@ fx.workspace = true
 fx_iw4.workspace = true
 lighting_iw4.workspace = true
 hud_iw4.workspace = true
-marks_iw4.workspace = true
 math_iw4.workspace = true
 net.workspace = true
 master_protocol.workspace = true
 perf.workspace = true
 playerstate_iw4.workspace = true
-render_anim.workspace = true
 render_frame.workspace = true
-render_fx.workspace = true
 render_material.workspace = true
-render_scene.workspace = true
 sim.workspace = true
 weapon_iw4.workspace = true
 bytemuck = { version = "1", features = ["derive"] }

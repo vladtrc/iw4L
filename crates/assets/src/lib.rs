@@ -32,7 +32,7 @@ pub mod session_load;
 pub use artifact_cache::{cache_flight, cache_get, cache_put, fnv1a64, fnv1a64_more};
 pub(crate) use asset_graph::stamp_match_destructible_death;
 pub use asset_graph::{
-    AssetEdge, AssetEdgeCensus, AssetEdgeReason, AssetGraphCensus, AssetGraphLinker,
+    AssetEdge, AssetEdgeCensus, AssetEdgeReason, AssetGraphLinker,
     DESTRUCTIBLE_DEATH_HINTS, DeathClipEdge, DeathHuskEdge, DestructibleDeathHint,
     DestructibleDeathRow, FpvMeshIndex, FpvMeshSpace, FxIndex, FxModelIndex, FxModelSpace, FxSpace,
     LoadedSoundIndex, LoadedSoundSpace, MapXModelIndex, MapXModelSpace, MaterialIndex,
@@ -58,7 +58,7 @@ pub use prepared::{
     MatchType10SoundHints, PreparedBodies, PreparedDestructibleDeath, PreparedFpvMeshes,
     PreparedGaps, PreparedLocalizedStrings, PreparedMap, PreparedModelContent,
     PreparedProjectileMeshes, PreparedSceneModels, PreparedWeapons, PreparedWorldWeapons,
-    PreparedXAnims, PreparedXModelWalkCensus, SessionCompass, SessionPresentation,
+    PreparedXAnims, SessionCompass, SessionPresentation,
     SessionTeamSettings,
 };
 pub use session_load::{
@@ -77,8 +77,8 @@ pub use map_model_catalog::{
 };
 
 pub use lane::helpers::{
-    decode_reflection_probes, report_dpvs, report_ffa_spawns, report_intermission,
-    report_map_models, report_world_batches, smodel_lighting_samples,
+    decode_reflection_probes,
+    smodel_lighting_samples,
 };
 
 mod prepared_world;

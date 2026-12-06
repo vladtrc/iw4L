@@ -1,12 +1,10 @@
 use super::StaticGeometryIdentity;
 use super::publication::PublishedRenderFrame;
 use super::residency;
-use super::{CameraWorldPretess, ExactTessBind, NEUTRAL_VERTEX_LIGHTING};
-use crate::drawsurf::smodel_cache_gpu::SmodelCacheGpu;
-use render_contracts::{NativeDevice, NativeQueue};
+use super::{ExactTessBind, NEUTRAL_VERTEX_LIGHTING};
+use render_frame::{NativeDevice, NativeQueue};
 use render_frame::{CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE};
 use render_material::MaterialGenerationId;
-use std::sync::Arc;
 use wgpu::Buffer;
 use wgpu::util::{BufferInitDescriptor, DeviceExt};
 use wgpu::{BufferDescriptor, BufferUsages};
@@ -15,20 +13,17 @@ use wgpu::{BufferDescriptor, BufferUsages};
 pub(super) struct ExactColourGeometry {
     pub(super) generation: MaterialGenerationId,
     pub(super) static_identity: StaticGeometryIdentity,
+    pub(super) static_epoch: u64,
     pub(super) world_vertex: Option<Buffer>,
     pub(super) world_layer: Option<Buffer>,
     pub(super) world_effect: Option<Buffer>,
     pub(super) world_index: Option<Buffer>,
     pub(super) world_surface_ranges: Vec<(u32, u32)>,
 
-    pub(super) world_cpu_indices: Arc<Vec<u32>>,
     pub(super) smodel_vertex: Option<Buffer>,
     pub(super) smodel_vertex_lighting: Option<Buffer>,
     pub(super) smodel_index: Option<Buffer>,
     pub(super) smodel_surface_ranges: Vec<(u32, u32)>,
-    pub(super) smodel_cached_vertex: Option<Buffer>,
-    pub(super) smodel_cached_index: Option<Buffer>,
-    pub(super) smodel_cached_vertex_count: usize,
 
     pub(super) xmodel: residency::GpuMesh,
     pub(super) xmodel_surface_ranges: Vec<(u32, u32)>,
@@ -89,27 +84,9 @@ pub(super) struct GeometryUploadResult {}
 pub(super) fn upload_exact_geometry(
     source: &PublishedRenderFrame,
     geometry: &mut ExactColourGeometry,
-    smodel_cache_gpu: &mut SmodelCacheGpu,
     device: &NativeDevice,
     queue: &NativeQueue,
 ) -> GeometryUploadResult {
-    smodel_cache_gpu.ensure(device);
-    for (lock, bytes) in &source.smc_vb_patches {
-        let _ = smodel_cache_gpu.patch(queue, *lock, bytes);
-    }
-    for (off, bytes) in &source.smc_ib_patches {
-        let _ = smodel_cache_gpu.patch_indices(queue, *off, bytes);
-    }
-    if geometry.world_cpu_indices.is_empty()
-        && !source.world().static_geometry.world_indices.is_empty()
-    {
-        geometry.world_cpu_indices = Arc::clone(&source.world().static_geometry.world_indices);
-        if geometry.world_surface_ranges.is_empty() {
-            geometry
-                .world_surface_ranges
-                .clone_from(source.world().static_geometry.world_surface_ranges.as_ref());
-        }
-    }
     let empty_source = source.world().static_geometry.world_vertices.is_empty()
         && source.world().static_geometry.smodel_vertices.is_empty();
     if empty_source && geometry.static_identity.world_products.0.is_some() {
@@ -119,12 +96,12 @@ pub(super) fn upload_exact_geometry(
         .static_identity
         .matches(source.world().static_geometry_identity());
     if !static_matches {
+        geometry.static_epoch = geometry.static_epoch.wrapping_add(1);
         geometry.static_identity.world_products = source.world().world_products;
         geometry.world_vertex = None;
         geometry.world_layer = None;
         geometry.world_effect = None;
         geometry.world_index = None;
-        geometry.world_cpu_indices = Arc::default();
         geometry.world_surface_ranges.clear();
         geometry.static_identity.world_vertex_count =
             source.world().static_geometry.world_vertices.len();
@@ -140,10 +117,6 @@ pub(super) fn upload_exact_geometry(
             source.world().static_geometry.smodel_vertices.len();
         geometry.static_identity.smodel_index_count =
             source.world().static_geometry.smodel_indices.len();
-        geometry.smodel_cached_vertex = None;
-        geometry.smodel_cached_index = None;
-        geometry.smodel_cached_vertex_count =
-            source.world().static_geometry.smodel_cached_vertices.len();
         if !source.world().static_geometry.world_vertices.is_empty()
             && !source.world().static_geometry.world_indices.is_empty()
         {
@@ -186,7 +159,6 @@ pub(super) fn upload_exact_geometry(
             geometry
                 .world_surface_ranges
                 .clone_from(source.world().static_geometry.world_surface_ranges.as_ref());
-            geometry.world_cpu_indices = Arc::clone(&source.world().static_geometry.world_indices);
         }
         if !source.world().static_geometry.world_layer.is_empty() {
             geometry.world_layer = Some(device.wgpu_device().create_buffer_init(
@@ -350,7 +322,6 @@ fn ensure_neutral_vertex_lighting(geometry: &mut ExactColourGeometry, device: &N
     const VERTEX_BYTES: u64 = asset_iw4::size::GFX_PACKED_VERTEX as u64;
     let vertex_buffers = [
         geometry.smodel_vertex.as_ref(),
-        geometry.smodel_cached_vertex.as_ref(),
         geometry.xmodel.vertex.buffer(),
         geometry.fx_vertex.as_ref(),
         geometry.particle_cloud.vertex.buffer(),
@@ -361,7 +332,6 @@ fn ensure_neutral_vertex_lighting(geometry: &mut ExactColourGeometry, device: &N
         .into_iter()
         .flatten()
         .map(|buffer| buffer.size() / VERTEX_BYTES)
-        .chain([u64::from(lighting_iw4::SMC_BANK_VB_BYTES) / VERTEX_BYTES])
         .max()
         .unwrap_or(0) as usize;
     if geometry.neutral_vertex_lighting.is_some() && geometry.neutral_vertex_lighting_count >= need
@@ -622,19 +592,16 @@ fn upload_xmodel_streams(
 
 pub(super) fn record_geometry<'a>(
     geometry: &'a ExactColourGeometry,
-    cache: &'a SmodelCacheGpu,
     skinned: super::encode::RecordMesh<'a>,
-    pretess: &'a CameraWorldPretess,
 ) -> super::encode::RecordGeometry<'a> {
     use super::encode::{RecordGeometry, RecordMesh};
     let mesh = |kind| {
         let (vertex, index) = match kind {
-            ExactTessBind::World => (geometry.world_vertex.as_ref(), pretess.index()),
+            ExactTessBind::World => (geometry.world_vertex.as_ref(), geometry.world_index.as_ref()),
             ExactTessBind::Smodel => (
                 geometry.smodel_vertex.as_ref(),
                 geometry.smodel_index.as_ref(),
             ),
-            ExactTessBind::SmodelCached => (cache.vertex_buffer(), cache.dynamic_index_buffer()),
             ExactTessBind::SmodelSkinned => (skinned.vertex, skinned.index),
             ExactTessBind::XModel => (
                 geometry.xmodel.vertex.buffer(),
@@ -663,7 +630,6 @@ pub(super) fn record_geometry<'a>(
     RecordGeometry {
         world: mesh(ExactTessBind::World),
         smodel: mesh(ExactTessBind::Smodel),
-        cached: mesh(ExactTessBind::SmodelCached),
         skinned: mesh(ExactTessBind::SmodelSkinned),
         xmodel: mesh(ExactTessBind::XModel),
         code: mesh(ExactTessBind::CodeMesh),
@@ -672,8 +638,8 @@ pub(super) fn record_geometry<'a>(
         glass: mesh(ExactTessBind::Glass),
         world_layer: geometry.world_layer.as_ref(),
         world_effect: geometry.world_effect.as_ref(),
-        world_index_count: pretess.logical_index_count(),
-        world_layout_epoch: pretess.layout_epoch(),
+        world_index_count: u32::try_from(geometry.static_identity.world_index_count).unwrap_or(u32::MAX),
+        world_layout_epoch: geometry.static_epoch,
     }
 }
 
@@ -711,15 +677,6 @@ pub(super) fn shadow_record_geometry<'a>(
             vertex: geometry.smodel_vertex.as_ref(),
             index: None,
             lighting: vertex_lighting_stream(ExactTessBind::Smodel, geometry, skinned.lighting),
-        },
-        cached: RecordMesh {
-            vertex: geometry.smodel_cached_vertex.as_ref(),
-            index: geometry.smodel_cached_index.as_ref(),
-            lighting: vertex_lighting_stream(
-                ExactTessBind::SmodelCached,
-                geometry,
-                skinned.lighting,
-            ),
         },
         skinned,
         xmodel: RecordMesh {

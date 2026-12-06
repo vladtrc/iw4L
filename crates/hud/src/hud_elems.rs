@@ -1,5 +1,5 @@
 use frame::pose::WorldPose;
-use render_scene::camera_state::Camera;
+use render_frontend::scene::camera_state::Camera;
 use std::collections::HashMap;
 
 use assets::PreparedLocalizedStrings;
@@ -216,7 +216,7 @@ impl HudElemDisplay<'_> {
         surface: &crate::surface::Hud2dSurface,
         input: &frame::HudInputView,
         presentation: net::LocalPresentation<'_>,
-        cameras: &render_scene::ActiveSceneCamera,
+        cameras: &render_frontend::scene::ActiveSceneCamera,
         entities: &net::CEntitySlots,
     ) {
         if !surface.is_ready() {
@@ -484,7 +484,7 @@ impl HudElemDisplay<'_> {
 
 pub(crate) fn update_hud_elems(
     frame: &mut frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

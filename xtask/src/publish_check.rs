@@ -559,7 +559,7 @@ pub fn run_cli(root: &Path) -> Res<()> {
         }
         // Not every text file is valid UTF-8; what is in one still counts.
         let text = String::from_utf8_lossy(&bytes);
-        if rel.starts_with("crates/render_anim/src/") {
+        if rel.starts_with("crates/render_frontend/src/presentation_anim/") {
             for (line, source) in text.lines().enumerate() {
                 if source.contains(".init_resource::<") {
                     contracts.push(format!(

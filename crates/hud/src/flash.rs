@@ -183,7 +183,7 @@ impl FlashOverlay<'_> {
 
 pub(crate) fn update_flash_whiteout(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
 ) {

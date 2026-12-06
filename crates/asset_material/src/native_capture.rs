@@ -136,11 +136,11 @@ pub fn captured_technique_table(
         model_lighting_const: Some(graph_slots_bind_model_lighting_const(&slots)),
         max_pass_count,
         pass_count_by_slot,
-        graph: Some(OwnedTechniqueGraph {
+        graph: Some(std::sync::Arc::new(OwnedTechniqueGraph {
             slots,
             rows_truncated,
             arguments_truncated,
-        }),
+        })),
     }
 }
 
@@ -248,7 +248,7 @@ pub fn bind_captured_material(
     index: Option<usize>,
 ) {
     let Some(index) = index else {
-        catalog.capture_gaps += 1;
+        catalog.note_capture_gap();
         return;
     };
     catalog.links_mut().bind_direct(map, slot, index);

@@ -163,13 +163,14 @@ fn leftover_x_token_aliased(
 fn comparator_record(
     source: &crate::MaterialDefinitions,
     index: usize,
+    lookup: &crate::material_catalog::TechsetLookup<'_>,
 ) -> Result<ComparatorRecord, CatalogBuildError> {
     let asset_id = MaterialAssetId(
         u16::try_from(index).map_err(|_| CatalogBuildError::MaterialAssetIdOverflow { index })?,
     );
     let material = &source.materials[index];
     let key = crate::TechsetKey::new(material.namespace, material.technique_set.as_str());
-    let facts = match source.resolve_technique_set(key) {
+    let facts = match lookup.resolve(key) {
         crate::TechsetResolve::Hit { facts, .. } => facts,
         crate::TechsetResolve::GraphMissing { .. } => {
             return Err(CatalogBuildError::TechniqueGraphMissing { material: asset_id });
@@ -454,6 +455,7 @@ fn skip_tech_label(counts: &BTreeMap<String, u32>) -> Option<String> {
 
 pub(super) fn build_sorted_material_table(
     source: &crate::MaterialDefinitions,
+    lookup: &crate::material_catalog::TechsetLookup<'_>,
 ) -> BuildSortedMaterialTableOutput {
     let mut records = Vec::new();
     let mut skipped_n = 0u32;
@@ -463,7 +465,7 @@ pub(super) fn build_sorted_material_table(
     let mut skip_cause_counts = BTreeMap::<String, u32>::new();
     let mut first_x0_skip: Option<String> = None;
     for index in 0..source.materials.len() {
-        match comparator_record(source, index) {
+        match comparator_record(source, index, lookup) {
             Ok(record) => records.push(record),
             Err(cause) if comparator_skippable(&cause) => {
                 let tech = source.materials[index].technique_set.as_str();

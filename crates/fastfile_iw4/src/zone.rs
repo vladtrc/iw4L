@@ -1395,6 +1395,8 @@ impl<'a> ZoneStream<'a> {
     }
 
     crate::impl_zone_stream_common!();
+    crate::impl_zone_material_records!(pub(crate), u64);
+    crate::impl_zone_stream_allocation!(request);
 
     pub fn new(
         image: &'a [u8],
@@ -1577,42 +1579,7 @@ impl<'a> ZoneStream<'a> {
         None
     }
 
-    pub fn alloc_load(&mut self, align: usize, size: usize) -> Result<Ptr> {
-        let b = self.top()?;
-        let pos = align_up(self.offsets[b], align);
-        let end = pos + size;
-        if end > self.blocks[b].len() {
-            return Err(ZoneError::BlockOverflow {
-                block: b,
-                end,
-                size: self.blocks[b].len(),
-                request: size,
-            });
-        }
 
-        if BLOCK_TYPES[b] == BlockType::Runtime {
-            self.blocks[b][pos..end].fill(0);
-        } else {
-            let s = self.cursor;
-            if s + size > self.data.len() {
-                return Err(ZoneError::Truncated {
-                    at: s,
-                    needed: size,
-                    len: self.data.len(),
-                });
-            }
-            self.blocks[b][pos..end].copy_from_slice(&self.data[s..s + size]);
-            self.cursor += size;
-        }
-
-        self.offsets[b] = end;
-        let body = Ptr {
-            block: b as u8,
-            offset: pos as u32,
-        };
-        self.bind_pending_insert(body)?;
-        Ok(body)
-    }
 
     pub fn next_ptr(&self, align: usize) -> Result<Ptr> {
         let block = self.top()?;
@@ -1622,58 +1589,9 @@ impl<'a> ZoneStream<'a> {
         })
     }
 
-    pub fn load_string(&mut self) -> Result<Ptr> {
-        let b = self.top()?;
-        let start = self.offsets[b];
-        let mut off = start;
-        loop {
-            if off >= self.blocks[b].len() {
-                return Err(ZoneError::BlockOverflow {
-                    block: b,
-                    end: off,
-                    size: self.blocks[b].len(),
-                    request: 0,
-                });
-            }
-            if self.cursor >= self.data.len() {
-                return Err(ZoneError::UnterminatedString { block: b });
-            }
-            let byte = self.data[self.cursor];
-            self.cursor += 1;
-            self.blocks[b][off] = byte;
-            off += 1;
-            if byte == 0 {
-                break;
-            }
-        }
-        self.offsets[b] = off;
-        let body = Ptr {
-            block: b as u8,
-            offset: start as u32,
-        };
-        self.bind_pending_insert(body)?;
-        Ok(body)
-    }
 
-    pub fn insert_pointer_slot(&mut self) -> Result<Ptr> {
-        let b = XFILE_BLOCK_VIRTUAL;
-        let width = self.pointer_bytes();
-        let pos = align_up(self.offsets[b], width);
-        let end = pos + width;
-        if end > self.blocks[b].len() {
-            return Err(ZoneError::BlockOverflow {
-                block: b,
-                end,
-                size: self.blocks[b].len(),
-                request: width,
-            });
-        }
-        self.offsets[b] = end;
-        Ok(Ptr {
-            block: b as u8,
-            offset: pos as u32,
-        })
-    }
+
+
 
     fn bind_pending_insert(&mut self, body: Ptr) -> Result<()> {
         let Some(slot) = self.pending_insert.take() else {
@@ -1819,14 +1737,6 @@ impl<'a> ZoneStream<'a> {
         self.vehicle
     }
 
-    pub(crate) fn record_material(&mut self, material: MaterialGeometry) {
-        self.latest_material = Some(material);
-    }
-
-    pub(crate) fn record_technique_set(&mut self, technique_set: TechniqueSetGeometry) {
-        self.latest_technique_set = Some(technique_set);
-    }
-
     pub(crate) fn record_structured_data_def_set(&mut self, header: Ptr) {
         self.structured_data_def_set = Some(header);
     }
@@ -1835,29 +1745,12 @@ impl<'a> ZoneStream<'a> {
         self.structured_data_def_set
     }
 
-    pub(crate) fn record_shader(&mut self, shader: ShaderGeometry) {
-        self.latest_shader = Some(shader);
-    }
-
-    pub(crate) fn record_vertex_decl(&mut self, decl: VertexDeclGeometry) {
-        self.latest_vertex_decl = Some(decl);
-    }
-
     pub(crate) fn record_sound_list_name(&mut self, name: Option<Ptr>) {
         self.latest_sound_name = name;
     }
 
     pub fn latest_sound_name(&self) -> Option<Ptr> {
         self.latest_sound_name
-    }
-
-    pub(crate) fn record_image(&mut self, image: GfxImageGeometry) {
-        self.latest_image = Some(image);
-        self.image_serial = self.image_serial.wrapping_add(1);
-    }
-
-    pub(crate) fn image_serial(&self) -> u64 {
-        self.image_serial
     }
 
     pub fn fixup_slot(&mut self, slot: Ptr, body: Ptr) -> Result<()> {
@@ -1870,6 +1763,126 @@ impl<'a> ZoneStream<'a> {
         }
         self.write_pointer_at(slot, 0, u64::from(ZonePtr::encode_offset(body)))
     }
+}
+
+/// Allocation semantics shared by the zone formats. Some formats include
+/// the requested byte count in the overflow diagnostic.
+#[macro_export]
+macro_rules! impl_zone_stream_allocation {
+    ($($request:ident)?) => {
+    pub fn alloc_load(&mut self, align: usize, size: usize) -> Result<Ptr> {
+        let b = self.top()?;
+        let pos = align_up(self.offsets[b], align);
+        let end = pos + size;
+        if end > self.blocks[b].len() {
+            return Err(ZoneError::BlockOverflow {
+                block: b,
+                end,
+                size: self.blocks[b].len(),
+                $( $request: size, )?
+            });
+        }
+
+        if BLOCK_TYPES[b] == BlockType::Runtime {
+            self.blocks[b][pos..end].fill(0);
+        } else {
+            let s = self.cursor;
+            if s + size > self.data.len() {
+                return Err(ZoneError::Truncated {
+                    at: s,
+                    needed: size,
+                    len: self.data.len(),
+                });
+            }
+            self.blocks[b][pos..end].copy_from_slice(&self.data[s..s + size]);
+            self.cursor += size;
+        }
+
+        self.offsets[b] = end;
+        let body = Ptr {
+            block: b as u8,
+            offset: pos as u32,
+        };
+        self.bind_pending_insert(body)?;
+        Ok(body)
+    }
+    pub fn load_string(&mut self) -> Result<Ptr> {
+        let b = self.top()?;
+        let start = self.offsets[b];
+        let mut off = start;
+        loop {
+            if off >= self.blocks[b].len() {
+                return Err(ZoneError::BlockOverflow {
+                    block: b,
+                    end: off,
+                    size: self.blocks[b].len(),
+                    $( $request: 0, )?
+                });
+            }
+            if self.cursor >= self.data.len() {
+                return Err(ZoneError::UnterminatedString { block: b });
+            }
+            let byte = self.data[self.cursor];
+            self.cursor += 1;
+            self.blocks[b][off] = byte;
+            off += 1;
+            if byte == 0 {
+                break;
+            }
+        }
+        self.offsets[b] = off;
+        let body = Ptr {
+            block: b as u8,
+            offset: start as u32,
+        };
+        self.bind_pending_insert(body)?;
+        Ok(body)
+    }
+    pub fn insert_pointer_slot(&mut self) -> Result<Ptr> {
+        let b = XFILE_BLOCK_VIRTUAL;
+        let width = self.pointer_bytes();
+        let pos = align_up(self.offsets[b], width);
+        let end = pos + width;
+        if end > self.blocks[b].len() {
+            return Err(ZoneError::BlockOverflow {
+                block: b,
+                end,
+                size: self.blocks[b].len(),
+                $( $request: width, )?
+            });
+        }
+        self.offsets[b] = end;
+        Ok(Ptr {
+            block: b as u8,
+            offset: pos as u32,
+        })
+    }
+    };
+}
+
+/// Identical material capture slots for IW4, IW5 and T5. The serial width
+/// is part of the native stream API.
+#[macro_export]
+macro_rules! impl_zone_material_records {
+    ($vis:vis, $serial:ty) => {
+        $vis fn record_image(&mut self, image: GfxImageGeometry) {
+            self.latest_image = Some(image);
+            self.image_serial = self.image_serial.wrapping_add(1);
+        }
+        $vis fn image_serial(&self) -> $serial { self.image_serial }
+        $vis fn record_material(&mut self, material: MaterialGeometry) {
+            self.latest_material = Some(material);
+        }
+        $vis fn record_technique_set(&mut self, technique_set: TechniqueSetGeometry) {
+            self.latest_technique_set = Some(technique_set);
+        }
+        $vis fn record_shader(&mut self, shader: ShaderGeometry) {
+            self.latest_shader = Some(shader);
+        }
+        $vis fn record_vertex_decl(&mut self, decl: VertexDeclGeometry) {
+            self.latest_vertex_decl = Some(decl);
+        }
+    };
 }
 
 /// Shared stream operations. Each format supplies its own block layout, error

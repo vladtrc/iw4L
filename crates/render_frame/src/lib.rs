@@ -1,11 +1,12 @@
+//! Retained frame products and renderer-facing native GPU contracts.
 pub mod code_math;
 pub mod code_mesh;
 pub mod entries;
 pub mod exec;
 pub mod geometry;
 pub mod gpu_contract;
-pub mod packet;
-pub mod packing;
+pub mod shadow_streams;
+pub mod shadow_geometry;
 pub mod portal;
 pub mod portal_plan;
 pub mod portal_stencil;
@@ -21,11 +22,7 @@ pub use code_mesh::{
     CODE_MESH_ARGS_CAP, CODE_MESH_INDEX_CAP, CODE_MESH_VERT_CAP, CODE_MESH_VERT_STRIDE,
     GfxMeshData, reserve_code_mesh, reserve_code_mesh_indices, reserve_code_mesh_verts,
 };
-pub use entries::{
-    GfxSmodelRigidEntry, GfxTrianglesListEntry, GfxXModelRigidEntry, SMODEL_RIGID_ENTRY_STRIDE,
-    SmodelPretessRange, smodel_rigid_index_run_continues, triangles_list_run_continues,
-    xmodel_rigid_index_run_continues,
-};
+pub use entries::{ShadowModelSpan, ShadowWorldSpan, triangles_list_run_continues};
 pub use exec::{MaterialExecFrame, OutdoorLookup, SpotShadowReceiver, WorldCamera};
 pub use geometry::{
     DYNAMIC_INDEX_BUFFER_CAPACITY, PackedVertexRefusal, SmodelVertex, SurfaceLightmapId,
@@ -38,12 +35,7 @@ pub use gpu_contract::{
     WgpuPassLayout, WgpuShaderVisibility, WgpuVertexAttribute, WgpuVertexBufferLayout,
     WgpuVertexFormat, derive_wgpu_pass_layout, texture_table_bind_entries, uber_wgpu_pass_layout,
 };
-pub use packet::{
-    FRONTEND_DRAW_LISTS_DWORDS, LIST_TOKEN, PackedFrontendLists, SRC_SMODEL_CACHED_BYTES, SRC_SMODEL_CACHED_PTR, SRC_SMODEL_PRETESS_BYTES,
-    SRC_SMODEL_PRETESS_PTR, SRC_SMODEL_RIGID_COUNT, SRC_SMODEL_RIGID_PTR, SRC_SMODEL_SKINNED_BYTES,
-    SRC_SMODEL_SKINNED_PTR, SRC_WORLD_COUNT, SRC_WORLD_PTR, SRC_XMODEL_RIGID_COUNT,
-    SRC_XMODEL_RIGID_PTR,
-};
+pub use shadow_streams::ShadowGeometryStreams;
 pub use portal::{
     PortalAtlas, PortalCamera, PortalDoor, PortalOpening, PortalPair, PortalSurfaces, PortalView,
 };
@@ -68,3 +60,59 @@ pub use sun_shadow::{
 mod portal_entity;
 pub use portal_entity::{PortalEntityAperture, PortalEntityInstance};
 pub use texture_bind::TextureBindIdentity;
+
+
+pub mod camera_state;
+pub mod native_camera;
+mod native_texture_views;
+mod native_view_target;
+mod projection;
+pub use native_texture_views::{NativeTextureView, NativeTextureViews};
+pub use native_view_target::FrameViewTarget;
+pub use projection::publish_projection;
+
+pub mod native_outputs;
+pub mod native_view_alloc;
+
+pub mod presentation;
+
+pub mod capture;
+
+pub mod surface;
+pub mod window_frame;
+
+mod frame_state;
+pub use frame_state::NativeFrameState;
+
+pub mod commands;
+pub mod device;
+
+pub mod scene_depth;
+
+pub mod film;
+pub mod image_handles;
+pub mod model_lighting_atlas;
+pub mod prepare_status;
+pub mod skin_support;
+pub use commands::{
+    NativeCommands, NativeRenderContext, NativeTimingRecorder, NativeTimingResults,
+};
+pub use device::{NativeAdapter, NativeDevice, NativeQueue};
+pub use gpu_core::texture::TextureHandle;
+pub use model_lighting_atlas::{
+    ModelLightingAtlasTileWrite, ModelLightingAtlasTileWrites, WorldModelLightingAtlas,
+};
+pub use native_camera::{
+    NativeCamera, NativeMsaa, NativeSceneCamera, NativeView, NativeViewId, ViewKind,
+    prepare_camera_submission,
+};
+pub use prepare_status::{SkinFailure, WorldPresentAck};
+pub use skin_support::SkinSupport;
+
+pub mod hud_frame;
+
+pub mod canvas_layer;
+pub mod layers;
+
+pub mod compiled_shader;
+pub use compiled_shader::CompiledPassWgsl;

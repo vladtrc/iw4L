@@ -30,7 +30,7 @@ fn bind_letter(strings: &PreparedLocalizedStrings) -> Option<String> {
 }
 
 pub(crate) fn update_mantle_hint(
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

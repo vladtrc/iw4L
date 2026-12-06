@@ -1,9 +1,8 @@
 use super::compiler::MaterialCompiler;
-use super::program_hash;
 use crate::{MaterialDefinitions, OwnedTechnique};
 use render_material::{
     RuntimeArgumentBinding, RuntimePass, RuntimeShaderPair, RuntimeShaderProgramId,
-    RuntimeShaderStage, RuntimeTechnique, RuntimeVertexDecl, sort_pass_args,
+    RuntimeShaderStage, RuntimeTechnique, sort_pass_args,
 };
 
 pub(super) fn compile_technique(
@@ -11,47 +10,27 @@ pub(super) fn compile_technique(
     source: &MaterialDefinitions,
     slot: u8,
     technique: &OwnedTechnique,
-    vertex_decls: &mut Vec<(u32, RuntimeVertexDecl)>,
+    shader_hashes: &[u64],
+    vertex_decls: &mut std::collections::BTreeSet<u32>,
 ) -> RuntimeTechnique {
     let passes = technique
         .passes
         .iter()
         .map(|pass| {
             let shader = |reference: &crate::OwnedShaderRef| {
-                reference
-                    .shader
-                    .and_then(|index| source.shaders.get(index))
-                    .and_then(|shader| {
-                        u32::try_from(reference.shader?).ok().map(|asset_slot| {
-                            RuntimeShaderProgramId {
-                                asset_slot,
-                                program_hash: program_hash(&shader.program),
-                            }
-                        })
-                    })
+                let index = reference.shader?;
+                Some(RuntimeShaderProgramId {
+                    asset_slot: u32::try_from(index).ok()?,
+                    program_hash: *shader_hashes.get(index)?,
+                })
             };
 
             let vertex_decl_slot = pass
                 .vertex_decl
                 .and_then(|id| u32::try_from(id).ok())
                 .unwrap_or(u32::MAX);
-            if let Some(authored) = pass
-                .vertex_decl
-                .and_then(|index| source.vertex_decls.get(index))
-            {
-                let record = RuntimeVertexDecl {
-                    layout: authored.layout,
-                    name: authored.name.to_string(),
-                    stream_count: authored.stream_count,
-                    has_optional_source: authored.has_optional_source,
-                    routing: authored.routing,
-                };
-                match vertex_decls
-                    .binary_search_by_key(&vertex_decl_slot, |(identity, _)| *identity)
-                {
-                    Ok(_) => {}
-                    Err(at) => vertex_decls.insert(at, (vertex_decl_slot, record)),
-                }
+            if pass.vertex_decl.is_some_and(|index| source.vertex_decls.get(index).is_some()) {
+                vertex_decls.insert(vertex_decl_slot);
             }
             let shader_pair = shader(&pass.vertex_shader)
                 .zip(shader(&pass.pixel_shader))

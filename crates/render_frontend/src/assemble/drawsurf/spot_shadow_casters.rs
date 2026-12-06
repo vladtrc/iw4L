@@ -12,12 +12,7 @@ use lighting_iw4::{
     spot_shadow_walk_casters, spot_shadow_xmodel_is_caster,
 };
 pub use render_frame::SpotShadowFrameSlot;
-use render_frame::{
-    LIST_TOKEN, PackedFrontendLists, SMODEL_RIGID_ENTRY_STRIDE, SRC_SMODEL_CACHED_BYTES,
-    SRC_SMODEL_CACHED_PTR, SRC_SMODEL_PRETESS_BYTES, SRC_SMODEL_PRETESS_PTR,
-    SRC_SMODEL_RIGID_COUNT, SRC_SMODEL_RIGID_PTR, SRC_SMODEL_SKINNED_BYTES, SRC_SMODEL_SKINNED_PTR,
-    SRC_WORLD_COUNT, SRC_WORLD_PTR, SRC_XMODEL_RIGID_COUNT, SRC_XMODEL_RIGID_PTR,
-};
+use render_frame::ShadowGeometryStreams;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -25,7 +20,7 @@ use super::list;
 use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
 use super::tess::smodel::{LodRampArgs, SmodelGpuPlan, smodel_camera_lod};
 use super::tess::xmodel::{XModelDrawPlan, XModelSurfaceDraw};
-use crate::pack_spot_shadow_frontend;
+use crate::build_shadow_geometry;
 use crate::prepare::scene::gfx_scene::SpotShadowSceneOccupancy;
 use crate::prepare::scene::view_parms::PreparedSceneView;
 use crate::prepare::scene::world::WorldScene;
@@ -34,7 +29,7 @@ use dpvs_iw4::smodel_cull_dist_hides;
 #[derive(Clone, Debug, Default)]
 pub struct SpotShadowCasterPlan {
     pub history: SpotShadowHistory,
-    pub packed: Vec<PackedFrontendLists>,
+    pub packed: Vec<ShadowGeometryStreams>,
     emitted: Vec<lighting_iw4::SpotShadowEmittedSlot>,
     input_ranges: Vec<Range<usize>>,
     pub items: Vec<RetainedDrawItem>,
@@ -125,54 +120,11 @@ impl SpotShadowCasterPlan {
                     compact,
                 );
                 remap_sidecar(
-                    &mut packed.smodel_cached,
-                    &mut packed.smodel_cached_draw_indices,
-                    &input,
-                    compact,
-                );
-                remap_sidecar(
-                    &mut packed.smodel_pretess,
-                    &mut packed.smodel_pretess_draw_indices,
-                    &input,
-                    compact,
-                );
-                remap_sidecar(
                     &mut packed.smodel_skinned,
                     &mut packed.smodel_skinned_draw_indices,
                     &input,
                     compact,
                 );
-                for (ptr, extent, count) in [
-                    (SRC_WORLD_PTR, SRC_WORLD_COUNT, packed.world.len()),
-                    (
-                        SRC_XMODEL_RIGID_PTR,
-                        SRC_XMODEL_RIGID_COUNT,
-                        packed.xmodel.len(),
-                    ),
-                    (
-                        SRC_SMODEL_RIGID_PTR,
-                        SRC_SMODEL_RIGID_COUNT,
-                        packed.smodel.len(),
-                    ),
-                    (
-                        SRC_SMODEL_CACHED_PTR,
-                        SRC_SMODEL_CACHED_BYTES,
-                        packed.smodel_cached.len() * SMODEL_RIGID_ENTRY_STRIDE,
-                    ),
-                    (
-                        SRC_SMODEL_PRETESS_PTR,
-                        SRC_SMODEL_PRETESS_BYTES,
-                        packed.smodel_pretess.len() * SMODEL_RIGID_ENTRY_STRIDE,
-                    ),
-                    (
-                        SRC_SMODEL_SKINNED_PTR,
-                        SRC_SMODEL_SKINNED_BYTES,
-                        packed.smodel_skinned.len() * SMODEL_RIGID_ENTRY_STRIDE,
-                    ),
-                ] {
-                    packed.src[ptr] = if count == 0 { 0 } else { LIST_TOKEN };
-                    packed.src[extent] = u32::try_from(count).expect("spot packed extent fits u32");
-                }
                 SpotShadowFrameSlot {
                     emitted,
                     packed: Arc::new(packed),
@@ -201,8 +153,6 @@ impl SpotShadowCasterPlan {
             mix_sidecar(&mut id, &packed.world_draw_indices);
             mix_sidecar(&mut id, &packed.xmodel_draw_indices);
             mix_sidecar(&mut id, &packed.smodel_draw_indices);
-            mix_sidecar(&mut id, &packed.smodel_cached_draw_indices);
-            mix_sidecar(&mut id, &packed.smodel_pretess_draw_indices);
             mix_sidecar(&mut id, &packed.smodel_skinned_draw_indices);
         }
         id
@@ -212,7 +162,7 @@ impl SpotShadowCasterPlan {
         &mut self,
         compact: &[u32],
         last_id: &mut Option<u64>,
-        last_packed: &mut Vec<Arc<PackedFrontendLists>>,
+        last_packed: &mut Vec<Arc<ShadowGeometryStreams>>,
     ) -> Vec<SpotShadowFrameSlot> {
         let id = self.packed_sidecar_identity(compact);
         if *last_id == Some(id) && last_packed.len() == self.emitted.len() {
@@ -811,12 +761,8 @@ pub fn fill_spot_shadow_caster_plan(
             append_portal_spot_casters(&mut items, &shadow_materials, draws, portal, light);
         }
         let xmodel_ranges = xmodel.map(|p| p.range_rows()).unwrap_or(&[]);
-        let pack_draws = items
-            .iter()
-            .map(crate::assemble::PackDraw::from)
-            .collect::<Vec<_>>();
-        let packed = pack_spot_shadow_frontend(
-            &pack_draws,
+        let packed = build_shadow_geometry(
+            &items,
             world_run_surfs,
             world_ranges,
             world_vertex_count,
@@ -883,7 +829,7 @@ fn append_portal_spot_casters(
 fn portal_spot_caster_kept(
     portal: &render_frame::PortalView,
     pose: Mat4,
-    bound: Option<render_scene::XModelCasterBound>,
+    bound: Option<crate::scene::XModelCasterBound>,
     light: &SpotShadowableLight,
 ) -> bool {
     if portal.point_tag(pose.w_axis.truncate().to_array()) != portal.point_tag(light.origin) {

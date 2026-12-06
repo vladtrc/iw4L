@@ -1,14 +1,12 @@
 use super::encode::{ColourPassInputs, RecordMesh};
 use super::*;
-use render_contracts::native_camera::FrameCamera;
+use render_frame::native_camera::FrameCamera;
 
 pub(super) struct ColourFrameSource<'w> {
     frame: &'w PublishedRenderFrame,
     support: &'w crate::SkinSupport,
-    skin_failure: &'w render_contracts::SkinFailure,
+    skin_failure: &'w render_frame::SkinFailure,
     geometry: &'w ExactColourGeometry,
-    smodel_cache_gpu: &'w SmodelCacheGpu,
-    pretess: &'w CameraWorldPretess,
 }
 
 pub(super) struct ColourPassBindings<'w> {
@@ -16,7 +14,7 @@ pub(super) struct ColourPassBindings<'w> {
     registry: &'w ExactPipelineRegistry,
     device: &'w NativeDevice,
     queue: &'w NativeQueue,
-    adapter: &'w render_contracts::NativeAdapter,
+    adapter: &'w render_frame::NativeAdapter,
     binding_cache: &'w ExactColourBindingCache,
     constant_arena: &'w ExactConstantArena,
 }
@@ -198,36 +196,67 @@ impl ColourPassRecorder<'_> {
 
         let sun_shadow_produced = sun_submit.gpu != 0;
         let spot_shadow_produced = spot_submit.slots != 0 || spot_submit.gpu != 0;
-        let held = retain_camera_draws_with_sun_content(
-            &mut prepared,
-            sun_shadow_produced,
-            spot_shadow_produced,
-        );
-        if held > 0 {
-            refused_draws = refused_draws.saturating_add(held);
+        let first_record = self.scratch.recorded_revision != Some(self.scratch.prepared_revision);
+        let deps = if first_record {
+            super::ShadowProductDependencies::NONE
+        } else {
+            self.scratch.recorded_dependencies
+        };
+        let may_filter = (!sun_shadow_produced && (first_record || deps.sun))
+            || (!spot_shadow_produced && (first_record || deps.spot));
+        if may_filter {
+            let held = retain_camera_draws_with_sun_content(
+                &mut prepared, sun_shadow_produced, spot_shadow_produced,
+            );
+            if held > 0 {
+                refused_draws = refused_draws.saturating_add(held);
+                self.scratch.invalidate_filtered_camera();
+            }
         }
 
         if !prepared.is_empty() {
-            coalesce_exact_draws(&mut prepared);
-
+            let revision = self.scratch.prepared_revision;
+            if self.scratch.recorded_revision != Some(revision) {
+                coalesce_exact_draws(&mut prepared);
+                if extracted.frame.exec_frame.portal.is_none() {
+                    self.scratch.retained_pass_runs.rebuild(&prepared);
+                }
+                let mut deps = super::ShadowProductDependencies::NONE;
+                for draw in &prepared {
+                    deps.merge(draw.shadow_dependencies);
+                }
+                self.scratch.recorded_dependencies = deps;
+                self.scratch.recorded_revision = Some(revision);
+            }
+            // Portal camera rows are already admitted in their own unfolded
+            // spaces; the root camera frustum cannot cull those rows.
+            let cull_clip = extracted.frame.exec_frame.clip_from_world.filter(|_| {
+                extracted.frame.exec_frame.portal.is_none()
+                    && super::gpu_cull::gpu_cull_enabled()
+            });
             self.indirect.publish(
                 &mut prepared,
+                revision,
+                cull_clip.is_none(),
                 &bindings.device,
                 &bindings.adapter,
                 &bindings.queue,
             );
             if let (Some(indirect_buf), Some(clip_from_world)) = (
                 self.indirect.buffer(),
-                extracted.frame.exec_frame.clip_from_world,
+                cull_clip,
             ) {
                 self.gpu_cull.dispatch(
                     &prepared,
+                    revision,
                     indirect_buf,
                     clip_from_world,
                     &bindings.device,
                     &bindings.queue,
                     context.command_encoder(),
                 );
+            } else {
+                self.gpu_cull.invalidate_visibility();
             }
             let exec_frame = &extracted.frame.exec_frame;
             // Only this adapter sees the camera implementation. All recorded
@@ -252,13 +281,11 @@ impl ColourPassRecorder<'_> {
                 viewport: extracted_view.viewport.as_vec4().to_array(),
                 geometry: geometry::record_geometry(
                     &source.geometry,
-                    &source.smodel_cache_gpu,
                     RecordMesh {
                         vertex: smodel_skinned_vertex,
                         lighting: smodel_skinned_vertex_lighting,
                         index: smodel_skinned_index,
                     },
-                    &source.pretess,
                 ),
                 indirect_args: self.indirect.buffer(),
                 registry: &bindings.registry,
@@ -306,6 +333,8 @@ impl ColourPassRecorder<'_> {
                 target,
                 binds: table_binds,
                 draws: &prepared,
+                retained_runs: &self.scratch.retained_pass_runs,
+                retained_revision: (!first_record).then_some(revision),
                 samples: view.msaa.samples(),
                 diagnostics,
             }
@@ -343,15 +372,13 @@ pub(super) fn draw_exact_colour(
     state: &mut super::ColourState,
     view: &FrameCamera,
     context: &mut RenderContext,
-    gpu: &render_contracts::device::NativeGpuHandles,
+    gpu: &render_frame::device::NativeGpuHandles,
 ) {
     let source = ColourFrameSource {
         frame: &shared.frame,
         support: &shared.skin_support,
         skin_failure: &shared.skin_failure,
         geometry: &state.geometry,
-        smodel_cache_gpu: &state.smodel_cache_gpu,
-        pretess: &state.pretess,
     };
     let bindings = ColourPassBindings {
         pipeline: &state.pipeline,

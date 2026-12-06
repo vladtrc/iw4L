@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 
 use glam::prelude::*;
-use render_anim::FpvBoltTargets;
-use render_fx::{FxCodeMeshPlan, FxWorldColorImages};
+use crate::presentation_anim::FpvBoltTargets;
+use crate::presentation_fx::{FxCodeMeshPlan, FxWorldColorImages};
 
 pub(crate) const MATERIALS: [&str; 4] = [
     "motiontracker3d_bg",
@@ -43,8 +43,8 @@ pub(crate) struct MotionTracker {
 pub(crate) fn run_draw_motion_tracker(
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     draw_motion_tracker(net, audio, anim, fx, frontend);
@@ -53,8 +53,8 @@ pub(crate) fn run_draw_motion_tracker(
 pub(crate) fn draw_motion_tracker(
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let tracker = &mut frontend.motion_tracker;

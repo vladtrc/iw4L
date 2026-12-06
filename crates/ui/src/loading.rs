@@ -1,7 +1,7 @@
 use frame::FrameState;
 use gpu_core::colour::Rgba;
-use render_scene::camera_state::ClearColorConfig;
-use render_scene::{OverlayCameraSlot, RenderSceneState, SceneCameras};
+use render_frontend::scene::camera_state::ClearColorConfig;
+use render_frontend::scene::{OverlayCameraSlot, RenderSceneState, SceneCameras};
 use std::time::Duration;
 
 use async_task::Task;
@@ -24,7 +24,7 @@ use crate::load_table::{RowState, format_elapsed, project, total_elapsed};
 fn ensure_overlay_ui_camera(cameras: &mut SceneCameras) {
     if cameras.overlay_ui.is_none() {
         cameras.overlay_ui = Some(OverlayCameraSlot::overlay_2d(
-            render_scene::camera_state::CameraState {
+            render_frontend::scene::camera_state::CameraState {
                 order: 200,
                 clear_color: ClearColorConfig::Custom(Rgba::TRANSPARENT),
                 ..Default::default()
@@ -144,7 +144,7 @@ impl LoadingRuntime {
         self.canvas = LoadingCanvasState::default();
         cameras.overlay_ui = None;
         cameras.loading = Some(OverlayCameraSlot::overlay_2d(
-            render_scene::camera_state::CameraState {
+            render_frontend::scene::camera_state::CameraState {
                 order: 100,
                 clear_color: ClearColorConfig::Custom(LOADING_CLEAR),
                 ..Default::default()

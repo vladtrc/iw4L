@@ -63,7 +63,6 @@ members = [
     "crates/iw_sim",
     "crates/iw4l-master",
     "crates/lighting_iw4",
-    "crates/marks_iw4",
     "crates/master_protocol",
     "crates/math_iw4",
     "crates/movement_iw4",
@@ -71,15 +70,11 @@ members = [
     "crates/perf",
     "crates/playerstate_iw4",
     "crates/render",
-    "crates/render_anim",
     "crates/render_frame",
     "crates/render_frontend",
-    "crates/render_fx",
     "crates/render_gpu",
     "crates/gpu_core",
-    "crates/render_contracts",
     "crates/render_material",
-    "crates/render_scene",
     "crates/replay",
     "crates/session",
     "crates/sim",
@@ -178,7 +173,6 @@ ext_t6_fastfile = { path = "extensions/t6/fastfile" }
 flate2 = { default-features = false, features = ["zlib-rs"], version = "1.1" }
 frame = { path = "crates/frame" }
 gpu_core = { path = "crates/gpu_core" }
-render_contracts = { path = "crates/render_contracts" }
 fx = { path = "crates/fx" }
 fx_iw4 = { path = "crates/fx_iw4" }
 game_family = { path = "crates/game_family" }
@@ -193,7 +187,6 @@ iw_gpu = { path = "crates/iw_gpu" }
 iw_sim = { path = "crates/iw_sim" }
 lighting_iw4 = { path = "crates/lighting_iw4" }
 lzokay-native = "0.1"
-marks_iw4 = { path = "crates/marks_iw4" }
 master_protocol = { path = "crates/master_protocol" }
 math_iw4 = { path = "crates/math_iw4" }
 movement_iw4 = { path = "crates/movement_iw4" }
@@ -202,13 +195,10 @@ perf = { path = "crates/perf" }
 playerstate_iw4 = { path = "crates/playerstate_iw4" }
 png = "0.18"
 render = { path = "crates/render" }
-render_anim = { path = "crates/render_anim" }
 render_frame = { path = "crates/render_frame" }
 render_frontend = { path = "crates/render_frontend" }
-render_fx = { path = "crates/render_fx" }
 render_gpu = { path = "crates/render_gpu" }
 render_material = { path = "crates/render_material" }
-render_scene = { path = "crates/render_scene" }
 replay = { path = "crates/replay" }
 serde = { features = ["derive"], version = "1" }
 serde_json = "1"

@@ -1,3 +1,4 @@
+use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
 use fastfile_iw4::{GfxLightGridGeometry, GfxWorldGeometry, ZoneStream};
 use lighting_iw4::{
     GFX_STATIC_MODEL_INST_SIZE, GfxLightGridEntry, LIGHT_GRID_ATPOINT_EMPTY_PRIMARY,
@@ -63,10 +64,10 @@ pub struct OwnedLightGrid {
     pub has_light_regions: bool,
 
     pub sun_primary_light_index: u32,
-    pub row_data_start: Vec<u8>,
-    pub raw_row_data: Vec<u8>,
-    pub entries: Vec<u8>,
-    pub colors: Vec<u8>,
+    pub row_data_start: CookedRows<u8>,
+    pub raw_row_data: CookedRows<u8>,
+    pub entries: CookedRows<u8>,
+    pub colors: CookedRows<u8>,
     pub codec: &'static LightGridCodec,
     pub hero_lights: Vec<lighting_iw4::HeroOnlyLight>,
 }
@@ -87,6 +88,79 @@ impl OwnedLightGrid {
             codec: self.codec,
             color_count: self.color_count,
         }
+    }
+
+    /// Persist the native grid as independent mapped sections. The metadata
+    /// is self-contained; opening it needs no ZoneStream or pointer fixups.
+    pub fn open_cooked(key: &str) -> Option<Self> {
+        let bundle = std::sync::Arc::new(CookedBundle::open_cached("light_grid", key, 1)?);
+        let meta = bundle.section(1)?;
+        let [mins0, mins1, mins2, maxs0, maxs1, maxs2, row_axis, col_axis,
+            color_count, regions, sun] = <[u32; 11]>::try_from(
+            meta.chunks_exact(4).map(|b| u32::from_le_bytes(b.try_into().unwrap()))
+                .collect::<Vec<_>>()
+        ).ok()?;
+        if meta.len() != 44 || row_axis > 2 || col_axis > 2 || regions > 1 {
+            return None;
+        }
+        let mins = [u16::try_from(mins0).ok()?, u16::try_from(mins1).ok()?, u16::try_from(mins2).ok()?];
+        let maxs = [u16::try_from(maxs0).ok()?, u16::try_from(maxs1).ok()?, u16::try_from(maxs2).ok()?];
+        let rows = |id| CookedRows::<u8>::from_section(bundle.clone(), id);
+        let row_data_start = rows(2)?;
+        let raw_row_data = rows(3)?;
+        let entries = rows(4)?;
+        let colors = rows(5)?;
+        if row_data_start.len() % 2 != 0 || entries.len() % 4 != 0
+            || colors.len() != (color_count as usize).checked_mul(LIGHT_GRID_COLORS_BYTE_COUNT)?
+        {
+            return None;
+        }
+        let hero = bundle.section(6)?;
+        if hero.len() % 56 != 0 {
+            return None;
+        }
+        let hero_lights = hero.chunks_exact(56)
+            .map(lighting_iw4::HeroOnlyLight::from_le_bytes)
+            .collect::<Option<Vec<_>>>()?;
+        Some(Self {
+            mins, maxs, row_axis: row_axis as usize, col_axis: col_axis as usize,
+            color_count, has_light_regions: regions != 0, sun_primary_light_index: sun,
+            row_data_start, raw_row_data, entries, colors,
+            codec: &RGB8_LIGHT_GRID_CODEC, hero_lights,
+        })
+    }
+
+    pub fn from_stream_cached(
+        stream: &ZoneStream<'_>, grid: GfxLightGridGeometry, source: &std::path::Path,
+    ) -> Option<Self> {
+        let key = (|| {
+            let meta = std::fs::metadata(source).ok()?;
+            let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+            Some(asset_transport::cooked_vault::cooked_cas_key("light_grid", &[
+                source.to_string_lossy().as_bytes(), &meta.len().to_le_bytes(),
+                &modified.as_nanos().to_le_bytes(),
+            ]))
+        })();
+        if let Some(cached) = key.as_deref().and_then(Self::open_cooked) {
+            return Some(cached);
+        }
+        let result = Self::from_stream(stream, grid)?;
+        if let Some(key) = key {
+            let meta: Vec<u8> = result.mins.into_iter().chain(result.maxs)
+                .map(u32::from)
+                .chain([result.row_axis as u32, result.col_axis as u32, result.color_count,
+                    u32::from(result.has_light_regions), result.sun_primary_light_index])
+                .flat_map(u32::to_le_bytes).collect();
+            let hero = if grid.hero_light_count == 0 { &[][..] } else {
+                stream.slice_at(grid.hero_lights?, 0, grid.hero_light_count.checked_mul(56)?).ok()?
+            };
+            let _ = CookedBundle::write_cached("light_grid", &key, 1, [
+                (1, meta.as_slice()), (2, result.row_data_start.as_slice()),
+                (3, result.raw_row_data.as_slice()), (4, result.entries.as_slice()),
+                (5, result.colors.as_slice()), (6, hero),
+            ]);
+        }
+        Some(result)
     }
 
     pub fn from_stream(stream: &ZoneStream<'_>, grid: GfxLightGridGeometry) -> Option<Self> {
@@ -135,10 +209,10 @@ impl OwnedLightGrid {
             color_count: grid.color_count as u32,
             has_light_regions: grid.has_light_regions,
             sun_primary_light_index: grid.sun_primary_light_index,
-            row_data_start,
-            raw_row_data,
-            entries,
-            colors,
+            row_data_start: row_data_start.into(),
+            raw_row_data: raw_row_data.into(),
+            entries: entries.into(),
+            colors: colors.into(),
             codec: &RGB8_LIGHT_GRID_CODEC,
         })
     }
@@ -860,4 +934,30 @@ pub fn collect_smodel_lighting_origins(
         out.push((i, origin));
     }
     out
+}
+
+#[cfg(test)]
+mod cooked_grid_tests {
+    use super::*;
+
+    #[test]
+    fn cooked_grid_round_trip_without_zone_stream() {
+        let key = format!("test-grid-{}", std::process::id());
+        let meta: Vec<u8> = [1u32, 2, 3, 4, 5, 6, 0, 1, 1, 1, 9]
+            .into_iter().flat_map(u32::to_le_bytes).collect();
+        let colors = [42u8; LIGHT_GRID_COLORS_BYTE_COUNT];
+        CookedBundle::write_cached("light_grid", &key, 1, [
+            (1, meta.as_slice()), (2, &[0, 0]), (3, &[5, 6, 7]),
+            (4, &[0, 0, 9, 0]), (5, &colors), (6, &[]),
+        ]).unwrap();
+        let grid = OwnedLightGrid::open_cooked(&key).unwrap();
+        let file = asset_transport::ensure_artifacts_dir().unwrap()
+            .join("cache/light_grid").join(&key[..2]).join(&key);
+        std::fs::remove_file(file).unwrap();
+        assert_eq!(grid.mins, [1, 2, 3]);
+        assert_eq!(grid.maxs, [4, 5, 6]);
+        assert_eq!(grid.view().colors_row(0), Some(colors.as_slice()));
+        assert_eq!(grid.view().entry_at(0).unwrap().primary_light_index, 9);
+        assert_eq!(grid.clone().raw_row_data.as_slice(), &[5, 6, 7]);
+    }
 }

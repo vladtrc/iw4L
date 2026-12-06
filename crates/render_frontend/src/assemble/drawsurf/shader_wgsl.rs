@@ -1,5 +1,5 @@
 pub use d3d9_sm3::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY};
-pub type ValidatedPassWgsl = d3d9_sm3::PassWgsl;
+pub type ValidatedPassWgsl = render_frame::CompiledPassWgsl;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum WgslValidationError {

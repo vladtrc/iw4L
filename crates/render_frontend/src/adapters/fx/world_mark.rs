@@ -1,10 +1,10 @@
 use std::cell::RefCell;
 
 use fx::FxSystemHost;
-use marks_iw4::{FxAllocMarkRequest, MarkFragmentsAgainst, impact_mark_material};
+use dpvs_iw4::marks::{FxAllocMarkRequest, MarkFragmentsAgainst, impact_mark_material};
 
 use crate::prepare::scene::world::WorldScene;
-use render_fx::EntityMarks;
+use crate::presentation_fx::EntityMarks;
 
 pub struct FrontendFxScene<'a> {
     world: &'a WorldScene,
@@ -28,7 +28,7 @@ struct MarkBoxScratch {
 impl MarkBoxScratch {
     fn prepare(&mut self, cell_n: usize, list_n: usize, smodel_n: usize) {
         fn words(v: &mut Vec<u32>, n: usize) {
-            let need = marks_iw4::mark_box_surfaces_words(n as u32);
+            let need = dpvs_iw4::marks::mark_box_surfaces_words(n as u32);
             if v.len() != need {
                 v.resize(need, 0);
             } else {
@@ -56,23 +56,23 @@ struct MarkClipScratch {
     halves: Vec<[f32; 3]>,
     ranges: Vec<(u32, u32)>,
     contexts: Vec<[u8; 7]>,
-    tris: Vec<marks_iw4::FxMarkStagingTri>,
-    points: Vec<marks_iw4::FxMarkStagingPoint>,
+    tris: Vec<dpvs_iw4::marks::FxMarkStagingTri>,
+    points: Vec<dpvs_iw4::marks::FxMarkStagingPoint>,
     hit_smodels: Vec<usize>,
 }
 
 impl MarkClipScratch {
     fn ensure_stage_bufs(&mut self) {
-        let tri_n = marks_iw4::R_MARK_FRAGMENTS_MAX_TRIS as usize;
-        let point_n = marks_iw4::R_MARK_FRAGMENTS_MAX_POINTS as usize;
+        let tri_n = dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_TRIS as usize;
+        let point_n = dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_POINTS as usize;
         if self.tris.len() != tri_n {
             self.tris.clear();
-            self.tris.resize(tri_n, marks_iw4::FxMarkStagingTri::ZERO);
+            self.tris.resize(tri_n, dpvs_iw4::marks::FxMarkStagingTri::ZERO);
         }
         if self.points.len() != point_n {
             self.points.clear();
             self.points
-                .resize(point_n, marks_iw4::FxMarkStagingPoint::ZERO);
+                .resize(point_n, dpvs_iw4::marks::FxMarkStagingPoint::ZERO);
         }
     }
 
@@ -160,12 +160,12 @@ pub(crate) fn receiver_allow_inputs(
 
 fn mark_cell_trees(
     dpvs: &crate::prepare::scene::world::WorldDpvs,
-) -> Vec<marks_iw4::MarkCellAabbTree<'_>> {
+) -> Vec<dpvs_iw4::marks::MarkCellAabbTree<'_>> {
     let empty: &[u16] = &[];
     dpvs.aabb_trees
         .iter()
         .enumerate()
-        .map(|(i, nodes)| marks_iw4::MarkCellAabbTree {
+        .map(|(i, nodes)| dpvs_iw4::marks::MarkCellAabbTree {
             nodes,
             smodel_indexes: dpvs
                 .aabb_smodel_indices
@@ -180,7 +180,7 @@ fn run_mark_box_surfaces(
     scene: &WorldScene,
     origin: [f32; 3],
     radius: f32,
-) -> Option<marks_iw4::MarkBoxSurfacesCensus> {
+) -> Option<dpvs_iw4::marks::MarkBoxSurfacesCensus> {
     let cull = scene.cull.as_ref()?;
     let dpvs = &cull.dpvs;
     if dpvs.nodes.is_empty() || dpvs.cell_count == 0 || dpvs.surface_bounds.is_empty() {
@@ -214,7 +214,7 @@ fn run_mark_box_surfaces(
             nodes: &dpvs.nodes,
             cell_count: dpvs.cell_count as u32,
         };
-        let mut box_q = marks_iw4::MarkBoxSurfaces {
+        let mut box_q = dpvs_iw4::marks::MarkBoxSurfaces {
             planes,
             origin,
             radius,
@@ -225,12 +225,12 @@ fn run_mark_box_surfaces(
             smodel_bit_count: smodel_n as u32,
             cell_bits,
         };
-        Some(marks_iw4::mark_box_surfaces(&mut box_q))
+        Some(dpvs_iw4::marks::mark_box_surfaces(&mut box_q))
     })
 }
 
 struct WorldFilterMeta {
-    allow: marks_iw4::MarkWorldAllowCensus,
+    allow: dpvs_iw4::marks::MarkWorldAllowCensus,
     mark_surface_type_bits: Option<u32>,
     unknown_receiver_material: Option<String>,
 }
@@ -251,20 +251,20 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
                 return None;
             }
             let radius_sq = pose.radius * pose.radius;
-            let mut allow = marks_iw4::MarkWorldAllowCensus {
+            let mut allow = dpvs_iw4::marks::MarkWorldAllowCensus {
                 decal_list_n: list_n as u32,
-                ..marks_iw4::MarkWorldAllowCensus::default()
+                ..dpvs_iw4::marks::MarkWorldAllowCensus::default()
             };
             let mut unknown_receiver_material = None;
             for bit in dpvs_iw4::msb_iter(&bits.surf_bits, list_n) {
-                let Some(surf) = marks_iw4::mark_sorted_bit_surf(&dpvs.sorted_surf_index, bit)
+                let Some(surf) = dpvs_iw4::marks::mark_sorted_bit_surf(&dpvs.sorted_surf_index, bit)
                 else {
                     continue;
                 };
                 let Some(bounds) = dpvs.surface_bounds.get(surf) else {
                     continue;
                 };
-                if !marks_iw4::mark_sphere_hits_bounds(
+                if !dpvs_iw4::marks::mark_sphere_hits_bounds(
                     pose.origin,
                     radius_sq,
                     bounds.mid(),
@@ -275,15 +275,15 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
                 allow.sphere_hit = allow.sphere_hit.saturating_add(1);
                 let mat_slot = cull.surface_materials.get(surf).copied().flatten();
                 let (flags, recv_bits) = receiver_allow_inputs(scene, mat_slot);
-                let decision = marks_iw4::mark_allow(flags, recv_bits, mark_bits);
+                let decision = dpvs_iw4::marks::mark_allow(flags, recv_bits, mark_bits);
                 match decision {
-                    marks_iw4::FxMarkAllow::Keep => allow.keep = allow.keep.saturating_add(1),
-                    marks_iw4::FxMarkAllow::Reject => allow.reject = allow.reject.saturating_add(1),
-                    marks_iw4::FxMarkAllow::Unknown => {
+                    dpvs_iw4::marks::FxMarkAllow::Keep => allow.keep = allow.keep.saturating_add(1),
+                    dpvs_iw4::marks::FxMarkAllow::Reject => allow.reject = allow.reject.saturating_add(1),
+                    dpvs_iw4::marks::FxMarkAllow::Unknown => {
                         allow.unknown = allow.unknown.saturating_add(1)
                     }
                 }
-                if decision == marks_iw4::FxMarkAllow::Unknown
+                if decision == dpvs_iw4::marks::FxMarkAllow::Unknown
                     && unknown_receiver_material.is_none()
                 {
                     unknown_receiver_material = Some(
@@ -293,7 +293,7 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
                             .unwrap_or_else(|| "<missing>".to_owned()),
                     );
                 }
-                if !marks_iw4::mark_include_in_world_clip(decision) {
+                if !dpvs_iw4::marks::mark_include_in_world_clip(decision) {
                     continue;
                 }
                 let Some(&(start, count)) = cull.surface_index_ranges.get(surf) else {
@@ -304,7 +304,7 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
                 clip.ranges.push((start, count));
                 let lookup = lookup_world_surface_mark(scene, surf);
                 clip.contexts
-                    .push(marks_iw4::mark_context_from_world_surface(
+                    .push(dpvs_iw4::marks::mark_context_from_world_surface(
                         lookup.lmap,
                         lookup.primary,
                         lookup.probe,
@@ -321,7 +321,7 @@ fn fill_world_filter(scene: &WorldScene, pose: &WorldMarkPose<'_>) -> Option<Wor
 
 fn lookup_world_surface_mark(scene: &WorldScene, surf: usize) -> SurfaceMarkLookup {
     let none = SurfaceMarkLookup {
-        lmap: marks_iw4::GFX_SURFACE_LIGHTMAP_NONE,
+        lmap: dpvs_iw4::marks::GFX_SURFACE_LIGHTMAP_NONE,
         primary: 0,
         probe: 0,
     };
@@ -333,7 +333,7 @@ fn lookup_world_surface_mark(scene: &WorldScene, surf: usize) -> SurfaceMarkLook
         .surface_lightmap_indices
         .get(surf)
         .copied()
-        .unwrap_or(marks_iw4::GFX_SURFACE_LIGHTMAP_NONE);
+        .unwrap_or(dpvs_iw4::marks::GFX_SURFACE_LIGHTMAP_NONE);
     let probe = cull
         .surface_reflection_probes
         .get(surf)
@@ -346,7 +346,7 @@ fn lookup_world_surface_mark(scene: &WorldScene, surf: usize) -> SurfaceMarkLook
     }
 }
 
-fn first_tri_context(tri: &marks_iw4::FxMarkStagingTri) -> u32 {
+fn first_tri_context(tri: &dpvs_iw4::marks::FxMarkStagingTri) -> u32 {
     u32::from_le_bytes([
         tri.context[0],
         tri.context[1],
@@ -453,7 +453,7 @@ pub(crate) fn finish_impact_marks(
     }
 }
 
-impl render_fx::present::FxScene for FrontendFxScene<'_> {
+impl crate::presentation_fx::present::FxScene for FrontendFxScene<'_> {
     fn sample_atpoint_rgb(&self, origin: [f32; 3]) -> Option<[u8; 3]> {
         self.world
             .light_grid
@@ -587,15 +587,15 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
         return;
     };
     let mark_bits = mark_material_surface_bits(scene, &material);
-    let planes = marks_iw4::mark_fragment_clip_planes(origin, axis, radius);
+    let planes = dpvs_iw4::marks::mark_fragment_clip_planes(origin, axis, radius);
     let mut vertices = [fx_iw4::FxGlassIntactVert {
         xyz: [0.0; 3],
         uv: [0.0; 2],
     }; 32];
-    let mut fragment = [marks_iw4::FxWorldMarkPoint {
+    let mut fragment = [dpvs_iw4::marks::FxWorldMarkPoint {
         xyz: [0.0; 3],
         weights: [0.0; 3],
-    }; marks_iw4::R_MARK_CHOP_MAX_POINTS];
+    }; dpvs_iw4::marks::R_MARK_CHOP_MAX_POINTS];
     let mut tris = Vec::new();
     let mut points = Vec::new();
     let mut def_allows: Vec<Option<bool>> = vec![None; glass.defs.len()];
@@ -605,7 +605,7 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
         }
         let mut context = [0u8; 7];
         context[0] = 4;
-        context[1] = marks_iw4::GFX_SURFACE_LIGHTMAP_NONE;
+        context[1] = dpvs_iw4::marks::GFX_SURFACE_LIGHTMAP_NONE;
         context[2..4].copy_from_slice(&(piece as u16).to_le_bytes());
         let state = &host.glass.piece_states[piece];
         if glass_state_flags(state) & FX_GLASS_STATE_FLAG_SIMPLE != 0 {
@@ -638,7 +638,7 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
                 .get(def_index)
                 .and_then(|(name, _)| runtime_material_by_name(scene, name))
                 .is_some_and(|receiver| {
-                    marks_iw4::mark_include_in_world_clip(marks_iw4::mark_allow(
+                    dpvs_iw4::marks::mark_include_in_world_clip(dpvs_iw4::marks::mark_allow(
                         Some(receiver.info_game_flags),
                         receiver.surface_type_bits,
                         mark_bits,
@@ -655,12 +655,12 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
         };
         if tris.is_empty() {
             tris = vec![
-                marks_iw4::FxMarkStagingTri::ZERO;
-                marks_iw4::R_MARK_FRAGMENTS_MAX_TRIS as usize
+                dpvs_iw4::marks::FxMarkStagingTri::ZERO;
+                dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_TRIS as usize
             ];
             points = vec![
-                marks_iw4::FxMarkStagingPoint::ZERO;
-                marks_iw4::R_MARK_FRAGMENTS_MAX_POINTS as usize
+                dpvs_iw4::marks::FxMarkStagingPoint::ZERO;
+                dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_POINTS as usize
             ];
         }
         let facing = pane_axis[2]
@@ -686,30 +686,30 @@ fn complete_glass_marks(host: &mut FxSystemHost, scene: &WorldScene) {
             let v0 = vertices[0].xyz;
             let mut v1 = vertices[i].xyz;
             let mut v2 = vertices[i + 1].xyz;
-            if marks_iw4::mark_is_triangle_rejected(normal, v0, v1, v2) {
+            if dpvs_iw4::marks::mark_is_triangle_rejected(normal, v0, v1, v2) {
                 std::mem::swap(&mut v1, &mut v2);
             }
-            if marks_iw4::mark_is_triangle_rejected(normal, v0, v1, v2) {
+            if dpvs_iw4::marks::mark_is_triangle_rejected(normal, v0, v1, v2) {
                 continue;
             }
             let count =
-                marks_iw4::mark_chop_world_triangle_points(&planes, v0, v1, v2, &mut fragment);
+                dpvs_iw4::marks::mark_chop_world_triangle_points(&planes, v0, v1, v2, &mut fragment);
             if count < 3 {
                 continue;
             }
             let fragment_result = {
-                let mut staging_output = marks_iw4::MarkStagingBuffer {
+                let mut staging_output = dpvs_iw4::marks::MarkStagingBuffer {
                     used_tri,
                     used_point,
-                    max_tris: marks_iw4::R_MARK_FRAGMENTS_MAX_TRIS,
-                    max_points: marks_iw4::R_MARK_FRAGMENTS_MAX_POINTS,
+                    max_tris: dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_TRIS,
+                    max_points: dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_POINTS,
                     tris: &mut tris,
                     points: &mut points,
                 };
                 staging_output
                     .emit_fragment(
                         &fragment[..count as usize],
-                        marks_iw4::MarkTriangleAttributes {
+                        dpvs_iw4::marks::MarkTriangleAttributes {
                             lightmap_uvs: [[0.0; 2], [0.0; 2], [0.0; 2]],
                             normals: [normal, normal, normal],
                         },
@@ -759,7 +759,7 @@ fn stage_clip_retained(
     origin: [f32; 3],
     radius: f32,
     axis: [[f32; 3]; 3],
-) -> Option<marks_iw4::MarkWorldStaging> {
+) -> Option<dpvs_iw4::marks::MarkWorldStaging> {
     if scene.retained_positions.is_empty() {
         return None;
     }
@@ -775,7 +775,7 @@ fn stage_clip_retained(
     MARK_CLIP_SCRATCH.with(|clip_cell| {
         let mut clip = clip_cell.borrow_mut();
         if clip.ranges.is_empty() {
-            return Some(marks_iw4::MarkWorldStaging::default());
+            return Some(dpvs_iw4::marks::MarkWorldStaging::default());
         }
         clip.ensure_stage_bufs();
         let MarkClipScratch {
@@ -788,29 +788,29 @@ fn stage_clip_retained(
             ..
         } = &mut *clip;
         Some(
-            marks_iw4::MarkProjection {
+            dpvs_iw4::marks::MarkProjection {
                 origin,
                 radius,
                 axis,
             }
             .stage_world_surfaces(
-                marks_iw4::MarkReceiverGeometry {
+                dpvs_iw4::marks::MarkReceiverGeometry {
                     mids,
                     halves,
                     positions: &scene.retained_positions,
                     packed_indices: packed,
                     surface_index_ranges: ranges,
                 },
-                marks_iw4::MarkReceiverAttributes {
+                dpvs_iw4::marks::MarkReceiverAttributes {
                     lightmap_uvs: &scene.retained_lightmap_uvs,
                     normals: &scene.retained_normals,
                     contexts,
                 },
-                &mut marks_iw4::MarkStagingBuffer {
+                &mut dpvs_iw4::marks::MarkStagingBuffer {
                     used_tri: 0,
                     used_point: 0,
-                    max_tris: marks_iw4::R_MARK_FRAGMENTS_MAX_TRIS,
-                    max_points: marks_iw4::R_MARK_FRAGMENTS_MAX_POINTS,
+                    max_tris: dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_TRIS,
+                    max_points: dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_POINTS,
                     tris,
                     points,
                 },
@@ -851,7 +851,7 @@ fn complete_models_generate(host: &mut FxSystemHost, scene: &WorldScene, def_ind
     let mark_bits = material
         .as_deref()
         .and_then(|name| mark_material_surface_bits(scene, name));
-    let projection = marks_iw4::MarkProjection {
+    let projection = dpvs_iw4::marks::MarkProjection {
         origin,
         radius,
         axis,
@@ -970,16 +970,16 @@ struct SmodelMarkMesh<'a> {
 fn stage_one_smodel(
     scene: &WorldScene,
     mesh: SmodelMarkMesh<'_>,
-    projection: marks_iw4::MarkProjection,
+    projection: dpvs_iw4::marks::MarkProjection,
     instance: &crate::prepare::scene::world::WorldStaticModelInstance,
     smodel_index: u16,
     mark_bits: Option<u32>,
     clip: &mut MarkClipScratch,
-) -> Option<(marks_iw4::MarkWorldStaging, u32)> {
+) -> Option<(dpvs_iw4::marks::MarkWorldStaging, u32)> {
     use glam::prelude::Vec3;
     let axis = projection.axis;
 
-    let (mins, maxs) = marks_iw4::mark_model_local_box(
+    let (mins, maxs) = dpvs_iw4::marks::mark_model_local_box(
         projection.origin,
         projection.radius,
         instance.origin,
@@ -987,13 +987,13 @@ fn stage_one_smodel(
         instance.scale,
     )?;
     clip.ensure_stage_bufs();
-    let planes = marks_iw4::mark_fragment_clip_planes(projection.origin, axis, projection.radius);
+    let planes = dpvs_iw4::marks::mark_fragment_clip_planes(projection.origin, axis, projection.radius);
     let mark_dir = axis[0];
-    let mut fragment = [marks_iw4::FxWorldMarkPoint {
+    let mut fragment = [dpvs_iw4::marks::FxWorldMarkPoint {
         xyz: [0.0; 3],
         weights: [0.0; 3],
-    }; marks_iw4::R_MARK_CHOP_MAX_POINTS];
-    let mut staging = marks_iw4::MarkWorldStaging::default();
+    }; dpvs_iw4::marks::R_MARK_CHOP_MAX_POINTS];
+    let mut staging = dpvs_iw4::marks::MarkWorldStaging::default();
     let mut surf_keep = 0u32;
     let tf = instance.transform;
     let zero_uv = [0.0f32, 0.0];
@@ -1003,8 +1003,8 @@ fn stage_one_smodel(
             break;
         }
         let (flags, recv_bits) = receiver_allow_inputs(scene, surface.material);
-        let decision = marks_iw4::mark_allow(flags, recv_bits, mark_bits);
-        if !marks_iw4::mark_include_in_world_clip(decision) {
+        let decision = dpvs_iw4::marks::mark_allow(flags, recv_bits, mark_bits);
+        if !dpvs_iw4::marks::mark_include_in_world_clip(decision) {
             continue;
         }
         let start_i = surface.index_start as usize;
@@ -1019,7 +1019,7 @@ fn stage_one_smodel(
             continue;
         }
         surf_keep = surf_keep.saturating_add(1);
-        let context = marks_iw4::mark_context_from_smodel(
+        let context = dpvs_iw4::marks::mark_context_from_smodel(
             surf_i as u8,
             smodel_index,
             instance.primary_light_index,
@@ -1051,12 +1051,12 @@ fn stage_one_smodel(
             let v0 = tf.transform_point(Vec3::from(l0)).to_array();
             let v1 = tf.transform_point(Vec3::from(l1)).to_array();
             let v2 = tf.transform_point(Vec3::from(l2)).to_array();
-            if marks_iw4::mark_is_triangle_rejected(mark_dir, v0, v1, v2) {
+            if dpvs_iw4::marks::mark_is_triangle_rejected(mark_dir, v0, v1, v2) {
                 staging.census.tri_rejected = staging.census.tri_rejected.saturating_add(1);
                 return true;
             }
             let pts =
-                marks_iw4::mark_chop_world_triangle_points(&planes, v0, v1, v2, &mut fragment);
+                dpvs_iw4::marks::mark_chop_world_triangle_points(&planes, v0, v1, v2, &mut fragment);
             if pts < 3 {
                 staging.census.clip_zero = staging.census.clip_zero.saturating_add(1);
                 return true;
@@ -1066,18 +1066,18 @@ fn stage_one_smodel(
             let n1 = xform_normal(tf, mesh.normals.get(i1).copied());
             let n2 = xform_normal(tf, mesh.normals.get(i2).copied());
             let fragment_result = {
-                let mut staging_output = marks_iw4::MarkStagingBuffer {
+                let mut staging_output = dpvs_iw4::marks::MarkStagingBuffer {
                     used_tri: staging.used_tri,
                     used_point: staging.used_point,
-                    max_tris: marks_iw4::R_MARK_FRAGMENTS_MAX_TRIS,
-                    max_points: marks_iw4::R_MARK_FRAGMENTS_MAX_POINTS,
+                    max_tris: dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_TRIS,
+                    max_points: dpvs_iw4::marks::R_MARK_FRAGMENTS_MAX_POINTS,
                     tris,
                     points,
                 };
                 staging_output
                     .emit_fragment(
                         &fragment[..pts as usize],
-                        marks_iw4::MarkTriangleAttributes {
+                        dpvs_iw4::marks::MarkTriangleAttributes {
                             lightmap_uvs: [zero_uv, zero_uv, zero_uv],
                             normals: [n0, n1, n2],
                         },
@@ -1090,11 +1090,11 @@ fn stage_one_smodel(
                     staging.used_tri = used_tri;
                     staging.used_point = used_point;
                 }
-                Err(marks_iw4::FxMarkEmitRefuse::Overflow) => {
+                Err(dpvs_iw4::marks::FxMarkEmitRefuse::Overflow) => {
                     staging.overflow = true;
                     return false;
                 }
-                Err(marks_iw4::FxMarkEmitRefuse::FragmentTooSmall) => {}
+                Err(dpvs_iw4::marks::FxMarkEmitRefuse::FragmentTooSmall) => {}
             }
             true
         };
@@ -1103,8 +1103,8 @@ fn stage_one_smodel(
             let Some(tree) = &list.tree else {
                 unreachable!("missing collision trees were refused above");
             };
-            let result = marks_iw4::xsurface_visit_triangles_in_aabb(
-                marks_iw4::XSurfaceCollisionTree {
+            let result = dpvs_iw4::marks::xsurface_visit_triangles_in_aabb(
+                dpvs_iw4::marks::XSurfaceCollisionTree {
                     trans: tree.trans,
                     scale: tree.scale,
                     nodes: &tree.nodes,

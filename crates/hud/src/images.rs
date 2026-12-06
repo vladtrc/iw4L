@@ -1,5 +1,5 @@
 use gpu_core::texture::{NativeTexture, TextureHandle, TextureUpload};
-use render_scene::{NativeDevice, NativeQueue};
+use render_frontend::scene::{NativeDevice, NativeQueue};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -142,7 +142,7 @@ pub struct HudGpuAccess<'w> {
 }
 
 impl<'w> HudGpuAccess<'w> {
-    pub fn from_scene(scene: &'w render_scene::RenderSceneState) -> Self {
+    pub fn from_scene(scene: &'w render_frontend::scene::RenderSceneState) -> Self {
         Self {
             gpu: scene.gpu.as_ref().map(|g| (&g.device, &g.queue)),
         }

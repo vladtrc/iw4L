@@ -4,11 +4,11 @@ use crate::draw2d::{DRAW2D_QUAD_INDICES, Draw2dQuad};
 use crate::images::{HudGpuAccess, HudImages};
 use gpu_core::texture::TextureHandle;
 
-pub use render_contracts::hud_frame::{
+pub use render_frame::hud_frame::{
     HudTessBatch, HudTessTechnique, HudTessVertex, ShellshockScreen,
 };
 
-pub use render_contracts::hud_frame::HudTessGpuFrame;
+pub use render_frame::hud_frame::HudTessGpuFrame;
 
 fn append_packed(frame: &mut HudTessGpuFrame, packed: &PackedList) {
     let vert_base = frame.vertices.len() as u16;

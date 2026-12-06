@@ -17,7 +17,6 @@ pub const STATIC_MODEL_FLAG_NO_CAST_SHADOW: u8 = 0x10;
 
 
 
-pub const SMC_CACHE_INDEX_LODS: usize = 4;
 
 
 

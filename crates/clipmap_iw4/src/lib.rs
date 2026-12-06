@@ -9,6 +9,8 @@ mod capsule_query;
 mod cmodel;
 mod layouts;
 mod mesh;
+mod shared_rows;
+pub use shared_rows::SharedRows;
 mod temp_box;
 mod world_trace;
 mod xmodel_trace;
@@ -123,13 +125,13 @@ impl TraceExtents {
     }
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipNode {
     pub plane: [f32; 4],
     pub children: [i32; 2],
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ClipLeaf {
     pub first_brush: u32,
     pub num_brushes: u16,

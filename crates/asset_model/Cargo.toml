@@ -7,6 +7,7 @@ description = "XModel, skeleton, mesh, lighting, FPV, body, and projectile produ
 
 [dependencies]
 asset_core.workspace = true
+asset_transport.workspace = true
 asset_material.workspace = true
 asset_iw4.workspace = true
 fastfile_iw4.workspace = true

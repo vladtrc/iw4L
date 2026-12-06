@@ -198,13 +198,11 @@ pub(super) fn absorb_atlas_worlds(
             world: mut extra,
             mut materials,
             collision,
-            report: world_report,
             facts,
             ..
         } = loaded;
         let collision =
             collision.ok_or_else(|| format!("atlas world {world}: {zone}: missing collision"))?;
-        report.extend(world_report);
         hide_door_leaves(&mut extra, world.index(), &replacements, report)?;
         apply_door_trims(&mut extra, world.index(), &trims, report)?;
         materials.promote_fallback_tables();

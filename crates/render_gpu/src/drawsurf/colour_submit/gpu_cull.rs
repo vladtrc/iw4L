@@ -1,7 +1,7 @@
 use std::sync::OnceLock;
 
 use glam::Mat4;
-use render_contracts::{NativeDevice, NativeQueue};
+use render_frame::{NativeDevice, NativeQueue};
 use wgpu::{
     BindGroupDescriptor, BindGroupEntry, BindGroupLayout, BindGroupLayoutDescriptor,
     BindGroupLayoutEntry, BindingType, Buffer, BufferBindingType, BufferDescriptor, BufferUsages,
@@ -43,6 +43,7 @@ fn cull_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let b = bounds[idx];
     if (b.aabb_max.w <= 0.0) {
+        indirect[idx].instance_count = select(0u, 1u, indirect[idx].index_count != 0u);
         return;
     }
     let bmin = b.aabb_min.xyz;
@@ -141,7 +142,9 @@ pub(super) struct GpuFrustumCuller {
     bounds_scratch: Vec<DrawCullBounds>,
     cached_bounds_hash: u64,
     cached_bounds_len: usize,
+    cached_bounds_revision: Option<u64>,
     cached_bg: Option<(Buffer, wgpu::BindGroup)>,
+    last_dispatch: Option<(u64, [u32; 16], Buffer)>,
 }
 
 impl GpuFrustumCuller {
@@ -214,16 +217,23 @@ impl GpuFrustumCuller {
             self.bounds_cap = 0;
             self.cached_bounds_hash = 0;
             self.cached_bounds_len = 0;
+            self.cached_bounds_revision = None;
             self.cached_bg = None;
+            self.last_dispatch = None;
             self.pipeline = Some(CullPipeline { layout, pipeline });
             self.device = Some(device.clone());
         }
         self.pipeline.as_ref().expect("gpu cull pipeline initialized")
     }
 
+    pub(super) fn invalidate_visibility(&mut self) {
+        self.last_dispatch = None;
+    }
+
     pub(super) fn dispatch(
         &mut self,
         draws: &[super::PreparedExactDraw],
+        revision: u64,
         indirect_buffer: &Buffer,
         clip_from_world: Mat4,
         device: &NativeDevice,
@@ -233,26 +243,29 @@ impl GpuFrustumCuller {
         if !gpu_cull_enabled() || draws.is_empty() {
             return;
         }
-        let has_any_bounds = draws.iter().any(|d| d.cull_bounds.is_some());
-        if !has_any_bounds {
+        self.ensure_pipeline(device);
+        let matrix = clip_from_world.to_cols_array().map(f32::to_bits);
+        if self.last_dispatch.as_ref().is_some_and(|(rev, clip, buffer)|
+            *rev == revision && *clip == matrix && buffer == indirect_buffer)
+        {
             return;
         }
-        self.bounds_scratch.clear();
-        let mut bounds_hash: u64 = 0xcbf29ce484222325;
-        for d in draws {
-            let b = d
-                .cull_bounds
-                .map_or(DrawCullBounds::UNBOUNDED, |(min, max)| {
+        let bounds_changed = self.cached_bounds_revision != Some(revision);
+        let mut bounds_hash = self.cached_bounds_hash;
+        if bounds_changed {
+            self.bounds_scratch.clear();
+            bounds_hash = 0xcbf29ce484222325;
+            for d in draws {
+                let b = d.cull_bounds.map_or(DrawCullBounds::UNBOUNDED, |(min, max)| {
                     DrawCullBounds::from_aabb(min, max)
                 });
-            for word in bytemuck::cast_slice::<DrawCullBounds, u32>(std::slice::from_ref(&b)) {
-                bounds_hash ^= u64::from(*word);
-                bounds_hash = bounds_hash.wrapping_mul(0x100000001b3);
+                for word in bytemuck::cast_slice::<DrawCullBounds, u32>(std::slice::from_ref(&b)) {
+                    bounds_hash ^= u64::from(*word);
+                    bounds_hash = bounds_hash.wrapping_mul(0x100000001b3);
+                }
+                self.bounds_scratch.push(b);
             }
-            self.bounds_scratch.push(b);
         }
-
-        self.ensure_pipeline(device);
         let needed = self.bounds_scratch.len();
         let mut bounds_reallocated = false;
         if self.bounds_buf.is_none() || needed > self.bounds_cap {
@@ -281,6 +294,7 @@ impl GpuFrustumCuller {
             self.cached_bounds_hash = bounds_hash;
             self.cached_bounds_len = needed;
         }
+        self.cached_bounds_revision = Some(revision);
 
         let pipe = self.pipeline.as_ref().expect("pipeline");
         let bg_valid = self
@@ -317,5 +331,6 @@ impl GpuFrustumCuller {
         pass.set_pipeline(&pipe.pipeline);
         pass.set_bind_group(0, bind_group, &[]);
         pass.dispatch_workgroups((needed as u32).div_ceil(64), 1, 1);
+        self.last_dispatch = Some((revision, matrix, indirect_buffer.clone()));
     }
 }

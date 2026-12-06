@@ -1,4 +1,4 @@
-use render_scene::TextureHandle;
+use crate::scene::TextureHandle;
 use std::sync::Arc;
 
 use glam::prelude::*;
@@ -6,7 +6,7 @@ use glam::prelude::*;
 use crate::prepare::scene::world::WorldStaticModelMesh;
 
 pub use render_frame::{PackedVertexRefusal, SmodelVertex};
-pub use render_scene::{
+pub use crate::scene::{
     AuthoredMaps, LodRampArgs, SmodelPassMaterial, runtime_maps, smodel_camera_lod,
 };
 
@@ -27,28 +27,12 @@ pub struct SmodelMeshSurfaces {
     pub vert_count: u32,
     pub vert_count_by_lod: [u32; 4],
 
-    pub lod_smc: Option<[u8; 4]>,
-    pub lod_smc_rows: Option<[[u8; 4]; 4]>,
     pub lod: Option<asset_model::ModelLodSelector>,
 
-    pub smc_surfs: Vec<SmodelCachedSurfSrc>,
-    pub smc_surfs_by_lod: [Vec<SmodelCachedSurfSrc>; 4],
 
     pub xsurface_plus_1_by_lod: [Vec<Option<u8>>; 4],
 }
 
-#[derive(Clone, Debug)]
-pub struct SmodelCachedSurfSrc {
-    pub range_idx: u32,
-    pub material: Option<assets::MaterialIndex>,
-    pub packed_off: u32,
-    pub packed_n: u32,
-    pub vert_base: u32,
-    pub index_start: u32,
-    pub index_count: u32,
-    pub xsurface_base_index: u16,
-    pub xsurface_vert_offset: u16,
-}
 
 #[derive(Clone, Debug)]
 pub struct SmodelPlacement {
@@ -83,10 +67,6 @@ pub struct SmodelGpuPlan {
 
     pub packed_skip_first: Option<String>,
 
-    pub cached_vertices: Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>,
-    pub cached_indices: Vec<u32>,
-    pub cached_placement_n: u32,
-    pub cached_skip_n: u32,
     pub materials: Vec<SmodelPassMaterial>,
     pub meshes: Vec<SmodelMeshSurfaces>,
 
@@ -108,9 +88,7 @@ pub struct SmodelGpuPlan {
     pub index_share: Option<Arc<Vec<u32>>>,
     pub range_share: Option<Arc<Vec<(u32, u32)>>>,
     pub vert_range_share: Option<Arc<Vec<(u32, u32)>>>,
-    pub cached_share: Option<Arc<Vec<[u8; asset_iw4::size::GFX_PACKED_VERTEX]>>>,
     pub smodel_vertex_count: u32,
-    pub decoded_share: Option<Arc<Vec<SmodelVertex>>>,
     pub vertex_lighting_share: Option<Arc<Vec<[u8; 4]>>>,
 }
 
@@ -150,10 +128,6 @@ impl SmodelGpuPlan {
         super::published_rows(&self.range_share)
     }
 
-    pub fn decoded_vertices(&self) -> &[SmodelVertex] {
-        super::published_rows(&self.decoded_share)
-    }
-
     pub fn publish_extract_shares(&mut self) {
         if self.packed_share.is_none() {
             match std::mem::replace(
@@ -167,9 +141,6 @@ impl SmodelGpuPlan {
                 }
                 unavailable => self.packed_vertices = unavailable,
             }
-        }
-        if self.cached_share.is_none() {
-            self.cached_share = Some(Arc::new(std::mem::take(&mut self.cached_vertices)));
         }
     }
 
@@ -222,7 +193,6 @@ pub struct SmodelMarkVertices {
 struct SmodelCpuRows {
     count: usize,
     marks: Option<SmodelMarkVertices>,
-    decoded: Option<Vec<SmodelVertex>>,
 }
 
 impl SmodelCpuRows {
@@ -238,9 +208,6 @@ impl SmodelCpuRows {
             marks.positions.truncate(count);
             marks.normals.truncate(count);
         }
-        if let Some(decoded) = &mut self.decoded {
-            decoded.truncate(count);
-        }
     }
 }
 
@@ -252,8 +219,6 @@ fn append_mesh_surface(
 ) -> Option<u32> {
     let positions = &mesh.positions;
     let normals = mesh.normals.as_deref();
-    let uvs = mesh.uv0.as_deref();
-    let colors = mesh.colors.as_deref();
     let mesh_indices = &mesh.indices;
     let index_count = mesh_indices.len();
     let n = positions.len();
@@ -271,19 +236,6 @@ fn append_mesh_surface(
                 .and_then(|a| a.get(i).copied())
                 .unwrap_or([0.0, 0.0, 1.0])
         }));
-    }
-    if let Some(decoded) = &mut vertices.decoded {
-        decoded.reserve(n);
-        for (i, position) in positions.iter().enumerate() {
-            decoded.push(SmodelVertex {
-                position: *position,
-                normal: normals
-                    .and_then(|a| a.get(i).copied())
-                    .unwrap_or([0.0, 0.0, 1.0]),
-                color: colors.and_then(|a| a.get(i).copied()).unwrap_or([1.0; 4]),
-                uv0: uvs.and_then(|a| a.get(i).copied()).unwrap_or([0.0; 2]),
-            });
-        }
     }
     vertices.count += n;
     let index_start = indices.len() as u32;
@@ -305,23 +257,14 @@ pub fn pack_smodel_meshes(
     copies: &[SmodelVertexLitCopy<'_>],
     mark_geometry: bool,
 ) -> PackSmodelMeshesOutput {
-    pack_smodel_meshes_with_mode(meshes, copies, mark_geometry, false)
-}
-
-fn pack_smodel_meshes_with_mode(
-    meshes: &[WorldStaticModelMesh],
-    copies: &[SmodelVertexLitCopy<'_>],
-    mark_geometry: bool,
-    diagnostic: bool,
-) -> PackSmodelMeshesOutput {
     let mut plan = SmodelGpuPlan::default();
     let mut vertices = SmodelCpuRows {
         count: 0,
         marks: mark_geometry.then(SmodelMarkVertices::default),
-        decoded: diagnostic.then(Vec::new),
     };
     let mut indices = Vec::new();
     let mut surface_ranges = Vec::new();
+    let mut vert_ranges = Vec::new();
 
     let mut mesh_authored: Vec<Vec<Option<assets::MaterialIndex>>> =
         Vec::with_capacity(meshes.len());
@@ -353,8 +296,6 @@ fn pack_smodel_meshes_with_mode(
         );
         let mut packed_row = SmodelMeshSurfaces {
             vert_start: packed.len() as u32,
-            lod_smc: model.lod_smc.map(|rows| rows[0]),
-            lod_smc_rows: model.lod_smc,
             lod: model.lod,
             ..SmodelMeshSurfaces::default()
         };
@@ -395,23 +336,11 @@ fn pack_smodel_meshes_with_mode(
                     }
                     continue;
                 }
-                let (index_start, index_count) = surface_ranges[range_idx as usize];
-                let src = SmodelCachedSurfSrc {
-                    range_idx,
-                    material: surface.material,
-                    packed_off,
-                    packed_n: decoded_count as u32,
-                    vert_base: decoded_before as u32,
-                    index_start,
-                    index_count,
-                    xsurface_base_index: surface.xsurface_base_index,
-                    xsurface_vert_offset: surface.xsurface_vert_offset,
-                };
+                debug_assert_eq!(range_idx as usize, vert_ranges.len());
+                vert_ranges.push((packed_off, decoded_count as u32));
                 packed_row.surfaces_by_lod[lod].push((range_idx, surface.material));
-                packed_row.smc_surfs_by_lod[lod].push(src.clone());
                 if lod == 0 {
                     packed_row.surfaces.push((range_idx, surface.material));
-                    packed_row.smc_surfs.push(src);
                     match &surface.collision {
                         asset_world::XSurfaceCollisionPayload::Iw4(lists)
                             if lists.iter().all(|list| list.tree.is_some()) =>
@@ -495,20 +424,8 @@ fn pack_smodel_meshes_with_mode(
     plan.smodel_vertex_count = vertices.len() as u32;
     plan.index_share = Some(Arc::new(indices));
     plan.range_share = Some(Arc::new(surface_ranges));
-    let mut vert_ranges =
-        vec![(0u32, 0u32); plan.range_share.as_ref().map_or(0, |rows| rows.len())];
-    for mesh in &plan.meshes {
-        for surfaces in &mesh.smc_surfs_by_lod {
-            for src in surfaces {
-                if let Some(slot) = vert_ranges.get_mut(src.range_idx as usize) {
-                    *slot = (src.packed_off, src.packed_n);
-                }
-            }
-        }
-    }
     plan.vert_range_share = Some(Arc::new(vert_ranges));
     plan.vertex_lighting_share = Some(Arc::new(vertex_lighting));
-    plan.decoded_share = vertices.decoded.map(Arc::new);
     (
         plan,
         mesh_authored,
@@ -516,13 +433,6 @@ fn pack_smodel_meshes_with_mode(
         copy_meshes,
         vertices.marks.unwrap_or_default(),
     )
-}
-
-pub fn reset_smodel_cached_geometry(plan: &mut SmodelGpuPlan) {
-    plan.cached_vertices.clear();
-    plan.cached_indices.clear();
-    plan.cached_placement_n = 0;
-    plan.cached_skip_n = 0;
 }
 
 fn register_shadow_only_material(
@@ -626,8 +536,8 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
     for material in plan
         .meshes
         .iter()
-        .flat_map(|mesh| mesh.smc_surfs_by_lod.iter().flatten())
-        .filter_map(|surface| surface.material)
+        .flat_map(|mesh| mesh.surfaces_by_lod.iter().flatten())
+        .filter_map(|(_, material)| *material)
     {
         if let Some(derived) = scene.runtime_material_catalog.derived(material) {
             plan.material_state_flags
@@ -827,7 +737,6 @@ pub fn build_smodel_gpu_plan(frontend: &mut crate::RenderFrontendState) {
     );
     plan.shadow_draw_insts = shadow_draw_insts;
 
-    reset_smodel_cached_geometry(&mut plan);
     scene.smodel_mark_cpu = Some(crate::prepare::scene::world::SmodelMarkCpu {
         positions: vertices.positions,
         normals: vertices.normals,

@@ -1,9 +1,9 @@
 pub fn update_dyn_ent_wake_and_gpu(
     frame: &frame::FrameState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     net: &mut net::NetState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -27,7 +27,7 @@ pub fn update_fly_camera_and_gaps(
     frame: &mut frame::FrameState,
     net: &net::NetState,
     frontend: &mut crate::RenderFrontendState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     crate::prepare::scene::camera::fly_camera(frame, net, scene);
     crate::prepare::scene::cull::log_script_model_gaps_once(frontend, scene);
@@ -46,10 +46,10 @@ pub fn update_spawn_world(
     frame: &mut frame::FrameState,
     assets: crate::RenderFrontendAssets<'_>,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     if !frame.in_match() {
         return;
@@ -80,9 +80,9 @@ pub fn update_view_and_dpvs(
     frame: &frame::FrameState,
     assets: crate::RenderFrontendAssets<'_>,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
+    anim: &crate::presentation_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     crate::prepare::scene::view_parms::stamp_prepared_scene_view(frontend, net, scene);
     if frame.in_match() {
@@ -98,15 +98,15 @@ pub fn update_view_and_dpvs(
     crate::assemble::drawsurf::publish_sun_effects_frame(frontend, net, scene);
     crate::prepare::scene::sun_stage::update_active_sun_stage(frontend, scene);
     crate::prepare::scene::cull::apply_dpvs_cull(frame, net, frontend, scene);
-    crate::prepare::scene::cell_frustum_cmds::enqueue_cell_frustum_cmds_after_vis(frontend);
+    crate::prepare::scene::cell_frustum_cmds::prepare_cell_visits(frontend);
 }
 
 pub fn update_enqueue_fpv_model_lighting(
     frame: &frame::FrameState,
     assets: crate::RenderFrontendAssets<'_>,
-    anim: &render_anim::RenderAnimState,
+    anim: &crate::presentation_anim::RenderAnimState,
     net: &net::NetState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     if frame.in_match() {
         crate::prepare::scene::model_lighting_cache::enqueue_fpv_model_lighting(
@@ -115,21 +115,12 @@ pub fn update_enqueue_fpv_model_lighting(
     }
 }
 
-pub fn update_log_dpvs_stats_once(
-    frame: &frame::FrameState,
-    frontend: &mut crate::RenderFrontendState,
-) {
-    if frame.in_match() {
-        crate::prepare::scene::cull::log_dpvs_stats_once(frontend);
-    }
-}
-
 pub fn update_gfx_scene_and_brushes(
     frame: &frame::FrameState,
     net: &net::NetState,
-    anim: &mut render_anim::RenderAnimState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     if !frame.in_match() {
         return;
@@ -141,7 +132,7 @@ pub fn update_gfx_scene_and_brushes(
 
 pub fn update_scene_ent_visibility(
     frame: &frame::FrameState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     if frame.in_match() {
@@ -152,7 +143,7 @@ pub fn update_scene_ent_visibility(
 pub fn update_sun_shadow_frame(
     frame: &frame::FrameState,
     frontend: &mut crate::RenderFrontendState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     if frame.in_match() {
         crate::assemble::drawsurf::publish_sun_shadow_frame(frontend, scene);
@@ -165,11 +156,11 @@ pub fn update_sun_shadow_frame(
 )]
 pub fn update_fx_and_glass(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &crate::scene::RenderSceneState,
     net: &mut net::NetState,
     audio: &mut audio::AudioState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -183,21 +174,19 @@ pub fn update_fx_and_glass(
 pub fn update_smodel_lighting_and_cache(
     frame: &frame::FrameState,
     frontend: &mut crate::RenderFrontendState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     if !frame.in_match() {
         return;
     }
     crate::prepare::scene::smodel_lighting::update_smodel_lighting(frontend, scene);
-    crate::prepare::scene::smodel_geom_cache::cache_visible_smodel_surfaces(frontend, scene);
-    crate::prepare::scene::smodel_geom_cache::skin_cached_static_model_cmd(frontend);
 }
 
 pub fn update_fx_remaining(
     frame: &frame::FrameState,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
 ) {
     if frame.in_match() {
@@ -205,24 +194,14 @@ pub fn update_fx_remaining(
     }
 }
 
-pub fn update_drain_cell_dyn_model_cmds(
-    frame: &frame::FrameState,
-    frontend: &mut crate::RenderFrontendState,
-) {
-    if frame.in_match() {
-        crate::adapters::anim::dyn_ent::run_drain_cell_dyn_model_cmds(frontend);
-    }
-}
-
 pub fn update_ingest_and_model_lighting(
     frame: &frame::FrameState,
     frontend: &mut crate::RenderFrontendState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
 ) {
     if !frame.in_match() {
         return;
     }
-    crate::assemble::drawsurf::ingest_drawsurf_list(frontend);
     crate::prepare::scene::model_lighting_cache::update_dirty_model_lighting(frontend, scene);
 }
 
@@ -232,11 +211,11 @@ pub fn update_ingest_and_model_lighting(
 )]
 pub fn update_assemble_and_publish(
     frame: &frame::FrameState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -273,8 +252,8 @@ pub fn update_missile_present_state(
     frame: &frame::FrameState,
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {

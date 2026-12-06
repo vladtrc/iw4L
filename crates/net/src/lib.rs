@@ -29,12 +29,12 @@ pub use authority::inbox::{
     ClientCommandInbox, GatheredCommands, MAX_PENDING_ACTIONS_PER_CLIENT, MAX_REDUNDANT_CMDS,
     ServerTime, };
 pub use authority::runtime::{
-    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, DumpDeathLog,
+    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples,
     ListenFanoutCensus, NetDiagnostics, PendingAcks, PendingAuthorityInput, PendingStepResult,
     ServerTick, ServerTickData, authority_bookkeeping, authority_should_tick,
 };
 pub use client::frame_census::{HUD_STAGE_N, UpdatePhaseCensus};
-pub use client::frame_clock::{FrameClock, GameActive, GameJoinCensus};
+pub use client::frame_clock::{FrameClock, GameActive};
 pub use client::input::{
     ClientActionInput, KEY_FRAME_MSEC_MAX, LookState, build_usercmd, frame_time_msec, key_frame_msec, look_angles_from_degrees,
 };

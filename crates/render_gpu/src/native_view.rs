@@ -1,19 +1,19 @@
 use crate::native_surface::NativePresentedFrames;
 use crate::{NativeRenderShared, NativeScenePasses};
 use gpu_core::wgpu;
-use render_contracts::ViewKind;
-use render_contracts::camera_state::{CameraOutputMode, NormalizedRenderTarget, gpu_clear_color};
-use render_contracts::device::NativeGpuHandles;
-use render_contracts::layers::{NativeFrameLayers, NativeLayerFrame};
-use render_contracts::native_camera::order_frame_cameras;
-use render_contracts::native_outputs::prepare_native_outputs;
-use render_contracts::native_view_alloc::prepare_native_view_targets;
-use render_contracts::presentation::{clear_native_view_into, present_native_view_into};
-use render_contracts::surface::prepare_native_surface;
-use render_contracts::{NativeCommands, NativeTimingRecorder, NativeTimingResults};
-use render_contracts::{NativeDevice, NativeQueue};
+use render_frame::ViewKind;
+use render_frame::camera_state::{CameraOutputMode, NormalizedRenderTarget, gpu_clear_color};
+use render_frame::device::NativeGpuHandles;
+use render_frame::layers::{NativeFrameLayers, NativeLayerFrame};
+use render_frame::native_camera::order_frame_cameras;
+use render_frame::native_outputs::prepare_native_outputs;
+use render_frame::native_view_alloc::prepare_native_view_targets;
+use render_frame::presentation::{clear_native_view_into, present_native_view_into};
+use render_frame::surface::prepare_native_surface;
+use render_frame::{NativeCommands, NativeTimingRecorder, NativeTimingResults};
+use render_frame::{NativeDevice, NativeQueue};
 
-pub use render_contracts::NativeFrameState;
+pub use render_frame::NativeFrameState;
 
 #[derive(Default)]
 pub struct NativeRenderer {
@@ -70,7 +70,7 @@ impl NativeRenderer {
     pub fn capture_requests(&self) -> crate::native_capture::NativeCaptureRequests {
         self.capture_requests.clone()
     }
-    pub fn capture_completions(&self) -> render_contracts::capture::CaptureCompletions {
+    pub fn capture_completions(&self) -> render_frame::capture::CaptureCompletions {
         self.state.capture_completions.clone()
     }
     pub fn transfer_pending_captures(&mut self) {
@@ -92,12 +92,12 @@ impl NativeRenderer {
             }
         }
     }
-    pub fn transfer_hud(&mut self, frame: &render_contracts::hud_frame::HudTessGpuFrame) {
+    pub fn transfer_hud(&mut self, frame: &render_frame::hud_frame::HudTessGpuFrame) {
         if let Some(hud) = self.passes.hud.as_mut() {
             hud.transfer_hud(frame);
         }
     }
-    pub fn transfer_tiles(&mut self, writes: &mut render_contracts::ModelLightingAtlasTileWrites) {
+    pub fn transfer_tiles(&mut self, writes: &mut render_frame::ModelLightingAtlasTileWrites) {
         self.tiles.append(writes);
     }
     pub fn timings(&self) -> NativeTimingResults {
@@ -307,7 +307,7 @@ fn drive_native_views(
                     ("native hud", passes.hud.as_mut()),
                 ] {
                     if let Some(draw) = draw {
-                        let mut context = render_contracts::NativeRenderContext::with_encoder(
+                        let mut context = render_frame::NativeRenderContext::with_encoder(
                             gpu.device.clone(),
                             state.timing.clone(),
                             label,

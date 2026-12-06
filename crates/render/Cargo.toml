@@ -14,12 +14,8 @@ fx.workspace = true
 hud = { workspace = true }
 frame.workspace = true
 render_frame.workspace = true
-render_anim.workspace = true
 render_frontend.workspace = true
-render_fx.workspace = true
 render_gpu.workspace = true
-render_contracts.workspace = true
-render_scene.workspace = true
 net = { workspace = true }
 serde.workspace = true
 serde_json.workspace = true

@@ -1,4 +1,4 @@
-use render_scene::{NativeDevice, NativeQueue, RenderSceneState};
+use render_frontend::scene::{NativeDevice, NativeQueue, RenderSceneState};
 use std::collections::HashMap;
 use std::path::PathBuf;
 

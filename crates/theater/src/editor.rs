@@ -13,7 +13,7 @@ use ui::native_ui::{
 use async_task::Task;
 use futures_lite::future;
 use glam::prelude::*;
-use render_scene::{ActiveSceneCamera, CameraView, RenderSceneState};
+use render_frontend::scene::{ActiveSceneCamera, CameraView, RenderSceneState};
 use replay::{Playback, PlaybackControl, ReplayState};
 use tracing::warn;
 
@@ -146,7 +146,7 @@ pub fn update_camera_step(
     frame: &FrameState,
     net: &mut net::NetState,
     scene: &mut RenderSceneState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     replay: &ReplayState,
     console: &console::ConsoleDomain,
 ) {
@@ -193,7 +193,7 @@ pub fn update_diag(
     frame: &mut FrameState,
     net: &net::NetState,
     scene: &RenderSceneState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     session: &mut session::SessionState,
     replay: &mut ReplayState,
     ui: &mut ui::UiState,
@@ -436,7 +436,7 @@ fn apply_actions(
     frame: &FrameState,
     net: &net::NetState,
     scene: &RenderSceneState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     session: &mut session::SessionState,
     replay: &mut ReplayState,
 ) {
@@ -960,7 +960,7 @@ fn update_camera(
     frame: &FrameState,
     net: &mut net::NetState,
     scene: &mut RenderSceneState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     replay: &ReplayState,
     console: &console::ConsoleDomain,
 ) {
@@ -1040,14 +1040,14 @@ fn update_camera(
             }
         }
         CameraMode::Chase => {
-            let Some(pose) = render_anim::occupancy::third_person::third_person_camera(
+            let Some(pose) = render_frontend::presentation_anim::occupancy::third_person::third_person_camera(
                 presented,
                 sim::ClientId(state.project.player),
                 collision.0.as_deref(),
             ) else {
                 return;
             };
-            render_scene::transform_from_iw_view(pose)
+            render_frontend::scene::transform_from_iw_view(pose)
         }
         CameraMode::Attached => {
             let mut transform = state.free.unwrap_or(current);

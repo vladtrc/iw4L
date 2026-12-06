@@ -1,8 +1,8 @@
 use frame::FrameState;
 use frame::pose::WorldPose;
-use render_contracts::native_camera::{FrameCamera, NativeFrameViews};
-use render_contracts::{NativeSceneCamera, ViewKind};
-use render_scene::{RenderSceneState, VIEW_ID_SCENE};
+use render_frame::native_camera::{FrameCamera, NativeFrameViews};
+use render_frame::{NativeSceneCamera, ViewKind};
+use render_frontend::scene::{RenderSceneState, VIEW_ID_SCENE};
 
 pub fn extract_native_cameras(
     frame: &FrameState,
@@ -12,7 +12,7 @@ pub fn extract_native_cameras(
     let primary = frame.window.as_ref().map(|runtime| runtime.id);
     views.clear();
     if let Some(cam) = scene.active_camera.get()
-        && let Some((native_camera, native_view)) = render_contracts::prepare_camera_submission(
+        && let Some((native_camera, native_view)) = render_frame::prepare_camera_submission(
             &cam.camera,
             cam.lens_world_pose,
             ViewKind::Scene,
@@ -43,7 +43,7 @@ pub fn extract_native_cameras(
         } else {
             ViewKind::Overlay
         };
-        let Some((native_camera, native_view)) = render_contracts::prepare_camera_submission(
+        let Some((native_camera, native_view)) = render_frame::prepare_camera_submission(
             &slot.camera,
             WorldPose::IDENTITY,
             kind,

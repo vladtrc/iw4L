@@ -11,6 +11,8 @@ diag.workspace = true
 fastfile_iw4.workspace = true
 zip.workspace = true
 flate2.workspace = true
+memmap2 = "0.9"
+bytemuck = { version = "1", features = ["min_const_generics"] }
 
 [lints]
 workspace = true

@@ -1,4 +1,4 @@
-use render_contracts::NativeDevice;
+use render_frame::NativeDevice;
 use std::sync::{Arc, Mutex};
 
 use async_task::Task;
@@ -55,15 +55,14 @@ struct ModuleKey {
 #[derive(Clone)]
 pub(super) enum ExactModuleSource {
     Port(Arc<ValidatedPassWgsl>),
-    CachedLighting(Arc<str>),
-    Clipped(Arc<ValidatedPassWgsl>),
+    Clipped(Arc<d3d9_sm3::PassWgsl>),
 }
 
 impl ExactModuleSource {
     fn wgsl(&self) -> &str {
         match self {
-            Self::Port(module) | Self::Clipped(module) => &module.source,
-            Self::CachedLighting(source) => source,
+            Self::Port(module) => module.source(),
+            Self::Clipped(module) => &module.source,
         }
     }
 }

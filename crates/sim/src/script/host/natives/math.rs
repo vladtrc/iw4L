@@ -116,15 +116,29 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
         )*};
     }
     inverse! { "acos" => f32::acos, "asin" => f32::asin }
-    engine_fns!(registry, result;
-        "atan" => |_, args| Ok(Value::Float(float(args, 0)?.atan().to_degrees())),
-        "sqrt" => |_, args| {
-            let value = float(args, 0)?;
+    gsc_native_fns!(registry;
+        "atan" => fn(_, value: f32) { value.atan().to_degrees() }
+        "sqrt" => fn(_, value: f32) {
             if value < 0.0 {
                 return Err("negative sqrt".into());
             }
-            Ok(Value::Float(value.sqrt()))
-        },
+            Ok(value.sqrt())
+        }
+        "max" => fn(_, a: f32, b: f32) { a.max(b) }
+        "min" => fn(_, a: f32, b: f32) { a.min(b) }
+        "distance" => fn(_, a: [f32; 3], b: [f32; 3]) { distance_sq(a, b).sqrt() }
+        "distancesquared" => fn(_, a: [f32; 3], b: [f32; 3]) { distance_sq(a, b) }
+        "distance2d" => fn(_, a: [f32; 3], b: [f32; 3]) {
+            ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt()
+        }
+        "length" => fn(_, v: [f32; 3]) { dot(v, v).sqrt() }
+        "lengthsquared" => fn(_, v: [f32; 3]) { dot(v, v) }
+        "vectordot" => fn(_, a: [f32; 3], b: [f32; 3]) { dot(a, b) }
+        "vectornormalize" => fn(_, v: [f32; 3]) { normalize(v) }
+        "vectortoangles" => fn(_, v: [f32; 3]) { math_iw4::vect_to_angles(v) }
+        "vectortoyaw" => fn(_, v: [f32; 3]) { math_iw4::vec_to_yaw(v[0], v[1]) }
+    );
+    engine_fns!(registry, result;
         "int" => |_, args| {
             Ok(Value::Int(match arg(args, 0)? {
                 Value::Int(n) => *n,
@@ -133,8 +147,6 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
                 other => return Err(format!("cannot cast {} to int", kind(other))),
             }))
         },
-        "max" => |_, args| Ok(Value::Float(float(args, 0)?.max(float(args, 1)?))),
-        "min" => |_, args| Ok(Value::Float(float(args, 0)?.min(float(args, 1)?))),
         "clamp" => |_, args| {
             let upper = float(args, 2)?;
             let lower = float(args, 1)?;
@@ -156,29 +168,6 @@ pub(crate) fn register(registry: &mut NativeRegistry) {
             Ok(Value::Vector(lerp(start, end, fraction)))
         },
         "isarray" => |_, args| Ok(Value::Int(i32::from(matches!(arg(args, 0)?, Value::Array(_))))),
-        "distance" => |_, args| Ok(Value::Float(distance_sq(vector(args, 0)?, vector(args, 1)?).sqrt())),
-        "distancesquared" => |_, args| Ok(Value::Float(distance_sq(vector(args, 0)?, vector(args, 1)?))),
-        "distance2d" => |_, args| {
-            let (a, b) = (vector(args, 0)?, vector(args, 1)?);
-            Ok(Value::Float(
-                ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2)).sqrt(),
-            ))
-        },
-        "length" => |_, args| {
-            let v = vector(args, 0)?;
-            Ok(Value::Float(dot(v, v).sqrt()))
-        },
-        "lengthsquared" => |_, args| {
-            let v = vector(args, 0)?;
-            Ok(Value::Float(dot(v, v)))
-        },
-        "vectordot" => |_, args| Ok(Value::Float(dot(vector(args, 0)?, vector(args, 1)?))),
-        "vectornormalize" => |_, args| Ok(Value::Vector(normalize(vector(args, 0)?))),
-        "vectortoangles" => |_, args| Ok(Value::Vector(math_iw4::vect_to_angles(vector(args, 0)?))),
-        "vectortoyaw" => |_, args| {
-            let v = vector(args, 0)?;
-            Ok(Value::Float(math_iw4::vec_to_yaw(v[0], v[1])))
-        },
     );
     macro_rules! axis {
         ($($name:literal => $pick:expr),* $(,)?) => {$(

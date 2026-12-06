@@ -15,22 +15,11 @@ use crate::weapon_content;
 use render_frontend::adapters::anim::dyn_ent::{DynEntPhysClip, DynEntPhysWorld};
 use render_frontend::prepare::scene::camera::SimCamera;
 use render_frontend::prepare::scene::world::{WorldScene, world_scene_from_draw};
-use render_fx::{PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers};
+use render_frontend::presentation_fx::{PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::loadout::{AuthoritativeClassProjection, ClassRow, project_class};
-
-fn log_world_report(report: &[String]) {
-    if report.is_empty() {
-        diag::info!(World, "world report: no rows");
-        return;
-    }
-    diag::info!(World, "world report: {} rows", report.len());
-    for row in report {
-        diag::info!(World, "world report: {row}");
-    }
-}
 
 fn release_startup(session: &mut crate::SessionState) {
     session
@@ -156,13 +145,11 @@ pub fn apply_prepared_match(
     };
     let match_key = ready.match_key;
     let zone = std::mem::take(&mut ready.zone);
-    let Some(mut prepared) = ready.prepared.take() else {
+    let Some(prepared) = ready.prepared.take() else {
         return;
     };
     let prepared_atlas = ready.atlas.take();
 
-    let world_report = std::mem::take(&mut prepared.report);
-    log_world_report(&world_report);
     let map_shocks: Vec<(String, String)> = prepared
         .scripts
         .shocks()
@@ -173,7 +160,6 @@ pub fn apply_prepared_match(
         Ok(plan) => plan,
         Err(refusal) => {
             diag::warn!(World, "match install refused: {}", refusal.error);
-            frame.launch_report.get_mut().world_report = world_report;
             if let Some(stage) = install_stage {
                 stage.fail();
             }
@@ -583,7 +569,6 @@ pub fn apply_prepared_match(
             spawn_count,
             runtime_profile,
             sim_gap: sim_gap.to_string(),
-            world_report,
             script_facts,
             kind,
             world_products: Some(world_products),

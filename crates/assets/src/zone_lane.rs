@@ -43,7 +43,6 @@ pub struct LoadedWorld {
     /// themselves die with the walk; only their size travels.
     pub arena_bytes: usize,
     pub sound: Option<Result<asset_audio::SoundCatalog, String>>,
-    pub report: Vec<String>,
     pub gaps: Vec<LaneGap>,
 }
 
@@ -60,7 +59,6 @@ impl LoadedWorld {
                 policy,
                 ..PreparedWorld::empty(policy)
             },
-            report: vec![reason.clone()],
             gaps: vec![LaneGap {
                 capability,
                 reason,
@@ -170,7 +168,6 @@ pub struct CommonCensus {
     pub pen_table_loaded: bool,
     pub lochit_table: Option<[f32; weapon_iw4::HITLOC_COUNT]>,
 
-    pub xmodel_walk: crate::PreparedXModelWalkCensus,
 
     /// Bytes the common_mp arenas held while the walk read them; the arenas
     /// themselves do not outlive it.
@@ -315,7 +312,6 @@ impl LoadedWorld {
             facts: Default::default(),
             arena_bytes: Default::default(),
             sound: Default::default(),
-            report: Default::default(),
             gaps: Default::default(),
         }
     }

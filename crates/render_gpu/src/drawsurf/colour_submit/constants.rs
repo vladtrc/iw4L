@@ -1,4 +1,4 @@
-use render_contracts::{NativeDevice, NativeQueue};
+use render_frame::{NativeDevice, NativeQueue};
 type ConstantPackCache = HashMap<(usize, usize), (u32, Arc<PassConstantBuffers>, Arc<[u32]>, u32)>;
 
 const PLACED_ARENA_MARK: u32 = 1 << 31;
@@ -351,7 +351,6 @@ pub(super) struct ArenaPack {
     placed_seen: HashMap<PlacedPackKey, PlacedSpan>,
     identity_free: FreeSpans,
     placed_free: FreeSpans,
-    share_n: u32,
     stamp: u32,
     dirty: Vec<ArenaDirty>,
 
@@ -366,7 +365,7 @@ impl ArenaPack {
         key: PlacedPackKey,
         version: u64,
         source: SpanSource<'_, F>,
-    ) -> Result<(u32, bool), E>
+    ) -> Result<u32, E>
     where
         F: FnOnce(&mut Vec<u8>) -> Result<(), E>,
     {
@@ -383,7 +382,7 @@ impl ArenaPack {
         if let Some(entry) = intern.get_mut(&key) {
             entry.stamp = stamp;
             if entry.version == version {
-                return Ok((mark_placed_base(entry.base), true));
+                return Ok(mark_placed_base(entry.base));
             }
             let start = entry.base as usize * 16;
             if start.saturating_add(entry.len) <= placed.len()
@@ -399,7 +398,7 @@ impl ArenaPack {
                     .is_some()
             {
                 entry.version = version;
-                return Ok((mark_placed_base(entry.base), true));
+                return Ok(mark_placed_base(entry.base));
             }
             scratch.clear();
             let packed = scratch;
@@ -414,7 +413,7 @@ impl ArenaPack {
                 entry.vertex_len = as_u32(source.vertex_len);
                 entry.pixel_len = as_u32(source.pixel_len);
                 dirty.push((start, start + entry.len));
-                return Ok((mark_placed_base(entry.base), true));
+                return Ok(mark_placed_base(entry.base));
             }
             recycle_span(free, entry.base, entry.len);
             let (base, start) = place_span(placed, free, packed);
@@ -428,7 +427,7 @@ impl ArenaPack {
             entry.vertex_len = as_u32(source.vertex_len);
             entry.pixel_len = as_u32(source.pixel_len);
             dirty.push((start, start + packed.len()));
-            return Ok((mark_placed_base(base), false));
+            return Ok(mark_placed_base(base));
         }
         scratch.clear();
         let sites = source.sites();
@@ -450,7 +449,7 @@ impl ArenaPack {
             },
         );
         dirty.push((start, start + packed.len()));
-        Ok((mark_placed_base(base), false))
+        Ok(mark_placed_base(base))
     }
 
     pub(super) fn reserve_identity(&mut self) -> u32 {
@@ -470,12 +469,11 @@ impl ArenaPack {
         device: &NativeDevice,
         queue: &NativeQueue,
         label: &'static str,
-    ) -> (u32, usize, usize) {
+    ) {
         let full_upload = self.full_upload;
         self.full_upload = false;
         let mut dirty = std::mem::take(&mut self.dirty);
-        let share_n = self.share_n;
-        let total_len = arena.upload(
+        arena.upload(
             PackedArenaUpdate {
                 identity: &self.identity,
                 placed: &self.placed,
@@ -491,7 +489,6 @@ impl ArenaPack {
         );
         dirty.clear();
         self.dirty = dirty;
-        (share_n, total_len, 0)
     }
 
     pub(super) fn begin_list(&mut self) {
@@ -516,7 +513,6 @@ impl ArenaPack {
             false
         });
         self.stamp = self.stamp.wrapping_add(1);
-        self.share_n = 0;
     }
 
     fn reserved_rows(&self) -> u32 {
@@ -535,7 +531,6 @@ impl ArenaPack {
         );
         if let Some((base, _, _, stamp)) = self.seen.get_mut(&key) {
             *stamp = self.stamp;
-            self.share_n = self.share_n.saturating_add(1);
             return *base;
         }
         self.pack_scratch.clear();
@@ -569,7 +564,7 @@ impl ArenaPack {
         executable: ExecutablePassView<'_>,
         slots: &Arc<[u32]>,
         placed: PlacedConstants<'_>,
-    ) -> Result<(u32, bool), ConstantPackRefusal> {
+    ) -> Result<u32, ConstantPackRefusal> {
         let overlay = placed.overlay;
         let key = placed.key(executable, slots);
         let version = placed.version(executable.code_constant_id);
@@ -585,7 +580,7 @@ impl ArenaPack {
         } else {
             (banks.vertex.len(), banks.pixel.len())
         };
-        let (base, hit) = self.intern_placed_span(
+        let base = self.intern_placed_span(
             key,
             version,
             SpanSource {
@@ -605,10 +600,7 @@ impl ArenaPack {
         for (start, end) in self.placed_dirty_scratch.drain(..) {
             self.dirty.push(ArenaDirty::Placed { start, end });
         }
-        if hit {
-            self.share_n = self.share_n.saturating_add(1);
-        }
-        Ok((base, hit))
+        Ok(base)
     }
 }
 

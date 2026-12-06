@@ -1,36 +1,11 @@
 use crate::WorldPipelineWarmup;
-use render_contracts::native_camera::NativeFrameViews;
+use render_frame::native_camera::NativeFrameViews;
 
 use super::*;
-
-pub fn cached_lighting_port_variant(
-    port: &crate::AdmittedExactPort,
-    packed_buffers: &[VertexBufferLayout],
-) -> (Option<String>, Vec<VertexBufferLayout>) {
-    if port.abi().vertex_type != asset_iw4::vertex_decl::PACKED_VERTEX_TYPE {
-        return (None, Vec::new());
-    }
-    let Some(location) = cached_lighting_location(port.abi()) else {
-        return (None, Vec::new());
-    };
-    let buffers = cached_lighting_vertex_buffers(packed_buffers, location);
-    let source = lighting_texcoord_register(port.abi()).and_then(|register| {
-        inject_cached_lighting_attribute(&port.module().source, location, Some(&register))
-    });
-    (source, buffers)
-}
 
 fn adapt_admitted_port(port: &crate::AdmittedExactPort) -> ExactColourPortGpu {
     let (constants, textures) = split_bind_layout(port.wgpu_layout());
     let vertex_buffers = crate::vertex_layouts_from_contract(port.wgpu_layout());
-    let cached_vertex_buffers =
-        if port.abi().vertex_type == asset_iw4::vertex_decl::PACKED_VERTEX_TYPE {
-            cached_lighting_location(port.abi())
-                .map(|location| cached_lighting_vertex_buffers(&vertex_buffers, location))
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
     ExactColourPortGpu {
         constants_layout: super::bind_group_layout_from_entries(
             "iw4_exact_colour_constants",
@@ -43,9 +18,7 @@ fn adapt_admitted_port(port: &crate::AdmittedExactPort) -> ExactColourPortGpu {
             true,
         ),
         vertex_buffers,
-        cached_source: std::sync::OnceLock::new(),
         clipped_sources: std::array::from_fn(|_| std::sync::OnceLock::new()),
-        cached_vertex_buffers,
         port: port.clone(),
     }
 }
@@ -283,7 +256,6 @@ impl ExactPipelineKickCache {
                             state0,
                             state1,
                             port: *port,
-                            cached_lighting: false,
                             mark_mesh: false,
                             forward_z: shadow,
                             portal_stencil: false,

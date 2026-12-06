@@ -200,14 +200,7 @@ pub fn build_world_draw(
         .map(|&index| u32::from(index) < lightmap_count)
         .collect::<Vec<_>>();
     let (batches, surface_batch_ranges) = asset_world::world_draw::make_nonempty_material_batches(
-        asset_world::world_draw::WorldVertexStreams {
-            positions: &positions,
-            normals: &normals,
-            tangents: &tangents,
-            colors: &colors,
-            texture_uvs: &texture_uvs,
-            lightmap_uvs: &lightmap_uvs,
-        },
+        positions.len(),
         &packed_indices,
         asset_world::world_draw::WorldSurfaceStreams {
             index_ranges: &surface_index_ranges,
@@ -240,18 +233,18 @@ pub fn build_world_draw(
         stats,
         packed_vertices: WorldVertexPayload::Captured {
             family: crate::ID,
-            rows: packed_vertices,
+            rows: packed_vertices.into(),
         },
         vertex_layer,
         surface_first_vertex,
         surface_draw_fields,
-        positions,
-        normals,
-        tangents,
-        colors,
-        texture_uvs,
-        lightmap_uvs,
-        packed_indices,
+        positions: positions.into(),
+        normals: normals.into(),
+        tangents: tangents.into(),
+        colors: colors.into(),
+        texture_uvs: texture_uvs.into(),
+        lightmap_uvs: lightmap_uvs.into(),
+        packed_indices: packed_indices.into(),
         surface_index_ranges,
         surface_batch_ranges,
         surface_lightmapped,
@@ -964,10 +957,10 @@ pub fn light_grid(
         color_count,
         has_light_regions: false,
         sun_primary_light_index: Reader::word(grid, 0)?,
-        row_data_start: data(28, rows * 2)?,
-        raw_row_data: data(36, raw_count)?,
-        entries,
-        colors: data(color_ptr, color_count as usize * color_stride)?,
+        row_data_start: data(28, rows * 2)?.into(),
+        raw_row_data: data(36, raw_count)?.into(),
+        entries: entries.into(),
+        colors: data(color_ptr, color_count as usize * color_stride)?.into(),
         codec,
     })
 }

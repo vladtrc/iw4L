@@ -1,5 +1,5 @@
 use lighting_iw4::{GFX_SPOT_SHADOW_RT_LARGE, GFX_SPOT_SHADOW_RT_SMALL, spot_shadow_gpu_extent};
-use render_contracts::{NativeDevice, NativeQueue};
+use render_frame::{NativeDevice, NativeQueue};
 use wgpu::{Buffer, Texture, TextureView};
 use wgpu::{
     Extent3d, TextureDescriptor, TextureDimension, TextureFormat, TextureUsages,

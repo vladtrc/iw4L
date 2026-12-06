@@ -15,7 +15,6 @@ use crate::assemble::drawsurf::frame_products::{
     CameraProducts, ColourDrawMethod, DistortionSettings, FrameAssemblyInputs, MaterialFrameInputs,
     MaterialGeneration, RenderFrameProducts, SpotProduct, StaticSunCasters, SunProduct,
 };
-use crate::assemble::drawsurf::list::DrawSurfList;
 use crate::assemble::drawsurf::lit_draw_method::{
     DrawMethodDfog, MapPrimaryLightTypes, SpotShadowMapLights, SunShadowMapPresent,
     SunShadowUnmatchedLights,
@@ -36,10 +35,10 @@ use crate::assemble::drawsurf::{
     MapDirPrimaryLight, MapOutdoor, MapPrimaryLights, MapSunEffects, MapT5SunParseExposure,
     MapT5TreeScatter, RuntimeImageHandles,
 };
-use crate::prepare::scene::cull::{DpvsFrameStats, PortalCullScratch};
+use crate::prepare::scene::cull::{DpvsFrameVisibility, PortalCullScratch};
 use crate::prepare::scene::model_lighting_cache::WorldModelLightingCache;
-use crate::prepare::scene::smodel_geom_cache::{
-    FrontendWorkerCmds, LodRampDvar, PretessDvar, SmcEnableDvar, WorldStaticModelCache,
+use crate::prepare::scene::lod_settings::{
+    LodRampDvar,
 };
 use crate::prepare::scene::smodel_lighting::WorldSmodelLighting;
 use crate::prepare::scene::spawn::{SkinLimitsChecked, WorldSpawnJob};
@@ -60,8 +59,6 @@ pub struct RenderFrontendAssets<'a> {
 pub struct RenderFrontendState {
     // App-scoped settings, dvars, and cross-match GPU caches
     pub colour_draw_method: ColourDrawMethod,
-    pub smc_enable_dvar: SmcEnableDvar,
-    pub pretess_dvar: PretessDvar,
     pub lod_ramp_dvar: LodRampDvar,
     pub fog_dvars: FogDvars,
     pub dof_dvars: DofDvars,
@@ -73,7 +70,6 @@ pub struct RenderFrontendState {
     pub resident_gpu_images: ResidentGpuImages,
     pub(crate) dpvs_portal_scratch: PortalCullScratch,
     pub(crate) logged_script_model_gaps: bool,
-    pub(crate) logged_dpvs_stats: bool,
     pub(crate) sun_shadow_previous_world: Option<usize>,
 
     // Timeline-scoped state (cleared on exit_timeline_scope and exit_match_scope)
@@ -97,10 +93,9 @@ pub struct RenderFrontendState {
     pub pipeline_demand_tracker: PipelineDemandTracker,
     pub gpu_load_progress: GpuLoadProgress,
 
-    pub dpvs_frame_stats: DpvsFrameStats,
-    pub frontend_worker_cmds: FrontendWorkerCmds,
+    pub dpvs_frame_visibility: DpvsFrameVisibility,
+    pub(crate) cell_visits: crate::prepare::scene::cell_frustum_cmds::CellVisits,
     pub world_smodel_lighting: Option<WorldSmodelLighting>,
-    pub world_static_model_cache: Option<WorldStaticModelCache>,
     pub world_model_lighting_cache: Option<WorldModelLightingCache>,
     pub runtime_image_handles: Option<RuntimeImageHandles>,
 
@@ -114,7 +109,6 @@ pub struct RenderFrontendState {
     pub(crate) weapon_fire_fx: Vec<WeaponFireFx>,
     pub(crate) bullet_hit_fx: Vec<BulletHitFx>,
 
-    pub drawsurf_list: DrawSurfList,
     pub static_draw_lane: StaticDrawLane,
     pub xmodel_draw_lane: XModelDrawLane,
     pub fx_draw_lane: FxDrawLane,
@@ -158,7 +152,7 @@ impl RenderFrontendState {
         self.staged_world_scene = Some(scene);
     }
 
-    pub fn enter_match_scope(&mut self, scene_state: &mut render_scene::RenderSceneState) {
+    pub fn enter_match_scope(&mut self, scene_state: &mut crate::scene::RenderSceneState) {
         if let Some(scene) = self.staged_world_scene.take() {
             self.world_scene = Some(scene);
         }
@@ -168,7 +162,7 @@ impl RenderFrontendState {
         }
     }
 
-    pub fn enter_timeline_scope(&self, fx: &mut render_fx::RenderFxState) {
+    pub fn enter_timeline_scope(&self, fx: &mut crate::presentation_fx::RenderFxState) {
         crate::adapters::fx::system::reset_timeline_fx(fx, self.world_scene.as_ref());
     }
 
@@ -210,9 +204,6 @@ impl RenderFrontendState {
         if let Some(lighting) = self.world_smodel_lighting.take() {
             retiring.hand_over(lighting);
         }
-        if let Some(cache) = self.world_static_model_cache.take() {
-            retiring.hand_over(cache);
-        }
         if let Some(cache) = self.world_model_lighting_cache.take() {
             retiring.hand_over(cache);
         }
@@ -239,8 +230,8 @@ impl RenderFrontendState {
         self.gpu_submit_demand = GpuSubmitDemand::default();
         self.pipeline_demand_tracker = PipelineDemandTracker::default();
         self.gpu_load_progress = GpuLoadProgress::default();
-        self.dpvs_frame_stats = DpvsFrameStats::default();
-        self.frontend_worker_cmds = FrontendWorkerCmds::default();
+        self.dpvs_frame_visibility = DpvsFrameVisibility::default();
+        self.cell_visits = Default::default();
         self.dyn_ent_brush_cell_bits = DynEntBrushCellBits::default();
         self.dyn_ent_brush_primary_light_vis = DynEntBrushPrimaryLightVis::default();
         self.scene_ent_cell_bits = SceneEntCellBits::default();
@@ -250,7 +241,6 @@ impl RenderFrontendState {
         self.dyn_ent_presentation_checkpoint = DynEntPresentationCheckpoint::default();
         self.weapon_fire_fx.clear();
         self.bullet_hit_fx.clear();
-        self.drawsurf_list = DrawSurfList::default();
         self.distortion_settings = DistortionSettings::default();
         self.static_sun_casters = StaticSunCasters::default();
         self.sun_shadow_staging = SunShadowStaging::default();

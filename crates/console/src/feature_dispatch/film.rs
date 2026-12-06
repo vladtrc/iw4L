@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 use frame::FrameState;
 use frame::clock::TimeUpdateStrategy;
 use render::{NativeCaptureRequests, RenderState, RgbaFrame};
-use render_anim::RenderAnimState;
+use render_frontend::presentation_anim::RenderAnimState;
 use replay::ReplayState;
 
 use crate::ConsoleDomain;
@@ -266,7 +266,7 @@ pub(crate) fn drive_film_render(
 
 /// Read this frame back and hand the mix owed up to its end to the encoder.
 fn capture_frame(
-    pending_film: Option<&mut render_anim::PendingFilmOutputFrame>,
+    pending_film: Option<&mut render_frontend::presentation_anim::PendingFilmOutputFrame>,
     requests: &NativeCaptureRequests,
     film: &mut FilmRender,
     audio: Option<&audio::AudioRuntime>,
@@ -278,7 +278,7 @@ fn capture_frame(
     let to_encoder = film.to_encoder.clone();
     let tag = std::env::var_os("IW4L_FILM_CAPTURE").is_some().then(|| {
         if let Some(pending) = pending_film {
-            pending.0 = Some(render_anim::FilmOutputFrame {
+            pending.0 = Some(render_frontend::presentation_anim::FilmOutputFrame {
                 number: frame,
                 fps: film.fps,
             });

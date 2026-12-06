@@ -1,6 +1,5 @@
 use glam::Mat4;
 
-use crate::SmodelPretessRange;
 use crate::geometry::SurfaceSamplerInputs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,9 +43,7 @@ pub enum RetainedDrawKind {
 
         stream: Option<lighting_iw4::SmodelSurfPath>,
 
-        cache_index: Option<u16>,
 
-        pretess: Option<SmodelPretessRange>,
     },
 
     XModel {

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-use d3d9_sm3::PassWgsl;
+use render_frame::CompiledPassWgsl;
 use render_frame::WgpuPassLayout;
 use render_material::{
     ExecutablePassView, PackedCodeConstantLane, PassProgramAbi, PortId, RuntimeShaderStage,
@@ -14,9 +14,9 @@ use super::gpu_prepare::{
 #[derive(Clone, Debug)]
 pub struct AdmittedExactPort {
     pub id: PortId,
-    pub abi: PassProgramAbi,
-    pub module: Arc<PassWgsl>,
-    pub layout: WgpuPassLayout,
+    pub abi: Arc<PassProgramAbi>,
+    pub module: Arc<CompiledPassWgsl>,
+    pub layout: Arc<WgpuPassLayout>,
     pub lowering: render_material::ProgramLoweringRecipe,
     pub uber_class: Option<render_material::uber::UberClass>,
 }
@@ -30,11 +30,11 @@ impl AdmittedExactPort {
         &self.abi
     }
 
-    pub fn module(&self) -> &PassWgsl {
+    pub fn module(&self) -> &CompiledPassWgsl {
         &self.module
     }
 
-    pub fn shared_module(&self) -> Arc<PassWgsl> {
+    pub fn shared_module(&self) -> Arc<CompiledPassWgsl> {
         Arc::clone(&self.module)
     }
 

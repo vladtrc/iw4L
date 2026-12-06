@@ -46,7 +46,6 @@ pub struct LaunchReport {
     pub sim_gap: String,
 
     pub prediction_metrics: Option<String>,
-    pub world_report: Vec<String>,
 }
 
 impl Default for LaunchReport {
@@ -57,7 +56,6 @@ impl Default for LaunchReport {
             zone_ff: Err("not requested".into()),
             sim_gap: "no map load yet".into(),
             prediction_metrics: None,
-            world_report: Vec::new(),
         }
     }
 }

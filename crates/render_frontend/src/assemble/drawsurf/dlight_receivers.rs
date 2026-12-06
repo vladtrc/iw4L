@@ -1,6 +1,6 @@
 use lighting_iw4::dlight_hits_aabb;
 use render_frame::{RetainedDrawItem, RetainedDrawKind};
-use render_scene::{GfxScene, SCENE_VIEWMODEL_ENTNUM};
+use crate::scene::{GfxScene, SCENE_VIEWMODEL_ENTNUM};
 
 use super::FrameAssemblyInputs;
 use crate::prepare::scene::world::WorldScene;

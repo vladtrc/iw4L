@@ -1,5 +1,5 @@
 use frame::pose::WorldPose;
-use render_scene::camera_state::Camera;
+use render_frontend::scene::camera_state::Camera;
 use std::collections::HashMap;
 
 use asset_game::MenuCatalog;

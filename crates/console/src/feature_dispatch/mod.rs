@@ -1,6 +1,6 @@
 use bots::{BotsState, BotTpRequest, BotTpTarget, BotTpWhere};
 use net::NetState;
-use render_anim::RenderAnimState;
+use render_frontend::presentation_anim::RenderAnimState;
 use sim::{ClientAction, ClientId};
 
 use crate::{ConsoleCommand, ConsoleDomain};

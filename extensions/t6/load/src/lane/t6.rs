@@ -2276,10 +2276,6 @@ impl ZoneLane for T6Lane {
                 .ok_or("T6 sky model geometry missing")?;
                 draw.sky_model = Some(crate::world::world_t6::model_mesh(&load, model, skel)?);
             }
-            report.push(format!(
-                "T6 skybox: name={sky_name:?} captured={}",
-                draw.sky_model.is_some()
-            ));
             let model_material = |model: crate::model::model_skel_t6::T6Model, surface| {
                 let material = load.asset_at(model.material_slot(surface)?)?;
                 let name = header_str(&load, &material.header, 0)?;
@@ -2300,13 +2296,10 @@ impl ZoneLane for T6Lane {
                         smodel_mesh.push((*asset, static_model_meshes.len()));
                         static_model_meshes.push(mesh);
                     }
-                    Some(Err(error)) => {
-                        report.push(format!("T6 static model {:?}: {error}", model.name()))
+                    Some(Err(_)) => {
+                        ()
                     }
-                    None => report.push(format!(
-                        "T6 static model {:?}: geometry missing",
-                        model.name()
-                    )),
+                    None => (),
                 }
             }
             let static_model_instances =
@@ -2345,17 +2338,6 @@ impl ZoneLane for T6Lane {
                     )
                 })
                 .collect::<Vec<_>>();
-            report.push(format!(
-                "T6 script models: placements={} models={}",
-                script_model_instances.len(),
-                script_xmodels.len()
-            ));
-            report.push(format!(
-                "T6 static models: slots={} meshes={} placed={}",
-                static_model_instances.len(),
-                static_model_meshes.len(),
-                static_model_instances.iter().flatten().count()
-            ));
             for zone in shared_loads.iter().chain(std::iter::once(&load)) {
                 for def in zone
                     .assets
@@ -2402,7 +2384,6 @@ impl ZoneLane for T6Lane {
                         });
                 }
             }
-            report.push(format!("T6 light definitions: {}", draw.light_defs.len()));
             let reader = Reader(&load);
             let probe_count = Reader::word(&world_asset.header, 396)?;
             if probe_count != 0 {
@@ -2467,9 +2448,6 @@ impl ZoneLane for T6Lane {
                         .map(|image| glam::UVec2::new(image.width(), image.height()))
                         .unwrap_or(secondary_size);
                     decoded_pages.push(Some(asset_world::WorldLightmap {
-                        ambient_image: secondary_image.clone(),
-                        directional_image: secondary_image.clone(),
-                        sun_mask_image: primary_image.as_ref().unwrap_or(&secondary_image).clone(),
                         primary_image,
                         secondary_image: Some(secondary_image),
                         secondary_b_image: None,
@@ -2486,16 +2464,6 @@ impl ZoneLane for T6Lane {
                 }
                 draw.lightmap = Ok(decoded_pages);
             }
-            report.push(format!(
-                "T6 lighting images: {probe_count} reflection probes, {page_count} lightmap pages"
-            ));
-            report.push(format!(
-                "T6 world: {} vertices, {} triangles, {} surfaces, {} materials",
-                draw.stats.vertices,
-                draw.stats.triangles,
-                draw.stats.surfaces,
-                material_rows.len()
-            ));
             let (team_settings, faction_loads, kits) = map_teams(path, &mut report)?;
             let (bodies, fpv_meshes) = capture_soldiers(
                 path,
@@ -2528,21 +2496,13 @@ impl ZoneLane for T6Lane {
             sound_loads.extend(&shared_loads);
             let code = sound_zone(&path.with_file_name("code_post_gfx_mp.ff"), &mut report);
             sound_loads.extend(&code);
-            let (banks, bank_report) = crate::sound::t6_sound_banks(path);
-            report.extend(bank_report);
-            let (sound_catalog, filled, sound_gaps) = crate::sound::capture_t6_sounds(
+            let (banks, _) = crate::sound::t6_sound_banks(path);
+            let (sound_catalog, _, _) = crate::sound::capture_t6_sounds(
                 path,
                 &sound_loads,
                 &banks,
                 sound_names.iter().map(String::as_str),
             );
-            report.push(format!(
-                "T6 map/faction sounds: {} names, {} captured, {} gaps",
-                sound_names.len(),
-                filled.len(),
-                sound_gaps.len()
-            ));
-            report.extend(sound_gaps);
             let mut sound_capture =
                 asset_audio::ZoneSoundCapture::for_map(path, crate::ID, "T6 map/factions");
             sound_capture
@@ -2551,21 +2511,13 @@ impl ZoneLane for T6Lane {
                 .catalog = Some(sound_catalog);
             let sound = Some(sound_capture.finish(Ok(())));
             let collision = build_clip_collision(&load)?;
-            report.push(format!(
-                "T6 collision: {} brushes, {} BSP leaves, {} triangles, {} static models",
-                collision.brushes.len(),
-                collision.leaves.len(),
-                collision.mesh.tri_indices.len() / 3,
-                collision.static_models.len(),
-            ));
             let entities = entity_string(&load)?;
             let entities = (crate::world::policy::POLICY.normalize_entities)(entities);
             let spawns = crate::world::policy::spawn_points(&entities);
             let mut scripts = assets::ScriptSources::default();
             scripts.set_entities(entities.clone());
             let light_grid = crate::world::world_t6::light_grid(&load, world_asset)
-                .map_err(|e| report.push(format!("T6 light grid: {e}")))
-                .ok();
+                                .ok();
             let mut smodel_lighting_samples = match &light_grid {
                 Some(grid) => {
                     let palette =
@@ -2588,13 +2540,7 @@ impl ZoneLane for T6Lane {
                             None => unresolved.push((slot, origin)),
                         }
                     }
-                    report.push(format!(
-                        "T6 authored static model lighting: {} placements, {} spatial samples",
-                        authored.len(),
-                        unresolved.len()
-                    ));
                     authored.extend(assets::smodel_lighting_samples(
-                        &mut report,
                         grid,
                         unresolved,
                         &static_model_instances,
@@ -2615,12 +2561,9 @@ impl ZoneLane for T6Lane {
             }
             let vertex_lit_slots = vertex_lighting.iter().flatten().count();
             if vertex_lit_slots > 0 {
-                report.push(format!(
-                    "T6 static model vertex lighting: {vertex_lit_slots} slots without a lighting sample"
-                ));
             }
             let reflection_probe_images =
-                assets::decode_reflection_probes(&mut report, &draw, &materials);
+                assets::decode_reflection_probes(&draw, &materials);
             let exp_fog = load
                 .assets
                 .iter()
@@ -2640,10 +2583,6 @@ impl ZoneLane for T6Lane {
                         .ok()?;
                     asset_world::t6_createart_fog(data)
                 });
-            report.push(format!(
-                "T6 createart fog: {}",
-                if exp_fog.is_some() { "ready" } else { "none" }
-            ));
             let vision_name = path.file_stem().map(|stem| {
                 format!(
                     "vision/{}.vision",
@@ -2682,19 +2621,12 @@ impl ZoneLane for T6Lane {
                 .collect();
             let t6_vision = match vision_name.as_ref().and_then(|name| t6_visions.get(name)) {
                 Some(Ok(vision)) => {
-                    report.push(format!(
-                        "T6 vision: ready film={} bloom={}",
-                        vision.film.is_some(),
-                        vision.bloom.is_some()
-                    ));
                     Some(*vision)
                 }
-                Some(Err(error)) => {
-                    report.push(format!("T6 vision: refused {error:?}"));
+                Some(Err(_)) => {
                     None
                 }
                 None => {
-                    report.push("T6 vision: missing map preset".into());
                     None
                 }
             };
@@ -2706,17 +2638,11 @@ impl ZoneLane for T6Lane {
             capture_effects(&image_loads, &ipaks, &mut effect_content);
             let mut fx = asset_game::FxCatalog::default();
             let mut effect_refusals = Vec::new();
-            report.push(common_compile::bind_t6_fx(
+            common_compile::bind_t6_fx(
                 &mut effect_content,
                 &mut materials,
                 &mut fx,
                 &mut effect_refusals,
-            ));
-            report.extend(effect_content.report);
-            report.extend(
-                effect_refusals
-                    .into_iter()
-                    .map(|refusal| format!("T6 map effects: {refusal}")),
             );
             let world = assets::PreparedWorld {
                 min: draw.stats.min,
@@ -2758,7 +2684,7 @@ impl ZoneLane for T6Lane {
                     team_settings,
                     ..Default::default()
                 },
-                report,
+
                 ..LoadedWorld::empty(crate::world::policy::POLICY.draw)
             })
         })();

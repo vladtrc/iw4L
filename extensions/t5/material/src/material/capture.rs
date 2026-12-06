@@ -4,7 +4,6 @@ use asset_material::material_catalog::{
 };
 use asset_material::*;
 use fastfile_iw4::AssetType;
-use std::sync::Arc;
 
 pub trait NativeMaterialCatalog {
     fn t5_loaded(
@@ -116,7 +115,7 @@ impl NativeMaterialCatalog for MaterialCatalog {
             ext_t5_fastfile::NestedShaderKind::Pixel => AssetType::PixelShader,
         };
         let Some(index) = self.capture_shader_t5(s, kind) else {
-            self.capture_gaps += 1;
+            self.note_capture_gap();
             return;
         };
         let links = match kind {
@@ -152,7 +151,7 @@ impl NativeMaterialCatalog for MaterialCatalog {
         slot: ext_t5_fastfile::Ptr,
     ) {
         let Some(index) = self.capture_vertex_decl_t5(s) else {
-            self.capture_gaps += 1;
+            self.note_capture_gap();
             return;
         };
         let slot = link_address(slot);
@@ -181,36 +180,9 @@ impl NativeMaterialCatalog for MaterialCatalog {
         s: &ext_t5_fastfile::ZoneStream<'_>,
         geometry: ext_t5_fastfile::GfxImageGeometry,
     ) -> Option<usize> {
-        let name = geometry
-            .name
-            .and_then(|name| s.cstr(name).ok())
-            .map(AssetRef::decode)?;
-        let payload = if self.shell_metadata() || geometry.source_len == 0 {
-            Vec::new()
-        } else {
-            s.source_slice(geometry.source_offset, geometry.source_len)
-                .ok()?
-                .to_vec()
-        };
-        Some(self.take_image_slot(AuthoredImage {
-            namespace: self.capture_ns(),
-            name,
-            map_type: geometry.map_type,
-            semantic: geometry.semantic,
-            category: geometry.category,
-            use_srgb_reads: geometry.use_srgb_reads,
-            width: geometry.width,
-            height: geometry.height,
-            depth: geometry.depth,
-            level_count: geometry.level_count,
-            format: geometry.format,
-            payload: Arc::new(payload),
-            decoded: None,
-            common_owned: false,
-            decoded_variant: None,
-            decoded_by: None,
-            pending_decode: None,
-        }))
+        self.capture_native_image(geometry, |p| s.cstr(p).ok(), |offset, len| {
+            s.source_slice(offset, len).ok()
+        })
     }
 
     fn capture_material_t5(&mut self, s: &ext_t5_fastfile::ZoneStream<'_>) -> Option<usize> {
@@ -419,7 +391,7 @@ impl NativeMaterialCatalog for MaterialCatalog {
             namespace: self.capture_ns(),
             name,
             kind,
-            program: bytes,
+            program: std::sync::Arc::new(bytes),
         }))
     }
 

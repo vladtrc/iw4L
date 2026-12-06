@@ -11,7 +11,7 @@ use render_frontend::adapters::anim::dyn_ent::{DynEntPhysClip, DynEntPhysWorld};
 use render_frontend::adapters::anim::killcam::AtlasClips;
 use render_frontend::prepare::scene::camera::SimCamera;
 use render_frontend::prepare::scene::world::WorldScene;
-use render_fx::{PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers};
+use render_frontend::presentation_fx::{PreparedFxCatalog, PreparedFxModels, PreparedImpactFx, PreparedTracers};
 
 /// Render-domain resources produced by a match install, returned from
 /// [`SessionState::enter_match_scope`] for the composition root to place into
@@ -31,7 +31,6 @@ pub struct StagedMatchInstall {
     pub spawn_count: usize,
     pub runtime_profile: asset_core::RuntimeProfile,
     pub sim_gap: String,
-    pub world_report: Vec<String>,
     pub script_facts: String,
     pub kind: gamemode_iw4::GameModeKind,
 
@@ -269,7 +268,6 @@ impl SessionState {
 
         let probe = frame.launch_report.get_mut();
         probe.sim_gap = install.sim_gap.into();
-        probe.world_report = install.world_report;
 
         diag::script_boundary("installed", &install.script_facts);
         if install.runtime_profile == asset_core::RuntimeProfile::Campaign {

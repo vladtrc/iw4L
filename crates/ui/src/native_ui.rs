@@ -2,12 +2,12 @@
 use std::sync::Arc;
 
 use frame::FrameState;
-use render_contracts::layers::{NativeFrameLayer, NativeLayerFrame};
-use render_contracts::native_camera::NativeViewId;
+use render_frame::layers::{NativeFrameLayer, NativeLayerFrame};
+use render_frame::native_camera::NativeViewId;
 use gpu_core::canvas::Canvas;
-use render_contracts::canvas_layer::{CanvasCommands, NativeCanvasLayer};
-use render_scene::RenderSceneState;
-use render_scene::camera_state::{Camera, RenderTarget};
+use render_frame::canvas_layer::{CanvasCommands, NativeCanvasLayer};
+use render_frontend::scene::RenderSceneState;
+use render_frontend::scene::camera_state::{Camera, RenderTarget};
 
 use crate::UiState;
 
@@ -100,7 +100,7 @@ impl NativeUiLayer {
             }
         };
         if let Some(cam) = scene.active_camera.get() {
-            consider(render_scene::VIEW_ID_SCENE, &cam.camera, false);
+            consider(render_frontend::scene::VIEW_ID_SCENE, &cam.camera, false);
         }
         for (id, slot) in scene.cameras.overlay_slots() {
             if let Some(slot) = slot {

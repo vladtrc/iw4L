@@ -8,7 +8,7 @@ description = "Host FxSystem pool, Play*, Update/Partial age-out, and Billboard/
 [dependencies]
 diag.workspace = true
 fx_iw4.workspace = true
-marks_iw4.workspace = true
+dpvs_iw4.workspace = true
 
 [lints]
 workspace = true

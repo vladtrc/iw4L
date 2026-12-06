@@ -6,6 +6,7 @@ license.workspace = true
 description = "Generic asset identity: AssetKey, AssetRef, IndexSpace, AssetEdge, FamilyId."
 
 [dependencies]
+serde.workspace = true
 
 [lints]
 workspace = true

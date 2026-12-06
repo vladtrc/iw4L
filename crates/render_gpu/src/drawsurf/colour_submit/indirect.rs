@@ -1,5 +1,5 @@
 use gpu_core::wgpu::Features;
-use render_contracts::{NativeAdapter, NativeDevice, NativeQueue};
+use render_frame::{NativeAdapter, NativeDevice, NativeQueue};
 use wgpu::{BufferUsages, DownlevelFlags};
 
 use gpu_core::BufferStream;
@@ -30,11 +30,9 @@ pub(super) struct ExactIndirectDraws {
     live: u32,
 
     resident_allocation: u64,
+    revision: Option<u64>,
 
-    pub(super) uploaded_words: u32,
-
-    pub(super) folded: u32,
-    pub(super) batches: u32,
+    visibility_reset: bool,
 }
 
 impl ExactIndirectDraws {
@@ -51,14 +49,20 @@ impl ExactIndirectDraws {
     pub(super) fn publish(
         &mut self,
         draws: &mut [super::PreparedExactDraw],
+        revision: u64,
+        reset_visibility: bool,
         device: &NativeDevice,
         adapter: &NativeAdapter,
         queue: &NativeQueue,
     ) {
-        self.folded = 0;
-        self.batches = 0;
+        if self.revision == Some(revision) && self.live != 0
+            && (!reset_visibility || self.visibility_reset)
+        {
+            self.visibility_reset = reset_visibility;
+            return;
+        }
+        self.revision = None;
         self.live = 0;
-        self.uploaded_words = 0;
         if !multi_draw_requested() || !Self::capable(device, adapter) {
             for draw in draws.iter_mut() {
                 draw.indirect_arg = None;
@@ -106,6 +110,9 @@ impl ExactIndirectDraws {
         );
         self.stream.set_len(self.words.len());
 
+        if reset_visibility {
+            dirty = Some((0, self.words.len()));
+        }
         if self.resident_allocation != self.stream.allocation() {
             self.resident_allocation = self.stream.allocation();
             dirty = Some((0, self.words.len()));
@@ -130,9 +137,10 @@ impl ExactIndirectDraws {
                 }
                 return;
             }
-            self.uploaded_words = ((end_byte - start_byte) / word) as u32;
         }
         self.live = (self.words.len() / ARG_WORDS) as u32;
+        self.revision = Some(revision);
+        self.visibility_reset = reset_visibility;
     }
 
     pub(super) fn buffer(&self) -> Option<&wgpu::Buffer> {

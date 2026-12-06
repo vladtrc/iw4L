@@ -10,7 +10,6 @@ glam.workspace = true
 tracing.workspace = true
 arboard = { version = "3.6.1", default-features = false }
 gpu_core.workspace = true
-render_scene.workspace = true
 image = { version = "0.25.10", default-features = false, features = ["png"] }
 serde_json.workspace = true
 getrandom = "0.3"
@@ -30,9 +29,7 @@ net = { workspace = true }
 render = { workspace = true }
 render_frontend.workspace = true
 render_frame.workspace = true
-render_anim.workspace = true
 session = { workspace = true }
-render_fx.workspace = true
 replay = { workspace = true }
 sim = { workspace = true }
 bots = { workspace = true }

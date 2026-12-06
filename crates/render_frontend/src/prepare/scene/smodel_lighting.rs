@@ -173,7 +173,7 @@ pub(crate) fn slot_is_lit_candidate(
 
 pub fn update_smodel_lighting(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let Some(lighting) = frontend.world_smodel_lighting.as_mut() else {
         return;
@@ -188,7 +188,6 @@ pub fn update_smodel_lighting(
     let Some(cull) = scene.cull.as_ref() else {
         return;
     };
-    let geom_cache = &mut frontend.world_static_model_cache;
     let tile_writes = &mut scene_state.model_lighting_atlas_writes;
     let cull_view = StaticModelCullView::new(
         &scene_state.prepared_scene_view,
@@ -270,9 +269,6 @@ pub fn update_smodel_lighting(
                     evicted += 1;
                     let displaced = usize::from(evicted_smodel_index);
                     handles[displaced] = 0;
-                    if let Some(cache) = geom_cache.as_mut() {
-                        cache.uncache_slot(displaced);
-                    }
                     handles[slot] = handle;
                 }
                 SModelLightingAlloc::Failed => {

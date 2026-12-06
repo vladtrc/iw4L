@@ -2,7 +2,7 @@ use crate::native_controls::{Control, directional, hit};
 use frame::{AppScreen, FrameState};
 use glam::prelude::*;
 use gpu_core::wgpu as rr;
-use render_scene::{NativeDevice, NativeQueue, RenderSceneState};
+use render_frontend::scene::{NativeDevice, NativeQueue, RenderSceneState};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::SystemTime;

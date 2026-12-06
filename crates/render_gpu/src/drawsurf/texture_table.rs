@@ -1,4 +1,4 @@
-use render_contracts::NativeDevice;
+use render_frame::NativeDevice;
 use std::num::NonZeroU32;
 
 use super::gpu_contract::{

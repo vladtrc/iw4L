@@ -12,7 +12,7 @@ use crate::{
     CatalogBuildError, CodeSourceLookup, CompiledPassState, MaterialAssetId, MaterialGenerationId,
     PortId, RemapResolution, RuntimeImageId, RuntimeMaterial, RuntimeMaterialCatalog,
     RuntimeShaderPair, RuntimeShaderStage, RuntimeSortedMaterialTable, RuntimeTechnique,
-    RuntimeTechniqueSetId, SetupArm, TechType, UnsupportedStateFields,
+    RuntimeTechniqueSetId, TechType, UnsupportedStateFields,
 };
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,8 +62,6 @@ impl ExecutablePass {
 
 #[derive(Clone, Debug)]
 pub struct MaterialExecution {
-    pub tech_type: TechType,
-    pub arm: SetupArm,
     pub vertex_type: u8,
     shell: Arc<StableMaterialShell>,
     code_constants: Vec<PackedCodeConstants>,
@@ -505,13 +503,8 @@ fn technique_routes_optional_source(
     decl.routed().iter().any(|route| route[0] >= 5)
 }
 
-pub fn smodel_tess_vertex_type(stream: Option<lighting_iw4::SmodelSurfPath>) -> u8 {
-    match stream {
-        Some(lighting_iw4::SmodelSurfPath::Cached | lighting_iw4::SmodelSurfPath::Pretess) => {
-            asset_iw4::vertex_decl::STATICMODELCACHE_VERTEX_TYPE
-        }
-        _ => asset_iw4::vertex_decl::PACKED_VERTEX_TYPE,
-    }
+pub fn smodel_tess_vertex_type(_stream: Option<lighting_iw4::SmodelSurfPath>) -> u8 {
+    asset_iw4::vertex_decl::PACKED_VERTEX_TYPE
 }
 
 fn missing_prepared_technique(
@@ -743,17 +736,6 @@ pub fn execute_material(
     tech_type: TechType,
     vertex_type: u8,
 ) -> Result<MaterialExecution, MaterialRefusal> {
-    execute_material_with_shell(catalog, prepared, code_sources, key, tech_type, vertex_type)
-}
-
-pub fn execute_material_with_shell(
-    catalog: &RuntimeMaterialCatalog,
-    prepared: &PreparedMaterialTable,
-    code_sources: &impl CodeSourceLookup,
-    key: MaterialDrawKey,
-    tech_type: TechType,
-    vertex_type: u8,
-) -> Result<MaterialExecution, MaterialRefusal> {
     validate_prepared_generation(catalog, prepared)?;
     let (material, technique) = resolve_material_technique(catalog, key, tech_type)?;
     let prepared_tech = prepared
@@ -819,17 +801,10 @@ pub fn execute_material_with_shell(
         code_samplers.push(pass_samplers);
     }
 
-    let arm = SetupArm::classify(tech_type, key.packed);
     Ok(MaterialExecution {
-        tech_type,
-        arm,
         vertex_type,
         shell: Arc::new(StableMaterialShell {
             generation_id: catalog.generation_id(),
-            material_id: material.asset_id,
-            source_selection: technique.source_selection,
-            tech_type,
-            arm,
             vertex_type,
             passes: shell_passes,
         }),
@@ -852,24 +827,11 @@ pub struct StablePassShell {
 #[derive(Clone, Debug)]
 pub struct StableMaterialShell {
     generation_id: crate::MaterialGenerationId,
-    material_id: MaterialAssetId,
-    source_selection: Option<crate::SourceTechniqueSelection>,
-    tech_type: TechType,
-    arm: SetupArm,
     vertex_type: u8,
     passes: Vec<StablePassShell>,
 }
 
 impl StableMaterialShell {
-    pub fn material_id(&self) -> MaterialAssetId {
-        self.material_id
-    }
-    pub fn source_selection(&self) -> Option<crate::SourceTechniqueSelection> {
-        self.source_selection
-    }
-    pub fn generation_id(&self) -> crate::MaterialGenerationId {
-        self.generation_id
-    }
     pub fn passes(&self) -> &[StablePassShell] {
         &self.passes
     }
@@ -899,44 +861,13 @@ impl StablePassShell {
     }
 }
 
-pub fn capture_stable_shell(
-    catalog: &RuntimeMaterialCatalog,
-    prepared: &PreparedMaterialTable,
-    key: MaterialDrawKey,
-    tech_type: TechType,
-    vertex_type: u8,
-    execution: &MaterialExecution,
-) -> Option<StableMaterialShell> {
-    validate_prepared_generation(catalog, prepared).ok()?;
-    let (material, technique) = resolve_material_technique(catalog, key, tech_type).ok()?;
-    let prepared_tech = prepared.technique(material.asset_id, tech_type)?;
-    let shell = &execution.shell;
-    if shell.generation_id != catalog.generation_id()
-        || shell.material_id != material.asset_id
-        || shell.tech_type != tech_type
-        || shell.vertex_type != vertex_type
-        || execution.tech_type != shell.tech_type
-        || execution.arm != shell.arm
-        || execution.vertex_type != shell.vertex_type
-    {
-        return None;
-    }
-    if execution.pass_count() != technique.passes.len() {
-        return None;
-    }
-    if prepared_tech.passes.len() != execution.pass_count() {
-        return None;
-    }
-    Some((*execution.shell).clone())
-}
-
 pub fn rebind_stable_material(
-    shell: &StableMaterialShell,
+    shell: &Arc<StableMaterialShell>,
     catalog: &RuntimeMaterialCatalog,
     code_sources: &impl CodeSourceLookup,
 ) -> Result<MaterialExecution, MaterialRefusal> {
     let mut execution = MaterialExecution::vacant();
-    execution.rebind_into(&Arc::new(shell.clone()), catalog, code_sources)?;
+    execution.rebind_into(shell, catalog, code_sources)?;
     Ok(execution)
 }
 
@@ -948,10 +879,6 @@ impl MaterialExecution {
             .get_or_init(|| {
                 Arc::new(StableMaterialShell {
                     generation_id: crate::MaterialGenerationId::default(),
-                    material_id: MaterialAssetId(u16::MAX),
-                    source_selection: None,
-                    tech_type: TechType(0),
-                    arm: SetupArm::Generic,
                     vertex_type: 0,
                     passes: Vec::new(),
                 })
@@ -961,8 +888,6 @@ impl MaterialExecution {
 
     pub fn vacant() -> Self {
         Self {
-            tech_type: TechType(0),
-            arm: SetupArm::Generic,
             vertex_type: 0,
             shell: Self::vacant_shell(),
             code_constants: Vec::new(),
@@ -1017,8 +942,6 @@ impl MaterialExecution {
                 current: generation,
             });
         }
-        self.tech_type = shell.tech_type;
-        self.arm = shell.arm;
         self.vertex_type = shell.vertex_type;
         if !Arc::ptr_eq(&self.shell, shell) {
             self.shell = Arc::clone(shell);

@@ -637,7 +637,7 @@ impl CompassRenderer<'_> {
 
 pub(crate) fn update_compass(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

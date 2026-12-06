@@ -5,7 +5,7 @@ use frame::pose::WorldPose;
 use glam::prelude::*;
 use hud_iw4::*;
 use net::FrameClock;
-use render_scene::camera_state::Camera;
+use render_frontend::scene::camera_state::Camera;
 
 use std::collections::HashMap;
 
@@ -148,7 +148,7 @@ impl OverheadNameDisplay<'_> {
         &mut self,
         presentation: net::LocalPresentation<'_>,
         surface: &crate::surface::Hud2dSurface,
-        cameras: &render_scene::ActiveSceneCamera,
+        cameras: &render_frontend::scene::ActiveSceneCamera,
         view: &frame::ViewSubject,
         effects: &frame::ScreenEffectsView,
     ) {
@@ -531,7 +531,7 @@ impl OverheadNameDisplay<'_> {
 
 pub(crate) fn update_overhead_names(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

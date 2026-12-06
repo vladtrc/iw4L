@@ -1,7 +1,7 @@
 use crate::drawsurf::backend::partition::{D3dScissorRect, set_viewport_and_scissor};
 use crate::drawsurf::backend::{ShadowDrawListWork, draw_surf_list_work_shadow};
 use lighting_iw4::SpotShadowSlotPlan;
-use render_frame::{PackedFrontendLists, SunShadowViewport};
+use render_frame::{ShadowGeometryStreams, SunShadowViewport};
 
 #[derive(Clone, Debug)]
 pub struct SpotShadowMapPass {
@@ -23,7 +23,7 @@ fn plan_viewport(plan: SpotShadowSlotPlan) -> SunShadowViewport {
 pub fn draw_spot_shadow_map(
     _slot_index: u32,
     plan: SpotShadowSlotPlan,
-    packed: Option<&PackedFrontendLists>,
+    packed: Option<&ShadowGeometryStreams>,
 ) -> SpotShadowMapPass {
     let viewport = plan_viewport(plan);
     let scissor = set_viewport_and_scissor(viewport);

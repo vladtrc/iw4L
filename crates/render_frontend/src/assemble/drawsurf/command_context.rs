@@ -447,7 +447,7 @@ pub fn produce_game_time(sources: &mut RuntimeCodeSources, game_time: f32) {
 pub fn update_command_context_code_sources(
     frontend: &mut crate::RenderFrontendState,
     net: &net::NetState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let prepared = &scene_state.prepared_scene_view;
     if !prepared.ready {
@@ -488,11 +488,11 @@ pub fn update_command_context_code_sources(
             .iter()
             .filter_map(|d| {
                 d.posed_bounds
-                    .map(|b| (render_scene::scene_info_entnum(d.info), b))
+                    .map(|b| (crate::scene::scene_info_entnum(d.info), b))
             })
             .chain(gfx.scene.scene_models.iter().filter_map(|d| {
                 d.posed_bounds
-                    .map(|b| (render_scene::scene_info_entnum(d.info), b))
+                    .map(|b| (crate::scene::scene_info_entnum(d.info), b))
             }));
         portal.set_entity_bounds(bounds);
     }

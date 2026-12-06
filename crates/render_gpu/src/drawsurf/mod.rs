@@ -19,8 +19,6 @@ mod script_grade;
 mod shadowmap_spot_gpu;
 mod shadowmap_sun_gpu;
 mod shellshock_screen;
-mod smodel_cache_gpu;
-mod smodel_cached;
 mod state;
 mod sun_effects;
 mod texture_table;
@@ -54,8 +52,8 @@ pub use colour_submit::{
     CODE_TEXTURE_SHADOWMAP_SUN, ExtractedStaticGeometry, InstalledRenderWorld, PublishedRenderFrame,
     RenderFrameData,
     RenderWorldData, StaticGeometryIdentity, bind_group_layout_from_entries,
-    cached_lighting_port_variant, colour_ports_static, dump_shader_program_names,
-    dump_sorted_material_names, surface_bounds, surface_bounds_and_aabbs,
+    colour_ports_static,
+    surface_bounds, surface_bounds_and_aabbs,
     vertex_layouts_from_contract,
 };
 pub(crate) use draw::{
@@ -68,7 +66,6 @@ pub use postfx::{ExtractedBlood, ExtractedFilm, ExtractedPostFx};
 pub use postfx_dof::{DepthOfField, DofFrame, GLOW_APPLY_MATERIAL, GLOW_SETUP_MATERIAL, GlowFrame};
 pub use shadowmap_spot_gpu::*;
 pub use shadowmap_sun_gpu::*;
-pub use smodel_cache_gpu::*;
 pub use state::{ChangeState0Host, ChangeState1Host, GfxPassState};
 
 pub use colour_submit::exit_clip_mode;
@@ -76,7 +73,7 @@ pub use colour_submit::exit_clip_mode;
 pub use d3d9_sm3::{PASS_FRAGMENT_ENTRY, PASS_VERTEX_ENTRY, PassWgsl};
 pub use render_material::alpha_test_fragment_entry;
 
-pub type ValidatedPassWgsl = PassWgsl;
+pub type ValidatedPassWgsl = render_frame::CompiledPassWgsl;
 
 use std::sync::Arc;
 

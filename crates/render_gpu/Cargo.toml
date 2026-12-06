@@ -6,7 +6,6 @@ license.workspace = true
 description = "wgpu resources, pipelines, upload, render graph, and submit."
 
 [dependencies]
-render_contracts.workspace = true
 gpu_core.workspace = true
 frame.workspace = true
 glam.workspace = true

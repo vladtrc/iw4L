@@ -1,8 +1,8 @@
 use super::{NativeRenderShared, NativeScenePass};
-use render_contracts::NativeQueue;
-use render_contracts::NativeRenderContext as RenderContext;
-use render_contracts::device::NativeGpuHandles;
-use render_contracts::native_camera::{FrameCamera, NativeViewId};
+use render_frame::NativeQueue;
+use render_frame::NativeRenderContext as RenderContext;
+use render_frame::device::NativeGpuHandles;
+use render_frame::native_camera::{FrameCamera, NativeViewId};
 use render_frame::SunEffectsFrame;
 use std::num::NonZeroU64;
 use wgpu::*;

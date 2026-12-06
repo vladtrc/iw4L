@@ -329,7 +329,7 @@ pub fn run_film_vision_view(
     frame: &frame::FrameState,
     net: &net::NetState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     update_film_vision_view(frame, net, frontend, scene_state);
     apply_screen_blur_request(&frame.screen_blur_request, &mut frontend.film_vision_view);
@@ -650,7 +650,7 @@ fn update_film_vision_view(
     frame: &frame::FrameState,
     net: &net::NetState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let Some(scene) = frontend.world_scene.as_ref() else {
         return;

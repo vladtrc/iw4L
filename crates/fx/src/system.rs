@@ -766,7 +766,7 @@ impl FxSystemHost {
     }
 
     pub fn record_impact_mark_from_decal(&mut self, bolt: u8) -> crate::MarkImpactResult {
-        let skip_world = marks_iw4::impact_mark_skip_world_from_stored_bolt(bolt);
+        let skip_world = dpvs_iw4::marks::impact_mark_skip_world_from_stored_bolt(bolt);
         let result = self.marks.impact_mark(crate::MarkImpactRequest {
             skip_world,
             receivers: self.mark_receivers,

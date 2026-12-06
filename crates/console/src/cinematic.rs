@@ -2,7 +2,7 @@ use frame::FrameState;
 use frame::controller::GamepadButton;
 use frame::input::KeyCode;
 use gpu_core::wgpu as rr;
-use render_scene::RenderSceneState;
+use render_frontend::scene::RenderSceneState;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};

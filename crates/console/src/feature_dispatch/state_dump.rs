@@ -6,9 +6,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use frame::{FrameState, LaunchIdentity};
 use net::{AuthorityClock, AuthorityWorld, NetState, PresentedSnapshot};
 use render::RenderState;
-use render_anim::RenderAnimState;
+use render_frontend::presentation_anim::RenderAnimState;
 use render_frontend::RenderFrontendState;
-use render_scene::RenderSceneState;
+use render_frontend::scene::RenderSceneState;
 
 use crate::ConsoleCommand;
 
@@ -53,7 +53,7 @@ fn append_scene_lifetimes(
         .filter(|body| body.state.has_tree())
         .count();
     let tree_storage = body_count
-        * std::mem::size_of::<Option<render_anim::anim::remote_body::PersistentRemoteTree>>();
+        * std::mem::size_of::<Option<render_frontend::presentation_anim::anim::remote_body::PersistentRemoteTree>>();
     out.push_str(&format!(
         "remote_tree_bindings = {tree_bindings}\nremote_tree_storage_bytes = {tree_storage}\n"
     ));
@@ -450,7 +450,7 @@ pub(super) fn portal_dump_section(
     frame: Option<&render_frontend::assemble::drawsurf::frame_products::MaterialFrameInputs>,
     scene: Option<&render_frontend::prepare::scene::world::WorldScene>,
     timings: Option<&render::diag::render_frame_diag::RenderFrameDiag>,
-    device: Option<&render_scene::NativeDevice>,
+    device: Option<&render_frontend::scene::NativeDevice>,
     products: Option<&render_frontend::assemble::drawsurf::frame_products::RenderFrameProducts>,
 ) -> String {
     let mut out = merged.map(|merged| format!(

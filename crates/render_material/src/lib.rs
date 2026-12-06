@@ -36,8 +36,8 @@ pub use code_sources::{
 pub use execute::{
     ExecutablePass, ExecutablePassView, MaterialDrawKey, MaterialExecution, MaterialRefusal,
     PackedCodeConstantLane, PackedCodeConstants, PackedCodeSamplerLane, PackedCodeSamplers,
-    StableMaterialShell, StablePassShell, add_surf_has_technique, capture_stable_shell,
-    draw_binds_code_texture, draw_code_sampler_mask, execute_material, execute_material_with_shell,
+    StableMaterialShell, StablePassShell, add_surf_has_technique,
+    draw_binds_code_texture, draw_code_sampler_mask, execute_material,
     hash_packed_code_lanes, prepared_draw_technique, rebind_stable_material,
     resolve_material_technique, resolve_sorted_material, smodel_tess_vertex_type,
     world_tess_vertex_type, world_tess_vertex_type_authored,
@@ -46,10 +46,10 @@ pub use pass_color_space::PassColorSpace;
 pub use prepared::{
     AdmittedPortFacts, ExecutableArgumentBinding, PackedCodeArg, PackedLocalBanks,
     PackedLocalSamplerLane, PackedLocalSamplers, PreparedArgBelts, PreparedArgSlice,
-    PreparedMaterial, PreparedMaterialTable, PreparedPass, PreparedTableCensus, PreparedTechnique,
+    PreparedMaterial, PreparedMaterialTable, PreparedPass, PreparedTechnique,
     pack_local_banks, pack_local_samplers,
 };
-pub use setup::{SetupArm, TechType};
+pub use setup::TechType;
 pub use sm3::{
     MATERIAL_ALPHA_TESTS, SUPPORTED_OPCODE_SURFACE, Sm3Destination, Sm3Instruction,
     Sm3InstructionBody, Sm3IrError, Sm3LoweringRefusal, Sm3Opcode, Sm3ProgramIr, Sm3Register,
@@ -69,7 +69,7 @@ pub use state::{CompiledPassState, UnsupportedStateFields, compile_packed_state}
 mod sm3_adapter;
 pub use sm3_adapter::Sm3MaterialAdapter;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub enum RuntimeShaderStage {
     Vertex,
     Pixel,

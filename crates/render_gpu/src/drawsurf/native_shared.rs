@@ -1,5 +1,5 @@
 use crate::drawsurf::{self, InstalledRenderWorld, PublishedRenderFrame};
-use render_contracts::{
+use render_frame::{
     commands::NativeRenderContext,
     device::NativeGpuHandles,
     native_camera::{FrameCamera, NativeFrameViews, NativeViewId},
@@ -13,8 +13,8 @@ pub struct NativeRenderShared {
     pub postfx: drawsurf::ExtractedPostFx,
     pub working_set: drawsurf::ColourWorkingSet,
     pub warmup: crate::WorldPipelineWarmup,
-    pub skin_failure: render_contracts::SkinFailure,
-    pub present_ack: render_contracts::WorldPresentAck,
+    pub skin_failure: render_frame::SkinFailure,
+    pub present_ack: render_frame::WorldPresentAck,
     pub(crate) skin_support: crate::SkinSupport,
     pub(crate) uploaded: drawsurf::RuntimeUploadedImageRegistry,
     pub(in crate::drawsurf) floatz: Option<drawsurf::floatz::ExactFloatZResolve>,
@@ -40,7 +40,7 @@ impl NativeRenderShared {
 
 pub trait NativeScenePass: Send + Sync + 'static {
     fn initialize(&mut self, _gpu: &NativeGpuHandles) {}
-    fn transfer_hud(&mut self, _frame: &render_contracts::hud_frame::HudTessGpuFrame) {}
+    fn transfer_hud(&mut self, _frame: &render_frame::hud_frame::HudTessGpuFrame) {}
     fn reset(&mut self) {}
     fn prepare_assets(&mut self, _shared: &mut NativeRenderShared) {}
     fn upload(
@@ -50,7 +50,7 @@ pub trait NativeScenePass: Send + Sync + 'static {
         _commands: &mut gpu_core::commands::CommandBatch,
     ) {
     }
-    fn retire(&mut self, _queue: &render_contracts::NativeQueue) {}
+    fn retire(&mut self, _queue: &render_frame::NativeQueue) {}
     fn prepare(
         &mut self,
         _shared: &mut NativeRenderShared,

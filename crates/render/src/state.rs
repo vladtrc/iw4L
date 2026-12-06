@@ -2,13 +2,13 @@
 use crate::diag::capture::CaptureQueue;
 use crate::native_adapter::RenderTransfer;
 use gpu_core::texture::TextureHandle;
-use render_contracts::capture::CaptureCompletions;
+use render_frame::capture::CaptureCompletions;
 use render_gpu::diag::render_frame_diag::RenderFrameDiag;
 use render_gpu::{
     ColourWorkingSet, NativeCaptureRequests, NativePresentedFrames, NativeSurfaceSource,
     NativeTimingResults, PublishedRenderFrame, SamplerTable,
 };
-use render_scene::RenderSceneState;
+use render_frontend::scene::RenderSceneState;
 
 pub struct RenderState {
     pub surface_source: Option<NativeSurfaceSource>,

@@ -11,7 +11,7 @@ use asset_world::world_draw::{
     CameraRangeKind, CameraSurfRange, CameraSurfRanges, CapturedLightDef, DpvsWorldData,
     OwnedPortal, WorldDraw, WorldLightRegionHull, WorldLightmap, WorldLightmapGap,
     WorldPrimaryLight, WorldReflectionProbe, primary_mask_payload, scatter_vertex_layer_type3,
-    secondary_page_payloads,
+    secondary_page_payload,
 };
 use asset_world::world_mesh::WorldMeshError;
 
@@ -222,7 +222,7 @@ fn extract_iw5_dpvs(
         }
     }
 
-    out.cell_roots = vec![SurfRange::default(); g.cell_count];
+    out.cell_roots = vec![SurfRange::default(); g.cell_count].into();
     out.aabb_trees = vec![Vec::new(); g.cell_count];
     out.aabb_smodel_indices = vec![Vec::new(); g.cell_count];
     if let (Some(counts_ptr), Some(trees_ptr)) = (g.aabb_tree_counts, g.aabb_trees) {
@@ -420,14 +420,12 @@ fn decode_lightmap_images(
             needed,
             have: image.source_len,
         })?;
-    let (ambient_rgba, directional_rgba) = secondary_page_payloads(source, row_bytes, page_height)?;
-    let (secondary_image, ambient_image, directional_image) =
-        native_world::secondary_lightmap_textures(
-            image.width,
-            image.height,
-            ambient_rgba,
-            directional_rgba,
-        );
+    let secondary_image = native_world::lightmap_texture(
+        u32::from(image.width),
+        u32::from(image.height),
+        TextureFormat::Rgba8Unorm,
+        secondary_page_payload(source, row_bytes, page_height)?,
+    );
     let ambient_source_name = image
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -456,7 +454,6 @@ fn decode_lightmap_images(
         TextureFormat::R8Unorm,
         mask_source.to_vec(),
     );
-    let sun_mask_image = primary_image.clone();
     let sun_mask_source_name = primary
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -466,9 +463,6 @@ fn decode_lightmap_images(
         primary_image: Some(primary_image),
         secondary_image: Some(secondary_image),
         secondary_b_image: None,
-        ambient_image,
-        directional_image,
-        sun_mask_image,
         ambient_source_name,
         sun_mask_source_name,
         ambient_size: secondary_size,

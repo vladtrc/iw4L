@@ -19,10 +19,10 @@ pub(crate) fn fnv1a64_more(mut hash: u64, bytes: &[u8]) -> u64 {
 
 pub const TECHNIQUE_SLOT_COUNT: usize = asset_iw4::size::TECHNIQUE_SLOT_COUNT;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct MaterialAssetId(pub u16);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SortedMaterialOrdinal(u32);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -70,13 +70,13 @@ impl SortedMaterialOrdinal {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeTechniqueSetId(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeImageId(pub u32);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeTextureBinding {
     pub image: RuntimeImageId,
     pub sampler_state: u8,
@@ -84,13 +84,13 @@ pub struct RuntimeTextureBinding {
     pub semantic: u8,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeShaderProgramId {
     pub asset_slot: u32,
     pub program_hash: u64,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeShaderPair {
     pub vertex: RuntimeShaderProgramId,
     pub pixel: RuntimeShaderProgramId,
@@ -229,7 +229,7 @@ fn runtime_stage_tag(stage: RuntimeShaderStage) -> u8 {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum RemapResolution {
     SelfSet,
     Resolved(RuntimeTechniqueSetId),
@@ -242,7 +242,7 @@ pub struct RuntimeShaderProgram {
     pub id: RuntimeShaderProgramId,
     pub stage: RuntimeShaderStage,
     pub name: String,
-    pub program: Vec<u8>,
+    pub program: std::sync::Arc<Vec<u8>>,
     sm3: std::sync::OnceLock<Result<std::sync::Arc<crate::Sm3ProgramIr>, crate::Sm3IrError>>,
 }
 
@@ -251,13 +251,13 @@ impl RuntimeShaderProgram {
         id: RuntimeShaderProgramId,
         stage: RuntimeShaderStage,
         name: String,
-        program: Vec<u8>,
+        program: impl Into<std::sync::Arc<Vec<u8>>>,
     ) -> Self {
         Self {
             id,
             stage,
             name,
-            program,
+            program: program.into(),
             sm3: Default::default(),
         }
     }
@@ -298,7 +298,7 @@ pub fn sort_pass_args(pass: &mut RuntimePass) {
     sort_tier(&mut pass.arguments[prim + obj..]);
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RuntimePass {
     pub shader_pair: Option<RuntimeShaderPair>,
 
@@ -318,14 +318,14 @@ pub struct RuntimePass {
     pub depth_to_colour: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeTechnique {
     pub source_selection: Option<SourceTechniqueSelection>,
     pub flags: u16,
     pub passes: Vec<RuntimePass>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum TechniqueSelectionPolicy {
     Exact,
     DfogCompatibility,
@@ -335,16 +335,47 @@ pub enum TechniqueSelectionPolicy {
     DepthToColourCompatibility,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct SourceTechniqueSelection {
     pub namespace: FamilyId,
     pub slot: u8,
     pub policy: TechniqueSelectionPolicy,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Dense technique storage, with an O(1) lookup in the fixed retail slot
+/// domain. Empty slots cost one byte instead of an entire technique record.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub(crate) struct TechniqueRows<T> {
+    #[serde(with = "slot_bytes")]
+    slots: [u8; TECHNIQUE_SLOT_COUNT],
+    rows: Vec<T>,
+}
+
+impl<T> Default for TechniqueRows<T> {
+    fn default() -> Self {
+        Self { slots: [u8::MAX; TECHNIQUE_SLOT_COUNT], rows: Vec::new() }
+    }
+}
+
+impl<T> TechniqueRows<T> {
+    pub(crate) fn insert(&mut self, slot: usize, row: T) {
+        debug_assert_eq!(self.slots[slot], u8::MAX);
+        self.slots[slot] = u8::try_from(self.rows.len()).expect("technique slot count fits u8");
+        self.rows.push(row);
+    }
+
+    pub(crate) fn get(&self, ty: TechType) -> Option<&T> {
+        self.rows.get(usize::from(*self.slots.get(usize::from(ty.0))?))
+    }
+
+    pub(crate) fn iter(&self) -> impl Iterator<Item = &T> {
+        self.rows.iter()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeTechniqueSet {
-    slots: Vec<Option<RuntimeTechnique>>,
+    slots: TechniqueRows<RuntimeTechnique>,
 
     pub world_vert_format: u8,
 
@@ -361,8 +392,14 @@ impl RuntimeTechniqueSet {
                 actual: slots.len(),
             });
         }
+        let mut rows = TechniqueRows::default();
+        for (slot, technique) in slots.into_iter().enumerate() {
+            if let Some(technique) = technique {
+                rows.insert(slot, technique);
+            }
+        }
         Ok(Self {
-            slots,
+            slots: rows,
             world_vert_format: 0,
             namespace: FamilyId::IW4,
             name: String::new(),
@@ -370,11 +407,11 @@ impl RuntimeTechniqueSet {
     }
 
     pub fn techniques(&self) -> impl Iterator<Item = &RuntimeTechnique> {
-        self.slots.iter().flatten()
+        self.slots.iter()
     }
 
     pub fn technique(&self, tech_type: TechType) -> Option<&RuntimeTechnique> {
-        self.slots.get(usize::from(tech_type.0))?.as_ref()
+        self.slots.get(tech_type)
     }
 
     pub fn with_identity(
@@ -390,7 +427,7 @@ impl RuntimeTechniqueSet {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MaterialDrawRules {
     pub colour_camera_region: u8,
     pub smodel_colour_emits: bool,
@@ -398,7 +435,7 @@ pub struct MaterialDrawRules {
     pub postfx_host_supported: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RuntimeMaterial {
     pub asset_id: MaterialAssetId,
 
@@ -410,6 +447,7 @@ pub struct RuntimeMaterial {
     pub baked_draw_surf: Option<u64>,
     pub local_technique_set: RuntimeTechniqueSetId,
     pub remap: RemapResolution,
+    #[serde(with = "optional_slot_bytes")]
     pub state_bits_entry: Option<[u8; TECHNIQUE_SLOT_COUNT]>,
     pub pass_states: Vec<crate::CompiledPassState>,
 
@@ -477,7 +515,7 @@ impl RuntimeMaterial {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub enum RuntimeSortedMaterialTable {
     #[default]
     Missing,
@@ -527,7 +565,7 @@ impl RuntimeSortedMaterialTable {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct NativeMaterialDiagnostics {
     pub selector_census: Option<String>,
     pub fallback_count: u32,
@@ -670,14 +708,14 @@ impl RuntimeMaterialCatalog {
         let mut released = 0;
         for program in self.parts.shader_programs.iter_mut().flatten() {
             released += program.program.capacity();
-            program.program = Vec::new();
+            program.program = Default::default();
             program.sm3 = Default::default();
         }
         released
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CatalogBuildError {
     TechniqueSlotCount {
         expected: usize,
@@ -726,4 +764,28 @@ pub enum CatalogBuildError {
         material: MaterialAssetId,
         slot: u8,
     },
+}
+
+
+mod slot_bytes {
+    use serde::{Deserialize, Serialize};
+    use super::TECHNIQUE_SLOT_COUNT;
+    pub fn serialize<S: serde::Serializer>(value: &[u8; TECHNIQUE_SLOT_COUNT], serializer: S) -> Result<S::Ok, S::Error> {
+        value.as_slice().serialize(serializer)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<[u8; TECHNIQUE_SLOT_COUNT], D::Error> {
+        let bytes = Vec::<u8>::deserialize(deserializer)?;
+        bytes.try_into().map_err(|_| serde::de::Error::custom("invalid technique slot count"))
+    }
+}
+
+mod optional_slot_bytes {
+    use serde::{Deserialize, Serialize};
+    use super::TECHNIQUE_SLOT_COUNT;
+    pub fn serialize<S: serde::Serializer>(value: &Option<[u8; TECHNIQUE_SLOT_COUNT]>, serializer: S) -> Result<S::Ok, S::Error> {
+        value.as_ref().map(|bytes| bytes.as_slice()).serialize(serializer)
+    }
+    pub fn deserialize<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Option<[u8; TECHNIQUE_SLOT_COUNT]>, D::Error> {
+        Option::<Vec<u8>>::deserialize(deserializer)?.map(|bytes| bytes.try_into().map_err(|_| serde::de::Error::custom("invalid technique slot count"))).transpose()
+    }
 }

@@ -8,7 +8,7 @@ use crate::images::{HUD_CHROME_NAMESPACE, HudGpuAccess};
 const SHOW_AFTER: Duration = Duration::from_millis(1000);
 
 pub(crate) fn update(
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

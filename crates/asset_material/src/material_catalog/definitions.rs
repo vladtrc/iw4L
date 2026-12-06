@@ -77,7 +77,7 @@ pub struct StandInTextures {
     pub specular: Option<(String, Arc<TextureData>, bool)>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Hash)]
 pub struct MaterialTextureBinding {
     pub name_hash: u32,
 
@@ -101,7 +101,7 @@ pub struct AuthoredShader {
     pub name: AssetRef,
     pub kind: AssetType,
 
-    pub program: Vec<u8>,
+    pub program: Arc<Vec<u8>>,
 }
 
 impl AuthoredShader {
@@ -114,7 +114,7 @@ impl AuthoredShader {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct AuthoredVertexDecl {
     pub layout: crate::VertexLayout,
     pub name: AssetRef,
@@ -166,13 +166,13 @@ impl From<MaterialLinkAddress> for AssetPointerIdentity {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OwnedShaderRef {
     pub pointer_identity: AssetPointerIdentity,
     pub shader: Option<usize>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum OwnedShaderArgument {
     MaterialVertexConstant {
         destination: u16,
@@ -217,7 +217,7 @@ pub enum OwnedShaderArgument {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OwnedMaterialPass {
     pub pass_index: u8,
     pub vertex_decl_identity: AssetPointerIdentity,
@@ -236,7 +236,7 @@ pub struct OwnedMaterialPass {
     pub arguments_truncated: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OwnedTechnique {
     pub source_selection: Option<render_material::SourceTechniqueSelection>,
     pub flags: u16,
@@ -244,14 +244,14 @@ pub struct OwnedTechnique {
     pub body_scanned: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct OwnedTechniqueGraph {
     pub slots: Vec<Option<OwnedTechnique>>,
     pub rows_truncated: u16,
     pub arguments_truncated: u16,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TechniqueTable {
     pub slots: u64,
 
@@ -265,7 +265,7 @@ pub struct TechniqueTable {
 
     pub pass_count_by_slot: [u8; asset_iw4::size::TECHNIQUE_SLOT_COUNT],
 
-    pub graph: Option<OwnedTechniqueGraph>,
+    pub graph: Option<Arc<OwnedTechniqueGraph>>,
 }
 
 impl Default for TechniqueTable {
@@ -296,7 +296,7 @@ pub struct CrossGameTechsetResolution {
     pub reason: CrossGameReason,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct TechniqueSetFacts {
     pub namespace: crate::FamilyId,
     pub name: AssetRef,
@@ -342,6 +342,23 @@ pub enum TechsetResolve<'a> {
     Missing,
 }
 
+/// Per-material draw-key facts. Shader graphs belong exclusively to the
+/// technique-set catalog; material rows never clone or rebase those graphs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct MaterialTechniqueFlags {
+    pub slots: u64,
+    pub technique0_flags: u8,
+}
+
+impl From<&TechniqueTable> for MaterialTechniqueFlags {
+    fn from(table: &TechniqueTable) -> Self {
+        Self {
+            slots: table.slots,
+            technique0_flags: table.technique0_flags,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct AuthoredMaterial {
     pub name: AssetRef,
@@ -370,7 +387,7 @@ pub struct AuthoredMaterial {
 
     pub native_state_bits_entry: Option<Vec<u8>>,
 
-    pub technique_table: Option<TechniqueTable>,
+    pub technique_table: Option<MaterialTechniqueFlags>,
 
     pub route: Option<asset_iw4::MaterialDrawRoute>,
     pub textures: Vec<MaterialTextureBinding>,
@@ -512,6 +529,79 @@ pub fn alternate_techset_name(family: crate::FamilyId, name: &str) -> String {
     )
 }
 
+/// Immutable lookup used when publishing and compiling a complete catalog.
+/// First-row semantics match the walk's linear resolver.
+pub(crate) struct TechsetLookup<'a> {
+    rows: &'a [TechniqueSetFacts],
+    local: std::collections::HashMap<(crate::FamilyId, &'a str), usize>,
+    real_with_table: std::collections::HashMap<&'a str, Vec<usize>>,
+}
+
+impl<'a> TechsetLookup<'a> {
+    pub(crate) fn new(rows: &'a [TechniqueSetFacts]) -> Self {
+        let mut local = std::collections::HashMap::new();
+        let mut real_with_table = std::collections::HashMap::<_, Vec<_>>::new();
+        for (index, row) in rows.iter().enumerate().filter(|(_, row)| row.name.is_real()) {
+            local.entry((row.namespace, row.name.as_str())).or_insert(index);
+            if row.table.is_some() {
+                real_with_table.entry(row.name.as_str()).or_default().push(index);
+            }
+        }
+        Self { rows, local, real_with_table }
+    }
+
+    pub(crate) fn resolve(&self, key: TechsetKey<'_>) -> TechsetResolve<'a> {
+        resolve_techset(
+            key,
+            |name| self.local.get(&(key.namespace, name)).map(|&index| (index, &self.rows[index])),
+            |name| self.real_with_table.get(name)?.iter().copied()
+                .find(|&index| self.rows[index].namespace != key.namespace)
+                .map(|index| (index, &self.rows[index])),
+        )
+    }
+}
+
+fn resolve_techset<'a>(
+    key: TechsetKey<'_>,
+    find_named: impl Fn(&str) -> Option<(usize, &'a TechniqueSetFacts)>,
+    find_foreign: impl Fn(&str) -> Option<(usize, &'a TechniqueSetFacts)>,
+) -> TechsetResolve<'a> {
+    let want = AssetRef::bare_name(key.name);
+    if want.is_empty() {
+        return TechsetResolve::Missing;
+    }
+    if let Some((index, facts)) = find_named(want) {
+        if facts.table.is_some() {
+            return TechsetResolve::Hit { index, facts };
+        }
+        let stripped = alternate_techset_name(key.namespace, want);
+        if stripped != want
+            && let Some((index, facts)) = find_named(&stripped)
+            && facts.table.is_some()
+        {
+            return TechsetResolve::Hit { index, facts };
+        }
+        return TechsetResolve::GraphMissing { index };
+    }
+    let stripped = alternate_techset_name(key.namespace, want);
+    if stripped != want
+        && let Some((index, facts)) = find_named(&stripped)
+    {
+        if facts.table.is_some() {
+            return TechsetResolve::Hit { index, facts };
+        }
+        return TechsetResolve::GraphMissing { index };
+    }
+    if let Some((index, facts)) = find_foreign(want) {
+        return TechsetResolve::Foreign {
+            got: facts.namespace,
+            index,
+        };
+    }
+    TechsetResolve::Missing
+}
+
+
 impl MaterialDefinitions {
     pub fn note_argument_gap(&mut self, family: crate::FamilyId, key: String) {
         *self
@@ -525,51 +615,16 @@ impl MaterialDefinitions {
         techsets: &'a [TechniqueSetFacts],
         key: TechsetKey<'_>,
     ) -> TechsetResolve<'a> {
-        let want = AssetRef::bare_name(key.name);
-        if want.is_empty() {
-            return TechsetResolve::Missing;
-        }
-        let find_named = |name: &str| {
-            techsets.iter().enumerate().find(|(_, facts)| {
-                facts.namespace == key.namespace
-                    && facts.name.is_real()
-                    && facts.name.as_str() == name
-            })
-        };
-        if let Some((index, facts)) = find_named(want) {
-            if facts.table.is_some() {
-                return TechsetResolve::Hit { index, facts };
-            }
-            let stripped = alternate_techset_name(key.namespace, want);
-            if stripped != want
-                && let Some((index, facts)) = find_named(&stripped)
-                && facts.table.is_some()
-            {
-                return TechsetResolve::Hit { index, facts };
-            }
-            return TechsetResolve::GraphMissing { index };
-        }
-        let stripped = alternate_techset_name(key.namespace, want);
-        if stripped != want
-            && let Some((index, facts)) = find_named(&stripped)
-        {
-            if facts.table.is_some() {
-                return TechsetResolve::Hit { index, facts };
-            }
-            return TechsetResolve::GraphMissing { index };
-        }
-        if let Some((index, facts)) = techsets.iter().enumerate().find(|(_, facts)| {
-            facts.namespace != key.namespace
-                && facts.name.is_real()
-                && facts.name.as_str() == want
-                && facts.table.is_some()
-        }) {
-            return TechsetResolve::Foreign {
-                got: facts.namespace,
-                index,
-            };
-        }
-        TechsetResolve::Missing
+        resolve_techset(
+            key,
+            |name| techsets.iter().enumerate().find(|(_, facts)| {
+                facts.namespace == key.namespace && facts.name.is_real() && facts.name.as_str() == name
+            }),
+            |name| techsets.iter().enumerate().find(|(_, facts)| {
+                facts.namespace != key.namespace && facts.name.is_real()
+                    && facts.name.as_str() == name && facts.table.is_some()
+            }),
+        )
     }
 
     fn ref_census<'a>(names: impl Iterator<Item = &'a AssetRef>) -> AssetRefCensus {
@@ -802,5 +857,65 @@ impl MaterialDefinitions {
             .iter()
             .filter(|material| material.is_sky())
             .count()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indexed_techsets_preserve_first_real_row_and_foreign_resolution() {
+        let iw4 = crate::FamilyId::IW4;
+        let other = crate::FamilyId::new("test_other");
+        let row = |namespace, name: &str, present: bool| TechniqueSetFacts {
+            namespace,
+            name: AssetRef::decode(name),
+            zone: crate::ZoneOwner::UNKNOWN,
+            table: present.then(TechniqueTable::default),
+            has_source_techniques: false,
+            fallback_table: None,
+            world_vert_format: 0,
+        };
+        let rows = [
+            row(iw4, ",a", true),
+            row(other, "a", true),
+            row(iw4, "a", false),
+            row(iw4, "a", true),
+            row(iw4, "b", true),
+            row(other, "c", false),
+        ];
+        let lookup = TechsetLookup::new(&rows);
+        for family in [iw4, other] {
+            for name in ["a", ",a", "b", "c", "missing", ""] {
+                let key = TechsetKey::new(family, name);
+                assert_eq!(lookup.resolve(key), MaterialDefinitions::resolve_technique_set_in(&rows, key));
+            }
+        }
+        assert!(matches!(lookup.resolve(TechsetKey::new(iw4, "a")), TechsetResolve::GraphMissing { index: 2 }));
+        assert!(matches!(lookup.resolve(TechsetKey::new(other, "b")), TechsetResolve::Foreign { index: 4, .. }));
+    }
+
+    #[test]
+    fn material_draw_flags_do_not_own_technique_graphs() {
+        let graph = Arc::new(OwnedTechniqueGraph {
+            slots: vec![None; asset_iw4::size::TECHNIQUE_SLOT_COUNT],
+            rows_truncated: 0,
+            arguments_truncated: 0,
+        });
+        let table = TechniqueTable {
+            slots: 3,
+            technique0_flags: 0x20,
+            graph: Some(Arc::clone(&graph)),
+            ..Default::default()
+        };
+        let flags = MaterialTechniqueFlags::from(&table);
+        assert_eq!(flags.slots, 3);
+        assert_eq!(flags.technique0_flags, 0x20);
+        assert_eq!(Arc::strong_count(&graph), 2);
+        let mut copied = table.clone();
+        assert!(Arc::ptr_eq(copied.graph.as_ref().unwrap(), &graph));
+        Arc::make_mut(copied.graph.as_mut().unwrap()).rows_truncated = 1;
+        assert_eq!(table.graph.as_ref().unwrap().rows_truncated, 0);
     }
 }

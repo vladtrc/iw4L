@@ -295,41 +295,6 @@ pub(crate) fn stamp_destructible_death_edges(
         .collect()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct AssetGraphCensus {
-    pub tracer_materials: AssetEdgeCensus,
-    pub fx_elem_materials: AssetEdgeCensus,
-    pub fx_nested_children: AssetEdgeCensus,
-    pub fx_runner_children: AssetEdgeCensus,
-    pub weapon_tracer_type: AssetEdgeCensus,
-    pub xmodel_body_materials: AssetEdgeCensus,
-    pub xmodel_gun_materials: AssetEdgeCensus,
-    pub xmodel_fpv_materials: AssetEdgeCensus,
-    pub weapon_combat_fx: AssetEdgeCensus,
-    pub weapon_projectile_fx: AssetEdgeCensus,
-    pub weapon_hud_materials: AssetEdgeCensus,
-    pub loaded_sounds: AssetEdgeCensus,
-}
-
-impl AssetGraphCensus {
-    pub fn totals(&self) -> AssetEdgeCensus {
-        let mut totals = AssetEdgeCensus::default();
-        totals.add_from(self.tracer_materials);
-        totals.add_from(self.fx_elem_materials);
-        totals.add_from(self.fx_nested_children);
-        totals.add_from(self.fx_runner_children);
-        totals.add_from(self.weapon_tracer_type);
-        totals.add_from(self.xmodel_body_materials);
-        totals.add_from(self.xmodel_gun_materials);
-        totals.add_from(self.xmodel_fpv_materials);
-        totals.add_from(self.weapon_combat_fx);
-        totals.add_from(self.weapon_projectile_fx);
-        totals.add_from(self.weapon_hud_materials);
-        totals.add_from(self.loaded_sounds);
-        totals
-    }
-}
-
 pub struct AssetGraphLinker<'a> {
     pub materials: &'a MaterialDefinitions,
     pub tracers: &'a mut TracerCatalog,
@@ -345,7 +310,7 @@ impl AssetGraphLinker<'_> {
         sounds: Option<&mut SoundCatalog>,
         fpv: Option<&mut FpvMeshBuild>,
         projectiles: Option<&mut ProjectileMeshBuild>,
-    ) -> AssetGraphCensus {
+    ) {
         let Self {
             materials,
             tracers,
@@ -355,49 +320,26 @@ impl AssetGraphLinker<'_> {
         tracers.resolve_materials(materials);
         fx.resolve_materials(materials);
         fx.resolve_nested_edges();
-        let mut census = AssetGraphCensus {
-            tracer_materials: tracers.material_edge_census(),
-            fx_elem_materials: fx.material_edge_census(),
-            fx_nested_children: fx.nested_child_edge_census(),
-            fx_runner_children: fx.runner_child_edge_census(),
-            weapon_tracer_type: AssetEdgeCensus::default(),
-            xmodel_body_materials: AssetEdgeCensus::default(),
-            xmodel_gun_materials: AssetEdgeCensus::default(),
-            xmodel_fpv_materials: AssetEdgeCensus::default(),
-            weapon_combat_fx: AssetEdgeCensus::default(),
-            weapon_projectile_fx: AssetEdgeCensus::default(),
-            weapon_hud_materials: AssetEdgeCensus::default(),
-            loaded_sounds: AssetEdgeCensus::default(),
-        };
         if let Some(weapons) = weapons {
             weapons.resolve_combat_fx(fx, tracers);
             weapons.resolve_projectile_fx_edges(fx);
             weapons.resolve_reticle_images(materials);
-            census.weapon_tracer_type = weapons.tracer_type_census();
-            census.weapon_combat_fx = weapons.combat_fx_census();
-            census.weapon_projectile_fx = weapons.projectile_fx_edge_census();
-            census.weapon_hud_materials = weapons.hud_material_edge_census();
         }
         if let Some(bodies) = bodies {
             bodies.resolve_materials(materials);
-            census.xmodel_body_materials = bodies.material_edge_census();
         }
         if let Some(world_weapons) = world_weapons {
             world_weapons.resolve_materials(materials);
-            census.xmodel_gun_materials = world_weapons.material_edge_census();
         }
         if let Some(sounds) = sounds {
             sounds.resolve_loaded_edges();
-            census.loaded_sounds = sounds.loaded_edge_census();
         }
         if let Some(fpv) = fpv {
             fpv.resolve_materials(materials);
-            census.xmodel_fpv_materials = fpv.material_edge_census();
         }
         if let Some(projectiles) = projectiles {
             projectiles.resolve_materials(materials);
         }
-        census
     }
 }
 

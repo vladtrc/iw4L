@@ -4,7 +4,7 @@ use super::lit_draw_method::{
 use super::retained_list::{FxDrawLane, StaticDrawLane, SunShadowCasterPlan, XModelDrawLane};
 use super::spot_shadow_casters::SpotShadowCasterPlan;
 use super::tess::{smodel::SmodelGpuPlan, world::WorldDrawGpuPlan, xmodel::XModelDrawPlan};
-use crate::prepare::scene::{smodel_geom_cache::LodRampDvar, world::WorldScene};
+use crate::prepare::scene::{lod_settings::LodRampDvar, world::WorldScene};
 use frame::collections::HashMap;
 use glam::prelude::*;
 use std::sync::Arc;
@@ -17,7 +17,7 @@ use super::material_runtime::{
     RuntimeProgramPort, RuntimeProgramRegistry, SurfaceSamplerInputs,
 };
 use super::retained_list::{RetainedDrawItem, RetainedDrawKind};
-use render_frame::PackedFrontendLists;
+use render_frame::ShadowGeometryStreams;
 pub use render_frame::{
     FrameProduct, FrameProductKind, FrameProductStatus, FrameProductsSnapshot, MissingProductCause,
     ProductTarget, SpotShadowFrameSlot,
@@ -231,7 +231,7 @@ struct ProductBindPersist {
     last_refusals: Vec<render_frame::FrameMaterialRefusal>,
     last_mask: u64,
     last_has_codemesh: bool,
-    last_world_pretess_id: u64,
+    last_world_geometry_id: u64,
     last_sun_near_n: usize,
 }
 
@@ -245,7 +245,7 @@ impl ProductBindPersist {
         self.last_refusals.clone_from(&product.material_refusals);
         self.last_mask = product.code_sampler_mask;
         self.last_has_codemesh = product.has_codemesh;
-        self.last_world_pretess_id = product.world_pretess_id;
+        self.last_world_geometry_id = product.world_geometry_id;
         self.last_sun_near_n = product.sun_near_n;
         self.compacted = true;
     }
@@ -259,7 +259,7 @@ impl ProductBindPersist {
         product.code_sampler_mask = self.last_mask;
         product.material_refusals.clone_from(&self.last_refusals);
         product.has_codemesh = self.last_has_codemesh;
-        product.world_pretess_id = self.last_world_pretess_id;
+        product.world_geometry_id = self.last_world_geometry_id;
         product.sun_near_n = self.last_sun_near_n;
         true
     }
@@ -333,11 +333,8 @@ fn light_types_id(types: &[u8]) -> u64 {
     id
 }
 
-fn world_pretess_id(product: &FrameProduct) -> u64 {
-    expanded_world_pretess_id(product, &[])
-}
-
-pub(crate) fn expanded_world_pretess_id(product: &FrameProduct, run_surfs: &[u16]) -> u64 {
+// The published world_run_revision independently identifies the run member table.
+fn world_geometry_id(product: &FrameProduct) -> u64 {
     let mut id = super::list::CONTENT_ID_SEED;
     for draw in &product.ordered_draws {
         let RetainedDrawKind::World {
@@ -351,18 +348,7 @@ pub(crate) fn expanded_world_pretess_id(product: &FrameProduct, run_surfs: &[u16
         super::list::mix_content_id(&mut id, u64::from(run_off));
         super::list::mix_content_id(&mut id, draw.key);
         mix_surface_sampler_inputs(&mut id, draw.surface_samplers);
-        let members = run.max(1);
-        for offset in 0..members {
-            let member = if run <= 1 {
-                surf
-            } else {
-                match run_surfs.get(run_off as usize + usize::from(offset)) {
-                    Some(&s) => s,
-                    None => u16::MAX,
-                }
-            };
-            super::list::mix_content_id(&mut id, u64::from(member));
-        }
+
     }
     id
 }
@@ -458,7 +444,7 @@ fn apply_payload_update(product: &mut FrameProduct, persist: &mut ProductBindPer
             product.code_sampler_mask = persist.last_mask;
             product.material_refusals.clone_from(&persist.last_refusals);
             product.has_codemesh = persist.last_has_codemesh;
-            product.world_pretess_id = persist.last_world_pretess_id;
+            product.world_geometry_id = persist.last_world_geometry_id;
             product.sun_near_n = persist.last_sun_near_n;
             return true;
         }
@@ -648,7 +634,7 @@ impl ProductListWriter<'_> {
         self.product.generation_id = generation_id;
         self.product.list_digest = composition_digest;
         self.compact(policy);
-        self.product.world_pretess_id = world_pretess_id(self.product);
+        self.product.world_geometry_id = world_geometry_id(self.product);
         self.persist.remember_compacted(self.product);
         self.product.status = FrameProductStatus::Ready { tech_type, target };
     }
@@ -657,7 +643,7 @@ impl ProductListWriter<'_> {
         colour: &FrameProduct,
         inputs: &FrameAssemblyInputs,
         scene: Option<&crate::prepare::scene::world::WorldScene>,
-        gfx: Option<&render_scene::GfxScene>,
+        gfx: Option<&crate::scene::GfxScene>,
         world_run_surfs: &[u16],
         policy: ProductTechniquePolicy<'_>,
     ) {
@@ -816,7 +802,7 @@ fn commit_compacted_payload(
     product.code_sampler_mask = persist.last_mask;
     product.material_refusals.clone_from(&persist.last_refusals);
     product.has_codemesh = persist.last_has_codemesh;
-    product.world_pretess_id = persist.last_world_pretess_id;
+    product.world_geometry_id = persist.last_world_geometry_id;
     product.sun_near_n = persist.last_sun_near_n;
     product.generation_id = generation_id;
     product.list_digest = composition_digest;
@@ -843,9 +829,9 @@ pub struct FrameAssemblyInputs {
 }
 
 pub fn open_frame_products(
-    fx: &render_fx::RenderFxState,
+    fx: &crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let generation = &frontend.material_generation;
     let lighting = scene_state.model_lighting_atlas.as_ref();
@@ -995,7 +981,7 @@ pub struct SunProduct {
     product: FrameProduct,
     persist: ProductBindPersist,
     last_stamp: Option<SunPackStamp>,
-    last_packed: Option<Arc<[PackedFrontendLists; 2]>>,
+    last_packed: Option<Arc<[ShadowGeometryStreams; 2]>>,
 }
 
 impl Default for SunProduct {
@@ -1049,7 +1035,7 @@ fn try_reuse_sun_pack(
     persist: &mut ProductBindPersist,
     last_stamp: Option<SunPackStamp>,
     stamp: SunPackStamp,
-    last_packed: &Option<Arc<[PackedFrontendLists; 2]>>,
+    last_packed: &Option<Arc<[ShadowGeometryStreams; 2]>>,
     generation_id: MaterialGenerationId,
 ) -> bool {
     if last_stamp != Some(stamp) {
@@ -1077,7 +1063,7 @@ pub struct SpotProduct {
     persist: ProductBindPersist,
     last_stamp: Option<SpotFillStamp>,
     last_pack_id: Option<u64>,
-    last_packed: Vec<Arc<PackedFrontendLists>>,
+    last_packed: Vec<Arc<ShadowGeometryStreams>>,
 }
 
 impl Default for SpotProduct {
@@ -1137,8 +1123,6 @@ struct SunStaticCacheKey {
     cell_vis_world: usize,
     planes_hash: u64,
     eye: [u32; 3],
-    pretess_enabled: bool,
-    smc_revision: u64,
 }
 
 #[derive(Default)]
@@ -1162,8 +1146,6 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
     let world_plan = frontend.world_draw_gpu_plan.as_ref();
     let smodel_plan = frontend.smodel_gpu_plan.as_ref();
     let lod_ramp = &frontend.lod_ramp_dvar;
-    let smc_cache = frontend.world_static_model_cache.as_ref();
-    let pretess = &frontend.pretess_dvar;
     let smodel_lighting = frontend.world_smodel_lighting.as_ref();
     let camera_view = frame.view_from_world;
     staged.partitions = None;
@@ -1204,8 +1186,6 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
             cell_vis_world: cull.cell_vis_world,
             planes_hash,
             eye: eye_bits,
-            pretess_enabled: pretess.enabled,
-            smc_revision: smc_cache.map_or(0, |c| c.content_revision()),
         };
         if staged.cache_key == Some(cache_key)
             && let Some(cached) = staged.cached_partitions.as_ref()
@@ -1237,8 +1217,6 @@ pub(crate) fn bake_static_sun_shadow_casters_into(
         let (msb_near, msb_far) = sun_frustum_draw_msb.split_at_mut(1);
 
         let buckets = super::retained_list::SmodelBucketBakeSrc {
-            pretess_enable: pretess.enabled,
-            cache: smc_cache,
             lighting: smodel_lighting,
         };
         let mut bsp_ids = std::mem::take(&mut casters.bsp_ids);
@@ -1399,36 +1377,12 @@ fn bake_sun_shadow_casters(
     casters.xmodel_missing_key = casters
         .xmodel_missing_key
         .saturating_add(far.xmodel_missing_key);
-    casters.smodel_bucket_flush_n = casters
-        .smodel_bucket_flush_n
-        .saturating_add(far.smodel_bucket_flush_n);
-    casters.smodel_bucket_rigid_n = casters
-        .smodel_bucket_rigid_n
-        .saturating_add(far.smodel_bucket_rigid_n);
-    casters.smodel_bucket_skinned_n = casters
-        .smodel_bucket_skinned_n
-        .saturating_add(far.smodel_bucket_skinned_n);
-    casters.smodel_bucket_cached_n = casters
-        .smodel_bucket_cached_n
-        .saturating_add(far.smodel_bucket_cached_n);
-    casters.smodel_bucket_unread_n = casters
-        .smodel_bucket_unread_n
-        .saturating_add(far.smodel_bucket_unread_n);
-    casters.smodel_bucket_consume_n = casters
-        .smodel_bucket_consume_n
-        .saturating_add(far.smodel_bucket_consume_n);
-    casters.smodel_bucket_context_refused_n = casters
-        .smodel_bucket_context_refused_n
-        .saturating_add(far.smodel_bucket_context_refused_n);
     casters.cutout_plus23 = casters.cutout_plus23.saturating_add(far.cutout_plus23);
     casters.cutout_missing_key = casters
         .cutout_missing_key
         .saturating_add(far.cutout_missing_key);
     casters.cutout_empty_ib = casters.cutout_empty_ib.saturating_add(far.cutout_empty_ib);
     casters.cutout_custom0 = casters.cutout_custom0.saturating_add(far.cutout_custom0);
-    casters
-        .smodel_pretess_indices
-        .extend(far.smodel_pretess_indices);
 
     if gen_changed {
         diag::info!(
@@ -1548,12 +1502,8 @@ fn execute_sun_product(
 
         let [packed0, packed1] =
             frame::workers::compute_map(vec![&draws[..near_n], &draws[near_n..]], |draws| {
-                let packed_draws = draws
-                    .iter()
-                    .map(crate::assemble::PackDraw::from)
-                    .collect::<Vec<_>>();
-                crate::pack_sun_shadow_frontend(
-                    &packed_draws,
+                crate::build_shadow_geometry(
+                    draws,
                     world_run_surfs,
                     world_ranges,
                     world_verts,
@@ -1582,7 +1532,7 @@ fn bake_spot_shadow_casters(
     portal: &Option<render_frame::PortalView>,
     spot_receivers: &mut Vec<Option<render_frame::SpotShadowReceiver>>,
     world_scene: &Option<WorldScene>,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let inputs = frame_assembly_inputs;
     let generation = material_generation;
@@ -1708,7 +1658,7 @@ fn execute_camera_products(
     spot_shadow_map_lights: &SpotShadowMapLights,
     render_frame_products: &RenderFrameProducts,
     camera_products: &mut CameraProducts,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let _post_execute = perf::span!("post_execute", "iw4l.render");
     let inputs = frame_assembly_inputs;
@@ -2038,9 +1988,9 @@ fn dlight_list_digest(composition_digest: u64, inputs: &FrameAssemblyInputs) -> 
 }
 
 pub fn publish_frame_products(
-    _anim: &render_anim::RenderAnimState,
+    _anim: &crate::presentation_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
-    _scene_state: &render_scene::RenderSceneState,
+    _scene_state: &crate::scene::RenderSceneState,
 ) {
     let inputs = &frontend.frame_assembly_inputs;
     let material_frame = &frontend.material_frame_inputs;
@@ -2055,6 +2005,8 @@ pub fn publish_frame_products(
     frame.view_origin = material_frame.view_origin;
     frame.begin_fill();
     frame.set_world_run_surfs(world_run_surfs);
+    Arc::get_mut(&mut frame.banks[frame.write]).expect("unique write bank").camera_payload_revision =
+        [frontend.xmodel_draw_lane.payload_revision, frontend.fx_draw_lane.payload_revision];
     frame.adopt(&mut camera.colour);
     frame.adopt(&mut camera.light);
     frame.adopt(&mut camera.emissive);
@@ -2093,7 +2045,7 @@ pub fn publish_frame_products(
 /// does not depend on the sun product itself.
 pub fn execute_frame_products(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let (sun_ready, camera_sun) = std::sync::mpsc::sync_channel(1);
     frame::workers::compute_pool().in_place_scope(|scope| {

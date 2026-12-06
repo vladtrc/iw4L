@@ -349,14 +349,7 @@ impl NativeSurfaces {
         vertices: &NativeVertices,
         lightmapped: &[bool],
     ) -> (Vec<crate::WorldBatch>, Vec<(usize, u32, u32)>) {
-        let vertex_streams = crate::WorldVertexStreams {
-            positions: &vertices.positions,
-            normals: &vertices.normals,
-            tangents: &vertices.tangents,
-            colors: &vertices.colors,
-            texture_uvs: &vertices.texture_uvs,
-            lightmap_uvs: &vertices.lightmap_uvs,
-        };
+        let vertex_count = vertices.positions.len();
         let surface_streams = crate::WorldSurfaceStreams {
             index_ranges: &self.surface_index_ranges,
             materials: &self.surface_materials,
@@ -367,12 +360,12 @@ impl NativeSurfaces {
         };
         if matches!(self.policy, NativeSurfacePolicy::T5 { .. }) {
             crate::make_nonempty_material_batches(
-                vertex_streams,
+                vertex_count,
                 &self.packed_indices,
                 surface_streams,
             )
         } else {
-            crate::make_material_batches(vertex_streams, &self.packed_indices, surface_streams)
+            crate::make_material_batches(vertex_count, &self.packed_indices, surface_streams)
         }
     }
 }
@@ -415,18 +408,18 @@ pub fn assemble_draw(
         stats,
         packed_vertices: crate::WorldVertexPayload::Captured {
             family,
-            rows: vertices.packed_vertices,
+            rows: vertices.packed_vertices.into(),
         },
         vertex_layer,
         surface_first_vertex: surfaces.surface_first_vertex,
         surface_draw_fields: surfaces.surface_draw_fields,
-        positions: vertices.positions,
-        normals: vertices.normals,
-        tangents: vertices.tangents,
-        colors: vertices.colors,
-        texture_uvs: vertices.texture_uvs,
-        lightmap_uvs: vertices.lightmap_uvs,
-        packed_indices: surfaces.packed_indices,
+        positions: vertices.positions.into(),
+        normals: vertices.normals.into(),
+        tangents: vertices.tangents.into(),
+        colors: vertices.colors.into(),
+        texture_uvs: vertices.texture_uvs.into(),
+        lightmap_uvs: vertices.lightmap_uvs.into(),
+        packed_indices: surfaces.packed_indices.into(),
         surface_index_ranges: surfaces.surface_index_ranges,
         surface_batch_ranges,
         surface_lightmapped,
@@ -481,7 +474,7 @@ pub fn read_hull_axis(
 }
 
 pub fn append_portal_vertices(
-    out: &mut Vec<[f32; 3]>,
+    out: &mut asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
     count: usize,
     read: impl Fn(usize, usize) -> Result<f32, WorldMeshError>,
 ) -> Result<(), WorldMeshError> {
@@ -595,29 +588,6 @@ pub fn lightmap_texture(
     image
 }
 
-pub fn secondary_lightmap_textures(
-    width: u16,
-    height: u16,
-    ambient: Vec<u8>,
-    directional: Vec<u8>,
-) -> (
-    asset_material::TextureData,
-    asset_material::TextureData,
-    asset_material::TextureData,
-) {
-    let mut combined = Vec::with_capacity(ambient.len() + directional.len());
-    combined.extend_from_slice(&ambient);
-    combined.extend_from_slice(&directional);
-    let width = u32::from(width);
-    let height = u32::from(height);
-    let format = wgpu_types::TextureFormat::Rgba8Unorm;
-    (
-        lightmap_texture(width, height, format, combined),
-        lightmap_texture(width, height / 2, format, ambient),
-        lightmap_texture(width, height / 2, format, directional),
-    )
-}
-
 pub fn lightmap_sizes(
     primary_width: u16,
     primary_height: u16,
@@ -710,10 +680,10 @@ pub fn capture_light_grid<'a>(
         color_count: grid.color_count as u32,
         has_light_regions: grid.has_light_regions,
         sun_primary_light_index: grid.sun_primary_light_index,
-        row_data_start,
-        raw_row_data,
-        entries,
-        colors,
+        row_data_start: row_data_start.into(),
+        raw_row_data: raw_row_data.into(),
+        entries: entries.into(),
+        colors: colors.into(),
         codec,
     })
 }

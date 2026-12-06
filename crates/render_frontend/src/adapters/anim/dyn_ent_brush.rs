@@ -7,17 +7,15 @@ use dpvs_iw4::{
     scene_ent_cell_row, scene_ent_cell_row_second_pass, scene_ent_cell_walk_bits,
     scene_ent_inner_planes, write_dyn_brush_vis,
 };
-use render_frontend::{
-    CellFrustumWorkerCmd, DpvsEntWorkerCmd, SCENE_INDEX_EMPTY, WORKER_CMD_CELL_DYN_BRUSH,
-    WORKER_CMD_CELL_SCENE_ENT, WORKER_CMD_DPVS_ENT, WorkerCmdBusyInput, scene_info_entnum,
-};
+use render_frontend::{SCENE_INDEX_EMPTY, scene_info_entnum};
+use crate::prepare::scene::cell_frustum_cmds::{PendingDobj, CELL_VISIT_FIRST, CELL_VISIT_FRUSTUM};
 
 use crate::adapters::anim::dyn_ent::{
     DynEntBrushPrimaryLightVis, DynEntCellBits, ensure_primary_light_words,
     relink_dyn_ent_primary_lights,
 };
 use crate::prepare::scene::cull::{
-    append_bmodel_colour_span, draw_item_rebinds, refresh_draw_items_id,
+    append_bmodel_colour_span, refresh_draw_items_id,
 };
 
 #[derive(Clone, Debug, Default)]
@@ -53,7 +51,7 @@ impl SceneEntCellBits {
 }
 
 pub(crate) fn run_link_dyn_ent_brush_cells(
-    scene: &render_scene::RenderSceneState,
+    scene: &crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     link_dyn_ent_brush_cells(scene, frontend);
@@ -64,14 +62,14 @@ pub(crate) fn run_size_scene_ent_cell_bits(frontend: &mut crate::RenderFrontendS
 }
 
 pub(crate) fn run_exec_cell_dyn_brush_cmds(
-    scene: &render_scene::RenderSceneState,
+    scene: &crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     exec_cell_dyn_brush_cmds(scene, frontend);
 }
 
 pub(crate) fn run_scene_ent_visibility(
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     link_scene_ents(scene, frontend);
@@ -80,7 +78,7 @@ pub(crate) fn run_scene_ent_visibility(
 }
 
 fn link_dyn_ent_brush_cells(
-    render_scene: &render_scene::RenderSceneState,
+    render_scene: &crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let atpoint = &render_scene.dyn_atpoint_lookup;
@@ -151,21 +149,21 @@ fn link_dyn_ent_brush_cells(
 }
 
 pub(crate) fn exec_cell_dyn_brush_cmds(
-    render_scene: &render_scene::RenderSceneState,
+    render_scene: &crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let published = &render_scene.published_cell_vis;
     let native_cells = &render_scene.world_dpvs_cells;
     let gfx = &render_scene.host_gfx_scene;
     let membership = &frontend.dyn_ent_brush_cell_bits;
-    let worker_cmds = &mut frontend.frontend_worker_cmds;
-    let stats = &mut frontend.dpvs_frame_stats;
+    let visits = &mut frontend.cell_visits;
+    let stats = &mut frontend.dpvs_frame_visibility;
     let scene = &mut frontend.world_scene;
-    let planes: Vec<[f32; 4]> = stats.frustum_planes.clone();
-    let brushes: Vec<_> = scene
+    let planes = stats.frustum_planes.as_slice();
+    let brushes = scene
         .as_ref()
-        .map(|s| s.dyn_ent_brushes.clone())
-        .unwrap_or(Vec::new());
+        .map(|s| s.dyn_ent_brushes.as_slice())
+        .unwrap_or_default();
     let bits = &membership.membership;
     let vis_len = brushes
         .iter()
@@ -173,32 +171,25 @@ pub(crate) fn exec_cell_dyn_brush_cmds(
         .max()
         .unwrap_or(0);
     let mut vis = vec![0u8; vis_len];
-    let _ = worker_cmds.queues.wait_of_type(
-        WORKER_CMD_CELL_DYN_BRUSH,
-        WorkerCmdBusyInput::default(),
-        |data| {
-            let Some(cmd) = CellFrustumWorkerCmd::from_bytes(data) else {
-                return;
+    visits.cells.iter().for_each(|cmd| {
+        if !bits.is_ready() {
+            return;
+        }
+        let cell = cmd.cell as usize;
+        for brush in brushes {
+            let id = u32::from(brush.index);
+            if !dyn_ent_in_cell(&bits.bits, bits.word_count, cell, id) {
+                continue;
+            }
+            let Some(bounds) = brush.bounds else {
+                continue;
             };
-            if !bits.is_ready() {
-                return;
-            }
-            let cell = cmd.cell as usize;
-            for brush in &brushes {
-                let id = u32::from(brush.index);
-                if !dyn_ent_in_cell(&bits.bits, bits.word_count, cell, id) {
-                    continue;
-                }
-                let Some(bounds) = brush.bounds else {
-                    continue;
-                };
-                let Some(slot) = vis.get_mut(usize::from(brush.index)) else {
-                    continue;
-                };
-                let _ = write_dyn_brush_vis(slot, bounds, &planes);
-            }
-        },
-    );
+            let Some(slot) = vis.get_mut(usize::from(brush.index)) else {
+                continue;
+            };
+            let _ = write_dyn_brush_vis(slot, bounds, planes);
+        }
+    });
     let Some(scene) = scene.as_mut() else {
         return;
     };
@@ -288,11 +279,6 @@ pub(crate) fn exec_cell_dyn_brush_cmds(
         return;
     };
     let mut already = HashSet::default();
-    for item in &cull.draws.items {
-        for offset in 0..item.run {
-            already.insert(item.surf.saturating_add(offset));
-        }
-    }
     let mut added = 0u32;
     for brush_model in admitted {
         if brush_model == 0 {
@@ -316,14 +302,12 @@ pub(crate) fn exec_cell_dyn_brush_cmds(
         return;
     }
     refresh_draw_items_id(cull);
-    stats.keys = cull.draws.items.len() as u32;
-    stats.rebinds = draw_item_rebinds(&cull.draws.items);
 }
 
 fn brush_view_admission(
     owners: &std::collections::BTreeMap<u16, (usize, Bounds)>,
-    published: &render_scene::PublishedCellVis,
-    native: &render_scene::WorldDpvsCells,
+    published: &crate::scene::PublishedCellVis,
+    native: &crate::scene::WorldDpvsCells,
 ) -> (Vec<u16>, Vec<(usize, Vec<u16>)>) {
     let mut union = std::collections::BTreeSet::new();
     let mut views = Vec::new();
@@ -396,7 +380,7 @@ impl SceneEntCellCache {
 }
 
 fn link_scene_ents(
-    render_scene: &render_scene::RenderSceneState,
+    render_scene: &crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let gfx = &render_scene.host_gfx_scene;
@@ -523,20 +507,20 @@ fn skin_scene_ent_and_mark(
 }
 
 pub(crate) fn exec_cell_scene_ent_cmds(
-    render_scene: &mut render_scene::RenderSceneState,
+    render_scene: &mut crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let bits = &frontend.scene_ent_cell_bits;
     let world = frontend.world_scene.as_ref();
-    let stats = &frontend.dpvs_frame_stats;
-    let worker_cmds = &mut frontend.frontend_worker_cmds;
+    let stats = &frontend.dpvs_frame_visibility;
+    let visits = &mut frontend.cell_visits;
 
-    let _ = worker_cmds.queues.reset_type(WORKER_CMD_DPVS_ENT);
+    visits.pending.clear();
     let ready = bits.is_ready();
     render_scene.host_gfx_scene.scene.scene_ent_walked = false;
     let cell_count = bits.cell_count;
-    let planes: Vec<[f32; 4]> = stats.frustum_planes.clone();
-    let mut pending: Vec<DpvsEntWorkerCmd> = Vec::new();
+    let planes = stats.frustum_planes.as_slice();
+    let pending = &mut visits.pending;
     let cull = world.and_then(|w| w.cull.as_ref());
     let dpvs = cull.map(|cull| DpvsPlanes {
         planes: &cull.dpvs.planes,
@@ -546,84 +530,76 @@ pub(crate) fn exec_cell_scene_ent_cmds(
     let inputs = &mut render_scene.scene_ent_skin_inputs;
     let cache = &mut render_scene.scene_ent_surface_cache;
     let scene = &mut render_scene.host_gfx_scene.scene;
-    let _ = worker_cmds.queues.wait_of_type(
-        WORKER_CMD_CELL_SCENE_ENT,
-        WorkerCmdBusyInput::default(),
-        |data| {
-            if !ready {
-                return;
-            }
-            let Some(cmd) = CellFrustumWorkerCmd::from_bytes(data) else {
-                return;
-            };
-            let cell = cmd.cell as usize;
-            if cell >= cell_count {
-                return;
-            }
-            let row0 = scene_ent_cell_row(&bits.bits, cell);
-            let row1 = scene_ent_cell_row_second_pass(&bits.bits, cell_count, cell);
+    visits.cells.iter().for_each(|cmd| {
+        if !ready {
+            return;
+        }
+        let cell = cmd.cell as usize;
+        if cell >= cell_count {
+            return;
+        }
+        let row0 = scene_ent_cell_row(&bits.bits, cell);
+        let row1 = scene_ent_cell_row_second_pass(&bits.bits, cell_count, cell);
 
-            scene.scene_ent_walked = true;
-            let bit_count = scene_ent_cell_walk_bits(GFX_CFG_ENT_COUNT);
-            let cell_planes: Vec<[f32; 4]> = match cmd.visit {
-                render_frontend::CELL_VISIT_FRUSTUM => None,
-                render_frontend::CELL_VISIT_FIRST => stats
-                    .cell_clips
-                    .get(cell)
-                    .filter(|c| c.plane_count > 0)
-                    .map(|c| c.as_slice().to_vec()),
-                visit => stats
-                    .cell_clip_visits
-                    .get(visit as usize - 1)
-                    .filter(|(visited, c)| *visited as usize == cell && c.plane_count > 0)
-                    .map(|(_, c)| c.as_slice().to_vec()),
-            }
-            .unwrap_or_else(|| planes.clone());
-            let sphere_planes =
-                scene_ent_inner_planes(&cell_planes, cmd.plane_begin, cmd.plane_count);
-            for (second_pass, row) in [(false, row0), (true, row1)] {
-                for entnum in msb_iter(row, bit_count) {
-                    let id = entnum as u32;
+        scene.scene_ent_walked = true;
+        let bit_count = scene_ent_cell_walk_bits(GFX_CFG_ENT_COUNT);
+        let cell_planes = match cmd.visit {
+            CELL_VISIT_FRUSTUM => None,
+            CELL_VISIT_FIRST => stats
+                .cell_clips
+                .get(cell)
+                .filter(|c| c.plane_count > 0)
+                .map(|c| c.as_slice()),
+            visit => stats
+                .cell_clip_visits
+                .get(visit as usize - 1)
+                .filter(|(visited, c)| *visited as usize == cell && c.plane_count > 0)
+                .map(|(_, c)| c.as_slice()),
+        }
+        .unwrap_or(planes);
+        let sphere_planes =
+            scene_ent_inner_planes(cell_planes, cmd.plane_begin, cmd.plane_count);
+        for (second_pass, row) in [(false, row0), (true, row1)] {
+            for entnum in msb_iter(row, bit_count) {
+                let id = entnum as u32;
 
-                    if scene.scene_ent_visible(id) {
+                if scene.scene_ent_visible(id) {
+                    continue;
+                }
+                let dobj_slot = scene
+                    .scene_dobj_index
+                    .get(entnum)
+                    .copied()
+                    .filter(|slot| *slot != SCENE_INDEX_EMPTY);
+                if second_pass {
+                    let Some(bounds) = bits.ent_info.get(entnum).copied().flatten() else {
+                        continue;
+                    };
+                    if dpvs_iw4::scene_ent_frustum_hides(bounds, sphere_planes) {
                         continue;
                     }
-                    let dobj_slot = scene
-                        .scene_dobj_index
-                        .get(entnum)
-                        .copied()
-                        .filter(|slot| *slot != SCENE_INDEX_EMPTY);
-                    if second_pass {
-                        let Some(bounds) = bits.ent_info.get(entnum).copied().flatten() else {
-                            continue;
-                        };
-                        if dpvs_iw4::scene_ent_frustum_hides(bounds, sphere_planes) {
-                            continue;
-                        }
-                        scene.mark_scene_ent_visible(id);
+                    scene.mark_scene_ent_visible(id);
+                    continue;
+                } else if let Some(slot) = dobj_slot {
+                    let Some(dobj) = scene.scene_dobjs.get(usize::from(slot)) else {
                         continue;
-                    } else if let Some(slot) = dobj_slot {
-                        let Some(dobj) = scene.scene_dobjs.get(usize::from(slot)) else {
-                            continue;
-                        };
-                        let (Some(radius), Some(bounds)) = (dobj.radius, dobj.posed_bounds) else {
-                            pending.push(DpvsEntWorkerCmd {
-                                scene_dobj: u32::from(slot),
-                                plane_count: u16::from(cmd.plane_count),
-                                cell: u16::try_from(cmd.cell).unwrap_or(u16::MAX),
-                            });
+                    };
+                    let (Some(radius), Some(bounds)) = (dobj.radius, dobj.posed_bounds) else {
+                        pending.push(PendingDobj {
+                            scene_dobj: u32::from(slot),
+                            cell: u16::try_from(cmd.cell).unwrap_or(u16::MAX),
+                        });
                             continue;
                         };
                         if dpvs_iw4::scene_ent_sphere_hides(dobj.origin, radius, sphere_planes) {
                             continue;
                         }
-                        if dpvs_iw4::scene_ent_frustum_hides(bounds, &cell_planes) {
+                        if dpvs_iw4::scene_ent_frustum_hides(bounds, cell_planes) {
                             continue;
                         }
                         if dpvs_iw4::scene_ent_needs_bound_worker(dobj.cull_gate) {
-                            pending.push(DpvsEntWorkerCmd {
+                            pending.push(PendingDobj {
                                 scene_dobj: u32::from(slot),
-                                plane_count: u16::from(cmd.plane_count),
                                 cell: u16::try_from(cmd.cell).unwrap_or(u16::MAX),
                             });
                             continue;
@@ -659,24 +635,20 @@ pub(crate) fn exec_cell_scene_ent_cmds(
                     scene.mark_scene_ent_visible(id);
                 }
             }
-        },
-    );
-    for cmd in &pending {
-        let _ = worker_cmds.queues.add(WORKER_CMD_DPVS_ENT, &cmd.to_bytes());
-    }
+        });
 }
 
 fn drain_dpvs_ent_cmds(
-    render_scene: &mut render_scene::RenderSceneState,
+    render_scene: &mut crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
-    let worker_cmds = &mut frontend.frontend_worker_cmds;
+    let visits = &mut frontend.cell_visits;
     let world = frontend.world_scene.as_ref();
-    let stats = &frontend.dpvs_frame_stats;
+    let stats = &frontend.dpvs_frame_visibility;
     let prepared = &render_scene.prepared_scene_view;
     let last_atlas_world = &mut frontend.drain_dpvs_last_atlas_world;
 
-    let planes: Vec<[f32; 4]> = stats.frustum_planes.clone();
+    let planes = stats.frustum_planes.as_slice();
     let cull = world.and_then(|w| w.cull.as_ref());
     let dpvs = cull.map(|cull| DpvsPlanes {
         planes: &cull.dpvs.planes,
@@ -686,40 +658,33 @@ fn drain_dpvs_ent_cmds(
     let inputs = &mut render_scene.scene_ent_skin_inputs;
     let cache = &mut render_scene.scene_ent_surface_cache;
     let scene = &mut render_scene.host_gfx_scene.scene;
-    let _ = worker_cmds.queues.wait_of_type(
-        WORKER_CMD_DPVS_ENT,
-        WorkerCmdBusyInput::default(),
-        |data| {
-            let Some(cmd) = DpvsEntWorkerCmd::from_bytes(data) else {
-                return;
-            };
-            let Some(dobj) = scene.scene_dobjs.get_mut(cmd.scene_dobj as usize) else {
-                return;
-            };
-            if dpvs_iw4::scene_dobj_gate_begin(&mut dobj.cull_gate) {
-                if dobj.posed_bounds.is_none() {
-                    dobj.cull_gate = dpvs_iw4::SCENE_DOBJ_GATE_FAILED;
-                    return;
-                }
-                dobj.cull_gate = dpvs_iw4::SCENE_DOBJ_GATE_BOUNDED;
-            } else if dobj.cull_gate != dpvs_iw4::SCENE_DOBJ_GATE_BOUNDED {
+    visits.pending.drain(..).for_each(|cmd| {
+        let Some(dobj) = scene.scene_dobjs.get_mut(cmd.scene_dobj as usize) else {
+            return;
+        };
+        if dpvs_iw4::scene_dobj_gate_begin(&mut dobj.cull_gate) {
+            if dobj.posed_bounds.is_none() {
+                dobj.cull_gate = dpvs_iw4::SCENE_DOBJ_GATE_FAILED;
                 return;
             }
-            let Some(bounds) = dobj.posed_bounds else {
-                return;
-            };
-            let entnum = scene_info_entnum(dobj.info);
-            if scene.scene_ent_visible(entnum) || dpvs_iw4::scene_ent_frustum_hides(bounds, &planes)
-            {
-                return;
-            }
+            dobj.cull_gate = dpvs_iw4::SCENE_DOBJ_GATE_BOUNDED;
+        } else if dobj.cull_gate != dpvs_iw4::SCENE_DOBJ_GATE_BOUNDED {
+            return;
+        }
+        let Some(bounds) = dobj.posed_bounds else {
+            return;
+        };
+        let entnum = scene_info_entnum(dobj.info);
+        if scene.scene_ent_visible(entnum) || dpvs_iw4::scene_ent_frustum_hides(bounds, planes)
+        {
+            return;
+        }
 
-            if !reaches_cell(dpvs.as_ref(), bounds, usize::from(cmd.cell)) {
-                return;
-            }
-            skin_scene_ent_and_mark(scene, inputs, cache, entnum);
-        },
-    );
+        if !reaches_cell(dpvs.as_ref(), bounds, usize::from(cmd.cell)) {
+            return;
+        }
+        skin_scene_ent_and_mark(scene, inputs, cache, entnum);
+    });
     // The retail cell bitsets above belong to world 0. Other atlas worlds
     // need their own view admission, not a test against Terminal's cells.
     if let Some(world) = world

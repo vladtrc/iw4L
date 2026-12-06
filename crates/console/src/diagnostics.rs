@@ -91,7 +91,7 @@ pub(crate) fn run_diagnostics_mirror(
     frame: &mut FrameState,
     net: &net::NetState,
     audio: &audio::AudioState,
-    anim: &mut render_anim::RenderAnimState,
+    anim: &mut render_frontend::presentation_anim::RenderAnimState,
     render: &render::RenderState,
     session: &mut session::SessionState,
     replay: &mut replay::ReplayState,

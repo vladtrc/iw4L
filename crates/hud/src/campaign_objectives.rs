@@ -28,7 +28,7 @@ pub(crate) struct Notices(Vec<Notice>);
 
 pub(crate) fn run_update(
     frame: &mut frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,
@@ -221,7 +221,7 @@ fn update(
 }
 
 fn update_markers(
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

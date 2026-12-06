@@ -5,12 +5,12 @@ use frame::FrameState;
 use render_frontend::RenderFrontendState;
 use render_frontend::assemble::drawsurf::tess::smodel::SmodelGpuPlan;
 use render_frontend::assemble::drawsurf::tess::world::WorldDrawGpuPlan;
-use render_fx::RenderFxState;
+use render_frontend::presentation_fx::RenderFxState;
 use render_gpu::{
     ExtractedRenderFrameProducts, ExtractedRuntimeImageHandles, InstalledRenderWorld,
     PublishedRenderFrame, SamplerTable,
 };
-use render_scene::RenderSceneState;
+use render_frontend::scene::RenderSceneState;
 
 use crate::RenderState;
 
@@ -110,8 +110,6 @@ fn seal_render_frame(
     let skin_failure = &scene.skin_failure;
     let world = frontend.world_draw_gpu_plan.as_ref();
     let smodel = frontend.smodel_gpu_plan.as_ref();
-    let smc = frontend.world_static_model_cache.as_ref();
-    let retained = &frontend.static_draw_lane;
     let world_products = frame.world_products.unwrap_or(frame::WorldProducts(None));
     let xmodel = &frontend.xmodel_draw_plan;
     let fx = &fx_state.code_mesh_plan;
@@ -152,9 +150,9 @@ fn seal_render_frame(
             .iter()
             .map(|port| render_gpu::AdmittedExactPort {
                 id: port.id(),
-                abi: port.abi().clone(),
+                abi: port.shared_abi(),
                 module: port.shared_module(),
-                layout: port.wgpu_layout().clone(),
+                layout: port.shared_layout(),
                 lowering: port.lowering_recipe(),
                 uber_class: port.uber_class(),
             })
@@ -178,16 +176,14 @@ fn seal_render_frame(
                 smodel_index_count: smodel_i,
             })
     };
-    let smc_revision = smc.as_ref().map(|cache| cache.content_revision());
-    let skip_smc_maps = skip_world_smodel && existing_world.smc_revision == smc_revision;
     let static_geometry = if skip_world_smodel {
         existing_world.static_geometry.clone()
     } else {
         let empty_static = || {
             (
+                Default::default(),
                 Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
+                Default::default(),
                 Arc::new(Vec::new()),
                 None,
             )
@@ -201,9 +197,9 @@ fn seal_render_frame(
         ) = match world.as_ref() {
             Some(plan) => match plan.exact_packed_vertices() {
                 Ok(_) => {
-                    let verts = take_published(plan.vertex_share.as_ref());
+                    let verts = plan.vertex_share.clone().unwrap_or_default();
                     let layer = take_published(plan.layer_share.as_ref());
-                    let inds = take_published(plan.index_share.as_ref());
+                    let inds = plan.index_share.clone().unwrap_or_default();
                     let ranges = take_published(plan.range_share.as_ref());
                     (verts, layer, inds, ranges, None)
                 }
@@ -221,7 +217,6 @@ fn seal_render_frame(
                 Arc::new(Vec::new()),
                 None,
                 Arc::new(Vec::new()),
-                Arc::new(Vec::new()),
             )
         };
         let (
@@ -229,7 +224,6 @@ fn seal_render_frame(
             smodel_indices,
             smodel_surface_ranges,
             smodel_vertex_refusal,
-            smodel_cached_vertices,
             smodel_surface_verts,
         ) = match smodel.as_ref() {
             Some(plan) => match plan.exact_packed_vertices() {
@@ -237,13 +231,12 @@ fn seal_render_frame(
                     let verts = take_published(plan.packed_share.as_ref());
                     let inds = take_published(plan.index_share.as_ref());
                     let ranges = take_published(plan.range_share.as_ref());
-                    let cached = take_published(plan.cached_share.as_ref());
                     let vert_ranges = take_published(plan.vert_range_share.as_ref());
-                    (verts, inds, ranges, None, cached, vert_ranges)
+                    (verts, inds, ranges, None, vert_ranges)
                 }
                 Err(cause) => {
-                    let (empty_v, empty_i, empty_r, _, empty_c, empty_vr) = empty_smodel();
-                    (empty_v, empty_i, empty_r, Some(cause), empty_c, empty_vr)
+                    let (empty_v, empty_i, empty_r, _, empty_vr) = empty_smodel();
+                    (empty_v, empty_i, empty_r, Some(cause), empty_vr)
                 }
             },
             None => empty_smodel(),
@@ -278,23 +271,10 @@ fn seal_render_frame(
             smodel_indices,
             smodel_surface_ranges,
             smodel_vertex_refusal,
-            smodel_cached_vertices,
             smodel_surface_verts,
             smodel_vertex_lighting,
         })
     };
-    let mut smc_vb_patches = Vec::new();
-    let mut smc_ib_patches = Vec::new();
-    let mut smc_index_baked = Vec::new();
-    let smodel_pretess_indices = Arc::clone(retained.smodel_pretess_indices());
-    let smodel_index_layout_revision = retained.smodel_index_layout_revision();
-    if let Some(cache) = smc.as_ref() {
-        smc_vb_patches = cache.vb_patches().to_vec();
-        smc_ib_patches = cache.ib_patches().to_vec();
-        if !skip_smc_maps {
-            smc_index_baked = cache.baked_cache_indices();
-        }
-    }
     let (xmodel_vertices, xmodel_indices, xmodel_surface_ranges, xmodel_vertex_refusal) =
         match xmodel.exact_packed_vertices() {
             Ok(_) => {
@@ -384,32 +364,14 @@ fn seal_render_frame(
         catalog: Some(Arc::clone(&runtime.catalog)),
         prepared: Some(Arc::clone(&runtime.prepared)),
         world_products,
-        smc_revision,
         ports: if skip_ports {
             existing_world.ports.clone()
         } else {
             Arc::new(ports)
         },
         static_geometry,
-        smc_index_baked: if skip_smc_maps {
-            existing_world.smc_index_baked.clone()
-        } else {
-            Arc::new(smc_index_baked)
-        },
-        smodel_pretess_indices,
-        smodel_index_layout_revision,
         sampler_table: samplers.cloned(),
         image_handles,
-        sorted_material_names: if skip_ports {
-            existing_world.sorted_material_names.clone()
-        } else {
-            Arc::new(render_gpu::dump_sorted_material_names(&runtime.catalog))
-        },
-        shader_program_names: if skip_ports {
-            existing_world.shader_program_names.clone()
-        } else {
-            Arc::new(render_gpu::dump_shader_program_names(&runtime.catalog))
-        },
         sun_effects: sun_def,
     };
     let next_frame = render_gpu::RenderFrameData {
@@ -424,8 +386,6 @@ fn seal_render_frame(
         pipeline_world_materials: spawn_job.pipeline_world_materials.clone(),
         pipeline_smodel_materials: spawn_job.pipeline_smodel_materials.clone(),
         pipeline_demand_revision: spawn_job.pipeline_demand_revision,
-        smc_vb_patches,
-        smc_ib_patches,
         xmodel_vertices,
         xmodel_indices,
         xmodel_surface_ranges,
@@ -515,9 +475,9 @@ pub fn extract_postfx(
                     catalog: std::sync::Arc::clone(&runtime.as_ref().expect("film owner").catalog),
                     port: render_gpu::AdmittedExactPort {
                         id: film.port.id(),
-                        abi: film.port.abi().clone(),
+                        abi: film.port.shared_abi(),
                         module: film.port.shared_module(),
-                        layout: film.port.wgpu_layout().clone(),
+                        layout: film.port.shared_layout(),
                         lowering: film.port.lowering_recipe(),
                         uber_class: None,
                     },
@@ -537,9 +497,9 @@ pub fn extract_postfx(
                 catalog: std::sync::Arc::clone(&runtime.as_ref().expect("blood owner").catalog),
                 port: render_gpu::AdmittedExactPort {
                     id: blood.film.port.id(),
-                    abi: blood.film.port.abi().clone(),
+                    abi: blood.film.port.shared_abi(),
                     module: blood.film.port.shared_module(),
-                    layout: blood.film.port.wgpu_layout().clone(),
+                    layout: blood.film.port.shared_layout(),
                     lowering: blood.film.port.lowering_recipe(),
                     uber_class: None,
                 },

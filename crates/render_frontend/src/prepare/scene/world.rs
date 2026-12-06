@@ -1,12 +1,12 @@
 use frame::pose::LocalPose;
 
 use dpvs_iw4::{
-    AabbNodeView, Bounds, CPlane, CellPortalGraph, PortalView, SurfRange, bounds_from_origin_axis,
+    Bounds, CellPortalGraph, PortalView, bounds_from_origin_axis,
     cell_caster_matrix_words, generate_shadow_map_caster_cells,
 };
 use glam::prelude::*;
 
-pub use render_scene::WorldCameraPose;
+pub use crate::scene::WorldCameraPose;
 
 #[derive(Clone, Copy, Debug)]
 pub struct MapDirPrimaryLight {
@@ -22,73 +22,7 @@ pub struct MapDirPrimaryLight {
 pub use asset_material::MaterialLightOverrides;
 pub use render_frame::LightAttenuationBind;
 
-#[derive(Clone, Debug)]
-pub struct WorldPortal {
-    pub plane: [f32; 4],
-    pub neighbor: u16,
-    pub vert_start: usize,
-    pub vert_count: usize,
-
-    pub hull_axis: Option<[[f32; 3]; 2]>,
-}
-
-#[derive(Clone, Debug)]
-pub struct WorldDpvs {
-    pub generated_surfaces: Vec<asset_world::GeneratedSurfaceCells>,
-    pub planes: Vec<CPlane>,
-    pub nodes: Vec<u16>,
-    pub cell_count: usize,
-    pub cell_roots: Vec<SurfRange>,
-    pub aabb_trees: Vec<Vec<AabbNodeView>>,
-
-    pub aabb_smodel_indices: Vec<Vec<u16>>,
-
-    pub sorted_surf_index: Vec<u16>,
-
-    pub static_surface_count: usize,
-
-    pub static_surface_count_no_decal: usize,
-
-    pub surface_bounds: Vec<Bounds>,
-
-    pub smodel_bounds: Vec<Bounds>,
-    pub portal_verts: Vec<[f32; 3]>,
-    pub portals_per_cell: Vec<Vec<WorldPortal>>,
-
-    pub cell_reflection_probes: Vec<Vec<u8>>,
-
-    pub sky_start_surfs: Vec<u32>,
-
-    pub cell_caster_bits: Vec<u32>,
-    pub lit_opaque_begin: u32,
-    pub lit_opaque_end: u32,
-    pub camera_ranges: asset_world::CameraSurfRanges,
-    pub emissive_surfs_begin: u32,
-
-    pub emissive_surfs_end: u32,
-}
-
-impl dpvs_iw4::PortalGraph for WorldDpvs {
-    fn cell_count(&self) -> usize {
-        self.cell_count
-    }
-
-    fn cell_portals(&self, cell: usize) -> impl Iterator<Item = dpvs_iw4::PortalView<'_>> {
-        self.portals_per_cell
-            .get(cell)
-            .into_iter()
-            .flatten()
-            .map(|p| dpvs_iw4::PortalView {
-                plane: p.plane,
-                neighbor: p.neighbor,
-                vertices: self
-                    .portal_verts
-                    .get(p.vert_start..p.vert_start + p.vert_count)
-                    .unwrap_or(&[]),
-                hull_axis: p.hull_axis,
-            })
-    }
-}
+pub use asset_world::DpvsWorldData as WorldDpvs;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct WorldDrawItem {
@@ -111,14 +45,16 @@ pub struct WorldDrawItems {
     pub items: Vec<WorldDrawItem>,
     pub(crate) bsp_run_scratch: Vec<dpvs_iw4::BspDrawSurfRun<asset_world::CameraRangeKind>>,
     pub(crate) content_id: u64,
+    pub(crate) static_len: usize,
+    pub(crate) static_id: u64,
+    pub(crate) static_surfaces: Vec<bool>,
     pub(crate) g0_surfs: Vec<u16>,
 }
 
 #[derive(Debug)]
 pub struct WorldCull {
-    pub packed_indices: Vec<u32>,
-
-    pub surface_index_ranges: Vec<(u32, u32)>,
+    pub packed_indices: asset_transport::cooked_bundle::CookedRows<u32>,
+    pub surface_index_ranges: std::sync::Arc<Vec<(u32, u32)>>,
 
     pub surface_draw_fields: Vec<asset_world::SurfaceDrawFields>,
     pub surface_batch_ranges: Vec<(usize, u32, u32)>,
@@ -145,11 +81,11 @@ pub struct WorldCull {
     pub dpvs: WorldDpvs,
 
     pub batch_count: u32,
-    pub batch_lightmapped: Vec<bool>,
 
     pub surface_vis: Vec<u8>,
 
     pub draws: WorldDrawItems,
+    pub(crate) static_visibility_hold: Option<super::cull::StaticVisibilityHold>,
 
     pub static_model_present: Vec<bool>,
     pub static_model_cull_dists: Vec<u16>,
@@ -283,7 +219,7 @@ pub struct WorldScene {
     pub(crate) portal_view: Option<render_frame::PortalView>,
     pub(crate) portal_surfaces: std::sync::Arc<[render_frame::PortalSurfaces]>,
 
-    pub model_lighting_image: Option<render_scene::TextureHandle>,
+    pub model_lighting_image: Option<crate::scene::TextureHandle>,
     pub model_lighting_dims: Option<lighting_iw4::ModelLightingAtlasDims>,
 
     pub center: Vec3,
@@ -305,14 +241,14 @@ pub struct WorldScene {
     pub retained_vertex_layer: Vec<u8>,
     pub surface_first_vertex: Vec<u32>,
 
-    pub retained_positions: Vec<[f32; 3]>,
+    pub retained_positions: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
 
-    pub retained_normals: Vec<[f32; 3]>,
-    pub retained_tangents: Vec<[f32; 4]>,
-    pub retained_colors: Vec<[f32; 4]>,
-    pub retained_texture_uvs: Vec<[f32; 2]>,
+    pub retained_normals: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub retained_tangents: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub retained_colors: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub retained_texture_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
 
-    pub retained_lightmap_uvs: Vec<[f32; 2]>,
+    pub retained_lightmap_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
 
     pub exp_fog: Option<asset_world::ExpFog>,
     pub t6_vision: Option<asset_world::T6Vision>,
@@ -409,13 +345,13 @@ pub struct WorldDrawGeometry {
     pub surface_first_vertex: Vec<u32>,
     pub surface_draw_fields: Vec<asset_world::SurfaceDrawFields>,
 
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub tangents: Vec<[f32; 4]>,
-    pub colors: Vec<[f32; 4]>,
-    pub texture_uvs: Vec<[f32; 2]>,
-    pub lightmap_uvs: Vec<[f32; 2]>,
-    pub packed_indices: Vec<u32>,
+    pub positions: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub normals: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub tangents: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub colors: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub texture_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
+    pub lightmap_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
+    pub packed_indices: asset_transport::cooked_bundle::CookedRows<u32>,
 
     pub surface_index_ranges: Vec<(u32, u32)>,
     pub surface_batch_ranges: Vec<(usize, u32, u32)>,
@@ -511,7 +447,7 @@ pub struct SmodelMarkSurface {
     pub collision: asset_world::XSurfaceCollisionPayload,
 }
 
-pub use render_scene::{WorldDynEntInstance, WorldScriptModelInstance};
+pub use crate::scene::{WorldDynEntInstance, WorldScriptModelInstance};
 
 #[derive(Clone, Copy, Debug)]
 pub struct WorldDynEntBrush {
@@ -639,21 +575,11 @@ pub(crate) fn posed_brush_bounds(
 
 #[derive(Debug)]
 pub struct WorldBatchGeometry {
-    pub mesh: asset_core::TriangleMesh,
-    pub packed_indices: Vec<u32>,
-
     pub material: Option<assets::MaterialIndex>,
     pub lightmapped: bool,
     pub lightmap_index: u8,
     pub primary_light_index: u8,
     pub reflection_probe_index: u8,
-    pub sun: Option<WorldSun>,
-}
-
-#[derive(Clone, Copy, Debug)]
-pub struct WorldSun {
-    pub direction: [f32; 3],
-    pub color: [f32; 3],
 }
 
 fn remap_local_material(
@@ -712,30 +638,6 @@ fn install_sun_effects(
 }
 
 impl WorldScene {
-    pub fn from_bounds(
-        mesh: asset_core::TriangleMesh,
-        min: [f32; 3],
-        max: [f32; 3],
-        policy: asset_world::WorldDrawPolicy,
-    ) -> Self {
-        Self {
-            batches: vec![WorldBatchGeometry {
-                mesh,
-                packed_indices: Vec::new(),
-                material: None,
-                lightmapped: false,
-                lightmap_index: 0,
-                primary_light_index: 0,
-                reflection_probe_index: 0,
-                sun: None,
-            }],
-            retained_packed_vertices: asset_world::WorldVertexPayload::Unavailable {
-                source_layout: "synthetic bounds mesh",
-            },
-            ..Self::with_bounds(min, max, policy)
-        }
-    }
-
     fn with_bounds(min: [f32; 3], max: [f32; 3], policy: asset_world::WorldDrawPolicy) -> Self {
         let min = Vec3::from_array(min);
         let max = Vec3::from_array(max);
@@ -777,19 +679,9 @@ impl WorldScene {
             ..Self::with_bounds(min, max, policy)
         };
         let batch_count = scene.batches.len() as u32;
-        let batch_lightmapped = scene
-            .batches
-            .iter()
-            .map(|batch| batch.lightmapped)
-            .collect();
-
-        for batch in &mut scene.batches {
-            batch.mesh = asset_core::TriangleMesh::default();
-            batch.packed_indices.clear();
-        }
         scene.cull = Some(WorldCull {
             packed_indices: draw.packed_indices,
-            surface_index_ranges: draw.surface_index_ranges,
+            surface_index_ranges: std::sync::Arc::new(draw.surface_index_ranges),
             surface_draw_fields: draw.surface_draw_fields,
             surface_batch_ranges: draw.surface_batch_ranges,
             surface_materials: draw.surface_materials,
@@ -804,9 +696,9 @@ impl WorldScene {
             bmodel_world_from_local: draw.bmodel_world_from_local,
             dpvs,
             batch_count,
-            batch_lightmapped,
             surface_vis: Vec::new(),
             draws: WorldDrawItems::default(),
+            static_visibility_hold: None,
             static_model_present: Vec::new(),
             static_model_cull_dists: Vec::new(),
             smodel_vis: Vec::new(),
@@ -861,7 +753,7 @@ impl WorldScene {
         }
     }
 
-    pub fn publish_dyn_atpoint(&self, lookup: &mut render_scene::DynAtPointLookup) {
+    pub fn publish_dyn_atpoint(&self, lookup: &mut crate::scene::DynAtPointLookup) {
         lookup.replace(
             self.primary_light_cull.clone(),
             self.sun_primary_light_count,
@@ -869,7 +761,7 @@ impl WorldScene {
         );
     }
 
-    pub fn publish_dpvs_cells(&self, cells: &mut render_scene::WorldDpvsCells) {
+    pub fn publish_dpvs_cells(&self, cells: &mut crate::scene::WorldDpvsCells) {
         match self.cull.as_ref() {
             Some(cull) => {
                 cells.planes.clone_from(&cull.dpvs.planes);
@@ -881,7 +773,7 @@ impl WorldScene {
                     .map(|l| {
                         (
                             l.world,
-                            render_scene::WorldDpvsCells {
+                            crate::scene::WorldDpvsCells {
                                 planes: l.dpvs.planes.clone(),
                                 nodes: l.dpvs.nodes.clone(),
                                 cell_count: l.dpvs.cell_count,
@@ -891,7 +783,7 @@ impl WorldScene {
                     })
                     .collect();
             }
-            None => *cells = render_scene::WorldDpvsCells::default(),
+            None => *cells = crate::scene::WorldDpvsCells::default(),
         }
     }
 
@@ -981,47 +873,6 @@ impl From<asset_material::material_compile::compiler::MaterialCompileError>
 {
     fn from(error: asset_material::material_compile::compiler::MaterialCompileError) -> Self {
         Self::MaterialCompiler(error)
-    }
-}
-
-fn world_dpvs(dpvs: asset_world::DpvsWorldData) -> WorldDpvs {
-    WorldDpvs {
-        generated_surfaces: dpvs.generated_surfaces,
-        planes: dpvs.planes,
-        nodes: dpvs.nodes,
-        cell_count: dpvs.cell_count,
-        cell_roots: dpvs.cell_roots,
-        aabb_trees: dpvs.aabb_trees,
-        aabb_smodel_indices: dpvs.aabb_smodel_indices,
-        sorted_surf_index: dpvs.sorted_surf_index,
-        static_surface_count: dpvs.static_surface_count,
-        static_surface_count_no_decal: dpvs.static_surface_count_no_decal,
-        surface_bounds: dpvs.surface_bounds,
-        smodel_bounds: dpvs.smodel_bounds,
-        portal_verts: dpvs.portal_verts,
-        cell_reflection_probes: dpvs.cell_reflection_probes,
-        sky_start_surfs: dpvs.sky_start_surfs,
-        lit_opaque_begin: dpvs.lit_opaque_begin,
-        lit_opaque_end: dpvs.lit_opaque_end,
-        camera_ranges: dpvs.camera_ranges,
-        emissive_surfs_begin: dpvs.emissive_surfs_begin,
-        emissive_surfs_end: dpvs.emissive_surfs_end,
-        portals_per_cell: dpvs
-            .portals_per_cell
-            .into_iter()
-            .map(|cell| {
-                cell.into_iter()
-                    .map(|p| WorldPortal {
-                        plane: p.plane,
-                        neighbor: p.neighbor,
-                        vert_start: p.vert_start,
-                        vert_count: p.vert_count,
-                        hull_axis: p.hull_axis,
-                    })
-                    .collect()
-            })
-            .collect(),
-        cell_caster_bits: Vec::new(),
     }
 }
 
@@ -1197,7 +1048,7 @@ pub fn world_scene_from_draw(
     };
 
     let scene_space = draw.space.clone();
-    let mut dpvs = world_dpvs(draw.dpvs);
+    let mut dpvs = draw.dpvs;
     let material_layers: Vec<_> = draw
         .atlas_layers
         .iter()
@@ -1265,7 +1116,7 @@ pub fn world_scene_from_draw(
             surface_base: layer.surface_base as usize,
             surface_count: layer.surface_count as usize,
             smodel_base: layer.smodel_base as usize,
-            dpvs: world_dpvs(layer.dpvs),
+            dpvs: layer.dpvs,
             light_grid: layer.light_grid,
         })
         .collect();
@@ -1290,14 +1141,6 @@ pub fn world_scene_from_draw(
         .batches
         .into_iter()
         .map(|batch| {
-            let sun = draw
-                .primary_lights
-                .get(usize::from(batch.primary_light_index))
-                .filter(|light| light.is_sun)
-                .map(|light| WorldSun {
-                    direction: light.direction,
-                    color: light.color,
-                });
             let lightmapped = if policy.lightmap_requires_image {
                 batch.lightmapped
                     && lightmaps
@@ -1308,14 +1151,11 @@ pub fn world_scene_from_draw(
                 batch.lightmapped
             };
             WorldBatchGeometry {
-                mesh: batch.mesh,
-                packed_indices: batch.packed_indices,
                 material: remap_local_material(batch.material, &map_ids),
                 lightmapped,
                 lightmap_index: batch.lightmap_index,
                 primary_light_index: batch.primary_light_index,
                 reflection_probe_index: batch.reflection_probe_index,
-                sun,
             }
         })
         .collect();

@@ -12,13 +12,13 @@ pub use state::RenderState;
 pub use render_gpu::RgbaFrame;
 pub use render_gpu::exit_clip_mode;
 
-pub use render_anim::capture_film_frame;
+pub use render_frontend::presentation_anim::capture_film_frame;
 
 use frame::FrameState;
 
 pub fn update_overhead_posed_players(
     frame: &FrameState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     net: &net::NetState,
     hud: &mut hud::HudState,
 ) {
@@ -37,17 +37,17 @@ pub fn update_overhead_posed_players(
         };
         let state = destination.by_entity.entry(entity).or_default();
         state.head = Some(match player.head {
-            render_anim::PosedPlayerHead::Exact(world) => {
+            render_frontend::presentation_anim::PosedPlayerHead::Exact(world) => {
                 hud::OverheadPosedHead::ExactWorld(world.to_array())
             }
-            render_anim::PosedPlayerHead::NoDObjOrHead => hud::OverheadPosedHead::NoDObjOrHead,
+            render_frontend::presentation_anim::PosedPlayerHead::NoDObjOrHead => hud::OverheadPosedHead::NoDObjOrHead,
         });
     }
 }
 
 pub fn update_overhead_posed_models(
     frame: &FrameState,
-    anim: &render_anim::RenderAnimState,
+    anim: &render_frontend::presentation_anim::RenderAnimState,
     hud: &mut hud::HudState,
 ) {
     if !frame.in_match() {

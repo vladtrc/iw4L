@@ -1,6 +1,6 @@
 //! Single explicit frame execution sequence for PreUpdate, FixedUpdate, and Update.
 use crate::engine_state::EngineState;
-use render_anim::occupancy::{
+use render_frontend::presentation_anim::occupancy::{
     dyn_ent, dyn_ent_phys, fpv_present, held_sync, item, missile, remote_body, script_model,
 };
 
@@ -26,7 +26,7 @@ macro_rules! console_deps {
 
 macro_rules! anim_assets {
     ($s:expr) => {
-        render_anim::RenderAnimAssets {
+        render_frontend::presentation_anim::RenderAnimAssets {
             weapons: $s.session.prepared_weapons.as_ref(),
             models: $s.session.prepared_model_content.as_ref(),
             scene_models: $s.frontend.prepared_scene_models.as_ref(),
@@ -111,7 +111,7 @@ pub(crate) fn pre_update(s: &mut EngineState, has_shell_common: bool) {
     bots::pre_update_fill_and_add(&s.frame, &s.net, &mut s.bots);
     net::schedule::pre_update_edge_1(&s.frame);
     bots::pre_update_boot_and_tp(&s.frame, &mut s.net, &mut s.bots);
-    render_fx::system::pre_update_clear_vehicle_fx(&s.frame, &mut s.fx);
+    render_frontend::presentation_fx::system::pre_update_clear_vehicle_fx(&s.frame, &mut s.fx);
     net::schedule::pre_update_receive(&s.frame, &mut s.net);
     theater::pre_update_attach_editor(&mut s.theater, &mut s.replay);
     net::schedule::pre_update_signon(&mut s.frame, &mut s.net);
@@ -129,10 +129,10 @@ pub(crate) fn fixed_update(s: &mut EngineState) {
 pub(crate) fn update(s: &mut EngineState) {
     // Reconcile
     net::schedule::update_reconcile_begin(&s.frame, &mut s.net);
-    render_fx::system::update_latch_cgame_active(&s.frame, &s.scene, &mut s.net);
+    render_frontend::presentation_fx::system::update_latch_cgame_active(&s.frame, &s.scene, &mut s.net);
     net::schedule::update_reconcile_events(&s.frame, &mut s.net);
     s.flush_net_entity_events();
-    render_fx::system::update_stamp_presentation_clock(&s.frame, &s.net, &mut s.fx);
+    render_frontend::presentation_fx::system::update_stamp_presentation_clock(&s.frame, &s.net, &mut s.fx);
 
     // Input & Predict
     net::schedule::update_input(&s.frame, &mut s.net);
@@ -213,7 +213,7 @@ pub(crate) fn update(s: &mut EngineState) {
             aa,
         );
     }
-    render_fx::system::update_stamp_fx_camera_origin(&s.frame, &s.scene, &mut s.fx);
+    render_frontend::presentation_fx::system::update_stamp_fx_camera_origin(&s.frame, &s.scene, &mut s.fx);
     if s.frame.in_match() {
         let aa = anim_assets!(s);
         fpv_present::run_fpv_spawn_tick_place(&s.frame, &mut s.scene, &mut s.net, &mut s.anim, aa);
@@ -258,12 +258,12 @@ pub(crate) fn update(s: &mut EngineState) {
     {
         let aa = anim_assets!(s);
         if s.frame.in_match() {
-            render_anim::prepare_fpv_and_materials(&s.scene, &s.net, &mut s.anim, aa);
+            render_frontend::presentation_anim::prepare_fpv_and_materials(&s.scene, &s.net, &mut s.anim, aa);
         }
     }
     render_frontend::schedule::update_fog_smodel_sky_plans(&s.frame, &s.net, &mut s.frontend);
     if s.frame.in_match() {
-        render_scene::host::clear_host_gfx_scene(
+        render_frontend::scene::host::clear_host_gfx_scene(
             &mut s.scene.host_gfx_scene,
             &mut s.scene.scene_ent_skin_inputs,
             &mut s.scene.spot_shadow_occupancy,
@@ -312,7 +312,6 @@ pub(crate) fn update(s: &mut EngineState) {
         missile::run_occupy_missile_scene_ents(&s.scene, &s.net, &mut s.anim, aa);
         item::run_occupy_item_scene_ents(&s.net, &mut s.anim, aa);
     }
-    render_frontend::schedule::update_log_dpvs_stats_once(&s.frame, &mut s.frontend);
     if s.frame.in_match() {
         let aa = anim_assets!(s);
         fpv_present::run_occupy_fpv_scene(&s.frame, &s.scene, &s.net, &mut s.anim, aa);
@@ -364,7 +363,7 @@ pub(crate) fn update(s: &mut EngineState) {
         );
     }
     if s.frame.in_match() {
-        render_scene::host::snapshot_spot_shadow_occupancy(
+        render_frontend::scene::host::snapshot_spot_shadow_occupancy(
             &s.scene.host_gfx_scene,
             &mut s.scene.spot_shadow_occupancy,
             &mut s.scene.spot_shadow_origin_track,
@@ -394,7 +393,6 @@ pub(crate) fn update(s: &mut EngineState) {
         if s.frame.in_match() {
             remote_body::run_enqueue_remote_body_lighting(&mut s.scene, &mut s.anim);
         }
-        render_frontend::schedule::update_drain_cell_dyn_model_cmds(&s.frame, &mut s.frontend);
         let aa = anim_assets!(s);
         if s.frame.in_match() {
             dyn_ent::run_dyn_ent_draw(&mut s.scene, &mut s.anim, aa);
@@ -461,7 +459,7 @@ pub(crate) fn update(s: &mut EngineState) {
 
     // Effects
     audio::update_eq(&s.frame, &s.net, &mut s.audio);
-    render_fx::system::update_fx_effects(&s.frame, &s.net, &mut s.audio, &mut s.fx);
+    render_frontend::presentation_fx::system::update_fx_effects(&s.frame, &s.net, &mut s.audio, &mut s.fx);
     {
         let fa = frontend_assets!(s);
         render_frontend::schedule::update_missile_present_state(

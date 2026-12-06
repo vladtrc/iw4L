@@ -56,13 +56,11 @@ fn iw4_string_table(s: &ZoneStream<'_>, header: Ptr) -> Option<asset_game::Captu
         cells,
     })
 }
-use crate::PreparedXModelWalkCensus;
 use asset_anim::XAnimBuild;
 use asset_game::{FxCatalog, ImpactFxCatalog, WeaponCatalog};
 use asset_material::MaterialCatalog;
-use asset_model::{BodyMeshBuild, FpvMeshBuild, SoldierKit, WorldWeaponBuild, soldier_kits};
+use asset_model::{BodyMeshBuild, FpvMeshBuild, WorldWeaponBuild};
 use asset_transport::StageHandle;
-use asset_world::{ModelKind, build_xmodel_mesh, model_kind};
 
 #[derive(Default)]
 struct PhysCollmapLinks {
@@ -117,7 +115,6 @@ pub(crate) struct ZoneWalkSink {
     pub scripts: crate::ScriptSources,
     pub walked: usize,
     pub stage: Option<StageHandle>,
-    pub models: ModelCensus,
     pub materials: MaterialCatalog,
     pub fx: FxCatalog,
     pub fx_models: asset_game::FxModelCatalog,
@@ -158,7 +155,6 @@ pub(crate) struct CommonWalkSink {
     script_strings: ScriptStrings,
     pub walked: usize,
     pub stage: Option<StageHandle>,
-    pub models: ModelCensus,
     pub materials: MaterialCatalog,
     pub weapons: WeaponCatalog,
     pub phys_presets: asset_world::PhysPresetCatalog,
@@ -373,7 +369,6 @@ impl AssetLinkSink for ZoneWalkSink {
                     .capture_unclassified(stream, &self.materials);
             }
             self.bodies.capture(stream, &self.materials);
-            self.models.capture(stream);
             self.fx_models.capture(stream, &self.materials);
             self.xmodel_coll.insert(stream, slot, insert_slot);
         }
@@ -635,9 +630,6 @@ impl AssetLinkSink for CommonWalkSink {
                 self.scene_models
                     .insert(asset_world::MapXModelAssetKey(name.to_owned()), asset);
             }
-            if !self.shell_only {
-                self.models.capture(stream);
-            }
         }
         Ok(())
     }
@@ -894,105 +886,6 @@ impl AssetLinkSink for MaterialPopulationSink {
     asset_audio::forward_iw4_sound!();
 }
 
-#[derive(Default)]
-pub(crate) struct ModelCensus {
-    fpv: ModelTotals,
-    soldier: ModelTotals,
-    soldier_names: Vec<String>,
-    failed: usize,
-
-    walked_names: BTreeSet<String>,
-
-    unclassified_names: BTreeSet<String>,
-}
-
-#[derive(Default)]
-struct ModelTotals {
-    count: usize,
-    vertices: usize,
-    triangles: usize,
-    surfaces: usize,
-    first_name: Option<String>,
-}
-
-impl ModelCensus {
-    pub(crate) fn capture(&mut self, stream: &ZoneStream<'_>) {
-        let Some(geometry) = stream.xmodel() else {
-            self.failed += 1;
-            return;
-        };
-        let Some(name) = geometry.name.and_then(|ptr| stream.cstr(ptr).ok()) else {
-            self.failed += 1;
-            return;
-        };
-        self.walked_names.insert(name.to_owned());
-        let Some(kind) = model_kind(name) else {
-            self.unclassified_names.insert(name.to_owned());
-            return;
-        };
-        let Ok(model) = build_xmodel_mesh(stream, geometry, None) else {
-            self.failed += 1;
-            return;
-        };
-        let totals = match kind {
-            ModelKind::Fpv => &mut self.fpv,
-            ModelKind::Soldier => &mut self.soldier,
-            ModelKind::WorldWeapon => return,
-        };
-        totals.count += 1;
-        totals.vertices += model.vertices;
-        totals.triangles += model.triangles;
-        totals.surfaces += model.surface_count();
-        totals.first_name.get_or_insert(model.name.clone());
-        if kind == ModelKind::Soldier {
-            self.soldier_names.push(model.name);
-        }
-    }
-
-    pub(crate) fn report(&self, source: &str) -> Vec<String> {
-        let mut report = vec![
-            format!(
-                "{source} FPV models: {} ({} vertices, {} triangles; first: {})",
-                self.fpv.count,
-                self.fpv.vertices,
-                self.fpv.triangles,
-                self.fpv.first_name.as_deref().unwrap_or("none")
-            ),
-            format!(
-                "{source} soldier models: {} ({} vertices, {} triangles; first: {})",
-                self.soldier.count,
-                self.soldier.vertices,
-                self.soldier.triangles,
-                self.soldier.first_name.as_deref().unwrap_or("none")
-            ),
-            format!("{source} selected model decode failures: {}", self.failed),
-            self.walk_census().report_line(source),
-        ];
-        if source == "map" {
-            let kits = soldier_kits(&self.soldier_names);
-            report.push(format!(
-                "map soldier kits: allies={} axis={}",
-                kit_name(kits.kit(false)),
-                kit_name(kits.kit(true))
-            ));
-        }
-        report
-    }
-
-    pub(crate) fn walk_census(&self) -> PreparedXModelWalkCensus {
-        PreparedXModelWalkCensus {
-            walked_n: self.walked_names.len(),
-            unclassified_n: self.unclassified_names.len(),
-            projectile_names: self
-                .walked_names
-                .iter()
-                .filter(|name| name.starts_with("projectile_"))
-                .cloned()
-                .collect(),
-        }
-    }
-}
-
 fn capture_tracer_named(
     tracers: &mut asset_game::TracerCatalog,
     materials: &asset_material::MaterialCatalog,
@@ -1077,15 +970,5 @@ fn read_material_name_at_body(s: &ZoneStream<'_>, body: fastfile_iw4::Ptr) -> Op
             .ok()
             .filter(|n| !n.is_empty())
             .map(str::to_owned),
-    }
-}
-
-fn kit_name(kit: Option<&SoldierKit>) -> String {
-    match kit {
-        Some(kit) => match &kit.head {
-            Some(head) => format!("{} + {head}", kit.body),
-            None => kit.body.clone(),
-        },
-        None => "none".into(),
     }
 }

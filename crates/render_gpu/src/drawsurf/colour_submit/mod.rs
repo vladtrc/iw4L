@@ -1,20 +1,19 @@
 use crate::drawsurf::scene_depth::{SCENE_DEPTH_FORMAT, SceneDepthTexture};
-use render_contracts::NativeRenderContext as RenderContext;
-use render_contracts::{NativeDevice, NativeQueue};
-use render_contracts::{NativeMsaa, NativeView};
+use render_frame::NativeRenderContext as RenderContext;
+use render_frame::{NativeDevice, NativeQueue};
+use render_frame::{NativeMsaa, NativeView};
 use std::collections::BTreeMap;
 use std::num::NonZeroU64;
 use std::sync::Arc;
-use std::time::Instant;
 
 use frame::collections::{HashMap, HashSet};
 use glam::prelude::*;
 use gpu_core::pipeline::VertexLayout as VertexBufferLayout;
 use gpu_core::timing::RecordDiagnostics;
-use render_contracts::FrameViewTarget as ViewTarget;
+use render_frame::FrameViewTarget as ViewTarget;
 use wgpu::{BindGroup, Buffer};
 use wgpu::{
-    BufferDescriptor, BufferUsages, ColorTargetState, ColorWrites, CompareFunction, DepthBiasState,
+    ColorTargetState, ColorWrites, CompareFunction, DepthBiasState,
     DepthStencilState, Face, FrontFace, MultisampleState, PolygonMode, PrimitiveState,
     SamplerBindingType, ShaderStages, TextureFormat, TextureSampleType, VertexAttribute,
     VertexFormat, VertexStepMode,
@@ -22,9 +21,9 @@ use wgpu::{
 
 use super::ExtractedRenderFrameProducts;
 use super::backend::{
-    ModelIndexRingCopyRefuse, ModelIndexStream, PackDraw, PackedEmit, PackedListKind,
-    SmodelRigidFlush, draw_spot_shadow_map, draw_sun_shadow_map_forced, draw_surf_list_work_colour,
-    pack_sun_shadow_frontend, prim_args_from_world_flush, prim_args_u32_index_span,
+    ModelIndexRingCopyRefuse, ModelIndexStream,
+    SmodelRigidFlush, draw_spot_shadow_map, draw_sun_shadow_map_forced,
+     prim_args_from_world_flush, prim_args_u32_index_span,
 };
 use super::exact_pipeline::{
     ExactModuleSource, ExactPipelinePlan, ExactPipelineRegistry, ExactPipelineSlot,
@@ -38,7 +37,7 @@ use super::gpu_prepare::{
 };
 use super::gpu_resources::{
     RuntimeUploadedImageRegistry, SamplerTable, TextureBindRefusal, TextureImageTables,
-    UploadedTextureBind, padded_upload_len, write_buffer_padded,
+    UploadedTextureBind,
 };
 use super::shadowmap_spot_gpu::{
     SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT, ShadowmapSpotGpu,
@@ -47,11 +46,6 @@ use super::shadowmap_spot_gpu::{
 use super::shadowmap_sun_gpu::{
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, ShadowmapSunGpu,
     ensure_shadowmap_sun_target,
-};
-use super::smodel_cache_gpu::SmodelCacheGpu;
-use super::smodel_cached::{
-    cached_lighting_location, cached_lighting_vertex_buffers, inject_cached_lighting_attribute,
-    lighting_texcoord_register,
 };
 use super::state::{ChangeState0Host, ChangeState1Host, GfxPassState};
 use super::texture_table::{
@@ -62,9 +56,9 @@ use super::{PASS_FRAGMENT_ENTRY, alpha_test_fragment_entry};
 use crate::diag::render_frame_diag::{GPU_SPAN_COLOUR, GPU_SPAN_SPOT, GPU_SPAN_SUN};
 use crate::drawsurf::backend::{MaterialExecView, MaterialRunExecutor};
 use asset_iw4::{D3DCMP_ALWAYS, D3DCMP_EQUAL, D3DCMP_LESS, D3DCMP_LESSEQUAL};
-use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind, SmodelPretessRange};
+use render_frame::{BspCameraLane, RetainedDrawItem, RetainedDrawKind};
 use render_frame::{
-    FrameProduct, FrameProductKind, FrameProductStatus, PackedFrontendLists, SunShadowPartition,
+    FrameProduct, FrameProductKind, FrameProductStatus, SunShadowPartition,
     TextureBindIdentity,
 };
 use render_frame::{
@@ -73,7 +67,7 @@ use render_frame::{
 use render_material::{
     ExecutablePassView, MaterialExecution, MaterialGenerationId, MaterialRefusal,
     PackedCodeConstantLane, PackedCodeConstants, PortId, PreparedMaterialTable, RuntimeCodeSources,
-    RuntimeMaterialCatalog, RuntimeShaderPair, RuntimeShaderStage, RuntimeSortedMaterialTable,
+    RuntimeMaterialCatalog, RuntimeShaderPair, RuntimeShaderStage,
     TechType,
 };
 
@@ -106,17 +100,15 @@ mod pipeline;
 mod prepare_camera;
 pub(super) use prepare_camera::ColourSubmitScratch;
 mod record;
-use encode::RecordCensus;
 mod residency;
 mod skinning;
 mod smodel_skinned;
 
-pub use pipeline::cached_lighting_port_variant;
 
 struct SkinningDispatch<'w> {
     skin: &'w mut skinning::SkinGpu,
     support: &'w crate::SkinSupport,
-    failure: &'w mut render_contracts::SkinFailure,
+    failure: &'w mut render_frame::SkinFailure,
 }
 
 impl SkinningDispatch<'_> {
@@ -178,12 +170,11 @@ fn upload_exact_geometry(
     pending: &mut gpu_core::commands::CommandBatch,
     frame: &PublishedRenderFrame,
     geometry: &mut ExactColourGeometry,
-    smodel_cache_gpu: &mut SmodelCacheGpu,
     mut skinning: SkinningDispatch<'_>,
     device: &NativeDevice,
     queue: &NativeQueue,
 ) {
-    let _ = geometry::upload_exact_geometry(frame, geometry, smodel_cache_gpu, device, queue);
+    let _ = geometry::upload_exact_geometry(frame, geometry, device, queue);
     skinning.run(&frame.skin_jobs, &geometry.xmodel.vertex, device, pending);
 }
 
@@ -214,9 +205,7 @@ struct ExactColourPortGpu {
     constants_layout: gpu_core::pipeline::BindingLayout,
     textures_layout: gpu_core::pipeline::BindingLayout,
     vertex_buffers: Vec<VertexBufferLayout>,
-    cached_source: std::sync::OnceLock<Option<Arc<str>>>,
-    clipped_sources: [std::sync::OnceLock<Arc<d3d9_sm3::PassWgsl>>; 4],
-    cached_vertex_buffers: Vec<VertexBufferLayout>,
+    clipped_sources: [std::sync::OnceLock<Arc<d3d9_sm3::PassWgsl>>; 2],
     port: super::AdmittedExactPort,
 }
 
@@ -258,7 +247,6 @@ pub(super) struct ExactColourPipelineKey {
 
     pub(super) port: PortId,
 
-    pub(super) cached_lighting: bool,
 
     mark_mesh: bool,
 
@@ -307,49 +295,17 @@ fn exact_pipeline_plan(
         Some(CompareFunction::Always)
     };
     let depth_to_colour = port.port.abi().depth_to_colour;
-    let cached_source = if key.cached_lighting
-        && port.port.uber_class.is_none()
-        && !port.cached_vertex_buffers.is_empty()
-    {
-        port.cached_source
-            .get_or_init(|| {
-                pipeline::cached_lighting_port_variant(&port.port, &port.vertex_buffers)
-                    .0
-                    .map(Arc::<str>::from)
-            })
-            .as_ref()
-    } else {
-        None
-    };
-    let cached_lighting = cached_source.is_some();
     let source = if let Some(mode) = key.exit_clip {
-        let index = usize::from(mode == d3d9_sm3::ExitClipMode::FragmentDiscard) * 2
-            + usize::from(cached_lighting);
+        let index = usize::from(mode == d3d9_sm3::ExitClipMode::FragmentDiscard);
         let module = port.clipped_sources[index]
             .get_or_init(|| {
-                let mut module = port
-                    .port
-                    .lowering
-                    .lower_exit_clip(port.port.abi(), mode)
-                    .expect("admitted material supports exit clipping");
-                if cached_lighting {
-                    let location = cached_lighting_location(port.port.abi())
-                        .expect("cached lighting location");
-                    let register = lighting_texcoord_register(port.port.abi())
-                        .expect("cached lighting register");
-                    module.source =
-                        inject_cached_lighting_attribute(&module.source, location, Some(&register))
-                            .expect("clipped cached lighting signature");
-                }
-                Arc::new(module)
+                Arc::new(port.port.lowering.lower_exit_clip(port.port.abi(), mode)
+                    .expect("admitted material supports exit clipping"))
             })
             .clone();
         ExactModuleSource::Clipped(module)
     } else {
-        match (cached_lighting, cached_source) {
-            (true, Some(cached)) => ExactModuleSource::CachedLighting(cached.clone()),
-            _ => ExactModuleSource::Port(port.port.shared_module()),
-        }
+        ExactModuleSource::Port(port.port.shared_module())
     };
     let effect_depth = !key.forward_z;
     let mut fragment_entry = exact_fragment_entry(
@@ -367,9 +323,7 @@ fn exact_pipeline_plan(
             key.port.vertex_program_hash, key.port.vertex_type
         ),
         fragment_entry,
-        vertex_buffers: if cached_lighting && !port.cached_vertex_buffers.is_empty() {
-            port.cached_vertex_buffers.clone()
-        } else {
+        vertex_buffers: {
             let mut buffers = port.vertex_buffers.clone();
 
             if key.mark_mesh
@@ -523,14 +477,7 @@ enum GpuSubmitRefusal {
     ConstantPack(ConstantPackRefusal),
     TextureBind(TextureBindRefusal),
     TextureTable(TextureTableRefusal),
-    ProductDependencyNotReady {
-        product: FrameProductKind,
-    },
-    UnsupportedTessKind,
 
-    MultipleCameraViews {
-        views: u32,
-    },
     WorldVertex(render_frame::WorldVertexRefusal),
     PackedVertex(render_frame::PackedVertexRefusal),
     MissingSurfaceRange {
@@ -576,35 +523,16 @@ enum GpuSubmitRefusal {
         draw: u32,
     },
     PipelineNotReady,
-    SmodelCacheIndexEmpty {
-        placement: u32,
-    },
-    SmodelCacheIndicesMissing {
-        cache_index: u16,
-    },
     SmodelXSurfacePathUnread {
         placement: u32,
     },
 
-    SmodelCachedWithoutDestRange {
-        placement: u32,
-    },
     SmodelSkinnedDestMissing {
         placement: u32,
     },
-    ConstantArenaMissing,
 
-    WorldPretessSpanBeyondLimit {
-        start: u32,
-        count: u32,
-        logical_len: u32,
-        epoch: u64,
-    },
 
-    WorldPretessEpochMismatch {
-        span_epoch: u64,
-        layout_epoch: u64,
-    },
+
 }
 
 fn exec_tables(
@@ -617,7 +545,7 @@ fn exec_tables(
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct WorldPretessKey {
+struct WorldGeometryKey {
     world_products: frame::WorldProducts,
     geometry_generation: MaterialGenerationId,
     world_run_revision: u64,
@@ -627,11 +555,11 @@ struct WorldPretessKey {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ColourPackKey {
+struct ColourPlanKey {
     colour_digest: u64,
     light_digest: u64,
     emissive_digest: u64,
-    pretess: WorldPretessKey,
+    world: WorldGeometryKey,
     smodel_index_count: usize,
     xmodel_topology_revision: u64,
     xmodel_index_count: usize,
@@ -644,134 +572,59 @@ struct ColourRowPlan {
     technique: TechType,
     index_span: Option<(u32, u32)>,
 
-    layout_epoch: u64,
 }
 
-struct ColourPackPlan {
-    key: ColourPackKey,
-    packed: PackedFrontendLists,
-    work: crate::drawsurf::backend::ColourDrawListWork,
-
-    world_rows: Vec<Option<WorldPackedRowMeta>>,
-
+struct ColourPlan {
+    key: ColourPlanKey,
     row_plan: Vec<ColourRowPlan>,
 }
 
-fn colour_pack_key(
+fn colour_plan_key(
     colour: &FrameProduct,
     light: &FrameProduct,
     emissive: &FrameProduct,
-    pretess: WorldPretessKey,
+    world: WorldGeometryKey,
     smodel_index_count: usize,
     xmodel_topology_revision: u64,
     xmodel_index_count: usize,
-) -> ColourPackKey {
-    ColourPackKey {
+) -> ColourPlanKey {
+    ColourPlanKey {
         colour_digest: colour.list_digest,
         light_digest: light.list_digest,
         emissive_digest: emissive.list_digest,
-        pretess,
+        world,
         smodel_index_count,
         xmodel_topology_revision,
         xmodel_index_count,
     }
 }
 
-fn mix_u64(id: &mut u64, word: u64) {
-    *id ^= word;
-    *id = id.wrapping_mul(0x0000_0100_0000_01b3);
-}
-
-fn mix_surface_samplers_gpu(id: &mut u64, samplers: super::SurfaceSamplerInputs) {
-    let encode = |value: Option<u8>| value.map_or(0, |value| u64::from(value) + 1);
-    mix_u64(id, encode(samplers.reflection_probe.map(|value| value.0)));
-    mix_u64(id, encode(samplers.primary_lightmap.map(|value| value.0)));
-    mix_u64(id, encode(samplers.secondary_lightmap.map(|value| value.0)));
-}
-
-fn expanded_world_id(product: &FrameProduct, run_surfs: &[u16]) -> u64 {
-    let mut id = 0xcbf2_9ce4_8422_2325;
-    for draw in &product.ordered_draws {
-        let RetainedDrawKind::World {
-            surf, run, run_off, ..
-        } = draw.kind
-        else {
-            continue;
-        };
-        mix_u64(&mut id, u64::from(surf));
-        mix_u64(&mut id, u64::from(run));
-        mix_u64(&mut id, u64::from(run_off));
-        mix_u64(&mut id, draw.key);
-        mix_surface_samplers_gpu(&mut id, draw.surface_samplers);
-        let members = run.max(1);
-        for offset in 0..members {
-            let member = if run <= 1 {
-                surf
-            } else {
-                run_surfs
-                    .get(run_off as usize + usize::from(offset))
-                    .copied()
-                    .unwrap_or(u16::MAX)
-            };
-            mix_u64(&mut id, u64::from(member));
-        }
-    }
-    id
-}
-
-fn world_pretess_key(
+fn world_geometry_key(
     colour: &FrameProduct,
     light: &FrameProduct,
     emissive: &FrameProduct,
-    run_surfs: &[u16],
     world_products: frame::WorldProducts,
     geometry_generation: MaterialGenerationId,
     world_run_revision: u64,
-) -> WorldPretessKey {
-    WorldPretessKey {
+) -> WorldGeometryKey {
+    WorldGeometryKey {
         world_products,
         geometry_generation,
         world_run_revision,
-        colour_world: expanded_world_id(colour, run_surfs),
-        light_world: expanded_world_id(light, run_surfs),
-        emissive_world: expanded_world_id(emissive, run_surfs),
+        colour_world: colour.world_geometry_id,
+        light_world: light.world_geometry_id,
+        emissive_world: emissive.world_geometry_id,
     }
 }
 
 #[derive(Default)]
 struct CameraPrepareState {
     active: bool,
-    samples: u32,
     needs_floatz: bool,
     needs_resolved_scene: bool,
-    world_ib_skip: bool,
     ready_draws: u32,
     refused_draws: u32,
     pipeline_not_ready: u32,
-    last_refusal: Option<GpuSubmitRefusal>,
-    submit_refusals: BTreeMap<(&'static str, &'static str), u32>,
-    exec_refused: u32,
-    exec_refusals: BTreeMap<(&'static str, &'static str), u32>,
-    unsupported_state: UnsupportedStateCensus,
-    bsp_submit_refused_surfaces: [u32; 4],
-    pipeline_wait: PipelineWaitCensus,
-    bind_smodel_mats: BTreeMap<String, u32>,
-    last_markmesh_refusal: Option<GpuSubmitRefusal>,
-    last_markmesh_exec_skip: Option<&'static str>,
-    markmesh_missing_58: u32,
-    last_glassmesh_exec_skip: Option<&'static str>,
-    last_glassmesh_refusal: Option<GpuSubmitRefusal>,
-    last_mark_packed_custom: Option<u8>,
-    last_mark_packed_scene_light: Option<u8>,
-    last_mark_lmap_sampler: Option<u32>,
-    last_glass_packed_probe: Option<u8>,
-    last_glass_probe_sampler: Option<u32>,
-    markmesh_hits: usize,
-    glassmesh_hits: usize,
-    prepared_hits: u32,
-    prepare_cost: PrepareCost,
-    colour_run_census: crate::drawsurf::backend::MaterialRunCensus,
-    viewmodel_held: usize,
 }
 
 pub fn bind_group_layout_from_entries(
@@ -991,101 +844,14 @@ fn publish_this_frame_spot_shadow_views(
     uploaded.spot_shadow_rt10.is_some() || uploaded.spot_shadow_rt11.is_some()
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-struct UnsupportedStateCensus {
-    unknown_blend_factor: u32,
-    unknown_blend_operation: u32,
-    stencil: u32,
-}
-
-impl UnsupportedStateCensus {
-    fn absorb(&mut self, other: Self) {
-        self.unknown_blend_factor = self
-            .unknown_blend_factor
-            .saturating_add(other.unknown_blend_factor);
-        self.unknown_blend_operation = self
-            .unknown_blend_operation
-            .saturating_add(other.unknown_blend_operation);
-        self.stencil = self.stencil.saturating_add(other.stencil);
-    }
-
-    fn note(&mut self, fields: super::state::UnsupportedStateFields) {
-        self.unknown_blend_factor = self
-            .unknown_blend_factor
-            .saturating_add(u32::from(fields.unknown_blend_factor));
-        self.unknown_blend_operation = self
-            .unknown_blend_operation
-            .saturating_add(u32::from(fields.unknown_blend_operation));
-        self.stencil = self.stencil.saturating_add(u32::from(fields.stencil));
-    }
-}
-
 fn as_u32(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
-}
-
-fn world_pretess_dest_ib(
-    device: &NativeDevice,
-    queue: &NativeQueue,
-    reuse: Option<Buffer>,
-    indices: &[u32],
-) -> Option<Buffer> {
-    if indices.is_empty() {
-        return None;
-    }
-    let bytes: &[u8] = bytemuck::cast_slice(indices);
-    let need = padded_upload_len(bytes.len()) as u64;
-    let buf = match reuse {
-        Some(existing) if existing.size() >= need => existing,
-        _ => device.wgpu_device().create_buffer(&BufferDescriptor {
-            label: Some("iw4_world_pretess_dest_ib"),
-            size: need
-                .next_power_of_two()
-                .min(device.limits().max_buffer_size)
-                .max(need),
-            usage: BufferUsages::INDEX | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        }),
-    };
-    write_buffer_padded(queue, &buf, bytes);
-    Some(buf)
-}
-
-fn smodel_pretess_submit_refusal(
-    extracted: ExtractedColourRefs<'_>,
-    placement: u32,
-    cache_index: u16,
-    range: SmodelPretessRange,
-) -> Result<(ExactTessBind, u32, u32, u8), GpuSubmitRefusal> {
-    if cache_index == 0 {
-        return Err(GpuSubmitRefusal::SmodelCacheIndexEmpty { placement });
-    }
-    if !extracted.world.smc_index_baked.contains(&cache_index) {
-        return Err(GpuSubmitRefusal::SmodelCacheIndicesMissing { cache_index });
-    }
-    let end = range
-        .start
-        .checked_add(range.count)
-        .and_then(|end| usize::try_from(end).ok());
-    if range.count == 0
-        || !range.count.is_multiple_of(3)
-        || end.is_none_or(|end| end > extracted.world.smodel_pretess_indices.len())
-    {
-        return Err(GpuSubmitRefusal::SmodelCacheIndicesMissing { cache_index });
-    }
-    Ok((
-        ExactTessBind::SmodelCached,
-        range.start,
-        range.count,
-        asset_iw4::vertex_decl::STATICMODELCACHE_VERTEX_TYPE,
-    ))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum ExactTessBind {
     World,
     Smodel,
-    SmodelCached,
     SmodelSkinned,
     XModel,
     CodeMesh,
@@ -1097,12 +863,10 @@ enum ExactTessBind {
 #[derive(Clone, Copy)]
 struct PreparedDrawSource {
     input_vertex_type: u8,
-    world_pretess: bool,
     tess: ExactTessBind,
     start: u32,
     count: u32,
     vertex_type: u8,
-    smc_stream_off: u64,
     bsp_kind: Option<BspCameraLane>,
     bsp_run_first: u16,
     bsp_first_surf: u16,
@@ -1134,7 +898,6 @@ struct PreparedExactDraw {
 
     ring_epoch: u32,
 
-    smc_stream_off: u64,
 
     state: super::state::GfxPassState,
 
@@ -1143,7 +906,6 @@ struct PreparedExactDraw {
     bsp_first_surf: u16,
     bsp_surf_count: u16,
 
-    bsp_counted: bool,
 
     shadow_dependencies: ShadowProductDependencies,
 
@@ -1180,281 +942,13 @@ fn bsp_draw_source(kind: &RetainedDrawKind) -> (Option<BspCameraLane>, u16, u16,
     }
 }
 
-const fn bsp_kind_index(kind: BspCameraLane) -> usize {
-    match kind {
-        BspCameraLane::LitOpaque => 0,
-        BspCameraLane::LitTrans => 1,
-        BspCameraLane::Emissive => 2,
-        BspCameraLane::Decal => 3,
-    }
-}
-
-fn submit_refusal_family(kind: &RetainedDrawKind, viewmodel: bool) -> &'static str {
-    match kind {
-        RetainedDrawKind::World { .. } => "world",
-        RetainedDrawKind::Smodel { .. } => "smodel",
-        RetainedDrawKind::XModel { .. } if viewmodel => "xmodel/fpv",
-        RetainedDrawKind::XModel { .. } => "xmodel",
-        RetainedDrawKind::CodeMesh { .. } => "codemesh",
-        RetainedDrawKind::ParticleCloud { .. } => "particlecloud",
-        RetainedDrawKind::MarkMesh { .. } => "markmesh",
-        RetainedDrawKind::Glass { .. } => "glassmesh",
-    }
-}
-
-fn submit_refusal_class(cause: &GpuSubmitRefusal) -> &'static str {
-    match cause {
-        GpuSubmitRefusal::PortalSliceCameraMissing => "PortalSliceCameraMissing",
-        GpuSubmitRefusal::NoExactPort { .. } => "NoExactPort",
-        GpuSubmitRefusal::ConstantPack(_) => "ConstantPack",
-        GpuSubmitRefusal::TextureBind(_) => "TextureBind",
-        GpuSubmitRefusal::TextureTable(_) => "TextureTable",
-        GpuSubmitRefusal::ProductDependencyNotReady { .. } => "ProductDependencyNotReady",
-        GpuSubmitRefusal::UnsupportedTessKind => "UnsupportedTessKind",
-        GpuSubmitRefusal::MultipleCameraViews { .. } => "MultipleCameraViews",
-        GpuSubmitRefusal::WorldVertex(_) => "WorldVertex",
-        GpuSubmitRefusal::PackedVertex(_) => "PackedVertex",
-        GpuSubmitRefusal::MissingSurfaceRange { .. } => "MissingSurfaceRange",
-        GpuSubmitRefusal::MissingSmodelRange { .. } => "MissingSmodelRange",
-        GpuSubmitRefusal::MissingXModelRange { .. } => "MissingXModelRange",
-        GpuSubmitRefusal::MissingCodeMeshRange { .. } => "MissingCodeMeshRange",
-        GpuSubmitRefusal::MissingParticleCloudRange { .. } => "MissingParticleCloudRange",
-        GpuSubmitRefusal::MissingMarkMeshRange { .. } => "MissingMarkMeshRange",
-        GpuSubmitRefusal::MissingGlassMeshRange { .. } => "MissingGlassMeshRange",
-        GpuSubmitRefusal::EmptyIndexRange { .. } => "EmptyIndexRange",
-        GpuSubmitRefusal::EmptySmodelIndexRange { .. } => "EmptySmodelIndexRange",
-        GpuSubmitRefusal::EmptyXModelIndexRange { .. } => "EmptyXModelIndexRange",
-        GpuSubmitRefusal::EmptyCodeMeshIndexRange { .. } => "EmptyCodeMeshIndexRange",
-        GpuSubmitRefusal::EmptyParticleCloudIndexRange { .. } => "EmptyParticleCloudIndexRange",
-        GpuSubmitRefusal::EmptyMarkMeshIndexRange { .. } => "EmptyMarkMeshIndexRange",
-        GpuSubmitRefusal::EmptyGlassMeshIndexRange { .. } => "EmptyGlassMeshIndexRange",
-        GpuSubmitRefusal::PipelineNotReady => "PipelineNotReady",
-        GpuSubmitRefusal::SmodelCacheIndexEmpty { .. } => "SmodelCacheIndexEmpty",
-        GpuSubmitRefusal::SmodelCacheIndicesMissing { .. } => "SmodelCacheIndicesMissing",
-        GpuSubmitRefusal::SmodelXSurfacePathUnread { .. } => "SmodelXSurfacePathUnread",
-        GpuSubmitRefusal::SmodelCachedWithoutDestRange { .. } => "SmodelCachedWithoutDestRange",
-        GpuSubmitRefusal::SmodelSkinnedDestMissing { .. } => "SmodelSkinnedDestMissing",
-        GpuSubmitRefusal::ConstantArenaMissing => "ConstantArenaMissing",
-        GpuSubmitRefusal::WorldPretessSpanBeyondLimit { .. } => "WorldPretessSpanBeyondLimit",
-        GpuSubmitRefusal::WorldPretessEpochMismatch { .. } => "WorldPretessEpochMismatch",
-    }
-}
-
-fn exec_refusal_row(
-    kind: &RetainedDrawKind,
-    key: u64,
-    cause: &MaterialRefusal,
-) -> (&'static str, &'static str) {
-    let viewmodel = is_viewmodel_colour_draw(kind, key);
-    (
-        submit_refusal_family(kind, viewmodel),
-        material_refusal_class(cause),
-    )
-}
-
-struct DrawRefusalCensus {
-    on: bool,
-    submit: BTreeMap<(&'static str, &'static str), u32>,
-    exec: BTreeMap<(&'static str, &'static str), u32>,
-}
-
-impl DrawRefusalCensus {
-    fn new(on: bool) -> Self {
-        Self {
-            on,
-            submit: BTreeMap::new(),
-            exec: BTreeMap::new(),
-        }
-    }
-
-    fn note_exec(&mut self, kind: &RetainedDrawKind, key: u64, cause: &MaterialRefusal) {
-        if !self.on {
-            return;
-        }
-        *self
-            .exec
-            .entry(exec_refusal_row(kind, key, cause))
-            .or_default() += 1;
-    }
-
-    fn note_submit(&mut self, kind: &RetainedDrawKind, viewmodel: bool, cause: &GpuSubmitRefusal) {
-        if !self.on {
-            return;
-        }
-        *self
-            .submit
-            .entry((
-                submit_refusal_family(kind, viewmodel),
-                submit_refusal_class(cause),
-            ))
-            .or_default() += 1;
-    }
-
-    fn note_submit_class(&mut self, family: &'static str, class: &'static str, n: u32) {
-        if !self.on || n == 0 {
-            return;
-        }
-        *self.submit.entry((family, class)).or_default() += n;
-    }
-}
-
-fn material_refusal_class(cause: &MaterialRefusal) -> &'static str {
-    match cause {
-        MaterialRefusal::SortedMaterialTableMissing => "SortedMaterialTableMissing",
-        MaterialRefusal::SortedMaterialOrdinalOutOfRange { .. } => {
-            "SortedMaterialOrdinalOutOfRange"
-        }
-        MaterialRefusal::SortedMaterialBuildFailed { .. } => "SortedMaterialBuildFailed",
-        MaterialRefusal::StaleMaterialGeneration { .. } => "StaleMaterialGeneration",
-        MaterialRefusal::MissingLightBindings { .. } => "MissingLightBindings",
-        MaterialRefusal::MaterialOutOfRange { .. } => "MaterialOutOfRange",
-        MaterialRefusal::LocalTechniqueSetOutOfRange { .. } => "LocalTechniqueSetOutOfRange",
-        MaterialRefusal::RemappedTechniqueSetOutOfRange { .. } => "RemappedTechniqueSetOutOfRange",
-        MaterialRefusal::RemapMissing { .. } => "RemapMissing",
-        MaterialRefusal::RemapCycle { .. } => "RemapCycle",
-        MaterialRefusal::TechniqueAbsent { .. } => "TechniqueAbsent",
-        MaterialRefusal::EmptyTechnique { .. } => "EmptyTechnique",
-        MaterialRefusal::StateEntriesMissing => "StateEntriesMissing",
-        MaterialRefusal::StateEntryOutOfRange { .. } => "StateEntryOutOfRange",
-        MaterialRefusal::StateRowOutOfRange { .. } => "StateRowOutOfRange",
-        MaterialRefusal::UnsupportedState { .. } => "UnsupportedState",
-        MaterialRefusal::PassIndexOverflow { .. } => "PassIndexOverflow",
-        MaterialRefusal::ShaderProgramMissing { .. } => "ShaderProgramMissing",
-        MaterialRefusal::UnsupportedShaderPair { .. } => "UnsupportedShaderPair",
-        MaterialRefusal::MissingTexture { .. } => "MissingTexture",
-        MaterialRefusal::MissingMaterialConstant { .. } => "MissingMaterialConstant",
-        MaterialRefusal::MissingCodeConstant { .. } => "MissingCodeConstant",
-        MaterialRefusal::CodeConstantRowsOutOfRange { .. } => "CodeConstantRowsOutOfRange",
-        MaterialRefusal::MissingCodeTexture { .. } => "MissingCodeTexture",
-        MaterialRefusal::MissingLiteralConstant { .. } => "MissingLiteralConstant",
-        MaterialRefusal::UnknownArgumentType { .. } => "UnknownArgumentType",
-        MaterialRefusal::PassArgCountMismatch { .. } => "PassArgCountMismatch",
-        MaterialRefusal::TechniqueSetNamespaceMismatch { .. } => "TechniqueSetNamespaceMismatch",
-    }
-}
-
-pub fn dump_sorted_material_names(catalog: &RuntimeMaterialCatalog) -> Vec<String> {
-    match &catalog.parts().sorted_materials {
-        RuntimeSortedMaterialTable::Ready {
-            asset_ids_by_ordinal,
-            ..
-        } => asset_ids_by_ordinal
-            .iter()
-            .map(|id| {
-                catalog
-                    .parts()
-                    .materials
-                    .get(usize::from(id.0))
-                    .map(|material| material.name.clone())
-                    .unwrap_or_else(|| format!("id{}", id.0))
-            })
-            .collect(),
-        RuntimeSortedMaterialTable::Missing | RuntimeSortedMaterialTable::BuildFailed(_) => {
-            Vec::new()
-        }
-    }
-}
-
-pub fn dump_shader_program_names(catalog: &RuntimeMaterialCatalog) -> Vec<Option<String>> {
-    catalog
-        .parts()
-        .shader_programs
-        .iter()
-        .map(|slot| slot.as_ref().map(|program| program.name.clone()))
-        .collect()
-}
-
-#[derive(Default)]
-struct PipelineWaitCensus {
-    smodel_mats: BTreeMap<String, u32>,
-    world_mats: BTreeMap<String, u32>,
-    smodel_ps: BTreeMap<String, u32>,
-    world_ps: BTreeMap<String, u32>,
-    smodel_keys: HashSet<u64>,
-    world_keys: HashSet<u64>,
-    ports: HashSet<PortId>,
-}
-
-impl PipelineWaitCensus {
-    fn record(
-        &mut self,
-        kind: &RetainedDrawKind,
-        viewmodel: bool,
-        key: u64,
-        execution: &MaterialExecution,
-        extracted: ExtractedColourRefs<'_>,
-    ) {
-        let smodel_mats = &mut self.smodel_mats;
-        let world_mats = &mut self.world_mats;
-        let smodel_ps = &mut self.smodel_ps;
-        let world_ps = &mut self.world_ps;
-        let smodel_keys = &mut self.smodel_keys;
-        let world_keys = &mut self.world_keys;
-        let ports = &mut self.ports;
-
-        let family = submit_refusal_family(kind, viewmodel);
-        let ordinal = world_material_sorted(key);
-        let name = extracted
-            .world
-            .sorted_material_names
-            .get(usize::from(ordinal))
-            .cloned()
-            .unwrap_or_else(|| format!("ord{ordinal}"));
-        let ps = execution
-            .pass(0)
-            .map(|pass| {
-                extracted
-                    .world
-                    .shader_program_names
-                    .get(pass.shader_pair.pixel.asset_slot as usize)
-                    .and_then(|slot| slot.clone())
-                    .unwrap_or_else(|| format!("{:016x}", pass.port.pixel_program_hash))
-            })
-            .unwrap_or_else(|| "<no pass>".to_owned());
-        for pass in execution.iter_passes() {
-            ports.insert(pass.port);
-        }
-        match family {
-            "smodel" => {
-                *smodel_mats.entry(name).or_default() += 1;
-                *smodel_ps.entry(ps).or_default() += 1;
-                smodel_keys.insert(key);
-            }
-            "world" => {
-                *world_mats.entry(name).or_default() += 1;
-                *world_ps.entry(ps).or_default() += 1;
-                world_keys.insert(key);
-            }
-            _ => {}
-        }
-    }
-
-    fn absorb(&mut self, next: Self) {
-        for (key, n) in next.smodel_mats {
-            *self.smodel_mats.entry(key).or_default() += n;
-        }
-        for (key, n) in next.world_mats {
-            *self.world_mats.entry(key).or_default() += n;
-        }
-        for (key, n) in next.smodel_ps {
-            *self.smodel_ps.entry(key).or_default() += n;
-        }
-        for (key, n) in next.world_ps {
-            *self.world_ps.entry(key).or_default() += n;
-        }
-        self.smodel_keys.extend(next.smodel_keys);
-        self.world_keys.extend(next.world_keys);
-        self.ports.extend(next.ports);
-    }
-}
-
 fn execution_binds_code_texture(execution: &MaterialExecution, index: u32) -> bool {
     execution
         .iter_passes()
         .any(|pass| pass.code_samplers.iter().any(|lane| lane.index == index))
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct ShadowProductDependencies {
     sun: bool,
     spot: bool,
@@ -1570,10 +1064,8 @@ impl RunPackCache {
         pass_index: usize,
         port: &super::AdmittedExactPort,
         executable: ExecutablePassView<'_>,
-        prepare_cost: &mut PrepareCost,
     ) -> Result<Arc<PassConstantBuffers>, ConstantPackRefusal> {
         if let Some(Some(existing)) = self.passes.get(pass_index) {
-            prepare_cost.note_intern_hit();
             return Ok(Arc::clone(existing));
         }
         let key = packed_bank_key(
@@ -1581,15 +1073,9 @@ impl RunPackCache {
             executable.local_banks,
             executable.code_constant_id,
         );
-        let (packed, hit) = intern_packed_bank(&mut self.intern, self.intern_stamp, key, || {
+        let (packed, _) = intern_packed_bank(&mut self.intern, self.intern_stamp, key, || {
             port.pack_hit(executable).map(Arc::new)
         })?;
-        if hit {
-            prepare_cost.note_intern_hit();
-        } else {
-            prepare_cost.note_intern_miss();
-            prepare_cost.note_pack_seed(executable.local_banks.is_some());
-        }
         if let Some(slot) = self.passes.get_mut(pass_index) {
             *slot = Some(Arc::clone(&packed));
         }
@@ -1657,7 +1143,6 @@ impl ExactPrepare<'_> {
                     .get(&key)
                     .or_else(|| local[scene_index].get(&key))
                 {
-                    self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
                     return Ok(Arc::clone(slots));
                 }
                 {
@@ -1665,7 +1150,6 @@ impl ExactPrepare<'_> {
                         .read()
                         .expect("scene texture tables are never poisoned");
                     if let Some(slots) = guard.slots[scene_index].get(&key) {
-                        self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
                         local[scene_index].insert(key, Arc::clone(slots));
                         return Ok(Arc::clone(slots));
                     }
@@ -1674,11 +1158,9 @@ impl ExactPrepare<'_> {
                     .write()
                     .expect("scene texture tables are never poisoned");
                 if let Some(slots) = guard.slots[scene_index].get(&key) {
-                    self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
                     local[scene_index].insert(key, Arc::clone(slots));
                     return Ok(Arc::clone(slots));
                 }
-                self.cost.tex_bind_miss_n = self.cost.tex_bind_miss_n.saturating_add(1);
                 let refs = &mut *guard;
                 let slots = resolve(&mut refs.tables[scene_index])?;
                 refs.slots[scene_index].insert(key, Arc::clone(&slots));
@@ -1691,7 +1173,6 @@ impl ExactPrepare<'_> {
                         .read()
                         .expect("shadow texture tables are never poisoned");
                     if let Some(slots) = guard.slots.get(&key) {
-                        self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
                         return Ok(Arc::clone(slots));
                     }
                 }
@@ -1700,10 +1181,8 @@ impl ExactPrepare<'_> {
                     .expect("shadow texture tables are never poisoned");
                 let ShadowTextureState { slots, table } = &mut *guard;
                 if let Some(slots) = slots.get(&key) {
-                    self.cost.tex_bind_hit_n = self.cost.tex_bind_hit_n.saturating_add(1);
                     return Ok(Arc::clone(slots));
                 }
-                self.cost.tex_bind_miss_n = self.cost.tex_bind_miss_n.saturating_add(1);
                 let resolved = resolve(table)?;
                 slots.insert(key, Arc::clone(&resolved));
                 Ok(resolved)
@@ -1726,18 +1205,6 @@ fn texture_slot_words(
         })
         .collect::<Result<Vec<u32>, _>>()
         .map(Arc::from)
-}
-
-#[derive(Default)]
-struct PrepareCost {
-    source_build_n: u32,
-    source_reuse_n: u32,
-    pack_seed_n: u32,
-    pack_walk_n: u32,
-    tex_bind_hit_n: u32,
-    tex_bind_miss_n: u32,
-    intern_hit_n: u32,
-    intern_miss_n: u32,
 }
 
 #[derive(Default)]
@@ -1770,7 +1237,6 @@ struct ExactPrepare<'a> {
     extracted: ExtractedColourRefs<'a>,
     geometry: &'a ExactColourGeometry,
 
-    pretess: Option<&'a CameraWorldPretess>,
     pipeline_res: &'a ExactColourPipeline,
     registry: &'a ExactPipelineRegistry,
     device: &'a NativeDevice,
@@ -1783,7 +1249,6 @@ struct ExactPrepare<'a> {
 
     arena: Option<&'a mut ArenaPack>,
     run_pack: RunPackCache,
-    cost: PrepareCost,
     skinned_tess: Option<&'a mut smodel_skinned::SmodelSkinnedTess>,
     skinned_shared: Option<&'a std::sync::Mutex<smodel_skinned::SmodelSkinnedTess>>,
 }
@@ -1794,88 +1259,6 @@ struct ExactPrepareTarget {
     samples: u32,
     depth: TextureFormat,
     forward_z: bool,
-    use_world_pretess: bool,
-}
-
-impl PrepareCost {
-    fn note_pack_seed(&mut self, seeded: bool) {
-        if seeded {
-            self.pack_seed_n = self.pack_seed_n.saturating_add(1);
-        } else {
-            self.pack_walk_n = self.pack_walk_n.saturating_add(1);
-        }
-    }
-    fn absorb(&mut self, other: Self) {
-        self.source_build_n = self.source_build_n.saturating_add(other.source_build_n);
-        self.source_reuse_n = self.source_reuse_n.saturating_add(other.source_reuse_n);
-        self.pack_seed_n = self.pack_seed_n.saturating_add(other.pack_seed_n);
-        self.pack_walk_n = self.pack_walk_n.saturating_add(other.pack_walk_n);
-        self.tex_bind_hit_n = self.tex_bind_hit_n.saturating_add(other.tex_bind_hit_n);
-        self.tex_bind_miss_n = self.tex_bind_miss_n.saturating_add(other.tex_bind_miss_n);
-        self.intern_hit_n = self.intern_hit_n.saturating_add(other.intern_hit_n);
-        self.intern_miss_n = self.intern_miss_n.saturating_add(other.intern_miss_n);
-    }
-
-    fn note_intern_hit(&mut self) {
-        self.intern_hit_n = self.intern_hit_n.saturating_add(1);
-    }
-    fn note_intern_miss(&mut self) {
-        self.intern_miss_n = self.intern_miss_n.saturating_add(1);
-    }
-}
-
-fn world_submit_ranges_for_pass<'a>(
-    geometry: &'a ExactColourGeometry,
-    pretess: Option<&'a CameraWorldPretess>,
-    use_world_pretess: bool,
-) -> &'a [(u32, u32)] {
-    match pretess.filter(|_| use_world_pretess) {
-        Some(pretess) => pretess.ranges(),
-        None => &geometry.world_surface_ranges,
-    }
-}
-
-fn gather_world_run_indices(
-    hits: impl IntoIterator<Item = (u16, u64, super::SurfaceSamplerInputs)>,
-    src_indices: &[u32],
-    src_ranges: &[(u32, u32)],
-    indices: &mut Vec<u32>,
-    ranges: &mut Vec<(u32, u32)>,
-) -> u32 {
-    ranges.clear();
-    ranges.resize(src_ranges.len(), (0, 0));
-    indices.clear();
-    let mut prev: Option<(u64, super::SurfaceSamplerInputs, u32)> = None;
-    let mut index_gaps = 0u32;
-    for (surf, key, samplers) in hits {
-        let Some(&(start, count)) = src_ranges.get(usize::from(surf)) else {
-            prev = None;
-            continue;
-        };
-        if count == 0 {
-            prev = None;
-            continue;
-        }
-        let dest = indices.len() as u32;
-        let Some(slice) = src_indices.get(start as usize..(start.saturating_add(count)) as usize)
-        else {
-            prev = None;
-            continue;
-        };
-        if let Some((prev_key, prev_samplers, end)) = prev
-            && prev_key == key
-            && prev_samplers == samplers
-            && end != start
-        {
-            index_gaps = index_gaps.saturating_add(1);
-        }
-        indices.extend_from_slice(slice);
-        if let Some(slot) = ranges.get_mut(usize::from(surf)) {
-            *slot = (dest, count);
-        }
-        prev = Some((key, samplers, start.saturating_add(count)));
-    }
-    index_gaps
 }
 
 fn colour_tech_at(
@@ -1910,93 +1293,6 @@ fn colour_draw_at<'a>(
     } else {
         emissive.ordered_draws.get(di - colour_n - light_n)
     }
-}
-
-fn packed_draw_index(packed: &render_frame::PackedFrontendLists, emit: PackedEmit) -> Option<u32> {
-    let i = emit.entry as usize;
-    match emit.list {
-        PackedListKind::World => packed.world_draw_indices.get(i).copied(),
-        PackedListKind::XModel => packed.xmodel_draw_indices.get(i).copied(),
-        PackedListKind::Smodel => packed.smodel_draw_indices.get(i).copied(),
-        PackedListKind::Cached => packed.smodel_cached_draw_indices.get(i).copied(),
-        PackedListKind::Pretess => packed.smodel_pretess_draw_indices.get(i).copied(),
-        PackedListKind::SmodelSkinned => packed.smodel_skinned_draw_indices.get(i).copied(),
-    }
-}
-
-struct WorldPackedSurf<'a> {
-    item: &'a RetainedDrawItem,
-    world_surf: Option<u16>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct WorldPackedRowMeta {
-    di: u32,
-    world_surf: Option<u16>,
-}
-
-impl WorldPackedSurf<'_> {
-    fn world_surf(&self) -> Option<u16> {
-        self.world_surf.or(match self.item.kind {
-            RetainedDrawKind::World { surf, .. } => Some(surf),
-            _ => None,
-        })
-    }
-}
-
-fn world_packed_row_meta(
-    colour: &FrameProduct,
-    light: &FrameProduct,
-    emissive: &FrameProduct,
-    packed: &render_frame::PackedFrontendLists,
-    table: &[u16],
-) -> Vec<Option<WorldPackedRowMeta>> {
-    let skip_end = colour
-        .ordered_draws
-        .len()
-        .saturating_add(light.ordered_draws.len())
-        .saturating_add(emissive.ordered_draws.len());
-    let mut prior = vec![0u16; skip_end];
-    let mut rows = Vec::with_capacity(packed.world_draw_indices.len());
-    for &di in &packed.world_draw_indices {
-        let di_us = di as usize;
-        let Some(item) = colour_draw_at(colour, light, emissive, di_us) else {
-            rows.push(None);
-            continue;
-        };
-        let seen = prior.get(di_us).copied().unwrap_or(0);
-        let world_surf = match item.kind {
-            RetainedDrawKind::World {
-                surf, run, run_off, ..
-            } if run > 1 => Some(
-                table
-                    .get(run_off as usize + usize::from(seen))
-                    .copied()
-                    .unwrap_or(surf),
-            ),
-            _ => None,
-        };
-        if let Some(slot) = prior.get_mut(di_us) {
-            *slot = seen.saturating_add(1);
-        }
-        rows.push(Some(WorldPackedRowMeta { di, world_surf }));
-    }
-    rows
-}
-
-fn bind_world_packed_rows<'a>(
-    colour: &'a FrameProduct,
-    light: &'a FrameProduct,
-    emissive: &'a FrameProduct,
-    rows: &'a [Option<WorldPackedRowMeta>],
-) -> impl Iterator<Item = Option<WorldPackedSurf<'a>>> + 'a {
-    rows.iter().map(move |meta| {
-        let meta = meta.as_ref()?;
-        colour_draw_at(colour, light, emissive, meta.di as usize).map(|item| WorldPackedSurf {
-            item,
-            world_surf: meta.world_surf,
-        })
-    })
 }
 
 struct PreparedColourRow<'a> {
@@ -2043,116 +1339,65 @@ impl PreparedColourRow<'_> {
 }
 
 fn colour_entry_index_span(
-    packed: &render_frame::PackedFrontendLists,
-    emit: PackedEmit,
+    item: &RetainedDrawItem,
+    smodel_ranges: &[(u32, u32)],
+    xmodel_ranges: &[(u32, u32)],
 ) -> Option<(u32, u32)> {
-    let index = emit.entry as usize;
-    if emit.list == PackedListKind::XModel {
-        return packed
-            .xmodel
-            .get(index)
-            .map(|entry| (entry.index_byte_offset / 2, u32::from(entry.tri_count) * 3));
-    }
-    let entries = match emit.list {
-        PackedListKind::Smodel => &packed.smodel,
-        PackedListKind::Cached => &packed.smodel_cached,
-        PackedListKind::Pretess => &packed.smodel_pretess,
-        PackedListKind::SmodelSkinned | PackedListKind::World | PackedListKind::XModel => {
-            return None;
-        }
+    let span = match item.kind {
+        RetainedDrawKind::XModel { surface, .. } => *xmodel_ranges.get(surface as usize)?,
+        RetainedDrawKind::Smodel {
+            surface,
+            stream: Some(lighting_iw4::SmodelSurfPath::Rigid),
+            ..
+        } => *smodel_ranges.get(surface as usize)?,
+        _ => return None,
     };
-    entries
-        .get(index)
-        .map(|entry| (entry.index_byte_offset / 2, u32::from(entry.tri_count) * 3))
-}
-
-fn intended_colour_tech(
-    colour: &FrameProduct,
-    light: &FrameProduct,
-    emissive: &FrameProduct,
-    di: usize,
-) -> TechType {
-    colour_tech_at(colour, light, emissive, di).unwrap_or(TechType(0))
+    (span.1 >= 3).then_some(span)
 }
 
 fn build_colour_row_plan(
     colour: &FrameProduct,
     light: &FrameProduct,
     emissive: &FrameProduct,
-    packed: &render_frame::PackedFrontendLists,
-    work: &super::backend::ColourDrawListWork,
     world_run_surfs: &[u16],
-    pretess: &CameraWorldPretess,
+    world_ranges: &[(u32, u32)],
+    smodel_ranges: &[(u32, u32)],
+    xmodel_ranges: &[(u32, u32)],
     rows: &mut Vec<ColourRowPlan>,
-    emitted: &mut Vec<bool>,
 ) {
-    let layout_epoch = pretess.layout_epoch();
-    let skip_end = colour
-        .ordered_draws
-        .len()
-        .saturating_add(light.ordered_draws.len())
-        .saturating_add(emissive.ordered_draws.len());
-    emitted.clear();
-    emitted.resize(skip_end, false);
     rows.clear();
-    rows.reserve(work.emit_order.len().max(skip_end));
-    for emit in &work.emit_order {
-        let Some(di) = packed_draw_index(packed, *emit) else {
-            continue;
+    let draws = colour.ordered_draws.iter().chain(&light.ordered_draws).chain(&emissive.ordered_draws);
+    for (di, item) in draws.enumerate() {
+        let draw_index = di as u32;
+        let technique = colour_tech_at(colour, light, emissive, di).unwrap_or(TechType(0));
+        let index_span = match item.kind {
+            RetainedDrawKind::World { .. } => world_emit_run_span(item, world_run_surfs, world_ranges),
+            _ => colour_entry_index_span(item, smodel_ranges, xmodel_ranges),
         };
-        let already_emitted = emitted.get(di as usize).copied().unwrap_or(false);
-        if emit.list == PackedListKind::World && already_emitted {
-            continue;
+        if let Some(index_span) = index_span {
+            rows.push(ColourRowPlan {
+                draw_index,
+                world_surface_override: None,
+                technique,
+                index_span: Some(index_span),
+            });
+        } else {
+            push_expanded_world_row_plan(item, draw_index, technique, world_run_surfs, rows);
         }
-        if let Some(slot) = emitted.get_mut(di as usize) {
-            *slot = true;
-        }
-        let tech = intended_colour_tech(colour, light, emissive, di as usize);
-        if emit.list == PackedListKind::World {
-            let Some(item) = colour_draw_at(colour, light, emissive, di as usize) else {
-                continue;
-            };
-            if let Some(index_span) = world_emit_run_dest_span(item, world_run_surfs, pretess) {
-                rows.push(ColourRowPlan {
-                    draw_index: di,
-                    world_surface_override: None,
-                    technique: tech,
-                    index_span: Some(index_span),
-                    layout_epoch,
-                });
-            } else {
-                push_expanded_world_row_plan(item, di, tech, world_run_surfs, layout_epoch, rows);
-            }
-            continue;
-        }
-        let span = colour_entry_index_span(packed, *emit);
-        if colour_draw_at(colour, light, emissive, di as usize).is_none() {
-            continue;
-        }
-        rows.push(ColourRowPlan {
-            draw_index: di,
-            world_surface_override: None,
-            technique: tech,
-            index_span: span,
-            layout_epoch,
-        });
     }
-    for i in 0..skip_end {
-        if emitted.get(i).copied().unwrap_or(false) {
-            continue;
-        }
-        let Some(item) = colour_draw_at(colour, light, emissive, i) else {
-            continue;
-        };
-        let tech = intended_colour_tech(colour, light, emissive, i);
-        push_expanded_world_row_plan(item, i as u32, tech, world_run_surfs, layout_epoch, rows);
-    }
+    // Products are independently ordered; preserve their relative order at equal
+    // primary sort keys while merging the camera lanes (e.g. sky before opaque).
+    rows.sort_by_key(|row| {
+        colour_draw_at(colour, light, emissive, row.draw_index as usize)
+            .map(|item| dpvs_iw4::GfxDrawSurf { packed: item.key }.primary_sort_key())
+            .unwrap_or_default()
+    });
 }
 
-fn world_emit_run_dest_span(
+fn world_emit_run_span(
     item: &RetainedDrawItem,
     table: &[u16],
-    pretess: &CameraWorldPretess,
+    world_ranges: &[(u32, u32)],
 ) -> Option<(u32, u32)> {
     let RetainedDrawKind::World {
         surf, run, run_off, ..
@@ -2168,7 +1413,7 @@ fn world_emit_run_dest_span(
         } else {
             *table.get(run_off as usize + usize::from(offset))?
         };
-        let &(start, count) = pretess.ranges().get(usize::from(surf))?;
+        let &(start, count) = world_ranges.get(usize::from(surf))?;
         if count == 0 {
             return None;
         }
@@ -2190,7 +1435,6 @@ fn push_expanded_world_row_plan(
     draw_index: u32,
     tech: TechType,
     table: &[u16],
-    layout_epoch: u64,
     out: &mut Vec<ColourRowPlan>,
 ) {
     if let RetainedDrawKind::World { run, run_off, .. } = item.kind
@@ -2204,7 +1448,6 @@ fn push_expanded_world_row_plan(
                 world_surface_override: Some(s),
                 technique: tech,
                 index_span: None,
-                layout_epoch,
             });
         }
         return;
@@ -2214,53 +1457,7 @@ fn push_expanded_world_row_plan(
         world_surface_override: None,
         technique: tech,
         index_span: None,
-        layout_epoch,
     });
-}
-
-fn world_material_sorted(packed: u64) -> u16 {
-    dpvs_iw4::GfxDrawSurf { packed }.material_sorted_index()
-}
-
-struct WorldPretessLayout {
-    key: WorldPretessKey,
-    index: Option<Buffer>,
-    ranges: Vec<(u32, u32)>,
-    logical_index_count: u32,
-    epoch: u64,
-}
-
-#[derive(Default)]
-struct CameraWorldPretess {
-    layout: Option<WorldPretessLayout>,
-    scratch_indices: Vec<u32>,
-    epoch: u64,
-}
-
-impl CameraWorldPretess {
-    fn ranges(&self) -> &[(u32, u32)] {
-        self.layout
-            .as_ref()
-            .map(|layout| layout.ranges.as_slice())
-            .unwrap_or(&[])
-    }
-
-    fn index(&self) -> Option<&Buffer> {
-        self.layout
-            .as_ref()
-            .and_then(|layout| layout.index.as_ref())
-    }
-
-    fn logical_index_count(&self) -> u32 {
-        self.layout
-            .as_ref()
-            .map(|layout| layout.logical_index_count)
-            .unwrap_or(0)
-    }
-
-    fn layout_epoch(&self) -> u64 {
-        self.layout.as_ref().map(|layout| layout.epoch).unwrap_or(0)
-    }
 }
 
 fn exact_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) -> bool {
@@ -2274,7 +1471,6 @@ fn exact_draw_run_continues(prev: &PreparedExactDraw, next: &PreparedExactDraw) 
         && same_texture_slots(prev, next)
         && prev.depth_min == next.depth_min
         && prev.depth_max == next.depth_max
-        && prev.smc_stream_off == next.smc_stream_off
         && bsp_prepared_runs_continue(prev, next)
         && prev.start.saturating_add(prev.count) == next.start
 }
@@ -2395,10 +1591,8 @@ fn coalesce_exact_draws(draws: &mut Vec<PreparedExactDraw>) {
             Some(i) => {
                 let count = draws[read].count;
                 let bsp_surf_count = draws[read].bsp_surf_count;
-                let bsp_counted = draws[read].bsp_counted;
                 draws[i].count = draws[i].count.saturating_add(count);
                 draws[i].bsp_surf_count = draws[i].bsp_surf_count.saturating_add(bsp_surf_count);
-                draws[i].bsp_counted |= bsp_counted;
                 let dependencies = draws[read].shadow_dependencies;
                 draws[i].shadow_dependencies.merge(dependencies);
                 draws[i].cull_bounds = match (draws[i].cull_bounds, draws[read].cull_bounds) {
@@ -2440,18 +1634,14 @@ impl ExactPrepare<'_> {
         &mut self,
         kind: RetainedDrawKind,
         input_vertex_type: u8,
-        target: ExactPrepareTarget,
+        _target: ExactPrepareTarget,
     ) -> Result<PreparedDrawSource, GpuSubmitRefusal> {
         let (tess, start, count, vertex_type) = match kind {
             RetainedDrawKind::World { surf, .. } => {
                 if let Some(cause) = self.extracted.world.static_geometry.world_vertex_refusal {
                     return Err(GpuSubmitRefusal::WorldVertex(cause));
                 }
-                let &(start, count) = world_submit_ranges_for_pass(
-                    self.geometry,
-                    self.pretess,
-                    target.use_world_pretess,
-                )
+                let &(start, count) = self.geometry.world_surface_ranges
                 .get(usize::from(surf))
                 .ok_or(GpuSubmitRefusal::MissingSurfaceRange { surf })?;
                 if count == 0 {
@@ -2470,33 +1660,10 @@ impl ExactPrepare<'_> {
                 surface,
                 placement,
                 stream,
-                cache_index,
-                pretess,
                 world_from_local,
                 ..
             } => match stream {
                 None => return Err(GpuSubmitRefusal::SmodelXSurfacePathUnread { placement }),
-                Some(lighting_iw4::SmodelSurfPath::Cached) => {
-                    if let Some(range) = pretess {
-                        smodel_pretess_submit_refusal(
-                            self.extracted,
-                            placement,
-                            cache_index
-                                .ok_or(GpuSubmitRefusal::SmodelCacheIndexEmpty { placement })?,
-                            range,
-                        )?
-                    } else {
-                        return Err(GpuSubmitRefusal::SmodelCachedWithoutDestRange { placement });
-                    }
-                }
-                Some(lighting_iw4::SmodelSurfPath::Pretess) => {
-                    let cache_index =
-                        cache_index.ok_or(GpuSubmitRefusal::SmodelCacheIndexEmpty { placement })?;
-                    let pretess = pretess
-                        .ok_or(GpuSubmitRefusal::SmodelCacheIndicesMissing { cache_index })?;
-                    smodel_pretess_submit_refusal(self.extracted, placement, cache_index, pretess)?
-                }
-
                 Some(lighting_iw4::SmodelSurfPath::Rigid) => {
                     if let Some(cause) = self.extracted.world.static_geometry.smodel_vertex_refusal
                     {
@@ -2678,32 +1845,13 @@ impl ExactPrepare<'_> {
             }
         };
 
-        let smc_stream_off = if tess == ExactTessBind::SmodelCached {
-            if let RetainedDrawKind::Smodel {
-                cache_index: Some(cache_index),
-                ..
-            } = kind
-            {
-                u64::from(
-                    lighting_iw4::smc_stream_source_byte_offset(cache_index)
-                        .ok_or(GpuSubmitRefusal::SmodelCacheIndicesMissing { cache_index })?,
-                )
-            } else {
-                0
-            }
-        } else {
-            0
-        };
-
         let (bsp_kind, bsp_run_first, bsp_first_surf, bsp_surf_count) = bsp_draw_source(&kind);
         Ok(PreparedDrawSource {
             input_vertex_type,
-            world_pretess: target.use_world_pretess,
             tess,
             start,
             count,
             vertex_type,
-            smc_stream_off,
             bsp_kind,
             bsp_run_first,
             bsp_first_surf,
@@ -2735,13 +1883,10 @@ impl ExactPrepare<'_> {
         let key = item.key;
         let source = if let Some(source) = source_cache.as_ref().filter(|source| {
             source.input_vertex_type == execution.vertex_type
-                && source.world_pretess == target.use_world_pretess
         }) {
-            self.cost.source_reuse_n = self.cost.source_reuse_n.saturating_add(1);
             *source
         } else {
             let source = self.prepare_draw_source(kind, execution.vertex_type, target)?;
-            self.cost.source_build_n = self.cost.source_build_n.saturating_add(1);
             *source_cache = Some(source);
             source
         };
@@ -2750,7 +1895,6 @@ impl ExactPrepare<'_> {
             start,
             count,
             vertex_type,
-            smc_stream_off,
             bsp_kind,
             bsp_run_first,
             bsp_first_surf,
@@ -2848,7 +1992,6 @@ impl ExactPrepare<'_> {
                             state0,
                             state1,
                             port: executable.port,
-                            cached_lighting: false,
                             mark_mesh: tess == ExactTessBind::MarkMesh
                                 && vertex_type == asset_iw4::vertex_decl::PACKED_VERTEX_TYPE,
                             forward_z: target.forward_z,
@@ -2881,7 +2024,7 @@ impl ExactPrepare<'_> {
                 {
                     let constants = self
                         .run_pack
-                        .pack(pass_index, &port_gpu.port, executable, &mut self.cost)
+                        .pack(pass_index, &port_gpu.port, executable)
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
                     match self.arena.as_deref_mut() {
                         Some(arena) => (None, Some(arena.base_for(&constants, &texture_slots))),
@@ -2889,7 +2032,7 @@ impl ExactPrepare<'_> {
                     }
                 } else if let Some(arena) = self.arena.as_deref_mut() {
                     let overlay = place_code.and_then(|c| c.pass(pass_index)).unwrap_or(&[]);
-                    let (base, interned) = arena
+                    let base = arena
                         .append_hit(
                             &port_gpu.port,
                             executable,
@@ -2903,12 +2046,6 @@ impl ExactPrepare<'_> {
                             },
                         )
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
-                    if interned {
-                        self.cost.note_intern_hit();
-                    } else {
-                        self.cost.note_intern_miss();
-                        self.cost.note_pack_seed(true);
-                    }
                     (None, Some(base))
                 } else {
                     let mut packed = port_gpu
@@ -2923,7 +2060,6 @@ impl ExactPrepare<'_> {
                         )
                         .map_err(GpuSubmitRefusal::ConstantPack)?;
                     }
-                    self.cost.note_pack_seed(executable.local_banks.is_some());
                     (Some(Arc::new(packed)), None)
                 };
                 let portal_tag = self
@@ -2983,12 +2119,10 @@ impl ExactPrepare<'_> {
                     depth_max,
                     state: GfxPassState::from_prepared(executable.state),
                     ring_epoch: 0,
-                    smc_stream_off,
                     bsp_kind,
                     bsp_run_first,
                     bsp_first_surf,
                     bsp_surf_count,
-                    bsp_counted: bsp_kind.is_some() && pass_index == 0,
                     shadow_dependencies: dependencies,
 
                     indirect_arg: None,
@@ -3057,7 +2191,6 @@ struct ColourState {
     geometry: ExactColourGeometry,
     skin: skinning::SkinGpu,
     resolved_scene: super::resolved_scene::ResolvedScene,
-    smodel_cache_gpu: SmodelCacheGpu,
     pipeline: ExactColourPipeline,
     binding_cache: ExactColourBindingCache,
     shadow_binding: ExactShadowBindingCache,
@@ -3073,7 +2206,6 @@ struct ColourState {
     scratch: ColourSubmitScratch,
     shadow_scratch: ShadowSubmitScratch,
     cam: CameraPrepareState,
-    pretess: CameraWorldPretess,
     installed: prepare_camera::InstalledColourPass,
     indirect: indirect::ExactIndirectDraws,
     gpu_cull: gpu_cull::GpuFrustumCuller,
@@ -3094,14 +2226,13 @@ impl super::NativeScenePass for ColourPass {
     fn upload(
         &mut self,
         shared: &mut super::NativeRenderShared,
-        gpu: &render_contracts::device::NativeGpuHandles,
+        gpu: &render_frame::device::NativeGpuHandles,
         pending: &mut gpu_core::commands::CommandBatch,
     ) {
         upload_exact_geometry(
             pending,
             &shared.frame,
             &mut self.state.geometry,
-            &mut self.state.smodel_cache_gpu,
             SkinningDispatch {
                 skin: &mut self.state.skin,
                 support: &shared.skin_support,
@@ -3114,8 +2245,8 @@ impl super::NativeScenePass for ColourPass {
     fn prepare(
         &mut self,
         shared: &mut super::NativeRenderShared,
-        views: &render_contracts::native_camera::NativeFrameViews,
-        gpu: &render_contracts::device::NativeGpuHandles,
+        views: &render_frame::native_camera::NativeFrameViews,
+        gpu: &render_frame::device::NativeGpuHandles,
     ) {
         pipeline::kick_extracted_colour_pipelines(
             views,
@@ -3146,10 +2277,10 @@ impl super::NativeScenePass for ColourPass {
     fn record(
         &mut self,
         shared: &mut super::NativeRenderShared,
-        _id: render_contracts::native_camera::NativeViewId,
-        view: &render_contracts::native_camera::FrameCamera,
+        _id: render_frame::native_camera::NativeViewId,
+        view: &render_frame::native_camera::FrameCamera,
         context: &mut RenderContext,
-        gpu: &render_contracts::device::NativeGpuHandles,
+        gpu: &render_frame::device::NativeGpuHandles,
     ) {
         record::draw_exact_colour(shared, &mut self.state, view, context, gpu);
     }
@@ -3181,30 +2312,106 @@ pub(super) fn portal_draw_tag(
     })
 }
 
+/// The native single-camera path does not allocate a tag list per draw.
+pub(super) enum PortalDrawTags {
+    Single(Option<u8>),
+    Multiple(std::vec::IntoIter<u8>),
+}
+
+impl Iterator for PortalDrawTags {
+    type Item = u8;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Single(tag) => tag.take(),
+            Self::Multiple(tags) => tags.next(),
+        }
+    }
+}
+
 /// Distinct unfolded views may draw the same physical world more than once.
 pub(super) fn portal_draw_tags(
     frame: &render_frame::MaterialExecFrame,
     kind: &RetainedDrawKind,
     run_surfaces: &[u16],
     key: u64,
-) -> Vec<u8> {
-    if is_viewmodel_colour_draw(kind, key) {
-        return vec![0];
+) -> PortalDrawTags {
+    if frame.portal.is_none() || is_viewmodel_colour_draw(kind, key) {
+        return PortalDrawTags::Single(Some(0));
     }
     let tag = portal_draw_tag(frame, kind);
     match (frame.portal.as_ref(), tag.checked_sub(1)) {
-        (Some(view), Some(world)) => view
-            .draw_views(usize::from(world))
-            .into_iter()
-            .filter(|&tag| {
-                view.visibility
-                    .get(usize::from(tag - 1))
-                    .and_then(Option::as_ref)
-                    .is_some_and(|visible| visible.admits(kind, run_surfaces))
-            })
-            .collect(),
-        _ => vec![0],
+        (Some(view), Some(world)) => PortalDrawTags::Multiple(
+            view.draw_views(usize::from(world))
+                .into_iter()
+                .filter(|&tag| {
+                    view.visibility
+                        .get(usize::from(tag - 1))
+                        .and_then(Option::as_ref)
+                        .is_some_and(|visible| visible.admits(kind, run_surfaces))
+                })
+                .collect::<Vec<_>>().into_iter(),
+        ),
+        _ => PortalDrawTags::Single(Some(0)),
     }
 }
 
 pub use portal_scene::exit_clip_mode;
+
+#[cfg(test)]
+mod direct_colour_tests {
+    use super::*;
+
+    fn world_draw(surf: u16, primary: u8) -> RetainedDrawItem {
+        RetainedDrawItem {
+            material_id: None,
+            key: u64::from(primary) << 57,
+            material_rank: 0,
+            kind: RetainedDrawKind::world(surf),
+            surface_samplers: Default::default(),
+            camera_region: None,
+        }
+    }
+
+    #[test]
+    fn direct_colour_rows_merge_primary_order_and_keep_techniques() {
+        let mut colour = FrameProduct::missing(FrameProductKind::Colour);
+        let mut light = FrameProduct::missing(FrameProductKind::Light);
+        let mut emissive = FrameProduct::missing(FrameProductKind::Emissive);
+        colour.ordered_draws = vec![world_draw(0, 3), world_draw(1, 8)];
+        colour.draw_tech = vec![TechType(1), TechType(2)];
+        light.ordered_draws = vec![world_draw(2, 1), world_draw(3, 3)];
+        light.draw_tech = vec![TechType(3), TechType(4)];
+        emissive.ordered_draws = vec![world_draw(4, 5)];
+        emissive.draw_tech = vec![TechType(5)];
+        let mut rows = Vec::new();
+        build_colour_row_plan(
+            &colour, &light, &emissive, &[], &[],
+            &[], &[], &mut rows,
+        );
+        assert_eq!(rows.iter().map(|r| r.draw_index).collect::<Vec<_>>(), [2, 0, 3, 4, 1]);
+        assert_eq!(rows.iter().map(|r| r.technique).collect::<Vec<_>>(),
+            [TechType(3), TechType(1), TechType(4), TechType(5), TechType(2)]);
+    }
+
+    #[test]
+    fn direct_world_run_expands_members_without_a_packet() {
+        let mut draw = world_draw(3, 1);
+        if let RetainedDrawKind::World { run, run_off, .. } = &mut draw.kind {
+            *run = 3;
+            *run_off = 1;
+        }
+        let table = [0, 3, 5, 8];
+        let mut ranges = vec![(0, 0); 9];
+        ranges[3] = (15, 6);
+        ranges[5] = (21, 3);
+        ranges[8] = (24, 9);
+        assert_eq!(world_emit_run_span(&draw, &table, &ranges), Some((15, 18)));
+        ranges[8] = (42, 9);
+        assert_eq!(world_emit_run_span(&draw, &table, &ranges), None);
+        let mut rows = Vec::new();
+        push_expanded_world_row_plan(&draw, 0, TechType(2), &table, &mut rows);
+        assert_eq!(rows.iter().map(|r| r.world_surface_override).collect::<Vec<_>>(),
+            [Some(3), Some(5), Some(8)]);
+    }
+}

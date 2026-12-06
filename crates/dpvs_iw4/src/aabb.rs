@@ -1,4 +1,5 @@
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, bytemuck::Pod, bytemuck::Zeroable, serde::Serialize, serde::Deserialize)]
 pub struct Bounds {
     mid: [f32; 3],
     half: [f32; 3],
@@ -104,7 +105,7 @@ pub const AABB_NODE_STRIDE: usize = 44;
 
 pub const MAX_CLIP_PLANES: usize = 16;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct AabbNodeView {
     pub bounds: Bounds,
 

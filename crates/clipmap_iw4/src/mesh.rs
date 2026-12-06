@@ -12,7 +12,7 @@ pub const VERTS_PER_SEGMENT: usize = 1024;
 const WALKABLE_NORMAL_Z: f32 = 0.7;
 const CONTENTS_SOLID: u32 = 1;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ClipAabbNode {
     pub origin: [f32; 3],
     pub half_size: [f32; 3],
@@ -22,7 +22,7 @@ pub struct ClipAabbNode {
     pub u: i32,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ClipPartition {
     pub tri_count: u8,
     pub first_tri: i32,
@@ -36,7 +36,7 @@ pub struct ClipPartition {
 /// A vertical wall over one silhouette edge of a partition, in the edge's own
 /// 2D frame: `dist_eq` is the outward xy normal and its distance, `start` and
 /// `length` run along the edge, and z rises by `z_slope` per unit of length.
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct ClipBorder {
     pub dist_eq: [f32; 3],
     pub z_base: f32,
@@ -50,21 +50,21 @@ pub struct ClipBorder {
 /// the map rather than copied per consumer.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ClipMeshTables {
-    pub verts: Vec<[f32; 3]>,
+    pub verts: crate::SharedRows<[f32; 3]>,
 
-    pub tri_indices: Vec<u16>,
+    pub tri_indices: crate::SharedRows<u16>,
 
-    pub tri_edge_is_walkable: Vec<u8>,
+    pub tri_edge_is_walkable: crate::SharedRows<u8>,
 
-    pub tri_surface_flags: Vec<u32>,
+    pub tri_surface_flags: crate::SharedRows<u32>,
 
-    pub tri_content_flags: Vec<u32>,
+    pub tri_content_flags: crate::SharedRows<u32>,
 
     pub aabb_trees: Vec<ClipAabbNode>,
     pub partitions: Vec<ClipPartition>,
     pub borders: Vec<ClipBorder>,
 
-    pub aabb_roots: Vec<u16>,
+    pub aabb_roots: crate::SharedRows<u16>,
 }
 
 impl ClipMeshTables {

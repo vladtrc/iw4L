@@ -206,7 +206,7 @@ pub fn build_t5_world_draw(
     if let Some(ptr) = geometry.sky_start_surfs {
         dpvs.sky_start_surfs = (0..geometry.sky_surf_count)
             .map(|i| s.u32_at(ptr, i * 4).map_err(no_geometry))
-            .collect::<Result<Vec<_>, _>>()?;
+            .collect::<Result<Vec<_>, _>>()?.into();
     }
     let primary_lights = extract_t5_primary_lights(s, geometry.sun_primary_light_index)?;
     let reflection_probes = extract_t5_reflection_probes(s, geometry, &materials)?;
@@ -424,7 +424,7 @@ fn extract_t5_dpvs(
         }
     }
 
-    out.cell_roots = vec![SurfRange::default(); g.cell_count];
+    out.cell_roots = vec![SurfRange::default(); g.cell_count].into();
     out.aabb_trees = vec![Vec::new(); g.cell_count];
     out.aabb_smodel_indices = vec![Vec::new(); g.cell_count];
     out.portals_per_cell = Vec::with_capacity(g.cell_count);
@@ -673,26 +673,18 @@ fn decode_t5_lightmap(
             needed,
             have: secondary.source_len,
         })?;
-    let (mut ambient_rgba, mut directional_rgba) =
-        r5g6b5_page_payloads(source, row_pixels, page_height)?;
-
+    let mut secondary_rgba = r5g6b5_page_payload(source, row_pixels, page_height)?;
     if let Some((_, secondary_flat)) = t5_lightmap_flat() {
-        for (index, byte) in ambient_rgba
-            .iter_mut()
-            .chain(directional_rgba.iter_mut())
-            .enumerate()
-        {
+        for (index, byte) in secondary_rgba.iter_mut().enumerate() {
             *byte = if index % 4 == 3 { 255 } else { secondary_flat };
         }
     }
-
-    let (secondary_image, ambient_image, directional_image) =
-        native_world::secondary_lightmap_textures(
-            secondary.width,
-            secondary.height,
-            ambient_rgba,
-            directional_rgba,
-        );
+    let secondary_image = native_world::lightmap_texture(
+        u32::from(secondary.width),
+        u32::from(secondary.height),
+        TextureFormat::Rgba8Unorm,
+        secondary_rgba,
+    );
     let ambient_source_name = secondary
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -735,23 +727,9 @@ fn decode_t5_lightmap(
         u32::from(primary.width),
         u32::from(primary.height),
         TextureFormat::Rgba8Unorm,
-        rgba.clone(),
+        rgba,
     );
 
-    let luma: Vec<u8> = rgba
-        .as_chunks::<4>()
-        .0
-        .iter()
-        .map(|px| {
-            ((u16::from(px[0]) * 77 + u16::from(px[1]) * 150 + u16::from(px[2]) * 29) / 256) as u8
-        })
-        .collect();
-    let sun_mask_image = native_world::lightmap_texture(
-        u32::from(primary.width),
-        u32::from(primary.height),
-        TextureFormat::R8Unorm,
-        luma,
-    );
     let sun_mask_source_name = primary
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -798,9 +776,6 @@ fn decode_t5_lightmap(
         primary_image: Some(primary_image),
         secondary_image: Some(secondary_image),
         secondary_b_image: Some(secondary_b_image),
-        ambient_image,
-        directional_image,
-        sun_mask_image,
         ambient_source_name,
         sun_mask_source_name,
         ambient_size: secondary_size,
@@ -808,36 +783,30 @@ fn decode_t5_lightmap(
     })
 }
 
-fn r5g6b5_page_payloads(
+fn r5g6b5_page_payload(
     source: &[u8],
     width: usize,
     page_height: usize,
-) -> Result<(Vec<u8>, Vec<u8>), WorldLightmapGap> {
-    let page_pixels = width * page_height;
-    let needed = page_pixels * 2 * 2;
+) -> Result<Vec<u8>, WorldLightmapGap> {
+    let needed = width * page_height * 4;
     let source = source.get(..needed).ok_or(WorldLightmapGap::Truncated {
         needed,
         have: source.len(),
     })?;
-    let mut ambient = Vec::with_capacity(page_pixels * 4);
-    let mut directional = Vec::with_capacity(page_pixels * 4);
-    for (page, out) in [(0, &mut ambient), (1, &mut directional)] {
-        let base = page * page_pixels * 2;
-        for i in 0..page_pixels {
-            let o = base + i * 2;
-            let packed = u16::from_le_bytes([source[o], source[o + 1]]);
-            let r = ((packed >> 11) & 0x1f) as u8;
-            let g = ((packed >> 5) & 0x3f) as u8;
-            let b = (packed & 0x1f) as u8;
-            out.extend_from_slice(&[
-                (r << 3) | (r >> 2),
-                (g << 2) | (g >> 4),
-                (b << 3) | (b >> 2),
-                255,
-            ]);
-        }
+    let mut rgba = Vec::with_capacity(needed * 2);
+    for &pair in source.as_chunks::<2>().0 {
+        let packed = u16::from_le_bytes(pair);
+        let r = ((packed >> 11) & 0x1f) as u8;
+        let g = ((packed >> 5) & 0x3f) as u8;
+        let b = (packed & 0x1f) as u8;
+        rgba.extend_from_slice(&[
+            (r << 3) | (r >> 2),
+            (g << 2) | (g >> 4),
+            (b << 3) | (b >> 2),
+            255,
+        ]);
     }
-    Ok((ambient, directional))
+    Ok(rgba)
 }
 
 fn decode_bc1_level(data: &[u8], width: u32, height: u32) -> Result<Vec<u8>, String> {

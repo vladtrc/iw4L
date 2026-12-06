@@ -25,7 +25,6 @@ mod wgsl_disk_cache;
 pub use command_context::*;
 pub use film_vision_view::*;
 pub use frame_products::*;
-pub use list::*;
 pub use lit_draw_method::*;
 pub use material_admit::MaterialProgramAdmit;
 pub use material_compile::{MaterialProgramCompile, register_early_program_compiler};
@@ -57,11 +56,11 @@ pub use render_frame::{
     WgpuVertexFormat, derive_wgpu_pass_layout, texture_table_bind_entries,
 };
 
-pub use render_scene::image_handles::*;
+pub use crate::scene::image_handles::*;
 
 pub use render_material::PassColorSpace;
 
-pub use render_material::{SetupArm, TechType};
+pub use render_material::TechType;
 
 pub use render_material::{
     SUPPORTED_OPCODE_SURFACE, Sm3Destination, Sm3Instruction, Sm3InstructionBody, Sm3IrError,

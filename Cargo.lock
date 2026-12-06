@@ -230,6 +230,9 @@ dependencies = [
 [[package]]
 name = "asset_core"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "asset_game"
@@ -272,6 +275,8 @@ dependencies = [
  "asset_iw4",
  "asset_transport",
  "bcdec_rs",
+ "bincode",
+ "blake3",
  "d3d9_state",
  "diag",
  "dpvs_iw4",
@@ -280,6 +285,7 @@ dependencies = [
  "lighting_iw4",
  "rayon",
  "render_material",
+ "serde",
  "wgpu-types",
 ]
 
@@ -290,6 +296,7 @@ dependencies = [
  "asset_core",
  "asset_iw4",
  "asset_material",
+ "asset_transport",
  "diag",
  "dpvs_iw4",
  "fastfile_iw4",
@@ -304,9 +311,11 @@ name = "asset_transport"
 version = "0.1.0"
 dependencies = [
  "asset_core",
+ "bytemuck",
  "diag",
  "fastfile_iw4",
  "flate2",
+ "memmap2",
  "zip",
 ]
 
@@ -320,12 +329,15 @@ dependencies = [
  "asset_model",
  "asset_transport",
  "bcdec_rs",
+ "bincode",
+ "bytemuck",
  "clipmap_iw4",
  "dpvs_iw4",
  "fastfile_iw4",
  "fx_iw4",
  "glam",
  "lighting_iw4",
+ "serde",
  "weapon_iw4",
  "wgpu-types",
  "xmodel_runtime",
@@ -519,6 +531,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "f09c37bc0e9f0924b7dae9988265ef3c76c88538f41a3b06caf4bed07cee5226"
 
 [[package]]
+name = "bincode"
+version = "1.3.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b1f45e9417d87227c7a56d22e471c6206462cba514c7590c09aff4cf6d1ddcad"
+dependencies = [
+ "serde",
+]
+
+[[package]]
 name = "bink"
 version = "0.1.0"
 
@@ -652,12 +673,9 @@ dependencies = [
  "net",
  "perf",
  "render",
- "render_anim",
- "render_contracts",
+ "render_frame",
  "render_frontend",
- "render_fx",
  "render_gpu",
- "render_scene",
  "replay",
  "serde_json",
  "session",
@@ -825,6 +843,7 @@ name = "clipmap_iw4"
 version = "0.1.0"
 dependencies = [
  "libm",
+ "serde",
  "trace_iw4",
 ]
 
@@ -893,11 +912,8 @@ dependencies = [
  "net",
  "perf",
  "render",
- "render_anim",
  "render_frame",
  "render_frontend",
- "render_fx",
- "render_scene",
  "replay",
  "rfd",
  "serde_json",
@@ -1108,6 +1124,9 @@ dependencies = [
 [[package]]
 name = "d3d9_state"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "dasp_sample"
@@ -1236,7 +1255,10 @@ name = "dpvs_iw4"
 version = "0.1.0"
 dependencies = [
  "anim_iw4",
+ "asset_iw4",
+ "bytemuck",
  "libm",
+ "serde",
 ]
 
 [[package]]
@@ -1960,8 +1982,8 @@ name = "fx"
 version = "0.1.0"
 dependencies = [
  "diag",
+ "dpvs_iw4",
  "fx_iw4",
- "marks_iw4",
 ]
 
 [[package]]
@@ -2107,6 +2129,9 @@ name = "glam"
 version = "0.33.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "37bfe73dc8ec21f54d181e5a60554327ec3f1c600c455a75ccbfc65d2106a6c4"
+dependencies = [
+ "serde_core",
+]
 
 [[package]]
 name = "gpu-allocator"
@@ -2265,9 +2290,9 @@ dependencies = [
  "net",
  "perf",
  "playerstate_iw4",
- "render_contracts",
+ "render_frame",
+ "render_frontend",
  "render_material",
- "render_scene",
  "resvg",
  "sim",
  "structured_data_iw4",
@@ -2578,14 +2603,10 @@ version = "0.1.0"
 dependencies = [
  "gpu_core",
  "render",
- "render_anim",
- "render_contracts",
  "render_frame",
  "render_frontend",
- "render_fx",
  "render_gpu",
  "render_material",
- "render_scene",
 ]
 
 [[package]]
@@ -2851,14 +2872,6 @@ name = "mach2"
 version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dae608c151f68243f2b000364e1f7b186d9c29845f7d2d85bd31b9ad77ad552b"
-
-[[package]]
-name = "marks_iw4"
-version = "0.1.0"
-dependencies = [
- "asset_iw4",
- "dpvs_iw4",
-]
 
 [[package]]
 name = "master_protocol"
@@ -3997,84 +4010,31 @@ dependencies = [
  "image",
  "net",
  "perf",
- "render_anim",
- "render_contracts",
  "render_frame",
  "render_frontend",
- "render_fx",
  "render_gpu",
- "render_scene",
  "serde",
  "serde_json",
-]
-
-[[package]]
-name = "render_anim"
-version = "0.1.0"
-dependencies = [
- "anim_iw4",
- "asset_anim",
- "asset_core",
- "asset_game",
- "asset_iw4",
- "asset_material",
- "asset_model",
- "asset_transport",
- "asset_world",
- "assets",
- "audio",
- "bytemuck",
- "diag",
- "dpvs_iw4",
- "entity_iw4",
- "frame",
- "fx",
- "fx_iw4",
- "glam",
- "gpu_core",
- "hud_iw4",
- "lighting_iw4",
- "math_iw4",
- "net",
- "perf",
- "playerstate_iw4",
- "rayon",
- "render_frame",
- "render_material",
- "render_scene",
- "serde_json",
- "sim",
- "weapon_iw4",
- "xmodel_runtime",
-]
-
-[[package]]
-name = "render_contracts"
-version = "0.1.0"
-dependencies = [
- "ab_glyph",
- "asset_world",
- "diag",
- "frame",
- "glam",
- "gpu_core",
- "hud_iw4",
- "lighting_iw4",
- "render_frame",
- "render_material",
 ]
 
 [[package]]
 name = "render_frame"
 version = "0.1.0"
 dependencies = [
+ "ab_glyph",
  "asset_core",
  "asset_iw4",
+ "asset_transport",
+ "asset_world",
  "bytemuck",
  "d3d9_sm3",
+ "diag",
  "dpvs_iw4",
+ "frame",
  "fx_iw4",
  "glam",
+ "gpu_core",
+ "hud_iw4",
  "lighting_iw4",
  "render_material",
 ]
@@ -4084,6 +4044,7 @@ name = "render_frontend"
 version = "0.1.0"
 dependencies = [
  "anim_iw4",
+ "asset_anim",
  "asset_audio",
  "asset_core",
  "asset_game",
@@ -4108,7 +4069,6 @@ dependencies = [
  "gpu_core",
  "hud_iw4",
  "lighting_iw4",
- "marks_iw4",
  "master_protocol",
  "math_iw4",
  "naga",
@@ -4116,43 +4076,13 @@ dependencies = [
  "perf",
  "playerstate_iw4",
  "rayon",
- "render_anim",
  "render_frame",
- "render_fx",
  "render_material",
- "render_scene",
+ "serde_json",
  "sim",
  "weapon_iw4",
+ "wgpu",
  "xmodel_runtime",
-]
-
-[[package]]
-name = "render_fx"
-version = "0.1.0"
-dependencies = [
- "asset_audio",
- "asset_core",
- "asset_game",
- "asset_iw4",
- "asset_model",
- "asset_world",
- "assets",
- "audio",
- "diag",
- "entity_iw4",
- "frame",
- "fx",
- "fx_iw4",
- "glam",
- "lighting_iw4",
- "marks_iw4",
- "math_iw4",
- "net",
- "render_anim",
- "render_frame",
- "render_scene",
- "sim",
- "weapon_iw4",
 ]
 
 [[package]]
@@ -4176,7 +4106,6 @@ dependencies = [
  "hud_iw4",
  "lighting_iw4",
  "perf",
- "render_contracts",
  "render_frame",
  "render_material",
  "wgpu",
@@ -4193,32 +4122,7 @@ dependencies = [
  "dpvs_iw4",
  "lighting_iw4",
  "rayon",
-]
-
-[[package]]
-name = "render_scene"
-version = "0.1.0"
-dependencies = [
- "asset_core",
- "asset_game",
- "asset_material",
- "asset_model",
- "asset_world",
- "assets",
- "dpvs_iw4",
- "frame",
- "fx_iw4",
- "glam",
- "gpu_core",
- "hud_iw4",
- "lighting_iw4",
- "math_iw4",
- "render_contracts",
- "render_frame",
- "render_material",
- "sim",
- "wgpu",
- "xmodel_runtime",
+ "serde",
 ]
 
 [[package]]
@@ -4646,7 +4550,6 @@ dependencies = [
  "perf",
  "render_frame",
  "render_frontend",
- "render_fx",
  "serde_json",
  "sim",
  "weapon_iw4",
@@ -5042,8 +4945,7 @@ dependencies = [
  "image",
  "net",
  "render",
- "render_anim",
- "render_scene",
+ "render_frontend",
  "replay",
  "serde",
  "serde_json",
@@ -5419,8 +5321,8 @@ dependencies = [
  "futures-lite",
  "gpu_core",
  "net",
- "render_contracts",
- "render_scene",
+ "render_frame",
+ "render_frontend",
  "session",
  "sim",
 ]

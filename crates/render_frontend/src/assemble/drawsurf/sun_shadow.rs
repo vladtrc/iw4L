@@ -571,7 +571,7 @@ pub fn sun_shadow_frame_for_view(
 
 pub fn publish_sun_shadow_frame(
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let dir_light = frontend.map_dir_primary_light.as_ref();
     let prepared = &scene_state.prepared_scene_view;
@@ -628,7 +628,7 @@ pub fn publish_sun_shadow_frame(
     } else {
         None
     };
-    let candidate = render_scene::PreparedSunShadowFrame(next);
+    let candidate = crate::scene::PreparedSunShadowFrame(next);
     if *published != candidate {
         *published = candidate;
     }

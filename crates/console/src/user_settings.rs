@@ -522,7 +522,7 @@ fn parse_settings(source: &str, settings: &mut frame::GameSettings, binds: &mut 
 pub(crate) fn native_menu_settings(
     commands: &[crate::ConsoleCommand],
     frame: &mut FrameState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut render_frontend::scene::RenderSceneState,
     frontend: &mut render_frontend::RenderFrontendState,
     console: &mut ConsoleDomain,
 ) {

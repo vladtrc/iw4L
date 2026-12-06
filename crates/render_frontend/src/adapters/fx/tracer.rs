@@ -3,7 +3,7 @@ use fx_iw4::{
     FX_TRAIL_TANGENT_PACKED, FxBeamVert, beam_color_rgba, beam_generate_verts, beam_index_count,
     beam_vert_count, create_clip_matrix, trail_pack_normal, trail_pack_texcoord,
 };
-use render_fx::{CombatFxDump, TracerWorld};
+use crate::presentation_fx::{CombatFxDump, TracerWorld};
 
 use crate::adapters::fx::system::{FxCodeMeshBind, FxPresentSkip};
 use crate::assemble::drawsurf::tess::fx::FxCodeMeshPlan;

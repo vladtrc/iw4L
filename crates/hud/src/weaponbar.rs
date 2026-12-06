@@ -1,4 +1,4 @@
-use render_scene::camera_state::Projection;
+use render_frontend::scene::camera_state::Projection;
 use std::collections::HashMap;
 
 use asset_game::{CapturedStringTable, MenuCatalog};
@@ -629,7 +629,7 @@ fn weapon_lock_view(
         .unwrap_or_else(sim::WeaponLock::default);
     let mut screen_pos = [0.0; 2];
     if lock.flags & 3 != 0
-        && let Some(Projection(render_scene::camera_state::ProjectionState::Perspective(
+        && let Some(Projection(render_frontend::scene::camera_state::ProjectionState::Perspective(
             projection,
         ))) = projection
     {
@@ -665,7 +665,7 @@ pub(crate) struct WeaponbarInput<'w> {
     settings: &'w frame::GameSettings,
     select: &'w WeaponSelect,
     input: Option<&'w frame::HudInputView>,
-    cameras: &'w render_scene::ActiveSceneCamera,
+    cameras: &'w render_frontend::scene::ActiveSceneCamera,
 }
 
 pub(crate) struct WeaponHudDisplay<'w> {
@@ -1008,7 +1008,7 @@ impl WeaponHudDisplay<'_> {
 
 pub(crate) fn update_weaponbar(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

@@ -1,4 +1,4 @@
-use render_contracts::{NativeDevice, NativeQueue};
+use render_frame::{NativeDevice, NativeQueue};
 use wgpu::{Buffer, Texture, TextureView};
 use wgpu::{
     BufferDescriptor, BufferUsages, Extent3d, TextureDescriptor, TextureDimension, TextureFormat,

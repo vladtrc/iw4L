@@ -100,10 +100,47 @@ impl std::error::Error for ZoneOpenError {
     }
 }
 
+/// Inflated source bytes. A warm vault read borrows the immutable cache
+/// inode; a cold decode shares its allocation with the asynchronous writer.
+#[derive(Clone)]
+pub struct ZoneBytes(ZoneBacking);
+
+#[derive(Clone)]
+enum ZoneBacking {
+    Owned(Arc<Vec<u8>>),
+    Mapped {
+        map: crate::cooked_bundle::MappedCache,
+        range: std::ops::Range<usize>,
+    },
+}
+
+impl From<Vec<u8>> for ZoneBytes {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(ZoneBacking::Owned(Arc::new(bytes)))
+    }
+}
+
+impl std::ops::Deref for ZoneBytes {
+    type Target = [u8];
+
+    fn deref(&self) -> &[u8] {
+        match &self.0 {
+            ZoneBacking::Owned(bytes) => bytes.as_slice(),
+            ZoneBacking::Mapped { map, range } => &map[range.clone()],
+        }
+    }
+}
+
+impl ZoneBytes {
+    pub fn as_slice(&self) -> &[u8] {
+        self
+    }
+}
+
 pub struct ZoneImage {
     pub game: FamilyId,
     pub version: u32,
-    pub bytes: Vec<u8>,
+    pub bytes: ZoneBytes,
 
     pub iw4_wire_format: Option<Iw4WireFormat>,
 }
@@ -147,7 +184,7 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
         return open_zone(path).map(Arc::new);
     };
     if let Some(image) = shared_live(&key) {
-        SHARED_HIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
         return Ok(image);
     }
     let flight = flight_for(&key);
@@ -156,7 +193,7 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
         .unwrap_or_else(std::sync::PoisonError::into_inner);
 
     if let Some(image) = shared_live(&key) {
-        SHARED_HIT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
         return Ok(image);
     }
     let image = Arc::new(open_zone(path)?);
@@ -164,12 +201,10 @@ pub fn open_zone_shared(path: impl AsRef<Path>) -> Result<Arc<ZoneImage>, ZoneOp
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .insert(key, Arc::downgrade(&image));
-    SHARED_MISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
     Ok(image)
 }
 
-static SHARED_HIT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-static SHARED_MISS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 type ZoneSourceKey = (std::path::PathBuf, u64);
 
@@ -220,7 +255,7 @@ fn zone_vault_key(path: &Path) -> Option<String> {
     Some(format!("{hash:016x}"))
 }
 
-fn decode_zone_vault(mut data: Vec<u8>) -> Option<ZoneImage> {
+fn decode_zone_vault(data: crate::cooked_bundle::MappedCache) -> Option<ZoneImage> {
     // V2 trailer format: [zone bytes...][family_bytes][version:4][wire_tag:1][family_len:1][magic:8]
     // Allows O(1) `truncate` with zero `memmove` of 100+ MiB inflated zones.
     if data.len() >= 14 && &data[data.len() - 8..] == ZONE_VAULT_MAGIC_V2 {
@@ -241,11 +276,10 @@ fn decode_zone_vault(mut data: Vec<u8>) -> Option<ZoneImage> {
         let version = u32::from_le_bytes(data[len - 14..len - 10].try_into().ok()?);
         let family_str = std::str::from_utf8(&data[payload_len..payload_len + family_len]).ok()?;
         let game = FamilyId::parse(family_str)?;
-        data.truncate(payload_len);
         return Some(ZoneImage {
             game,
             version,
-            bytes: data,
+            bytes: ZoneBytes(ZoneBacking::Mapped { map: data, range: 0..payload_len }),
             iw4_wire_format,
         });
     }
@@ -267,11 +301,11 @@ fn decode_zone_vault(mut data: Vec<u8>) -> Option<ZoneImage> {
     let version = u32::from_le_bytes(data[10..14].try_into().ok()?);
     let family_str = std::str::from_utf8(&data[14..header_len]).ok()?;
     let game = FamilyId::parse(family_str)?;
-    data.drain(..header_len);
+    let end = data.len();
     Some(ZoneImage {
         game,
         version,
-        bytes: data,
+        bytes: ZoneBytes(ZoneBacking::Mapped { map: data, range: header_len..end }),
         iw4_wire_format,
     })
 }
@@ -286,17 +320,21 @@ fn persist_zone_vault_async(key: String, image: &ZoneImage) {
         Some(Iw4WireFormat::X86) => 1u8,
         Some(Iw4WireFormat::X64) => 2u8,
     };
-    let mut payload = Vec::with_capacity(image.bytes.len() + family_bytes.len() + 14);
-    payload.extend_from_slice(&image.bytes);
-    payload.extend_from_slice(family_bytes);
-    payload.extend_from_slice(&image.version.to_le_bytes());
-    payload.push(wire_tag);
-    payload.push(family_len);
-    payload.extend_from_slice(ZONE_VAULT_MAGIC_V2);
+    let bytes = image.bytes.clone();
+    let mut trailer = Vec::with_capacity(family_bytes.len() + 14);
+    trailer.extend_from_slice(family_bytes);
+    trailer.extend_from_slice(&image.version.to_le_bytes());
+    trailer.push(wire_tag);
+    trailer.push(family_len);
+    trailer.extend_from_slice(ZONE_VAULT_MAGIC_V2);
     let _ = std::thread::Builder::new()
         .name("zone-vault-put".into())
         .spawn(move || {
-            let _ = crate::cache_put("zone_vault", &key, &payload);
+            use std::io::Write;
+            let _ = crate::cache_put_with("zone_vault", &key, |file| {
+                file.write_all(&bytes)?;
+                file.write_all(&trailer)
+            });
         });
 }
 
@@ -304,7 +342,7 @@ pub fn open_zone(path: impl AsRef<Path>) -> Result<ZoneImage, ZoneOpenError> {
     let path = path.as_ref();
     let vault_key = zone_vault_key(path);
     if let Some(key) = &vault_key
-        && let Some(cached) = crate::cache_get("zone_vault", key)
+        && let Some(cached) = crate::cooked_bundle::MappedCache::open("zone_vault", key)
         && let Some(image) = decode_zone_vault(cached)
     {
         return Ok(image);
@@ -416,7 +454,7 @@ pub fn parse_iw4_zone_image(bytes: &[u8]) -> Result<ZoneImage, ZoneOpenError> {
     Ok(ZoneImage {
         game: FamilyId::IW4,
         version: header.version,
-        bytes: image,
+        bytes: image.into(),
         iw4_wire_format,
     })
 }
@@ -506,5 +544,60 @@ fn iw4_runtime_profile(
         (true, true) => Err("IW4 map mixes single-player and multiplayer world assets".into()),
         (true, false) => Ok(asset_core::RuntimeProfile::Campaign),
         _ => Ok(asset_core::RuntimeProfile::Multiplayer),
+    }
+}
+
+
+#[cfg(test)]
+mod zone_vault_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn mapped_vault_payloads_keep_v1_and_v2_layouts() {
+        struct TestFormat;
+        impl asset_core::ZoneFormat for TestFormat {
+            fn id(&self) -> FamilyId { FamilyId::IW4 }
+            fn zone_version(&self) -> u32 { 123 }
+            fn accepts_zone_header(&self, _: &[u8]) -> bool { false }
+            fn anchor_zone(&self) -> &'static str { "" }
+            fn localized_zones(&self, _: &str) -> Vec<String> { Vec::new() }
+        }
+        let mut families = asset_core::FamilyRegistry::default();
+        families.register(&TestFormat);
+        asset_core::install_families(families).unwrap();
+        let path = std::env::temp_dir().join(format!("iwl-zone-vault-{}", std::process::id()));
+        let payload = b"zone contents";
+        let version = 123u32;
+        for v2 in [false, true] {
+            let mut bytes = Vec::new();
+            if v2 {
+                bytes.extend_from_slice(payload);
+                bytes.extend_from_slice(b"iw4");
+                bytes.extend_from_slice(&version.to_le_bytes());
+                bytes.extend_from_slice(&[1, 3]);
+                bytes.extend_from_slice(ZONE_VAULT_MAGIC_V2);
+            } else {
+                bytes.extend_from_slice(ZONE_VAULT_MAGIC_V1);
+                bytes.extend_from_slice(&[3, 1]);
+                bytes.extend_from_slice(&version.to_le_bytes());
+                bytes.extend_from_slice(b"iw4");
+                bytes.extend_from_slice(payload);
+            }
+            {
+                let mut file = std::fs::File::create(&path).unwrap();
+                file.write_all(&bytes).unwrap();
+            }
+            let map = crate::cooked_bundle::MappedCache::from_file(&std::fs::File::open(&path).unwrap()).unwrap();
+            let image = decode_zone_vault(map).unwrap();
+            assert_eq!(image.version, version);
+            assert_eq!(image.iw4_wire_format, Some(Iw4WireFormat::X86));
+            assert_eq!(&*image.bytes, payload);
+            let held = image.bytes.clone();
+            drop(image);
+            assert_eq!(&*held, payload);
+            drop(held);
+        }
+        std::fs::remove_file(path).unwrap();
     }
 }

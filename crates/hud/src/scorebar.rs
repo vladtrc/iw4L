@@ -424,7 +424,7 @@ impl ScorebarRenderer<'_> {
 
 pub(crate) fn update_scorebar(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

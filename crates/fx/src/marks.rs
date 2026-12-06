@@ -1,4 +1,4 @@
-use marks_iw4::{
+use dpvs_iw4::marks::{
     FX_MARK_HANDLE_NONE, FX_MARKS_ACTIVE_LIMIT, FX_MARKS_INIT_ALLOCED_COUNT, FX_MARKS_LIMIT,
     FX_POINT_GROUP_CHAIN_NONE, FX_POINT_GROUP_LIMIT, FX_POINT_GROUP_NEXT_NONE,
     FX_TRI_GROUP_CHAIN_NONE, FX_TRI_GROUP_LIMIT, FX_TRI_GROUP_NEXT_NONE, FxAllocMarkRequest,
@@ -450,7 +450,7 @@ impl FxMarksSystemHost {
                     let pack = if matches!(mark.context as u8, 0 | 2) {
                         pack_mark_world_vertex
                     } else {
-                        marks_iw4::pack_mark_model_vertex
+                        dpvs_iw4::marks::pack_mark_model_vertex
                     };
                     *row = pack(
                         &pt,

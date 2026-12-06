@@ -1,5 +1,5 @@
 use frame::pose::LocalPose;
-use render_scene::camera_state::SceneVisibility;
+use crate::scene::camera_state::SceneVisibility;
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -13,8 +13,8 @@ use crate::adapters::fx::world_mark::FrontendFxScene;
 use crate::prepare::scene::world::{WorldDynEntInstance, WorldScene};
 use assets::BoundWeapons;
 use net::{EntityEventSound, EntityExplosion, EntityPhysicsSphere};
-use render_fx::{EntityMarks, HostFxSystem, PreparedFxCatalog};
-use render_scene::{WorldDynEntId, WorldDynEntStore};
+use crate::presentation_fx::{EntityMarks, HostFxSystem, PreparedFxCatalog};
+use crate::scene::{WorldDynEntId, WorldDynEntStore};
 
 type WakeCellBoundsOutput = Option<((i32, i32, i32), (i32, i32, i32))>;
 
@@ -183,7 +183,7 @@ impl DynEntWakeBroadphase {
 }
 
 pub(crate) fn rebuild_dyn_ent_wake_broadphase(
-    scene: &render_scene::RenderSceneState,
+    scene: &crate::scene::RenderSceneState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let catalog = frontend
@@ -448,7 +448,7 @@ impl DynEntTarget<'_> {
             axis_from_rotation(transform.rotation),
             FrontendFxScene::wrap(scene, marks)
                 .as_ref()
-                .map(|s| s as &dyn render_fx::present::FxScene),
+                .map(|s| s as &dyn crate::presentation_fx::present::FxScene),
         );
     }
 
@@ -505,9 +505,9 @@ impl DynEntTarget<'_> {
 
 pub fn on_entity_explosion(
     explosion: &EntityExplosion,
-    scene: &mut render_scene::RenderSceneState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    scene: &mut crate::scene::RenderSceneState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -693,10 +693,10 @@ impl DynEntSegmentHit {
 }
 
 pub(crate) fn hit_dyn_ents_from_pellets(
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     net: &mut net::NetState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -794,9 +794,9 @@ pub(crate) fn hit_dyn_ents_from_pellets(
 
 pub fn on_entity_event_sound(
     sound: &EntityEventSound,
-    scene: &mut render_scene::RenderSceneState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    scene: &mut crate::scene::RenderSceneState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -830,9 +830,9 @@ pub fn on_entity_event_sound(
 }
 
 pub(crate) fn wake_player_overlap(
-    scene: &render_scene::RenderSceneState,
+    scene: &crate::scene::RenderSceneState,
     net: &net::NetState,
-    anim: &mut render_anim::RenderAnimState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
     frontend: &crate::RenderFrontendState,
 ) {
     let Some(ps) = net.client_prediction.0.predicted_local() else {
@@ -874,8 +874,8 @@ pub(crate) fn wake_player_overlap(
 
 pub fn on_physics_sphere(
     sphere: &EntityPhysicsSphere,
-    scene: &render_scene::RenderSceneState,
-    anim: &mut render_anim::RenderAnimState,
+    scene: &crate::scene::RenderSceneState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
 ) {
     if !sphere.origin.iter().all(|v| v.is_finite())
         || !sphere.outer_radius.is_finite()
@@ -919,9 +919,9 @@ pub(crate) struct DynEntPresentationCheckpoint {
 }
 
 fn reconstruct_dyn_ent_presentation(
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     net: &mut net::NetState,
-    anim: &mut render_anim::RenderAnimState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     let reset = net.impact_reconstruction.drain(..).count() != 0;
@@ -951,28 +951,28 @@ fn reconstruct_dyn_ent_presentation(
 }
 
 pub(crate) fn run_wake_player_overlap(
-    scene: &render_scene::RenderSceneState,
+    scene: &crate::scene::RenderSceneState,
     net: &net::NetState,
-    anim: &mut render_anim::RenderAnimState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
     frontend: &crate::RenderFrontendState,
 ) {
     wake_player_overlap(scene, net, anim, frontend);
 }
 
 pub(crate) fn run_reconstruct_dyn_ent_presentation(
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     net: &mut net::NetState,
-    anim: &mut render_anim::RenderAnimState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
     frontend: &mut crate::RenderFrontendState,
 ) {
     reconstruct_dyn_ent_presentation(scene, net, anim, frontend);
 }
 
 pub(crate) fn run_broadphase_and_pellets(
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     net: &mut net::NetState,
-    anim: &mut render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &mut crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {

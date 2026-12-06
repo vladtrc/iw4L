@@ -20,7 +20,7 @@ pub fn resolve_scope(
     frame: &mut FrameState,
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut render_frontend::presentation_fx::RenderFxState,
     frontend: &mut render_frontend::RenderFrontendState,
     session: &mut crate::SessionState,
 ) {

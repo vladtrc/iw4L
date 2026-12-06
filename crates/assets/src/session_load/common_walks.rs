@@ -38,19 +38,17 @@ pub(super) fn walk_population_file(
 fn walk_planned_startup_materials(
     sources: &[crate::CommonStartupSource],
     progress: &LoadProgress,
-) -> (MaterialCatalog, Vec<CommonTables>, Vec<String>) {
+) -> (MaterialCatalog, Vec<CommonTables>) {
     let mut seed = MaterialCatalog::default();
     let mut tables = Vec::new();
-    let mut report = Vec::new();
     for source in sources {
         let (owner, population) = walk_population_file(&source.path, progress, seed);
-        report.extend(population.report);
         if source.collect_tables {
             tables.push(CommonTables::capture(owner, population.cac_tables));
         }
         seed = population.materials;
     }
-    (seed, tables, report)
+    (seed, tables)
 }
 
 pub(super) fn resolve_foreign_material_donor(
@@ -324,7 +322,6 @@ pub(super) struct SeededSourcePrep {
 #[derive(Default)]
 pub(super) struct SeededCommonPrep {
     sources: Vec<SeededSourcePrep>,
-    report: Vec<String>,
 }
 
 pub(super) fn prepare_seeded_common(
@@ -334,14 +331,10 @@ pub(super) fn prepare_seeded_common(
 ) -> SeededCommonPrep {
     let mut prep = SeededCommonPrep {
         sources: Vec::new(),
-        report: Vec::new(),
     };
     let root = match games_root() {
         Ok(root) => root,
-        Err(error) => {
-            prep.report.push(error);
-            return prep;
-        }
+        Err(_) => return prep,
     };
     for (family, policy) in crate::common_source_families() {
         if !enabled.enabled(family.as_str()) {
@@ -352,19 +345,13 @@ pub(super) fn prepare_seeded_common(
         };
         let plan = match planner(&root, runtime) {
             Ok(plan) => plan,
-            Err(error) => {
-                prep.report
-                    .push(format!("{} seeded common: {error}", family.as_str()));
-                continue;
-            }
+            Err(_) => continue,
         };
-        prep.report.extend(plan.report);
         let donor = plan.common;
         if donor.is_none() && plan.startup.is_empty() {
             continue;
         }
-        let (startup, tables, report) = walk_planned_startup_materials(&plan.startup, progress);
-        prep.report.extend(report);
+        let (startup, tables) = walk_planned_startup_materials(&plan.startup, progress);
         let opened = donor.as_ref().map(|path| {
             let stage = progress.begin_scoped(StageId::CommonAssets, "seeded common", None);
             let opened = open_zone_shared(path).map_err(|error| error.to_string());
@@ -393,7 +380,6 @@ pub(super) struct SeededCommonProducts {
     pub(super) sources: Vec<SeededCommonSource>,
     pub(super) tables: Vec<CommonTables>,
     pub(super) images: Vec<(&'static str, HeldImagePlan)>,
-    pub(super) report: Vec<String>,
 }
 
 pub(super) fn walk_seeded_common(
@@ -404,7 +390,6 @@ pub(super) fn walk_seeded_common(
     let mut sources = Vec::new();
     let mut tables = Vec::new();
     let mut images = Vec::new();
-    let mut report = prep.report;
     for source in prep.sources {
         materials.absorb_missing_reals(source.startup);
         // Startup tables survive a subsequent failed common capture.
@@ -416,22 +401,12 @@ pub(super) fn walk_seeded_common(
         let donor = source.donor.expect("opened common source path");
         let image = match opened {
             Ok(image) => image,
-            Err(error) => {
-                report.push(format!("seeded common {}: {error}", donor.display()));
-                continue;
-            }
+            Err(_) => continue,
         };
         if image.game != source.family {
-            report.push(format!(
-                "seeded common owner mismatch: {} planned {}, captured {}",
-                donor.display(),
-                source.family.as_str(),
-                image.game.as_str()
-            ));
             continue;
         }
         let Some(selected) = lane(image.game) else {
-            report.push(format!("zone lane not installed: {}", image.game.as_str()));
             continue;
         };
         let mut census = selected.load_common(
@@ -448,7 +423,6 @@ pub(super) fn walk_seeded_common(
                 census.weapons.apply_stats_tables(&table.tables);
             }
         }
-        report.append(&mut census.report);
         if let Some(plan) = hold_image_plan(
             "seeded common",
             census.pending_images.take(),
@@ -471,7 +445,6 @@ pub(super) fn walk_seeded_common(
         sources,
         tables,
         images,
-        report,
     }
 }
 

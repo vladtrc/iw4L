@@ -4,7 +4,6 @@ use asset_material::material_catalog::{
 };
 use asset_material::*;
 use fastfile_iw4::AssetType;
-use std::sync::Arc;
 
 pub trait NativeMaterialCatalog {
     fn iw5_loaded(
@@ -94,36 +93,9 @@ impl NativeMaterialCatalog for MaterialCatalog {
         s: &ext_iw5_fastfile::ZoneStream<'_>,
         geometry: ext_iw5_fastfile::GfxImageGeometry,
     ) -> Option<usize> {
-        let name = geometry
-            .name
-            .and_then(|name| s.cstr(name).ok())
-            .map(AssetRef::decode)?;
-        let payload = if self.shell_metadata() || geometry.source_len == 0 {
-            Vec::new()
-        } else {
-            s.source_slice(geometry.source_offset, geometry.source_len)
-                .ok()?
-                .to_vec()
-        };
-        Some(self.take_image_slot(AuthoredImage {
-            namespace: self.capture_ns(),
-            name,
-            map_type: geometry.map_type,
-            semantic: geometry.semantic,
-            category: geometry.category,
-            use_srgb_reads: geometry.use_srgb_reads,
-            width: geometry.width,
-            height: geometry.height,
-            depth: geometry.depth,
-            level_count: geometry.level_count,
-            format: geometry.format,
-            payload: Arc::new(payload),
-            decoded: None,
-            common_owned: false,
-            decoded_variant: None,
-            decoded_by: None,
-            pending_decode: None,
-        }))
+        self.capture_native_image(geometry, |p| s.cstr(p).ok(), |offset, len| {
+            s.source_slice(offset, len).ok()
+        })
     }
 
     fn capture_material_iw5(&mut self, s: &ext_iw5_fastfile::ZoneStream<'_>) -> Option<usize> {
@@ -189,7 +161,7 @@ impl NativeMaterialCatalog for MaterialCatalog {
             state_bits_entry,
 
             native_state_bits_entry: native_state_bits_entry.map(|entry| entry.to_vec()),
-            technique_table: technique_set.table,
+            technique_table: technique_set.table.as_ref().map(Into::into),
             route: None,
             textures,
             constants,
@@ -327,7 +299,7 @@ impl NativeMaterialCatalog for MaterialCatalog {
             namespace: self.capture_ns(),
             name,
             kind,
-            program: bytes,
+            program: std::sync::Arc::new(bytes),
         }))
     }
 

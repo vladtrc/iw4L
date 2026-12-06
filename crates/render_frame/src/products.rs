@@ -1,4 +1,4 @@
-use crate::{PackedFrontendLists, RetainedDrawItem};
+use crate::{ShadowGeometryStreams, RetainedDrawItem};
 use render_material::{MaterialDrawKey, MaterialGenerationId, MaterialRefusal, TechType};
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -134,7 +134,7 @@ pub enum FrameProductStatus {
 pub struct SpotShadowFrameSlot {
     pub emitted: lighting_iw4::SpotShadowEmittedSlot,
 
-    pub packed: Arc<PackedFrontendLists>,
+    pub packed: Arc<ShadowGeometryStreams>,
 }
 
 #[derive(Clone, Debug)]
@@ -153,13 +153,13 @@ pub struct FrameProduct {
 
     pub sun_near_n: usize,
 
-    pub sun_packed: Option<Arc<[PackedFrontendLists; 2]>>,
+    pub sun_packed: Option<Arc<[ShadowGeometryStreams; 2]>>,
 
     pub spot_slots: Vec<SpotShadowFrameSlot>,
 
     pub list_digest: u64,
 
-    pub world_pretess_id: u64,
+    pub world_geometry_id: u64,
 
     pub draw_tech: Vec<TechType>,
 
@@ -183,7 +183,7 @@ impl FrameProduct {
         self.spot_slots.clear();
         self.draw_tech.clear();
         self.list_digest = 0;
-        self.world_pretess_id = 0;
+        self.world_geometry_id = 0;
         self.code_sampler_mask = 0;
         self.material_refusals.clear();
         self.has_codemesh = false;
@@ -209,6 +209,7 @@ pub struct FrameProductsSnapshot {
     pub world_run_surfs: Vec<u16>,
 
     pub world_run_revision: u64,
+    pub camera_payload_revision: [u64; 2],
 }
 
 impl FrameProductsSnapshot {
@@ -218,6 +219,7 @@ impl FrameProductsSnapshot {
             products: FrameProductKind::ALL.map(FrameProduct::missing),
             world_run_surfs: Vec::new(),
             world_run_revision: 0,
+            camera_payload_revision: [0; 2],
         }
     }
 
@@ -252,7 +254,7 @@ impl FrameProduct {
             sun_packed: None,
             spot_slots: Vec::new(),
             list_digest: 0,
-            world_pretess_id: 0,
+            world_geometry_id: 0,
             draw_tech: Vec::new(),
             code_sampler_mask: 0,
             material_refusals: Vec::new(),

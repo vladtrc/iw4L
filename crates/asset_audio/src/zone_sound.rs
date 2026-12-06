@@ -255,86 +255,49 @@ fn ensure_zone_sound_inner(
     Some((walked, ZoneSoundOrigin::AudioOnly))
 }
 
+#[doc(hidden)]
+#[macro_export]
+macro_rules! zone_sound_capture {
+    ($sound:ident, (iw4)) => { $sound.iw4() };
+    ($sound:ident, (native, $capture:ty)) => { $sound.native_mut::<$capture>() };
+}
+
+/// Forward native asset callbacks into the shared optional sound collector.
+#[macro_export]
+macro_rules! forward_zone_sound_methods {
+    ($ff:ident, $access:tt; $( $name:ident($($arg:ident: $ty:ty),*) ),* $(,)?) => {
+        $(
+            fn $name(&mut self, $($arg: $ty),*) -> $ff::Result<()> {
+                if let Some(sound) = self.sound.as_mut()
+                    && let Some(capture) = $crate::zone_sound_capture!(sound, $access)
+                {
+                    let result = $ff::AssetLinkSink::$name(capture, $($arg),*);
+                    sound.guard(result);
+                }
+                Ok(())
+            }
+        )*
+    };
+}
+
+#[macro_export]
+macro_rules! forward_zone_sound_common {
+    ($ff:ident, $access:tt) => {
+        $crate::forward_zone_sound_methods!($ff, $access;
+            capture_loaded_sound(s: &$ff::ZoneStream<'_>, header: $ff::Ptr, pcm: $ff::Ptr, data_len: usize),
+            bind_last_loaded_to_sound_file(file: $ff::Ptr),
+            capture_sound(s: &$ff::ZoneStream<'_>, list: $ff::Ptr, count: usize, head: Option<$ff::Ptr>),
+            bind_streamed_sound_file(file: $ff::Ptr, dir: &str, name: &str),
+        );
+    };
+}
+
 #[macro_export]
 macro_rules! forward_iw4_sound {
     () => {
-        fn capture_loaded_sound(
-            &mut self,
-            s: &fastfile_iw4::ZoneStream<'_>,
-            header: fastfile_iw4::Ptr,
-            pcm: fastfile_iw4::Ptr,
-            data_len: usize,
-        ) -> fastfile_iw4::Result<()> {
-            if let Some(sound) = self.sound.as_mut()
-                && let Some(catalog) = sound.iw4()
-            {
-                let result = fastfile_iw4::AssetLinkSink::capture_loaded_sound(
-                    catalog, s, header, pcm, data_len,
-                );
-                sound.guard(result);
-            }
-            Ok(())
-        }
-
-        fn bind_last_loaded_to_sound_file(
-            &mut self,
-            file: fastfile_iw4::Ptr,
-        ) -> fastfile_iw4::Result<()> {
-            if let Some(sound) = self.sound.as_mut()
-                && let Some(catalog) = sound.iw4()
-            {
-                let result =
-                    fastfile_iw4::AssetLinkSink::bind_last_loaded_to_sound_file(catalog, file);
-                sound.guard(result);
-            }
-            Ok(())
-        }
-
-        fn capture_sound(
-            &mut self,
-            s: &fastfile_iw4::ZoneStream<'_>,
-            list: fastfile_iw4::Ptr,
-            count: usize,
-            head: Option<fastfile_iw4::Ptr>,
-        ) -> fastfile_iw4::Result<()> {
-            if let Some(sound) = self.sound.as_mut()
-                && let Some(catalog) = sound.iw4()
-            {
-                let result =
-                    fastfile_iw4::AssetLinkSink::capture_sound(catalog, s, list, count, head);
-                sound.guard(result);
-            }
-            Ok(())
-        }
-
-        fn capture_snd_curve(
-            &mut self,
-            s: &fastfile_iw4::ZoneStream<'_>,
-            header: fastfile_iw4::Ptr,
-        ) -> fastfile_iw4::Result<()> {
-            if let Some(sound) = self.sound.as_mut()
-                && let Some(catalog) = sound.iw4()
-            {
-                let result = fastfile_iw4::AssetLinkSink::capture_snd_curve(catalog, s, header);
-                sound.guard(result);
-            }
-            Ok(())
-        }
-
-        fn bind_streamed_sound_file(
-            &mut self,
-            file: fastfile_iw4::Ptr,
-            dir: &str,
-            name: &str,
-        ) -> fastfile_iw4::Result<()> {
-            if let Some(sound) = self.sound.as_mut()
-                && let Some(catalog) = sound.iw4()
-            {
-                let result =
-                    fastfile_iw4::AssetLinkSink::bind_streamed_sound_file(catalog, file, dir, name);
-                sound.guard(result);
-            }
-            Ok(())
-        }
+        $crate::forward_zone_sound_common!(fastfile_iw4, (iw4));
+        $crate::forward_zone_sound_methods!(fastfile_iw4, (iw4);
+            capture_snd_curve(s: &fastfile_iw4::ZoneStream<'_>, header: fastfile_iw4::Ptr),
+        );
     };
 }

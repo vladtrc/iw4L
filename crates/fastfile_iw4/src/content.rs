@@ -276,6 +276,12 @@ impl ContentSlot for Ptr {
     }
 }
 
+/// Common adapter from native zone streams to the shared asset-table walk.
+/// IW5 adds a stage label to its offset error; pointer width is provided by
+/// each stream itself.
+#[macro_export]
+macro_rules! impl_content_stream {
+    ($($stage:ident)?) => {
 fn classify(p: ZonePtr) -> ContentPointer<Ptr> {
     match p {
         ZonePtr::Null => ContentPointer::Null,
@@ -343,6 +349,11 @@ impl ContentStream for ZoneStream<'_> {
             block: XFILE_BLOCK_VIRTUAL,
             offset: index,
             size: count,
+            $( $stage: "asset_table", )?
         }
     }
 }
+    };
+}
+
+crate::impl_content_stream!();

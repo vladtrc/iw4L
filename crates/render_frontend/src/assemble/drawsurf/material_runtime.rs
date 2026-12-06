@@ -11,20 +11,20 @@ pub use render_material::{
     MaterialAssetId, MaterialExecution, MaterialGenerationId, MaterialRefusal, PackedCodeArg,
     PackedCodeConstantLane, PackedCodeConstants, PackedCodeSamplerLane, PackedCodeSamplers,
     PackedLocalBanks, PackedLocalSamplerLane, PackedLocalSamplers, PortId, PreparedArgBelts,
-    PreparedArgSlice, PreparedMaterial, PreparedMaterialTable, PreparedPass, PreparedTableCensus,
+    PreparedArgSlice, PreparedMaterial, PreparedMaterialTable, PreparedPass,
     PreparedTechnique, RemapResolution, RuntimeArgumentBinding, RuntimeCodeSources, RuntimeImageId,
     RuntimeMaterial, RuntimeMaterialCatalog, RuntimePass, RuntimeProgramIdentity,
     RuntimeShaderPair, RuntimeShaderProgram, RuntimeShaderProgramId, RuntimeShaderStage,
     RuntimeSortedMaterialTable, RuntimeTechnique, RuntimeTechniqueSet, RuntimeTechniqueSetId,
     RuntimeTextureBinding, RuntimeVertexDecl, SortedMaterialOrdinal, StableMaterialShell,
-    StablePassShell, TECHNIQUE_SLOT_COUNT, add_surf_has_technique, capture_stable_shell,
+    StablePassShell, TECHNIQUE_SLOT_COUNT, add_surf_has_technique,
     draw_binds_code_texture, draw_code_sampler_mask, execute_material, pack_local_banks,
     pack_local_samplers, prepared_draw_technique, rebind_stable_material,
     resolve_material_technique, resolve_sorted_material, smodel_tess_vertex_type, sort_pass_args,
     world_tess_vertex_type, world_tess_vertex_type_authored,
 };
 
-pub use render_scene::runtime_cull_face;
+pub use crate::scene::runtime_cull_face;
 
 type MaterialPassIdentityMap = HashMap<
     (
@@ -48,10 +48,10 @@ pub struct RuntimeProgramPort {
     arguments: Vec<RuntimeArgumentBinding>,
     color_space: super::PassColorSpace,
     hardware_shadow_compare: bool,
-    abi: super::PassProgramAbi,
+    abi: std::sync::Arc<super::PassProgramAbi>,
     module: std::sync::Arc<super::shader_wgsl::ValidatedPassWgsl>,
     lowering: render_material::ProgramLoweringRecipe,
-    wgpu_layout: super::WgpuPassLayout,
+    wgpu_layout: std::sync::Arc<super::WgpuPassLayout>,
     uber_class: Option<render_material::uber::UberClass>,
 }
 
@@ -70,12 +70,13 @@ impl RuntimeProgramPort {
         let uber_class =
             render_material::uber::classify_uber_class(vertex_name, pixel_name, vertex_type, &abi);
         let (module, wgpu_layout) = if let Some(class) = uber_class {
-            let module = render_material::uber::uber_pass_wgsl(class);
+            let module = std::sync::Arc::new(render_frame::CompiledPassWgsl::from_native(
+                render_material::uber::uber_pass_wgsl(class)));
             let layout = render_frame::uber_wgpu_pass_layout(class);
             (module, layout)
         } else {
             let cache_key = programs.cache_key(&abi);
-            let mut module = if let Some(cached) = cache_key.as_deref().and_then(|key| {
+            let module = if let Some(cached) = cache_key.as_deref().and_then(|key| {
                 super::wgsl_disk_cache::load(pair, abi.vertex_layout.owner.as_str(), key)
             }) {
                 cached
@@ -93,9 +94,8 @@ impl RuntimeProgramPort {
                         &module,
                     );
                 }
-                module
+                render_frame::CompiledPassWgsl::from_native(std::sync::Arc::new(module))
             };
-            module.source.shrink_to_fit();
             let wgpu_layout =
                 super::derive_wgpu_pass_layout(&abi).map_err(ProgramRegistryError::WgpuLayout)?;
             (std::sync::Arc::new(module), wgpu_layout)
@@ -108,10 +108,10 @@ impl RuntimeProgramPort {
             arguments: pass.arguments.clone(),
             color_space: pass.color_space,
             hardware_shadow_compare: pass.hardware_shadow_compare,
-            abi,
+            abi: std::sync::Arc::new(abi),
             module,
             lowering: render_material::ProgramLoweringRecipe::new(id, programs),
-            wgpu_layout,
+            wgpu_layout: std::sync::Arc::new(wgpu_layout),
             uber_class,
         })
     }
@@ -132,10 +132,18 @@ impl RuntimeProgramPort {
         &self.abi
     }
 
+    pub fn shared_abi(&self) -> std::sync::Arc<super::PassProgramAbi> {
+        std::sync::Arc::clone(&self.abi)
+    }
+
+    pub fn shared_layout(&self) -> std::sync::Arc<super::WgpuPassLayout> {
+        std::sync::Arc::clone(&self.wgpu_layout)
+    }
+
     pub fn same_admission_identity(&self, other: &Self) -> bool {
         same_shader_pair_content(self.pair, other.pair)
             && self.abi == other.abi
-            && self.module.source == other.module.source
+            && self.module.source() == other.module.source()
             && self.custom_sampler_flags == other.custom_sampler_flags
             && self.t5_custom_sampler_flags == other.t5_custom_sampler_flags
             && self.arguments == other.arguments
@@ -298,13 +306,13 @@ impl RuntimeProgramRegistry {
         for port in &mut admitted {
             use std::hash::{Hash, Hasher};
             let mut hash = std::collections::hash_map::DefaultHasher::new();
-            port.module.source.hash(&mut hash);
+            port.module.source().hash(&mut hash);
             let candidates = modules.entry(hash.finish()).or_default();
             if let Some(shared) = candidates
                 .iter()
                 .find(|shared| std::sync::Arc::as_ref(shared) == port.module.as_ref())
             {
-                shared_bytes += port.module.source.capacity();
+                shared_bytes += port.module.source().len();
                 shared_ports += 1;
                 port.module = std::sync::Arc::clone(shared);
             } else {

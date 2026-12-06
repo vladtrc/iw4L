@@ -1,3 +1,6 @@
+pub mod scene;
+pub mod presentation_anim;
+pub mod presentation_fx;
 extern crate self as render_frontend;
 
 pub mod adapters;
@@ -10,17 +13,10 @@ pub use state::{RenderFrontendAssets, RenderFrontendState};
 
 pub use assemble::drawsurf::*;
 pub use assemble::{
-    HOST_XMODEL_RIGID_TESS_INFO_PACKED_ARM, PackDraw, PackKind, pack_spot_shadow_frontend,
-    pack_sun_shadow_frontend,
+    build_shadow_geometry,
 };
 pub use prepare::scene::world::*;
 pub use prepare::sun::{add_bsp_sun_shadow_partition};
-pub use prepare::worker_cmds::{
-    AddWorkerCmd, CELL_VISIT_FIRST, CELL_VISIT_FRUSTUM, CellFrustumWorkerCmd, DpvsEntWorkerCmd,
-    SkinCachedStaticModelCmd, WORKER_CMD_CELL_DYN_BRUSH, WORKER_CMD_CELL_DYN_MODEL,
-    WORKER_CMD_CELL_SCENE_ENT, WORKER_CMD_COUNT, WORKER_CMD_DPVS_ENT, WORKER_CMD_SMODELCACHE,
-    WorkerCmdBusyInput, WorkerCmdError, WorkerCmdQueues, enqueue_cell_frustum_cmds,
-};
 pub use prepare::{
     AddBModelArgs, AddBModelPose, AddDObjArgs, AddDObjPose, GfxScene, GfxSceneBrush, GfxSceneDobj,
     GfxSceneModel, SCENE_BRUSH_CAP, SCENE_DOBJ_CAP, SCENE_GFX_ENT_CAP, SCENE_INDEX_EMPTY,

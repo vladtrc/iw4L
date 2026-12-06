@@ -104,24 +104,18 @@ pub(crate) fn mix_draw_membership(id: &mut u64, item: &RetainedDrawItem) {
             surface,
             lighting_handle,
             stream,
-            pretess,
             ..
         } => {
             let stream_tag = match stream {
                 Some(lighting_iw4::SmodelSurfPath::Rigid) => 1,
                 Some(lighting_iw4::SmodelSurfPath::Skinned) => 2,
-                Some(lighting_iw4::SmodelSurfPath::Cached) => 3,
-                Some(lighting_iw4::SmodelSurfPath::Pretess) => 4,
                 None => 0,
             };
-            let dest = pretess.map_or(0, |range| {
-                u64::from(range.start).wrapping_shl(32) ^ u64::from(range.count)
-            });
             (
                 1,
                 u64::from(placement),
                 u64::from(surface) ^ u64::from(lighting_handle).rotate_left(16),
-                stream_tag ^ dest,
+                stream_tag,
             )
         }
         RetainedDrawKind::XModel {

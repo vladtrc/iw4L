@@ -18,7 +18,7 @@ const CAMERA_CUT_ORIGIN: f32 = 512.0;
 pub fn publish_sun_effects_frame(
     frontend: &mut crate::RenderFrontendState,
     net: &net::NetState,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let published = &mut frontend.sun_effects_frame_input;
     let track = &mut frontend.sun_effects_camera_track;

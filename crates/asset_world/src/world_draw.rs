@@ -1,4 +1,3 @@
-use asset_core::TriangleMesh;
 use asset_material::TextureData;
 use std::collections::HashMap;
 
@@ -76,7 +75,7 @@ pub fn surface_pass(authored: Option<&AuthoredMaterial>) -> SurfacePass {
     }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct OwnedPortal {
     pub plane: [f32; 4],
     pub neighbor: u16,
@@ -86,7 +85,7 @@ pub struct OwnedPortal {
     pub hull_axis: Option<[[f32; 3]; 2]>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CameraRangeKind {
     LitOpaque,
     LitTrans,
@@ -94,14 +93,14 @@ pub enum CameraRangeKind {
     Emissive,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CameraSurfRange {
     pub kind: CameraRangeKind,
     pub begin: u32,
     pub end: u32,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct CameraSurfRanges {
     first: CameraSurfRange,
     rest: Vec<CameraSurfRange>,
@@ -157,25 +156,25 @@ impl dpvs_iw4::BspSurfaceDrawFields for SurfaceDrawFields {
 pub struct DpvsWorldData {
     pub generated_surfaces: Vec<crate::GeneratedSurfaceCells>,
     pub planes: Vec<CPlane>,
-    pub nodes: Vec<u16>,
+    pub nodes: CookedRows<u16>,
     pub cell_count: usize,
 
-    pub cell_roots: Vec<SurfRange>,
+    pub cell_roots: CookedRows<SurfRange>,
 
     pub aabb_trees: Vec<Vec<AabbNodeView>>,
 
     pub aabb_smodel_indices: Vec<Vec<u16>>,
 
-    pub sorted_surf_index: Vec<u16>,
+    pub sorted_surf_index: CookedRows<u16>,
 
     pub static_surface_count: usize,
 
     pub static_surface_count_no_decal: usize,
 
-    pub surface_bounds: Vec<Bounds>,
+    pub surface_bounds: CookedRows<Bounds>,
 
-    pub smodel_bounds: Vec<Bounds>,
-    pub portal_verts: Vec<[f32; 3]>,
+    pub smodel_bounds: CookedRows<Bounds>,
+    pub portal_verts: CookedRows<[f32; 3]>,
     pub portals_per_cell: Vec<Vec<OwnedPortal>>,
 
     pub cell_reflection_probes: Vec<Vec<u8>>,
@@ -187,9 +186,12 @@ pub struct DpvsWorldData {
 
     pub emissive_surfs_end: u32,
 
-    pub sky_start_surfs: Vec<u32>,
+    pub sky_start_surfs: CookedRows<u32>,
 
     pub cleared_boxes: usize,
+
+    /// Derived for the current sun direction after world publication.
+    pub cell_caster_bits: Vec<u32>,
 }
 
 impl DpvsWorldData {
@@ -197,17 +199,17 @@ impl DpvsWorldData {
         Self {
             generated_surfaces: Vec::new(),
             planes: Vec::new(),
-            nodes: Vec::new(),
+            nodes: CookedRows::default(),
             cell_count: 0,
-            cell_roots: Vec::new(),
+            cell_roots: CookedRows::default(),
             aabb_trees: Vec::new(),
             aabb_smodel_indices: Vec::new(),
-            sorted_surf_index: Vec::new(),
+            sorted_surf_index: CookedRows::default(),
             static_surface_count: 0,
             static_surface_count_no_decal: 0,
-            surface_bounds: Vec::new(),
-            smodel_bounds: Vec::new(),
-            portal_verts: Vec::new(),
+            surface_bounds: CookedRows::default(),
+            smodel_bounds: CookedRows::default(),
+            portal_verts: CookedRows::default(),
             portals_per_cell: Vec::new(),
             cell_reflection_probes: Vec::new(),
             lit_opaque_begin: 0,
@@ -215,8 +217,9 @@ impl DpvsWorldData {
             camera_ranges,
             emissive_surfs_begin: 0,
             emissive_surfs_end: 0,
-            sky_start_surfs: Vec::new(),
+            sky_start_surfs: CookedRows::default(),
             cleared_boxes: 0,
+            cell_caster_bits: Vec::new(),
         }
     }
 
@@ -231,6 +234,28 @@ impl DpvsWorldData {
             reject_negative_half(BoundsTable::SmodelInst, self.smodel_bounds.iter().copied())?;
         self.cleared_boxes = cleared;
         Ok(self)
+    }
+}
+
+impl dpvs_iw4::PortalGraph for DpvsWorldData {
+    fn cell_count(&self) -> usize {
+        self.cell_count
+    }
+
+    fn cell_portals(&self, cell: usize) -> impl Iterator<Item = dpvs_iw4::PortalView<'_>> {
+        self.portals_per_cell
+            .get(cell)
+            .into_iter()
+            .flatten()
+            .map(|p| dpvs_iw4::PortalView {
+                plane: p.plane,
+                neighbor: p.neighbor,
+                vertices: self
+                    .portal_verts
+                    .get(p.vert_start..p.vert_start + p.vert_count)
+                    .unwrap_or(&[]),
+                hull_axis: p.hull_axis,
+            })
     }
 }
 
@@ -260,7 +285,7 @@ fn reject_negative_half(
 pub enum WorldVertexPayload {
     Captured {
         family: asset_core::FamilyId,
-        rows: Vec<[u8; asset_iw4::size::GFX_WORLD_VERTEX]>,
+        rows: asset_transport::cooked_bundle::CookedRows<[u8; asset_iw4::size::GFX_WORLD_VERTEX]>,
     },
     Unavailable {
         source_layout: &'static str,
@@ -311,14 +336,14 @@ pub struct WorldDraw {
 
     pub surface_draw_fields: Vec<SurfaceDrawFields>,
 
-    pub positions: Vec<[f32; 3]>,
-    pub normals: Vec<[f32; 3]>,
-    pub tangents: Vec<[f32; 4]>,
-    pub colors: Vec<[f32; 4]>,
-    pub texture_uvs: Vec<[f32; 2]>,
-    pub lightmap_uvs: Vec<[f32; 2]>,
+    pub positions: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub normals: asset_transport::cooked_bundle::CookedRows<[f32; 3]>,
+    pub tangents: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub colors: asset_transport::cooked_bundle::CookedRows<[f32; 4]>,
+    pub texture_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
+    pub lightmap_uvs: asset_transport::cooked_bundle::CookedRows<[f32; 2]>,
 
-    pub packed_indices: Vec<u32>,
+    pub packed_indices: asset_transport::cooked_bundle::CookedRows<u32>,
 
     pub surface_index_ranges: Vec<(u32, u32)>,
 
@@ -419,8 +444,6 @@ pub struct WorldSunLight {
 
 #[derive(Clone, Debug)]
 pub struct WorldBatch {
-    pub mesh: TriangleMesh,
-    pub packed_indices: Vec<u32>,
     pub material: Option<usize>,
     pub lightmapped: bool,
 
@@ -437,9 +460,6 @@ pub struct WorldLightmap {
 
     pub secondary_b_image: Option<TextureData>,
 
-    pub ambient_image: TextureData,
-    pub directional_image: TextureData,
-    pub sun_mask_image: TextureData,
     pub ambient_source_name: String,
     pub sun_mask_source_name: String,
     pub ambient_size: UVec2,
@@ -585,7 +605,7 @@ pub struct WorldReflectionProbe {
     pub lighting_sh: Option<[[f32; 4]; 3]>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WorldLightmapGap {
     Missing,
     MultiplePages(usize),
@@ -695,13 +715,303 @@ pub fn build_world_draw_region(
     materials: MaterialCatalog,
     region: Option<crate::WorldRegion>,
 ) -> Result<(WorldDraw, MaterialCatalog), WorldMeshError> {
+    build_world_draw_region_cached(s, geometry, materials, region, None)
+}
+
+use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
+
+const GEOMETRY_VERSION: u32 = 5;
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CookedDpvsMeta<'a> {
+    generated_surfaces: std::borrow::Cow<'a, [crate::GeneratedSurfaceCells]>,
+    planes: std::borrow::Cow<'a, [CPlane]>,
+    cell_count: usize,
+    aabb_trees: std::borrow::Cow<'a, [Vec<AabbNodeView>]>,
+    aabb_smodel_indices: std::borrow::Cow<'a, [Vec<u16>]>,
+    static_surface_count: usize,
+    static_surface_count_no_decal: usize,
+    portals_per_cell: std::borrow::Cow<'a, [Vec<OwnedPortal>]>,
+    cell_reflection_probes: std::borrow::Cow<'a, [Vec<u8>]>,
+    lit_opaque_begin: u32,
+    lit_opaque_end: u32,
+    camera_ranges: std::borrow::Cow<'a, CameraSurfRanges>,
+    emissive_surfs_begin: u32,
+    emissive_surfs_end: u32,
+}
+
+impl DpvsWorldData {
+    fn open_cooked(bundle: &std::sync::Arc<CookedBundle>) -> Option<Self> {
+        use bincode::Options;
+        let metadata = bundle.section(11)?;
+        let meta: CookedDpvsMeta<'_> = bincode::DefaultOptions::new()
+            .with_fixint_encoding().with_limit(metadata.len() as u64)
+            .reject_trailing_bytes().deserialize(metadata).ok()?;
+        let data = Self {
+            generated_surfaces: meta.generated_surfaces.into_owned(),
+            planes: meta.planes.into_owned(),
+            cell_count: meta.cell_count,
+            aabb_trees: meta.aabb_trees.into_owned(),
+            aabb_smodel_indices: meta.aabb_smodel_indices.into_owned(),
+            static_surface_count: meta.static_surface_count,
+            static_surface_count_no_decal: meta.static_surface_count_no_decal,
+            portals_per_cell: meta.portals_per_cell.into_owned(),
+            cell_reflection_probes: meta.cell_reflection_probes.into_owned(),
+            lit_opaque_begin: meta.lit_opaque_begin,
+            lit_opaque_end: meta.lit_opaque_end,
+            camera_ranges: meta.camera_ranges.into_owned(),
+            emissive_surfs_begin: meta.emissive_surfs_begin,
+            emissive_surfs_end: meta.emissive_surfs_end,
+            nodes: CookedRows::from_section(bundle.clone(), 12)?,
+            cell_roots: CookedRows::from_section(bundle.clone(), 13)?,
+            sorted_surf_index: CookedRows::from_section(bundle.clone(), 14)?,
+            surface_bounds: CookedRows::from_section(bundle.clone(), 15)?,
+            smodel_bounds: CookedRows::from_section(bundle.clone(), 16)?,
+            portal_verts: CookedRows::from_section(bundle.clone(), 17)?,
+            sky_start_surfs: CookedRows::from_section(bundle.clone(), 18)?,
+            cleared_boxes: 0,
+            cell_caster_bits: Vec::new(),
+        };
+        if data.cell_roots.len() != data.cell_count
+            || data.aabb_trees.len() != data.cell_count
+            || data.aabb_smodel_indices.len() != data.cell_count
+            || data.portals_per_cell.iter().flatten().any(|portal| {
+                portal.vert_start.checked_add(portal.vert_count)
+                    .is_none_or(|end| end > data.portal_verts.len())
+            })
+        {
+            return None;
+        }
+        data.checked().ok()
+    }
+
+    fn cooked_meta(&self) -> Option<Vec<u8>> {
+        use bincode::Options;
+        use std::borrow::Cow::Borrowed;
+        bincode::DefaultOptions::new().with_fixint_encoding().serialize(&CookedDpvsMeta {
+            generated_surfaces: Borrowed(&self.generated_surfaces),
+            planes: Borrowed(&self.planes),
+            cell_count: self.cell_count,
+            aabb_trees: Borrowed(&self.aabb_trees),
+            aabb_smodel_indices: Borrowed(&self.aabb_smodel_indices),
+            static_surface_count: self.static_surface_count,
+            static_surface_count_no_decal: self.static_surface_count_no_decal,
+            portals_per_cell: Borrowed(&self.portals_per_cell),
+            cell_reflection_probes: Borrowed(&self.cell_reflection_probes),
+            lit_opaque_begin: self.lit_opaque_begin,
+            lit_opaque_end: self.lit_opaque_end,
+            camera_ranges: Borrowed(&self.camera_ranges),
+            emissive_surfs_begin: self.emissive_surfs_begin,
+            emissive_surfs_end: self.emissive_surfs_end,
+        }).ok()
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct CookedLightmapPage {
+    ambient_source_name: String,
+    sun_mask_source_name: String,
+    ambient_size: UVec2,
+    sun_mask_size: UVec2,
+}
+
+type CookedLightmapMeta = Result<Vec<Option<CookedLightmapPage>>, WorldLightmapGap>;
+
+fn lightmap_section(page: usize, channel: u64) -> u64 {
+    1000 + page as u64 * 2 + channel
+}
+
+fn cooked_lightmap_image(
+    bundle: &std::sync::Arc<CookedBundle>,
+    id: u64,
+    size: UVec2,
+    format: TextureFormat,
+) -> Option<TextureData> {
+    let rows = CookedRows::<u8>::from_section(bundle.clone(), id)?;
+    let count = (size.x as usize).checked_mul(size.y as usize)?
+        .checked_mul(format.block_copy_size(None)? as usize)?;
+    if count != rows.len() || count == 0 {
+        return None;
+    }
+    let mut image = TextureData::new_uninit(
+        Extent3d { width: size.x, height: size.y, depth_or_array_layers: 1 },
+        TextureDimension::D2, format, true,
+    );
+    image.data = Some(asset_material::SharedTexels::from_cooked(rows));
+    image.sampler = Some(asset_material::linear_sampler());
+    Some(image)
+}
+
+fn open_cooked_lightmaps(bundle: &std::sync::Arc<CookedBundle>)
+    -> Option<Result<Vec<Option<WorldLightmap>>, WorldLightmapGap>>
+{
+    use bincode::Options;
+    let metadata = bundle.section(19)?;
+    let meta: CookedLightmapMeta = bincode::DefaultOptions::new()
+        .with_fixint_encoding().with_limit(metadata.len() as u64)
+        .reject_trailing_bytes().deserialize(metadata).ok()?;
+    let pages = match meta {
+        Ok(pages) => pages,
+        Err(gap) => return Some(Err(gap)),
+    };
+    if pages.len() > fastfile_iw4::MAX_LIGHTMAP_PAGES {
+        return None;
+    }
+    let mut out = Vec::with_capacity(pages.len());
+    for (index, page) in pages.into_iter().enumerate() {
+        let Some(page) = page else {
+            out.push(None);
+            continue;
+        };
+        let primary_image = cooked_lightmap_image(bundle, lightmap_section(index, 0),
+            page.sun_mask_size, TextureFormat::R8Unorm)?;
+        let secondary_size = UVec2::new(page.ambient_size.x, page.ambient_size.y.checked_mul(2)?);
+        let secondary_image = cooked_lightmap_image(bundle, lightmap_section(index, 1),
+            secondary_size, TextureFormat::Rgba8Unorm)?;
+        out.push(Some(WorldLightmap {
+            primary_image: Some(primary_image),
+            secondary_image: Some(secondary_image),
+            secondary_b_image: None,
+            ambient_source_name: page.ambient_source_name,
+            sun_mask_source_name: page.sun_mask_source_name,
+            ambient_size: page.ambient_size,
+            sun_mask_size: page.sun_mask_size,
+        }));
+    }
+    Some(Ok(out))
+}
+
+fn cooked_lightmap_meta(lightmaps: &Result<Vec<Option<WorldLightmap>>, WorldLightmapGap>)
+    -> Option<Vec<u8>>
+{
+    use bincode::Options;
+    let meta: CookedLightmapMeta = match lightmaps {
+        Ok(pages) => Ok(pages.iter().map(|page| page.as_ref().map(|page| CookedLightmapPage {
+            ambient_source_name: page.ambient_source_name.clone(),
+            sun_mask_source_name: page.sun_mask_source_name.clone(),
+            ambient_size: page.ambient_size,
+            sun_mask_size: page.sun_mask_size,
+        })).collect()),
+        Err(gap) => Err(gap.clone()),
+    };
+    bincode::DefaultOptions::new().with_fixint_encoding().serialize(&meta).ok()
+}
+
+struct CookedWorldMesh {
+    vertices: CookedRows<[u8; sz::GFX_WORLD_VERTEX]>,
+    indices: CookedRows<u32>,
+    ranges: CookedRows<[u32; 2]>,
+    positions: CookedRows<[f32; 3]>,
+    normals: CookedRows<[f32; 3]>,
+    tangents: CookedRows<[f32; 4]>,
+    colors: CookedRows<[f32; 4]>,
+    texture_uvs: CookedRows<[f32; 2]>,
+    lightmap_uvs: CookedRows<[f32; 2]>,
+    bounds: [f32; 6],
+    dpvs: DpvsWorldData,
+    lightmap: Result<Vec<Option<WorldLightmap>>, WorldLightmapGap>,
+}
+
+impl CookedWorldMesh {
+    fn open(key: &str, vertex_count: usize, surface_count: usize) -> Option<Self> {
+        let bundle = std::sync::Arc::new(CookedBundle::open_cached("world_geometry", key, GEOMETRY_VERSION)?);
+        let mesh = Self {
+            vertices: CookedRows::from_section(bundle.clone(), 1)?,
+            indices: CookedRows::from_section(bundle.clone(), 2)?,
+            ranges: CookedRows::from_section(bundle.clone(), 3)?,
+            positions: CookedRows::from_section(bundle.clone(), 4)?,
+            normals: CookedRows::from_section(bundle.clone(), 5)?,
+            tangents: CookedRows::from_section(bundle.clone(), 6)?,
+            colors: CookedRows::from_section(bundle.clone(), 7)?,
+            texture_uvs: CookedRows::from_section(bundle.clone(), 8)?,
+            lightmap_uvs: CookedRows::from_section(bundle.clone(), 9)?,
+            bounds: *CookedRows::<[f32; 6]>::from_section(bundle.clone(), 10)?.first()?,
+            dpvs: DpvsWorldData::open_cooked(&bundle)?,
+            lightmap: open_cooked_lightmaps(&bundle)?,
+        };
+        if mesh.vertices.len() != vertex_count || mesh.ranges.len() != surface_count
+            || [mesh.positions.len(),mesh.normals.len(),mesh.tangents.len(),mesh.colors.len(),mesh.texture_uvs.len(),mesh.lightmap_uvs.len()].into_iter().any(|n| n != vertex_count) {
+            return None;
+        }
+        let mut end = 0u32;
+        for &[start, count] in mesh.ranges.iter() {
+            if start != end || count % 3 != 0 { return None; }
+            end = end.checked_add(count)?;
+        }
+        (end as usize == mesh.indices.len()).then_some(mesh)
+    }
+
+    fn persist(&self, key: &str) -> Option<Self> {
+        let dpvs_meta = self.dpvs.cooked_meta()?;
+        let lightmap_meta = cooked_lightmap_meta(&self.lightmap)?;
+        let mut sections: Vec<(u64, &[u8])> = vec![
+            (1, self.vertices.as_slice().as_flattened()),
+            (2, bytemuck::cast_slice(self.indices.as_slice())),
+            (3, bytemuck::cast_slice(self.ranges.as_slice())),
+            (4, bytemuck::cast_slice(self.positions.as_slice())),
+            (5, bytemuck::cast_slice(self.normals.as_slice())),
+            (6, bytemuck::cast_slice(self.tangents.as_slice())),
+            (7, bytemuck::cast_slice(self.colors.as_slice())),
+            (8, bytemuck::cast_slice(self.texture_uvs.as_slice())),
+            (9, bytemuck::cast_slice(self.lightmap_uvs.as_slice())),
+            (10, bytemuck::cast_slice(&self.bounds)),
+            (11, dpvs_meta.as_slice()),
+            (12, bytemuck::cast_slice(self.dpvs.nodes.as_slice())),
+            (13, bytemuck::cast_slice(self.dpvs.cell_roots.as_slice())),
+            (14, bytemuck::cast_slice(self.dpvs.sorted_surf_index.as_slice())),
+            (15, bytemuck::cast_slice(self.dpvs.surface_bounds.as_slice())),
+            (16, bytemuck::cast_slice(self.dpvs.smodel_bounds.as_slice())),
+            (17, bytemuck::cast_slice(self.dpvs.portal_verts.as_slice())),
+            (18, bytemuck::cast_slice(self.dpvs.sky_start_surfs.as_slice())),
+            (19, lightmap_meta.as_slice()),
+        ];
+        if let Ok(pages) = &self.lightmap {
+            for (index, page) in pages.iter().enumerate() {
+                if let Some(page) = page {
+                    sections.push((lightmap_section(index, 0), page.primary_image.as_ref()?.data.as_ref()?.as_ref()));
+                    sections.push((lightmap_section(index, 1), page.secondary_image.as_ref()?.data.as_ref()?.as_ref()));
+                }
+            }
+        }
+        CookedBundle::write_cached("world_geometry", key, GEOMETRY_VERSION, sections).ok()?;
+        Self::open(key, self.vertices.len(), self.ranges.len())
+    }
+}
+
+pub fn build_world_draw_region_cached(
+    s: &ZoneStream<'_>,
+    geometry: GfxWorldGeometry,
+    materials: MaterialCatalog,
+    region: Option<crate::WorldRegion>,
+    source: Option<&std::path::Path>,
+) -> Result<(WorldDraw, MaterialCatalog), WorldMeshError> {
     let (Some(vertices), Some(indices)) = (geometry.vertices, geometry.indices) else {
         return Err(WorldMeshError::NoGeometry);
     };
     let Some(surfaces) = geometry.surfaces else {
         return Err(WorldMeshError::NoGeometry);
     };
-
+    // The native index stream omits shadow-only surfaces. Its identity must
+    // include the resolved material admission rule, not merely the map path.
+    let mut admission = 0xcbf29ce484222325u64;
+    for i in 0..geometry.surface_count {
+        let surface = surfaces.at(i * s.layout(sz::GFX_SURFACE, 32));
+        let material = materials.material_index(surface.at(sz::gfx_surface::MATERIAL));
+        let authored = material.and_then(|id| materials.materials.get(id.get()));
+        admission = asset_transport::fnv1a64_more(admission, &[u8::from(surface_pass(authored).shadow_only)]);
+    }
+    let key = source.filter(|_| region.is_none()).and_then(|path| {
+        let meta = std::fs::metadata(path).ok()?;
+        let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
+        Some(asset_transport::cooked_vault::cooked_cas_key("world_geometry", &[
+            path.to_string_lossy().as_bytes(), &meta.len().to_le_bytes(),
+            &modified.as_nanos().to_le_bytes(), &admission.to_le_bytes(),
+            &[u8::from(std::env::var_os("IW4L_LIGHTMAP_FLAT").is_some())],
+        ]))
+    });
+    let cached_geometry = key.as_ref().and_then(|key| CookedWorldMesh::open(
+        key, geometry.vertex_count, geometry.surface_count,
+    ));
     let triangle_mask = region
         .map(|region| region.triangles(s, geometry))
         .transpose()?;
@@ -742,17 +1052,19 @@ pub fn build_world_draw_region(
         }
     }
     let selected_vertex_count = used_vertices.iter().filter(|v| **v).count();
-    let mut vertex_remap = vec![0u32; geometry.vertex_count];
-    let mut packed_vertices = Vec::with_capacity(selected_vertex_count);
-    let mut positions = Vec::with_capacity(selected_vertex_count);
-    let mut normals = Vec::with_capacity(selected_vertex_count);
-    let mut tangents = Vec::with_capacity(selected_vertex_count);
-    let mut colors = Vec::with_capacity(selected_vertex_count);
-    let mut texture_uvs = Vec::with_capacity(selected_vertex_count);
-    let mut lightmap_uvs = Vec::with_capacity(selected_vertex_count);
+    let mut vertex_remap = if cached_geometry.is_some() { Vec::new() } else { vec![0u32; geometry.vertex_count] };
+    let capacity = if cached_geometry.is_some() { 0 } else { selected_vertex_count };
+    let mut packed_vertices = Vec::with_capacity(capacity);
+    let mut positions = Vec::with_capacity(capacity);
+    let mut normals = Vec::with_capacity(capacity);
+    let mut tangents = Vec::with_capacity(capacity);
+    let mut colors = Vec::with_capacity(capacity);
+    let mut texture_uvs = Vec::with_capacity(capacity);
+    let mut lightmap_uvs = Vec::with_capacity(capacity);
     let mut min = [f32::INFINITY; 3];
     let mut max = [f32::NEG_INFINITY; 3];
 
+    if cached_geometry.is_none() {
     for i in 0..geometry.vertex_count {
         if !used_vertices[i] {
             continue;
@@ -764,19 +1076,22 @@ pub fn build_world_draw_region(
             *byte = s.u8_at(v, offset)?;
         }
         packed_vertices.push(packed);
-        let xyz = [s.f32_at(v, 0)?, s.f32_at(v, 4)?, s.f32_at(v, 8)?];
+        let float = |at: usize| f32::from_le_bytes(packed[at..at + 4].try_into().unwrap());
+        let word = |at: usize| u32::from_le_bytes(packed[at..at + 4].try_into().unwrap());
+        let xyz = [float(0), float(4), float(8)];
         for axis in 0..3 {
             min[axis] = min[axis].min(xyz[axis]);
             max[axis] = max[axis].max(xyz[axis]);
         }
         positions.push(xyz);
-        normals.push(normalize_or_up(unpack_unit_vec(s.u32_at(v, 36)?)));
+        normals.push(normalize_or_up(unpack_unit_vec(word(36))));
 
-        let tangent = normalize_or_up(unpack_unit_vec(s.u32_at(v, 40)?));
-        tangents.push([tangent[0], tangent[1], tangent[2], s.f32_at(v, 12)?]);
-        colors.push(unpack_color(s.u32_at(v, 16)?));
-        texture_uvs.push([s.f32_at(v, 20)?, s.f32_at(v, 24)?]);
-        lightmap_uvs.push([s.f32_at(v, 28)?, s.f32_at(v, 32)?]);
+        let tangent = normalize_or_up(unpack_unit_vec(word(40)));
+        tangents.push([tangent[0], tangent[1], tangent[2], float(12)]);
+        colors.push(unpack_color(word(16)));
+        texture_uvs.push([float(20), float(24)]);
+        lightmap_uvs.push([float(28), float(32)]);
+    }
     }
 
     let mut packed_indices: Vec<u32> = Vec::new();
@@ -819,7 +1134,9 @@ pub fn build_world_draw_region(
         surface_primary_lights.push(s.u8_at(surface, s.layout(22, 26))?);
         surface_reflection_probes.push(s.u8_at(surface, s.layout(21, 25))?);
         surface_draw_fields.push(SurfaceDrawFields {
-            first_vertex: vertex_remap.get(first_vertex).copied().unwrap_or(0),
+            first_vertex: if cached_geometry.is_some() {
+                (first_vertex < geometry.vertex_count).then_some(first_vertex as u32).unwrap_or(0)
+            } else { vertex_remap.get(first_vertex).copied().unwrap_or(0) },
             tri_count: tri_count as u16,
             base_index: base_index as u32,
             lightmap_index: lightmap_index.min(255) as u8,
@@ -834,7 +1151,8 @@ pub fn build_world_draw_region(
         if surface_casts_sun_shadow_bit(custom_index, flags_bit0) {
             surface_casts_sun_shadow.set(i);
         }
-        let range_start = packed_indices.len() as u32;
+        let range_start = cached_geometry.as_ref()
+            .map_or(packed_indices.len() as u32, |cached| cached.ranges[i][0]);
 
         let count = if is_shadowcaster || !keep {
             skipped_shadowcaster_surfaces += 1;
@@ -844,6 +1162,11 @@ pub fn build_world_draw_region(
         {
             skipped_surfaces += 1;
             0
+        } else if let Some(cached) = cached_geometry.as_ref() {
+            if cached.ranges[i][1] == 0 && tri_count != 0 {
+                skipped_surfaces += 1;
+            }
+            cached.ranges[i][1]
         } else {
             let mut ok = true;
             for t in 0..tri_count * 3 {
@@ -880,6 +1203,39 @@ pub fn build_world_draw_region(
         surface_index_ranges.push((range_start, count));
     }
 
+    let needed_lightmaps: std::collections::HashSet<_> = selected
+        .iter()
+        .enumerate()
+        .filter(|(_, keep)| **keep)
+        .map(|(i, _)| surface_lightmap_indices[i] as usize)
+        .collect();
+    let mesh = if let Some(mesh) = cached_geometry {
+        mesh
+    } else {
+        let mesh = CookedWorldMesh {
+            vertices: packed_vertices.into(),
+            indices: packed_indices.into(),
+            ranges: surface_index_ranges.iter().map(|&(start, count)| [start, count]).collect::<Vec<_>>().into(),
+            positions: positions.into(),
+            normals: normals.into(),
+            tangents: tangents.into(),
+            colors: colors.into(),
+            texture_uvs: texture_uvs.into(),
+            lightmap_uvs: lightmap_uvs.into(),
+            bounds: [min[0], min[1], min[2], max[0], max[1], max[2]],
+            dpvs: extract_dpvs(s, geometry)?,
+            lightmap: decode_lightmaps(s, geometry, region.map(|_| &needed_lightmaps)),
+        };
+        key.as_ref().and_then(|key| mesh.persist(key)).unwrap_or(mesh)
+    };
+    let CookedWorldMesh {
+        vertices: packed_vertices, indices: packed_indices,
+        ranges: _, bounds, positions, normals, tangents, colors, texture_uvs, lightmap_uvs, dpvs, lightmap,
+    } = mesh;
+    let [min_x,min_y,min_z,max_x,max_y,max_z] = bounds;
+    let min = [min_x,min_y,min_z];
+    let max = [max_x,max_y,max_z];
+
     let stats = WorldMeshStats {
         vertices: positions.len(),
         triangles: packed_indices.len() / 3,
@@ -895,13 +1251,6 @@ pub fn build_world_draw_region(
         bounds: geometry.bounds.map(|bits| bits.map(f32::from_bits)),
     };
 
-    let needed_lightmaps: std::collections::HashSet<_> = selected
-        .iter()
-        .enumerate()
-        .filter(|(_, keep)| **keep)
-        .map(|(i, _)| surface_lightmap_indices[i] as usize)
-        .collect();
-    let lightmap = decode_lightmaps(s, geometry, region.map(|_| &needed_lightmaps));
     let surface_lightmapped: Vec<bool> = match &lightmap {
         Ok(pages) => authored_lightmapped
             .into_iter()
@@ -913,14 +1262,7 @@ pub fn build_world_draw_region(
         Err(_) => vec![false; geometry.surface_count],
     };
     let (batches, surface_batch_ranges) = make_material_batches(
-        WorldVertexStreams {
-            positions: &positions,
-            normals: &normals,
-            tangents: &tangents,
-            colors: &colors,
-            texture_uvs: &texture_uvs,
-            lightmap_uvs: &lightmap_uvs,
-        },
+        positions.len(),
         &packed_indices,
         WorldSurfaceStreams {
             index_ranges: &surface_index_ranges,
@@ -932,7 +1274,6 @@ pub fn build_world_draw_region(
         },
     );
 
-    let dpvs = extract_dpvs(s, geometry)?;
     let primary_lights = extract_primary_lights(s, geometry.sun_primary_light_count)?;
     let light_defs = capture_light_defs(s, &materials);
     let light_region_hulls = extract_light_regions(s, geometry)?;
@@ -1010,145 +1351,58 @@ pub fn build_world_draw_region(
     ))
 }
 
-#[derive(Default)]
-struct BatchBuilder {
-    material: Option<usize>,
-    lightmapped: bool,
-    lightmap_index: u8,
-    primary_light_index: u8,
-    reflection_probe_index: u8,
-    vertices: HashMap<u32, u32>,
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    tangents: Vec<[f32; 4]>,
-    colors: Vec<[f32; 4]>,
-    texture_uvs: Vec<[f32; 2]>,
-    lightmap_uvs: Vec<[f32; 2]>,
-    indices: Vec<u32>,
+/// Material batches are routing metadata only. Geometry stays in the
+/// resident world VB/IB; no per-material vertex remap or mesh copy is needed.
+fn group_material_batches(
+    vertex_count: usize,
+    packed_indices: &[u32],
+    surfaces: WorldSurfaceStreams<'_>,
+    include_empty: bool,
+) -> (Vec<WorldBatch>, Vec<(usize, u32, u32)>) {
+    let mut batch_by_key = HashMap::new();
+    let mut batches = Vec::new();
+    let mut index_counts: Vec<u32> = Vec::new();
+    let mut ranges = Vec::with_capacity(surfaces.index_ranges.len());
+    let all_valid = packed_indices.iter().all(|&index| (index as usize) < vertex_count);
+    for (i, &(start, count)) in surfaces.index_ranges.iter().enumerate() {
+        if count == 0 && !include_empty {
+            ranges.push((0, 0, 0));
+            continue;
+        }
+        let material = surfaces.materials.get(i).copied().flatten();
+        let lightmapped = surfaces.lightmapped.get(i).copied().unwrap_or(false);
+        let lightmap_index = surfaces.lightmap_indices.get(i).copied().unwrap_or(0);
+        let primary_light_index = surfaces.primary_lights.get(i).copied().unwrap_or(0);
+        let reflection_probe_index = surfaces.reflection_probes.get(i).copied().unwrap_or(0);
+        let key = (material, lightmapped, lightmap_index, primary_light_index, reflection_probe_index);
+        let batch = *batch_by_key.entry(key).or_insert_with(|| {
+            let index = batches.len();
+            batches.push(WorldBatch {
+                material, lightmapped, lightmap_index, primary_light_index, reflection_probe_index,
+            });
+            index_counts.push(0);
+            index
+        });
+        let local_start = index_counts[batch];
+        let count = start.checked_add(count)
+            .and_then(|end| packed_indices.get(start as usize..end as usize))
+            .map_or(0, |indices| if all_valid {
+                indices.len() as u32
+            } else {
+                indices.iter().filter(|&&index| (index as usize) < vertex_count).count() as u32
+            });
+        index_counts[batch] = local_start.saturating_add(count);
+        ranges.push((batch, local_start, count));
+    }
+    (batches, ranges)
 }
 
 pub fn make_material_batches(
-    vertices: WorldVertexStreams<'_>,
+    vertex_count: usize,
     packed_indices: &[u32],
     surfaces: WorldSurfaceStreams<'_>,
 ) -> (Vec<WorldBatch>, Vec<(usize, u32, u32)>) {
-    let WorldVertexStreams {
-        positions,
-        normals,
-        tangents,
-        colors,
-        texture_uvs,
-        lightmap_uvs,
-    } = vertices;
-    let WorldSurfaceStreams {
-        index_ranges: surface_index_ranges,
-        materials: surface_materials,
-        lightmapped: surface_lightmapped,
-        lightmap_indices: surface_lightmap_indices,
-        primary_lights: surface_primary_lights,
-        reflection_probes: surface_reflection_probes,
-    } = surfaces;
-    let mut batch_by_key = HashMap::new();
-    let mut builders: Vec<BatchBuilder> = Vec::new();
-    let mut surface_batches = Vec::with_capacity(surface_index_ranges.len());
-    for (surface, &(start, count)) in surface_index_ranges.iter().enumerate() {
-        let material = surface_materials.get(surface).copied().flatten();
-        let lightmapped = surface_lightmapped.get(surface).copied().unwrap_or(false);
-        let lightmap_index = surface_lightmap_indices.get(surface).copied().unwrap_or(0);
-        let primary_light_index = surface_primary_lights.get(surface).copied().unwrap_or(0);
-        let reflection_probe_index = surface_reflection_probes.get(surface).copied().unwrap_or(0);
-        let batch = *batch_by_key
-            .entry((
-                material,
-                lightmapped,
-                lightmap_index,
-                primary_light_index,
-                reflection_probe_index,
-            ))
-            .or_insert_with(|| {
-                let index = builders.len();
-                builders.push(BatchBuilder {
-                    material,
-                    lightmapped,
-                    lightmap_index,
-                    primary_light_index,
-                    reflection_probe_index,
-                    ..Default::default()
-                });
-                index
-            });
-        let builder = &mut builders[batch];
-        let batch_start = builder.indices.len() as u32;
-        if let Some(indices) = packed_indices.get(start as usize..(start + count) as usize) {
-            for &global in indices {
-                let local = if let Some(&local) = builder.vertices.get(&global) {
-                    local
-                } else {
-                    let global_index = global as usize;
-                    let Some(position) = positions.get(global_index) else {
-                        continue;
-                    };
-                    let local = builder.positions.len() as u32;
-                    builder.vertices.insert(global, local);
-                    builder.positions.push(*position);
-                    builder.normals.push(normals[global_index]);
-                    builder.tangents.push(tangents[global_index]);
-                    builder.colors.push(colors[global_index]);
-                    builder.texture_uvs.push(texture_uvs[global_index]);
-                    builder.lightmap_uvs.push(lightmap_uvs[global_index]);
-                    local
-                };
-                builder.indices.push(local);
-            }
-        }
-        surface_batches.push((
-            batch,
-            batch_start,
-            builder.indices.len() as u32 - batch_start,
-        ));
-    }
-
-    let batches = builders
-        .into_iter()
-        .map(|builder| WorldBatch {
-            mesh: make_mesh(
-                builder.positions,
-                builder.normals,
-                builder.tangents,
-                builder.colors,
-                builder.texture_uvs,
-                builder.lightmap_uvs,
-                builder.indices.clone(),
-            ),
-            packed_indices: builder.indices,
-            material: builder.material,
-            lightmapped: builder.lightmapped,
-            lightmap_index: builder.lightmap_index,
-            primary_light_index: builder.primary_light_index,
-            reflection_probe_index: builder.reflection_probe_index,
-        })
-        .collect();
-    (batches, surface_batches)
-}
-
-fn make_mesh(
-    positions: Vec<[f32; 3]>,
-    normals: Vec<[f32; 3]>,
-    tangents: Vec<[f32; 4]>,
-    colors: Vec<[f32; 4]>,
-    texture_uvs: Vec<[f32; 2]>,
-    lightmap_uvs: Vec<[f32; 2]>,
-    indices: Vec<u32>,
-) -> TriangleMesh {
-    TriangleMesh {
-        positions,
-        normals: Some(normals),
-        tangents: Some(tangents),
-        colors: Some(colors),
-        uv0: Some(texture_uvs),
-        uv1: Some(lightmap_uvs),
-        indices,
-    }
+    group_material_batches(vertex_count, packed_indices, surfaces, true)
 }
 
 fn decode_brush_models(
@@ -1260,11 +1514,7 @@ fn decode_lightmap_images(
             needed,
             have: image.source_len,
         })?;
-    let (ambient_rgba, directional_rgba) = secondary_page_payloads(source, row_bytes, page_height)?;
-    let mut secondary_rgba = Vec::with_capacity(needed);
-    secondary_rgba.extend_from_slice(&ambient_rgba);
-    secondary_rgba.extend_from_slice(&directional_rgba);
-
+    let mut secondary_rgba = secondary_page_payload(source, row_bytes, page_height)?;
     if std::env::var_os("IW4L_LIGHTMAP_FLAT").is_some() {
         for (index, byte) in secondary_rgba.iter_mut().enumerate() {
             *byte = if index % 4 == 3 { 128 } else { 96 };
@@ -1282,30 +1532,6 @@ fn decode_lightmap_images(
         true,
     );
     secondary_image.sampler = Some(asset_material::linear_sampler());
-    let mut ambient_image = TextureData::new(
-        Extent3d {
-            width: u32::from(image.width),
-            height: page_height as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        ambient_rgba,
-        TextureFormat::Rgba8Unorm,
-        true,
-    );
-    ambient_image.sampler = Some(asset_material::linear_sampler());
-    let mut directional_image = TextureData::new(
-        Extent3d {
-            width: u32::from(image.width),
-            height: page_height as u32,
-            depth_or_array_layers: 1,
-        },
-        TextureDimension::D2,
-        directional_rgba,
-        TextureFormat::Rgba8Unorm,
-        true,
-    );
-    directional_image.sampler = Some(asset_material::linear_sampler());
     let ambient_source_name = image
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -1348,7 +1574,6 @@ fn decode_lightmap_images(
         true,
     );
     primary_image.sampler = Some(asset_material::linear_sampler());
-    let sun_mask_image = primary_image.clone();
     let sun_mask_source_name = primary
         .name
         .and_then(|name| s.cstr(name).ok())
@@ -1358,9 +1583,6 @@ fn decode_lightmap_images(
         primary_image: Some(primary_image),
         secondary_image: Some(secondary_image),
         secondary_b_image: None,
-        ambient_image,
-        directional_image,
-        sun_mask_image,
         ambient_source_name,
         sun_mask_source_name,
         ambient_size: secondary_size,
@@ -1368,28 +1590,20 @@ fn decode_lightmap_images(
     })
 }
 
-pub fn secondary_page_payloads(
+pub fn secondary_page_payload(
     source: &[u8],
     row_bytes: usize,
     page_height: usize,
-) -> Result<(Vec<u8>, Vec<u8>), WorldLightmapGap> {
-    let page_bytes = row_bytes * page_height;
-    let needed = page_bytes * 2;
-    let source = source.get(..needed).ok_or(WorldLightmapGap::Truncated {
+) -> Result<Vec<u8>, WorldLightmapGap> {
+    let needed = row_bytes * page_height * 2;
+    let mut rgba = source.get(..needed).ok_or(WorldLightmapGap::Truncated {
         needed,
         have: source.len(),
-    })?;
-    let mut ambient = source[..page_bytes].to_vec();
-    let mut directional = source[page_bytes..].to_vec();
-    for pixel in ambient
-        .as_chunks_mut::<4>()
-        .0
-        .iter_mut()
-        .chain(directional.as_chunks_mut::<4>().0.iter_mut())
-    {
+    })?.to_vec();
+    for pixel in rgba.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
     }
-    Ok((ambient, directional))
+    Ok(rgba)
 }
 
 pub fn primary_mask_payload(
@@ -1942,7 +2156,7 @@ fn extract_dpvs(s: &ZoneStream<'_>, g: GfxWorldGeometry) -> Result<DpvsWorldData
         }
     }
 
-    out.cell_roots = vec![SurfRange::default(); g.cell_count];
+    out.cell_roots = vec![SurfRange::default(); g.cell_count].into();
     out.aabb_trees = vec![Vec::new(); g.cell_count];
     out.aabb_smodel_indices = vec![Vec::new(); g.cell_count];
     if let (Some(counts_ptr), Some(trees_ptr)) = (g.aabb_tree_counts, g.aabb_trees) {
@@ -2061,15 +2275,6 @@ fn extract_dpvs(s: &ZoneStream<'_>, g: GfxWorldGeometry) -> Result<DpvsWorldData
     out.checked()
 }
 
-pub struct WorldVertexStreams<'a> {
-    pub positions: &'a [[f32; 3]],
-    pub normals: &'a [[f32; 3]],
-    pub tangents: &'a [[f32; 4]],
-    pub colors: &'a [[f32; 4]],
-    pub texture_uvs: &'a [[f32; 2]],
-    pub lightmap_uvs: &'a [[f32; 2]],
-}
-
 pub struct WorldSurfaceStreams<'a> {
     pub index_ranges: &'a [(u32, u32)],
     pub materials: &'a [Option<usize>],
@@ -2080,105 +2285,80 @@ pub struct WorldSurfaceStreams<'a> {
 }
 
 pub fn make_nonempty_material_batches(
-    vertices: WorldVertexStreams<'_>,
+    vertex_count: usize,
     packed_indices: &[u32],
     surfaces: WorldSurfaceStreams<'_>,
 ) -> (Vec<WorldBatch>, Vec<(usize, u32, u32)>) {
-    let WorldVertexStreams {
-        positions,
-        normals,
-        tangents,
-        colors,
-        texture_uvs,
-        lightmap_uvs,
-    } = vertices;
-    let WorldSurfaceStreams {
-        index_ranges: surface_index_ranges,
-        materials: surface_materials,
-        lightmapped: surface_lightmapped,
-        lightmap_indices: surface_lightmap_indices,
-        primary_lights: surface_primary_lights,
-        reflection_probes: surface_reflection_probes,
-    } = surfaces;
-    let mut builders: Vec<BatchBuilder> = Vec::new();
-    let mut surface_batch_ranges = Vec::with_capacity(surface_index_ranges.len());
+    group_material_batches(vertex_count, packed_indices, surfaces, false)
+}
 
-    for (i, &(start, count)) in surface_index_ranges.iter().enumerate() {
-        if count == 0 {
-            surface_batch_ranges.push((0, 0, 0));
-            continue;
-        }
-        let material = surface_materials.get(i).copied().flatten();
-        let lightmapped = surface_lightmapped.get(i).copied().unwrap_or(false);
-        let lightmap_index = surface_lightmap_indices[i];
-        let primary_light_index = surface_primary_lights.get(i).copied().unwrap_or(0);
-        let reflection_probe_index = surface_reflection_probes.get(i).copied().unwrap_or(0);
+#[cfg(test)]
+mod material_batch_tests {
+    use super::*;
 
-        let batch_index = builders
-            .iter()
-            .position(|batch| {
-                batch.material == material
-                    && batch.lightmapped == lightmapped
-                    && batch.lightmap_index == lightmap_index
-                    && batch.primary_light_index == primary_light_index
-                    && batch.reflection_probe_index == reflection_probe_index
-            })
-            .unwrap_or_else(|| {
-                let index = builders.len();
-                builders.push(BatchBuilder {
-                    material,
-                    lightmapped,
-                    lightmap_index,
-                    primary_light_index,
-                    reflection_probe_index,
-                    ..Default::default()
-                });
-                index
-            });
-
-        let batch = &mut builders[batch_index];
-        let local_start = batch.indices.len() as u32;
-        for &absolute in &packed_indices[start as usize..(start + count) as usize] {
-            let local = *batch.vertices.entry(absolute).or_insert_with(|| {
-                let local = batch.positions.len() as u32;
-                batch.positions.push(positions[absolute as usize]);
-                batch.normals.push(normals[absolute as usize]);
-                batch.tangents.push(tangents[absolute as usize]);
-                batch.colors.push(colors[absolute as usize]);
-                batch.texture_uvs.push(texture_uvs[absolute as usize]);
-                batch.lightmap_uvs.push(lightmap_uvs[absolute as usize]);
-                local
-            });
-            batch.indices.push(local);
-        }
-        let local_count = batch.indices.len() as u32 - local_start;
-        surface_batch_ranges.push((batch_index, local_start, local_count));
+    #[test]
+    fn cooked_world_dpvs_rows_share_geometry_mapping() {
+        let key = format!("test-dpvs-{}", std::process::id());
+        let mut dpvs = DpvsWorldData::new(CameraSurfRanges::new(
+            CameraSurfRange { kind: CameraRangeKind::LitOpaque, begin: 0, end: 0 },
+            vec![],
+        ));
+        dpvs.cell_count = 1;
+        dpvs.cell_roots.push(SurfRange::default());
+        dpvs.aabb_trees.push(vec![]);
+        dpvs.aabb_smodel_indices.push(vec![]);
+        dpvs.nodes.extend([1, 2, 3]);
+        dpvs.portal_verts.push([1.0, 2.0, 3.0]);
+        let mesh = CookedWorldMesh {
+            vertices: Default::default(), indices: Default::default(), ranges: Default::default(),
+            positions: Default::default(), normals: Default::default(), tangents: Default::default(),
+            colors: Default::default(), texture_uvs: Default::default(), lightmap_uvs: Default::default(),
+            bounds: [0.0; 6], dpvs,
+            lightmap: Ok(vec![Some(WorldLightmap {
+                primary_image: Some(crate::native_world::lightmap_texture(1, 1, TextureFormat::R8Unorm, vec![42])),
+                secondary_image: Some(crate::native_world::lightmap_texture(1, 2, TextureFormat::Rgba8Unorm, vec![1, 2, 3, 4, 5, 6, 7, 8])),
+                secondary_b_image: None,
+                ambient_source_name: "secondary".into(),
+                sun_mask_source_name: "primary".into(),
+                ambient_size: UVec2::ONE,
+                sun_mask_size: UVec2::ONE,
+            })]),
+        };
+        let mut loaded = mesh.persist(&key).unwrap();
+        let path = asset_transport::ensure_artifacts_dir().unwrap()
+            .join("cache").join("world_geometry").join(&key[..2]).join(&key);
+        std::fs::remove_file(path).unwrap();
+        let shared = loaded.dpvs.nodes.clone();
+        assert_eq!(shared.as_ptr(), loaded.dpvs.nodes.as_ptr());
+        assert_eq!(loaded.dpvs.portal_verts[0], [1.0, 2.0, 3.0]);
+        let page = loaded.lightmap.as_mut().unwrap()[0].as_mut().unwrap();
+        let data = page.secondary_image.as_mut().unwrap().data.as_mut().unwrap();
+        let shared_texels = data.clone();
+        assert_eq!(data.as_ptr(), shared_texels.as_ptr());
+        assert_eq!(&**data, &[1, 2, 3, 4, 5, 6, 7, 8]);
+        data[0] = 9;
+        assert_eq!(shared_texels[0], 1);
+        assert_eq!(data[0], 9);
+        loaded.dpvs.nodes[0] = 4;
+        assert_eq!(&*shared, &[1, 2, 3]);
+        assert_eq!(&*loaded.dpvs.nodes, &[4, 2, 3]);
     }
 
-    let batches = builders
-        .into_iter()
-        .map(|batch| {
-            let packed_indices = batch.indices.clone();
-            let mesh = TriangleMesh {
-                positions: batch.positions,
-                normals: Some(batch.normals),
-                tangents: Some(batch.tangents),
-                colors: Some(batch.colors),
-                uv0: Some(batch.texture_uvs),
-                uv1: Some(batch.lightmap_uvs),
-                indices: batch.indices,
-            };
-            WorldBatch {
-                mesh,
-                packed_indices,
-                material: batch.material,
-                lightmapped: batch.lightmapped,
-                lightmap_index: batch.lightmap_index,
-                primary_light_index: batch.primary_light_index,
-                reflection_probe_index: batch.reflection_probe_index,
-            }
-        })
-        .collect();
-
-    (batches, surface_batch_ranges)
+    #[test]
+    fn metadata_batches_retain_surface_routing_without_geometry_copies() {
+        let ranges = [(0, 3), (3, 0), (3, 3), (6, 3)];
+        let materials = [Some(1), Some(2), Some(1), Some(3)];
+        let indices = [0, 1, 2, 2, 3, 4, 0, 1, 99];
+        let streams = || WorldSurfaceStreams {
+            index_ranges: &ranges, materials: &materials,
+            lightmapped: &[false; 4], lightmap_indices: &[0; 4],
+            primary_lights: &[0; 4], reflection_probes: &[0; 4],
+        };
+        let (batches, routed) = make_material_batches(5, &indices, streams());
+        assert_eq!(batches.len(), 3);
+        assert_eq!(routed, [(0, 0, 3), (1, 0, 0), (0, 3, 3), (2, 0, 2)]);
+        let (batches, ranges) = make_nonempty_material_batches(5, &indices, streams());
+        assert_eq!(batches.len(), 2);
+        assert_eq!(ranges, [(0, 0, 3), (0, 0, 0), (0, 3, 3), (1, 0, 2)]);
+    }
 }

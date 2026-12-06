@@ -294,10 +294,10 @@ fn capture_readiness(
     render: &RenderState,
     loading_overlay: bool,
 ) -> (CaptureFrameFacts, bool) {
-    let stats = &frontend.dpvs_frame_stats;
+    let stats = &frontend.dpvs_frame_visibility;
     let working = &render.colour_working_set;
     let submitted_batches = stats.submitted_batches;
-    let g0_world = stats.g0_world_surfs.len() as u32;
+    let g0_world = stats.g0_world_n;
     let facts = CaptureFrameFacts {
         screen: frame.screen,
         loading_overlay,

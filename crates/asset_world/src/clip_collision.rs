@@ -4,7 +4,7 @@ use std::sync::Arc;
 use asset_iw4::size as sz;
 use fastfile_iw4::{ClipMapGeometry, Ptr, ZonePtr, ZoneStream};
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipBrush {
     pub planes: Vec<[f32; 4]>,
     pub contents: u32,
@@ -16,7 +16,7 @@ pub struct ClipBrush {
 
 pub use clipmap_iw4::{ClipLeaf as ClipBspLeaf, ClipNode as ClipBspNode};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct ClipCmodel {
     pub mins: [f32; 3],
     pub maxs: [f32; 3],
@@ -25,7 +25,7 @@ pub struct ClipCmodel {
     pub num_brushes: u16,
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub struct ClipMapMaterial {
     pub name: String,
     pub source_surface_flags: u32,
@@ -1002,7 +1002,7 @@ fn native_extract_aabb_forest(
         }
     }
     if !s.t5() {
-        mesh.aabb_roots = clipmap_iw4::aabb_forest_roots(&mesh.aabb_trees);
+        mesh.aabb_roots = clipmap_iw4::aabb_forest_roots(&mesh.aabb_trees).into();
     }
     Ok(())
 }
@@ -1034,9 +1034,9 @@ fn native_assign_mesh_materials(
     let material_sflags: Vec<_> = out.materials.iter().map(|m| m.surface_flags).collect();
     let material_cflags: Vec<_> = out.materials.iter().map(|m| m.content_flags).collect();
     mesh.tri_surface_flags =
-        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_sflags, g.tri_count);
+        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_sflags, g.tri_count).into();
     mesh.tri_content_flags =
-        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_cflags, g.tri_count);
+        clipmap_iw4::flatten_tri_surface_flags(&leaves, &partitions, &material_cflags, g.tri_count).into();
     out.tri_material_index =
         clipmap_iw4::flatten_tri_material_index(&leaves, &partitions, g.tri_count);
 }

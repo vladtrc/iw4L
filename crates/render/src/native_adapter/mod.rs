@@ -2,12 +2,12 @@ mod native_camera_extract;
 
 use frame::FrameState;
 use frame::render_runtime::ScopeBoundaries;
-use render_contracts::{
+use render_frame::{
     capture::CaptureCompletions, device::NativeGpuHandles, layers::NativeFrameLayers,
 };
 use render_frontend::RenderFrontendState;
 use render_gpu::{NativeRenderer, NativeScenePasses, SkinSupport};
-use render_scene::RenderSceneState;
+use render_frontend::scene::RenderSceneState;
 
 pub use render_gpu::{
     ColourWorkingSet, NativeCaptureRequests, NativePresentedFrames, NativeSurfaceSource,
@@ -76,7 +76,7 @@ impl RenderTransfer {
         }
         {
             let state = self.renderer.frame_mut();
-            state.clear = render_contracts::camera_state::ClearColor(scene.clear_color.0);
+            state.clear = render_frame::camera_state::ClearColor(scene.clear_color.0);
             state.manual_views = scene.texture_views.clone();
             state.source = render.surface_source.clone();
             if let Some(source) = state.source.as_ref() {
@@ -141,7 +141,7 @@ fn extract_gpu_load_progress(
     progress.working_not_ready = working_set.pipeline_not_ready;
 }
 
-use render_contracts::window_frame::update_window_frame;
+use render_frame::window_frame::update_window_frame;
 use render_gpu::NativeFrameState;
 
 pub fn extract_native_window(frame: &FrameState, state: &mut NativeFrameState) {

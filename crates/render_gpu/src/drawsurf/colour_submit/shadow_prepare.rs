@@ -5,11 +5,11 @@ use super::{
     Arc, ArenaDirty, ArenaPack, BTreeMap, BspCameraLane, Buffer, ExactColourGeometry,
     ExactColourPipeline, ExactPipelineRegistry, ExactPrepare, ExactPrepareTarget,
     ExactShadowBindingCache, ExactTessBind, ExactTextureTable, ExtractedColourRefs, FrameProduct,
-    FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap, Instant,
+    FrameProductKind, GPU_SPAN_SPOT, GPU_SPAN_SUN, GpuConstantArena, HashMap,
     MaterialExecView, MaterialGenerationId, MaterialRunExecutor, ModelIndexRingCopyRefuse,
-    ModelIndexStream, NativeDevice, NativeQueue, PackDraw, PackedArenaUpdate,
-    PackedCodeConstantLane, PackedCodeConstants, PassConstantBuffers, PrepareCost,
-    PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame, RecordCensus, RenderContext,
+    ModelIndexStream, NativeDevice, NativeQueue, PackedArenaUpdate,
+    PackedCodeConstantLane, PackedCodeConstants, PassConstantBuffers,
+    PrepareTextureTables, PreparedExactDraw, PublishedRenderFrame, RenderContext,
     RetainedDrawItem, RetainedDrawKind, RunPackCache, RuntimeCodeSources, RuntimeShaderStage,
     RuntimeUploadedImageRegistry, SHADOWMAP_SPOT_COLOR_FORMAT, SHADOWMAP_SPOT_DEPTH_FORMAT,
     SHADOWMAP_SUN_COLOR_FORMAT, SHADOWMAP_SUN_DEPTH_FORMAT, SamplerTable, ShadowTextureTable,
@@ -59,7 +59,6 @@ pub(super) struct ShadowmapSpotArena {
 struct ShadowExecScratch {
     executor: MaterialRunExecutor,
     code_sources: RuntimeCodeSources,
-    pack_draws: Vec<PackDraw>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -192,7 +191,6 @@ fn coalesce_shadow_draws_prefix(draws: &mut [PreparedExactDraw]) -> usize {
     coalesce_indexed_runs(draws, shadow_draw_run_continues, |prev, next| {
         prev.count = prev.count.saturating_add(next.count);
         prev.bsp_surf_count = prev.bsp_surf_count.saturating_add(next.bsp_surf_count);
-        prev.bsp_counted |= next.bsp_counted;
     })
 }
 
@@ -338,8 +336,6 @@ enum ShadowStaticOwner {
         visibility_slot: u32,
         owner_world_from_local: [u32; 16],
         stream: Option<lighting_iw4::SmodelSurfPath>,
-        cache_index: Option<u16>,
-        pretess: Option<render_frame::SmodelPretessRange>,
         samplers: crate::drawsurf::SurfaceSamplerInputs,
     },
 }
@@ -383,8 +379,6 @@ fn smodel_shadow_static_owner(item: &RetainedDrawItem) -> Option<ShadowStaticOwn
         visibility_slot,
         owner_world_from_local,
         stream,
-        cache_index,
-        pretess,
     } = item.kind
     else {
         return None;
@@ -400,8 +394,6 @@ fn smodel_shadow_static_owner(item: &RetainedDrawItem) -> Option<ShadowStaticOwn
         visibility_slot,
         owner_world_from_local: overlay_world_key(owner_world_from_local),
         stream,
-        cache_index,
-        pretess,
         samplers: item.surface_samplers,
     })
 }
@@ -439,7 +431,7 @@ pub(super) struct ResidentShadowStaticDraws {
     smodel: [Vec<Option<ShadowmapSunFlushGpu>>; 2],
     world_owners: [Vec<Option<ShadowStaticOwner>>; 2],
     smodel_owners: [Vec<Option<ShadowStaticOwner>>; 2],
-    smodel_entries: [Vec<render_frame::GfxSmodelRigidEntry>; 2],
+    smodel_entries: [Vec<render_frame::ShadowModelSpan>; 2],
 
     commands: [ResidentSunCommands; 2],
 }
@@ -452,7 +444,7 @@ impl ResidentShadowStaticDraws {
         world_n: usize,
         smodel_n: usize,
         draws: &[RetainedDrawItem],
-        packed: &render_frame::PackedFrontendLists,
+        packed: &render_frame::ShadowGeometryStreams,
     ) -> bool {
         let i = partition.min(1);
         let generation_changed = self.generation != Some(generation);
@@ -734,13 +726,7 @@ fn sun_code_sites(
     Some(sites)
 }
 
-fn sun_overlay_refusal(partition: usize) -> &'static str {
-    if partition == 0 {
-        "NearOverlayRefused"
-    } else {
-        "FarOverlayRefused"
-    }
-}
+
 
 fn overlay_world_key(world_from_local: Mat4) -> [u32; 16] {
     world_from_local.to_cols_array().map(f32::to_bits)
@@ -881,11 +867,6 @@ impl ExactPrepare<'_> {
             executor
                 .execute(view, item, tech, vertex_type, false)
                 .map_err(|_| "ExecRefused".to_string())?;
-            if matches!(flush.kind, SunFlushKind::Smodel)
-                && vertex_type == asset_iw4::vertex_decl::STATICMODELCACHE_VERTEX_TYPE
-            {
-                return Err("SmodelCachedNotRigidStream".into());
-            }
             let execution = executor.execution();
             let mut prepared = Vec::new();
             self.slice_plane = match item.kind {
@@ -945,22 +926,9 @@ impl<'a> SkinnedShadowFlushes<'a> {
 }
 
 #[derive(Clone, Default)]
-#[allow(dead_code)]
 pub(super) struct SunShadowSubmit {
     pub(super) gpu: u32,
     pub(super) miss: u32,
-    pub(super) cause: Option<String>,
-    pub(super) causes: Option<String>,
-    pub(super) static_hit: u32,
-    pub(super) world_ib_n: u32,
-    pub(super) record_n: RecordCensus,
-
-    pub(super) emit_ms: f32,
-    pub(super) prepare_ms: f32,
-    pub(super) patch_ms: f32,
-    pub(super) arena_ms: f32,
-    pub(super) record_ms: f32,
-    pub(super) finish_ms: f32,
 }
 
 #[derive(Clone, Default)]
@@ -971,7 +939,6 @@ pub(super) struct SpotShadowSubmit {
     pub(super) cache_hits: u32,
     pub(super) updates: u32,
     pub(super) cause: Option<String>,
-    pub(super) record_n: RecordCensus,
 }
 
 struct PreparedSpotSlot {
@@ -1004,8 +971,6 @@ struct SpotShadowContent {
     viewport: render_frame::SunShadowViewport,
     generation: MaterialGenerationId,
     geometry: Arc<super::ExtractedStaticGeometry>,
-    smc_revision: Option<u64>,
-    index_layout: u64,
     // Published stream versions deliberately over-invalidate on unrelated
     // animation; copying/sorting each light's vertex set cost more than the GPU work.
     xmodel_revision: Option<(u64, u64)>,
@@ -1027,7 +992,6 @@ fn same_spot_draw(a: &PreparedExactDraw, b: &PreparedExactDraw) -> bool {
         && a.depth_min.to_bits() == b.depth_min.to_bits()
         && a.depth_max.to_bits() == b.depth_max.to_bits()
         && a.ring_epoch == b.ring_epoch
-        && a.smc_stream_off == b.smc_stream_off
         && a.state == b.state
         && a.slice_world == b.slice_world
         && a.aperture_world == b.aperture_world
@@ -1051,8 +1015,6 @@ impl SpotShadowContent {
             && [a.x, a.y, a.width, a.height] == [b.x, b.y, b.width, b.height]
             && self.generation == other.generation
             && Arc::ptr_eq(&self.geometry, &other.geometry)
-            && self.smc_revision == other.smc_revision
-            && self.index_layout == other.index_layout
             && self.xmodel_revision == other.xmodel_revision
             && self.image_revision == other.image_revision
             && self.smodel_indices == other.smodel_indices
@@ -1092,16 +1054,6 @@ struct PreparedSunWork {
     clear_partition_zero: bool,
     partitions: Vec<PreparedSunPartition>,
     miss: u32,
-    #[allow(dead_code)]
-    miss_rows: BTreeMap<String, u32>,
-    any_flush: bool,
-    smodel_reusable_all: bool,
-    retry_n: u32,
-    world_ib_n: u32,
-    emit_ms: f32,
-    prepare_ms: f32,
-    patch_ms: f32,
-    arena_ms: f32,
 }
 
 impl PreparedSunWork {
@@ -1114,10 +1066,9 @@ impl PreparedSunWork {
 }
 
 impl SunShadowSubmit {
-    fn refused(cause: &str) -> Self {
+    fn refused(_cause: &str) -> Self {
         Self {
             miss: 1,
-            cause: Some(format!("{cause}:1")),
             ..Self::default()
         }
     }
@@ -1153,28 +1104,8 @@ struct SmodelShadowSpan {
     entry_count: u32,
 }
 
-fn finish_sun_submit(
-    work: &PreparedSunWork,
-    gpu: u32,
-    record_n: RecordCensus,
-    record_ms: f32,
-) -> SunShadowSubmit {
-    let static_hit = u32::from(work.any_flush && work.smodel_reusable_all && work.retry_n == 0);
-    SunShadowSubmit {
-        gpu,
-        emit_ms: work.emit_ms,
-        prepare_ms: work.prepare_ms,
-        patch_ms: work.patch_ms,
-        arena_ms: work.arena_ms,
-        record_ms,
-        finish_ms: 0.0,
-        miss: work.miss,
-        cause: None,
-        causes: None,
-        static_hit,
-        world_ib_n: work.world_ib_n,
-        record_n,
-    }
+fn finish_sun_submit(work: &PreparedSunWork, gpu: u32) -> SunShadowSubmit {
+    SunShadowSubmit { gpu, miss: work.miss }
 }
 
 pub(super) struct ShadowLane<'a> {
@@ -1259,7 +1190,6 @@ impl ShadowPrepareInput<'_> {
             slice_groups: Default::default(),
             extracted,
             geometry,
-            pretess: None,
             pipeline_res,
             registry,
             device,
@@ -1271,8 +1201,7 @@ impl ShadowPrepareInput<'_> {
             },
             arena: None,
             run_pack: RunPackCache::default(),
-            cost: PrepareCost::default(),
-            skinned_tess: None,
+                skinned_tess: None,
             skinned_shared: Some(self.skinned),
         };
         let target = ExactPrepareTarget {
@@ -1280,7 +1209,6 @@ impl ShadowPrepareInput<'_> {
             samples: 1,
             depth: SHADOWMAP_SPOT_DEPTH_FORMAT,
             forward_z: true,
-            use_world_pretess: false,
         };
         let mut miss = 0u32;
         let mut miss_rows = BTreeMap::<String, u32>::new();
@@ -1348,21 +1276,19 @@ impl ShadowPrepareInput<'_> {
                 }
                 extracted.frame.generation.get().hash(&mut h);
                 Arc::as_ptr(&extracted.world.static_geometry).hash(&mut h);
-                extracted.world.smc_revision.hash(&mut h);
-                extracted.world.smodel_index_layout_revision.hash(&mut h);
                 uploaded.views_revision().hash(&mut h);
                 uploaded.replaced_revision().hash(&mut h);
                 spot.code_sampler_mask.hash(&mut h);
                 spot.ordered_draws.len().hash(&mut h);
                 work.world_flushes.len().hash(&mut h);
-                work.xmodel_flushes.len().hash(&mut h);
-                work.smodel_flushes.len().hash(&mut h);
+                slot.packed.xmodel.len().hash(&mut h);
+                slot.packed.smodel.len().hash(&mut h);
                 work.smodel_skinned_flushes.len().hash(&mut h);
                 slot.packed.world_draw_indices.hash(&mut h);
                 slot.packed.smodel_draw_indices.hash(&mut h);
                 slot.packed.smodel_skinned_draw_indices.hash(&mut h);
                 slot.packed.xmodel_draw_indices.hash(&mut h);
-                if !work.xmodel_flushes.is_empty() {
+                if !slot.packed.xmodel.is_empty() {
                     extracted.frame.xmodel_revision.hash(&mut h);
                     extracted.frame.xmodel_topology_revision.hash(&mut h);
                     extracted.frame.skin_refused.hash(&mut h);
@@ -1371,7 +1297,7 @@ impl ShadowPrepareInput<'_> {
                 h.finish()
             };
             let fast_cached = spot.code_sampler_mask == 0
-                && work.xmodel_flushes.is_empty()
+                && slot.packed.xmodel.is_empty()
                 && spot_cache.iter().any(|entry| {
                     entry.input_hash == input_hash
                         && entry.light == emitted.light_index
@@ -1405,7 +1331,7 @@ impl ShadowPrepareInput<'_> {
             for flush in &work.world_flushes {
                 let (start, count) = prim_args_u32_index_span(prim_args_from_world_flush(*flush));
                 let Some((start, count)) =
-                    world_shadow_zone_span(start, count, geometry.world_cpu_indices.len())
+                    world_shadow_zone_span(start, count, geometry.static_identity.world_index_count)
                 else {
                     miss = miss.saturating_add(1);
                     *miss_rows
@@ -1444,35 +1370,24 @@ impl ShadowPrepareInput<'_> {
 
             let mut xmodel_stream = ModelIndexStream::new();
             let mut xmodel_spans = Vec::new();
-            for flush in &work.xmodel_flushes {
-                let owner_start = flush.entry_start as usize;
-                let owner_end = owner_start.saturating_add(flush.entry_count as usize);
-                let Some(entries) = slot.packed.xmodel.get(owner_start..owner_end) else {
-                    miss = miss.saturating_add(1);
-                    *miss_rows
-                        .entry("XModelDynamicProvenanceMissing".into())
-                        .or_default() += 1;
-                    continue;
-                };
-                for (entry_offset, entry) in entries.iter().enumerate() {
-                    let hit_start = entry.index_byte_offset / 2;
-                    let hit_count = u32::from(entry.tri_count).saturating_mul(3);
-                    match emit_local_xmodel_shadow_flush(
-                        &extracted.frame.xmodel_indices,
-                        hit_start,
-                        hit_count,
-                        &mut xmodel_stream,
-                    ) {
-                        Ok((ring_epoch, draw_start, draw_count)) => xmodel_spans.push((
-                            ring_epoch,
-                            draw_start,
-                            draw_count,
-                            owner_start.saturating_add(entry_offset),
-                        )),
-                        Err(cause) => {
-                            miss = miss.saturating_add(1);
-                            *miss_rows.entry(cause).or_default() += 1;
-                        }
+            for (owner, entry) in slot.packed.xmodel.iter().enumerate() {
+                let hit_start = entry.index_start;
+                let hit_count = entry.index_count;
+                match emit_local_xmodel_shadow_flush(
+                    &extracted.frame.xmodel_indices,
+                    hit_start,
+                    hit_count,
+                    &mut xmodel_stream,
+                ) {
+                    Ok((ring_epoch, draw_start, draw_count)) => xmodel_spans.push((
+                        ring_epoch,
+                        draw_start,
+                        draw_count,
+                        owner,
+                    )),
+                    Err(cause) => {
+                        miss = miss.saturating_add(1);
+                        *miss_rows.entry(cause).or_default() += 1;
                     }
                 }
             }
@@ -1507,35 +1422,24 @@ impl ShadowPrepareInput<'_> {
 
             let mut smodel_stream = ModelIndexStream::new();
             let mut smodel_spans = Vec::new();
-            for flush in &work.smodel_flushes {
-                let owner_start = flush.entry_start as usize;
-                let owner_end = owner_start.saturating_add(flush.entry_count as usize);
-                let Some(entries) = slot.packed.smodel.get(owner_start..owner_end) else {
-                    miss = miss.saturating_add(1);
-                    *miss_rows
-                        .entry("SmodelDynamicProvenanceMissing".into())
-                        .or_default() += 1;
-                    continue;
-                };
-                for (entry_offset, entry) in entries.iter().enumerate() {
-                    let hit_start = entry.index_byte_offset / 2;
-                    let hit_count = u32::from(entry.tri_count).saturating_mul(3);
-                    match emit_local_smodel_shadow_flush(
-                        extracted.world.static_geometry.smodel_indices.as_slice(),
-                        hit_start,
-                        hit_count,
-                        &mut smodel_stream,
-                    ) {
-                        Ok((ring_epoch, draw_start, draw_count)) => smodel_spans.push((
-                            ring_epoch,
-                            draw_start,
-                            draw_count,
-                            owner_start.saturating_add(entry_offset),
-                        )),
-                        Err(cause) => {
-                            miss = miss.saturating_add(1);
-                            *miss_rows.entry(cause).or_default() += 1;
-                        }
+            for (owner, entry) in slot.packed.smodel.iter().enumerate() {
+                let hit_start = entry.index_start;
+                let hit_count = entry.index_count;
+                match emit_local_smodel_shadow_flush(
+                    extracted.world.static_geometry.smodel_indices.as_slice(),
+                    hit_start,
+                    hit_count,
+                    &mut smodel_stream,
+                ) {
+                    Ok((ring_epoch, draw_start, draw_count)) => smodel_spans.push((
+                        ring_epoch,
+                        draw_start,
+                        draw_count,
+                        owner,
+                    )),
+                    Err(cause) => {
+                        miss = miss.saturating_add(1);
+                        *miss_rows.entry(cause).or_default() += 1;
                     }
                 }
             }
@@ -1635,9 +1539,6 @@ impl ShadowPrepareInput<'_> {
             );
             let draws = &all_prepared[start..end];
             let has_xmodel = draws.iter().any(|draw| draw.tess == ExactTessBind::XModel);
-            let has_cached = draws
-                .iter()
-                .any(|draw| draw.tess == ExactTessBind::SmodelCached);
             let content = (miss == miss_before
                 && spot.code_sampler_mask == 0
                 && !(has_xmodel && extracted.frame.skin_refused)
@@ -1653,16 +1554,6 @@ impl ShadowPrepareInput<'_> {
                 viewport: envelope.viewport,
                 generation: extracted.frame.generation,
                 geometry: Arc::clone(&extracted.world.static_geometry),
-                smc_revision: if has_cached {
-                    extracted.world.smc_revision
-                } else {
-                    None
-                },
-                index_layout: if has_cached {
-                    extracted.world.smodel_index_layout_revision
-                } else {
-                    0
-                },
                 xmodel_revision: has_xmodel.then_some((
                     extracted.frame.xmodel_revision,
                     extracted.frame.xmodel_topology_revision,
@@ -1750,7 +1641,6 @@ impl ShadowPrepareInput<'_> {
         let ShadowExecScratch {
             executor: shadow_exec_executor,
             code_sources: shadow_code_sources,
-            pack_draws,
         } = shadow_exec;
         shadow_exec_executor.begin_list();
         shadow_code_sources.clone_from(&extracted.frame.exec_frame.code_sources);
@@ -1780,7 +1670,6 @@ impl ShadowPrepareInput<'_> {
             slice_groups: Default::default(),
             extracted,
             geometry,
-            pretess: None,
             pipeline_res,
             registry,
             device,
@@ -1792,25 +1681,16 @@ impl ShadowPrepareInput<'_> {
             },
             arena: None,
             run_pack: RunPackCache::default(),
-            cost: PrepareCost::default(),
-            skinned_tess: None,
+                skinned_tess: None,
             skinned_shared: Some(self.skinned),
         };
         let mut miss = 0u32;
-        let mut miss_rows = BTreeMap::<String, u32>::new();
-        let world_ib_n = 0u32;
         let mut retry_n = 0u32;
         if texture_table_layout(pipeline_res).is_none() {
             return PreparedSunWork::done(SunShadowSubmit::refused("TextureTableLayoutMissing"));
         }
-        let mut smodel_reusable_all = true;
-        let mut any_flush = false;
         let mut clear_partition_zero = false;
         let mut partitions = Vec::new();
-        let mut ms_emit = 0.0f32;
-        let mut ms_prepare = 0.0f32;
-        let mut ms_patch = 0.0f32;
-        let mut ms_arena = 0.0f32;
         let near_n = sun.sun_near_n.min(sun.ordered_draws.len());
         for partition in 0..crate::drawsurf::SUN_SHADOW_PARTITION_COUNT {
             let pi = partition as usize;
@@ -1829,7 +1709,7 @@ impl ShadowPrepareInput<'_> {
             let packed = match &sun.sun_packed {
                 Some(lists) => &lists[pi],
                 None => {
-                    packed_fallback = crate::drawsurf::backend::pack_sun_shadow_frontend(
+                    packed_fallback = crate::drawsurf::backend::build_shadow_geometry(
                         draws,
                         &products.0.world_run_surfs,
                         &geometry.world_surface_ranges,
@@ -1837,7 +1717,6 @@ impl ShadowPrepareInput<'_> {
                             .unwrap_or(u32::MAX),
                         &geometry.smodel_surface_ranges,
                         &geometry.xmodel_surface_ranges,
-                        &mut *pack_draws,
                     );
                     &packed_fallback
                 }
@@ -1849,15 +1728,6 @@ impl ShadowPrepareInput<'_> {
                 continue;
             };
 
-            let cached_absent = packed.smodel_cached.len() + packed.smodel_pretess.len();
-            if cached_absent > 0 {
-                let n = u32::try_from(cached_absent).unwrap_or(u32::MAX);
-                miss = miss.saturating_add(n);
-                *miss_rows
-                    .entry("SmodelCachedStreamAbsentFromSunAtlas".into())
-                    .or_default() += n;
-            }
-            any_flush = true;
             let smodel_identity_changed = static_draws.reset_unless_answering(
                 generation,
                 pi,
@@ -1866,107 +1736,65 @@ impl ShadowPrepareInput<'_> {
                 draws,
                 packed,
             );
-            let emit_started = Instant::now();
             let mut xmodel_spans = Vec::with_capacity(packed.xmodel.len());
-            for flush in &work.xmodel_flushes {
-                let owner_start = flush.entry_start as usize;
-                let owner_end = owner_start.saturating_add(flush.entry_count as usize);
-                let Some(entries) = packed.xmodel.get(owner_start..owner_end) else {
+            for (owner, entry) in packed.xmodel.iter().enumerate() {
+                if packed.xmodel_draw_indices.get(owner).is_none() {
                     miss = miss.saturating_add(1);
-                    *miss_rows
-                        .entry("XModelDynamicProvenanceMissing".into())
-                        .or_default() += 1;
-                    continue;
-                };
-                if packed
-                    .xmodel_draw_indices
-                    .get(owner_start..owner_end)
-                    .is_none()
-                {
-                    miss = miss.saturating_add(1);
-                    *miss_rows
-                        .entry("XModelDynamicProvenanceMissing".into())
-                        .or_default() += 1;
                     continue;
                 }
-                for (entry_offset, entry) in entries.iter().enumerate() {
-                    let hit_start = entry.index_byte_offset / 2;
-                    let hit_count = u32::from(entry.tri_count).saturating_mul(3);
-                    match sun_model_index_span(
-                        extracted.frame.xmodel_indices.len(),
-                        hit_start,
-                        hit_count,
-                    ) {
-                        Ok((ring_epoch, draw_start, draw_count)) => {
-                            xmodel_spans.push((
-                                draw_start,
-                                draw_count,
-                                ring_epoch,
-                                u32::try_from(owner_start.saturating_add(entry_offset))
-                                    .unwrap_or(u32::MAX),
-                                1,
-                            ));
-                        }
-                        Err(cause) => {
-                            miss = miss.saturating_add(1);
-                            *miss_rows.entry(cause).or_default() += 1;
-                        }
-                    }
-                }
-            }
-            smodel_reusable_all &= !smodel_identity_changed;
-            let mut smodel_spans = Vec::with_capacity(packed.smodel.len());
-            for flush in &work.smodel_flushes {
-                let owner_start = flush.entry_start as usize;
-                let owner_end = owner_start.saturating_add(flush.entry_count as usize);
-                let Some(entries) = packed.smodel.get(owner_start..owner_end) else {
-                    smodel_spans.extend((owner_start..owner_end).map(|_| None));
-                    *miss_rows
-                        .entry("SmodelDynamicProvenanceMissing".into())
-                        .or_default() += 1;
-                    continue;
-                };
-                if packed
-                    .smodel_draw_indices
-                    .get(owner_start..owner_end)
-                    .is_none()
-                {
-                    smodel_spans.extend(entries.iter().map(|_| None));
-                    *miss_rows
-                        .entry("SmodelDynamicProvenanceMissing".into())
-                        .or_default() += 1;
-                    continue;
-                }
-                for (entry_offset, entry) in entries.iter().enumerate() {
-                    let hit_start = entry.index_byte_offset / 2;
-                    let hit_count = u32::from(entry.tri_count).saturating_mul(3);
-                    match sun_model_index_span(
-                        extracted.world.static_geometry.smodel_indices.len(),
-                        hit_start,
-                        hit_count,
-                    ) {
-                        Ok((ring_epoch, draw_start, draw_count)) => {
-                            smodel_spans.push(Some(SmodelShadowSpan {
-                                draw_start,
-                                draw_count,
-                                ring_epoch,
-                                entry_start: u32::try_from(
-                                    owner_start.saturating_add(entry_offset),
-                                )
+                let hit_start = entry.index_start;
+                let hit_count = entry.index_count;
+                match sun_model_index_span(
+                    extracted.frame.xmodel_indices.len(),
+                    hit_start,
+                    hit_count,
+                ) {
+                    Ok((ring_epoch, draw_start, draw_count)) => {
+                        xmodel_spans.push((
+                            draw_start,
+                            draw_count,
+                            ring_epoch,
+                            u32::try_from(owner)
                                 .unwrap_or(u32::MAX),
-                                entry_count: 1,
-                            }));
-                        }
-                        Err(cause) => {
-                            smodel_spans.push(None);
-                            *miss_rows.entry(cause).or_default() += 1;
-                        }
+                            1,
+                        ));
+                    }
+                    Err(_) => {
+                        miss = miss.saturating_add(1);
                     }
                 }
             }
-            ms_emit += emit_started.elapsed().as_secs_f32() * 1000.0;
-            let prepare_started = Instant::now();
-            let src_index_n = geometry.world_cpu_indices.len();
+            let mut smodel_spans = Vec::with_capacity(packed.smodel.len());
+            for (owner, entry) in packed.smodel.iter().enumerate() {
+                if packed.smodel_draw_indices.get(owner).is_none() {
+                    smodel_spans.push(None);
+                    continue;
+                }
+                let hit_start = entry.index_start;
+                let hit_count = entry.index_count;
+                match sun_model_index_span(
+                    extracted.world.static_geometry.smodel_indices.len(),
+                    hit_start,
+                    hit_count,
+                ) {
+                    Ok((ring_epoch, draw_start, draw_count)) => {
+                        smodel_spans.push(Some(SmodelShadowSpan {
+                            draw_start,
+                            draw_count,
+                            ring_epoch,
+                            entry_start: u32::try_from(
+                                owner,
+                            )
+                            .unwrap_or(u32::MAX),
+                            entry_count: 1,
+                        }));
+                    }
+                    Err(_) => {
+                        smodel_spans.push(None);
+                    }
+                }
+            }
+            let src_index_n = geometry.static_identity.world_index_count;
             let world_spans: Vec<Option<(u32, u32)>> = work
                 .world_flushes
                 .iter()
@@ -1981,15 +1809,9 @@ impl ShadowPrepareInput<'_> {
                 as_u32(smodel_spans.iter().filter(|span| span.is_none()).count());
             if world_span_holes > 0 {
                 miss = miss.saturating_add(world_span_holes);
-                *miss_rows
-                    .entry("WorldShadowSpanOutsideZoneIb".into())
-                    .or_default() += world_span_holes;
             }
             if smodel_span_holes > 0 {
                 miss = miss.saturating_add(smodel_span_holes);
-                *miss_rows
-                    .entry("SmodelShadowStreamRefused".into())
-                    .or_default() += smodel_span_holes;
             }
             let retry_before = retry_n;
             for (slot_i, world_spans_entry) in world_spans[..static_draws.world[pi].len()]
@@ -2027,13 +1849,11 @@ impl ShadowPrepareInput<'_> {
                         samples: 1,
                         depth: SHADOWMAP_SUN_DEPTH_FORMAT,
                         forward_z: true,
-                        use_world_pretess: false,
                     },
                 ) {
                     Ok(gpu) => static_draws.world[pi][slot_i] = Some(gpu),
-                    Err(cause) => {
+                    Err(_) => {
                         miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
                     }
                 }
             }
@@ -2071,13 +1891,11 @@ impl ShadowPrepareInput<'_> {
                         samples: 1,
                         depth: SHADOWMAP_SUN_DEPTH_FORMAT,
                         forward_z: true,
-                        use_world_pretess: false,
                     },
                 ) {
                     Ok(gpu) => static_draws.smodel[pi][slot_i] = Some(gpu),
-                    Err(cause) => {
+                    Err(_) => {
                         miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
                     }
                 }
             }
@@ -2103,13 +1921,11 @@ impl ShadowPrepareInput<'_> {
                         samples: 1,
                         depth: SHADOWMAP_SUN_DEPTH_FORMAT,
                         forward_z: true,
-                        use_world_pretess: false,
                     },
                 ) {
                     Ok(gpu) => xmodel_gpu.push(gpu),
-                    Err(cause) => {
+                    Err(_) => {
                         miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
                     }
                 }
             }
@@ -2130,18 +1946,14 @@ impl ShadowPrepareInput<'_> {
                         samples: 1,
                         depth: SHADOWMAP_SUN_DEPTH_FORMAT,
                         forward_z: true,
-                        use_world_pretess: false,
                     },
                 ) {
                     Ok(gpu) => skinned_gpu.push(gpu),
-                    Err(cause) => {
+                    Err(_) => {
                         miss = miss.saturating_add(1);
-                        *miss_rows.entry(cause).or_default() += 1;
                     }
                 }
             }
-            ms_prepare += prepare_started.elapsed().as_secs_f32() * 1000.0;
-            let patch_started = Instant::now();
             let ResidentShadowStaticDraws {
                 world: resident_world,
                 smodel: resident_smodel,
@@ -2161,7 +1973,6 @@ impl ShadowPrepareInput<'_> {
             }
             if plan.refused > 0 {
                 miss = miss.saturating_add(plan.refused);
-                *miss_rows.entry(sun_overlay_refusal(pi).into()).or_default() += plan.refused;
             }
             let refused_before = plan.refused;
             let mut xmodel_draws = Vec::with_capacity(xmodel_gpu.len());
@@ -2173,7 +1984,6 @@ impl ShadowPrepareInput<'_> {
             plan.refused = refused_before;
             if dynamic_refused > 0 {
                 miss = miss.saturating_add(dynamic_refused);
-                *miss_rows.entry(sun_overlay_refusal(pi).into()).or_default() += dynamic_refused;
             }
             coalesce_shadow_draws(&mut xmodel_draws);
             let mut skinned_draws = Vec::with_capacity(skinned_gpu.len());
@@ -2192,7 +2002,6 @@ impl ShadowPrepareInput<'_> {
 
             let Some(frame) = extracted.frame.sun_shadow else {
                 miss = miss.saturating_add(1);
-                *miss_rows.entry("MissingSunShadowFrame".into()).or_default() += 1;
                 continue;
             };
             plan.patch_sun_registers(
@@ -2209,8 +2018,6 @@ impl ShadowPrepareInput<'_> {
                     &mut prepare.slice_groups,
                 );
             }
-            ms_patch += patch_started.elapsed().as_secs_f32() * 1000.0;
-            let arena_started = Instant::now();
             // A growing arena invalidates its old bind group during upload.
             let layout = plan
                 .world_draws
@@ -2237,7 +2044,6 @@ impl ShadowPrepareInput<'_> {
                 queue,
                 "iw4_shadowmap_sun_vs_arena",
             );
-            ms_arena += arena_started.elapsed().as_secs_f32() * 1000.0;
             partitions.push(PreparedSunPartition {
                 pi,
                 envelope,
@@ -2253,15 +2059,6 @@ impl ShadowPrepareInput<'_> {
             clear_partition_zero,
             partitions,
             miss,
-            miss_rows,
-            any_flush,
-            smodel_reusable_all,
-            retry_n,
-            world_ib_n,
-            emit_ms: ms_emit,
-            prepare_ms: ms_prepare,
-            patch_ms: ms_patch,
-            arena_ms: ms_arena,
         }
     }
 }
@@ -2478,7 +2275,6 @@ impl ShadowRecorder<'_> {
         let mut indexed = 0u32;
         let mut cache_hits = 0;
         let mut updates = 0;
-        let mut record_n = RecordCensus::default();
         let world_index = geometry.world_index.as_ref();
         cache.retain(|entry| {
             entry.generation == work.generation
@@ -2547,7 +2343,6 @@ impl ShadowRecorder<'_> {
                 cache.push(content);
             }
             indexed = indexed.saturating_add(result.indexed);
-            record_n.add(result.bindings);
         }
         gpu_span.end(encoder);
         SpotShadowSubmit {
@@ -2557,7 +2352,6 @@ impl ShadowRecorder<'_> {
             miss: work.miss,
             slots: work.prepared_slots.len() as u32,
             cause: work.miss_rows.keys().next().cloned(),
-            record_n,
         }
     }
 
@@ -2585,7 +2379,7 @@ impl ShadowRecorder<'_> {
             return SunShadowSubmit::refused("ShadowmapSunDepthMissing");
         };
         if !work.clear_partition_zero && work.partitions.is_empty() {
-            return finish_sun_submit(&work, 0, RecordCensus::default(), 0.0);
+            return finish_sun_submit(&work, 0);
         }
         let diagnostics = context.diagnostic_recorder();
         let diagnostics = diagnostics.as_deref();
@@ -2595,8 +2389,6 @@ impl ShadowRecorder<'_> {
             clear_empty_shadowmap_sun_partition_zero(encoder, &color_view, &depth_view);
         }
         let mut indexed = 0u32;
-        let mut record_n = RecordCensus::default();
-        let record_started = Instant::now();
         if !work.partitions.is_empty() {
             let Some(table_layout) = texture_table_layout(pipeline_res) else {
                 gpu_span.end(encoder);
@@ -2634,16 +2426,14 @@ impl ShadowRecorder<'_> {
                     "iw4_shadowmap_sun_partition",
                 );
                 indexed = indexed.saturating_add(result.indexed);
-                record_n.add(result.bindings);
             }
         }
-        let ms_record = record_started.elapsed().as_secs_f32() * 1000.0;
         gpu_span.end(encoder);
         if indexed == 0 {
-            return finish_sun_submit(&work, 0, RecordCensus::default(), ms_record);
+            return finish_sun_submit(&work, 0);
         }
 
-        finish_sun_submit(&work, indexed, record_n, ms_record)
+        finish_sun_submit(&work, indexed)
     }
 }
 
@@ -2671,16 +2461,9 @@ impl ShadowSubmitScratch {
         let sun = recorder.record_shadowmap_sun(sun_prepared, sun_arena, static_draws, skinned);
         if let Some(key) = self.pending_sun_key.take() {
             if sun.miss == 0 && sun.gpu > 0 {
-                let mut cached = sun.clone();
+                let cached = sun.clone();
                 // Keep `cached.gpu` non-zero so `record.rs` knows the GPU sun
                 // shadowmap texture is valid (`sun_shadow_produced = sun_submit.gpu != 0`).
-                cached.record_n = RecordCensus::default();
-                cached.emit_ms = 0.0;
-                cached.prepare_ms = 0.0;
-                cached.patch_ms = 0.0;
-                cached.arena_ms = 0.0;
-                cached.record_ms = 0.0;
-                cached.finish_ms = 0.0;
                 self.cached_sun = Some((key, cached));
             } else {
                 self.cached_sun = None;
@@ -2698,7 +2481,6 @@ impl ShadowSubmitScratch {
                 cached.gpu = 0;
                 cached.updates = 0;
                 cached.cache_hits = cached.slots;
-                cached.record_n = RecordCensus::default();
                 self.cached_spot = Some((key, cached));
             } else {
                 self.cached_spot = None;

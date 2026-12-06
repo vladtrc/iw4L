@@ -174,12 +174,12 @@ fn sort_xmodel_lane(items: &mut [RetainedDrawItem], sources: &mut [u32], order: 
 pub(crate) fn rebuild_xmodel_draw_lane_into(
     frame: &frame::FrameState,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     xmodel: &mut crate::assemble::drawsurf::tess::xmodel::XModelDrawPlan,
     lane: &mut XModelDrawLane,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let sky = frontend.sky_model_draw_plan.as_ref();
     let world = frontend.world_scene.as_ref();

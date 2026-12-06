@@ -47,7 +47,6 @@ pub(super) fn replace_world(
     gameplay.facts.compass = geometry.facts.compass;
     gameplay.sound = geometry.sound;
     gameplay.arena_bytes += geometry.arena_bytes;
-    gameplay.report.extend(geometry.report);
     gameplay.gaps.extend(geometry.gaps);
     gameplay.spawns = recipe.spawns.clone();
 
@@ -72,7 +71,5 @@ pub(super) fn replace_world(
         origin: recipe.spawns[0].origin,
         angles: recipe.spawns[0].angles,
     });
-    gameplay.report.push(format!("scene multiplayer: world={world} source={} gametype=dm spawns={} campaign scripts/entities excluded",
-        recipe.source, recipe.spawns.len()));
     Ok(())
 }

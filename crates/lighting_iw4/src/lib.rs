@@ -22,8 +22,7 @@ mod rle;
 mod row_rle;
 mod scene_light;
 mod smodel_alloc;
-mod smodel_cache;
-mod smodel_cmd;
+mod smodel_path;
 mod smodel_inst;
 mod smodel_lighting;
 mod smodel_skin;
@@ -156,44 +155,23 @@ pub use smodel_alloc::{
     SModelDirtyLightingAction, SModelLightingAlloc, SModelLightingCounters, SModelLightingGlob,
     SModelLightingGlobError, dirty_smodel_lighting_action, smodel_lighting_bits_words,
 };
-pub use smodel_cache::{
-    CacheStaticModelSurface, SMC_BANK_N, SMC_BANK_VB_BYTES, SMC_CLASS_N,
-    SMC_IDLE_FRAMES, SMC_INDEX_U16_N, SMC_LEAF_N, SMC_LINK_N, SMC_PATCH_LOCK_NOOVERWRITE,
-    SMC_PATCH_SURF_MAX, SMC_PATCH_VERT_MAX, SMC_SIZE_CLASS_VERTS, SMC_STORAGE_LENS, SMC_TREE_N,
-    SMC_TREES_PER_BANK, SMC_VB_BYTES, SMC_VB_VERTS, SMC_VERT_STRIDE,
-    SMODEL_BUCKET_CACHED, SMODEL_BUCKET_CAP, SMODEL_BUCKET_LIST_N, SMODEL_BUCKET_RIGID, SMODEL_BUCKET_SKINNED, SMODEL_BUCKET_STRIDE, SmcAllocatorStorage,
-    SmcCacheError, SmcDrawCacheIndex, SmcIndexBakeError, SmcLeafStorage, SmcLodCacheSpec,
-    SmcPatchLock, SmcStorageLens, SmcTree, SmodelBucketPush, SmodelConsumedBucket,
-    SmodelSurfBucketLists, SmodelSurfPath, StaticModelCache, add_static_model_surf_to_bucket,
-    cache_static_model_indices, cache_static_model_indices_u16_slot, patch_static_model_cache_lock,
-    smc_index, smc_lod_cache_spec, smc_size_class_for_verts, smc_stream_source_byte_offset,
-    smodel_bucket_lists_consume, smodel_bucket_mask, smodel_bucket_source_path,
-    smodel_bucket_store_payload, smodel_dest_path, smodel_lod_is_rigid, smodel_surf_bucket_push,
-    smodel_surf_sun_shadow_emits, smodel_surf_type,
-};
-pub use smodel_cmd::{
-    SMODEL_PRETESS_CMD_BYTES, SmodelCachedCmdPlan, SmodelCmdKind,
-    SmodelPretessAlloc, SmodelPretessAllocError, SmodelPretessSpace, smodel_cached_cmd_bytes,
-    smodel_cached_cmd_plan, smodel_cmd_reserve, smodel_pretess_indices_copy,
-    smodel_same_bank_count, write_smodel_pretess_cmd,
-};
+pub use smodel_path::{SmodelSurfPath, smodel_surf_sun_shadow_emits, smodel_surf_type};
 pub use smodel_inst::GfxStaticModelInst;
 pub use smodel_lighting::{
     GFX_STATIC_MODEL_DRAW_INST_FLAGS,
     GFX_STATIC_MODEL_DRAW_INST_PRIMARY_LIGHT_INDEX,
     GFX_STATIC_MODEL_DRAW_INST_SAMPLE_SELECTOR,
     GFX_STATIC_MODEL_INST_LIGHTING_ORIGIN,
-    GFX_STATIC_MODEL_INST_SIZE, MODEL_LIGHTING_WARN_CACHE_ALLOC_FAILED, SMC_CACHE_INDEX_LODS,
+    GFX_STATIC_MODEL_INST_SIZE, MODEL_LIGHTING_WARN_CACHE_ALLOC_FAILED,
     SMODEL_LIGHTING_DEFER_FLAG, SMODEL_LIGHTING_FREEABLE_AGE_FRAMES,
     SMODEL_LIGHTING_RESERVED_ENTRY0_AFTER_WALK, SMODEL_LIGHTING_WARN_TOO_MUCH, STATIC_MODEL_FLAG_NO_CAST_SHADOW, draw_inst_defers_lighting,
     draw_inst_lighting_handle_entry, lighting_origin_from_inst_bytes,
     model_lighting_handle_from_entry, smodel_lighting_bits_mask, smodel_lighting_msb_local_bit,
 };
 pub use smodel_skin::{
-    SMC_UNIT_VEC_FIXED_SCALE, SMC_UNIT_VEC_OUT_W, SMC_UNIT_VEC_PACK_BIAS, SmcCachedVertLighting,
-    SmcSkinError, SmcSkinSurface, local_transform_unit_vec, setup_transform_unit_vec,
-    skin_cached_static_model_cmd, skin_cached_static_model_cmd_matrix, skin_xsurface_static_vert,
-    skin_xsurface_static_verts, skin_xsurface_unique_vert, skin_xsurface_unique_verts,
+    SMC_UNIT_VEC_FIXED_SCALE, SMC_UNIT_VEC_OUT_W, SMC_UNIT_VEC_PACK_BIAS,
+    SmcSkinError, local_transform_unit_vec, setup_transform_unit_vec,
+    skin_xsurface_unique_vert, skin_xsurface_unique_verts,
 };
 pub use spot_shadow::{
     GFX_SPOT_SHADOW_RT_LARGE,

@@ -2,12 +2,12 @@ use frame::{EventJournal, JournalCursor, RuntimeRole, Tracked};
 
 use crate::authority::inbox::{AuthorityClock, ClientActionInbox, ClientCommandInbox};
 use crate::authority::runtime::{
-    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples, DumpDeathLog,
+    AuthorityInputGate, AuthorityLoadHold, AuthorityWorld, ClientShotSamples,
     LastAuthorityRoster, ListenFanoutCensus, NetDiagnostics, PendingAcks, PendingAuthorityInput,
     PendingConnectionFaults, PendingStepResult, ServerTick,
 };
 use crate::client::frame_census::UpdatePhaseCensus;
-use crate::client::frame_clock::{FrameClock, GameActive, GameJoinCensus};
+use crate::client::frame_clock::{FrameClock, GameActive};
 use crate::client::input::{ClientActionInput, LookState};
 use crate::client::presentation::entities::{
     CEntityBirthCensus, CEntityRetired, CEntitySlots, SelectedEntityTick,
@@ -131,7 +131,6 @@ pub struct NetState {
     pub pending_scoreboard: PendingScoreboard,
     pub(crate) fixed_span_open: bool,
     pub listen_fanout_census: ListenFanoutCensus,
-    pub dump_death_log: DumpDeathLog,
     pub last_authority_roster: LastAuthorityRoster,
     pub pending_connection_faults: PendingConnectionFaults,
 
@@ -147,7 +146,6 @@ pub struct NetState {
     pub client_clock: ClientClock,
     pub frame_clock: FrameClock,
     pub game_active: GameActive,
-    pub game_join_census: GameJoinCensus,
     pub client_realtime: ClientRealtime,
     pub received_ticks: ReceivedTicks,
     pub last_adopted: LastAdoptedSnapshot,
@@ -259,7 +257,6 @@ impl NetState {
             pending_scoreboard: PendingScoreboard::default(),
             fixed_span_open: false,
             listen_fanout_census: ListenFanoutCensus::default(),
-            dump_death_log: DumpDeathLog::default(),
             last_authority_roster: LastAuthorityRoster::default(),
             pending_connection_faults: PendingConnectionFaults::default(),
             look_state: LookState::default(),
@@ -273,7 +270,6 @@ impl NetState {
             client_clock: ClientClock::default(),
             frame_clock: FrameClock::default(),
             game_active: GameActive::default(),
-            game_join_census: GameJoinCensus::default(),
             client_realtime: ClientRealtime::default(),
             received_ticks: ReceivedTicks::default(),
             last_adopted: LastAdoptedSnapshot::default(),
@@ -368,7 +364,6 @@ impl NetState {
         }
         self.frame_clock = FrameClock::default();
         self.game_active = GameActive::default();
-        self.game_join_census = GameJoinCensus::default();
         self.last_adopted = LastAdoptedSnapshot::default();
         self.present_local_census = PresentLocalCensus::default();
         self.pending_presented_entity_events = PendingPresentedEntityEvents::default();

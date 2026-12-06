@@ -44,6 +44,22 @@ impl FamilyId {
     }
 }
 
+impl serde::Serialize for FamilyId {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(self.as_str())
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for FamilyId {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let token = <String as serde::Deserialize>::deserialize(deserializer)?;
+        if token == Self::IW4.as_str() {
+            return Ok(Self::IW4);
+        }
+        Self::parse(&token).ok_or_else(|| serde::de::Error::custom("uninstalled material family"))
+    }
+}
+
 /// How a family's zones are recognised and which ones it always loads.
 /// Asset-level hooks live on `game_family::GameFamily`, which extends this.
 pub trait ZoneFormat: Send + Sync + 'static {

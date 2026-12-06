@@ -1,7 +1,7 @@
 use frame::ScreenEffectsView;
 use net::PresentedSnapshot;
 use render_material::RuntimeMaterialCatalog;
-use render_scene::XModelSurfaceDraw;
+use crate::scene::XModelSurfaceDraw;
 
 pub(super) struct ThermalBodySelection {
     clients: Vec<u32>,

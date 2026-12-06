@@ -1,19 +1,19 @@
 //! Plain-Rust composition root owning all domain state structs.
 use frame::render_runtime::ScopeBoundaries;
 use frame::scope::{LifecycleRuntime, MatchScope, Timeline};
-use render_contracts::layers::NativeFrameLayers;
+use render_frame::layers::NativeFrameLayers;
 
 /// The entire runtime state of an IW4L process, composed explicitly from each
 /// domain's plain-Rust state struct.
 pub struct EngineState {
     pub frame: frame::FrameState,
-    pub scene: render_scene::RenderSceneState,
+    pub scene: render_frontend::scene::RenderSceneState,
     pub net: net::NetState,
     pub bots: bots::BotsState,
     pub audio: audio::AudioState,
     pub hud: hud::HudState,
-    pub anim: render_anim::RenderAnimState,
-    pub fx: render_fx::RenderFxState,
+    pub anim: render_frontend::presentation_anim::RenderAnimState,
+    pub fx: render_frontend::presentation_fx::RenderFxState,
     pub frontend: render_frontend::RenderFrontendState,
     pub session: session::SessionState,
     pub render: render::RenderState,
@@ -37,7 +37,7 @@ pub struct EngineState {
 impl EngineState {
     pub fn new() -> Self {
         render_frontend::register_early_program_compiler();
-        let mut scene = render_scene::RenderSceneState::default();
+        let mut scene = render_frontend::scene::RenderSceneState::default();
         let (render, render_transfer) = render::RenderState::new(&mut scene);
         let ui = ui::UiState::default();
         let render_layers = NativeFrameLayers {
@@ -53,8 +53,8 @@ impl EngineState {
             bots: bots::BotsState::default(),
             audio: audio::AudioState::new(),
             hud: hud::HudState::default(),
-            anim: render_anim::RenderAnimState::new(),
-            fx: render_fx::RenderFxState::default(),
+            anim: render_frontend::presentation_anim::RenderAnimState::new(),
+            fx: render_frontend::presentation_fx::RenderFxState::default(),
             frontend: render_frontend::RenderFrontendState::default(),
             session: session::SessionState::default(),
             render,
@@ -93,7 +93,7 @@ impl EngineState {
         };
         for event in events.retired {
             audio::on_centity_retired(&mut self.audio, event);
-            render_anim::occupancy::remote_body::on_centity_retired(&mut self.anim, &event);
+            render_frontend::presentation_anim::occupancy::remote_body::on_centity_retired(&mut self.anim, &event);
             render_frontend::adapters::fx::system::on_centity_retired(&event, &mut self.fx);
         }
         for event in events.event_sounds {
@@ -333,7 +333,7 @@ pub fn init_default_runtime(state: &mut EngineState, mut window: WindowPlugin) {
     let gpu_owner = NativeGpuOwner(gpu);
     state.scene.set_gpu(&gpu_owner.0);
     if let Some(transfer) = state.render_transfer.as_mut() {
-        transfer.initialize(render_scene::NativeGpuHandles::from(gpu_owner.0.as_ref()));
+        transfer.initialize(render_frontend::scene::NativeGpuHandles::from(gpu_owner.0.as_ref()));
     }
     state.gpu = Some(gpu_owner);
     state.config.pipelined_rendering = pipelined_rendering();

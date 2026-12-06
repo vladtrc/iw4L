@@ -271,7 +271,7 @@ fn mix_fx_payload_revision(
 }
 
 struct MarkLightingSource<'w> {
-    mark_owners: &'w render_scene::WorldScriptModelStore,
+    mark_owners: &'w crate::scene::WorldScriptModelStore,
     lighting: &'w crate::prepare::scene::model_lighting_cache::ResolvedModelLightingTable,
     smodel_lighting: Option<&'w crate::prepare::scene::smodel_lighting::WorldSmodelLighting>,
 }
@@ -332,10 +332,10 @@ impl MarkLightingSource<'_> {
 }
 
 pub(crate) fn rebuild_fx_draw_lane_into(
-    fx_state: &render_fx::RenderFxState,
+    fx_state: &crate::presentation_fx::RenderFxState,
     frontend: &crate::RenderFrontendState,
     lane: &mut FxDrawLane,
-    scene_state: &render_scene::RenderSceneState,
+    scene_state: &crate::scene::RenderSceneState,
 ) {
     let fx = Some(&fx_state.code_mesh_plan);
     let particle_cloud = Some(&fx_state.particle_cloud_plan);

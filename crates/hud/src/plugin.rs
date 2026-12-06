@@ -23,7 +23,7 @@ use crate::weaponbar::update_weaponbar;
 
 pub fn update_surfaces_and_primary(
     frame: &mut frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
@@ -69,7 +69,7 @@ pub fn update_surfaces_and_primary(
 
 pub fn update_secondary(
     frame: &mut frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
@@ -103,7 +103,7 @@ pub fn update_secondary(
 
 pub fn update_connection_notice(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
@@ -116,7 +116,7 @@ pub fn update_connection_notice(
 
 pub fn update_overhead_and_flush(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
@@ -139,7 +139,7 @@ pub fn update_ui_open(frame: &frame::FrameState, hud: &mut HudState, assets: Hud
 
 pub fn update_ui_setup(
     frame: &frame::FrameState,
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut render_frontend::scene::RenderSceneState,
     net: &mut net::NetState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
@@ -176,7 +176,7 @@ fn hide_tess_when_hud_hidden(frame: &frame::FrameState, hud: &mut HudState) {
 
 pub(crate) fn flush_hud_frame(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     hud: &mut HudState,
 ) {
     let _body = gpu_list::TessBody::open();
@@ -309,7 +309,7 @@ fn sync_zone_atlases(frame: &frame::FrameState, hud: &mut HudState, assets: HudA
 }
 
 fn warm_hud_images(
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     hud: &mut HudState,
     assets: HudAssets<'_>,
 ) {
@@ -322,15 +322,15 @@ fn warm_hud_images(
     hud.images.warm_present_stems(&gpu, catalog, assets.compass);
 }
 
-fn sync_frontend_camera(frame: &frame::FrameState, scene: &mut render_scene::RenderSceneState) {
+fn sync_frontend_camera(frame: &frame::FrameState, scene: &mut render_frontend::scene::RenderSceneState) {
     if frame.screen == AppScreen::MainMenu && frame.lifecycle.scope == frame::MatchScope::Absent {
         if scene.cameras.frontend.is_none() {
-            scene.cameras.frontend = Some(render_scene::OverlayCameraSlot::scene_3d(
-                render_scene::camera_state::CameraState {
+            scene.cameras.frontend = Some(render_frontend::scene::OverlayCameraSlot::scene_3d(
+                render_frontend::scene::camera_state::CameraState {
                     order: -1,
                     ..Default::default()
                 },
-                render_scene::NativeMsaa::Off,
+                render_frontend::scene::NativeMsaa::Off,
                 true,
                 true,
             ));

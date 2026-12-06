@@ -507,6 +507,8 @@ impl<'a> ZoneStream<'a> {
     }
 
     fastfile_iw4::impl_zone_stream_common!();
+    fastfile_iw4::impl_zone_material_records!(pub, u32);
+    fastfile_iw4::impl_zone_stream_allocation!(request);
 
     pub fn new(
         image: &'a [u8],
@@ -577,23 +579,6 @@ impl<'a> ZoneStream<'a> {
         self.xmodel
     }
 
-    pub fn record_image(&mut self, image: GfxImageGeometry) {
-        self.latest_image = Some(image);
-        self.image_serial = self.image_serial.wrapping_add(1);
-    }
-
-    pub fn image_serial(&self) -> u32 {
-        self.image_serial
-    }
-
-    pub fn record_material(&mut self, geometry: MaterialGeometry) {
-        self.latest_material = Some(geometry);
-    }
-
-    pub fn record_technique_set(&mut self, geometry: TechniqueSetGeometry) {
-        self.latest_technique_set = Some(geometry);
-    }
-
     pub fn record_light_def(&mut self, def: GfxLightDefGeometry) -> Result<()> {
         let slot = self
             .light_defs
@@ -603,12 +588,8 @@ impl<'a> ZoneStream<'a> {
         self.light_def_count += 1;
         Ok(())
     }
-    pub fn record_shader(&mut self, shader: ShaderGeometry) {
-        self.latest_shader = Some(shader);
-    }
-
-    pub fn record_vertex_decl(&mut self, decl: VertexDeclGeometry) {
-        self.latest_vertex_decl = Some(decl);
+    pub fn pointer_bytes(&self) -> usize {
+        PTR_SIZE
     }
 
     pub fn align_pos(&mut self, align: usize) -> Result<()> {
@@ -624,95 +605,6 @@ impl<'a> ZoneStream<'a> {
         }
         self.offsets[b] = pos;
         Ok(())
-    }
-
-    pub fn alloc_load(&mut self, align: usize, size: usize) -> Result<Ptr> {
-        let b = self.top()?;
-        let pos = align_up(self.offsets[b], align);
-        let end = pos + size;
-        if end > self.blocks[b].len() {
-            return Err(ZoneError::BlockOverflow {
-                block: b,
-                end,
-                size: self.blocks[b].len(),
-                request: size,
-            });
-        }
-
-        if BLOCK_TYPES[b] == BlockType::Runtime {
-            self.blocks[b][pos..end].fill(0);
-        } else {
-            let s = self.cursor;
-            if s + size > self.data.len() {
-                return Err(ZoneError::Truncated {
-                    at: s,
-                    needed: size,
-                    len: self.data.len(),
-                });
-            }
-            self.blocks[b][pos..end].copy_from_slice(&self.data[s..s + size]);
-            self.cursor += size;
-        }
-
-        self.offsets[b] = end;
-        let body = Ptr {
-            block: b as u8,
-            offset: pos as u32,
-        };
-        self.bind_pending_insert(body)?;
-        Ok(body)
-    }
-
-    pub fn load_string(&mut self) -> Result<Ptr> {
-        let b = self.top()?;
-        let start = self.offsets[b];
-        let mut off = start;
-        loop {
-            if off >= self.blocks[b].len() {
-                return Err(ZoneError::BlockOverflow {
-                    block: b,
-                    end: off,
-                    size: self.blocks[b].len(),
-                    request: 0,
-                });
-            }
-            if self.cursor >= self.data.len() {
-                return Err(ZoneError::UnterminatedString { block: b });
-            }
-            let byte = self.data[self.cursor];
-            self.cursor += 1;
-            self.blocks[b][off] = byte;
-            off += 1;
-            if byte == 0 {
-                break;
-            }
-        }
-        self.offsets[b] = off;
-        let body = Ptr {
-            block: b as u8,
-            offset: start as u32,
-        };
-        self.bind_pending_insert(body)?;
-        Ok(body)
-    }
-
-    pub fn insert_pointer_slot(&mut self) -> Result<Ptr> {
-        let b = XFILE_BLOCK_VIRTUAL;
-        let pos = align_up(self.offsets[b], PTR_SIZE);
-        let end = pos + PTR_SIZE;
-        if end > self.blocks[b].len() {
-            return Err(ZoneError::BlockOverflow {
-                block: b,
-                end,
-                size: self.blocks[b].len(),
-                request: PTR_SIZE,
-            });
-        }
-        self.offsets[b] = end;
-        Ok(Ptr {
-            block: b as u8,
-            offset: pos as u32,
-        })
     }
 
     fn bind_pending_insert(&mut self, body: Ptr) -> Result<()> {
@@ -732,6 +624,14 @@ impl<'a> ZoneStream<'a> {
             .copy_from_slice(&ZonePtr::encode_offset(body).to_le_bytes());
         self.mark_insert_slot(slot);
         Ok(())
+    }
+
+    pub fn decode_pointer(&self, raw: u64) -> Result<ZonePtr> {
+        Ok(ZonePtr::decode(raw as u32))
+    }
+
+    pub fn write_pointer_at(&mut self, p: Ptr, off: usize, raw: u64) -> Result<()> {
+        self.write_u32_at(p, off, raw as u32)
     }
 
     pub fn ptr_at(&self, p: Ptr, off: usize) -> Result<ZonePtr> {

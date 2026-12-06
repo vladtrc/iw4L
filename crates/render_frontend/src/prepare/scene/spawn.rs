@@ -1,5 +1,5 @@
-use render_scene::TextureHandle;
-use render_scene::WorldPresentAck;
+use crate::scene::TextureHandle;
+use crate::scene::WorldPresentAck;
 
 use gpu_core::wgpu::TextureFormat;
 
@@ -153,10 +153,10 @@ impl WorldSpawnJob {
 pub fn spawn_world(
     frame: &frame::FrameState,
     assets: crate::RenderFrontendAssets<'_>,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let Some(scene) = frontend.world_scene.as_mut() else {
         return;
@@ -251,18 +251,8 @@ pub fn spawn_world(
         return;
     }
     if scene.batches.is_empty() {
-        let gfx_miss = report.as_ref().is_some_and(|r| {
-            r.world_report
-                .iter()
-                .any(|line| line.contains("no GfxWorld reached"))
-        });
-        if paced && job.phase != WorldSpawnPhase::Done && gfx_miss {
-            diag::warn!(
-                World,
-                "world spawn: empty batches — spawn_world returns without Camera3d (no GfxWorld or world_draw produced none)"
-            );
-            job.phase = WorldSpawnPhase::Done;
-        }
+        // Match preflight rejects empty worlds; a staging caller must not
+        // attempt GPU installation with no drawable geometry either.
         return;
     }
     if job.phase == WorldSpawnPhase::Done {
@@ -436,7 +426,7 @@ pub fn spawn_world(
             programs,
             profile.map_or(Default::default(), |profile| profile.0),
         );
-        let tess_value = render_scene::TessMaterials::new(
+        let tess_value = crate::scene::TessMaterials::new(
             std::sync::Arc::clone(&generation.catalog),
             std::sync::Arc::clone(&generation.prepared),
         )
@@ -747,9 +737,9 @@ pub fn spawn_world(
 pub fn spawn_world_finish(
     frame: &mut frame::FrameState,
     assets: crate::RenderFrontendAssets<'_>,
-    fx: &mut render_fx::RenderFxState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     if frontend.world_spawn_job.phase != WorldSpawnPhase::WorldTess {
         return;
@@ -851,7 +841,7 @@ fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms
     let pipelines_added = gpu.and_then(|gpu| job.gpu_wait.pipelines_added(gpu.pipeline_n));
     diag::info!(
         World,
-        "load ledger: images handed={} handed_bytes={} reused_slot={} reused_slot_bytes={} reused_common={} reused_common_bytes={} copied={} copied_bytes={} | pipelines cached={} compiled_this_load={} | gpu_wait_ms={gpu_wait_ms:.1}",
+        "load ledger: images handed={} handed_bytes={} reused_slot={} reused_slot_bytes={} reused_common={} reused_common_bytes={} | pipelines cached={} compiled_this_load={} | gpu_wait_ms={gpu_wait_ms:.1}",
         images
             .done
             .saturating_sub(images.skipped)
@@ -861,8 +851,6 @@ fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms
         images.reused_handle_bytes,
         images.reused_common_handles,
         images.reused_common_bytes,
-        images.copied,
-        images.copied_bytes,
         gpu.map_or_else(|| "?".to_owned(), |gpu| gpu.pipeline_n.to_string()),
         pipelines_added.map_or_else(|| "?".to_owned(), |n| n.to_string()),
     );
@@ -871,12 +859,12 @@ fn log_load_ledger(job: &WorldSpawnJob, gpu: Option<&WorldGpuReady>, gpu_wait_ms
 fn finish_world_spawn(
     scene: &mut WorldScene,
     job: &mut WorldSpawnJob,
-    present_facts: &mut render_scene::WorldPresentFacts,
+    present_facts: &mut crate::scene::WorldPresentFacts,
 ) {
     job.phase = WorldSpawnPhase::Done;
     scene.spawned = true;
     scene.readiness.state = frame::ReadinessState::Ready;
-    *present_facts = render_scene::WorldPresentFacts { spawned: true };
+    *present_facts = crate::scene::WorldPresentFacts { spawned: true };
     perf::instant!("world_ready", "iw4l.render", |ctx| {
         let spawned: i64 = 1;
         ctx.arg("spawned", spawned);
@@ -886,7 +874,7 @@ fn finish_world_spawn(
 pub fn check_skin_support(
     assets: crate::RenderFrontendAssets<'_>,
     frontend: &mut crate::RenderFrontendState,
-    scene_state: &mut render_scene::RenderSceneState,
+    scene_state: &mut crate::scene::RenderSceneState,
 ) {
     let Some(support) = scene_state.skin_support.as_ref() else {
         return;
@@ -1013,7 +1001,7 @@ pub fn check_skin_support(
 
 pub fn transfer_world(
     frontend: &mut crate::RenderFrontendState,
-    device: &render_scene::NativeDevice,
+    device: &crate::scene::NativeDevice,
 ) -> bool {
     super::world_gpu::extract_images_ready(frontend, device);
     frontend

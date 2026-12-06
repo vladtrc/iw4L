@@ -1,4 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use asset_transport::cooked_bundle::{CookedBundle, CookedRows};
+use render_frame::CompiledPassWgsl;
+use std::sync::Arc;
 use std::sync::{Mutex, RwLock};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -18,8 +21,29 @@ static IO_NS: AtomicU64 = AtomicU64::new(0);
 
 static PACK_LOADED: AtomicBool = AtomicBool::new(false);
 static PACK_DIRTY: AtomicBool = AtomicBool::new(false);
-static PACK_MAP: RwLock<Option<HashMap<u64, Vec<u8>>>> = RwLock::new(None);
-static PACK_ADDITIONS: Mutex<Vec<(u64, Vec<u8>)>> = Mutex::new(Vec::new());
+struct PackContents {
+    mapped: Option<Arc<CookedBundle>>,
+    additions: HashMap<u64, CookedRows<u8>>,
+}
+
+impl PackContents {
+    fn get(&self, hash: u64) -> Option<CookedRows<u8>> {
+        self.additions.get(&hash).cloned()
+            .or_else(|| CookedRows::from_section(self.mapped.as_ref()?.clone(), hash))
+    }
+
+    fn persist(self) {
+        let mut sections: BTreeMap<u64, &[u8]> = self.mapped.as_ref()
+            .into_iter().flat_map(|bundle| bundle.sections()).collect();
+        sections.extend(self.additions.iter().map(|(&id, bytes)| (id, bytes.as_slice())));
+        if !sections.is_empty() {
+            let _ = CookedBundle::write_cached("wgsl_bundle", "all", WGSL_CACHE_FORMAT, sections);
+        }
+    }
+}
+
+static PACK_MAP: RwLock<Option<PackContents>> = RwLock::new(None);
+static PACK_ADDITIONS: Mutex<Vec<(u64, CookedRows<u8>)>> = Mutex::new(Vec::new());
 
 pub fn stats() -> (u64, u64, f64) {
     (
@@ -38,77 +62,59 @@ fn ensure_pack_loaded() {
         return;
     }
     let started = std::time::Instant::now();
-    let mut map = HashMap::new();
-    if let Some(blob) =
-        asset_transport::cooked_vault::cooked_cas_get("wgsl_pack", WGSL_CACHE_FORMAT, "all")
+    let mapped = CookedBundle::open_cached("wgsl_bundle", "all", WGSL_CACHE_FORMAT).map(Arc::new);
+    let mut contents = PackContents { mapped, additions: HashMap::new() };
+    // One-time migration from the older single-blob pack.
+    if contents.mapped.is_none()
+        && let Some(blob) = asset_transport::cooked_vault::cooked_cas_get("wgsl_pack", WGSL_CACHE_FORMAT, "all")
     {
-        let mut cur = blob.as_slice();
-        if let Some((cnt_bytes, mut rest)) = cur.split_at_checked(4) {
+        if let Some((cnt_bytes, mut rest)) = blob.split_at_checked(4) {
             let count = u32::from_le_bytes(cnt_bytes.try_into().unwrap()) as usize;
-            map.reserve(count);
             for _ in 0..count {
-                let Some((k_bytes, r1)) = rest.split_at_checked(8) else {
-                    break;
-                };
-                let Some((l_bytes, r2)) = r1.split_at_checked(4) else {
-                    break;
-                };
+                let Some((k_bytes, r1)) = rest.split_at_checked(8) else { break };
+                let Some((l_bytes, r2)) = r1.split_at_checked(4) else { break };
                 let len = u32::from_le_bytes(l_bytes.try_into().unwrap()) as usize;
-                let Some((v_bytes, r3)) = r2.split_at_checked(len) else {
-                    break;
-                };
+                let Some((v_bytes, r3)) = r2.split_at_checked(len) else { break };
                 let key = u64::from_le_bytes(k_bytes.try_into().unwrap());
-                map.insert(key, v_bytes.to_vec());
+                contents.additions.insert(key, v_bytes.to_vec().into());
                 rest = r3;
             }
-            cur = rest;
-            let _ = cur;
+            PACK_DIRTY.store(true, Ordering::Release);
         }
-        IO_NS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
     }
-    *guard = Some(map);
+    IO_NS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
+    *guard = Some(contents);
     PACK_LOADED.store(true, Ordering::Release);
 }
 
 /// Persist any newly loaded/compiled WGSL modules into the single-file
-/// `cooked_vault` pack and release the in-memory map so it holds 0 MiB during play.
+/// `cooked_vault` pack and release the lookup directory; admitted ports keep
+/// only the immutable mapping they actually reference.
 pub fn flush_and_release_pack() {
     let additions = {
         let mut add = PACK_ADDITIONS.lock().unwrap_or_else(|p| p.into_inner());
         std::mem::take(&mut *add)
     };
     let mut guard = PACK_MAP.write().unwrap_or_else(|p| p.into_inner());
-    if let Some(mut map) = guard.take() {
+    if let Some(mut contents) = guard.take() {
         let dirty = PACK_DIRTY.swap(false, Ordering::AcqRel) || !additions.is_empty();
-        for (k, v) in additions {
-            map.insert(k, v);
-        }
-        if dirty && !map.is_empty() {
-            let total_bytes: usize = 4 + map.values().map(|v| 12 + v.len()).sum::<usize>();
-            let mut blob = Vec::with_capacity(total_bytes);
-            blob.extend_from_slice(&(map.len() as u32).to_le_bytes());
-            for (k, v) in &map {
-                blob.extend_from_slice(&k.to_le_bytes());
-                blob.extend_from_slice(&(v.len() as u32).to_le_bytes());
-                blob.extend_from_slice(v);
-            }
-            asset_transport::cooked_vault::cooked_cas_put_async(
-                "wgsl_pack",
-                WGSL_CACHE_FORMAT,
-                "all".to_owned(),
-                blob,
-            );
+        contents.additions.extend(additions);
+        if dirty {
+            // No consolidated payload allocation: write borrowed mapped rows and
+            // newly compiled rows directly to the new atomic bundle.
+            let _ = std::thread::Builder::new().name("wgsl-bundle-put".into())
+                .spawn(move || contents.persist());
         }
     }
     PACK_LOADED.store(false, Ordering::Release);
 }
 
-pub fn load(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8]) -> Option<PassWgsl> {
+pub fn load(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8]) -> Option<CompiledPassWgsl> {
     let hash = cache_hash(pair, owner, backend_key);
     ensure_pack_loaded();
     {
         let guard = PACK_MAP.read().unwrap_or_else(|p| p.into_inner());
-        if let Some(bytes) = guard.as_ref().and_then(|m| m.get(&hash))
+        if let Some(bytes) = guard.as_ref().and_then(|m| m.get(hash))
             && let Some(module) = decode(bytes)
         {
             HIT.fetch_add(1, Ordering::Relaxed);
@@ -119,7 +125,8 @@ pub fn load(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8]) -> Option<
     let started = std::time::Instant::now();
     let bytes = assets::cache_get("wgsl", &key)?;
     IO_NS.fetch_add(started.elapsed().as_nanos() as u64, Ordering::Relaxed);
-    let module = decode(&bytes)?;
+    let bytes: CookedRows<u8> = bytes.into();
+    let module = decode(bytes.clone())?;
     if let Ok(mut add) = PACK_ADDITIONS.lock() {
         add.push((hash, bytes));
         PACK_DIRTY.store(true, Ordering::Release);
@@ -132,7 +139,7 @@ pub fn store(pair: RuntimeShaderPair, owner: &str, backend_key: &[u8], module: &
     MISS.fetch_add(1, Ordering::Relaxed);
     let hash = cache_hash(pair, owner, backend_key);
     let key = format!("{hash:016x}");
-    let bytes = encode(module);
+    let bytes: CookedRows<u8> = encode(module).into();
     if let Ok(mut add) = PACK_ADDITIONS.lock() {
         add.push((hash, bytes.clone()));
         PACK_DIRTY.store(true, Ordering::Release);
@@ -168,7 +175,7 @@ fn encode(module: &PassWgsl) -> Vec<u8> {
     out
 }
 
-fn decode(bytes: &[u8]) -> Option<PassWgsl> {
+fn decode(bytes: CookedRows<u8>) -> Option<CompiledPassWgsl> {
     if bytes.len() < HEADER_LEN {
         return None;
     }
@@ -185,14 +192,8 @@ fn decode(bytes: &[u8]) -> Option<PassWgsl> {
     let pixel_constant_len = u32::from_le_bytes(bytes[24..28].try_into().ok()?) as usize;
     let sampler_count = u32::from_le_bytes(bytes[28..32].try_into().ok()?) as usize;
     let source_len = u32::from_le_bytes(bytes[32..36].try_into().ok()?) as usize;
-    let source = bytes.get(HEADER_LEN..)?.get(..source_len)?;
-    let source = std::str::from_utf8(source).ok()?.to_owned();
-    Some(PassWgsl {
-        source,
-        attribute_count,
-        varying_count,
-        vertex_constant_len,
-        pixel_constant_len,
-        sampler_count,
-    })
+    let end = HEADER_LEN.checked_add(source_len)?;
+    CompiledPassWgsl::from_cached(bytes, HEADER_LEN..end, [
+        attribute_count, varying_count, vertex_constant_len, pixel_constant_len, sampler_count,
+    ])
 }

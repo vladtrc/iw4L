@@ -1,7 +1,7 @@
 use crate::native_view::NativeFrameState;
 use gpu_core::wgpu;
-use render_contracts::device::NativeGpuHandles;
-pub use render_contracts::surface::NativeSurfaceSource;
+use render_frame::device::NativeGpuHandles;
+pub use render_frame::surface::NativeSurfaceSource;
 
 #[derive(Clone, Default)]
 pub struct NativePresentedFrames(std::sync::Arc<std::sync::atomic::AtomicU64>);
@@ -19,7 +19,7 @@ pub(crate) fn render_native_frame(
     gpu: &NativeGpuHandles,
     owner: &mut NativeFrameState,
     passes: &mut crate::NativeScenePasses,
-    layers: &mut render_contracts::layers::NativeFrameLayers,
+    layers: &mut render_frame::layers::NativeFrameLayers,
     presented: &NativePresentedFrames,
 ) {
     crate::native_view::render_native_graph(shared, gpu, owner, passes, layers);

@@ -6,13 +6,13 @@ use render_material::{
     ExecutablePassView, MaterialGenerationId, RuntimeImageId, SamplerSource,
     SamplerTextureDimension,
 };
-use render_contracts::NativeDevice;
+use render_frame::NativeDevice;
 use wgpu::TextureView;
 use wgpu::{AddressMode, FilterMode, MipmapFilterMode, SamplerDescriptor, TextureViewDimension};
 
 use super::AdmittedExactPort;
 
-pub use render_contracts::image_handles::{
+pub use render_frame::image_handles::{
     RuntimeImageHandles, RuntimeImageHandlesData, RuntimeLightmapHandles,
 };
 
@@ -300,7 +300,7 @@ pub(crate) fn prepare_uploaded_image_registry(
 }
 
 fn checked_native_view(
-    handle: Option<&render_contracts::TextureHandle>,
+    handle: Option<&render_frame::TextureHandle>,
     device: &wgpu::Device,
     expected: TextureViewDimension,
 ) -> Result<TextureView, UploadedViewRefusal> {
@@ -784,13 +784,13 @@ fn take_uploaded_material(
                 && flag.load(std::sync::atomic::Ordering::Relaxed)
                 && flag.swap(false, std::sync::atomic::Ordering::Relaxed)
             {
-                render_contracts::image_handles::request_material_image(id.0);
+                render_frame::image_handles::request_material_image(id.0);
             }
             view.clone()
                 .map_err(|cause| TextureBindRefusal::UploadedView { register, cause })?
         }
         None => {
-            render_contracts::image_handles::request_material_image(id.0);
+            render_frame::image_handles::request_material_image(id.0);
             return Err(TextureBindRefusal::MaterialImageUnavailable { register, id });
         }
     };
@@ -935,7 +935,7 @@ fn material_image(
     {
         Ok(())
     } else {
-        render_contracts::image_handles::request_material_image(id.0);
+        render_frame::image_handles::request_material_image(id.0);
         Err(TextureBindRefusal::MaterialImageUnavailable { register, id })
     }
 }

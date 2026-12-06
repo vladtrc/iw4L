@@ -110,38 +110,6 @@ pub struct PreparedWorldWeapons(pub std::sync::Arc<WorldWeaponCatalog>);
 #[derive(Clone, Debug, Default)]
 pub struct PreparedProjectileMeshes(pub asset_model::ProjectileMeshCatalog);
 
-#[derive(Clone, Debug, Default)]
-pub struct PreparedXModelWalkCensus {
-    pub walked_n: usize,
-
-    pub unclassified_n: usize,
-
-    pub projectile_names: Vec<String>,
-}
-
-impl PreparedXModelWalkCensus {
-    pub fn projectile_walked_n(&self) -> usize {
-        self.projectile_names.len()
-    }
-
-    pub fn projectile_names_csv(&self) -> String {
-        self.projectile_names.join(",")
-    }
-
-    pub fn report_line(&self, source: &str) -> String {
-        format!(
-            "{source} XModels: {} unique names, {} unclassified (model_kind None); projectile_* walked: {} ({})",
-            self.walked_n,
-            self.unclassified_n,
-            self.projectile_walked_n(),
-            if self.projectile_names.is_empty() {
-                "none".to_owned()
-            } else {
-                self.projectile_names_csv()
-            }
-        )
-    }
-}
 
 #[derive(Clone, Debug)]
 pub struct PreparedXAnims(

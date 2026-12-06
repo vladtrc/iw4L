@@ -1,6 +1,6 @@
 use d3d9_state::{AlphaTest, BlendFactor};
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub enum DrawBlendOperation {
     Add,
     Subtract,
@@ -23,7 +23,7 @@ impl DrawBlendOperation {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, serde::Serialize, serde::Deserialize)]
 pub struct DrawBlendComponent {
     pub src: BlendFactor,
     pub dst: BlendFactor,
@@ -40,7 +40,7 @@ impl DrawBlendComponent {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug, Default, serde::Serialize, serde::Deserialize)]
 pub enum DrawBlend {
     #[default]
     Opaque,
@@ -93,7 +93,7 @@ impl DrawBlend {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct UnsupportedStateFields {
     pub unknown_blend_factor: bool,
     pub unknown_blend_operation: bool,
@@ -106,7 +106,7 @@ impl UnsupportedStateFields {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AuthoredStateFields {
     pub non_add_blend: bool,
     pub independent_alpha_blend: bool,
@@ -116,7 +116,7 @@ pub struct AuthoredStateFields {
 }
 
 /// Execution must reject `unsupported_host_fields` before adapting this product to a GPU.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct CompiledPassState {
     authored_words: [u32; 2],
     blend: DrawBlend,

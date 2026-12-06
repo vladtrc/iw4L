@@ -178,7 +178,7 @@ impl BloodOverlay<'_> {
 
 pub(crate) fn update_blood_overlay(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
 ) {

@@ -8,7 +8,7 @@ const EMP_STATIC_VIS: &str = "op 16 op 138 op 1";
 
 pub(crate) fn update(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

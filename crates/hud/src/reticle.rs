@@ -8,7 +8,7 @@ use hud_iw4::{
 use movement_iw4::mantle::is_weapon_inactive;
 use net::ViewweaponAim;
 use playerstate_iw4::{KillCamMode, ThirdPersonViewInputs, is_third_person_view};
-use render_scene::camera_state::Projection;
+use render_frontend::scene::camera_state::Projection;
 use weapon_iw4::{
     SpreadOverrideState, WeaponSpreadFacts, get_spread_for_weapon, get_viewmodel_weapon_index,
     perk_weap_spread_multiplier, should_apply_view_org_bob,
@@ -41,7 +41,7 @@ pub(crate) struct ReticleRenderer<'w> {
     gpu: HudGpuAccess<'w>,
     ads_latch: &'w mut ReticleAdsLatch,
     sprites: &'w mut ReticleSprites,
-    cameras: &'w render_scene::ActiveSceneCamera,
+    cameras: &'w render_frontend::scene::ActiveSceneCamera,
     started: &'w frame::EventJournal<frame::LifeStarted>,
     started_cursor: &'w mut frame::JournalCursor,
     view: &'w ViewSubject,
@@ -110,7 +110,7 @@ impl ReticleRenderer<'_> {
         };
 
         let Some(tan_half) = self.cameras.projection().and_then(|p| match p {
-            Projection(render_scene::camera_state::ProjectionState::Perspective(persp)) => {
+            Projection(render_frontend::scene::camera_state::ProjectionState::Perspective(persp)) => {
                 Some((persp.fov * 0.5).tan())
             }
             _ => None,
@@ -254,7 +254,7 @@ impl ReticleRenderer<'_> {
 
 pub(crate) fn update_reticle(
     frame: &frame::FrameState,
-    scene: &render_scene::RenderSceneState,
+    scene: &render_frontend::scene::RenderSceneState,
     net: &net::NetState,
     hud: &mut crate::HudState,
     assets: crate::HudAssets<'_>,

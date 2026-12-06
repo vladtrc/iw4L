@@ -3,8 +3,8 @@ use std::path::Path;
 use fastfile_iw4::load_zone;
 
 use super::helpers::{
-    decode_reflection_probes, report_dpvs, report_ffa_spawns, report_intermission,
-    report_map_models, report_world_batches, smodel_lighting_samples,
+    decode_reflection_probes,
+    smodel_lighting_samples,
 };
 use super::sink::{CommonWalkSink, MaterialPopulationSink, ZoneWalkSink};
 use crate::{CommonCensus, LaneGap, LoadedWorld, MaterialPopulation, ZoneLane};
@@ -16,7 +16,7 @@ use asset_core::FamilyId;
 use asset_material::decode_material_color_maps;
 use asset_transport::{LoadProgress, StageId, ZoneImage, ZoneMemory};
 use asset_world::{
-    WorldDrawPolicy, build_clip_collision, dm_spawn_points,
+    WorldDrawPolicy, dm_spawn_points,
     intermission_view, map_ents_entity_string, minimap_corners, worldspawn_north_yaw,
 };
 
@@ -61,7 +61,6 @@ impl Iw4Lane {
         common_film_visions: &crate::FilmVisionCatalog,
         region: Option<asset_world::WorldRegion>,
     ) -> LoadedWorld {
-        let mut report = Vec::new();
         let stage = progress.begin_scoped(StageId::MapAssets, "header", None);
         let header = match image.header() {
             Ok(h) => {
@@ -80,12 +79,6 @@ impl Iw4Lane {
         };
 
         let stage = progress.begin_scoped(StageId::MapAssets, "memory", None);
-        report.push(asset_transport::xfile_arena_row(
-            "zone arenas map",
-            &header.block_size,
-            fastfile_iw4::XFILE_BLOCK_TEMP,
-            fastfile_iw4::XFILE_BLOCK_VIRTUAL,
-        ));
         let mut memory = ZoneMemory::for_header(&header);
         let mut stream = match memory.stream(&image.bytes) {
             Ok(s) => {
@@ -123,18 +116,6 @@ impl Iw4Lane {
             .sound
             .take()
             .map(|sound| sound.finish(walked.as_ref().map(|_| ()).map_err(|e| e.to_string())));
-        match &walked {
-            Ok(_) => report.push(format!("zone walk: complete, {} assets", sink.walked)),
-            Err(e) => report.push(format!(
-                "zone walk: stopped after {} assets — {e}",
-                sink.walked
-            )),
-        }
-        report.push(format!(
-            "pointer drift: {} unsettled offsets",
-            stream.unsettled_offsets()
-        ));
-        report.extend(sink.models.report("map"));
         if let Some(stage) = sink.stage.take() {
             stage.finish_from(&walked);
         }
@@ -160,18 +141,11 @@ impl Iw4Lane {
             }
             None => (None, None),
         };
-        let light_def_table = sink.light_def_table;
-        let light_def_bodies = sink.light_def_bodies;
         let mut materials = std::mem::take(&mut sink.materials);
 
-        let absorbed = materials.absorb_technique_set_tables(&seeded_techsets);
+        materials.absorb_technique_set_tables(&seeded_techsets);
         drop(seeded_techsets);
-        let stub_routed = materials.reroute_stub_materials();
-        report.push(format!(
-            "material route (pre-decode): absorbed_techsets={absorbed} stub_routed={stub_routed} \
-         unrouted={}",
-            materials.unrouted_material_count()
-        ));
+        materials.reroute_stub_materials();
 
         let compass = std::mem::take(&mut sink.compass).resolve(&materials);
         let mut scripts = std::mem::take(&mut sink.scripts);
@@ -186,15 +160,6 @@ impl Iw4Lane {
                 },
             ) {
                 Ok((nodes, visibility)) => {
-                    report.push(format!(
-                        "campaign path nodes: nodes={} links={}",
-                        nodes.len(),
-                        nodes.iter().map(|node| node.links.len()).sum::<usize>()
-                    ));
-                    report.push(format!(
-                        "campaign path visibility: bytes={}",
-                        visibility.len()
-                    ));
                     scripts.set_path_nodes(nodes, visibility);
                 }
                 Err(error) => {
@@ -221,60 +186,7 @@ impl Iw4Lane {
             &sink.film_visions,
             common_film_visions,
         );
-        let film_vision = match film_result {
-            Ok(Some((vision, source))) => {
-                report.push(format!(
-                    "film vision: READY source={source} enable={} contrast={:.4} brightness={:.4} desaturation={:.5}",
-                    vision.enable,
-                    vision.contrast,
-                    vision.brightness,
-                    vision.desaturation,
-                ));
-                Some(vision)
-            }
-            Ok(None) => {
-                report.push(format!(
-                    "film vision: RED missing `{}` in map and common_mp fastfiles",
-                    vision_name.as_deref().unwrap_or("<invalid map stem>")
-                ));
-                None
-            }
-            Err(error) => {
-                report.push(format!("film vision: RED {error}"));
-                None
-            }
-        };
-        report.push(match (&compass.script, &compass.material, &compass.image) {
-            (Some(script), Some(material), Some(image)) => format!(
-                "compass: {script} declares `{material}` -> image `{image}` range={}",
-                compass
-                    .max_range
-                    .map_or_else(|| "default".to_owned(), |r| format!("{r}"))
-            ),
-            (Some(script), Some(material), None) => {
-                format!("compass gap: {script} declares `{material}` — no image in the zone")
-            }
-            _ => "compass gap: no map script declared a minimap".into(),
-        });
-        report.push(match (&script_sound.script, &script_sound.ambient_alias) {
-            (Some(script), Some(alias)) => {
-                format!("script sound: {script} ambientPlay `{alias}`")
-            }
-            (Some(script), None) => {
-                format!("script sound gap: {script} has no ambientPlay")
-            }
-            _ => "script sound gap: no map script declared ambientPlay".into(),
-        });
-        report.push(match &exp_fog {
-            Some(fog) => format!(
-                "createart fog: READY start={:.3} half={:.3} maxOpacity={:.3} sun={}",
-                fog.start_dist,
-                fog.halfway_dist,
-                fog.max_opacity,
-                fog.sun.is_some()
-            ),
-            None => "createart fog: RED missing maps/createart/<map>_art.gsc setExpFog".into(),
-        });
+        let film_vision = film_result.ok().flatten().map(|(vision, _)| vision);
         let mut fx = std::mem::take(&mut sink.fx);
         let fx_models = std::mem::take(&mut sink.fx_models);
         let mut impact_fx = sink.impact_fx.take_table();
@@ -295,13 +207,6 @@ impl Iw4Lane {
             let mut weapons = std::mem::take(&mut sink.weapons).into_build();
             weapons.resolve_zone_combat_fx(&fx, &sink.tracers);
             weapons.apply_stats_tables(sink.stats_tables.values());
-            report.push(format!(
-                "map weapons: {} definitions; {} world models; {} projectile models; {} tracers",
-                weapons.len(),
-                sink.world_weapons.len(),
-                sink.projectile_meshes.len(),
-                sink.tracers.len()
-            ));
             crate::MapWeaponAssets {
                 weapons,
                 world_models: std::mem::take(&mut sink.world_weapons),
@@ -312,24 +217,6 @@ impl Iw4Lane {
         let bodies = std::mem::take(&mut sink.bodies);
         let fpv_meshes = std::mem::take(&mut sink.fpv_meshes);
         let map_xanims = std::mem::take(&mut sink.xanims);
-        report.push(format!(
-            "map XAnim catalog: {} clips captured ({} gaps)",
-            map_xanims.len(),
-            map_xanims.capture_gaps
-        ));
-        report.push(format!(
-            "fx catalog: {} FxEffectDef owned ({} capture gaps)",
-            fx.len(),
-            fx.capture_gaps
-        ));
-        if let Some(ref table) = impact_fx {
-            report.push(format!(
-                "impactfx: table `{}` rows={} gaps={}",
-                table.name,
-                table.row_count(),
-                table.capture_gaps
-            ));
-        }
 
         let glass_names: Vec<String> = sink
             .fx_glass_def_materials
@@ -342,16 +229,13 @@ impl Iw4Lane {
         let image_stage = progress.begin_scoped(StageId::Images, "map", None);
         let clip_stage = progress.begin_scoped(StageId::MapAssets, "collision", None);
         let mut clip = None;
-        let mut clip_report = Vec::new();
         let mut fx_glass = None;
         let mut dyn_ents = asset_world::DynEntCatalog::default();
         let materials_side = &mut materials;
 
-        let mut image_report = Vec::new();
         crate::session_load::load_pool().in_place_scope(|scope| {
-            let image_report = &mut image_report;
             scope.spawn(move |_| {
-                *image_report = decode_map_material_images(
+                let _ = decode_map_material_images(
                     path,
                     materials_side,
                     image_stage,
@@ -362,7 +246,7 @@ impl Iw4Lane {
             });
 
             clip = match stream.clip_map() {
-                Some(geometry) => match build_clip_collision(&stream, geometry) {
+                Some(geometry) => match asset_world::build_clip_collision_cached(&stream, geometry, path) {
                     Ok(mut clip) => {
                         asset_world::attach_static_models(
                             &stream,
@@ -371,37 +255,11 @@ impl Iw4Lane {
                             &mut clip,
                         );
                         clip.trigger_models = asset_world::trigger_models(&stream);
-                        clip_report.push(format!(
-                            "trigger models: {} ({} with hulls)",
-                            clip.trigger_models.len(),
-                            clip.trigger_models.iter().filter(|h| !h.is_empty()).count()
-                        ));
-                        clip_report.push(format!(
-                    "clipmap: planes={} brushes={} leaves={} nodes={} cmodels={} verts={} tris={} smodels={}",
-                    geometry.plane_count,
-                    geometry.brush_count,
-                    geometry.leaf_count,
-                    geometry.node_count,
-                    geometry.cmodel_count,
-                    geometry.vert_count,
-                    geometry.tri_count,
-                    clip.static_models.len()
-                ));
-                        clip_report.push(format!(
-                            "clip brushes extracted: {} (player-solid filter at trace time)",
-                            clip.brushes.len()
-                        ));
                         Some(clip)
                     }
-                    Err(e) => {
-                        clip_report.push(format!("clipmap extract: {e}"));
-                        None
-                    }
+                    Err(_) => None,
                 },
-                None => {
-                    clip_report.push("clipmap: not reached".into());
-                    None
-                }
+                None => None,
             };
             let _ = &leftover;
 
@@ -423,11 +281,6 @@ impl Iw4Lane {
         });
         if let Some(region) = region {
             if let Some(clip) = clip.as_mut() {
-                let before = (
-                    clip.brushes.len(),
-                    clip.mesh.tri_count(),
-                    clip.static_models.len(),
-                );
                 if let Err(error) = asset_world::crop_collision(clip, region) {
                     return LoadedWorld::with_gap(
                         WorldDrawPolicy::iw4(),
@@ -436,34 +289,12 @@ impl Iw4Lane {
                         None,
                     );
                 }
-                report.push(format!(
-                    "world region collision: brushes={}/{} triangles={}/{} smodels={}/{}",
-                    clip.brushes.len(),
-                    before.0,
-                    clip.mesh.tri_count(),
-                    before.1,
-                    clip.static_models.len(),
-                    before.2
-                ));
             }
-            let after = clip.as_ref().map(|clip| {
-                (
-                    clip.brushes.len(),
-                    clip.mesh.tri_count(),
-                    clip.static_models.len(),
-                )
-            });
-            report.push(format!(
-                "world region: native bounds={:?}..{:?}, retained collision={after:?}",
-                region.min, region.max
-            ));
             dyn_ents.models.retain(|row| region.contains(row.origin));
             dyn_ents.brushes.retain(|row| region.contains(row.origin));
         }
         // Capture-only pointer maps and deferred walk records are no longer needed.
         drop(sink);
-        report.extend(image_report);
-        report.extend(clip_report);
         let map_content = std::sync::Arc::new(asset_world::build_map_content(
             &stream,
             fx_glass.as_ref(),
@@ -473,46 +304,14 @@ impl Iw4Lane {
             g.resolve_material_edges(&materials);
             g
         });
-        match fx_glass.as_ref() {
-            Some(g) => report.push(g.report_line()),
-            None if stream.fx_world().is_some() => {
-                report.push(
-                    "fx glass reset: truncated (initPieceStates/initGeoData not kept)".into(),
-                );
-            }
-            None => {}
-        }
-        if stream.clip_map().is_some() {
-            report.push(dyn_ents.report_line());
-        } else {
-            report.push("dynents: clipmap not reached".into());
-        }
         map_xmodels.set_dynent_phys_preset_n(dyn_ents.phys_preset_named_n());
-        report.push(format!(
-            "xmodel physPreset: slot={} named={} models={} (dyn-ent def named={} is a different graph)",
-            map_xmodels.phys_preset_slot_n(),
-            map_xmodels.phys_preset_name_hint_n(),
-            map_xmodels.captured_model_n(),
-            dyn_ents.phys_preset_named_n(),
-        ));
-        if let Some(gfx) = stream.gfx_world() {
-            report.push(format!(
-                "gfx dpvsDyn: sceneDynModel={} sceneDynBrush={} (RUNTIME tables; not DrawInst)",
-                gfx.dyn_model_count, gfx.dyn_brush_count
-            ));
-        }
         let stage = progress.begin_scoped(StageId::MapAssets, "geometry", None);
         let Some(geometry) = stream.gfx_world() else {
             stage.fail();
-            report.push("no GfxWorld reached — nothing to draw".into());
             let dm_spawns = dm_spawn_points(&stream);
 
             let arena_bytes = memory.total_bytes();
             drop(memory);
-            report.push(format!(
-                "s1 arenas walked: map={arena_bytes} ({:.1}MiB) (ZoneMemory freed after the walk; ZoneImage dropped)",
-                arena_bytes as f64 / (1024.0 * 1024.0),
-            ));
             return LoadedWorld {
                 weapon_assets,
                 scripts,
@@ -543,7 +342,7 @@ impl Iw4Lane {
                     ..Default::default()
                 },
                 arena_bytes,
-                report,
+
                 gaps: vec![LaneGap {
                     capability: PreparedCapability::PreparedWorld,
                     reason: "no GfxWorld reached — nothing to draw".into(),
@@ -553,28 +352,10 @@ impl Iw4Lane {
         };
 
         let world_draw =
-            asset_world::world_draw::build_world_draw_region(&stream, geometry, materials, region);
-        report.push(format!(
-            "GfxLightDef map zone: table={light_def_table} bodies={light_def_bodies} recorded={}",
-            stream.light_defs().len()
-        ));
+            asset_world::world_draw::build_world_draw_region_cached(&stream, geometry, materials, region, Some(path));
         stage.finish_from(&world_draw);
         match world_draw {
             Ok((draw, map_materials)) => {
-                if region.is_some() {
-                    report.push(format!(
-                        "world region render: vertices={}/{} triangles={}/{} surfaces={}/{}",
-                        draw.positions.len(),
-                        geometry.vertex_count,
-                        draw.packed_indices.len() / 3,
-                        geometry.index_count / 3,
-                        draw.surface_index_ranges
-                            .iter()
-                            .filter(|(_, count)| *count != 0)
-                            .count(),
-                        geometry.surface_count
-                    ));
-                }
                 let stage = progress.begin_scoped(StageId::MapAssets, "models", None);
                 let mut map_models = super::build_static_model_draw(&stream, geometry, map_xmodels);
                 if let Some(region) = region {
@@ -595,38 +376,6 @@ impl Iw4Lane {
                         .script_brush_models
                         .retain(|instance| region.contains(instance.origin));
                 }
-                {
-                    let n = draw.primary_lights.len();
-                    let dir = draw
-                        .primary_lights
-                        .iter()
-                        .filter(|l| l.light_type == lighting_iw4::GFX_LIGHT_TYPE_DIR)
-                        .count();
-                    let omni = draw
-                        .primary_lights
-                        .iter()
-                        .filter(|l| l.light_type == lighting_iw4::GFX_LIGHT_TYPE_OMNI)
-                        .count();
-                    let spot = draw
-                        .primary_lights
-                        .iter()
-                        .filter(|l| l.light_type == lighting_iw4::GFX_LIGHT_TYPE_SPOT)
-                        .count();
-                    let named = draw
-                        .primary_lights
-                        .iter()
-                        .filter(|l| l.def_name.as_ref().is_some_and(|n| !n.is_empty()))
-                        .count();
-                    let falloff_w = draw
-                        .primary_lights
-                        .iter()
-                        .filter(|l| l.falloff_image_width.is_some())
-                        .count();
-                    report.push(format!(
-                        "primary lights: n={n} dir={dir} omni={omni} spot={spot} named_defs={named} falloff_width={falloff_w} (light-def name retained; atten_image filled after global absorb)"
-                    ));
-                }
-                report_map_models(&mut report, &map_models, geometry.smodel_count);
                 let asset_world::PreparedMapModels {
                     static_draw:
                         asset_world::StaticModelDraw {
@@ -645,20 +394,9 @@ impl Iw4Lane {
                 stage.done();
                 let stage = progress.begin_scoped(StageId::MapAssets, "lighting", None);
                 let light_grid =
-                    asset_model::OwnedLightGrid::from_stream(&stream, geometry.light_grid);
-                report.push(match &light_grid {
-                    Some(grid) => format!(
-                        "hero-only lighting: {} authored lights retained",
-                        grid.hero_lights.len()
-                    ),
-                    None => format!(
-                        "hero-only lighting: unavailable light grid ({} authored records)",
-                        geometry.light_grid.hero_light_count
-                    ),
-                });
+                    asset_model::OwnedLightGrid::from_stream_cached(&stream, geometry.light_grid, path);
                 let smodel_lighting_samples = match &light_grid {
                     Some(grid) => smodel_lighting_samples(
-                        &mut report,
                         grid,
                         asset_model::model_lighting::collect_smodel_lighting_origins(
                             &stream, geometry,
@@ -667,7 +405,6 @@ impl Iw4Lane {
                         clip.as_ref(),
                     ),
                     None => {
-                        report.push("smodel lighting: none (no owned light-grid tables)".into());
                         Vec::new()
                     }
                 };
@@ -681,103 +418,12 @@ impl Iw4Lane {
 
                 let arena_bytes = memory.total_bytes();
                 drop(memory);
-                report.push(format!(
-                    "s1 arenas walked: map={arena_bytes} ({:.1}MiB) (ZoneMemory freed after the walk; ZoneImage dropped)",
-                    arena_bytes as f64 / (1024.0 * 1024.0),
-                ));
-                report_ffa_spawns(&mut report, &dm_spawns);
-                report.push(format!(
-                    "world mesh: {} vertices, {} triangles, {} surfaces ({} skipped, {} sky)",
-                    draw.stats.vertices,
-                    draw.stats.triangles,
-                    draw.stats.surfaces,
-                    draw.stats.skipped_surfaces,
-                    draw.stats.sky_surfaces
-                ));
-                report.push(format!(
-                    "visibility: cells={} portals={} aabbNodes={} smodels={} sorted={} surfaceBounds={} smodelBounds={} skyStartSurfs={}",
-                    geometry.cell_count,
-                    geometry.portal_count,
-                    geometry.aabb_node_count,
-                    geometry.smodel_count,
-                    draw.dpvs.sorted_surf_index.len(),
-                    draw.dpvs.surface_bounds.len(),
-                    draw.dpvs.smodel_bounds.len(),
-                    draw.dpvs.sky_start_surfs.len()
-                ));
-                report.push(
-                "draw path: DPVS portal walk + one AABB descent per visible cell into surfaceVisData/smodelVisData"
-                    .into(),
-            );
-                report_intermission(&mut report, intermission_view.as_ref());
-                report_world_batches(&mut report, &draw);
-                let material_surfaces = draw
-                    .surface_materials
-                    .iter()
-                    .filter(|material| material.is_some())
-                    .count();
-                report.push(format!(
-                "material catalog: {}/{} surfaces resolved, {} materials, {} images, {} color bindings, {} normal bindings, {} alpha-test, {} blend, {} multiply, {} sky, {} capture gaps, {} agreed draw-mode, {} lit-band draw-mode conflicts, {} unresolved draw-mode",
-                material_surfaces,
-                draw.surface_materials.len(),
-                map_materials.materials.len(),
-                map_materials.images.len(),
-                map_materials.color_binding_count(),
-                map_materials.normal_binding_count(),
-                map_materials.alpha_test_count(),
-                map_materials.blend_count(),
-                map_materials.multiply_count(),
-                map_materials.sky_count(),
-                map_materials.capture_gaps,
-                map_materials.agreed_draw_mode_count(),
-                map_materials.lit_band_draw_mode_conflict_count(),
-                map_materials.unresolved_draw_mode_count(),
-            ));
-                report.push(format!(
-                "material batches: {} compact meshes (material identity + lightmap state + primary light)",
-                draw.batches.len()
-            ));
-                let mut sun_surfaces = 0usize;
-                let mut bake_only_surfaces = 0usize;
-                let mut local_light_surfaces = 0usize;
-                for &(batch_index, _, _) in &draw.surface_batch_ranges {
-                    let Some(batch) = draw.batches.get(batch_index) else {
-                        continue;
-                    };
-                    if !batch.lightmapped || batch.primary_light_index == 0 {
-                        bake_only_surfaces += 1;
-                    } else if draw
-                        .primary_lights
-                        .get(usize::from(batch.primary_light_index))
-                        .is_some_and(|light| light.is_sun)
-                    {
-                        sun_surfaces += 1;
-                    } else {
-                        local_light_surfaces += 1;
-                    }
-                }
-                report.push(format!(
-                "primary-light surfaces: {sun_surfaces} sun, {bake_only_surfaces} bake-only/fallback, {local_light_surfaces} local-light gap"
-            ));
-                match &draw.lightmap {
-                    Ok(pages) => {
-                        let decoded = pages.iter().flatten().count();
-                        let names: Vec<&str> = pages
-                            .iter()
-                            .flatten()
-                            .map(|p| p.ambient_source_name.as_str())
-                            .collect();
-                        report.push(format!(
-                            "lightmap: {decoded}/{} pages decoded ({})",
-                            pages.len(),
-                            names.join(", ")
-                        ));
-                    }
-                    Err(gap) => report.push(format!("lightmap gap: {gap}")),
-                }
+
+
+
                 let reflection_probe_images =
-                    decode_reflection_probes(&mut report, &draw, &map_materials);
-                report_dpvs(&mut report, &draw);
+                    decode_reflection_probes(&draw, &map_materials);
+
                 let min = draw.stats.min;
                 let max = draw.stats.max;
                 let world_bounds = draw.stats.bounds;
@@ -835,12 +481,11 @@ impl Iw4Lane {
                         ..Default::default()
                     },
                     arena_bytes,
-                    report,
+
                     gaps: Vec::new(),
                 }
             }
             Err(e) => {
-                report.push(format!("world mesh: {e}"));
                 let dm_spawns = dm_spawn_points(&stream);
 
                 let arena_bytes = memory.total_bytes();
@@ -875,7 +520,7 @@ impl Iw4Lane {
                         ..Default::default()
                     },
                     arena_bytes,
-                    report,
+
                     gaps: vec![LaneGap {
                         capability: PreparedCapability::PreparedWorld,
                         reason: format!("world mesh: {e}"),
@@ -1081,7 +726,7 @@ impl ZoneLane for Iw4Lane {
         if let Some(stage) = sink.stage.take() {
             stage.finish_from(&walk);
         }
-        let mut report = sink.models.report("common_mp");
+        let mut report = Vec::new();
         report.splice(0..0, report_arenas.drain(..));
         if let Err(error) = walk {
             report.push(format!(
@@ -1114,7 +759,7 @@ impl ZoneLane for Iw4Lane {
                 sink.projectile_meshes.absorb_world_weapon(gun);
             }
         }
-        let graph = crate::AssetGraphLinker {
+        crate::AssetGraphLinker {
             materials: &sink.materials,
             tracers: &mut sink.tracers,
             fx: &mut sink.fx,
@@ -1170,46 +815,10 @@ impl ZoneLane for Iw4Lane {
             sink.projectile_meshes.len()
         ));
         report.push(sink.projectile_meshes.report_line());
-        report.push(format!(
-            "common_mp weapon HUD Material*: bound={} unresolved={} absent={}",
-            graph.weapon_hud_materials.bound,
-            graph.weapon_hud_materials.unresolved,
-            graph.weapon_hud_materials.absent,
-        ));
-        report.push(format!(
-            "common_mp weapon projectile FX: bound={} unresolved={} absent={}",
-            graph.weapon_projectile_fx.bound,
-            graph.weapon_projectile_fx.unresolved,
-            graph.weapon_projectile_fx.absent,
-        ));
         let sz_xanims = weapons.sz_xanim_edge_census();
         report.push(format!(
             "common_mp weapon szXAnims: bound={} unresolved={} absent={}",
             sz_xanims.bound, sz_xanims.unresolved, sz_xanims.absent,
-        ));
-        report.push(format!(
-            "common_mp TracerDef: {} named ({} bound, {} unresolved); weapon tracerType bound={} unresolved={} absent={}; weapon FxEffectDef* bound={} unresolved={} absent={}; nested fx_child bound={} unresolved={} absent={}; fx_runner bound={} unresolved={} absent={}; world-gun materialHandles bound={} unresolved={} absent={}; FPV materialHandles bound={} unresolved={} absent={}",
-            sink.tracers.len(),
-            graph.tracer_materials.bound,
-            graph.tracer_materials.unresolved,
-            graph.weapon_tracer_type.bound,
-            graph.weapon_tracer_type.unresolved,
-            graph.weapon_tracer_type.absent,
-            graph.weapon_combat_fx.bound,
-            graph.weapon_combat_fx.unresolved,
-            graph.weapon_combat_fx.absent,
-            graph.fx_nested_children.bound,
-            graph.fx_nested_children.unresolved,
-            graph.fx_nested_children.absent,
-            graph.fx_runner_children.bound,
-            graph.fx_runner_children.unresolved,
-            graph.fx_runner_children.absent,
-            graph.xmodel_gun_materials.bound,
-            graph.xmodel_gun_materials.unresolved,
-            graph.xmodel_gun_materials.absent,
-            graph.xmodel_fpv_materials.bound,
-            graph.xmodel_fpv_materials.unresolved,
-            graph.xmodel_fpv_materials.absent,
         ));
         report.push(format!(
             "common_mp TracerDef materials: {}",
@@ -1401,7 +1010,6 @@ impl ZoneLane for Iw4Lane {
                     .unwrap_or_else(weapon_iw4::PenetrationDepthTable::default),
                 pen_table_loaded: sink.pen_table.is_some(),
                 lochit_table: sink.lochit_table,
-                xmodel_walk: sink.models.walk_census(),
                 s1_common_bytes,
                 teamsets: std::collections::HashMap::new(),
                 scripts: sink.scripts,
@@ -1441,7 +1049,6 @@ impl ZoneLane for Iw4Lane {
                     .unwrap_or_else(weapon_iw4::PenetrationDepthTable::default),
                 pen_table_loaded: sink.pen_table.is_some(),
                 lochit_table: sink.lochit_table,
-                xmodel_walk: sink.models.walk_census(),
                 s1_common_bytes,
                 teamsets: std::collections::HashMap::new(),
                 scripts: sink.scripts,

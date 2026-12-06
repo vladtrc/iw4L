@@ -493,80 +493,100 @@ pub const fn request_join_allowed(locked: bool) -> bool {
     !locked
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RequestBody {
-    Status,
-    Population {
-        online: bool,
-    },
-    CreateRoom {
-        name: String,
-        map: String,
-        mode: String,
-        max_players: u8,
-        requires: ContentFamilies,
-        available: ContentFamilies,
-        password: String,
-    },
-    JoinRoom {
-        room_id: AdvertId,
-        have: ContentFamilies,
-        password: String,
-    },
-    SetPassword {
-        password: String,
-    },
-    LeaveRoom,
-    SetOptions {
-        map: String,
-        mode: String,
-        joinable: bool,
-    },
-    StartMatch {
-        map: String,
-        mode: String,
-    },
-    EndMatch {
-        room_id: AdvertId,
-        epoch: u32,
-    },
-    CloseRoom,
-    ListRooms {
-        after: Option<AdvertId>,
-    },
-    HostWorldReady {
-        room_id: AdvertId,
-        epoch: u32,
-        map: u64,
-        weapons: u64,
-        classes: u64,
-    },
-    MapLoaded {
-        epoch: u32,
-        map: u64,
-        weapons: u64,
-        classes: u64,
-    },
-    BootstrapApplied {
-        epoch: u32,
-        bootstrap_id: u32,
-        snapshot_seq: u32,
-        connection: u64,
-    },
-    EnterMatch {
-        member_id: MemberId,
-        epoch: u32,
-        bootstrap_id: u32,
-        connection_id: u64,
-        client_id: u32,
-    },
+// A single schema defines the field order in both directions. All bounded
+// string reads/writes and semantic validation retain the existing wire rules.
+macro_rules! wire_type {
+    (text($limit:ident)) => { String };
+    (advert_cursor) => { Option<AdvertId> };
+    ($ty:ident) => { $ty };
+}
 
-    AdmissionFailed {
-        member_id: MemberId,
-        epoch: u32,
-        reason: AdmissionFailure,
+macro_rules! write_field {
+    ($out:ident, $value:ident, text($limit:ident)) => { $out.string($value, $limit)? };
+    ($out:ident, $value:ident, bool) => { $out.u8(u8::from(*$value)) };
+    ($out:ident, $value:ident, AdvertId) => { $out.bytes(&$value.0) };
+    ($out:ident, $value:ident, MemberId) => { $out.bytes(&$value.0) };
+    ($out:ident, $value:ident, ContentFamilies) => { $value.write(&mut $out) };
+    ($out:ident, $value:ident, AdmissionFailure) => { $value.encode(&mut $out) };
+    ($out:ident, $value:ident, advert_cursor) => { write_advert_cursor(&mut $out, *$value) };
+    ($out:ident, $value:ident, $ty:ident) => { $out.$ty(*$value) };
+}
+
+macro_rules! read_field {
+    ($body:ident, text($limit:ident)) => { $body.string($limit)? };
+    ($body:ident, bool) => { bool_byte($body.u8()?)? };
+    ($body:ident, AdvertId) => { AdvertId($body.array()?) };
+    ($body:ident, MemberId) => { MemberId($body.array()?) };
+    ($body:ident, ContentFamilies) => { ContentFamilies::read($body)? };
+    ($body:ident, AdmissionFailure) => { AdmissionFailure::decode($body)? };
+    ($body:ident, advert_cursor) => { read_advert_cursor($body)? };
+    ($body:ident, $ty:ident) => { $body.$ty()? };
+}
+
+macro_rules! wire_enum {
+    ($name:ident, $encode:ident, $decode:ident, $validate:path;
+        $( $tag:ident => $variant:ident $( { $( $field:ident : $ty:ident $(($limit:ident))? ),+ $(,)? } )? ),+ $(,)?
+    ) => {
+        #[derive(Clone, Debug, PartialEq, Eq)]
+        pub enum $name {
+            $( $variant $( { $( $field: wire_type!($ty $(($limit))?) ),+ } )? ),+
+        }
+
+        fn $encode(value: &$name) -> Result<Vec<u8>, ProtocolError> {
+            $validate(value)?;
+            let mut out = Writer::default();
+            match value {
+                $( $name::$variant $( { $( $field ),+ } )? => {
+                    out.u8($tag);
+                    $( $( write_field!(out, $field, $ty $(($limit))?); )+ )?
+                } ),+
+            }
+            Ok(out.0)
+        }
+
+        fn $decode(body: &mut Reader<'_>) -> Result<$name, ProtocolError> {
+            let value = match body.u8()? {
+                $( $tag => $name::$variant $( { $( $field: read_field!(body, $ty $(($limit))?) ),+ } )? ),+,
+                tag => return Err(ProtocolError::UnknownTag(tag)),
+            };
+            $validate(&value)?;
+            Ok(value)
+        }
+    };
+}
+
+wire_enum! {
+    RequestBody, encode_request_body, decode_request_body, validate_request;
+    TAG_STATUS => Status,
+    TAG_POPULATION => Population { online: bool },
+    TAG_CREATE_ROOM => CreateRoom {
+        name: text(MAX_ADVERT_NAME_BYTES), map: text(MAX_MAP_BYTES), mode: text(MAX_MODE_BYTES),
+        max_players: u8, requires: ContentFamilies, available: ContentFamilies, password: text(MAX_PASSWORD_BYTES),
     },
-    VoteToSkip,
+    TAG_JOIN_ROOM => JoinRoom { room_id: AdvertId, have: ContentFamilies, password: text(MAX_PASSWORD_BYTES) },
+    TAG_SET_PASSWORD => SetPassword { password: text(MAX_PASSWORD_BYTES) },
+    TAG_LEAVE_ROOM => LeaveRoom,
+    TAG_SET_OPTIONS => SetOptions { map: text(MAX_MAP_BYTES), mode: text(MAX_MODE_BYTES), joinable: bool },
+    TAG_START_MATCH => StartMatch { map: text(MAX_MAP_BYTES), mode: text(MAX_MODE_BYTES) },
+    TAG_END_MATCH => EndMatch { room_id: AdvertId, epoch: u32 },
+    TAG_CLOSE_ROOM => CloseRoom,
+    TAG_LIST_ROOMS => ListRooms { after: advert_cursor },
+    TAG_HOST_WORLD_READY => HostWorldReady { room_id: AdvertId, epoch: u32, map: u64, weapons: u64, classes: u64 },
+    TAG_MAP_LOADED => MapLoaded { epoch: u32, map: u64, weapons: u64, classes: u64 },
+    TAG_BOOTSTRAP_APPLIED => BootstrapApplied { epoch: u32, bootstrap_id: u32, snapshot_seq: u32, connection: u64 },
+    TAG_ENTER_MATCH => EnterMatch { member_id: MemberId, epoch: u32, bootstrap_id: u32, connection_id: u64, client_id: u32 },
+    TAG_ADMISSION_FAILED => AdmissionFailed { member_id: MemberId, epoch: u32, reason: AdmissionFailure },
+    TAG_VOTE_TO_SKIP => VoteToSkip,
+}
+
+fn validate_request(request: &RequestBody) -> Result<(), ProtocolError> {
+    match request {
+        RequestBody::CreateRoom { name, map, mode, max_players, .. } =>
+            validate_advert(name, map, mode, *max_players),
+        RequestBody::SetOptions { map, mode, .. } | RequestBody::StartMatch { map, mode } =>
+            validate_map_mode(map, mode),
+        _ => Ok(()),
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -700,43 +720,18 @@ pub struct ControlResponse {
     pub body: ResponseBody,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PeerEvent {
-    HostWorldReady {
-        epoch: u32,
-        map: u64,
-        weapons: u64,
-        classes: u64,
-    },
-    MapLoaded {
-        member_id: MemberId,
-        epoch: u32,
-        map: u64,
-        weapons: u64,
-        classes: u64,
-    },
-    BootstrapApplied {
-        member_id: MemberId,
-        epoch: u32,
-        bootstrap_id: u32,
-        snapshot_seq: u32,
-        connection: u64,
-    },
-    EnterMatch {
-        member_id: MemberId,
-        epoch: u32,
-        bootstrap_id: u32,
-        connection_id: u64,
-        client_id: u32,
-    },
-    AdmissionFailed {
-        member_id: MemberId,
-        epoch: u32,
-        reason: AdmissionFailure,
-    },
-    VoteToSkip {
-        member_id: MemberId,
-    },
+wire_enum! {
+    PeerEvent, encode_peer_event, decode_peer_event, validate_peer_event;
+    EVENT_HOST_WORLD_READY => HostWorldReady { epoch: u32, map: u64, weapons: u64, classes: u64 },
+    EVENT_MAP_LOADED => MapLoaded { member_id: MemberId, epoch: u32, map: u64, weapons: u64, classes: u64 },
+    EVENT_BOOTSTRAP_APPLIED => BootstrapApplied { member_id: MemberId, epoch: u32, bootstrap_id: u32, snapshot_seq: u32, connection: u64 },
+    EVENT_ENTER_MATCH => EnterMatch { member_id: MemberId, epoch: u32, bootstrap_id: u32, connection_id: u64, client_id: u32 },
+    EVENT_ADMISSION_FAILED => AdmissionFailed { member_id: MemberId, epoch: u32, reason: AdmissionFailure },
+    EVENT_VOTE_TO_SKIP => VoteToSkip { member_id: MemberId },
+}
+
+fn validate_peer_event(_: &PeerEvent) -> Result<(), ProtocolError> {
+    Ok(())
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -873,7 +868,7 @@ pub fn encode_control_frame(frame: &ControlFrame) -> Result<Vec<u8>, ProtocolErr
             out.u8(reason.wire());
             (KIND_CLOSED, 0, out.0)
         }
-        ControlFrame::PeerEvent(event) => (KIND_PEER_EVENT, 0, encode_peer_event(event)),
+        ControlFrame::PeerEvent(event) => (KIND_PEER_EVENT, 0, encode_peer_event(event)?),
     };
     encode_message(kind, request_id, body)
 }
@@ -934,237 +929,6 @@ pub fn decode_control_frame(bytes: &[u8]) -> Result<ControlFrame, ProtocolError>
         tag => return Err(ProtocolError::UnknownTag(tag)),
     };
     Ok(frame)
-}
-
-fn encode_request_body(body: &RequestBody) -> Result<Vec<u8>, ProtocolError> {
-    let mut out = Writer::default();
-    match body {
-        RequestBody::Status => out.u8(TAG_STATUS),
-        RequestBody::Population { online } => {
-            out.u8(TAG_POPULATION);
-            out.u8(u8::from(*online));
-        }
-        RequestBody::CreateRoom {
-            name,
-            map,
-            mode,
-            max_players,
-            requires,
-            available,
-            password,
-        } => {
-            validate_advert(name, map, mode, *max_players)?;
-            out.u8(TAG_CREATE_ROOM);
-            out.string(name, MAX_ADVERT_NAME_BYTES)?;
-            out.string(map, MAX_MAP_BYTES)?;
-            out.string(mode, MAX_MODE_BYTES)?;
-            out.u8(*max_players);
-            requires.write(&mut out);
-            available.write(&mut out);
-            out.string(password, MAX_PASSWORD_BYTES)?;
-        }
-        RequestBody::JoinRoom {
-            room_id,
-            have,
-            password,
-        } => {
-            out.u8(TAG_JOIN_ROOM);
-            out.bytes(&room_id.0);
-            have.write(&mut out);
-            out.string(password, MAX_PASSWORD_BYTES)?;
-        }
-        RequestBody::SetPassword { password } => {
-            out.u8(TAG_SET_PASSWORD);
-            out.string(password, MAX_PASSWORD_BYTES)?;
-        }
-        RequestBody::LeaveRoom => out.u8(TAG_LEAVE_ROOM),
-        RequestBody::SetOptions {
-            map,
-            mode,
-            joinable,
-        } => {
-            validate_map_mode(map, mode)?;
-            out.u8(TAG_SET_OPTIONS);
-            out.string(map, MAX_MAP_BYTES)?;
-            out.string(mode, MAX_MODE_BYTES)?;
-            out.u8(u8::from(*joinable));
-        }
-        RequestBody::StartMatch { map, mode } => {
-            validate_map_mode(map, mode)?;
-            out.u8(TAG_START_MATCH);
-            out.string(map, MAX_MAP_BYTES)?;
-            out.string(mode, MAX_MODE_BYTES)?;
-        }
-        RequestBody::EndMatch { room_id, epoch } => {
-            out.u8(TAG_END_MATCH);
-            out.bytes(&room_id.0);
-            out.u32(*epoch);
-        }
-        RequestBody::CloseRoom => out.u8(TAG_CLOSE_ROOM),
-        RequestBody::ListRooms { after } => {
-            out.u8(TAG_LIST_ROOMS);
-            write_advert_cursor(&mut out, *after);
-        }
-        RequestBody::HostWorldReady {
-            room_id,
-            epoch,
-            map,
-            weapons,
-            classes,
-        } => {
-            out.u8(TAG_HOST_WORLD_READY);
-            out.bytes(&room_id.0);
-            out.u32(*epoch);
-            out.u64(*map);
-            out.u64(*weapons);
-            out.u64(*classes);
-        }
-        RequestBody::MapLoaded {
-            epoch,
-            map,
-            weapons,
-            classes,
-        } => {
-            out.u8(TAG_MAP_LOADED);
-            out.u32(*epoch);
-            out.u64(*map);
-            out.u64(*weapons);
-            out.u64(*classes);
-        }
-        RequestBody::BootstrapApplied {
-            epoch,
-            bootstrap_id,
-            snapshot_seq,
-            connection,
-        } => {
-            out.u8(TAG_BOOTSTRAP_APPLIED);
-            out.u32(*epoch);
-            out.u32(*bootstrap_id);
-            out.u32(*snapshot_seq);
-            out.u64(*connection);
-        }
-        RequestBody::EnterMatch {
-            member_id,
-            epoch,
-            bootstrap_id,
-            connection_id,
-            client_id,
-        } => {
-            out.u8(TAG_ENTER_MATCH);
-            out.bytes(&member_id.0);
-            out.u32(*epoch);
-            out.u32(*bootstrap_id);
-            out.u64(*connection_id);
-            out.u32(*client_id);
-        }
-        RequestBody::AdmissionFailed {
-            member_id,
-            epoch,
-            reason,
-        } => {
-            out.u8(TAG_ADMISSION_FAILED);
-            out.bytes(&member_id.0);
-            out.u32(*epoch);
-            reason.encode(&mut out);
-        }
-        RequestBody::VoteToSkip => out.u8(TAG_VOTE_TO_SKIP),
-    }
-    Ok(out.0)
-}
-
-fn decode_request_body(body: &mut Reader<'_>) -> Result<RequestBody, ProtocolError> {
-    Ok(match body.u8()? {
-        TAG_STATUS => RequestBody::Status,
-        TAG_POPULATION => RequestBody::Population {
-            online: bool_byte(body.u8()?)?,
-        },
-        TAG_CREATE_ROOM => {
-            let name = body.string(MAX_ADVERT_NAME_BYTES)?;
-            let map = body.string(MAX_MAP_BYTES)?;
-            let mode = body.string(MAX_MODE_BYTES)?;
-            let max_players = body.u8()?;
-            let requires = ContentFamilies::read(body)?;
-            let available = ContentFamilies::read(body)?;
-            let password = body.string(MAX_PASSWORD_BYTES)?;
-            validate_advert(&name, &map, &mode, max_players)?;
-            RequestBody::CreateRoom {
-                name,
-                map,
-                mode,
-                max_players,
-                requires,
-                available,
-                password,
-            }
-        }
-        TAG_JOIN_ROOM => RequestBody::JoinRoom {
-            room_id: AdvertId(body.array()?),
-            have: ContentFamilies::read(body)?,
-            password: body.string(MAX_PASSWORD_BYTES)?,
-        },
-        TAG_SET_PASSWORD => RequestBody::SetPassword {
-            password: body.string(MAX_PASSWORD_BYTES)?,
-        },
-        TAG_LEAVE_ROOM => RequestBody::LeaveRoom,
-        TAG_SET_OPTIONS => {
-            let map = body.string(MAX_MAP_BYTES)?;
-            let mode = body.string(MAX_MODE_BYTES)?;
-            let joinable = bool_byte(body.u8()?)?;
-            validate_map_mode(&map, &mode)?;
-            RequestBody::SetOptions {
-                map,
-                mode,
-                joinable,
-            }
-        }
-        TAG_START_MATCH => {
-            let map = body.string(MAX_MAP_BYTES)?;
-            let mode = body.string(MAX_MODE_BYTES)?;
-            validate_map_mode(&map, &mode)?;
-            RequestBody::StartMatch { map, mode }
-        }
-        TAG_END_MATCH => RequestBody::EndMatch {
-            room_id: AdvertId(body.array()?),
-            epoch: body.u32()?,
-        },
-        TAG_CLOSE_ROOM => RequestBody::CloseRoom,
-        TAG_LIST_ROOMS => RequestBody::ListRooms {
-            after: read_advert_cursor(body)?,
-        },
-        TAG_HOST_WORLD_READY => RequestBody::HostWorldReady {
-            room_id: AdvertId(body.array()?),
-            epoch: body.u32()?,
-            map: body.u64()?,
-            weapons: body.u64()?,
-            classes: body.u64()?,
-        },
-        TAG_MAP_LOADED => RequestBody::MapLoaded {
-            epoch: body.u32()?,
-            map: body.u64()?,
-            weapons: body.u64()?,
-            classes: body.u64()?,
-        },
-        TAG_BOOTSTRAP_APPLIED => RequestBody::BootstrapApplied {
-            epoch: body.u32()?,
-            bootstrap_id: body.u32()?,
-            snapshot_seq: body.u32()?,
-            connection: body.u64()?,
-        },
-        TAG_ENTER_MATCH => RequestBody::EnterMatch {
-            member_id: MemberId(body.array()?),
-            epoch: body.u32()?,
-            bootstrap_id: body.u32()?,
-            connection_id: body.u64()?,
-            client_id: body.u32()?,
-        },
-        TAG_ADMISSION_FAILED => RequestBody::AdmissionFailed {
-            member_id: MemberId(body.array()?),
-            epoch: body.u32()?,
-            reason: AdmissionFailure::decode(body)?,
-        },
-        TAG_VOTE_TO_SKIP => RequestBody::VoteToSkip,
-        tag => return Err(ProtocolError::UnknownTag(tag)),
-    })
 }
 
 fn write_advert_cursor(out: &mut Writer, cursor: Option<AdvertId>) {
@@ -1422,122 +1186,6 @@ fn decode_room_view(body: &mut Reader<'_>) -> Result<RoomView, ProtocolError> {
         requires,
         available,
         password_protected,
-    })
-}
-
-fn encode_peer_event(event: &PeerEvent) -> Vec<u8> {
-    let mut out = Writer::default();
-    match event {
-        PeerEvent::HostWorldReady {
-            epoch,
-            map,
-            weapons,
-            classes,
-        } => {
-            out.u8(EVENT_HOST_WORLD_READY);
-            out.u32(*epoch);
-            out.u64(*map);
-            out.u64(*weapons);
-            out.u64(*classes);
-        }
-        PeerEvent::MapLoaded {
-            member_id,
-            epoch,
-            map,
-            weapons,
-            classes,
-        } => {
-            out.u8(EVENT_MAP_LOADED);
-            out.bytes(&member_id.0);
-            out.u32(*epoch);
-            out.u64(*map);
-            out.u64(*weapons);
-            out.u64(*classes);
-        }
-        PeerEvent::BootstrapApplied {
-            member_id,
-            epoch,
-            bootstrap_id,
-            snapshot_seq,
-            connection,
-        } => {
-            out.u8(EVENT_BOOTSTRAP_APPLIED);
-            out.bytes(&member_id.0);
-            out.u32(*epoch);
-            out.u32(*bootstrap_id);
-            out.u32(*snapshot_seq);
-            out.u64(*connection);
-        }
-        PeerEvent::EnterMatch {
-            member_id,
-            epoch,
-            bootstrap_id,
-            connection_id,
-            client_id,
-        } => {
-            out.u8(EVENT_ENTER_MATCH);
-            out.bytes(&member_id.0);
-            out.u32(*epoch);
-            out.u32(*bootstrap_id);
-            out.u64(*connection_id);
-            out.u32(*client_id);
-        }
-        PeerEvent::AdmissionFailed {
-            member_id,
-            epoch,
-            reason,
-        } => {
-            out.u8(EVENT_ADMISSION_FAILED);
-            out.bytes(&member_id.0);
-            out.u32(*epoch);
-            reason.encode(&mut out);
-        }
-        PeerEvent::VoteToSkip { member_id } => {
-            out.u8(EVENT_VOTE_TO_SKIP);
-            out.bytes(&member_id.0);
-        }
-    }
-    out.0
-}
-
-fn decode_peer_event(body: &mut Reader<'_>) -> Result<PeerEvent, ProtocolError> {
-    Ok(match body.u8()? {
-        EVENT_HOST_WORLD_READY => PeerEvent::HostWorldReady {
-            epoch: body.u32()?,
-            map: body.u64()?,
-            weapons: body.u64()?,
-            classes: body.u64()?,
-        },
-        EVENT_MAP_LOADED => PeerEvent::MapLoaded {
-            member_id: MemberId(body.array()?),
-            epoch: body.u32()?,
-            map: body.u64()?,
-            weapons: body.u64()?,
-            classes: body.u64()?,
-        },
-        EVENT_BOOTSTRAP_APPLIED => PeerEvent::BootstrapApplied {
-            member_id: MemberId(body.array()?),
-            epoch: body.u32()?,
-            bootstrap_id: body.u32()?,
-            snapshot_seq: body.u32()?,
-            connection: body.u64()?,
-        },
-        EVENT_ENTER_MATCH => PeerEvent::EnterMatch {
-            member_id: MemberId(body.array()?),
-            epoch: body.u32()?,
-            bootstrap_id: body.u32()?,
-            connection_id: body.u64()?,
-            client_id: body.u32()?,
-        },
-        EVENT_ADMISSION_FAILED => PeerEvent::AdmissionFailed {
-            member_id: MemberId(body.array()?),
-            epoch: body.u32()?,
-            reason: AdmissionFailure::decode(body)?,
-        },
-        EVENT_VOTE_TO_SKIP => PeerEvent::VoteToSkip {
-            member_id: MemberId(body.array()?),
-        },
-        tag => return Err(ProtocolError::UnknownTag(tag)),
     })
 }
 
@@ -1815,5 +1463,70 @@ impl SessionCloseReason {
             2 => Ok(Self::Overload),
             _ => Err(ProtocolError::InvalidBody),
         }
+    }
+}
+
+#[cfg(test)]
+mod wire_schema_tests {
+    use super::*;
+
+    #[test]
+    fn request_schema_preserves_version_12_field_order() {
+        let request = RequestBody::HostWorldReady {
+            room_id: AdvertId([0x11; 16]),
+            epoch: 0x22334455,
+            map: 1,
+            weapons: 2,
+            classes: 3,
+        };
+        let expected = [
+            &[TAG_HOST_WORLD_READY][..],
+            &[0x11; 16],
+            &0x22334455u32.to_be_bytes(),
+            &1u64.to_be_bytes(),
+            &2u64.to_be_bytes(),
+            &3u64.to_be_bytes(),
+        ].concat();
+        assert_eq!(encode_request_body(&request).unwrap(), expected);
+        let mut reader = Reader::new(&expected);
+        assert_eq!(decode_request_body(&mut reader).unwrap(), request);
+        reader.finish().unwrap();
+    }
+
+    #[test]
+    fn peer_schema_preserves_member_and_epoch_order() {
+        let event = PeerEvent::MapLoaded {
+            member_id: MemberId([0x22; 16]),
+            epoch: 7,
+            map: 8,
+            weapons: 9,
+            classes: 10,
+        };
+        let expected = [
+            &[EVENT_MAP_LOADED][..],
+            &[0x22; 16],
+            &7u32.to_be_bytes(),
+            &8u64.to_be_bytes(),
+            &9u64.to_be_bytes(),
+            &10u64.to_be_bytes(),
+        ].concat();
+        assert_eq!(encode_peer_event(&event).unwrap(), expected);
+        let mut reader = Reader::new(&expected);
+        assert_eq!(decode_peer_event(&mut reader).unwrap(), event);
+        reader.finish().unwrap();
+    }
+
+    #[test]
+    fn request_schema_retains_bounded_text_and_boolean_encoding() {
+        let request = RequestBody::SetOptions {
+            map: "mp_test".into(),
+            mode: "dm".into(),
+            joinable: true,
+        };
+        let expected = b"\x05\x07mp_test\x02dm\x01";
+        assert_eq!(encode_request_body(&request).unwrap(), expected);
+        let mut reader = Reader::new(expected);
+        assert_eq!(decode_request_body(&mut reader).unwrap(), request);
+        reader.finish().unwrap();
     }
 }

@@ -1,7 +1,7 @@
 use super::*;
 use asset_world::{
     WorldRegion,
-    world_draw::{WorldSurfaceStreams, WorldVertexStreams, make_nonempty_material_batches},
+    world_draw::{WorldSurfaceStreams, make_nonempty_material_batches},
 };
 
 pub(super) fn load_scene_world(
@@ -89,7 +89,6 @@ fn restrict(loaded: &mut LoadedWorld, region: WorldRegion, keep_sky: bool) -> Re
         clip.brushes.len(),
     );
     diag::info!(World, "{report}");
-    loaded.report.push(report);
     Ok(())
 }
 
@@ -138,14 +137,7 @@ fn restrict_surfaces(
         return Err("region selects no world triangles".into());
     }
     (draw.batches, draw.surface_batch_ranges) = make_nonempty_material_batches(
-        WorldVertexStreams {
-            positions: &draw.positions,
-            normals: &draw.normals,
-            tangents: &draw.tangents,
-            colors: &draw.colors,
-            texture_uvs: &draw.texture_uvs,
-            lightmap_uvs: &draw.lightmap_uvs,
-        },
+        draw.positions.len(),
         &draw.packed_indices,
         WorldSurfaceStreams {
             index_ranges: &draw.surface_index_ranges,

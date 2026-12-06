@@ -689,6 +689,8 @@ pub(super) struct PortalScene<'a, 'input> {
     pub(super) target: &'a ColourSurface<'a>,
     pub(super) binds: [&'a BindGroup; 4],
     pub(super) draws: &'a [PreparedExactDraw],
+    pub(super) retained_runs: &'a super::encode::RetainedPassRuns,
+    pub(super) retained_revision: Option<u64>,
     pub(super) samples: u32,
     pub(super) diagnostics: Option<&'a DiagnosticsRecorder>,
 }
@@ -700,6 +702,24 @@ impl PortalScene<'_, '_> {
         frame: &render_frame::MaterialExecFrame,
         resolve: &mut impl FnMut(&mut CommandEncoder) -> bool,
     ) -> ColourRecordResult {
+        if frame.portal.is_none() {
+            let span = self.diagnostics.time_span(encoder, "portal_v0_opaque");
+            let mut out = self.retained_runs.record(false, self.retained_revision, self.input,
+                encoder, self.target, [self.binds[0], self.binds[1]], self.draws, "portal view opaque");
+            span.end(encoder);
+            if self.retained_runs.has_late() {
+                let span = self.diagnostics.time_span(encoder, "portal_v0_resolve");
+                let ready = resolve(encoder);
+                span.end(encoder);
+                if ready {
+                    let span = self.diagnostics.time_span(encoder, crate::diag::render_frame_diag::GPU_SPAN_EMISSIVE);
+                    out.add(self.retained_runs.record(true, self.retained_revision, self.input,
+                        encoder, self.target, [self.binds[2], self.binds[3]], self.draws, "portal view late"));
+                    span.end(encoder);
+                }
+            }
+            return out;
+        }
         let input = self.input;
         let target = self.target;
         let samples = self.samples;

@@ -794,7 +794,7 @@ impl NativeTechniqueSets for MaterialCatalog {
                     namespace,
                     name: AssetRef::Real(name.to_owned()),
                     kind,
-                    program: program.to_vec(),
+                    program: std::sync::Arc::new(program.to_vec()),
                 })),
             };
         Ok(OwnedMaterialPass {
@@ -904,11 +904,11 @@ impl NativeTechniqueSets for MaterialCatalog {
         }
         table.model_lighting_const =
             Some(asset_material::material_catalog::graph_slots_bind_model_lighting_const(&slots));
-        table.graph = Some(OwnedTechniqueGraph {
+        table.graph = Some(std::sync::Arc::new(OwnedTechniqueGraph {
             slots,
             rows_truncated: 0,
             arguments_truncated: 0,
-        });
+        }));
         self.link_techset(TechniqueSetFacts {
             namespace,
             name: AssetRef::Real(draw.technique_set_name(&set.name)),

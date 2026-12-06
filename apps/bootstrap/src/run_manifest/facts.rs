@@ -32,7 +32,7 @@ pub(crate) fn snapshot() -> RuntimeFacts {
     facts
 }
 
-fn all_cameras(state: &EngineState) -> Vec<&render_scene::camera_state::Camera> {
+fn all_cameras(state: &EngineState) -> Vec<&render_frontend::scene::camera_state::Camera> {
     let mut out = Vec::new();
     if let Some(cam) = state.scene.active_camera.get() {
         out.push(&cam.camera);

@@ -1,5 +1,6 @@
 pub mod artifact_cache;
 pub mod cooked_vault;
+pub mod cooked_bundle;
 pub mod discover;
 pub mod iwd;
 pub mod load_jobs;
@@ -22,8 +23,7 @@ pub use discover::{
 };
 pub use iwd::{
     IwdFile, IwdIndex, IwdSoundIndex, game_main_for_zone, game_mains_by_root,
-    inflate_deflate, inflate_zlib, installation_revision, iwd_entry_reads,
-    iwd_read_cost, read_iwd_named, };
+    inflate_deflate, inflate_zlib, installation_revision, read_iwd_named, };
 pub use load_jobs::{CacheResult, Job, JobKind};
 pub use namespace_trees::{NamespaceSoundIwd, NamespaceTree, NamespaceTrees};
 pub use progress::{

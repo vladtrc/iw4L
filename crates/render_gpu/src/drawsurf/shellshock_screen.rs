@@ -59,7 +59,7 @@ pub(super) struct TemporalScreenGpu {
 }
 
 pub(super) struct TemporalScreenDraw<'a> {
-    pub frame: Option<render_contracts::hud_frame::ShellshockScreen>,
+    pub frame: Option<render_frame::hud_frame::ShellshockScreen>,
     pub texture: &'a Texture,
     pub view: &'a TextureView,
     pub format: TextureFormat,

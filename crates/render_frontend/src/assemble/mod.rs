@@ -1,11 +1,11 @@
 pub mod drawsurf;
 
 pub fn prepare_static_sun_and_fx(
-    scene: &mut render_scene::RenderSceneState,
+    scene: &mut crate::scene::RenderSceneState,
     net: &net::NetState,
     audio: &mut audio::AudioState,
-    anim: &render_anim::RenderAnimState,
-    fx: &mut render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &mut crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
     assets: crate::RenderFrontendAssets<'_>,
 ) {
@@ -53,10 +53,10 @@ pub fn prepare_static_sun_and_fx(
 pub fn rebuild_draw_lanes(
     frame: &frame::FrameState,
     net: &net::NetState,
-    anim: &render_anim::RenderAnimState,
-    fx: &render_fx::RenderFxState,
+    anim: &crate::presentation_anim::RenderAnimState,
+    fx: &crate::presentation_fx::RenderFxState,
     frontend: &mut crate::RenderFrontendState,
-    scene: &render_scene::RenderSceneState,
+    scene: &crate::scene::RenderSceneState,
 ) {
     let mut xmodel = std::mem::take(&mut frontend.xmodel_draw_plan);
     let mut xmodel_lane = std::mem::take(&mut frontend.xmodel_draw_lane);
@@ -84,7 +84,6 @@ pub fn rebuild_draw_lanes(
     frontend.fx_draw_lane = fx_lane;
 }
 
-pub use render_frame::packing::{
-    HOST_XMODEL_RIGID_TESS_INFO_PACKED_ARM, PackDraw, PackKind, pack_spot_shadow_frontend,
-    pack_sun_shadow_frontend,
+pub use render_frame::shadow_geometry::{
+    build_shadow_geometry,
 };

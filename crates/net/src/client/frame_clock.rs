@@ -36,30 +36,6 @@ impl GameActive {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct GameJoinCensus {
-    pub level_ms: Option<i32>,
-
-    pub tick: Option<u32>,
-
-    pub bevy_elapsed_ms: Option<i32>,
-}
-
-impl GameJoinCensus {
-    pub fn latch(&mut self, level_ms: i32, tick: u32, bevy_elapsed_ms: i32) {
-        if self.level_ms.is_some() {
-            return;
-        }
-        self.level_ms = Some(level_ms);
-        self.tick = Some(tick);
-        self.bevy_elapsed_ms = Some(bevy_elapsed_ms);
-    }
-
-    pub fn clear(&mut self) {
-        *self = Self::default();
-    }
-}
-
 impl FrameClock {
     pub fn time(&self) -> i32 {
         self.time
